@@ -21,7 +21,7 @@ See [application hosting](application.md#runtime-errors-and-gpu-diagnostics) for
 policy, backend selection, surface latency and custom-host retry contracts.
 See [wgpu embedding](wgpu-embedding.md) for application-owned GPU integration.
 
-## Remaining production work
+## Native window verification
 
 Issue #1's Metal glyph check passed on 2026-10-25 on Apple M5 Max, macOS 27.0.1,
 at 2× display scale. With the `as_wgpu()` workaround removed, the native
@@ -29,17 +29,43 @@ at 2× display scale. With the `as_wgpu()` workaround removed, the native
 75% and 100% opacity, with nesting both enabled and disabled. The workaround
 has been removed. [Native capture](images/issue-1-opacity-native.png).
 
-Other native-window checks:
+On the same machine, a native probe requested animation frames for one second.
+It evaluated 62 times, then its native preparation count stayed unchanged during
+a 1.5-second idle interval. Native arrow, crosshair and text cursors were checked
+against the system cursor image after pointer movement.
 
-- Drive `ViewContext::request_animation_frame` in an actual native window and
-  confirm redraws continue until the view stops requesting frames.
-- Check `WindowInput::sync_window` cursor changes and IME enablement, candidate
-  placement, focus changes and composition reset in an actual native window.
+Pinyin - Simplified produced native preedit events and committed `你好`. Its
+candidate bar appeared at `(501, 361)`, directly below a field at `(500, 332.2)`
+with height 28, in logical screen coordinates. Password and read-only fields
+disabled composition. Returning to an editable field re-enabled it. Captures show
+the [marked text](images/issue-1-ime-native.png) and the
+[native candidate bar](images/issue-1-ime-candidates.png).
+Switching between ABC and Pinyin preserved subsequent preedit and committed text.
+
+These checks exposed stale native marked text after focus and caret changes.
+Disabling winit's IME state alone did not cancel the input method's composition.
+RXUI now also discards that composition through the matching AppKit view's
+input context. The macOS regression test covers both password focus and caret
+movement. Without cancellation, typing `h` after the interrupted composition
+retains its old prefix; with cancellation, it starts fresh.
+
+To run the opt-in native regression, select Pinyin - Simplified before launching
+the example. These commands require the macOS command-line tools and permission
+to control System Events and generate input. The test clears only the example's
+Name and Password fields.
+
+```sh
+cargo run -p rxui --example text_input_window --features native
+# From another terminal in this checkout:
+osascript crates/rxui/tests/native_ime_macos.applescript
+```
 
 Cursor and mouse-button event translation now has a regression test using
 winit's safe `DeviceId::dummy()`. The seven window-input tests pass on headless
 Metal, including physical-to-logical scaling, primary/secondary/middle buttons,
 activation, focus-loss cancellation and IME event routing.
+
+## Remaining production work
 
 - Automatic device/resource rebuild after device loss is not provided. The error
   hook receives the fatal diagnostic before clean shutdown. Restart with a fresh

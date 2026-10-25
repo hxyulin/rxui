@@ -32,3 +32,7 @@ even when the mount count stays the same. Changed windows update only their own
 ownership records, and timer/animation queries no longer allocate a vector of
 every mount. The frame benchmark excludes native bookkeeping, so these CSVs do
 not measure that change.
+
+After native verification removed the Metal glyph-state workaround, the frame
+benchmark was rerun with accessibility active. Its [raw run](issue-1/frame-accessibility-native.csv)
+uses the same timing boundary. Native host and IME cancellation remain outside it.

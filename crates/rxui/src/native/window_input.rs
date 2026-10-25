@@ -610,6 +610,8 @@ impl WindowInput {
             self.ime_reset_revision = reset_revision;
             if self.ime_allowed {
                 window.set_ime_allowed(false);
+                #[cfg(target_os = "macos")]
+                discard_marked_text(window);
             }
             self.ime_focus = focus;
             self.ime_allowed = focus.is_some();
@@ -627,6 +629,39 @@ impl WindowInput {
             self.ime_area = Some(area);
         }
         Ok(())
+    }
+}
+
+/// Winit 0.30 clears its own marked text when disabling IME, but does not tell
+/// the macOS input method to discard its composition. Match the borrowed raw
+/// view handle against AppKit-owned views without dereferencing a raw pointer.
+#[cfg(target_os = "macos")]
+fn discard_marked_text(window: &Window) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use rxui_host::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    for native in NSApplication::sharedApplication(main).windows() {
+        if let Some(view) = native.contentView()
+            && std::ptr::eq(
+                std::ptr::from_ref(&*view).cast::<std::ffi::c_void>(),
+                handle.ns_view.as_ptr(),
+            )
+        {
+            if let Some(context) = view.inputContext() {
+                context.discardMarkedText();
+            }
+            return;
+        }
     }
 }
 
