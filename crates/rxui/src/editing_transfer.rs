@@ -44,6 +44,7 @@ impl fmt::Debug for TextEditingSnapshot {
 }
 /// Capture or restore failure; neither operation consumes the snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextEditingError {
     /// The weak placement no longer exists.
     Disposed,

@@ -52,6 +52,7 @@ pub(crate) fn css_alpha(color: Color, backdrop: Color, css_alpha: f32) -> Color 
 }
 /// Semantic color binding resolved in the element's nearest theme scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ThemeColor {
     /// Window canvas.
     Background,

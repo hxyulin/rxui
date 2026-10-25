@@ -28,6 +28,7 @@ pub(crate) struct Properties {
 }
 /// Failure to resolve or use a weak focus placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FocusError {
     /// The context has no source placement containing this handle.
     NoPlacement,

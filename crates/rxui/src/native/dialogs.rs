@@ -11,6 +11,7 @@ use std::{
 /// A native operation could not produce a dialog response. File cancellation is
 /// represented by Ok(None); RFD also uses None for backend failures it does not expose.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DialogError {
     /// Starting or running the backend failed, including a caught backend panic.
     Backend(String),

@@ -99,6 +99,7 @@ pub enum SubmitShortcut {
 }
 /// Selection navigation supplied by a host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextMovement {
     /// Previous visually distinct caret, with a logical fallback in headless hosts.
     Left,
@@ -129,6 +130,7 @@ pub enum TextMovement {
 }
 /// Backend-independent input. Editing is synchronous; rendering may follow later.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextInputEvent {
     /// Replace selection with committed keyboard text. Single-line inputs turn line
     /// breaks/tabs into spaces; text areas keep them, normalizing CRLF/CR to LF.

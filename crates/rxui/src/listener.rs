@@ -5,7 +5,18 @@ use std::{
 };
 
 /// Result of dispatching a component listener.
+/// Match with a fallback for future dispatch outcomes.
+///
+/// ```compile_fail
+/// use rxui::Dispatch;
+/// fn exhaustive(result: Dispatch) {
+///     match result {
+///         Dispatch::Handled | Dispatch::Unchanged | Dispatch::TargetGone => {}
+///     }
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Dispatch {
     /// The callback updated its current owner successfully.
     Handled,

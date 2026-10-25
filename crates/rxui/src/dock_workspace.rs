@@ -17,6 +17,7 @@ impl DockSurfaceId {
 
 /// A failed workspace edit leaves all surfaces unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DockWorkspaceError {
     /// A surface was removed or belongs to another workspace snapshot.
     SurfaceNotFound,

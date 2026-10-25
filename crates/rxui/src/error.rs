@@ -2,6 +2,7 @@ use std::{error::Error, fmt};
 
 /// Invalid entity or mount access. Safe access never aliases a mutable value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AccessError {
     /// The handle belongs to another runtime.
     WrongRuntime,

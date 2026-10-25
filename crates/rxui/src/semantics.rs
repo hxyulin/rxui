@@ -29,6 +29,7 @@ pub enum LivePoliteness {
 /// Meaning of an element independent of its visual layout kind.
 /// Overriding a role changes metadata; it does not create new interaction behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SemanticRole {
     /// Modal dialog surface.
     Dialog,
@@ -298,6 +299,7 @@ pub struct SemanticLink<'a> {
 /// Backend-independent assistive action. Unsupported, disabled, hidden, removed,
 /// foreign-placement and stale text targets are ignored with Ok(false).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum SemanticAction {
     /// Focus a control and reveal it through scroll ancestors.
     Focus(ElementId),

@@ -28,6 +28,7 @@ pub struct TreeNode {
 }
 /// Invalid domain hierarchy.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TreeDataError {
     /// Duplicate identity anywhere in the data, even under a collapsed branch.
     DuplicateKey(Key),

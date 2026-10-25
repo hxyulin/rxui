@@ -26,6 +26,7 @@ impl Modifiers {
 }
 /// Mouse buttons supported by the first general input slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PointerButton {
     /// Left/primary button.
     Primary,
@@ -65,6 +66,7 @@ pub enum EventPhase {
 }
 /// Reason a captured mouse gesture ends without a normal release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PointerCancelReason {
     /// Host/platform cancellation, including loss of native activation.
     Host,
@@ -231,6 +233,7 @@ impl WheelInput {
 }
 /// Logical keyboard identity. Characters preserve the native logical key spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyboardKey {
     /// Logical character key, distinct from IME/text insertion.
     Character(String),
@@ -306,6 +309,7 @@ pub enum KeyboardKey {
 /// Layout-independent key position, named by the US keyboard position.
 /// Logical characters and text remain available separately in [`KeyEvent::key`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PhysicalKey {
     /// US A position.
     KeyA,
@@ -549,6 +553,7 @@ impl TextInsertInput {
 }
 /// Why a text input client's IME composition ended without a commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeCancelReason {
     /// The host cancelled composition: Escape, or the platform disabled the IME.
     Host,
@@ -566,6 +571,7 @@ pub enum ImeCancelReason {
 }
 /// IME composition change for a text input client.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeEvent {
     /// The composing (preedit) text changed. Display it at the client's caret, in
     /// place of its selection, without changing the document. Empty text clears the
@@ -614,6 +620,7 @@ pub struct InputResult {
 }
 /// Portable native cursor selection. A captured element's cursor wins during a gesture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cursor {
     /// Platform arrow.
     #[default]

@@ -66,6 +66,14 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 Public items need documentation (`missing_docs` is on). `rxui-draw` and `rxui-host`
 forbid unsafe code. RXUI denies it except in the Windows menu backend; draglet
 isolates native interop in its AppKit, Win32 and Wayland modules.
+Public error enums and RXUI's extensible input, semantic, docking, notification,
+role and theme-token enums use `#[non_exhaustive]`. Downstream matches must include
+a fallback, so adding an outcome or supported input does not break them.
+Keep closed value sets exhaustive: axes, sides, encodings, interaction phases,
+layout choices and control policies. Adding a value to one of those sets requires
+a breaking release. The drawing and drag crates keep their closed rendering and
+platform protocol choices exhaustive; their error enums are extensible.
+Review new enums against this distinction before release.
 When you fix a bug, add a test that fails without the fix.
 
 GPU cache tests are opt-in because hosted CI has no GPU. The manually dispatched

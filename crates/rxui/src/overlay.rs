@@ -78,6 +78,7 @@ pub enum PopoverPlacement {
 /// Why an overlay requests closing. The application owns open state and may reject
 /// dismissal. Outside presses are consumed rather than activating content behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DismissReason {
     /// Unprevented Escape.
     Escape,

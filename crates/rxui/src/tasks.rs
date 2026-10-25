@@ -42,6 +42,7 @@ pub trait TaskExecutor: Send + Sync + 'static {
 }
 /// Task setup or scheduling failure, before an accepted job starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SpawnError {
     /// Runtime has no executor/wakeup adapter.
     Unavailable,
@@ -72,6 +73,7 @@ impl Error for SpawnError {}
 /// Captured panic from task polling or a blocking job. Domain errors remain part
 /// of the future's ordinary output, for example TaskResult<Result<Data, ApiError>>.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TaskError {
     /// Task panicked; unwinding stayed outside the UI update callback.
     Panicked(String),

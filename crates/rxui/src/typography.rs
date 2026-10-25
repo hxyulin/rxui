@@ -105,6 +105,7 @@ pub enum TextOverflow {
 /// [`crate::Element::text_role`], which resolves the size and weight in the
 /// element's theme and follows theme switches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextRole {
     /// Small secondary text, such as hints and status bar items.
     Caption,

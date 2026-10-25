@@ -19,6 +19,7 @@ use taffy::{TaffyTree, prelude::*};
 
 /// Failure during description preparation, measurement, or input dispatch.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum UiError {
     /// Invalid overlay anchor coordinates, spacing or viewport margin.
     InvalidOverlay,
@@ -346,6 +347,7 @@ pub trait TextMeasure {
 
 /// Retained element kind, independent of user component types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ElementType {
     /// Horizontal flex container.
     Row,
@@ -471,6 +473,7 @@ pub struct UiStats {
 }
 /// Logical mouse input. Legacy short variants represent an unmodified primary mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PointerEvent {
     /// Pointer moved.
     Moved([f32; 2]),

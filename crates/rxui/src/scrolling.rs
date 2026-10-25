@@ -24,6 +24,7 @@ pub struct ScrollState {
 }
 /// Scroll reference resolution/command failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScrollError {
     /// No live binding exists in the source mount's UI; initialization has no implicit source.
     NoPlacement,

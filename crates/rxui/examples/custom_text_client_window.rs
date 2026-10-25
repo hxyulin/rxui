@@ -104,6 +104,7 @@ impl Scratch {
                 self.preedit = None;
                 self.notes = format!("Composition cancelled: {reason:?}");
             }
+            _ => {}
         }
     }
     /// Caret rectangle relative to the editor's border box.

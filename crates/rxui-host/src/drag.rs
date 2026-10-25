@@ -304,6 +304,7 @@ impl DragTracker {
 
 /// Failure before a captured drag starts.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DragStartError<E> {
     /// Host cannot promise reliable capture, cancellation, and native targeting.
     Unsupported,

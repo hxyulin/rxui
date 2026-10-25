@@ -6,6 +6,7 @@ use std::path::PathBuf;
 /// Failure after scheduling a desktop launch. Success means the OS accepted the
 /// launch request, not that a browser loaded a URL or another application read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DesktopError {
     /// The supplied URL has no URI scheme or contains control characters.
     InvalidUrl,
