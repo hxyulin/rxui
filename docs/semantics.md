@@ -147,6 +147,12 @@ updates retain the event's source window, including nested updates.
 
 ## AccessKit translation and custom hosts
 
+Use `accessibility_role(SemanticRole::Table)`, `TableRow` and `TableCell` to
+describe a table. Set `accessibility_row_index` on rows and cells, and
+`accessibility_column_index` on cells. Both indices start at zero and describe
+logical positions, including rows and columns outside a virtualized viewport.
+The semantic snapshot and AccessKit publication preserve these indices.
+
 `AccessKitTree` owns one placement's translation/publication cache and no window or
 GPU. Construct a separate cache for each Ui. `update(&ui, title, scale)` requires
 prepared geometry and a finite positive DPI scale. It returns a complete initial

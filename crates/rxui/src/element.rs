@@ -1351,6 +1351,20 @@ impl Element {
         self.semantics.get_or_insert_with(Default::default).level = Some(level);
         self
     }
+    /// Zero-based row index of a table row or cell, including virtualized rows.
+    pub fn accessibility_row_index(mut self, index: usize) -> Self {
+        self.semantics
+            .get_or_insert_with(Default::default)
+            .row_index = Some(index);
+        self
+    }
+    /// Zero-based column index of a table cell, including virtualized columns.
+    pub fn accessibility_column_index(mut self, index: usize) -> Self {
+        self.semantics
+            .get_or_insert_with(Default::default)
+            .column_index = Some(index);
+        self
+    }
     /// Numeric value and range for a slider, progress indicator or similar role.
     /// Values must be finite with `min <= max` and a positive step.
     pub fn accessibility_numeric_value(mut self, value: crate::NumericValue) -> Self {

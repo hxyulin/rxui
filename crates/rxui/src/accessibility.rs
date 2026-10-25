@@ -296,6 +296,12 @@ impl AccessKitTree {
             let id = self.ids[&semantic.id];
             reverse.insert(id, semantic.id);
             let mut node = Node::new(role(semantic.role));
+            if let Some(index) = semantic.row_index {
+                node.set_row_index(index);
+            }
+            if let Some(index) = semantic.column_index {
+                node.set_column_index(index);
+            }
             if let Some(size) = semantic.set_size {
                 node.set_size_of_set(size);
             }

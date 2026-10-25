@@ -167,12 +167,18 @@ pub(crate) struct Properties {
     pub action: Option<crate::Listener<SemanticAction>>,
     pub set_size: Option<usize>,
     pub position_in_set: Option<usize>,
+    pub row_index: Option<usize>,
+    pub column_index: Option<usize>,
 }
 /// Borrowed semantic snapshot for one retained element. It includes offscreen
 /// scroll children, but excludes display:none and accessibility-hidden subtrees.
 /// Coordinates are logical; native adapters apply the window's scale factor.
 #[derive(Debug)]
 pub struct SemanticNode<'a> {
+    /// Zero-based row index within a semantic table.
+    pub row_index: Option<usize>,
+    /// Zero-based column index within a semantic table.
+    pub column_index: Option<usize>,
     /// Total number of items, including unmounted virtual rows, on a list container.
     pub set_size: Option<usize>,
     /// Zero-based logical index of a mounted list item within the total set.

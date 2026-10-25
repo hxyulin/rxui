@@ -4182,6 +4182,8 @@ impl<T: View> Ui<T> {
                 focus: e.to_display(node.edit_value(), e.selection.focus),
             });
         Some(crate::SemanticNode {
+            row_index: properties.and_then(|p| p.row_index),
+            column_index: properties.and_then(|p| p.column_index),
             set_size: properties.and_then(|p| p.set_size),
             position_in_set: properties.and_then(|p| p.position_in_set),
             viewport_overlay: self.is_overlay(id),

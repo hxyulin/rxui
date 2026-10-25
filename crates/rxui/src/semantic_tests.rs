@@ -88,6 +88,47 @@ fn keyed(ui: &Ui<Page>, key: impl Into<Key>) -> ElementId {
     let key = key.into();
     ui.elements().find(|e| e.key == Some(&key)).unwrap().id
 }
+struct TablePage {
+    index: Option<usize>,
+}
+impl View for TablePage {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let mut cell = label("Cell").accessibility_role(SemanticRole::TableCell);
+        let mut row = row().accessibility_role(SemanticRole::TableRow);
+        if let Some(index) = self.index {
+            row = row.accessibility_row_index(index);
+            cell = cell
+                .accessibility_row_index(index)
+                .accessibility_column_index(0);
+        }
+        column()
+            .accessibility_role(SemanticRole::Table)
+            .child(row.child(cell))
+    }
+}
+#[test]
+fn table_indices_preserve_zero_and_follow_controlled_updates() {
+    let mut runtime = Runtime::new();
+    let root = runtime.update(|cx| cx.new(|_| TablePage { index: Some(0) }));
+    let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+    for index in [Some(0), Some(42), None] {
+        runtime.update(|cx| root.update(cx, |this, _| this.index = index));
+        ui.prepare(&mut runtime, [400., 400.], &mut Measure)
+            .unwrap();
+        let cell = ui
+            .semantics()
+            .find(|n| n.role == SemanticRole::TableCell)
+            .unwrap();
+        assert_eq!(cell.row_index, index);
+        assert_eq!(cell.column_index, index.map(|_| 0));
+        let row = ui
+            .semantics()
+            .find(|n| n.role == SemanticRole::TableRow)
+            .unwrap();
+        assert_eq!(row.row_index, index);
+        assert_eq!(row.column_index, None);
+    }
+}
 #[test]
 fn snapshots_infer_names_roles_values_and_exclude_hidden_subtrees_without_hiding_paint() {
     let (_, _, ui, _) = setup();
@@ -458,6 +499,33 @@ fn custom_widget_semantics_expose_state_and_route_assistive_actions() {
 mod accesskit_tests {
     use super::*;
     use accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
+    #[test]
+    fn table_indices_reach_accesskit_and_clear_after_update() {
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| TablePage { index: Some(0) }));
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        let mut cache = AccessKitTree::new();
+        for index in [Some(0), Some(42), None] {
+            runtime.update(|cx| root.update(cx, |this, _| this.index = index));
+            ui.prepare(&mut runtime, [400., 400.], &mut Measure)
+                .unwrap();
+            let update = cache.update(&ui, "Table", 1.).unwrap().unwrap();
+            let cell = update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == accesskit::Role::Cell)
+                .unwrap();
+            assert_eq!(cell.1.row_index(), index);
+            assert_eq!(cell.1.column_index(), index.map(|_| 0));
+            let row = update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == accesskit::Role::Row)
+                .unwrap();
+            assert_eq!(row.1.row_index(), index);
+            assert_eq!(row.1.column_index(), None);
+        }
+    }
     struct Changes;
     impl accesskit_consumer::TreeChangeHandler for Changes {
         fn node_added(&mut self, _: &accesskit_consumer::NodeRef) {}
