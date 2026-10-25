@@ -361,6 +361,8 @@ pub struct ViewContext<'a, T: 'static> {
     scroll_dependencies: RefCell<Vec<crate::ScrollHandle>>,
     wakeup: Cell<Option<std::time::Duration>>,
     committed: bool,
+    mount_hook: RefCell<Option<crate::runtime::LifecycleHook>>,
+    unmount_hook: RefCell<Option<crate::runtime::LifecycleHook>>,
 }
 impl<T> sealed::Sealed for ViewContext<'_, T> {}
 impl<T> ReadContext for ViewContext<'_, T> {
@@ -401,6 +403,8 @@ impl<'a, T> ViewContext<'a, T> {
             scroll_dependencies: RefCell::new(Vec::new()),
             wakeup: Cell::new(None),
             committed: false,
+            mount_hook: RefCell::new(None),
+            unmount_hook: RefCell::new(None),
         }
     }
     /// Captures a weak task scope for this placement. Starting work requires a
@@ -513,6 +517,22 @@ impl<'a, T> ViewContext<'a, T> {
     /// ```
     pub fn request_animation_frame(&self) {
         self.runtime.frames.borrow_mut().0.insert(self.id);
+    }
+    /// Runs once at a flush after this placement's first successful evaluation.
+    /// Register during the first evaluation. Re-evaluations do not run it again,
+    /// and removing the placement before the flush cancels the callback.
+    /// Callbacks run after view borrows end and can update application state.
+    pub fn on_mount(&self, callback: impl FnOnce(&mut AppContext<'_>) + 'static) {
+        *self.mount_hook.borrow_mut() = Some(Box::new(callback));
+    }
+    /// Runs at a flush after the last reference to this placement is released.
+    /// Each successful evaluation replaces the previous callback; omitting this
+    /// hook clears it. Failed evaluations preserve the previous callback.
+    /// Capture resources to release or state handles to update. Avoid capturing
+    /// this placement's own `Mount`, which would keep it alive.
+    /// `Runtime::synchronize` alone never invokes the callback.
+    pub fn on_unmount(&self, callback: impl FnOnce(&mut AppContext<'_>) + 'static) {
+        *self.unmount_hook.borrow_mut() = Some(Box::new(callback));
     }
     /// Requests evaluation at `deadline`, using the same monotonic origin as
     /// [`Self::frame_time`] and `Runtime::begin_frame`. Multiple calls in one
@@ -647,7 +667,22 @@ impl<'a, T> ViewContext<'a, T> {
         } else {
             wakeups.remove(&self.id);
         }
+        drop(wakeups);
         self.committed = true;
+        if let Some(life) = self.mount.upgrade() {
+            if !life.initialized.replace(true)
+                && let Some(callback) = self.mount_hook.get_mut().take()
+            {
+                let mount = self.mount.clone();
+                self.runtime.defer(move |cx| {
+                    if mount.upgrade().is_some() {
+                        callback(cx);
+                    }
+                });
+            }
+            let previous = life.unmount.replace(self.unmount_hook.get_mut().take());
+            drop(previous);
+        }
     }
 }
 impl<T> Drop for ViewContext<'_, T> {

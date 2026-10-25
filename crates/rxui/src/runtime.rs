@@ -11,6 +11,7 @@ use std::{
 };
 
 type EffectFn = dyn FnOnce(&mut AppContext<'_>);
+pub(crate) type LifecycleHook = Box<EffectFn>;
 type ObserverFn = dyn Fn(&mut AppContext<'_>);
 enum Effect {
     Deferred(Box<EffectFn>),
@@ -21,6 +22,7 @@ pub(crate) enum Release {
     Entity(EntityId),
     Mount(MountId),
     Subscription(EntityId, u64),
+    Unmount(LifecycleHook),
 }
 struct Slot {
     generation: u64,
@@ -453,11 +455,17 @@ impl<T> Mount<T> {
 pub(crate) struct MountLife {
     pub(crate) id: MountId,
     runtime: Weak<RuntimeInner>,
+    pub(crate) initialized: Cell<bool>,
+    pub(crate) unmount: RefCell<Option<LifecycleHook>>,
 }
 impl Drop for MountLife {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.upgrade() {
-            runtime.releases.borrow_mut().push(Release::Mount(self.id));
+            let mut releases = runtime.releases.borrow_mut();
+            releases.push(Release::Mount(self.id));
+            if let Some(callback) = self.unmount.get_mut().take() {
+                releases.push(Release::Unmount(callback));
+            }
         }
     }
 }
@@ -595,6 +603,8 @@ impl RuntimeInner {
         let life = Rc::new(MountLife {
             id,
             runtime: Rc::downgrade(self),
+            initialized: Cell::new(false),
+            unmount: RefCell::new(None),
         });
         self.state.borrow_mut().mounts.insert(
             id,
@@ -749,6 +759,9 @@ impl RuntimeInner {
             let mut disposed_owners = HashSet::new();
             for release in releases {
                 match release {
+                    Release::Unmount(callback) => {
+                        state.effects.push_back(Effect::Deferred(callback));
+                    }
                     Release::Entity(id) => {
                         let Some(slot) = state.slots.get_mut(id.slot) else {
                             continue;

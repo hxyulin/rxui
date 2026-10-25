@@ -5,6 +5,16 @@ element descriptions. A View returns `impl IntoElement`; row, column, label, but
 description. Entity-backed children are erased only at component boundaries.
 There is no separately boxed object for every style property.
 
+`ViewContext::on_mount` registers work for the next runtime flush after the first
+successful evaluation of a placement. It runs once per placement, including when
+the same entity appears in multiple windows. Removal before that flush cancels it.
+`ViewContext::on_unmount` registers cleanup for a flush after the placement's last
+mount reference is released. Each successful evaluation replaces that cleanup;
+omitting it clears the callback. Failed evaluations preserve the previous cleanup.
+Both callbacks receive `AppContext`, so they can update captured state handles
+after view borrows end. `synchronize` only queues cleanup; `flush` runs it.
+Capture resources or entity handles, rather than the placement's own `Mount`.
+
 ```rust
 use rxui::prelude::*;
 

@@ -14,6 +14,54 @@ fn setup<T: 'static>(value: T) -> (Runtime, Entity<T>, Mount<T>) {
     });
     (runtime, entity, mount)
 }
+#[test]
+fn lifecycle_hooks_run_at_flush_once_per_placement_and_use_latest_successful_evaluation() {
+    let (mut runtime, _, mount) = setup(());
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    for version in 0..2 {
+        runtime
+            .evaluate(&mount, |_, cx| {
+                let log = events.clone();
+                cx.on_mount(move |_| log.borrow_mut().push(("mount", version)));
+                let log = events.clone();
+                cx.on_unmount(move |_| log.borrow_mut().push(("unmount", version)));
+            })
+            .unwrap();
+    }
+    assert!(events.borrow().is_empty());
+    runtime.flush().unwrap();
+    assert_eq!(*events.borrow(), [("mount", 0)]);
+    let failed: Result<(), AccessError> = runtime.evaluate_checked(&mount, |_, cx| {
+        let events = events.clone();
+        cx.on_unmount(move |_| events.borrow_mut().push(("failed", 0)));
+        Err(AccessError::Borrowed)
+    });
+    assert!(failed.is_err());
+    let clone = mount.clone();
+    drop(mount);
+    runtime.flush().unwrap();
+    assert_eq!(events.borrow().len(), 1);
+    drop(clone);
+    runtime.synchronize();
+    assert_eq!(events.borrow().len(), 1);
+    runtime.flush().unwrap();
+    assert_eq!(*events.borrow(), [("mount", 0), ("unmount", 1)]);
+}
+#[test]
+fn lifecycle_mount_cancels_before_flush_and_unmount_can_update_retained_state() {
+    let (mut runtime, owner, mount) = setup(0);
+    runtime
+        .evaluate(&mount, |_, cx| {
+            let mounted_owner = owner.clone();
+            cx.on_mount(move |cx| mounted_owner.update(cx, |n, _| *n += 100));
+            let unmounted_owner = owner.clone();
+            cx.on_unmount(move |cx| unmounted_owner.update(cx, |n, _| *n += 1));
+        })
+        .unwrap();
+    drop(mount);
+    runtime.flush().unwrap();
+    assert_eq!(runtime.update(|cx| *owner.read(cx)), 1);
+}
 
 #[test]
 fn immediate_mutation_returns_data_and_coalesces_dirty_mounts() {
