@@ -650,6 +650,70 @@ mod tests {
     }
     #[test]
     #[ignore = "requires a native GPU; run with --features native -- --ignored"]
+    fn cursor_and_mouse_events_scale_positions_activate_and_cancel_on_focus_loss() {
+        use rxui_host::winit::{dpi::PhysicalPosition, event::DeviceId};
+        let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let mut test = crate::testing::tests::form(&graphics);
+        let bounds = test.element("increment").unwrap().unwrap().bounds;
+        let point = [bounds.x + bounds.width / 2., bounds.y + bounds.height / 2.];
+        let metrics = WindowMetrics::new(PhysicalSize::new(320, 240), 2.).unwrap();
+        let mut input = WindowInput::new();
+        let (runtime, ui, painter) = test.parts();
+        let mut send = |input: &mut WindowInput, event: WindowEvent| {
+            input.handle(runtime, ui, painter, metrics, &event).unwrap()
+        };
+        send(
+            &mut input,
+            WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: PhysicalPosition::new(f64::from(point[0]) * 2., f64::from(point[1]) * 2.),
+            },
+        );
+        assert_eq!(input.cursor_position(2.), point);
+        for button in [MouseButton::Right, MouseButton::Middle, MouseButton::Left] {
+            for state in [ElementState::Pressed, ElementState::Released] {
+                send(
+                    &mut input,
+                    WindowEvent::MouseInput {
+                        device_id: DeviceId::dummy(),
+                        state,
+                        button,
+                    },
+                );
+                assert_eq!(
+                    input.buttons.contains(input_button(button)),
+                    state == ElementState::Pressed
+                );
+            }
+        }
+        send(
+            &mut input,
+            WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+            },
+        );
+        send(&mut input, WindowEvent::Focused(false));
+        assert!(!input.buttons.any());
+        send(
+            &mut input,
+            WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state: ElementState::Released,
+                button: MouseButton::Left,
+            },
+        );
+        send(
+            &mut input,
+            WindowEvent::CursorLeft {
+                device_id: DeviceId::dummy(),
+            },
+        );
+        assert_eq!(test.read(|form| form.count), 1);
+    }
+    #[test]
+    #[ignore = "requires a native GPU; run with --features native -- --ignored"]
     fn resilience_focus_loss_dispatches_every_release_after_listener_errors() {
         use crate::{Dispatch, IntoElement, KeyInput, Listener, PointerInput, ViewContext, column};
         #[derive(Default)]

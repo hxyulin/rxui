@@ -23,6 +23,23 @@ See [wgpu embedding](wgpu-embedding.md) for application-owned GPU integration.
 
 ## Remaining production work
 
+Issue #1's native-window checks remain pending. On 2026-10-25, the macOS desktop
+reported `CGSSessionScreenIsLocked = true`; the opacity example exposed no window
+and screen capture was black. Headless Metal tests do not verify these checks:
+
+- Remove the retained `as_wgpu()` glyph-state workaround temporarily, run
+  `opacity_window`, cycle opacity and nesting, and check the caption and warning
+  text. Remove the workaround permanently only after that check passes.
+- Drive `ViewContext::request_animation_frame` in an actual native window and
+  confirm redraws continue until the view stops requesting frames.
+- Check `WindowInput::sync_window` cursor changes and IME enablement, candidate
+  placement, focus changes and composition reset in an actual native window.
+
+Cursor and mouse-button event translation now has a regression test using
+winit's safe `DeviceId::dummy()`. The seven window-input tests pass on headless
+Metal, including physical-to-logical scaling, primary/secondary/middle buttons,
+activation, focus-loss cancellation and IME event routing.
+
 - Automatic device/resource rebuild after device loss is not provided. The error
   hook receives the fatal diagnostic before clean shutdown. Restart with a fresh
   GraphicsContext and rebuild surfaces, UiPainter/text atlases, prepared text/draw
