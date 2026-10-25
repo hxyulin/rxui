@@ -1427,10 +1427,6 @@ impl UiPainter {
                         .get(&element.id)
                         .ok_or(UiError::InvalidGeometry)?;
                     let color = appearance.color;
-                    // Native Metal can drop later retained glyph draws when cached
-                    // pass bindings survive mixed-renderer/opacity transitions.
-                    // Reapply text state; retain shaping, atlas and geometry caches.
-                    let _ = paint.pass().as_wgpu();
                     let origin = text_origin;
                     if let Some(prepared) = &resource.prepared {
                         paint.draw_text(prepared, TextDraw::new(origin).color(color))?;

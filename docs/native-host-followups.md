@@ -23,13 +23,14 @@ See [wgpu embedding](wgpu-embedding.md) for application-owned GPU integration.
 
 ## Remaining production work
 
-Issue #1's native-window checks remain pending. On 2026-10-25, the macOS desktop
-reported `CGSSessionScreenIsLocked = true`; the opacity example exposed no window
-and screen capture was black. Headless Metal tests do not verify these checks:
+Issue #1's Metal glyph check passed on 2026-10-25 on Apple M5 Max, macOS 27.0.1,
+at 2× display scale. With the `as_wgpu()` workaround removed, the native
+`opacity_window` example kept its caption and warning visible at 0%, 25%, 50%,
+75% and 100% opacity, with nesting both enabled and disabled. The workaround
+has been removed. [Native capture](images/issue-1-opacity-native.png).
 
-- Remove the retained `as_wgpu()` glyph-state workaround temporarily, run
-  `opacity_window`, cycle opacity and nesting, and check the caption and warning
-  text. Remove the workaround permanently only after that check passes.
+Other native-window checks:
+
 - Drive `ViewContext::request_animation_frame` in an actual native window and
   confirm redraws continue until the view stops requesting frames.
 - Check `WindowInput::sync_window` cursor changes and IME enablement, candidate
