@@ -1233,13 +1233,24 @@ impl UiPainter {
                     if let Some(color) = appearance.background {
                         paint.draw_shape(ShapeDraw::rounded_rect_corners(rect, radii, color))?;
                     }
-                    if let Some(color) = appearance.border_color {
+                    let colors = appearance
+                        .border_colors
+                        .map(|c| c.or(appearance.border_color));
+                    if colors.iter().any(Option::is_some) {
                         let [left, right, top, bottom] = element.border;
-                        if left == right && left == top && left == bottom {
+                        if left == right
+                            && left == top
+                            && left == bottom
+                            && colors.iter().all(|c| *c == colors[0])
+                        {
                             if left > 0. {
                                 paint.draw_shape(
-                                    ShapeDraw::rounded_rect_corners(rect, radii, color)
-                                        .stroke(Stroke::new(left).inside()),
+                                    ShapeDraw::rounded_rect_corners(
+                                        rect,
+                                        radii,
+                                        colors[0].unwrap(),
+                                    )
+                                    .stroke(Stroke::new(left).inside()),
                                 )?;
                             }
                         } else {
@@ -1250,7 +1261,7 @@ impl UiPainter {
                             } else {
                                 paint.transformed(Transform2D::IDENTITY)?
                             };
-                            for edge in [
+                            for (edge, color) in [
                                 Rect::new(
                                     bounds.x,
                                     bounds.y,
@@ -1270,8 +1281,14 @@ impl UiPainter {
                                     bounds.width,
                                     bottom.min(bounds.height),
                                 ),
-                            ] {
-                                if edge.width > 0. && edge.height > 0. {
+                            ]
+                            .into_iter()
+                            .zip([colors[3], colors[1], colors[0], colors[2]])
+                            {
+                                if edge.width > 0.
+                                    && edge.height > 0.
+                                    && let Some(color) = color
+                                {
                                     paint.fill_rect(edge, color)?;
                                 }
                             }

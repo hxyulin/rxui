@@ -431,6 +431,11 @@ impl Interpolate for crate::ResolvedPaint {
             color: self.color.interpolate(&to.color, t),
             background: self.background.interpolate(&to.background, t),
             border_color: self.border_color.interpolate(&to.border_color, t),
+            border_colors: std::array::from_fn(|i| {
+                self.border_colors[i]
+                    .or(self.border_color)
+                    .interpolate(&to.border_colors[i].or(to.border_color), t)
+            }),
             radii: std::array::from_fn(|i| lerp(self.radii[i], to.radii[i], t).max(0.)),
             focus_color: self.focus_color.interpolate(&to.focus_color, t),
             focus_width: lerp(self.focus_width, to.focus_width, t).max(0.),

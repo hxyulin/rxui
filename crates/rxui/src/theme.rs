@@ -932,6 +932,7 @@ pub struct PaintStyle {
     pub(crate) color: Option<StyleColor>,
     pub(crate) background: Option<Option<StyleColor>>,
     pub(crate) border_color: Option<Option<StyleColor>>,
+    pub(crate) border_colors: [Option<StyleColor>; 4],
     pub(crate) radii: Option<[f32; 4]>,
     pub(crate) focus_color: Option<StyleColor>,
     pub(crate) focus_width: Option<f32>,
@@ -1092,11 +1093,24 @@ impl PaintStyle {
     /// Border color; widths are configured on the element's layout.
     pub fn border_color(mut self, color: impl Into<StyleColor>) -> Self {
         self.border_color = Some(Some(color.into()));
+        self.border_colors = [None; 4];
+        self
+    }
+    /// Colors of the top, right, bottom and left border sides. Widths come from layout.
+    pub fn border_colors(
+        mut self,
+        top: impl Into<StyleColor>,
+        right: impl Into<StyleColor>,
+        bottom: impl Into<StyleColor>,
+        left: impl Into<StyleColor>,
+    ) -> Self {
+        self.border_colors = [top.into(), right.into(), bottom.into(), left.into()].map(Some);
         self
     }
     /// Hide border painting while preserving layout widths.
     pub fn no_border(mut self) -> Self {
         self.border_color = Some(None);
+        self.border_colors = [None; 4];
         self
     }
     /// Uniform corner radius. A clipping element also rounds its descendant painting.
@@ -1166,6 +1180,14 @@ impl PaintStyle {
         self
     }
     pub(crate) fn merge(&mut self, patch: Self) {
+        if patch.border_color.is_some() {
+            self.border_colors = [None; 4];
+        }
+        for (side, color) in self.border_colors.iter_mut().zip(patch.border_colors) {
+            if color.is_some() {
+                *side = color;
+            }
+        }
         macro_rules! merge { ($($field:ident),*) => { $(if patch.$field.is_some() { self.$field=patch.$field; })* }; }
         merge!(
             color,
@@ -1194,6 +1216,7 @@ impl PaintStyle {
             self.preedit,
         ]
         .into_iter()
+        .chain(self.border_colors)
         .flatten()
         .any(|c| !c.valid())
             || self.shadow.flatten().is_some_and(|s| !s.valid())
@@ -1218,6 +1241,12 @@ impl PaintStyle {
         }
         if let Some(c) = self.border_color {
             paint.border_color = c.map(|c| c.resolve(theme));
+            paint.border_colors = [None; 4];
+        }
+        for (side, color) in paint.border_colors.iter_mut().zip(self.border_colors) {
+            if let Some(color) = color {
+                *side = Some(color.resolve(theme));
+            }
         }
         if let Some(v) = self.radii {
             paint.radii = v;
@@ -1266,6 +1295,9 @@ pub struct ResolvedPaint {
     pub background: Option<Color>,
     /// Optional border color; resolved widths are exposed by ElementInfo::border.
     pub border_color: Option<Color>,
+    /// Optional overrides for top, right, bottom and left border colors. Missing
+    /// sides use `border_color`.
+    pub border_colors: [Option<Color>; 4],
     /// Corner radii, clockwise from the top-left. A clipping element also rounds its
     /// descendant painting by these radii, inset by its border and padding.
     pub radii: [f32; 4],
@@ -1308,6 +1340,7 @@ impl ResolvedPaint {
             color,
             background: None,
             border_color: None,
+            border_colors: [None; 4],
             radii: [0.; 4],
             focus_color: c.focus,
             focus_width: theme.sizes().focus_width,

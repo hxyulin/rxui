@@ -118,7 +118,9 @@ width, height or border builder; a raw assignment of an identical value is
 indistinguishable from leaving that field untouched. Unrelated Taffy changes keep
 the themed padding/dimension defaults. `border_top`, `border_right`, `border_bottom`
 and `border_left` set one side's width and `border_color` sets the color of every
-side. Nonuniform borders are painted as edge strips clipped to the rounded outer
+side. `border_colors(top, right, bottom, left)` sets independent colors, including
+theme tokens. State styles can override them, and `border_color` or `no_border`
+replaces earlier side colors. Nonuniform borders are painted as edge strips clipped to the rounded outer
 contour, so their inner contour stays square; uniform borders follow the radii on
 both contours. `corner_radii(top_left, top_right, bottom_right, bottom_left)` sets
 each corner; `radius` sets all four.

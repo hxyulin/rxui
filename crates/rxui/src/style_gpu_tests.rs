@@ -166,6 +166,38 @@ fn rounded_clipping_containers_round_descendant_painting() {
 
 struct Typography;
 struct NestedRoundedClips;
+struct BorderColors;
+impl View for BorderColors {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column().size(40., 40.).border(4., [1.; 4]).border_colors(
+            [1., 0., 0., 1.],
+            [0., 1., 0., 1.],
+            [0., 0., 1., 1.],
+            [1., 1., 1., 1.],
+        )
+    }
+}
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn border_colors_paint_each_side_independently() {
+    pollster::block_on(async {
+        let graphics = GraphicsContext::headless().await.unwrap();
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| BorderColors));
+        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        let mut painter = UiPainter::with_graphics(&graphics);
+        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, [40, 40]);
+        for (x, y, color) in [
+            (20, 1, [255, 0, 0, 255]),
+            (38, 20, [0, 255, 0, 255]),
+            (20, 38, [0, 0, 255, 255]),
+            (1, 20, [255; 4]),
+        ] {
+            assert_eq!(pixel(&pixels, 40, x, y), color);
+        }
+        assert_eq!(pixel(&pixels, 40, 20, 20), [0, 0, 0, 255]);
+    });
+}
 impl View for NestedRoundedClips {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
         column()

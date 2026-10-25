@@ -910,6 +910,17 @@ impl Element {
         self.paint = self.paint.border_color(color);
         self
     }
+    /// Colors of the top, right, bottom and left border sides, literal or theme-bound.
+    pub fn border_colors(
+        mut self,
+        top: impl Into<StyleColor>,
+        right: impl Into<StyleColor>,
+        bottom: impl Into<StyleColor>,
+        left: impl Into<StyleColor>,
+    ) -> Self {
+        self.paint = self.paint.border_colors(top, right, bottom, left);
+        self
+    }
     /// Uniform painted corner radius. Rounds descendant painting and hit testing
     /// on a clipping element.
     pub fn radius(mut self, radius: f32) -> Self {

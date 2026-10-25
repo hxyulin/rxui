@@ -329,6 +329,37 @@ fn rounded_clip_hit_testing_fits_radii_and_keeps_half_open_edges() {
     assert!(!clip.contains([50., 60.]));
 }
 #[test]
+fn border_colors_resolve_tokens_and_uniform_patches_replace_side_colors() {
+    let colors = [
+        ThemeColor::Accent,
+        ThemeColor::Text,
+        ThemeColor::Danger,
+        ThemeColor::Border,
+    ];
+    let (_, _, ui) = mount(
+        column()
+            .key("sides")
+            .border_colors(colors[0], colors[1], colors[2], colors[3]),
+    );
+    assert_eq!(
+        keyed(&ui, "sides").paint.border_colors,
+        colors.map(|c| Some(StyleColor::from(c).resolve(ui.theme())))
+    );
+    let mut style = PaintStyle::new().border_colors([1.; 4], [1.; 4], [1.; 4], [1.; 4]);
+    style.merge(PaintStyle::new().border_color([0., 1., 0., 1.]));
+    assert_eq!(style.border_colors, [None; 4]);
+    let mut paint = keyed(&ui, "sides").paint;
+    PaintStyle::new().no_border().apply(ui.theme(), &mut paint);
+    assert_eq!(paint.border_color, None);
+    assert_eq!(paint.border_colors, [None; 4]);
+    assert!(
+        column()
+            .border_colors([f32::NAN; 4], [1.; 4], [1.; 4], [1.; 4])
+            .validate()
+            .is_err()
+    );
+}
+#[test]
 fn corner_radii_and_single_side_borders_resolve_and_lay_out() {
     let (_, _, ui) = mount(
         column()
