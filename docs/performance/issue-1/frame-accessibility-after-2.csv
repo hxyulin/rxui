@@ -1,0 +1,17 @@
+operation,rows,samples,iterations_per_sample,median_us,p95_us
+idle,100,20,20,0.373,0.379
+idle_encode,100,20,20,15.258,15.488
+hover_move,100,20,20,1.319,1.331
+pointer_listener_move,100,20,20,1.117,1.121
+wheel_scroll,100,20,20,35.452,37.071
+type_character,100,20,20,36.240,36.681
+theme_switch,100,20,20,20.281,20.433
+opacity_animation,100,20,20,28.131,28.279
+idle,1000,20,20,0.371,0.381
+idle_encode,1000,20,20,32.390,38.017
+hover_move,1000,20,20,3.704,6.369
+pointer_listener_move,1000,20,20,3.742,4.194
+wheel_scroll,1000,20,20,228.967,233.850
+type_character,1000,20,20,222.152,226.444
+theme_switch,1000,20,20,160.456,167.071
+opacity_animation,1000,20,20,212.785,218.275

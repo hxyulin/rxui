@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-25",
+  "baseline": "40125ea",
+  "after": "The commit containing this report; source hashes below identify the measured code.",
+  "machine": "Apple M5 Max, macOS 27.0.1 (26A434), Metal",
+  "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "profile": "optimized bench",
+  "commands": [
+    "cargo bench -p rxui --bench text --features rendering,accessibility --locked",
+    "cargo bench -p rxui --bench frame --features rendering,accessibility --locked -- --accessibility"
+  ],
+  "sampling": "Three alternating before/after runs of the unchanged benchmark executables; each CSV records its samples and iterations.",
+  "notes": [
+    "Shared interactive machine; other projects may be building. No CPU affinity or load isolation.",
+    "Recorded after clearing inconsistent local learned build state; failed preliminary runs are excluded.",
+    "CPU timings exclude GPU submission, presentation and native event-loop bookkeeping."
+  ],
+  "sha256": {
+    "Cargo.lock": "1d9a7ceb0dbef0da3aa9b709aefd6d909a770d87715ab3f60d4d6b2b28a5082c",
+    "crates/rxui/benches/frame.rs": "9f1acb970f688b7d26f661030146a5bc79553eae895bbdd5575b01517f245af7",
+    "crates/rxui/benches/text.rs": "7ecd6ddb51842bc69ec609d07fc3c669e4b9e276afc00afd821c0ab7755f0553",
+    "crates/rxui/src/accessibility.rs": "2366e72ffdc02f27aa000ba8902a2249c447443216f2b2791664234807cc823b",
+    "crates/rxui/src/ui.rs": "6186a7d56617c01d5433bef1968c36c9f10add7ee678c9e6eee419e2b7b01439",
+    "crates/rxui/src/native.rs": "0eb580abd8535012b0821b59355ef9b339e7b8a3b3008c6d5f7660ff71b9b1a8",
+    "crates/rxui-draw/src/text/buffer.rs": "7a24a43f1b4cee3c87dc7a8f1dc77656c1ff545a1fed5f30d39861dba735712a"
+  }
+}

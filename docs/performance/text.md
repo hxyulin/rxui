@@ -3,6 +3,8 @@
 Historical report: these measurements predate the drawing/host port into RXUI.
 Astrelis references describe the measured revision, not a current dependency.
 See [wgpu embedding](../wgpu-embedding.md) for the current integration.
+The [issue #1 follow-up](issue-1.md) records the current first-measurement change
+and its warm editing measurements.
 
 Recorded 2026-10-10 on Apple M3 Pro/macOS 27.0.1, Metal, Rust 1.99.0, optimized
 Cargo bench profile, on the `feat/text` branch. [Metadata and source

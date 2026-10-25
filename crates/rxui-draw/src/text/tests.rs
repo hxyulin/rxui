@@ -701,6 +701,31 @@ fn measurement_matches_configured_widths_without_replacing_the_snapshot() {
         [0., 56.]
     );
 }
+#[test]
+fn first_measurement_does_not_build_an_unconstrained_glyph_snapshot() {
+    let mut system = system();
+    let mut buffer = TextBuffer::new();
+    buffer
+        .set_text("Many words that wrap onto several lines", style())
+        .unwrap();
+    let size = buffer.measure(&mut system, Some(90.)).unwrap();
+    assert!(!buffer.has_full_snapshot());
+    assert_eq!(buffer.width(), None);
+    buffer.set_width(Some(90.)).unwrap();
+    let snapshot = buffer.layout(&mut system).unwrap();
+    near(size[0], snapshot.size()[0]);
+    near(size[1], snapshot.size()[1]);
+    buffer.measure(&mut system, Some(45.)).unwrap();
+    assert!(Arc::ptr_eq(&snapshot, &buffer.layout(&mut system).unwrap()));
+    buffer
+        .set_text("Changed words still wrap across several lines", style())
+        .unwrap();
+    let size = buffer.measure(&mut system, Some(90.)).unwrap();
+    assert!(buffer.has_full_snapshot());
+    let snapshot = buffer.layout(&mut system).unwrap();
+    near(size[0], snapshot.size()[0]);
+    near(size[1], snapshot.size()[1]);
+}
 
 #[test]
 fn shaping_strategy_changes_rebuild_paragraphs_and_retain_old_snapshots() {

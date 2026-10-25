@@ -112,6 +112,9 @@ commits, in order:
 
 ## Remaining costs and limits
 
+The [issue #1 follow-up](issue-1.md) records current AccessKit encoding and native
+mount bookkeeping changes, with new measurements and raw runs.
+
 - AccessKit encoding uses per-node description revisions and retained state/geometry
   keys. Unchanged nodes reuse their published encoding, including text runs.
   A changed leaf beside 1,000 retained labels encodes fewer than ten nodes.

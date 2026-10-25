@@ -545,7 +545,11 @@ mod accesskit_tests {
             .unwrap();
         for (id, node) in fresh.nodes {
             assert_eq!(
-                consumer.state().node_by_tree_local_id(id, TreeId::ROOT).unwrap().data(),
+                consumer
+                    .state()
+                    .node_by_tree_local_id(id, TreeId::ROOT)
+                    .unwrap()
+                    .data(),
                 &node
             );
         }

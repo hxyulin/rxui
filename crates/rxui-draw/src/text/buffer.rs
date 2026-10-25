@@ -38,6 +38,11 @@ pub struct TextBuffer {
     text_dirty: bool,
     layout_dirty: bool,
     cached: Option<Arc<TextLayout>>,
+    /// Last width used for a complete drawable snapshot. Measurement at that
+    /// configured width can prepare the next frame's snapshot directly.
+    last_layout_width: Option<Option<f32>>,
+    glyph_capacity: usize,
+    backend_layout_dirty: bool,
     viewport_cached: Option<Arc<TextLayout>>,
     // Sizes at other widths for the current snapshot, most recent last.
     measured: Vec<(Option<u32>, [f32; 2])>,
@@ -72,6 +77,9 @@ impl TextBuffer {
             text_dirty: true,
             layout_dirty: true,
             cached: None,
+            last_layout_width: None,
+            glyph_capacity: 0,
+            backend_layout_dirty: true,
             viewport_cached: None,
             measured: Vec::new(),
         }
@@ -256,9 +264,8 @@ impl TextBuffer {
         system: &mut TextSystem,
         visible: Option<Range<f32>>,
     ) -> Result<Arc<TextLayout>, TextError> {
-        let source = (system.id, system.generation);
-        let changed = self.evaluated_system != Some(source) || self.layout_dirty || self.text_dirty;
-        if !changed {
+        self.prepare(system)?;
+        {
             let cached = if visible.is_some() {
                 &self.viewport_cached
             } else {
@@ -271,6 +278,16 @@ impl TextBuffer {
             }
         }
         profiling::scope!("rxui_draw::TextBuffer::layout");
+        self.snapshot(system, visible)
+    }
+    /// Apply content and style changes without laying out at the configured width.
+    /// Measurement shapes paragraphs directly at the requested width instead.
+    fn prepare(&mut self, system: &mut TextSystem) -> Result<(), TextError> {
+        let source = (system.id, system.generation);
+        let changed = self.evaluated_system != Some(source) || self.layout_dirty || self.text_dirty;
+        if !changed {
+            return Ok(());
+        }
         if system.backend.db().is_empty() && self.text.chars().any(|c| c != '\r' && c != '\n') {
             return Err(TextError::NoFonts);
         }
@@ -314,13 +331,25 @@ impl TextBuffer {
                 line.set_align(self.align.backend());
             }
         }
+        self.cached = None;
+        self.viewport_cached = None;
+        self.measured.clear();
+        self.evaluated_system = Some(source);
+        self.text_dirty = false;
+        self.layout_dirty = false;
+        self.backend_layout_dirty = true;
+        Ok(())
+    }
+    fn snapshot(
+        &mut self,
+        system: &mut TextSystem,
+        visible: Option<Range<f32>>,
+    ) -> Result<Arc<TextLayout>, TextError> {
         let options = SnapshotOptions {
             minimum: self.minimum_line_metrics,
             viewport: visible.clone(),
             glyph_capacity: if visible.is_none() {
-                self.cached
-                    .as_ref()
-                    .map_or(0, |layout| layout.glyphs().len().min(self.text.len()))
+                self.glyph_capacity.min(self.text.len())
             } else {
                 0
             },
@@ -338,8 +367,9 @@ impl TextBuffer {
                 options,
             )?
         } else {
-            if changed {
+            if self.backend_layout_dirty {
                 self.backend.shape_until_scroll(&mut system.backend, false);
+                self.backend_layout_dirty = false;
             }
             snapshot(
                 &self.backend,
@@ -351,19 +381,13 @@ impl TextBuffer {
             )?
         };
         let layout = Arc::new(layout);
-        if changed {
-            self.cached = None;
-            self.viewport_cached = None;
-            self.measured.clear();
-        }
         if visible.is_some() {
             self.viewport_cached = Some(layout.clone());
         } else {
             self.cached = Some(layout.clone());
+            self.last_layout_width = Some(self.width);
+            self.glyph_capacity = layout.glyphs().len();
         }
-        self.evaluated_system = Some(source);
-        self.text_dirty = false;
-        self.layout_dirty = false;
         Ok(layout)
     }
 }
@@ -372,11 +396,12 @@ impl TextBuffer {
     /// Content size `[width, height]` when wrapped at `width` (`None` is unconstrained),
     /// matching [`TextLayout::size`] of a buffer configured with that width.
     ///
-    /// Evaluates the configured snapshot first if needed (see [`Self::layout`]), then
-    /// lays out its shaped runs at `width` without reshaping, building glyph snapshots,
-    /// or changing [`Self::width`] or the snapshot returned by [`Self::layout`]. The
-    /// configured width reads the snapshot; the last few other widths are cached until
-    /// the next change. Wrapping and paragraph alignment apply as configured.
+    /// Shapes paragraphs if needed and measures directly at `width`, without first
+    /// laying out at the configured width. Other widths never replace the snapshot
+    /// returned by [`Self::layout`] or change [`Self::width`]. Once a complete layout
+    /// has been requested, measuring at that configured width prepares its reusable
+    /// snapshot directly. The last few measured widths are cached until the next
+    /// change. Wrapping and paragraph alignment apply as configured.
     pub fn measure(
         &mut self,
         system: &mut TextSystem,
@@ -385,10 +410,13 @@ impl TextBuffer {
         if width.is_some_and(|w| !w.is_finite() || w < 0.) {
             return Err(TextError::InvalidWidth);
         }
-        let layout = self.layout(system)?;
-        if width == self.width || system.backend.db().is_empty() {
+        self.prepare(system)?;
+        if system.backend.db().is_empty() {
             // Blank snapshots have no shaped runs; their size does not depend on width.
-            return Ok(layout.size());
+            return Ok(self.layout(system)?.size());
+        }
+        if width == self.width && self.last_layout_width == Some(width) {
+            return Ok(self.layout(system)?.size());
         }
         let key = width.map(f32::to_bits);
         if let Some(index) = self.measured.iter().position(|(k, _)| *k == key) {
@@ -397,6 +425,10 @@ impl TextBuffer {
             return Ok(entry.1);
         }
         profiling::scope!("rxui_draw::TextBuffer::measure");
+        let tab_width = self.backend.tab_width();
+        for line in &mut self.backend.lines {
+            line.shape(&mut system.backend, tab_width);
+        }
         let metrics = self.backend.metrics();
         let scratch = &mut system.measure;
         let mut size = [0f32, 0f32];

@@ -1,0 +1,16 @@
+operation,lines,samples,iterations_per_sample,median_us,p95_us
+idle,100,20,10,0.4,0.4
+caret_vertical,100,20,10,0.8,0.8
+type_middle,100,20,10,80.6,81.3
+type_end,100,20,10,37.9,39.0
+undo_redo,100,20,10,38.6,39.1
+idle,1000,20,10,0.4,0.4
+caret_vertical,1000,20,10,0.8,0.9
+type_middle,1000,20,10,107.6,109.2
+type_end,1000,20,10,37.1,38.0
+undo_redo,1000,20,10,39.0,40.0
+idle,5000,20,10,0.4,0.4
+caret_vertical,5000,20,10,0.9,1.0
+type_middle,5000,20,10,194.3,198.4
+type_end,5000,20,10,153.5,157.6
+undo_redo,5000,20,10,158.7,159.3
