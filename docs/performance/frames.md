@@ -112,10 +112,11 @@ commits, in order:
 
 ## Remaining costs and limits
 
-- With accessibility active, any evaluation, layout or geometry change still
-  rebuilds and diffs the whole AccessKit snapshot: about 330 µs of a 1,000-row
-  wheel or typing frame. Limiting it to changed subtrees needs per-node semantic
-  revisions.
+- AccessKit encoding uses per-node description revisions and retained state/geometry
+  keys. Unchanged nodes reuse their published encoding, including text runs.
+  A changed leaf beside 1,000 retained labels encodes fewer than ten nodes.
+  Semantic discovery and publication-map maintenance still walk the tree.
+  The original full-encoding cost was about 330 µs at 1,000 rows.
 - Wheel scrolling and typing walk every node in `update_bounds` after layout.
   Taking child lists instead of cloning them in that walk measured no gain here.
 - A theme switch resolves styles for every node (about 100 µs at 1,000 rows); it

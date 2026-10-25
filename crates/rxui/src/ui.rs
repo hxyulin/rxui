@@ -658,6 +658,8 @@ pub(crate) struct Node {
     needs_evaluation: bool,
     ancestors: Vec<crate::EntityId>,
     text_revision: u64,
+    /// Changes to the owned description or its structural child list.
+    semantic_revision: u64,
     parent: Option<ElementId>,
     clip_bounds: Bounds,
     rounded_clip: Option<RoundedClip>,
@@ -1783,6 +1785,7 @@ impl<T: View> Ui<T> {
             if node.element.scroll_handle.is_none() && element.scroll_handle.is_some() {
                 self.scroll_handle_nodes.push(id);
             }
+            node.semantic_revision += 1;
             node.element = element;
             self.stats.reused_nodes += 1;
             id
@@ -1845,6 +1848,7 @@ impl<T: View> Ui<T> {
                     needs_evaluation: true,
                     ancestors,
                     text_revision: 1,
+                    semantic_revision: 1,
                     parent,
                     clip_bounds: Bounds::default(),
                     rounded_clip: None,
@@ -1955,7 +1959,11 @@ impl<T: View> Ui<T> {
             self.taffy.set_children(layout, &children)?;
             self.order_dirty = true;
         }
-        self.nodes.get_mut(&parent).unwrap().children = next;
+        let node = self.nodes.get_mut(&parent).unwrap();
+        if node.children != next {
+            node.semantic_revision += 1;
+        }
+        node.children = next;
         Ok(())
     }
     fn refresh_component(&mut self, runtime: &mut Runtime, id: ElementId) -> Result<(), UiError> {
@@ -4394,6 +4402,10 @@ impl<T: View> Ui<T> {
     /// Platform adapters separately track whether the native window has focus.
     pub fn semantic_focus(&self) -> Option<ElementId> {
         self.focused.filter(|id| self.semantic_visible(*id))
+    }
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn semantic_revision(&self, id: ElementId) -> u64 {
+        self.nodes[&id].semantic_revision
     }
     #[cfg(feature = "accessibility")]
     pub(crate) fn semantic_origin(&self, id: ElementId) -> Result<[f64; 2], UiError> {

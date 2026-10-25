@@ -15,10 +15,25 @@ pub struct AccessKitStats {
     pub full_updates: u64,
     /// Publications of changed nodes/focus after initialization.
     pub delta_updates: u64,
-    /// Semantic element nodes examined during changed snapshot construction.
+    /// Semantic element nodes encoded during changed snapshot construction.
     pub built_nodes: u64,
     /// New grapheme encodings prepared for changed text snapshots.
     pub prepared_text_runs: u64,
+}
+/// Description revisions cover application properties and child order. These
+/// inputs cover retained interaction/geometry changes that do not re-evaluate views.
+#[derive(PartialEq)]
+struct NodeVersion {
+    description: u64,
+    text: u64,
+    origin: [f64; 2],
+    size: [f32; 2],
+    scroll: [f32; 5],
+    selection: Option<TextSelection>,
+    range: Option<crate::RangeInfo>,
+    flags: [bool; 9],
+    relationships: [Option<ElementId>; 3],
+    link_geometry: [u64; 2],
 }
 /// Published text of one element: one AccessKit run per paragraph, each ending
 /// with its line break, so consumers derive line and paragraph boundaries.
@@ -117,6 +132,7 @@ pub struct AccessKitTree {
     runs: IdMap<ElementId, TextRun>,
     value_only_revisions: IdMap<ElementId, u64>,
     nodes: IdMap<NodeId, Arc<Node>>,
+    versions: IdMap<ElementId, NodeVersion>,
     key: Option<crate::semantics::Key>,
     title: String,
     scale: f32,
@@ -141,6 +157,7 @@ impl AccessKitTree {
             runs: IdMap::default(),
             value_only_revisions: IdMap::default(),
             nodes: IdMap::default(),
+            versions: IdMap::default(),
             key: None,
             title: String::new(),
             scale: 0.,
@@ -157,6 +174,7 @@ impl AccessKitTree {
     pub fn reset(&mut self) {
         self.key = None;
         self.nodes.clear();
+        self.versions.clear();
     }
     /// Releases published text/node caches while inactive. Structural identity
     /// remains stable; old text-run identities are retired and never reused.
@@ -259,6 +277,13 @@ impl AccessKitTree {
             .retain(|id, _| ui.contains_element(*id));
         let semantics: Vec<_> = ui.semantics().collect();
         let visible: IdSet<_> = semantics.iter().map(|node| node.id).collect();
+        // Visibility changes affect child filtering and semantic relationships.
+        // Rebuild those dependencies together; unchanged structures reuse nodes.
+        let reuse = !full
+            && self.scale == scale
+            && self.reverse.len() == visible.len()
+            && self.reverse.values().all(|id| visible.contains(id));
+        self.versions.retain(|id, _| visible.contains(id));
         for semantic in &semantics {
             if !self.ids.contains_key(&semantic.id) {
                 let id = self.allocate();
@@ -292,9 +317,67 @@ impl AccessKitTree {
         root.set_clips_children();
         insert(&self.nodes, &mut next, root_id, root);
         for semantic in semantics {
-            self.stats.built_nodes += 1;
             let id = self.ids[&semantic.id];
             reverse.insert(id, semantic.id);
+            let origin = ui.semantic_origin(semantic.id)?;
+            let version = NodeVersion {
+                description: ui.semantic_revision(semantic.id),
+                text: semantic.text_revision,
+                origin,
+                size: [semantic.bounds.width, semantic.bounds.height],
+                scroll: [
+                    semantic.scroll_offset[0],
+                    semantic.scroll_offset[1],
+                    semantic.scroll_range[0],
+                    semantic.scroll_range[1],
+                    semantic.text_scroll_x,
+                ],
+                selection: semantic.selection,
+                range: semantic.range,
+                flags: [
+                    semantic.disabled,
+                    semantic.read_only,
+                    semantic.focusable,
+                    semantic.activatable,
+                    semantic.editable,
+                    semantic.adjustable,
+                    semantic.modal,
+                    semantic.invalid,
+                    semantic.bounds.intersection(semantic.clip_bounds) != semantic.bounds,
+                ],
+                relationships: [
+                    semantic.labelled_by,
+                    semantic.controls,
+                    semantic.active_descendant,
+                ],
+                link_geometry: if semantic.links > 0 {
+                    [key.geometry, key.layouts]
+                } else {
+                    [0; 2]
+                },
+            };
+            if reuse
+                && self.versions.get(&semantic.id) == Some(&version)
+                && let Some(old) = self.nodes.get(&id)
+                && old.label() == semantic.label
+            {
+                next.insert(id, old.clone());
+                for child in old
+                    .children()
+                    .iter()
+                    .filter(|child| !self.reverse.contains_key(child))
+                {
+                    if let Some(node) = self.nodes.get(child) {
+                        next.insert(*child, node.clone());
+                    }
+                    if let Some(link) = self.link_reverse.get(child) {
+                        link_reverse.insert(*child, *link);
+                    }
+                }
+                continue;
+            }
+            self.versions.insert(semantic.id, version);
+            self.stats.built_nodes += 1;
             let mut node = Node::new(role(semantic.role));
             if let Some(index) = semantic.row_index {
                 node.set_row_index(index);
@@ -316,7 +399,6 @@ impl AccessKitTree {
                 },
                 scale,
             ));
-            let origin = ui.semantic_origin(semantic.id)?;
             node.set_transform(accesskit::Affine::translate((
                 origin[0] * f64::from(scale),
                 origin[1] * f64::from(scale),
@@ -582,6 +664,11 @@ impl AccessKitTree {
             }
             insert(&self.nodes, &mut next, id, node);
         }
+        let focused_link = focused_link.or_else(|| {
+            key.focus
+                .zip(key.link_focus)
+                .and_then(|(id, index)| self.link_ids.get(&id)?.get(index).copied())
+        });
         let focus = focused_link.unwrap_or_else(|| {
             ui.semantic_focus()
                 .filter(|id| visible.contains(id))

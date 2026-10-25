@@ -500,6 +500,57 @@ mod accesskit_tests {
     use super::*;
     use accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
     #[test]
+    fn changed_leaf_reuses_unrelated_accesskit_nodes_and_matches_a_fresh_tree() {
+        struct Rows;
+        impl View for Rows {
+            fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+                column().children((0..1000).map(|i| label(format!("Row {i}"))))
+            }
+        }
+        struct Screen {
+            rows: Entity<Rows>,
+            value: String,
+        }
+        impl View for Screen {
+            fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+                column()
+                    .child(label(self.value.clone()))
+                    .child(self.rows.clone())
+            }
+        }
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| {
+            let rows = cx.new(|_| Rows);
+            cx.new(|_| Screen {
+                rows,
+                value: "Before".into(),
+            })
+        });
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        ui.prepare(&mut runtime, [400., 400.], &mut Measure)
+            .unwrap();
+        let mut cache = AccessKitTree::new();
+        let initial = cache.update(&ui, "Test", 1.).unwrap().unwrap();
+        let mut consumer = accesskit_consumer::Tree::new(initial, true);
+        let built = cache.stats().built_nodes;
+        runtime.update(|cx| root.update(cx, |this, _| this.value = "After".into()));
+        ui.prepare(&mut runtime, [400., 400.], &mut Measure)
+            .unwrap();
+        let delta = cache.update(&ui, "Test", 1.).unwrap().unwrap();
+        assert!(cache.stats().built_nodes - built < 10);
+        consumer.update_and_process_changes(delta, &mut Changes);
+        let fresh = AccessKitTree::new()
+            .update(&ui, "Test", 1.)
+            .unwrap()
+            .unwrap();
+        for (id, node) in fresh.nodes {
+            assert_eq!(
+                consumer.state().node_by_tree_local_id(id, TreeId::ROOT).unwrap().data(),
+                &node
+            );
+        }
+    }
+    #[test]
     fn table_indices_reach_accesskit_and_clear_after_update() {
         let mut runtime = Runtime::new();
         let root = runtime.update(|cx| cx.new(|_| TablePage { index: Some(0) }));

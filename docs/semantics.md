@@ -156,7 +156,12 @@ The semantic snapshot and AccessKit publication preserve these indices.
 `AccessKitTree` owns one placement's translation/publication cache and no window or
 GPU. Construct a separate cache for each Ui. `update(&ui, title, scale)` requires
 prepared geometry and a finite positive DPI scale. It returns a complete initial
-TreeUpdate, a changed-node update, or None when semantics are unchanged. Its bounds
+TreeUpdate, a changed-node update, or None when semantics are unchanged. Nodes
+are encoded again only when their description revision, retained interaction
+state or local geometry changes. Unchanged nodes and their text runs reuse the
+previous encoding. Visibility changes rebuild relationship and child filtering.
+Snapshot discovery still walks the retained tree; it does not yet maintain a
+queue of changed subtrees. Its bounds
 and parent-relative transforms compose into physical window coordinates; scroll
 properties use physical units. Local positions come from layout coordinates, so
 fractional scrolling changes a content container's transform without republishing
