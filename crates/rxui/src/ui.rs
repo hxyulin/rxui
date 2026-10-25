@@ -208,13 +208,57 @@ impl Bounds {
     }
 }
 
-/// Rounded descendant clip from the nearest clipping ancestor with corner radii.
+/// Rounded descendant clip from a clipping ancestor with corner radii.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoundedClip {
     /// Ancestor content box in absolute logical units.
     pub bounds: Bounds,
     /// Ancestor radii inset by its border and padding, clockwise from the top-left.
     pub radii: [f32; 4],
+}
+impl RoundedClip {
+    /// Whether a logical point lies inside the rounded rectangle.
+    pub fn contains(&self, point: [f32; 2]) -> bool {
+        let b = self.bounds;
+        if !b.contains(point) {
+            return false;
+        }
+        let [tl, tr, br, bl] = self.radii;
+        let factor = [
+            (b.width, tl + tr),
+            (b.width, bl + br),
+            (b.height, tl + bl),
+            (b.height, tr + br),
+        ]
+        .into_iter()
+        .filter(|(_, sum)| *sum > 0.)
+        .fold(1_f32, |factor, (size, sum)| factor.min(size / sum));
+        for (radius, right, bottom) in [
+            (tl, false, false),
+            (tr, true, false),
+            (br, true, true),
+            (bl, false, true),
+        ] {
+            let radius = radius * factor;
+            let x = if right {
+                b.x + b.width - point[0]
+            } else {
+                point[0] - b.x
+            };
+            let y = if bottom {
+                b.y + b.height - point[1]
+            } else {
+                point[1] - b.y
+            };
+            if x < radius
+                && y < radius
+                && (x - radius).powi(2) + (y - radius).powi(2) > radius.powi(2)
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 /// Width request from Taffy's leaf measurement algorithm.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,9 +392,11 @@ pub struct ElementInfo<'a> {
     pub content_bounds: Bounds,
     /// Effective ancestor/viewport clip for this node's own painting and hit testing.
     pub clip_bounds: Bounds,
-    /// Rounded painting clip from the nearest rounded clipping ancestor, within
-    /// clip_bounds. Hit testing stays rectangular.
+    /// Innermost rounded clipping ancestor, within `clip_bounds`.
     pub rounded_clip: Option<RoundedClip>,
+    /// All rounded clipping ancestors, from outermost to innermost. Painting and
+    /// hit testing use their intersection.
+    pub rounded_clips: &'a [RoundedClip],
     /// Retained logical scroll offset; zero for ordinary elements.
     pub scroll_offset: [f32; 2],
     /// Maximum reachable scroll offset after layout.
@@ -615,6 +661,7 @@ pub(crate) struct Node {
     parent: Option<ElementId>,
     clip_bounds: Bounds,
     rounded_clip: Option<RoundedClip>,
+    rounded_clips: std::sync::Arc<[RoundedClip]>,
     pub(crate) scroll_offset: [f32; 2],
     pub(crate) scroll_range: [f32; 2],
     editor: Option<Box<Editor>>,
@@ -1801,6 +1848,7 @@ impl<T: View> Ui<T> {
                     parent,
                     clip_bounds: Bounds::default(),
                     rounded_clip: None,
+                    rounded_clips: Default::default(),
                     scroll_offset: [0.; 2],
                     scroll_range: [0.; 2],
                     editor,
@@ -2300,15 +2348,29 @@ impl<T: View> Ui<T> {
         visible: bool,
         clip: Bounds,
     ) -> Result<(), UiError> {
-        let rounded_clip = if self.is_overlay(id) {
-            None
+        let rounded_clips = if self.is_overlay(id) {
+            std::sync::Arc::default()
         } else {
             self.nodes[&id]
                 .parent
-                .and_then(|p| self.descendant_rounded_clip(p))
+                .map(|p| {
+                    let parent = &self.nodes[&p];
+                    if parent.element.clip
+                        && parent.paint.radii.iter().any(|r| *r > 0.)
+                        && let Some(clip) = self.descendant_rounded_clip(p)
+                    {
+                        let mut clips = parent.rounded_clips.to_vec();
+                        clips.push(clip);
+                        clips.into()
+                    } else {
+                        parent.rounded_clips.clone()
+                    }
+                })
+                .unwrap_or_default()
         };
         let node = self.nodes.get_mut(&id).unwrap();
-        node.rounded_clip = rounded_clip;
+        node.rounded_clip = rounded_clips.last().copied();
+        node.rounded_clips = rounded_clips;
         let layout = self.taffy.layout(node.layout)?;
         let visible = visible && node.element.style.display != Display::None;
         let bounds = Bounds {
@@ -2601,6 +2663,7 @@ impl<T: View> Ui<T> {
             && n.visible
             && n.bounds.contains(point)
             && n.clip_bounds.contains(point)
+            && n.rounded_clips.iter().all(|clip| clip.contains(point))
             && match &n.element.kind {
                 ElementKind::Custom(custom) => custom.hit_test(
                     [point[0] - n.bounds.x, point[1] - n.bounds.y],
@@ -2744,6 +2807,7 @@ impl<T: View> Ui<T> {
             content_bounds: node.content_bounds,
             clip_bounds: node.clip_bounds,
             rounded_clip: node.rounded_clip,
+            rounded_clips: &node.rounded_clips,
             scroll_offset: node.scroll_offset,
             scroll_range: node.scroll_range,
             z_index: node.element.z_index,

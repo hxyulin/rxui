@@ -165,6 +165,37 @@ fn rounded_clipping_containers_round_descendant_painting() {
 }
 
 struct Typography;
+struct NestedRoundedClips;
+impl View for NestedRoundedClips {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column()
+            .size(40., 40.)
+            .corner_radii(20., 0., 0., 0.)
+            .clip()
+            .child(
+                column()
+                    .size(40., 40.)
+                    .corner_radii(0., 20., 0., 0.)
+                    .clip()
+                    .child(column().size(40., 40.).background([1., 0., 0., 1.])),
+            )
+    }
+}
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn nested_rounded_clips_preserve_both_ancestors() {
+    pollster::block_on(async {
+        let graphics = GraphicsContext::headless().await.unwrap();
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| NestedRoundedClips));
+        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        let mut painter = UiPainter::with_graphics(&graphics);
+        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, [40, 40]);
+        assert_eq!(pixel(&pixels, 40, 1, 1), [0, 0, 0, 255]);
+        assert_eq!(pixel(&pixels, 40, 38, 1), [0, 0, 0, 255]);
+        assert_eq!(pixel(&pixels, 40, 20, 20), [255, 0, 0, 255]);
+    });
+}
 impl View for Typography {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
         column()

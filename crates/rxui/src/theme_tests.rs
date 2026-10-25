@@ -293,6 +293,42 @@ fn clipping_containers_with_radii_give_descendants_an_inset_rounded_clip() {
     assert_eq!(keyed(&ui, "child").rounded_clip, None);
 }
 #[test]
+fn nested_rounded_clips_intersect_and_reject_hits_in_each_ancestors_corners() {
+    let (_, _, ui) = mount(
+        column().size(100., 100.).radius(50.).clip().child(
+            column()
+                .size(100., 100.)
+                .corner_radii(0., 40., 0., 0.)
+                .clip()
+                .child(button("Target").key("target").size(100., 100.)),
+        ),
+    );
+    let target = keyed(&ui, "target");
+    assert_eq!(target.rounded_clips.len(), 2);
+    assert_eq!(target.rounded_clip, target.rounded_clips.last().copied());
+    assert_eq!(ui.hit_test([50., 50.]), Some(target.id));
+    assert_ne!(ui.hit_test([1., 1.]), Some(target.id));
+    assert_ne!(ui.hit_test([99., 1.]), Some(target.id));
+    assert_ne!(ui.hit_test([99., 99.]), Some(target.id));
+}
+#[test]
+fn rounded_clip_hit_testing_fits_radii_and_keeps_half_open_edges() {
+    let clip = RoundedClip {
+        bounds: Bounds {
+            x: 10.,
+            y: 20.,
+            width: 100.,
+            height: 40.,
+        },
+        radii: [100.; 4],
+    };
+    assert!(!clip.contains([11., 21.]));
+    assert!(clip.contains([30., 20.]));
+    assert!(clip.contains([10., 40.]));
+    assert!(!clip.contains([110., 40.]));
+    assert!(!clip.contains([50., 60.]));
+}
+#[test]
 fn corner_radii_and_single_side_borders_resolve_and_lay_out() {
     let (_, _, ui) = mount(
         column()

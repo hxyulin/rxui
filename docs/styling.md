@@ -91,10 +91,10 @@ field preserves its earlier value. `no_background` explicitly removes a control'
 default fill, and PaintStyle::no_border hides border painting while preserving its
 layout widths. Radius rounds the painted contour. On an element that also clips
 (`clip`, `scroll_x`, `scroll_y` or `scroll`), descendants are painted inside its
-content box rounded by the radii inset by its border and padding. Only the nearest
-rounded clipping ancestor is applied; outer ancestors still clip rectangularly.
-Hit testing always uses the rectangular clip. `ElementInfo::rounded_clip` exposes
-the applied clip to custom painters.
+content box rounded by the radii inset by its border and padding. All rounded
+ancestors intersect for painting and hit testing. `ElementInfo::rounded_clips`
+exposes the complete intersection to custom painters; `rounded_clip` exposes
+the innermost rounded ancestor.
 
 ```rust
 button("Custom")

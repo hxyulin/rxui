@@ -1730,13 +1730,31 @@ fn element_session<'a, 'frame>(
     paint: &'a mut rxui_draw::PaintSession<'_, 'frame>,
     element: &crate::ElementInfo<'_>,
 ) -> Result<rxui_draw::PaintSession<'a, 'frame>, UiError> {
-    Ok(match element.rounded_clip {
-        Some(c) => paint.clipped_rounded(
-            Rect::new(c.bounds.x, c.bounds.y, c.bounds.width, c.bounds.height),
-            corner_radii(c.radii),
-        )?,
-        None => paint.transformed(Transform2D::IDENTITY)?,
-    })
+    let Some((first, remaining)) = element.rounded_clips.split_first() else {
+        return Ok(paint.transformed(Transform2D::IDENTITY)?);
+    };
+    let mut child = paint.clipped_rounded(
+        Rect::new(
+            first.bounds.x,
+            first.bounds.y,
+            first.bounds.width,
+            first.bounds.height,
+        ),
+        corner_radii(first.radii),
+    )?;
+    if !remaining.is_empty() {
+        let transform = child.transform();
+        let mut clips = child.pass().rounded_clips().to_vec();
+        clips.extend(remaining.iter().map(|c| {
+            rxui_draw::RoundedClip::new(
+                Rect::new(c.bounds.x, c.bounds.y, c.bounds.width, c.bounds.height),
+                corner_radii(c.radii),
+            )
+            .transform(transform)
+        }));
+        child.pass().set_rounded_clips(&clips)?;
+    }
+    Ok(child)
 }
 fn corner_radii([top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> CornerRadii {
     CornerRadii::new(top_left, top_right, bottom_right, bottom_left)

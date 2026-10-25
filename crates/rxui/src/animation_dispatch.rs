@@ -358,6 +358,7 @@ impl<T: View> Ui<T> {
             content_bounds: node.content_bounds,
             clip_bounds: node.clip_bounds,
             rounded_clip: node.rounded_clip,
+            rounded_clips: &node.rounded_clips,
             scroll_offset: node.scroll_offset,
             scroll_range: node.scroll_range,
             z_index: node.element.z_index,
