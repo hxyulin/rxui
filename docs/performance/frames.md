@@ -124,5 +124,8 @@ commits, in order:
 - Text for off-screen rows is still shaped and prepared when it changes. Painting
   skips it; preparing lazily would move that work into scroll frames.
 - These are CPU timings. They do not include surface acquisition, submission,
-  presentation, the native event loop or per-window bookkeeping (`record_mounts`
-  still collects mount identities each frame, linear in mounted components).
+  presentation or the native event loop. Native mount ownership bookkeeping now
+  checks `Ui::mount_revision` before collecting identities. Ordinary state updates
+  and frames keep that revision, while component insertion/removal changes it.
+  A changed window updates only its own mount records. Animation and view timer
+  queries iterate mounts without first allocating a per-mount vector.

@@ -556,7 +556,8 @@ trait HostedUi {
     ) -> Result<(), UiError>;
 
     fn set_theme(&mut self, theme: Theme) -> Result<bool, UiError>;
-    fn mounts(&self) -> Vec<crate::MountId>;
+    fn mounts(&self) -> Box<dyn Iterator<Item = crate::MountId> + '_>;
+    fn mount_revision(&self) -> u64;
     fn is_animating(&self) -> bool;
     fn text_atlas_full(&self, painter: &UiPainter) -> bool;
     fn prepare(
@@ -703,8 +704,11 @@ impl<T: View> HostedUi for Ui<T> {
     fn set_theme(&mut self, theme: Theme) -> Result<bool, UiError> {
         self.set_theme(theme)
     }
-    fn mounts(&self) -> Vec<crate::MountId> {
-        self.mount_ids().collect()
+    fn mounts(&self) -> Box<dyn Iterator<Item = crate::MountId> + '_> {
+        Box::new(self.mount_ids())
+    }
+    fn mount_revision(&self) -> u64 {
+        self.mount_revision()
     }
     fn is_animating(&self) -> bool {
         self.is_animating()
@@ -937,6 +941,7 @@ pub(crate) struct Commands {
     lives: RefCell<HashMap<WindowId, Rc<Life>>>,
     exited: Cell<bool>,
     mounts: RefCell<HashMap<crate::MountId, WindowId>>,
+    mount_records: RefCell<HashMap<WindowId, (u64, HashSet<crate::MountId>)>>,
     theme: RefCell<Theme>,
     /// Some while the application theme follows a mode rather than an explicit theme.
     theme_mode: Cell<Option<ThemeMode>>,
@@ -944,12 +949,22 @@ pub(crate) struct Commands {
     preferences: RefCell<SystemPreferences>,
 }
 fn record_mounts(commands: &Commands, window: WindowId, ui: &dyn HostedUi) {
-    let ids: HashSet<_> = ui.mounts().into_iter().collect();
-    let mut mounts = commands.mounts.borrow_mut();
-    mounts.retain(|mount, owner| *owner != window || ids.contains(mount));
-    for mount in ids {
-        mounts.insert(mount, window);
+    let mut records = commands.mount_records.borrow_mut();
+    if records
+        .get(&window)
+        .is_some_and(|(revision, _)| *revision == ui.mount_revision())
+    {
+        return;
     }
+    let ids: HashSet<_> = ui.mounts().collect();
+    let mut mounts = commands.mounts.borrow_mut();
+    if let Some((_, previous)) = records.remove(&window) {
+        for mount in previous {
+            mounts.remove(&mount);
+        }
+    }
+    mounts.extend(ids.iter().map(|mount| (*mount, window)));
+    records.insert(window, (ui.mount_revision(), ids));
 }
 impl Drop for Commands {
     fn drop(&mut self) {
@@ -972,6 +987,7 @@ impl Commands {
             lives: RefCell::new(HashMap::new()),
             exited: Cell::new(false),
             mounts: RefCell::new(HashMap::new()),
+            mount_records: RefCell::new(HashMap::new()),
             theme: RefCell::new(Theme::default()),
             theme_mode: Cell::new(None),
             themes: RefCell::new(ThemeSet::default()),
@@ -2263,7 +2279,6 @@ impl<F> Host<F> {
         // Avoid walking placement mounts on the usual path with no view timers.
         let wakeup = self.runtime.next_wakeup().and_then(|_| {
             ui.mounts()
-                .into_iter()
                 .filter_map(|mount| self.runtime.mount_wakeup(mount))
                 .filter_map(|at| self.started.checked_add(at))
                 .min()
@@ -3105,7 +3120,6 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                         ui.is_animating()
                             || ui
                                 .mounts()
-                                .into_iter()
                                 .any(|mount| self.runtime.inner.frame_requested(mount))
                     })
                 {
@@ -3184,6 +3198,10 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
             window.life.alive.set(false);
             window.life.native.borrow_mut().take();
             self.commands.lives.borrow_mut().remove(&window.life.id);
+            self.commands
+                .mount_records
+                .borrow_mut()
+                .remove(&window.life.id);
             self.commands
                 .mounts
                 .borrow_mut()

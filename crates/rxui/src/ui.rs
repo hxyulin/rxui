@@ -923,6 +923,7 @@ pub struct Ui<T: View> {
     owner: Mount<T>,
     pub(crate) tree: u64,
     next_node: u64,
+    mount_revision: u64,
     root: Option<ElementId>,
     pub(crate) nodes: IdMap<ElementId, Node>,
     order: Vec<ElementId>,
@@ -993,6 +994,7 @@ impl<T: View> Ui<T> {
             owner,
             tree: next_runtime(),
             next_node: 1,
+            mount_revision: 0,
             root: None,
             nodes: IdMap::default(),
             order: Vec::new(),
@@ -1115,6 +1117,11 @@ impl<T: View> Ui<T> {
                 .as_ref()
                 .map(|mount| mount.mount_id())
         }))
+    }
+    /// Changes only when this placement adds or removes a component mount.
+    /// Hosts can use this to cache the identities returned by [`Self::mount_ids`].
+    pub fn mount_revision(&self) -> u64 {
+        self.mount_revision
     }
     /// Earliest deadline for views in this placement, in `Runtime::begin_frame`
     /// clock units. Custom hosts combine this with their own window timers.
@@ -1802,6 +1809,7 @@ impl<T: View> Ui<T> {
                 .checked_add(1)
                 .expect("RXUI element identity exhausted");
             let mounted = if let ElementKind::Component(component) = &element.kind {
+                self.mount_revision += 1;
                 Some(component.mount(runtime)?)
             } else {
                 None
@@ -2336,6 +2344,9 @@ impl<T: View> Ui<T> {
         }
         let exit = self.begin_exit(id);
         let mut node = self.nodes.remove(&id).unwrap();
+        if node.mounted.is_some() {
+            self.mount_revision += 1;
+        }
         if let Some(overlays) = &mut self.overlays {
             overlays.forget(id);
         }

@@ -37,6 +37,48 @@ struct Counter {
     duplicate: bool,
     size: f32,
 }
+#[test]
+fn mount_revision_changes_for_component_replacement_but_not_state_or_leaf_updates() {
+    struct Child;
+    impl View for Child {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            label("Child")
+        }
+    }
+    struct Parent {
+        child: Entity<Child>,
+        value: usize,
+    }
+    impl View for Parent {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .child(label(self.value.to_string()))
+                .child(self.child.clone())
+        }
+    }
+    let mut runtime = Runtime::new();
+    let root = runtime.update(|cx| {
+        let child = cx.new(|_| Child);
+        cx.new(|_| Parent { child, value: 0 })
+    });
+    let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+    ui.prepare(&mut runtime, [400., 400.], &mut Measure::default())
+        .unwrap();
+    let revision = ui.mount_revision();
+    let mounts: Vec<_> = ui.mount_ids().collect();
+    runtime.update(|cx| root.update(cx, |this, _| this.value += 1));
+    ui.prepare(&mut runtime, [400., 400.], &mut Measure::default())
+        .unwrap();
+    assert_eq!(ui.mount_revision(), revision);
+    assert_eq!(ui.mount_ids().collect::<Vec<_>>(), mounts);
+    let next = runtime.update(|cx| cx.new(|_| Child));
+    runtime.update(|cx| root.update(cx, |this, _| this.child = next));
+    ui.prepare(&mut runtime, [400., 400.], &mut Measure::default())
+        .unwrap();
+    assert!(ui.mount_revision() > revision);
+    assert_eq!(ui.mount_ids().count(), mounts.len());
+    assert_ne!(ui.mount_ids().collect::<Vec<_>>(), mounts);
+}
 impl Default for Counter {
     fn default() -> Self {
         Self {
