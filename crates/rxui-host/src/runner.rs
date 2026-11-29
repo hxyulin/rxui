@@ -2,7 +2,7 @@ use crate::{
     Callback, CloseResponse, ErrorAction, Handler, PrepareAction, RedrawMode, RunError,
     SurfaceSettings, UnknownWindow, WindowContext, WindowError, scheduler::Schedule,
 };
-use rxui_draw::{FrameError, GraphicsContext};
+use rxui_draw::{FrameError, GpuEvent, GraphicsContext, wgpu};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -360,18 +360,73 @@ impl<Message: 'static> Runner<Message> {
     }
 }
 
-// Native wgpu can defer loss notification until polling. Drain callbacks once on
-// a GPU failure before classifying it; never wait or mask an application failure.
+// wgpu's submit index and present return value do not expose synchronous errors.
+// Native wgpu resolves these thread-local scopes immediately, without a GPU wait.
+fn check_frame_gpu_errors<T>(
+    device: &wgpu::Device,
+    window: WindowId,
+    record_and_submit: impl FnOnce() -> Result<T, RunError>,
+) -> Result<T, RunError> {
+    let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let outcome = record_and_submit();
+    let validation = pollster::block_on(validation.pop());
+    let internal = pollster::block_on(internal.pop());
+    let oom = pollster::block_on(oom.pop());
+    if let Some(error) = oom {
+        return Err(RunError::Graphics {
+            window,
+            source: GpuEvent::OutOfMemory(error.to_string()),
+        });
+    }
+    outcome.and_then(|submission| {
+        if let Some(error) = internal {
+            Err(RunError::Graphics {
+                window,
+                source: GpuEvent::Internal(error.to_string()),
+            })
+        } else if let Some(error) = validation {
+            Err(RunError::Graphics {
+                window,
+                source: GpuEvent::Validation(error.to_string()),
+            })
+        } else {
+            Ok(submission)
+        }
+    })
+}
+
+// A destroyed device can reject a submit before its loss callback runs. Native
+// wgpu checks the index against its last successful submission before polling.
+// A timeout means the submission is still in flight and is sufficient for handoff.
+fn submission_was_rejected(device: &wgpu::Device, submission: &wgpu::SubmissionIndex) -> bool {
+    matches!(
+        device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission.clone()),
+            timeout: Some(Duration::ZERO),
+        }),
+        Err(wgpu::PollError::WrongSubmissionIndex(..))
+    )
+}
+
+// Drive deferred loss callbacks on GPU failures, preserving application errors
+// and fatal out-of-memory diagnostics.
 fn reported_device_loss(graphics: &GraphicsContext, error: &RunError) -> bool {
     if matches!(
         error,
-        RunError::Acquisition { .. } | RunError::Submission { .. }
+        RunError::Handler { .. }
+            | RunError::Graphics {
+                source: GpuEvent::OutOfMemory(_),
+                ..
+            }
     ) {
-        let _ = graphics.device().poll(rxui_draw::wgpu::PollType::Poll);
-        graphics.is_device_lost()
-    } else {
-        false
+        return false;
     }
+    if !graphics.is_device_lost() {
+        let _ = graphics.device().poll(wgpu::PollType::Poll);
+    }
+    graphics.is_device_lost()
 }
 
 struct Driver<'a, H: Handler> {
@@ -494,20 +549,14 @@ impl<H: Handler> Driver<'_, H> {
             .windows
             .iter()
             .flat_map(|(id, w)| {
+                let graphics = w.context.graphics();
                 // Poll is nonblocking and drives completion leases/callbacks while idle too.
-                if let Err(error) = w
-                    .context
-                    .graphics()
-                    .device()
-                    .poll(rxui_draw::wgpu::PollType::Poll)
+                if !graphics.is_device_lost()
+                    && let Err(error) = graphics.device().poll(wgpu::PollType::Poll)
                 {
                     log::warn!("device poll failed: {error}");
                 }
-                w.context
-                    .graphics()
-                    .take_gpu_events()
-                    .into_iter()
-                    .map(|e| (*id, e))
+                graphics.take_gpu_events().into_iter().map(|e| (*id, e))
             })
             .collect();
         for (window, source) in events {
@@ -581,10 +630,11 @@ impl<H: Handler> Driver<'_, H> {
         let mut recorded_at = prepared_at;
         // These disjoint field borrows avoid cloning Arc/window-format metadata.
         let w = self.state.windows.get_mut(&id).expect("ready window");
-        let acquired = w.context.info_and_frame();
-        let acquired_at = trace_start.map(|_| Instant::now());
-        let outcome = match acquired {
+        let device = w.context.graphics().device().clone();
+        let mut acquired_at = None;
+        let outcome = check_frame_gpu_errors(&device, id, || match w.context.info_and_frame() {
             Ok((info, mut frame)) => {
+                acquired_at = trace_start.map(|_| Instant::now());
                 let rendered = {
                     profiling::scope!("rxui_host::render");
                     self.handler.render(info, &mut frame)
@@ -612,12 +662,19 @@ impl<H: Handler> Driver<'_, H> {
                 }
             }
             Err(source) => Err(RunError::Acquisition { window: id, source }),
+        });
+        let graphics = self.state.windows[&id].context.graphics();
+        let unavailable = match &outcome {
+            Ok(submission) => {
+                graphics.is_device_lost()
+                    || submission_was_rejected(&device, submission)
+                    || graphics.is_device_lost()
+            }
+            Err(error) => reported_device_loss(graphics, error),
         };
-        // Device loss is not a surface retry: leave policy to the queued user event.
-        if outcome.as_ref().err().is_some_and(|error| {
-            reported_device_loss(self.state.windows[&id].context.graphics(), error)
-        }) {
-            let graphics = self.state.windows[&id].context.graphics().clone();
+        // Device loss leaves policy to the queued diagnostic or custom loss bridge.
+        if unavailable {
+            let graphics = graphics.clone();
             if self
                 .state
                 .graphics
@@ -916,6 +973,8 @@ mod tests {
             send.send(reason).unwrap();
         });
         graphics.device().destroy();
+        let rejected = graphics.queue().submit([]);
+        assert!(submission_was_rejected(graphics.device(), &rejected));
         let acquisition = RunError::Acquisition {
             window: WindowId::dummy(),
             source: FrameError::Validation,

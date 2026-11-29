@@ -83,4 +83,10 @@ activation, focus-loss cancellation and IME event routing.
   during failed frames, minimization, focus changes and recovery. Automated policy
   tests do not establish hardware/driver behavior or match-duration reliability.
 
+On a desktop with a working wgpu adapter, run the native frame and shutdown
+regression with `RXUI_TEST_NATIVE_WINDOW=1 cargo test -p rxui --features native
+--test native_frame_events`. It skips a frame, retries recording and validation
+failures, checks a subsequent submission, and destroys the device to exercise
+fatal error delivery and window teardown.
+
 Text outlines, tabular digits and element rotation remain outside this work.

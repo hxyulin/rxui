@@ -107,15 +107,23 @@ impl WindowInput {
     pub fn set_standard_shortcuts(&mut self, enabled: bool) {
         self.standard_shortcuts = enabled;
     }
-    /// Locks and hides the native pointer, falling back to confinement. Unlocks
-    /// on request and on deactivation; focus gain never automatically re-locks it.
-    /// Returns the selected mode or the native error if neither grab works.
+    /// Requests a native pointer grab and hides the cursor, falling back to confinement.
+    /// Use [`Self::pointer_lock_state`] to check whether the selected mode was confirmed.
+    /// Sync the window after deactivation to release the grab.
+    ///
+    /// # Errors
+    ///
+    /// Returns winit's error when the window lacks focus or the grab or release fails.
     pub fn set_pointer_lock(
         &mut self,
         window: &Window,
         locked: bool,
     ) -> Result<Option<super::PointerLock>, rxui_host::winit::error::ExternalError> {
         self.pointer.borrow_mut().set_lock(window, locked)
+    }
+    /// Current pointer grab request and its confirmation status.
+    pub fn pointer_lock_state(&self) -> super::PointerLockState {
+        self.pointer.borrow().lock
     }
     /// Hides the cursor independently of hovered icons and pointer locking.
     pub fn set_cursor_hidden(&mut self, window: &Window, hidden: bool) {
@@ -277,7 +285,7 @@ impl WindowInput {
     }
     fn deactivate(&mut self) -> (Vec<KeyEvent>, PointerButtons) {
         self.active = false;
-        self.pointer.borrow_mut().release_pending = true;
+        self.pointer.borrow_mut().deactivate();
         self.clicks = ClickTracker::default();
         self.window_drag = None;
         self.modifiers = ModifiersState::default();

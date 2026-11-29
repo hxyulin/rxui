@@ -133,7 +133,7 @@ mod geometry;
 pub use geometry::WindowGeometry;
 mod pointer;
 mod preferences;
-pub use pointer::PointerLock;
+pub use pointer::{PointerLock, PointerLockState};
 #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
 mod docking;
 mod window_input;
@@ -475,9 +475,15 @@ impl WindowHandle {
     pub fn is_active(&self) -> bool {
         !self.is_closed() && self.life.active.get()
     }
-    /// Locks and hides the pointer, falling back to confinement. The native window
-    /// must exist and be active. Returns the selected mode, or an error without
-    /// changing the logical state. Deactivation releases it without re-lock on gain.
+    /// Requests a native pointer grab and hides the cursor, falling back to confinement.
+    /// Returns the selected mode. Use [`Self::pointer_lock_state`] to check whether
+    /// the backend confirmed it. Deactivation requests release without re-lock on gain.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the native window is unavailable, a grab is requested
+    /// without focus, or the backend rejects the grab or release. Unsupported
+    /// grabs carry winit's `ExternalError::NotSupported` in `ApplicationError::Native`.
     pub fn set_pointer_lock(&self, locked: bool) -> Result<Option<PointerLock>, ApplicationError> {
         let window = self.native_window().ok_or(ApplicationError::ClosedWindow)?;
         if locked && !window.has_focus() {
@@ -501,10 +507,14 @@ impl WindowHandle {
             window.request_redraw();
         }
     }
-    /// Current native grab mode, absent after deactivation or explicit release.
+    /// Selected mode of the outstanding request, even if activation is unobservable.
     pub fn pointer_lock(&self) -> Option<PointerLock> {
+        self.pointer_lock_state().requested_mode()
+    }
+    /// Current pointer grab request and its confirmation status.
+    pub fn pointer_lock_state(&self) -> PointerLockState {
         if self.is_closed() {
-            None
+            PointerLockState::Released
         } else {
             self.life.pointer.borrow().lock
         }
@@ -1362,6 +1372,7 @@ type GraphicsRenderHook = dyn FnMut(
     WindowInfo<'_>,
     &mut Frame<'_, 'static>,
 ) -> Result<(), ApplicationError>;
+type FrameSubmittedHook = dyn FnMut(&WindowHandle, wgpu::SubmissionIndex, &mut AppContext<'_>);
 type DeviceEventHook = dyn FnMut(DeviceId, &DeviceEvent, &mut AppContext<'_>);
 type WindowEventHook = dyn FnMut(&WindowHandle, &WindowEvent, &mut AppContext<'_>);
 type ActiveHook = dyn FnMut(&WindowHandle, bool, &mut AppContext<'_>);
@@ -1433,6 +1444,7 @@ pub struct Application {
     error: Option<Box<ErrorHook>>,
     prepare_graphics: Option<Box<GraphicsPrepareHook>>,
     render_graphics: Option<Box<GraphicsRenderHook>>,
+    frame_submitted: Option<Box<FrameSubmittedHook>>,
     device_event: Option<Box<DeviceEventHook>>,
     window_event: Option<Box<WindowEventHook>>,
     active_changed: Option<Box<ActiveHook>>,
@@ -1472,6 +1484,7 @@ impl Application {
             error: None,
             prepare_graphics: None,
             render_graphics: None,
+            frame_submitted: None,
             device_event: None,
             window_event: None,
             active_changed: None,
@@ -1590,6 +1603,19 @@ impl Application {
         self.render_graphics = Some(Box::new(hook));
         self
     }
+    /// Observes a managed frame after submission and handoff to wgpu's present API.
+    /// The window and queue submission index identify the frame. Skipped frames
+    /// and failures observed during frame processing do not invoke the hook.
+    /// This boundary provides no GPU-completion or compositor-display feedback.
+    /// Runs in a fresh application update with no implicit source window.
+    #[must_use]
+    pub fn frame_submitted(
+        mut self,
+        hook: impl FnMut(&WindowHandle, wgpu::SubmissionIndex, &mut AppContext<'_>) + 'static,
+    ) -> Self {
+        self.frame_submitted = Some(Box::new(hook));
+        self
+    }
     /// Receives the initial native geometry and changes to persistable normal
     /// bounds/maximized state. Fullscreen/minimized sizes are excluded. The hook
     /// runs in a fresh application update with no implicit source window. Retain
@@ -1657,6 +1683,7 @@ impl Application {
         self
     }
     /// Uses a caller-selected graphics device for all managed windows.
+    /// Keep the context's default loss callback for managed device-loss shutdown.
     #[must_use]
     pub fn graphics(mut self, graphics: GraphicsContext) -> Self {
         self.graphics = Some(graphics);
@@ -1840,6 +1867,7 @@ impl Application {
             error: self.error,
             prepare_graphics: self.prepare_graphics,
             render_graphics: self.render_graphics,
+            frame_submitted: self.frame_submitted,
             device_event: self.device_event,
             window_event: self.window_event,
             active_changed: self.active_changed,
@@ -2011,6 +2039,7 @@ struct Host<F> {
     error: Option<Box<ErrorHook>>,
     prepare_graphics: Option<Box<GraphicsPrepareHook>>,
     render_graphics: Option<Box<GraphicsRenderHook>>,
+    frame_submitted: Option<Box<FrameSubmittedHook>>,
     device_event: Option<Box<DeviceEventHook>>,
     window_event: Option<Box<WindowEventHook>>,
     active_changed: Option<Box<ActiveHook>>,
@@ -2761,6 +2790,12 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         if self.windows.get(&id).is_none_or(|w| w.life.closing.get()) {
             return self.progress(cx, None);
         }
+        if matches!(event, WindowEvent::Focused(false)) {
+            let life = &self.windows[&id].life;
+            if let Some(window) = life.native.borrow().as_ref() {
+                life.pointer.borrow_mut().release_on_deactivation(window);
+            }
+        }
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
         self.poll_docking(cx)?;
         if let Some(hook) = &mut self.window_event {
@@ -3164,6 +3199,21 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         )?;
         Ok(())
     }
+    fn submitted(
+        &mut self,
+        cx: &mut NativeContext<'_, Wake>,
+        id: NativeWindowId,
+        submission: wgpu::SubmissionIndex,
+    ) -> Result<(), Self::Error> {
+        let Some(hook) = &mut self.frame_submitted else {
+            return Ok(());
+        };
+        let handle = WindowHandle {
+            life: self.windows[&id].life.clone(),
+        };
+        self.runtime.update(|cx| hook(&handle, submission, cx));
+        self.progress(cx, None)
+    }
     fn window_closed(
         &mut self,
         cx: &mut NativeContext<'_, Wake>,
@@ -3186,17 +3236,16 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         }
         if let Some(mut window) = self.windows.remove(&id) {
             drop(window.accessibility.take());
-            if let Some(ui) = &mut window.ui
-                && let Some(painter) = &mut self.painter
-            {
-                ui.pointer(
+            let cancelled = match (&mut window.ui, &mut self.painter) {
+                (Some(ui), Some(painter)) => ui.pointer(
                     &mut self.runtime,
                     PointerEvent::Cancelled,
                     painter,
                     false,
                     1,
-                )?;
-            }
+                ),
+                _ => Ok(false),
+            };
             window.life.alive.set(false);
             window.life.native.borrow_mut().take();
             self.commands.lives.borrow_mut().remove(&window.life.id);
@@ -3213,6 +3262,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
             {
                 ui.forget(painter);
             }
+            cancelled?;
         }
         self.runtime.synchronize();
         self.progress(cx, None)
@@ -3223,10 +3273,6 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         self.commands.exited.set(true);
         #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
         self.commands.dialogs.borrow_mut().abandon();
-        if let Some(hook) = self.exiting.take() {
-            self.runtime.update(hook);
-            self.runtime.flush()?;
-        }
         let pending = std::mem::take(&mut *self.commands.queue.borrow_mut());
         drop(pending);
         for window in self.windows.values_mut() {
@@ -3235,6 +3281,10 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         for life in self.commands.lives.borrow().values() {
             life.alive.set(false);
             life.native.borrow_mut().take();
+        }
+        if let Some(hook) = self.exiting.take() {
+            self.runtime.update(hook);
+            self.runtime.flush()?;
         }
         self.runtime.synchronize();
         Ok(())

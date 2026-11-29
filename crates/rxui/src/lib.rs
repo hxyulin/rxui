@@ -265,7 +265,7 @@ pub use listener::{Dispatch, Listener};
 #[cfg(feature = "native")]
 pub use native::{
     Application, ApplicationError, ApplicationWakeHandle, GraphicsPrepareContext, PointerLock,
-    WindowHandle, WindowId, WindowOptions,
+    PointerLockState, WindowHandle, WindowId, WindowOptions,
 };
 #[cfg(feature = "native")]
 pub use native::{FileDropEvent, WindowGeometry, WindowInput, WindowInputResult};
@@ -394,7 +394,7 @@ pub mod prelude {
     #[cfg(feature = "native")]
     pub use crate::{
         Application, ApplicationError, ApplicationWakeHandle, CloseResponse, FileDropEvent,
-        PointerLock, WindowGeometry, WindowHandle, WindowOptions,
+        PointerLock, PointerLockState, WindowGeometry, WindowHandle, WindowOptions,
     };
     pub use crate::{
         Axis, RangeInfo, ResizeEvent, ResizePhase, ScrollArea, ScrollAxes, ScrollBehavior,

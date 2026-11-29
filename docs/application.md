@@ -124,13 +124,19 @@ RXUI forwards the resulting `RunError::Graphics` through the same error hook and
 does not drain the shared queue a second time. Shared-device diagnostics affect
 all resources on that device, even though delivery names one window.
 
-Device loss and GPU out-of-memory always force clean shutdown after notifying the
-hook, even if it returns Continue. `Application::run` returns
-`ApplicationError::Native` containing the `RunError::Graphics`. Automatic device
-rebuild is not provided: restarting requires a fresh GraphicsContext, surfaces,
-UiPainter/renderers/atlases, prepared geometry and all application GPU resources.
-CPU models, layouts and font data may be retained for reconstruction. See
-[remaining production follow-ups](native-host-followups.md).
+With the default device-loss callback, reported device loss and GPU out-of-memory
+force shutdown after notifying the error hook, even if it returns `Continue`. The host
+closes window handles before calling `Application::exiting`. `Application::run`
+then returns `ApplicationError::Native` containing the original
+`RunError::Graphics`. Propagate that error from `main` so a process supervisor can
+detect the failure. A fresh process rebuilds the GraphicsContext, surfaces,
+UiPainter, and application GPU resources. CPU models, layouts and font data may
+be retained for reconstruction. `GraphicsContext::set_device_lost_callback`
+replaces default loss delivery and is intended for custom hosts that handle
+replacement themselves. Wgpu 30.0.1 can panic directly if native device polling
+returns a backend error, before RXUI receives a diagnostic. See
+[wgpu's native poll implementation](https://github.com/gfx-rs/wgpu/blob/40f4a34ebaf56f9a046231f54125ad046239d3f3/wgpu/src/backend/wgpu_core.rs#L1916-L1927)
+and [remaining production follow-ups](native-host-followups.md).
 
 Atlas pressure is separate from a failed frame. RXUI drawing prepares the glyphs that
 fit and omits new glyphs while pages are leased. RXUI keeps that partial text
@@ -253,9 +259,18 @@ metrics/format, an explicit WindowHandle and mutable AppContext. Updates are flu
 before preparing the UI; it may run on acquisition retries without a presentation.
 `.render_graphics(...)` records before UI painting into the host's Frame, so offscreen
 output and its image placement can share one submission. The recording hook receives
-no mutable model context and leaves finish/presentation to the host. Custom hosts
-can continue to own the entire sequence. See [images and graphics output](images.md)
-and the standalone [framebuffer chart](../crates/rxui/examples/framebuffer_window.rs).
+no mutable model context and leaves finish/presentation to the host.
+`.frame_submitted(|window, submission, cx| ...)` observes the managed frame after
+queue submission and handoff to wgpu's present API. The `WindowHandle` identifies
+the window and the `wgpu::SubmissionIndex` identifies the queue submission on its
+device. Skips and failures observed during frame processing suppress the callback.
+The runner checks submission validity without waiting for GPU completion.
+The callback runs on the event-loop thread with a fresh AppContext. GPU completion
+and compositor display happen separately, and wgpu does not expose compositor
+presentation status through this API. Custom hosts can use
+`rxui::host::Handler::submitted` at the same boundary. See
+[images and graphics output](images.md) and the standalone
+[framebuffer chart](../crates/rxui/examples/framebuffer_window.rs).
 
 ## Headless testing
 
@@ -327,27 +342,31 @@ See [streaming updates](async.md#streaming-updates-from-external-runtimes) for a
 ## Pointer locking and visibility
 
 `WindowHandle::set_pointer_lock(true)` requests `CursorGrabMode::Locked`, falls
-back to `Confined` when locking fails, and hides the cursor. The native window
-must exist and have focus. The result reports `Some(PointerLock::Locked)` or
-`Some(PointerLock::Confined)`; if both fail it returns `ApplicationError::Native`
-and preserves logical state. Handle errors in the application rather than
-propagating them out of initialization. `set_pointer_lock(false)` releases it;
-`pointer_lock()` reports the selected mode. `set_cursor_hidden(bool)` separately
-controls visibility, including before native creation. Hovered cursor changes
-respect both the window's hidden state and its active grab.
+back to `Confined` when locking fails, and hides the cursor once a request is
+accepted. The native window must exist and have focus. The result and
+`pointer_lock()` report the selected request mode. `pointer_lock_state()` reports
+`Confirmed(mode)` for synchronous native success, `Unobservable(mode)` when the
+backend accepts a request without observation of activation, or `Released` when
+RXUI has no outstanding grab request. If both modes fail, the original logical
+state is preserved. An unsupported grab is reported as winit's
+`ExternalError::NotSupported` inside `ApplicationError::Native`.
+`set_pointer_lock(false)` requests release. `set_cursor_hidden(bool)` controls
+visibility independently, including before native creation.
 
-Focus loss automatically releases the grab and never re-locks it on focus gain.
+Focus loss automatically requests release. Focus gain never requests a new grab.
 The cursor becomes visible again unless explicitly hidden or over a hidden-cursor
 element. An automatic release failure is available through
 `take_pointer_lock_error()`; it does not become a fatal runner error. Custom hosts
-have equivalent `WindowInput::set_pointer_lock`, `set_cursor_hidden` and
-`take_pointer_lock_error` operations and must call `sync_window` after focus events.
-They receive winit's `ExternalError` directly for explicit lock requests.
+have equivalent `WindowInput::set_pointer_lock`, `pointer_lock_state`,
+`set_cursor_hidden`, and `take_pointer_lock_error` operations. Call `sync_window`
+after focus events to apply the release. Custom hosts receive winit's
+`ExternalError` directly for explicit requests.
 
 X11 does not implement Locked, so RXUI selects Confined. Confinement is bounded by
 the window and does not promise unbounded relative movement; use the device-event
-observer and account for the returned mode. Wayland supports locking when the
-compositor permits it, but does not permit arbitrary cursor warping; this API does
-not warp the cursor. macOS supports Locked and does not implement Confined.
-Native grab failures remain possible on every platform. Runtime locking and
-relative motion require testing on the target desktop/compositor.
+observer and account for the returned mode. On Wayland, winit 0.30.13 can defer
+a request until pointer entry and discards the compositor's lock, unlock,
+confine, and unconfine events. RXUI reports every accepted Wayland grab request
+as `Unobservable`, including after pointer entry and relative motion. Relative
+motion can also arrive without a grab. macOS supports `Locked` and returns
+unsupported for `Confined`. Runtime grab behavior depends on the target desktop.

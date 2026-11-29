@@ -274,3 +274,8 @@ required-features = ["native"]
 [[example]]
 name = "wgpu_app"
 required-features = ["rendering"]
+
+[[test]]
+name = "native_frame_events"
+harness = false
+required-features = ["native"]

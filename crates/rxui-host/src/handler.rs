@@ -120,7 +120,8 @@ pub trait Handler {
         window: WindowInfo<'_>,
         frame: &mut Frame<'_, 'static>,
     ) -> Result<(), Self::Error>;
-    /// Submission queued successfully; this does not promise display completion.
+    /// Called after submission and handoff to wgpu's present API, with no observed
+    /// frame failure. The API does not report GPU completion or compositor display.
     /// Frame borrows have ended, so redraw/deadline/registry operations are allowed.
     fn submitted(
         &mut self,
