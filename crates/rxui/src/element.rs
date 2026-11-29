@@ -162,6 +162,7 @@ pub struct Element {
     pub(crate) theme: Option<Theme>,
     pub(crate) font_size: Option<f32>,
     pub(crate) text_style: Option<Box<crate::typography::Overrides>>,
+    pub(crate) text_shadow: Option<crate::TextShadow>,
     pub(crate) layout_overrides: u8,
     pub(crate) button_variant: ButtonVariant,
     pub(crate) surface: Surface,
@@ -220,6 +221,7 @@ impl Element {
             theme: None,
             font_size: None,
             text_style: None,
+            text_shadow: None,
             layout_overrides: 0,
             button_variant: ButtonVariant::Default,
             surface: Surface::Plain,
@@ -794,6 +796,18 @@ impl Element {
     /// Changing color does not invalidate text measurement.
     pub fn color(mut self, value: impl Into<StyleColor>) -> Self {
         self.paint = self.paint.color(value);
+        self
+    }
+    /// Paints an offset silhouette behind this label or rich text.
+    /// The shadow is local to the element and shares its clips and opacity.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// let ammo = label("24").color([1.; 4])
+    ///     .text_shadow(TextShadow::new(rgba8(0, 0, 0, 224)).offset(1., 2.));
+    /// ```
+    pub fn text_shadow(mut self, shadow: crate::TextShadow) -> Self {
+        self.text_shadow = Some(shadow);
         self
     }
     /// Inherited text size in logical units. Changing effective size invalidates measurement.
@@ -1470,6 +1484,7 @@ impl Element {
         }
         if self.font_size.is_some_and(|v| !v.is_finite() || v <= 0.)
             || self.text_style.as_ref().is_some_and(|t| !t.valid())
+            || self.text_shadow.is_some_and(|shadow| !shadow.valid())
             || sizes.iter().any(|v| !nonnegative(*v))
             || !nonnegative(s.flex_basis.into_raw())
             || [s.flex_grow, s.flex_shrink, s.scrollbar_width]

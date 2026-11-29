@@ -696,6 +696,18 @@ impl<'frame> PaintSession<'_, 'frame> {
         }
         self.painter.text.draw(self.pass, text, draw)
     }
+    /// Draws prepared text as a single-color silhouette, including intrinsic-color glyphs.
+    /// Span colors and their alpha are ignored. Glyph coverage and draw opacity apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same placement, attachment, and device errors as [`Self::draw_text`].
+    pub fn draw_text_mask(&mut self, text: &PreparedText, mut draw: TextDraw) -> Result<(), Error> {
+        if self.transform != Transform2D::IDENTITY {
+            draw.transform = draw.transform.then(self.transform);
+        }
+        self.painter.text.draw_mask(self.pass, text, draw)
+    }
     /// Draws prepared vector geometry; the session transform follows its draw transform.
     /// No tessellation or geometry upload occurs during painting.
     pub fn draw_path(&mut self, path: &PreparedPath, mut draw: PathDraw) -> Result<(), Error> {

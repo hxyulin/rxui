@@ -224,6 +224,7 @@ impl Chunks {
         raster_scale: f32,
         origin: [f32; 2],
         clip: crate::Bounds,
+        shadow: Option<crate::TextShadow>,
     ) -> Result<(), UiError> {
         let mut ink: Option<Rect> = None;
         for chunk in &mut self.list {
@@ -232,9 +233,12 @@ impl Chunks {
             let origin = [origin[0], origin[1] + chunk.top];
             let phase = super::raster_phase(origin, raster_scale);
             let phase_changed = resource.raster_phase != Some(phase)
-                && resource
-                    .ink_bounds()
-                    .is_some_and(|ink| super::ink_intersects(ink, origin, clip, raster_scale));
+                && resource.ink_bounds().is_some_and(|ink| {
+                    super::ink_intersects(ink, origin, clip, raster_scale)
+                        || shadow.is_some_and(|shadow| {
+                            super::ink_intersects(ink, shadow.origin(origin), clip, raster_scale)
+                        })
+                });
             if resource
                 .prepared_layout
                 .as_ref()
@@ -374,6 +378,15 @@ impl Chunks {
             .iter()
             .take_while(move |c| c.top < bottom)
             .filter_map(|c| c.resource.prepared.as_ref().map(|p| (p, c.top)))
+    }
+    /// Shadow culling uses glyph quads because they can extend outside the chunk's lines.
+    pub fn visible_ink(&self, top: f32, bottom: f32) -> impl Iterator<Item = (&PreparedText, f32)> {
+        self.list.iter().filter_map(move |chunk| {
+            let text = chunk.resource.prepared.as_ref()?;
+            let ink = text.ink_bounds()?;
+            let y = chunk.top + ink.y;
+            (y < bottom && y + ink.height > top).then_some((text, chunk.top))
+        })
     }
     pub fn chunk(&self, index: usize) -> Option<(&PreparedText, f32)> {
         let chunk = self.list.get(index)?;

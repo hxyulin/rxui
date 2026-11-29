@@ -925,6 +925,41 @@ impl Theme {
     }
 }
 
+/// A sharp, offset silhouette of a label's glyphs and text decorations.
+///
+/// The shadow uses the label's prepared text and its paint clips. Its offset is
+/// measured in logical units, independent of layout and hit testing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextShadow {
+    offset: [f32; 2],
+    color: StyleColor,
+}
+impl TextShadow {
+    /// Creates a shadow displaced one logical unit down and right.
+    pub fn new(color: impl Into<StyleColor>) -> Self {
+        Self {
+            offset: [1.; 2],
+            color: color.into(),
+        }
+    }
+    /// Sets the horizontal and vertical displacement in logical units.
+    pub fn offset(mut self, x: f32, y: f32) -> Self {
+        self.offset = [x, y];
+        self
+    }
+    pub(crate) fn valid(self) -> bool {
+        self.offset.iter().all(|v| v.is_finite()) && self.color.valid()
+    }
+    #[cfg(feature = "rendering")]
+    pub(crate) fn origin(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        [x + self.offset[0], y + self.offset[1]]
+    }
+    #[cfg(feature = "rendering")]
+    pub(crate) fn color(self, theme: &Theme) -> Color {
+        self.color.resolve(theme)
+    }
+}
+
 /// Paint-only overrides. Omitted fields preserve defaults; no_background explicitly
 /// removes a fill. State overrides cannot change layout or typography.
 #[derive(Clone, Debug, Default, PartialEq)]

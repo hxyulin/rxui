@@ -445,7 +445,7 @@ impl UiPainter {
                 for j in i..ends[i] {
                     visual[j] = ui
                         .element(entries[j].0)
-                        .and_then(|e| self.visual_bounds(&e));
+                        .and_then(|e| self.visual_bounds(ui, &e));
                 }
                 i = ends[i];
             } else {
@@ -496,7 +496,7 @@ impl UiPainter {
             starts,
         })
     }
-    fn visual_bounds(&self, e: &crate::ElementInfo<'_>) -> Option<Bounds> {
+    fn visual_bounds<T: View>(&self, ui: &Ui<T>, e: &crate::ElementInfo<'_>) -> Option<Bounds> {
         let mut bounds = None;
         if e.focusable
             || e.paint.background.is_some()
@@ -544,19 +544,19 @@ impl UiPainter {
                 bounds,
                 nonempty(e.content_bounds.intersection(e.clip_bounds)),
             );
-        } else if let Some(ink) = self.texts.get(&e.id).and_then(|t| t.ink_bounds()) {
+        } else if let Some(ink) = self.texts.get(&e.id).and_then(|t| t.ink_bounds())
+            && let Some(origin) = ui.text_origin(e.id, false)
+        {
             bounds = union(
                 bounds,
-                nonempty(
-                    Bounds {
-                        x: e.content_bounds.x + ink.x,
-                        y: e.content_bounds.y + ink.y,
-                        width: ink.width,
-                        height: ink.height,
-                    }
-                    .intersection(e.clip_bounds),
-                ),
+                nonempty(text_ink_at(ink, origin).intersection(e.clip_bounds)),
             );
+            if let Some((shadow, _)) = ui.text_shadow(e.id) {
+                bounds = union(
+                    bounds,
+                    nonempty(text_ink_at(ink, shadow.origin(origin)).intersection(e.clip_bounds)),
+                );
+            }
         }
         bounds
     }

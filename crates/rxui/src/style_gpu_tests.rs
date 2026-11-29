@@ -114,6 +114,79 @@ fn box_shadows_paint_behind_backgrounds_and_survive_own_box_culling() {
     });
 }
 
+struct ShadowLabels(bool);
+impl View for ShadowLabels {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let caption = |x, dx| {
+            let caption = label("M")
+                .font_size(24.)
+                .size(34., 32.)
+                .color([1., 0., 0., 1.])
+                .absolute()
+                .left(x)
+                .top(0.);
+            if self.0 {
+                caption.text_shadow(TextShadow::new([0., 1., 0., 1.]).offset(dx, 0.))
+            } else {
+                caption
+            }
+        };
+        stack().child(caption(3., 18.)).child(
+            column()
+                .size(20., 30.)
+                .absolute()
+                .left(42.)
+                .top(34.)
+                .radius(4.)
+                .clip()
+                .opacity(0.5)
+                .child(caption(-80., 91.)),
+        )
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn text_shadow_reuses_glyphs_and_survives_clipped_opacity_layers() {
+    pollster::block_on(async {
+        let graphics = GraphicsContext::headless().await.unwrap();
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| ShadowLabels(false)));
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        let mut painter = UiPainter::with_graphics(&graphics);
+        painter
+            .fonts_mut()
+            .load_font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf"))
+            .unwrap();
+        let size = [72, 66];
+        let plain = render(&graphics, &mut runtime, &mut ui, &mut painter, size);
+        let geometry = painter.painter().text().stats().geometry_bytes;
+        let layouts = ui.stats().layout_passes;
+        runtime.update(|cx| root.update(cx, |view, _| view.0 = true));
+        let shaded = render(&graphics, &mut runtime, &mut ui, &mut painter, size);
+        assert_eq!(ui.stats().layout_passes, layouts);
+        assert_eq!(painter.painter().text().stats().geometry_bytes, geometry);
+        let (plain_pixels, _) = plain.as_chunks::<4>();
+        let (shaded_pixels, _) = shaded.as_chunks::<4>();
+        assert!(plain_pixels.iter().any(|pixel| pixel[0] > 200));
+        for (plain, shaded) in plain_pixels.iter().zip(shaded_pixels) {
+            assert_eq!(plain[0], shaded[0], "the foreground glyph changed");
+        }
+        assert!((0..34).any(|y| (0..72).any(|x| pixel(&shaded, 72, x, y)[1] > 200)));
+        assert!((34..64).any(|y| (42..62).any(|x| pixel(&shaded, 72, x, y)[1] > 100)));
+        for y in 34..66 {
+            for x in 0..72 {
+                let green = pixel(&shaded, 72, x, y)[1];
+                if y >= 64 || !(42..62).contains(&x) {
+                    assert_eq!(green, 0, "shadow escaped the clip at {x}, {y}");
+                } else {
+                    assert!(green <= 128, "shadow escaped group opacity at {x}, {y}");
+                }
+            }
+        }
+    });
+}
+
 struct RoundedClipView;
 impl View for RoundedClipView {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {

@@ -135,6 +135,13 @@ for example a stronger shadow on hover.
 
 ## Typography
 
+Give a label over changing imagery a sharp drop shadow with
+`label("24").text_shadow(TextShadow::new(rgba8(0, 0, 0, 224)).offset(1., 2.))`.
+It draws the same shaped glyphs and decorations as a single-color silhouette.
+The offset uses logical units. The shadow shares the label's clips and opacity,
+and leaves its measured size, baselines, and hit targets unchanged. The
+property applies to plain and rich-text labels and stays on the element.
+
 Font family, weight, slope, line height and alignment inherit like font size:
 
 ```rust

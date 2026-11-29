@@ -7,6 +7,7 @@ struct Output {
     @location(2) @interpolate(flat) kind: f32,
     @location(3) clip: vec4<f32>,
     @location(4) @interpolate(flat) clip_radii: vec4<f32>,
+    @location(5) @interpolate(flat) mask_color_glyphs: f32,
 };
 @vertex fn vertex_main(@builtin(vertex_index) index: u32,
     @location(0) rect: vec4<f32>, @location(1) uv: vec4<f32>, @location(2) kind: vec4<u32>,
@@ -26,6 +27,7 @@ struct Output {
     let span = vec4(unpack_half2(kind.y), unpack_half2(kind.z));
     output.color = select(color, vec4(span.rgb, span.a * color.a), kind.w != 0u && axis_y.z == 0.0);
     output.kind = f32(kind.x);
+    output.mask_color_glyphs = axis_y.w;
     output.clip = clip_varying(destination, clip_axes, clip_offset_half);
     output.clip_radii = clip_radii;
     return output;
@@ -62,7 +64,11 @@ fn shade_fragment_main(input: Output) -> vec4<f32> {
         let alpha = coverage * input.color.a * clip;
         return vec4(input.color.rgb * alpha, alpha);
     }
-    // Color atlas stores linear, premultiplied RGBA. Draw RGB colors masks only.
+    if input.mask_color_glyphs != 0.0 {
+        let alpha = texel.a * input.color.a * clip;
+        return vec4(input.color.rgb * alpha, alpha);
+    }
+    // Color atlas stores linear, premultiplied RGBA.
     return texel * input.color.a * clip;
 }
 

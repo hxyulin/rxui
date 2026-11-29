@@ -2588,6 +2588,19 @@ impl<T: View> Ui<T> {
                 },
         ])
     }
+    #[cfg(feature = "rendering")]
+    pub(crate) fn text_shadow(&self, id: ElementId) -> Option<(crate::TextShadow, Color)> {
+        let node = self.painted_node(id)?;
+        if !matches!(
+            node.element.kind,
+            ElementKind::Label(_) | ElementKind::RichText(_)
+        ) {
+            return None;
+        }
+        let shadow = node.element.text_shadow?;
+        let color = shadow.color(&node.resolved_theme);
+        (color[3] > 0.).then_some((shadow, color))
+    }
     /// Measurement request for a visible empty input's placeholder, sharing the
     /// input's font, width and text revision.
     #[cfg(feature = "rendering")]

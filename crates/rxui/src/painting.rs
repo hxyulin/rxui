@@ -408,6 +408,17 @@ fn text_ink_visible<T: View>(
         return false;
     };
     ink_intersects(ink, origin, extent.clip, scale)
+        || ui.text_shadow(id).is_some_and(|(shadow, _)| {
+            ink_intersects(ink, shadow.origin(origin), extent.clip, scale)
+        })
+}
+fn text_ink_at(ink: Rect, origin: [f32; 2]) -> Bounds {
+    Bounds {
+        x: origin[0] + ink.x,
+        y: origin[1] + ink.y,
+        width: ink.width,
+        height: ink.height,
+    }
 }
 fn ink_intersects(ink: Rect, origin: [f32; 2], clip: Bounds, scale: f32) -> bool {
     let fringe = 1. / scale;
@@ -743,7 +754,13 @@ impl UiPainter {
                 let clip = ui.ink_extent(id).ok_or(UiError::InvalidGeometry)?.clip;
                 let chunks = resource.chunks.as_mut().unwrap();
                 chunks.layout(&mut self.fonts, &self.families, request, self.generation)?;
-                chunks.prepare(&mut self.painter, raster_scale, origin, clip)?;
+                chunks.prepare(
+                    &mut self.painter,
+                    raster_scale,
+                    origin,
+                    clip,
+                    ui.text_shadow(id).map(|(shadow, _)| shadow),
+                )?;
                 atlas_full |= chunks.atlas_full();
                 resource.prepared_revision = request.revision;
                 resource.prepared_width = width;
@@ -1016,6 +1033,7 @@ impl UiPainter {
         texts: &IdMap<ElementId, TextResource>,
         element: &crate::ElementInfo<'_>,
         text_origin: [f32; 2],
+        shadow_origin: Option<[f32; 2]>,
         scale: f32,
         origin: [f32; 2],
         scissor: [u32; 4],
@@ -1083,12 +1101,8 @@ impl UiPainter {
             .get(&element.id)
             .and_then(|t| t.ink_bounds())
             .is_some_and(|ink| {
-                visible(Bounds {
-                    x: text_origin[0] + ink.x,
-                    y: text_origin[1] + ink.y,
-                    width: ink.width,
-                    height: ink.height,
-                })
+                visible(text_ink_at(ink, text_origin))
+                    || shadow_origin.is_some_and(|origin| visible(text_ink_at(ink, origin)))
             })
     }
     fn paint_scope<T: View>(
@@ -1138,12 +1152,11 @@ impl UiPainter {
                         .get(&id)
                         .and_then(|t| t.ink_bounds())
                         .is_some_and(|i| {
-                            visible(Bounds {
-                                x: ink.content.x + i.x,
-                                y: ink.content.y + i.y,
-                                width: i.width,
-                                height: i.height,
-                            })
+                            let origin = [ink.content.x, ink.content.y];
+                            visible(text_ink_at(i, origin))
+                                || ui.text_shadow(id).is_some_and(|(shadow, _)| {
+                                    visible(text_ink_at(i, shadow.origin(origin)))
+                                })
                         }))
             };
             while let Some((element, isolated)) = elements.next(ui, culled) {
@@ -1190,10 +1203,14 @@ impl UiPainter {
                 let text_origin = ui
                     .text_origin(element.id, false)
                     .ok_or(UiError::InvalidGeometry)?;
+                let text_shadow = ui
+                    .text_shadow(element.id)
+                    .map(|(shadow, color)| (shadow.origin(text_origin), color));
                 if !Self::has_visible_ink(
                     &self.texts,
                     &element,
                     text_origin,
+                    text_shadow.map(|(origin, _)| origin),
                     scale,
                     [viewport[0] + shift[0], viewport[1] + shift[1]],
                     original_scissor,
@@ -1429,10 +1446,24 @@ impl UiPainter {
                     let color = appearance.color;
                     let origin = text_origin;
                     if let Some(prepared) = &resource.prepared {
+                        if let Some((origin, color)) = text_shadow {
+                            paint.draw_text_mask(prepared, TextDraw::new(origin).color(color))?;
+                        }
                         paint.draw_text(prepared, TextDraw::new(origin).color(color))?;
                     } else {
                         // Only chunks overlapping the clip record draws.
                         let chunks = resource.chunks.as_ref().ok_or(UiError::InvalidGeometry)?;
+                        if let Some(([x, y], color)) = text_shadow {
+                            let top = element.clip_bounds.y - y;
+                            for (prepared, offset) in
+                                chunks.visible_ink(top, top + element.clip_bounds.height)
+                            {
+                                paint.draw_text_mask(
+                                    prepared,
+                                    TextDraw::new([x, y + offset]).color(color),
+                                )?;
+                            }
+                        }
                         let top = element.clip_bounds.y - origin[1];
                         for (prepared, offset) in
                             chunks.visible(top, top + element.clip_bounds.height)

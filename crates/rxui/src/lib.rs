@@ -329,7 +329,7 @@ pub use testing::TestUi;
 #[cfg(feature = "layout")]
 pub use theme::{
     BoxShadow, Elevation, PaintStyle, ResolvedPaint, ResolvedShadow, StyleColor, StyleShadow,
-    Theme, ThemeColor, ThemeColors, ThemeMetrics, ThemeShadows, rgb8, rgba8,
+    TextShadow, Theme, ThemeColor, ThemeColors, ThemeMetrics, ThemeShadows, rgb8, rgba8,
 };
 #[cfg(feature = "layout")]
 pub use theme_seed::ThemeSeed;
@@ -380,9 +380,9 @@ pub mod prelude {
         ImageAlpha, ImageFilter, ImageFit, InputResult, IntoElement, KeyEvent, KeyInput,
         KeyboardKey, Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey, PointerButton,
         PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime, SemanticRole,
-        TextAlign, TextChangeEvent, TextOverflow, TextRole, TextSubmitEvent, Theme, ThemeColor, Ui,
-        View, ViewContext, WheelInput, WheelSource, button, column, icon, icon_button, image,
-        label, rgb8, rgba8, row, stack, text_input,
+        TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow, TextSubmitEvent, Theme,
+        ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button, column, icon,
+        icon_button, image, label, rgb8, rgba8, row, stack, text_input,
     };
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,

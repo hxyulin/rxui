@@ -1381,10 +1381,30 @@ impl TextRenderer {
         text: &PreparedText,
         draw: TextDraw,
     ) -> Result<(), Error> {
+        self.draw_impl(pass, text, draw, false)
+    }
+
+    pub(crate) fn draw_mask(
+        &mut self,
+        pass: &mut RenderPass<'_>,
+        text: &PreparedText,
+        draw: TextDraw,
+    ) -> Result<(), Error> {
+        self.draw_impl(pass, text, draw.span_colors(false), true)
+    }
+
+    fn draw_impl(
+        &mut self,
+        pass: &mut RenderPass<'_>,
+        text: &PreparedText,
+        draw: TextDraw,
+        mask_color_glyphs: bool,
+    ) -> Result<(), Error> {
         if !pass.same_device(&self.graphics) || !self.graphics.same_device(&text.graphics) {
             return Err(Error::DeviceMismatch);
         }
-        let parameters = draw_parameters(text.bounds, draw, pass.viewport_size())?;
+        let parameters =
+            draw_parameters(text.bounds, draw, pass.viewport_size(), mask_color_glyphs)?;
         crate::pipelines::validate_aspects(pass, &self.material)?;
         let Some(buffer) = &text.data.buffer else {
             return Ok(());
@@ -1723,6 +1743,7 @@ fn draw_parameters(
     bounds: Option<Rect>,
     draw: TextDraw,
     viewport: [f32; 2],
+    mask_color_glyphs: bool,
 ) -> Result<DrawData, Error> {
     if draw
         .origin
@@ -1751,7 +1772,7 @@ fn draw_parameters(
             (c / vw) as f32,
             (d / vh) as f32,
             if draw.span_colors { 0. } else { 1. },
-            0.,
+            if mask_color_glyphs { 1. } else { 0. },
         ],
         color: [
             draw.color[0],
