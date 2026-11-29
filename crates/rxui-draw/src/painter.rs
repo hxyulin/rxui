@@ -346,6 +346,26 @@ impl<'frame> PaintSession<'_, 'frame> {
         }
         self.painter.shapes.draw_with_brush(self.pass, brush, draw)
     }
+    /// Draws a shape using a brush in coordinates relative to its original rectangle.
+    /// The rectangle maps to `[0, 1]` on each axis. The shape keeps its original
+    /// geometry, including radii and stroke widths. This allows one brush to fill
+    /// both moved and resized shapes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid geometry, brush mapping, or pass compatibility.
+    pub fn draw_shape_with_relative_brush(
+        &mut self,
+        brush: &crate::Brush,
+        mut draw: ShapeDraw,
+    ) -> Result<(), Error> {
+        if self.transform != Transform2D::IDENTITY {
+            draw.transform = draw.transform.then(self.transform);
+        }
+        self.painter
+            .shapes
+            .draw_with_relative_brush(self.pass, brush, draw)
+    }
     /// Instances an ordered shape batch with one brush, validating it before drawing.
     /// Transformed batches reuse Painter-owned CPU scratch.
     pub fn draw_shapes_with_brush(

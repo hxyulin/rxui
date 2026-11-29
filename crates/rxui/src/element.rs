@@ -158,6 +158,7 @@ pub struct Element {
     pub(crate) children: Vec<Element>,
     pub(crate) style: Style,
     pub(crate) paint: PaintStyle,
+    pub(crate) background_gradient: Option<crate::LinearGradient>,
     pub(crate) states: Option<Box<crate::theme::StateStyles>>,
     pub(crate) theme: Option<Theme>,
     pub(crate) font_size: Option<f32>,
@@ -217,6 +218,7 @@ impl Element {
                 ..Style::default()
             },
             paint: PaintStyle::new(),
+            background_gradient: None,
             states: None,
             theme: None,
             font_size: None,
@@ -790,6 +792,23 @@ impl Element {
     /// Local background fill, literal linear RGBA or a semantic theme token.
     pub fn background(mut self, value: impl Into<StyleColor>) -> Self {
         self.paint = self.paint.background(value);
+        self.background_gradient = None;
+        self
+    }
+    /// Fills this element's rounded background with an element-relative linear gradient.
+    ///
+    /// The gradient replaces the solid fill, including interaction-state fills.
+    /// A later [`Self::background`] or [`Self::no_background`] removes the gradient.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// let panel = column().radius(8.).background_gradient(LinearGradient::new(
+    ///     [0., 0.], [1., 0.],
+    ///     [(0., rgb8(30, 57, 81)), (1., rgba8(30, 57, 81, 0))],
+    /// ));
+    /// ```
+    pub fn background_gradient(mut self, gradient: crate::LinearGradient) -> Self {
+        self.background_gradient = Some(gradient);
         self
     }
     /// Inherited text color. Tokens resolve in each descendant's nearest theme.
@@ -874,12 +893,16 @@ impl Element {
     /// Installs a paint patch. Fields provided by the patch overwrite earlier builders;
     /// omitted fields preserve them. Text color inherits; other paint properties stay local.
     pub fn paint_style(mut self, style: PaintStyle) -> Self {
+        if style.background.is_some() {
+            self.background_gradient = None;
+        }
         self.paint.merge(style);
         self
     }
     /// Removes the default/local fill, including a control's theme fill.
     pub fn no_background(mut self) -> Self {
         self.paint = self.paint.no_background();
+        self.background_gradient = None;
         self
     }
     /// Uniform border included in layout. Color is literal or theme-bound.
@@ -1485,6 +1508,10 @@ impl Element {
         if self.font_size.is_some_and(|v| !v.is_finite() || v <= 0.)
             || self.text_style.as_ref().is_some_and(|t| !t.valid())
             || self.text_shadow.is_some_and(|shadow| !shadow.valid())
+            || self
+                .background_gradient
+                .as_ref()
+                .is_some_and(|gradient| !gradient.valid())
             || sizes.iter().any(|v| !nonnegative(*v))
             || !nonnegative(s.flex_basis.into_raw())
             || [s.flex_grow, s.flex_shrink, s.scrollbar_width]

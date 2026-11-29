@@ -133,6 +133,17 @@ is on screen; a visible focus ring does the same. `elevation(Elevation::Popover)
 binds the theme's shadow for a level instead. `PaintStyle::shadow` and `PaintStyle::no_shadow` change it per state,
 for example a stronger shadow on hover.
 
+`.background_gradient(LinearGradient::new(start, end, stops))` fills the same
+rounded box as a solid background. Endpoints are fractions of the box width and
+height, with `[0., 0.]` at the top left. Color stops are `(position, linear_rgba)`
+pairs in nondecreasing order, with positions from zero to one. The local gradient
+replaces solid state fills while installed. Use `.background(color)` or
+`.no_background()` to replace or remove it.
+
+The painter reuses a prepared brush while the gradient values are equal, including
+when the element moves, resizes, or changes opacity. The brush uses the device's
+existing gradient buffer limits.
+
 ## Typography
 
 Give a label over changing imagery a sharp drop shadow with

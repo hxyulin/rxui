@@ -100,6 +100,21 @@ impl PrimitiveData for ShapeDraw {
         .ok_or(Error::InvalidShapeDraw)
     }
 }
+#[derive(Clone, Copy)]
+struct RelativeBrushShape(ShapeDraw);
+impl PrimitiveData for RelativeBrushShape {
+    fn object_frame(self) -> ([f32; 2], [f32; 2], [f32; 2]) {
+        let inverse = |size: f32| if size == 0. { 0. } else { size.recip() };
+        (
+            [0.5; 2],
+            [inverse(self.0.rect.width), 0.],
+            [0., inverse(self.0.rect.height)],
+        )
+    }
+    fn parameters(self, viewport: [f32; 2]) -> Result<Parameters, Error> {
+        self.0.parameters(viewport)
+    }
+}
 impl PrimitiveData for LineDraw {
     fn object_frame(self) -> ([f32; 2], [f32; 2], [f32; 2]) {
         let dx = self.end[0] - self.start[0];
@@ -600,6 +615,16 @@ impl ShapeRenderer {
         draw: ShapeDraw,
     ) -> Result<(), Error> {
         self.bind_with_brush(pass, brush)?.draw(draw)
+    }
+    pub(crate) fn draw_with_relative_brush(
+        &mut self,
+        pass: &mut RenderPass<'_>,
+        brush: &crate::Brush,
+        draw: ShapeDraw,
+    ) -> Result<(), Error> {
+        self.bind_with_brush(pass, brush)?
+            .inner
+            .draw(RelativeBrushShape(draw))
     }
     /// Validates the whole slice before recording ordered instances with one brush.
     /// Uploads 128 bytes per placement; stops stay retained. Empty slices are a no-op.

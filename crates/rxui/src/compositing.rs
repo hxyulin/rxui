@@ -317,6 +317,7 @@ impl UiPainter {
         ui: &Ui<T>,
         format: &RenderFormat,
         scale: f32,
+        has_gradients: bool,
     ) -> Result<(), UiError> {
         profiling::scope!("rxui::prepare_composition");
         if !ui.needs_composition() {
@@ -386,6 +387,9 @@ impl UiPainter {
             .retain(|id, _| !ui.owns_element(*id) || active.contains(id));
         if !active.is_empty() {
             self.painter.prepare(&layer_format)?;
+            if has_gradients {
+                self.painter.shapes().prepare_brush(&layer_format)?;
+            }
             let mut seen = HashSet::new();
             for e in ui.painting_ids().iter().filter_map(|&id| {
                 matches!(ui.visible_content(id), Some(VisibleContent::Image))
@@ -500,6 +504,7 @@ impl UiPainter {
         let mut bounds = None;
         if e.focusable
             || e.paint.background.is_some()
+            || ui.background_gradient(e.id).is_some()
             || e.paint.border_color.is_some()
             || matches!(
                 e.kind,

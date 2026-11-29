@@ -187,6 +187,92 @@ fn text_shadow_reuses_glyphs_and_survives_clipped_opacity_layers() {
     });
 }
 
+struct GradientPanel {
+    x: f32,
+    width: f32,
+    end_color: Color,
+    fill: bool,
+}
+impl View for GradientPanel {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let panel = column()
+            .key("gradient")
+            .absolute()
+            .left(self.x)
+            .top(4.)
+            .size(self.width, 26.)
+            .radius(8.)
+            .opacity(0.5)
+            .background_gradient(LinearGradient::new(
+                [0., 0.],
+                [1., 0.],
+                [(0., [1., 0., 0., 1.]), (1., self.end_color)],
+            ));
+        stack().child(if self.fill {
+            panel
+        } else {
+            panel.no_background()
+        })
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn gradient_background_reuses_brush_across_geometry_and_updates_on_stop_changes() {
+    pollster::block_on(async {
+        let graphics = GraphicsContext::headless().await.unwrap();
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| {
+            cx.new(|_| GradientPanel {
+                x: 4.,
+                width: 32.,
+                end_color: [0., 0., 1., 1.],
+                fill: true,
+            })
+        });
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        let mut painter = UiPainter::with_graphics(&graphics);
+        let size = [80, 36];
+        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, size);
+        let id = ui
+            .elements()
+            .find(|el| el.key == Some(&Key::from("gradient")))
+            .unwrap()
+            .id;
+        let cached = painter.gradients[&id].description.clone();
+        assert_eq!(pixel(&pixels, 80, 4, 4), [0, 0, 0, 255]);
+        assert!(pixel(&pixels, 80, 5, 16)[0] > 115);
+        assert!(pixel(&pixels, 80, 34, 16)[2] > 115);
+
+        runtime.update(|cx| {
+            root.update(cx, |view, _| {
+                view.x = 12.;
+                view.width = 56.;
+            })
+        });
+        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, size);
+        assert!(painter.gradients[&id].description.same_storage(&cached));
+        assert_eq!(pixel(&pixels, 80, 12, 4), [0, 0, 0, 255]);
+        assert!(pixel(&pixels, 80, 13, 16)[0] > 115);
+        let middle = pixel(&pixels, 80, 40, 16);
+        assert!(
+            (60..=68).contains(&middle[0]) && (60..=68).contains(&middle[2]),
+            "{middle:?}"
+        );
+        assert!(pixel(&pixels, 80, 66, 16)[2] > 115);
+
+        runtime.update(|cx| root.update(cx, |view, _| view.end_color = [0., 1., 0., 1.]));
+        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, size);
+        assert!(pixel(&pixels, 80, 66, 16)[1] > 115);
+        assert!(!painter.gradients[&id].description.same_storage(&cached));
+
+        runtime.update(|cx| root.update(cx, |view, _| view.fill = false));
+        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, size);
+        assert_eq!(pixel(&pixels, 80, 40, 16), [0, 0, 0, 255]);
+        assert!(!painter.gradients.contains_key(&id));
+    });
+}
+
 struct RoundedClipView;
 impl View for RoundedClipView {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {

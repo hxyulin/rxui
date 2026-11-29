@@ -148,6 +148,8 @@ mod element;
 mod entity;
 mod error;
 #[cfg(feature = "layout")]
+mod gradient;
+#[cfg(feature = "layout")]
 mod icons;
 mod id;
 #[cfg(feature = "layout")]
@@ -250,6 +252,8 @@ pub use element::{
 };
 pub use entity::{Entity, Read, WeakEntity};
 pub use error::{AccessError, EffectCycle};
+#[cfg(feature = "layout")]
+pub use gradient::LinearGradient;
 #[cfg(feature = "layout")]
 pub use icons::{Icon, IconError, IconPaint, icon, icon_button};
 pub use id::{EntityId, MountId};
@@ -378,11 +382,11 @@ pub mod prelude {
         AccessibilityHandle, BoxShadow, ButtonVariant, Checked, ClickEvent, Context, Cursor,
         Elevation, Entity, FocusEvent, FontFamily, FontStyle, FontWeight, HoverEvent, Icon, Image,
         ImageAlpha, ImageFilter, ImageFit, InputResult, IntoElement, KeyEvent, KeyInput,
-        KeyboardKey, Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey, PointerButton,
-        PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime, SemanticRole,
-        TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow, TextSubmitEvent, Theme,
-        ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button, column, icon,
-        icon_button, image, label, rgb8, rgba8, row, stack, text_input,
+        KeyboardKey, LinearGradient, Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey,
+        PointerButton, PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime,
+        SemanticRole, TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow,
+        TextSubmitEvent, Theme, ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button,
+        column, icon, icon_button, image, label, rgb8, rgba8, row, stack, text_input,
     };
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,

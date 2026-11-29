@@ -2601,6 +2601,11 @@ impl<T: View> Ui<T> {
         let color = shadow.color(&node.resolved_theme);
         (color[3] > 0.).then_some((shadow, color))
     }
+    #[cfg(feature = "rendering")]
+    pub(crate) fn background_gradient(&self, id: ElementId) -> Option<&crate::LinearGradient> {
+        let node = self.painted_node(id).filter(|node| node.visible)?;
+        node.element.background_gradient.as_ref()
+    }
     /// Measurement request for a visible empty input's placeholder, sharing the
     /// input's font, width and text revision.
     #[cfg(feature = "rendering")]

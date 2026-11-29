@@ -464,6 +464,10 @@ struct ImageResource {
     texture: Option<rxui_draw::Texture>,
     view: Option<rxui_draw::wgpu::TextureView>,
 }
+struct GradientResource {
+    description: crate::LinearGradient,
+    brush: rxui_draw::Brush,
+}
 fn image_key(image: &crate::ImageInfo<'_>) -> ImageKey {
     ImageKey {
         id: image.source.id(),
@@ -484,6 +488,7 @@ pub struct UiPainter {
     generation: u64,
     painter: Painter,
     texts: IdMap<ElementId, TextResource>,
+    gradients: IdMap<ElementId, GradientResource>,
     graphics: GraphicsContext,
     images: HashMap<crate::ImageId, ImageResource>,
     image_bindings: HashMap<ImageKey, rxui_draw::TextureBinding>,
@@ -505,6 +510,7 @@ struct TextPass {
     raster_scale: f32,
     images: Vec<ElementId>,
     customs: Vec<ElementId>,
+    has_gradients: bool,
     atlas_full: bool,
 }
 impl UiPainter {
@@ -527,6 +533,7 @@ impl UiPainter {
             generation: 0,
             painter: Painter::new(graphics),
             texts: IdMap::default(),
+            gradients: IdMap::default(),
             graphics: graphics.clone(),
             images: HashMap::new(),
             image_bindings: HashMap::new(),
@@ -661,7 +668,10 @@ impl UiPainter {
         };
         self.prepare_images(ui, format, &pass.images)?;
         self.prepare_customs(ui, format, raster_scale, &pass.customs)?;
-        self.prepare_composition(ui, format, raster_scale)?;
+        if pass.has_gradients {
+            self.painter.shapes().prepare_brush(format)?;
+        }
+        self.prepare_composition(ui, format, raster_scale, pass.has_gradients)?;
         self.passes.insert(ui.tree_id(), pass);
         Ok(())
     }
@@ -675,12 +685,32 @@ impl UiPainter {
             .retain(|id, _| !ui.owns_element(*id) || ui.contains_element(*id));
         self.placeholders
             .retain(|id, _| !ui.owns_element(*id) || ui.placeholder_request(*id).is_some());
+        self.gradients
+            .retain(|id, _| !ui.owns_element(*id) || ui.background_gradient(*id).is_some());
         // One pass over visible nodes, without building ElementInfo for each:
         // images and custom elements are rare and prepared from their full info.
         let mut images = Vec::new();
         let mut customs = Vec::new();
         let mut atlas_full = false;
+        let mut has_gradients = false;
         for &id in ui.painting_ids() {
+            if let Some(description) = ui.background_gradient(id) {
+                has_gradients = true;
+                if self
+                    .gradients
+                    .get(&id)
+                    .is_none_or(|r| &r.description != description)
+                {
+                    let brush = description.prepare(&self.graphics)?;
+                    self.gradients.insert(
+                        id,
+                        GradientResource {
+                            description: description.clone(),
+                            brush,
+                        },
+                    );
+                }
+            }
             let request = match ui.visible_content(id) {
                 None => continue,
                 Some(VisibleContent::Text(request)) => request,
@@ -801,6 +831,7 @@ impl UiPainter {
             raster_scale,
             images,
             customs,
+            has_gradients,
             atlas_full,
         })
     }
@@ -979,6 +1010,14 @@ impl UiPainter {
             return Err(UiError::InvalidGeometry);
         }
         for &id in ui.painting_ids() {
+            if let Some(description) = ui.background_gradient(id)
+                && self
+                    .gradients
+                    .get(&id)
+                    .is_none_or(|r| &r.description != description)
+            {
+                return Err(UiError::InvalidGeometry);
+            }
             match ui.visible_content(id) {
                 None | Some(VisibleContent::Other) => {}
                 Some(VisibleContent::Text(request)) => {
@@ -1206,15 +1245,21 @@ impl UiPainter {
                 let text_shadow = ui
                     .text_shadow(element.id)
                     .map(|(shadow, color)| (shadow.origin(text_origin), color));
-                if !Self::has_visible_ink(
-                    &self.texts,
-                    &element,
-                    text_origin,
-                    text_shadow.map(|(origin, _)| origin),
-                    scale,
-                    [viewport[0] + shift[0], viewport[1] + shift[1]],
-                    original_scissor,
-                ) {
+                // The early cull already checked the gradient's box and fringe.
+                let gradient = ui
+                    .background_gradient(element.id)
+                    .map(|_| &self.gradients[&element.id].brush);
+                if gradient.is_none()
+                    && !Self::has_visible_ink(
+                        &self.texts,
+                        &element,
+                        text_origin,
+                        text_shadow.map(|(origin, _)| origin),
+                        scale,
+                        [viewport[0] + shift[0], viewport[1] + shift[1]],
+                        original_scissor,
+                    )
+                {
                     continue;
                 }
                 let clip = physical_clip(
@@ -1247,7 +1292,12 @@ impl UiPainter {
                                 .spread(shadow.spread),
                         )?;
                     }
-                    if let Some(color) = appearance.background {
+                    if let Some(brush) = gradient {
+                        paint.draw_shape_with_relative_brush(
+                            brush,
+                            ShapeDraw::rounded_rect_corners(rect, radii, [1.; 4]),
+                        )?;
+                    } else if let Some(color) = appearance.background {
                         paint.draw_shape(ShapeDraw::rounded_rect_corners(rect, radii, color))?;
                     }
                     let colors = appearance
@@ -1731,6 +1781,7 @@ impl UiPainter {
     /// the same painter. Previously recorded resources retain GPU completion leases.
     pub fn forget<T: View>(&mut self, ui: &Ui<T>) {
         self.texts.retain(|id, _| !ui.owns_element(*id));
+        self.gradients.retain(|id, _| !ui.owns_element(*id));
         self.image_placements.retain(|id, _| !ui.owns_element(*id));
         self.prune_images();
         self.layers.retain(|id, _| !ui.owns_element(*id));
