@@ -30,6 +30,8 @@ image-decoding = ["layout", "dep:image_codec"]
 accessibility = ["layout", "dep:accesskit"]
 layout = ["dep:taffy", "dep:unicode-segmentation"]
 tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-util", "dep:async-io"]
+# Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.
+web = ["rendering", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [dependencies]
 profiling.workspace = true
@@ -262,6 +264,28 @@ required-features = ["layout"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1.1.0"
+wasm-bindgen = { version = "0.2.129", optional = true }
+wasm-bindgen-futures = { version = "0.4.79", optional = true }
+web-sys = { version = "0.3.106", optional = true, features = [
+    "AddEventListenerOptions",
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "KeyboardEvent",
+    "MediaQueryList",
+    "MouseEvent",
+    "Navigator", "Performance",
+    "PointerEvent",
+    "ResizeObserver",
+    "WheelEvent",
+    "Window",
+    "console",
+] }
 
 [[example]]
 name = "local_tasks"
@@ -279,3 +303,7 @@ required-features = ["rendering"]
 name = "native_frame_events"
 harness = false
 required-features = ["native"]
+
+[[example]]
+name = "web_canvas"
+required-features = ["web"]

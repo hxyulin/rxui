@@ -1,0 +1,126 @@
+//! Browser canvas example: standard controls drawn with WebGPU on one `<canvas>`.
+//! Click or use Tab and Enter, drag the slider, scroll the list and type in the field.
+//! Build and serve it with the commands in `docs/web.md`; the page is `web_canvas.html`.
+
+#[cfg(target_arch = "wasm32")]
+mod app {
+    use rxui::{prelude::*, web::WebCanvas};
+    use std::time::Duration;
+
+    struct Demo {
+        count: i32,
+        level: f32,
+        locked: bool,
+        name: String,
+        selected: Option<u32>,
+    }
+    impl View for Demo {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let meter = cx.animate(
+                "meter",
+                self.level,
+                Transition::spring(Spring::new(Duration::from_millis(450), 0.55)),
+            );
+            column()
+                .fill_width()
+                .padding(24.)
+                .gap(12.)
+                .child(label("RXUI on a browser canvas").text_role(TextRole::Title))
+                .child(label(format!("Counter: {}", self.count)).text_role(TextRole::Heading))
+                .child(
+                    row()
+                        .gap(8.)
+                        .child(
+                            button("Decrease")
+                                .key("decrease")
+                                .disabled(self.locked)
+                                .on_click(cx.listener(|this, _, _| this.count -= 1)),
+                        )
+                        .child(
+                            button("Increase")
+                                .key("increase")
+                                .variant(ButtonVariant::Primary)
+                                .disabled(self.locked)
+                                .on_click(cx.listener(|this, _, _| this.count += 1)),
+                        )
+                        .child(
+                            checkbox(self.locked, "Lock counter")
+                                .key("locked")
+                                .on_change(cx.listener(|this, event: &ToggleEvent, _| {
+                                    this.locked = event.checked;
+                                })),
+                        ),
+                )
+                .child(slider(self.level).key("level").range(0., 1.).on_change(
+                    cx.listener(|this, event: &SliderEvent, _| this.level = event.value),
+                ))
+                .child(
+                    row()
+                        .height(8.)
+                        .fill_width()
+                        .radius(4.)
+                        .background(ThemeColor::Surface)
+                        .child(
+                            row()
+                                .height(8.)
+                                .width(480. * meter.clamp(0., 1.))
+                                .radius(4.)
+                                .background(ThemeColor::Accent),
+                        ),
+                )
+                .child(
+                    text_input(self.name.clone())
+                        .key("name")
+                        .fill_width()
+                        .placeholder("Type here")
+                        .on_change(cx.listener(|this, edit: &TextChangeEvent, _| {
+                            this.name = edit.value.clone();
+                        })),
+                )
+                .child(label(format!("Hello, {}", self.name)).color(ThemeColor::TextMuted))
+                .child(
+                    column()
+                        .height(160.)
+                        .fill_width()
+                        .scroll_y()
+                        .key("items")
+                        .padding(4.)
+                        .background(ThemeColor::Surface)
+                        .border(1., ThemeColor::Divider)
+                        .radius(6.)
+                        .children((1..=40).map(|id: u32| {
+                            button(format!("Item {id}"))
+                                .key(id)
+                                .list_row(self.selected == Some(id))
+                                .on_click(cx.listener(move |this, _, _| this.selected = Some(id)))
+                        })),
+                )
+        }
+    }
+
+    pub fn start() {
+        rxui::web::log_panics();
+        // The browser exposes no system fonts to WebAssembly, so the page ships one.
+        WebCanvas::new("rxui")
+            .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice())
+            .spawn(|cx| {
+                cx.new(|_| Demo {
+                    count: 0,
+                    level: 0.4,
+                    locked: false,
+                    name: "browser".into(),
+                    selected: None,
+                })
+            });
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    app::start();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    eprintln!("web_canvas runs in a browser; build it for wasm32-unknown-unknown (docs/web.md)");
+}

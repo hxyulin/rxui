@@ -141,6 +141,7 @@ rxui = { version = "0.1", features = ["native"] }
 | `native-menus` | Menu bars and Close/Quit handling on macOS and Windows |
 | `native-dialogs` | Parent-bound file and message dialogs |
 | `desktop-services` | Opening URLs and files, and revealing files in the file manager |
+| `web` | Opt-in browser host that mounts one view on a WebGPU canvas on `wasm32`; see [what works and what is missing](docs/web.md) |
 | `image-decoding` | PNG and JPEG decoding |
 | `accessibility`, `tasks` | AccessKit translation or background tasks without the native host |
 
@@ -168,6 +169,7 @@ Run any of the [examples](crates/rxui/examples) with
 | [Standard controls](docs/controls.md) | Check boxes, switches, toggle buttons, radio groups, segmented controls, toolbars, sliders, progress, selects, tooltips, separators, badges and key caps |
 | [Icons](docs/icons.md) | Built-in Lucide icons, application icons from SVG path data, and icon buttons |
 | [Overlays and commands](docs/overlays-and-commands.md) and [docking](docs/docking.md) | Menus, dialogs, shortcuts and dock layouts |
+| [Browser canvas host](docs/web.md) | Mounting a view on a WebGPU canvas, and the current limits |
 | [Native menus](docs/native-menus.md), [services](docs/native-services.md), [window state](docs/window-state-and-files.md) and [native feel](docs/native-feel.md) | Desktop integration |
 
 `cargo doc -p rxui --all-features --open` builds the API reference.

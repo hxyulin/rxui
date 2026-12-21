@@ -96,6 +96,10 @@ error handling and executor customization. The separate
 rxui-host Handler and completion proxy, keeping direct embedding available.
 Both examples are standalone files with no test-only mode or support module.
 
+The opt-in `web` feature mounts a view on a WebGPU canvas in the browser; see the
+[browser canvas host](web.md) and the
+[web_canvas example](../crates/rxui/examples/web_canvas.rs).
+
 ## Controlled text input
 
 ```rust

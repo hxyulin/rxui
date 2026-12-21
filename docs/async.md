@@ -197,8 +197,8 @@ it once with `Runtime::configure_local_tasks(Rc<dyn LocalTaskExecutor>, wake)`.
 The wake closure may capture `Rc` and must schedule a later host turn, never call
 `poll_tasks` inline. Local-only runtimes need no background executor. Native
 `Application` currently configures only background execution; local configuration
-and executor driving are the custom host's responsibility. This slice does not
-supply a browser host or a browser Promise adapter.
+and executor driving are the custom host's responsibility. The
+[browser canvas host](web.md) installs no executor or browser Promise adapter.
 
 `AppContext::spawn_local` / `try_spawn_local` and the corresponding `Context<T>`
 methods accept non-Send futures **and** non-Send results. They mirror the

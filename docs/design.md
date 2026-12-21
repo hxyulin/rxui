@@ -106,7 +106,8 @@ event loop. Embedded hosts apply platform output explicitly through an adapter.
 See [wgpu embedding](wgpu-embedding.md) for the implemented API and resource lifetimes.
 
 The first native host targets the desktop platforms supported by rxui-host.
-A browser or mobile host needs its own initialization and lifecycle design.
+The opt-in [browser canvas host](web.md) is a separate, smaller host with its own
+lifecycle. A mobile host needs its own initialization and lifecycle design.
 
 ## Application-facing example
 
@@ -513,7 +514,7 @@ Acceptance includes:
   checks measure preparation and painting separately from presentation latency.
 
 A broad widget catalog, docking/editor compositions, React-style positional
-hooks, field-level signal graphs, damage compositing and browser/mobile runners
+hooks, field-level signal graphs, damage compositing, mobile runners and a complete browser runner
 are later work. They must build on the same state/identity/access contracts.
 
 ## Open API details for following milestones

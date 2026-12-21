@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RXUI web canvas</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      /* The canvas sizes itself from CSS; RXUI follows it and the device pixel ratio. */
+      #rxui {
+        display: block;
+        width: 100%;
+        height: 100%;
+        outline: none;
+      }
+      #unsupported {
+        padding: 24px;
+        font: 16px system-ui, sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="rxui"></canvas>
+    <p id="unsupported" hidden>This page needs WebGPU, which this browser does not provide.</p>
+    <script type="module">
+      import init from "./web_canvas.js";
+      if (navigator.gpu) {
+        await init();
+      } else {
+        document.getElementById("rxui").hidden = true;
+        document.getElementById("unsupported").hidden = false;
+      }
+    </script>
+  </body>
+</html>

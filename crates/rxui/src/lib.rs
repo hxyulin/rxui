@@ -481,6 +481,8 @@ pub mod drawing {
 /// Optional RXUI native lifecycle helpers used by Application and custom hosts.
 #[cfg(feature = "native")]
 pub use rxui_host as host;
+#[cfg(feature = "web")]
+pub mod web;
 /// Selected flex layout solver and style customization types.
 #[cfg(feature = "layout")]
 pub use taffy;

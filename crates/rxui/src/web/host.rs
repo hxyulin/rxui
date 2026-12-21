@@ -1,0 +1,891 @@
+//! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
+use super::{css_cursor, logical_key, physical_key, pointer_button, text_edit, wheel_delta};
+use crate::{
+    AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PointerButton,
+    PointerButtons, PointerEvent, Runtime, TextInputEvent, TextMeasure, Theme, ThemeColor, Ui,
+    UiError, UiPainter, View,
+};
+use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    rc::{Rc, Weak},
+    sync::Arc,
+    time::Duration,
+};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use web_sys::{
+    AddEventListenerOptions, Event, EventTarget, HtmlCanvasElement, KeyboardEvent,
+    PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent, Window, console, js_sys,
+};
+
+/// Half of the caret blink period.
+const BLINK_MS: f64 = 500.;
+/// Presses this close in time and distance on one element count as a multi-click.
+const MULTI_CLICK_MS: f64 = 500.;
+const MULTI_CLICK_DISTANCE: f32 = 4.;
+const EVENTS: [&str; 11] = [
+    "pointermove",
+    "pointerdown",
+    "pointerup",
+    "pointercancel",
+    "pointerleave",
+    "wheel",
+    "keydown",
+    "keyup",
+    "focus",
+    "blur",
+    "contextmenu",
+];
+
+/// Why a canvas could not be mounted, updated or drawn.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum WebError {
+    /// The code is not running in a window, for example in a worker.
+    NoWindow,
+    /// No `<canvas>` element has this id.
+    MissingCanvas(String),
+    /// The browser does not expose WebGPU (`navigator.gpu`).
+    WebGpuUnavailable,
+    /// The surface, adapter or device could not be created.
+    Graphics(rxui_draw::Error),
+    /// The surface could not provide a frame and needs to be recreated.
+    Frame(FrameError),
+    /// Preparing, routing input to or painting the view failed.
+    Ui(UiError),
+    /// Deferred effects exceeded the per-flush limit.
+    Effects(EffectCycle),
+    /// The host is already running a listener, an update or a frame.
+    Busy,
+    /// A DOM call failed.
+    Dom(String),
+}
+impl fmt::Display for WebError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoWindow => f.write_str("no browser window"),
+            Self::MissingCanvas(id) => write!(f, "no <canvas> element with id {id:?}"),
+            Self::WebGpuUnavailable => f.write_str("this browser does not expose WebGPU"),
+            Self::Graphics(error) => write!(f, "graphics setup failed: {error}"),
+            Self::Frame(error) => write!(f, "{error}"),
+            Self::Ui(error) => write!(f, "{error}"),
+            Self::Effects(error) => write!(f, "{error}"),
+            Self::Busy => f.write_str("the canvas host is already running a callback"),
+            Self::Dom(message) => write!(f, "DOM call failed: {message}"),
+        }
+    }
+}
+impl std::error::Error for WebError {}
+impl From<UiError> for WebError {
+    fn from(error: UiError) -> Self {
+        Self::Ui(error)
+    }
+}
+impl From<EffectCycle> for WebError {
+    fn from(error: EffectCycle) -> Self {
+        Self::Effects(error)
+    }
+}
+impl From<JsValue> for WebError {
+    fn from(error: JsValue) -> Self {
+        Self::Dom(format!("{error:?}"))
+    }
+}
+
+/// Sends panic messages to `console.error`. Without it a panic in a wasm module
+/// shows only as `unreachable`. This replaces the process panic hook.
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        console::error_1(&info.to_string().into());
+    }));
+}
+
+/// Mounts one view on an existing `<canvas>`.
+///
+/// The canvas keeps its CSS size; the host sizes its drawing buffer from that
+/// size and the device pixel ratio. Give it no border or padding, so pointer
+/// positions match what is drawn.
+#[must_use = "call mount or spawn to start the host"]
+pub struct WebCanvas {
+    id: String,
+    fonts: Vec<Arc<[u8]>>,
+    theme: Option<Theme>,
+}
+impl WebCanvas {
+    /// Selects the canvas by its element id.
+    pub fn new(canvas_id: impl Into<String>) -> Self {
+        Self {
+            id: canvas_id.into(),
+            fonts: Vec::new(),
+            theme: None,
+        }
+    }
+    /// Registers TrueType or OpenType data. Browsers expose no system fonts, so
+    /// text needs at least one font. The first is the default face.
+    pub fn font(mut self, bytes: impl Into<Arc<[u8]>>) -> Self {
+        self.fonts.push(bytes.into());
+        self
+    }
+    /// Root theme. The default follows `prefers-color-scheme` once, at mount.
+    pub fn theme(mut self, theme: Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
+    /// Creates the WebGPU surface, mounts the view from `root` and schedules the
+    /// first frame. Dropping the returned handle removes the listeners.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the canvas or WebGPU is missing, the device cannot be created,
+    /// a font is invalid or the root view cannot be mounted.
+    pub async fn mount<T: View>(
+        self,
+        root: impl FnOnce(&mut AppContext<'_>) -> Entity<T>,
+    ) -> Result<WebApp<T>, WebError> {
+        let window = web_sys::window().ok_or(WebError::NoWindow)?;
+        let canvas = window
+            .document()
+            .and_then(|document| document.get_element_by_id(&self.id))
+            .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
+            .ok_or_else(|| WebError::MissingCanvas(self.id.clone()))?;
+        let gpu = js_sys::Reflect::get(&window.navigator(), &"gpu".into())?;
+        if gpu.is_undefined() || gpu.is_null() {
+            return Err(WebError::WebGpuUnavailable);
+        }
+        // Zero-sized targets are suspended; the first frame applies the real size
+        // once the device limit is known.
+        let (graphics, target) = GraphicsContext::with_surface(
+            wgpu::SurfaceTarget::Canvas(canvas.clone()),
+            SurfaceOptions::new(0, 0),
+        )
+        .await
+        .map_err(WebError::Graphics)?;
+        let mut painter = UiPainter::with_graphics(&graphics);
+        for font in self.fonts {
+            painter.register_font(font)?;
+        }
+        let mut runtime = Runtime::new();
+        let root = runtime.update(root);
+        let mut ui = Ui::new(&mut runtime, root.clone())?;
+        let theme = self.theme.unwrap_or_else(|| {
+            let dark = window
+                .match_media("(prefers-color-scheme: dark)")
+                .ok()
+                .flatten()
+                .is_some_and(|query| query.matches());
+            if dark { Theme::dark() } else { Theme::light() }
+        });
+        ui.set_theme(theme)?;
+        if canvas.get_attribute("tabindex").is_none() {
+            canvas.set_tab_index(0);
+        }
+        // Touch input must reach the canvas instead of panning the page.
+        canvas.style().set_property("touch-action", "none")?;
+        let platform = window.navigator().platform().unwrap_or_default();
+        let host = Rc::new(Host {
+            mac: ["Mac", "iPhone", "iPad"]
+                .iter()
+                .any(|p| platform.contains(p)),
+            started: now(&window),
+            window,
+            canvas,
+            state: RefCell::new(State {
+                runtime,
+                ui,
+                painter,
+                target,
+                graphics,
+                logical: [0.; 2],
+                scale: 1.,
+                position: [0.; 2],
+                buttons: PointerButtons::default(),
+                clicks: None,
+                text_focus: false,
+                caret_visible: true,
+                blink_at: 0.,
+                cursor: "",
+            }),
+            root,
+            frame: Cell::new(None),
+            timer: Cell::new(None),
+            callbacks: RefCell::new(None),
+        });
+        host.attach()?;
+        host.request_frame();
+        Ok(WebApp { host })
+    }
+    /// Mounts in the background and keeps the view for the lifetime of the page.
+    /// A mount failure is written to `console.error`.
+    pub fn spawn<T: View>(self, root: impl FnOnce(&mut AppContext<'_>) -> Entity<T> + 'static) {
+        wasm_bindgen_futures::spawn_local(async move {
+            match self.mount(root).await {
+                Ok(app) => app.forget(),
+                Err(error) => report(&error),
+            }
+        });
+    }
+}
+
+/// A mounted view. Dropping it removes the listeners and stops drawing.
+pub struct WebApp<T: View> {
+    host: Rc<Host<T>>,
+}
+impl<T: View> WebApp<T> {
+    /// The mounted root entity.
+    pub fn root(&self) -> &Entity<T> {
+        &self.host.root
+    }
+    /// Changes application state from outside a view listener, for example when a
+    /// fetch or timer completes, then redraws if anything changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::Busy`] when called from inside a view listener or
+    /// another update; use the listener's context there.
+    pub fn update<R>(&self, f: impl FnOnce(&mut AppContext<'_>) -> R) -> Result<R, WebError> {
+        let host = &self.host;
+        let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+        let result = state.runtime.update(f);
+        let finished = state.finish_input(false);
+        drop(state);
+        host.after_input(finished)?;
+        Ok(result)
+    }
+    /// Replaces the theme and redraws. Views cannot yet change the theme from a
+    /// listener on the web.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::Busy`] inside a view listener, and [`WebError::Ui`]
+    /// for an invalid theme.
+    pub fn set_theme(&self, theme: Theme) -> Result<(), WebError> {
+        let host = &self.host;
+        let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+        state.ui.set_theme(theme)?;
+        drop(state);
+        host.request_frame();
+        Ok(())
+    }
+    /// Schedules one frame, for content RXUI cannot observe, such as new pixels
+    /// in an application texture.
+    pub fn request_redraw(&self) {
+        self.host.request_frame();
+    }
+    /// Keeps the view mounted for the lifetime of the page.
+    pub fn forget(self) {
+        std::mem::forget(self);
+    }
+}
+
+type FrameCallback = Closure<dyn FnMut(f64)>;
+type TimerCallback = Closure<dyn FnMut()>;
+type EventCallback = Closure<dyn FnMut(Event)>;
+
+struct Callbacks {
+    frame: FrameCallback,
+    timer: TimerCallback,
+    /// Held for `observer`, which calls it.
+    _resize: TimerCallback,
+    observer: ResizeObserver,
+    events: Vec<(&'static str, EventCallback)>,
+    window_resize: EventCallback,
+}
+
+struct Host<T: View> {
+    window: Window,
+    canvas: HtmlCanvasElement,
+    state: RefCell<State<T>>,
+    root: Entity<T>,
+    /// Pending `requestAnimationFrame` handle.
+    frame: Cell<Option<i32>>,
+    /// Pending `setTimeout` handle and its deadline on the frame clock.
+    timer: Cell<Option<(i32, f64)>>,
+    callbacks: RefCell<Option<Callbacks>>,
+    /// `performance.now()` at mount; the origin of the frame clock.
+    started: f64,
+    mac: bool,
+}
+
+struct State<T: View> {
+    runtime: Runtime,
+    ui: Ui<T>,
+    painter: UiPainter,
+    target: RenderTarget<'static>,
+    graphics: GraphicsContext,
+    /// Canvas size in CSS pixels.
+    logical: [f32; 2],
+    scale: f32,
+    position: [f32; 2],
+    buttons: PointerButtons,
+    /// Time, position, target and count of the last primary press.
+    clicks: Option<(f64, [f32; 2], Option<ElementId>, u8)>,
+    /// Whether a text input had focus at the last frame.
+    text_focus: bool,
+    caret_visible: bool,
+    /// Frame-clock milliseconds of the next caret toggle.
+    blink_at: f64,
+    cursor: &'static str,
+}
+
+/// What the host schedules after input or a frame.
+struct Schedule {
+    frame: bool,
+    /// Frame-clock milliseconds of the next timed wakeup.
+    wake: Option<f64>,
+    cursor: Option<&'static str>,
+}
+
+fn now(window: &Window) -> f64 {
+    window.performance().map_or(0., |p| p.now())
+}
+fn report(error: &WebError) {
+    console::error_1(&format!("rxui: {error}").into());
+}
+fn modifiers(shift: bool, control: bool, alt: bool, meta: bool) -> Modifiers {
+    Modifiers {
+        shift,
+        control,
+        alt,
+        meta,
+    }
+}
+
+impl<T: View> Host<T> {
+    fn elapsed_ms(&self) -> f64 {
+        (now(&self.window) - self.started).max(0.)
+    }
+    fn attach(self: &Rc<Self>) -> Result<(), WebError> {
+        let weak = Rc::downgrade(self);
+        let with_host = |weak: &Weak<Self>, f: &dyn Fn(&Self)| {
+            if let Some(host) = weak.upgrade() {
+                f(&host);
+            }
+        };
+        let frame = {
+            let weak = weak.clone();
+            FrameCallback::new(move |_: f64| with_host(&weak, &|host| host.frame()))
+        };
+        let timer = {
+            let weak = weak.clone();
+            TimerCallback::new(move || {
+                with_host(&weak, &|host| {
+                    host.timer.set(None);
+                    host.request_frame();
+                })
+            })
+        };
+        let resize = {
+            let weak = weak.clone();
+            TimerCallback::new(move || with_host(&weak, &|host| host.request_frame()))
+        };
+        let window_resize = {
+            let weak = weak.clone();
+            EventCallback::new(move |_: Event| with_host(&weak, &|host| host.request_frame()))
+        };
+        // Wheel and touch defaults can only be cancelled by non-passive listeners.
+        let options = AddEventListenerOptions::new();
+        options.set_passive(false);
+        let target: &EventTarget = &self.canvas;
+        let mut events = Vec::with_capacity(EVENTS.len());
+        for name in EVENTS {
+            let weak = weak.clone();
+            let callback = EventCallback::new(move |event: Event| {
+                with_host(&weak, &|host| {
+                    if let Err(error) = host.event(name, &event) {
+                        report(&error);
+                    }
+                })
+            });
+            target.add_event_listener_with_callback_and_add_event_listener_options(
+                name,
+                callback.as_ref().unchecked_ref(),
+                &options,
+            )?;
+            events.push((name, callback));
+        }
+        // Zoom and monitor changes alter the pixel ratio without resizing the box.
+        self.window
+            .add_event_listener_with_callback("resize", window_resize.as_ref().unchecked_ref())?;
+        let observer = ResizeObserver::new(resize.as_ref().unchecked_ref())?;
+        observer.observe(&self.canvas);
+        *self.callbacks.borrow_mut() = Some(Callbacks {
+            frame,
+            timer,
+            _resize: resize,
+            observer,
+            events,
+            window_resize,
+        });
+        Ok(())
+    }
+    fn request_frame(&self) {
+        if self.frame.get().is_some() {
+            return;
+        }
+        let callbacks = self.callbacks.borrow();
+        let Some(callbacks) = callbacks.as_ref() else {
+            return;
+        };
+        match self
+            .window
+            .request_animation_frame(callbacks.frame.as_ref().unchecked_ref())
+        {
+            Ok(handle) => self.frame.set(Some(handle)),
+            Err(error) => report(&error.into()),
+        }
+    }
+    /// Keeps one timer armed for the earliest wakeup.
+    fn wake_at(&self, deadline: Option<f64>) {
+        if let Some((handle, armed)) = self.timer.get() {
+            if deadline.is_some_and(|deadline| deadline >= armed) {
+                return;
+            }
+            self.window.clear_timeout_with_handle(handle);
+            self.timer.set(None);
+        }
+        let Some(deadline) = deadline else {
+            return;
+        };
+        let callbacks = self.callbacks.borrow();
+        let Some(callbacks) = callbacks.as_ref() else {
+            return;
+        };
+        let delay = (deadline - self.elapsed_ms())
+            .clamp(0., i32::MAX as f64)
+            .ceil() as i32;
+        match self
+            .window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                callbacks.timer.as_ref().unchecked_ref(),
+                delay,
+            ) {
+            Ok(handle) => self.timer.set(Some((handle, deadline))),
+            Err(error) => report(&error.into()),
+        }
+    }
+    fn after_input(&self, schedule: Result<Schedule, WebError>) -> Result<(), WebError> {
+        let schedule = schedule?;
+        if let Some(cursor) = schedule.cursor {
+            self.canvas.style().set_property("cursor", cursor)?;
+        }
+        if schedule.frame {
+            self.request_frame();
+        }
+        self.wake_at(schedule.wake);
+        Ok(())
+    }
+    fn frame(&self) {
+        self.frame.set(None);
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            // A listener is running; draw once it has returned.
+            self.request_frame();
+            return;
+        };
+        let rect = self.canvas.get_bounding_client_rect();
+        let schedule = state.draw(
+            [rect.width() as f32, rect.height() as f32],
+            self.window.device_pixel_ratio() as f32,
+            self.elapsed_ms(),
+        );
+        drop(state);
+        if let Err(error) = self.after_input(schedule) {
+            // No further frame is scheduled, so a persistent error is reported once
+            // per input or resize instead of sixty times a second.
+            report(&error);
+        }
+    }
+    fn event(&self, name: &str, event: &Event) -> Result<(), WebError> {
+        // Focusing dispatches `focus` synchronously, so do it before borrowing.
+        if name == "pointerdown" {
+            self.canvas.focus()?;
+        }
+        if name == "contextmenu" {
+            // Secondary presses belong to the view.
+            event.prevent_default();
+            return Ok(());
+        }
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            return Err(WebError::Busy);
+        };
+        let time = self.elapsed_ms();
+        let handled = state.prepare_input().and_then(|ready| {
+            if !ready {
+                return Ok(false);
+            }
+            match name {
+                "focus" => Ok(state.ui.set_active(true)),
+                "blur" => state.deactivate(),
+                "wheel" => state.wheel(event.unchecked_ref()),
+                "keydown" | "keyup" => {
+                    state.key(event.unchecked_ref(), name == "keydown", self.mac, time)
+                }
+                _ => {
+                    let pointer: &DomPointerEvent = event.unchecked_ref();
+                    if !pointer.is_primary() {
+                        return Ok(false);
+                    }
+                    if name == "pointerdown" {
+                        // Keep receiving the gesture when it leaves the canvas.
+                        let _ = self.canvas.set_pointer_capture(pointer.pointer_id());
+                    }
+                    state.pointer(name, pointer, time)
+                }
+            }
+        });
+        let changed = matches!(handled, Ok(true));
+        let schedule = handled.and_then(|handled| {
+            // Keys and wheel steps the view used must not also scroll the page.
+            if handled && matches!(name, "wheel" | "keydown" | "keyup") {
+                event.prevent_default();
+            }
+            state.finish_input(changed)
+        });
+        drop(state);
+        self.after_input(schedule)
+    }
+}
+impl<T: View> Drop for Host<T> {
+    fn drop(&mut self) {
+        if let Some(handle) = self.frame.take() {
+            let _ = self.window.cancel_animation_frame(handle);
+        }
+        if let Some((handle, _)) = self.timer.take() {
+            self.window.clear_timeout_with_handle(handle);
+        }
+        if let Some(callbacks) = self.callbacks.get_mut().take() {
+            callbacks.observer.disconnect();
+            let target: &EventTarget = &self.canvas;
+            for (name, callback) in &callbacks.events {
+                let _ = target
+                    .remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
+            }
+            let _ = self.window.remove_event_listener_with_callback(
+                "resize",
+                callbacks.window_resize.as_ref().unchecked_ref(),
+            );
+        }
+    }
+}
+
+impl<T: View> State<T> {
+    /// Brings geometry up to date so input is routed against what is on screen.
+    /// Returns false until the first frame has measured the canvas.
+    fn prepare_input(&mut self) -> Result<bool, WebError> {
+        if self.logical.contains(&0.) {
+            return Ok(false);
+        }
+        if self
+            .ui
+            .needs_prepare(&self.runtime)
+            .map_err(UiError::from)?
+            || self.ui.measurement_generation() != TextMeasure::generation(&self.painter)
+        {
+            self.ui
+                .prepare(&mut self.runtime, self.logical, &mut self.painter)?;
+        }
+        Ok(self.ui.is_prepared())
+    }
+    /// Flushes effects and reports what to schedule.
+    fn finish_input(&mut self, changed: bool) -> Result<Schedule, WebError> {
+        self.runtime.flush()?;
+        let frame = changed
+            || self
+                .ui
+                .needs_prepare(&self.runtime)
+                .map_err(UiError::from)?;
+        Ok(self.schedule(frame))
+    }
+    fn schedule(&mut self, frame: bool) -> Schedule {
+        let cursor = css_cursor(self.ui.cursor());
+        let wake = self
+            .runtime
+            .next_wakeup()
+            .map(|at| at.as_secs_f64() * 1000.)
+            .into_iter()
+            .chain(self.ui.has_text_focus().then_some(self.blink_at))
+            .reduce(f64::min);
+        Schedule {
+            frame,
+            wake,
+            cursor: (cursor != self.cursor).then(|| {
+                self.cursor = cursor;
+                cursor
+            }),
+        }
+    }
+    fn draw(&mut self, css: [f32; 2], scale: f32, time: f64) -> Result<Schedule, WebError> {
+        let scale = if scale.is_finite() && scale > 0. {
+            scale
+        } else {
+            1.
+        };
+        let limit = self.graphics.device().limits().max_texture_dimension_2d;
+        let [width, height] = css.map(|side| ((side * scale).round().max(0.) as u32).min(limit));
+        self.target.resize(width, height).map_err(UiError::from)?;
+        if css != self.logical || scale != self.scale {
+            self.logical = css;
+            self.scale = scale;
+            self.ui.invalidate_geometry();
+        }
+        self.runtime
+            .begin_frame(Duration::from_secs_f64(time / 1000.));
+        self.runtime.flush()?;
+        if width == 0 || height == 0 {
+            return Ok(self.schedule(false));
+        }
+        let text_focus = self.ui.has_text_focus();
+        if text_focus && !self.text_focus {
+            // A newly focused input starts with its caret shown.
+            self.show_caret(time);
+        } else if text_focus && time >= self.blink_at {
+            self.caret_visible = !self.caret_visible;
+            self.ui.set_caret_visible(self.caret_visible);
+            self.blink_at = time + BLINK_MS;
+        }
+        self.text_focus = text_focus;
+        self.ui
+            .prepare(&mut self.runtime, self.logical, &mut self.painter)?;
+        self.painter
+            .prepare(&self.ui, &self.target.render_format(), scale)?;
+        let mut frame = match self.target.begin_frame() {
+            Ok(frame) => frame,
+            Err(FrameError::Retry) => return Ok(self.schedule(true)),
+            Err(FrameError::Suspended) => return Ok(self.schedule(false)),
+            Err(error) => return Err(WebError::Frame(error)),
+        };
+        // Theme colors are linear, as the clear color is.
+        let [r, g, b, a] = self.ui.theme().color(ThemeColor::Background).map(f64::from);
+        self.painter
+            .compose(&self.ui, &mut frame, scale, |frame, ui| {
+                let mut pass = frame
+                    .render_pass()
+                    .clear_color(wgpu::Color { r, g, b, a })
+                    .begin()?;
+                ui.paint(&mut pass)
+            })?;
+        frame.finish().map_err(UiError::from)?;
+        let again = self.runtime.animation_frame_requested()
+            || self
+                .ui
+                .needs_prepare(&self.runtime)
+                .map_err(UiError::from)?;
+        Ok(self.schedule(again))
+    }
+    fn show_caret(&mut self, time: f64) -> bool {
+        self.blink_at = time + BLINK_MS;
+        self.caret_visible = true;
+        self.ui.set_caret_visible(true)
+    }
+    fn pointer(
+        &mut self,
+        name: &str,
+        event: &DomPointerEvent,
+        time: f64,
+    ) -> Result<bool, WebError> {
+        let modifiers = modifiers(
+            event.shift_key(),
+            event.ctrl_key(),
+            event.alt_key(),
+            event.meta_key(),
+        );
+        let extend = modifiers.shift;
+        let position = [event.offset_x() as f32, event.offset_y() as f32];
+        let send = |state: &mut Self, event, count| {
+            state
+                .ui
+                .pointer_with_text_clicks(
+                    &mut state.runtime,
+                    event,
+                    &mut state.painter,
+                    extend,
+                    count,
+                )
+                .map_err(WebError::from)
+        };
+        let moved = PointerEvent::Motion {
+            position,
+            modifiers,
+        };
+        match name {
+            "pointermove" => {
+                self.position = position;
+                if let Some((_, at, _, _)) = self.clicks
+                    && (at[0] - position[0]).hypot(at[1] - position[1]) > MULTI_CLICK_DISTANCE
+                {
+                    self.clicks = None;
+                }
+                send(self, moved, 1)
+            }
+            "pointerdown" => {
+                let Some(button) = pointer_button(event.button()) else {
+                    return Ok(false);
+                };
+                self.position = position;
+                // Touch presses arrive without a preceding move.
+                let mut changed = send(self, moved, 1)?;
+                let count = if button == PointerButton::Primary {
+                    self.click_count(time, position)
+                } else {
+                    1
+                };
+                self.buttons.set(button, true);
+                changed |= send(
+                    self,
+                    PointerEvent::Down {
+                        position,
+                        button,
+                        modifiers,
+                    },
+                    count,
+                )?;
+                changed |= self.show_caret(time);
+                Ok(changed)
+            }
+            "pointerup" => {
+                let Some(button) = pointer_button(event.button()) else {
+                    return Ok(false);
+                };
+                if !self.buttons.contains(button) {
+                    return Ok(false);
+                }
+                self.position = position;
+                self.buttons.set(button, false);
+                let mut changed = send(
+                    self,
+                    PointerEvent::Up {
+                        position,
+                        button,
+                        modifiers,
+                    },
+                    1,
+                )?;
+                // A lifted finger no longer hovers anything.
+                if event.pointer_type() == "touch" {
+                    changed |= send(self, PointerEvent::Left, 1)?;
+                }
+                Ok(changed)
+            }
+            "pointerleave" => send(self, PointerEvent::Left, 1),
+            _ => self.cancel_pointer(),
+        }
+    }
+    fn click_count(&mut self, time: f64, position: [f32; 2]) -> u8 {
+        let target = self.ui.hit_test(position);
+        let count = self
+            .clicks
+            .filter(|(at, last, id, count)| {
+                time - at <= MULTI_CLICK_MS
+                    && (last[0] - position[0]).hypot(last[1] - position[1]) <= MULTI_CLICK_DISTANCE
+                    && *id == target
+                    && *count < 3
+            })
+            .map_or(1, |(_, _, _, count)| count + 1);
+        self.clicks = Some((time, position, target, count));
+        count
+    }
+    /// Releases held buttons without activating anything, then ends capture.
+    fn cancel_pointer(&mut self) -> Result<bool, WebError> {
+        let held = std::mem::take(&mut self.buttons);
+        self.clicks = None;
+        let mut changed = false;
+        for button in [
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Middle,
+        ] {
+            if held.contains(button) {
+                changed |= self.ui.pointer(
+                    &mut self.runtime,
+                    PointerEvent::CancelledUp {
+                        position: self.position,
+                        button,
+                        modifiers: Modifiers::default(),
+                    },
+                )?;
+            }
+        }
+        changed |= self
+            .ui
+            .pointer(&mut self.runtime, PointerEvent::Cancelled)?;
+        Ok(changed)
+    }
+    fn deactivate(&mut self) -> Result<bool, WebError> {
+        let changed = self.cancel_pointer()?;
+        Ok(self.ui.set_active(false) | changed)
+    }
+    fn wheel(&mut self, event: &WheelEvent) -> Result<bool, WebError> {
+        let (delta, source) = wheel_delta(
+            [event.delta_x(), event.delta_y()],
+            event.delta_mode(),
+            self.logical,
+        );
+        let position = [event.offset_x() as f32, event.offset_y() as f32];
+        let result = self.ui.wheel_with_source(
+            &mut self.runtime,
+            position,
+            delta,
+            modifiers(
+                event.shift_key(),
+                event.ctrl_key(),
+                event.alt_key(),
+                event.meta_key(),
+            ),
+            source,
+        )?;
+        Ok(result.changed || result.default_prevented)
+    }
+    fn key(
+        &mut self,
+        event: &KeyboardEvent,
+        pressed: bool,
+        mac: bool,
+        time: f64,
+    ) -> Result<bool, WebError> {
+        let key = KeyEvent {
+            key: logical_key(&event.key()),
+            physical_key: physical_key(&event.code()),
+            pressed,
+            repeat: event.repeat(),
+            modifiers: modifiers(
+                event.shift_key(),
+                event.ctrl_key(),
+                event.alt_key(),
+                event.meta_key(),
+            ),
+        };
+        let result = self.ui.key(&mut self.runtime, key.clone())?;
+        let mut handled = result.changed || result.default_prevented;
+        // Composition is not supported yet: leave those keys to the browser.
+        if !pressed || result.default_prevented || event.is_composing() {
+            return Ok(handled);
+        }
+        if key.key == KeyboardKey::Tab {
+            if !key.repeat {
+                handled |= self.ui.focus_next(key.modifiers.shift);
+            }
+        } else if self.ui.has_text_focus() {
+            if let Some(input) = text_edit(&key, mac) {
+                self.ui
+                    .text_input(&mut self.runtime, input, &mut self.painter)?;
+                self.show_caret(time);
+                handled = true;
+            }
+        } else if self.ui.focused_text_client().is_some() {
+            let input = match text_edit(&key, mac) {
+                Some(input @ (TextInputEvent::Insert(_) | TextInputEvent::CancelComposition)) => {
+                    Some(input)
+                }
+                _ => None,
+            };
+            if let Some(input) = input {
+                self.ui
+                    .text_input(&mut self.runtime, input, &mut self.painter)?;
+                handled = true;
+            }
+        } else if !key.repeat && matches!(key.key, KeyboardKey::Enter | KeyboardKey::Space) {
+            handled |= self.ui.activate_focused(&mut self.runtime)?;
+        }
+        Ok(handled)
+    }
+}

@@ -76,7 +76,32 @@ impl RecordingResources {
     /// Call immediately after submitting the owning encoder to this queue.
     pub fn after_submit(self, queue: &wgpu::Queue) {
         self.writes.commit();
-        let uploads = self.uploads;
-        queue.on_submitted_work_done(move || drop(uploads));
+        retain_until_done(queue, self.uploads);
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn retain_until_done(queue: &wgpu::Queue, uploads: DrawUploads) {
+    queue.on_submitted_work_done(move || drop(uploads));
+}
+
+/// Browser wgpu buffers are `!Send`, but the completion callback must be `Send`.
+/// The callback runs on the thread that submitted, so it carries a key into a
+/// thread-local table instead of the buffers.
+#[cfg(target_arch = "wasm32")]
+fn retain_until_done(queue: &wgpu::Queue, uploads: DrawUploads) {
+    use std::{cell::RefCell, collections::HashMap};
+    thread_local! {
+        static PENDING: RefCell<(u64, HashMap<u64, DrawUploads>)> = RefCell::default();
+    }
+    let key = PENDING.with_borrow_mut(|(next, pending)| {
+        *next += 1;
+        pending.insert(*next, uploads);
+        *next
+    });
+    queue.on_submitted_work_done(move || {
+        // Drop outside the borrow: releasing pages may run other drop code.
+        let done = PENDING.with_borrow_mut(|(_, pending)| pending.remove(&key));
+        drop(done);
+    });
 }

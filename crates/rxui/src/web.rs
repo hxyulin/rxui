@@ -1,0 +1,482 @@
+//! Browser canvas host. See `docs/web.md` for what it covers.
+//!
+//! On `wasm32` targets `WebCanvas` mounts one view on an existing `<canvas>` and
+//! draws it with WebGPU. It redraws on demand: after input that changed
+//! something, a resize, an animation frame request or a view wakeup. On other
+//! targets this module is empty, so `--all-features` builds are unaffected.
+//!
+//! ```ignore
+//! use rxui::{prelude::*, web::WebCanvas};
+//!
+//! struct Hello;
+//! impl View for Hello {
+//!     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+//!         label("Hello from a canvas")
+//!     }
+//! }
+//!
+//! fn main() {
+//!     // The browser has no system fonts: register at least one.
+//!     WebCanvas::new("app")
+//!         .font(include_bytes!("font.otf").as_slice())
+//!         .spawn(|cx| cx.new(|_| Hello));
+//! }
+//! ```
+// The translation below has no browser dependency, so native test runs cover it.
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+
+#[cfg(target_arch = "wasm32")]
+mod host;
+#[cfg(target_arch = "wasm32")]
+pub use host::{WebApp, WebCanvas, WebError, log_panics};
+
+use crate::{
+    Cursor, KeyEvent, KeyboardKey, PhysicalKey, PointerButton, TextInputEvent, TextMovement,
+    WheelSource,
+};
+
+/// Logical pixels scrolled by one `DOM_DELTA_LINE` step, as the native host uses.
+const LINE: f32 = 40.;
+
+/// `KeyboardEvent.key` to a logical key.
+fn logical_key(key: &str) -> KeyboardKey {
+    use KeyboardKey as K;
+    match key {
+        "Escape" => K::Escape,
+        "Enter" => K::Enter,
+        " " => K::Space,
+        "Tab" => K::Tab,
+        "ArrowLeft" => K::ArrowLeft,
+        "ArrowRight" => K::ArrowRight,
+        "ArrowUp" => K::ArrowUp,
+        "ArrowDown" => K::ArrowDown,
+        "Home" => K::Home,
+        "End" => K::End,
+        "PageUp" => K::PageUp,
+        "PageDown" => K::PageDown,
+        "Backspace" => K::Backspace,
+        "Delete" => K::Delete,
+        "Shift" => K::Shift,
+        "Control" => K::Control,
+        "Alt" => K::Alt,
+        "AltGraph" => K::AltGraph,
+        "Fn" => K::Fn,
+        "FnLock" => K::FnLock,
+        // Browsers report the Command and Windows keys as "Meta".
+        "Meta" | "OS" => K::Super,
+        "Hyper" => K::Hyper,
+        "Symbol" => K::Symbol,
+        "SymbolLock" => K::SymbolLock,
+        "CapsLock" => K::CapsLock,
+        "NumLock" => K::NumLock,
+        "ScrollLock" => K::ScrollLock,
+        "Insert" => K::Insert,
+        "Pause" => K::Pause,
+        "PrintScreen" => K::PrintScreen,
+        "ContextMenu" => K::ContextMenu,
+        _ => {
+            if let Some(number) = function_number(key) {
+                K::Function(number)
+            } else if key.chars().count() == 1 || !key.is_ascii() {
+                // Named keys are ASCII identifiers; anything else is produced text.
+                K::Character(key.to_owned())
+            } else {
+                K::Other(key.to_owned())
+            }
+        }
+    }
+}
+
+/// `KeyboardEvent.code` to a layout-independent position.
+fn physical_key(code: &str) -> PhysicalKey {
+    use PhysicalKey as P;
+    const LETTERS: [PhysicalKey; 26] = [
+        P::KeyA,
+        P::KeyB,
+        P::KeyC,
+        P::KeyD,
+        P::KeyE,
+        P::KeyF,
+        P::KeyG,
+        P::KeyH,
+        P::KeyI,
+        P::KeyJ,
+        P::KeyK,
+        P::KeyL,
+        P::KeyM,
+        P::KeyN,
+        P::KeyO,
+        P::KeyP,
+        P::KeyQ,
+        P::KeyR,
+        P::KeyS,
+        P::KeyT,
+        P::KeyU,
+        P::KeyV,
+        P::KeyW,
+        P::KeyX,
+        P::KeyY,
+        P::KeyZ,
+    ];
+    const DIGITS: [PhysicalKey; 10] = [
+        P::Digit0,
+        P::Digit1,
+        P::Digit2,
+        P::Digit3,
+        P::Digit4,
+        P::Digit5,
+        P::Digit6,
+        P::Digit7,
+        P::Digit8,
+        P::Digit9,
+    ];
+    let indexed = |prefix: &str, base: u8, keys: &[PhysicalKey]| {
+        let [byte] = code.strip_prefix(prefix)?.as_bytes() else {
+            return None;
+        };
+        keys.get(usize::from(byte.checked_sub(base)?)).cloned()
+    };
+    if let Some(key) = indexed("Key", b'A', &LETTERS).or_else(|| indexed("Digit", b'0', &DIGITS)) {
+        return key;
+    }
+    match code {
+        "ShiftLeft" => P::ShiftLeft,
+        "ShiftRight" => P::ShiftRight,
+        "ControlLeft" => P::ControlLeft,
+        "ControlRight" => P::ControlRight,
+        "AltLeft" => P::AltLeft,
+        "AltRight" => P::AltRight,
+        "MetaLeft" | "OSLeft" => P::SuperLeft,
+        "MetaRight" | "OSRight" => P::SuperRight,
+        "Escape" => P::Escape,
+        "Tab" => P::Tab,
+        "Enter" => P::Enter,
+        "Space" => P::Space,
+        "Backspace" => P::Backspace,
+        "Delete" => P::Delete,
+        "Insert" => P::Insert,
+        "Home" => P::Home,
+        "End" => P::End,
+        "PageUp" => P::PageUp,
+        "PageDown" => P::PageDown,
+        "ArrowLeft" => P::ArrowLeft,
+        "ArrowRight" => P::ArrowRight,
+        "ArrowUp" => P::ArrowUp,
+        "ArrowDown" => P::ArrowDown,
+        "Backquote" => P::Backquote,
+        "Minus" => P::Minus,
+        "Equal" => P::Equal,
+        "BracketLeft" => P::BracketLeft,
+        "BracketRight" => P::BracketRight,
+        "Backslash" => P::Backslash,
+        "Semicolon" => P::Semicolon,
+        "Quote" => P::Quote,
+        "Comma" => P::Comma,
+        "Period" => P::Period,
+        "Slash" => P::Slash,
+        "CapsLock" => P::CapsLock,
+        "NumLock" => P::NumLock,
+        "ScrollLock" => P::ScrollLock,
+        "" | "Unidentified" => P::Unidentified,
+        _ => function_number(code).map_or_else(|| P::Code(code.to_owned()), P::Function),
+    }
+}
+
+/// `F1` to `F35`.
+fn function_number(name: &str) -> Option<u8> {
+    let digits = name.strip_prefix('F')?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|n| (1..=35).contains(n))
+}
+
+/// `MouseEvent.button` to a button RXUI routes.
+fn pointer_button(button: i16) -> Option<PointerButton> {
+    match button {
+        0 => Some(PointerButton::Primary),
+        1 => Some(PointerButton::Middle),
+        2 => Some(PointerButton::Secondary),
+        _ => None,
+    }
+}
+
+/// A `WheelEvent` delta in logical pixels. `page` is the canvas size, the length of
+/// one `DOM_DELTA_PAGE` step. Positive values scroll toward the end on both sides.
+fn wheel_delta(delta: [f64; 2], mode: u32, page: [f32; 2]) -> ([f32; 2], WheelSource) {
+    let [x, y] = delta.map(|v| v as f32);
+    match mode {
+        1 => ([x * LINE, y * LINE], WheelSource::Lines),
+        2 => ([x * page[0], y * page[1]], WheelSource::Lines),
+        _ => ([x, y], WheelSource::Precise),
+    }
+}
+
+/// CSS `cursor` keyword for a portable cursor.
+fn css_cursor(cursor: Cursor) -> &'static str {
+    use Cursor as C;
+    match cursor {
+        C::Default => "default",
+        C::Pointer => "pointer",
+        C::Text => "text",
+        C::Grab => "grab",
+        C::Grabbing => "grabbing",
+        C::ResizeHorizontal | C::ResizeColumn => "col-resize",
+        C::ResizeVertical | C::ResizeRow => "row-resize",
+        C::Crosshair => "crosshair",
+        C::NotAllowed => "not-allowed",
+        C::ResizeNorthSouth => "ns-resize",
+        C::ResizeEastWest => "ew-resize",
+        C::ResizeNorthEastSouthWest => "nesw-resize",
+        C::ResizeNorthWestSouthEast => "nwse-resize",
+        C::Move => "move",
+        C::Wait => "wait",
+        C::Progress => "progress",
+        C::Help => "help",
+        C::ZoomIn => "zoom-in",
+        C::ZoomOut => "zoom-out",
+        C::ContextMenu => "context-menu",
+        C::Copy => "copy",
+        C::Alias => "alias",
+        C::NoDrop => "no-drop",
+        C::VerticalText => "vertical-text",
+        C::Cell => "cell",
+        C::Hidden => "none",
+    }
+}
+
+/// Text a key press inserts, when no command modifier is held. `mac` selects
+/// Apple's modifier conventions, which the browser reports at run time.
+fn inserted_text(event: &KeyEvent, mac: bool) -> Option<String> {
+    let modifiers = event.modifiers;
+    // Control+Alt is AltGr. Option alone types characters on a Mac; Alt alone
+    // elsewhere reaches menus and accelerators.
+    let command = modifiers.meta
+        || (modifiers.control && !modifiers.alt)
+        || (!mac && modifiers.alt && !modifiers.control);
+    if command {
+        return None;
+    }
+    match &event.key {
+        KeyboardKey::Space => Some(" ".to_owned()),
+        KeyboardKey::Character(text) if text.chars().any(|c| !c.is_control()) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// The edit a key press performs in a focused text input, mirroring the native host.
+fn text_edit(event: &KeyEvent, mac: bool) -> Option<TextInputEvent> {
+    let modifiers = event.modifiers;
+    let primary = if mac {
+        modifiers.meta
+    } else {
+        modifiers.control && !modifiers.alt
+    };
+    let word = if mac {
+        modifiers.alt
+    } else {
+        modifiers.control
+    };
+    let extend = modifiers.shift;
+    let movement = |movement| Some(TextInputEvent::Move { movement, extend });
+    let delete = |backward: bool| {
+        Some(match (mac && primary, word, backward) {
+            (true, _, true) => TextInputEvent::BackspaceToStart,
+            (true, _, false) => TextInputEvent::DeleteToEnd,
+            (false, true, true) => TextInputEvent::BackspaceWord,
+            (false, true, false) => TextInputEvent::DeleteWord,
+            (false, false, true) => TextInputEvent::Backspace,
+            (false, false, false) => TextInputEvent::Delete,
+        })
+    };
+    match &event.key {
+        KeyboardKey::ArrowLeft | KeyboardKey::ArrowRight => {
+            let right = event.key == KeyboardKey::ArrowRight;
+            movement(match (mac && primary, word, right) {
+                (true, _, true) => TextMovement::LineEnd,
+                (true, _, false) => TextMovement::LineStart,
+                (false, true, true) => TextMovement::WordRight,
+                (false, true, false) => TextMovement::WordLeft,
+                (false, false, true) => TextMovement::Right,
+                (false, false, false) => TextMovement::Left,
+            })
+        }
+        KeyboardKey::ArrowUp if mac && primary => movement(TextMovement::Start),
+        KeyboardKey::ArrowDown if mac && primary => movement(TextMovement::End),
+        KeyboardKey::ArrowUp => movement(TextMovement::Up),
+        KeyboardKey::ArrowDown => movement(TextMovement::Down),
+        KeyboardKey::PageUp => movement(TextMovement::PageUp),
+        KeyboardKey::PageDown => movement(TextMovement::PageDown),
+        KeyboardKey::Home if mac || primary => movement(TextMovement::Start),
+        KeyboardKey::Home => movement(TextMovement::LineStart),
+        KeyboardKey::End if mac || primary => movement(TextMovement::End),
+        KeyboardKey::End => movement(TextMovement::LineEnd),
+        KeyboardKey::Backspace => delete(true),
+        KeyboardKey::Delete => delete(false),
+        KeyboardKey::Escape => Some(TextInputEvent::CancelComposition),
+        KeyboardKey::Enter => Some(TextInputEvent::Enter {
+            modifiers,
+            repeat: event.repeat,
+        }),
+        _ => inserted_text(event, mac).map(TextInputEvent::Insert),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifiers;
+
+    fn press(key: &str, modifiers: Modifiers) -> KeyEvent {
+        KeyEvent {
+            key: logical_key(key),
+            physical_key: PhysicalKey::Unidentified,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn named_keys_are_distinct_from_produced_text() {
+        assert_eq!(logical_key("Enter"), KeyboardKey::Enter);
+        assert_eq!(logical_key(" "), KeyboardKey::Space);
+        assert_eq!(logical_key("Meta"), KeyboardKey::Super);
+        assert_eq!(logical_key("F12"), KeyboardKey::Function(12));
+        assert_eq!(logical_key("a"), KeyboardKey::Character("a".into()));
+        assert_eq!(logical_key("F"), KeyboardKey::Character("F".into()));
+        assert_eq!(logical_key("é"), KeyboardKey::Character("é".into()));
+        assert_eq!(logical_key("한글"), KeyboardKey::Character("한글".into()));
+        // Dead and unknown named keys never insert text.
+        assert_eq!(logical_key("Dead"), KeyboardKey::Other("Dead".into()));
+        assert_eq!(logical_key("F0"), KeyboardKey::Other("F0".into()));
+        assert_eq!(logical_key("F36"), KeyboardKey::Other("F36".into()));
+    }
+
+    #[test]
+    fn codes_map_to_positions() {
+        assert_eq!(physical_key("KeyA"), PhysicalKey::KeyA);
+        assert_eq!(physical_key("KeyZ"), PhysicalKey::KeyZ);
+        assert_eq!(physical_key("Digit7"), PhysicalKey::Digit7);
+        assert_eq!(physical_key("MetaLeft"), PhysicalKey::SuperLeft);
+        assert_eq!(physical_key("F5"), PhysicalKey::Function(5));
+        assert_eq!(physical_key(""), PhysicalKey::Unidentified);
+        assert_eq!(physical_key("Numpad1"), PhysicalKey::Code("Numpad1".into()));
+        // Not a letter position, despite the prefix.
+        assert_eq!(physical_key("Keyé"), PhysicalKey::Code("Keyé".into()));
+        assert_eq!(physical_key("Key["), PhysicalKey::Code("Key[".into()));
+    }
+
+    #[test]
+    fn wheel_modes_convert_to_logical_pixels() {
+        let page = [800., 600.];
+        assert_eq!(
+            wheel_delta([3., -12.5], 0, page),
+            ([3., -12.5], WheelSource::Precise)
+        );
+        assert_eq!(
+            wheel_delta([0., 3.], 1, page),
+            ([0., 120.], WheelSource::Lines)
+        );
+        assert_eq!(
+            wheel_delta([0., -1.], 2, page),
+            ([0., -600.], WheelSource::Lines)
+        );
+    }
+
+    #[test]
+    fn buttons_and_cursors() {
+        assert_eq!(pointer_button(0), Some(PointerButton::Primary));
+        assert_eq!(pointer_button(1), Some(PointerButton::Middle));
+        assert_eq!(pointer_button(2), Some(PointerButton::Secondary));
+        assert_eq!(pointer_button(3), None);
+        assert_eq!(css_cursor(Cursor::ResizeColumn), "col-resize");
+        assert_eq!(css_cursor(Cursor::Hidden), "none");
+    }
+
+    #[test]
+    fn text_keys_follow_the_platform_convention() {
+        let none = Modifiers::default();
+        let shift = Modifiers {
+            shift: true,
+            ..none
+        };
+        let control = Modifiers {
+            control: true,
+            ..none
+        };
+        let meta = Modifiers { meta: true, ..none };
+        let alt = Modifiers { alt: true, ..none };
+        assert_eq!(
+            text_edit(&press("a", none), false),
+            Some(TextInputEvent::Insert("a".into()))
+        );
+        assert_eq!(
+            text_edit(&press(" ", none), false),
+            Some(TextInputEvent::Insert(" ".into()))
+        );
+        assert_eq!(
+            text_edit(&press("ArrowLeft", shift), false),
+            Some(TextInputEvent::Move {
+                movement: TextMovement::Left,
+                extend: true
+            })
+        );
+        // Control moves by word elsewhere; Option does on a Mac.
+        assert_eq!(
+            text_edit(&press("ArrowRight", control), false),
+            Some(TextInputEvent::Move {
+                movement: TextMovement::WordRight,
+                extend: false
+            })
+        );
+        assert_eq!(
+            text_edit(&press("ArrowRight", alt), true),
+            Some(TextInputEvent::Move {
+                movement: TextMovement::WordRight,
+                extend: false
+            })
+        );
+        assert_eq!(
+            text_edit(&press("Backspace", meta), true),
+            Some(TextInputEvent::BackspaceToStart)
+        );
+        assert_eq!(
+            text_edit(&press("Backspace", control), false),
+            Some(TextInputEvent::BackspaceWord)
+        );
+        assert_eq!(
+            text_edit(&press("Home", none), false),
+            Some(TextInputEvent::Move {
+                movement: TextMovement::LineStart,
+                extend: false
+            })
+        );
+        assert_eq!(
+            text_edit(&press("Home", none), true),
+            Some(TextInputEvent::Move {
+                movement: TextMovement::Start,
+                extend: false
+            })
+        );
+        // Browser and application shortcuts insert nothing.
+        assert_eq!(text_edit(&press("r", control), false), None);
+        assert_eq!(text_edit(&press("r", meta), true), None);
+        assert_eq!(text_edit(&press("f", alt), false), None);
+        assert_eq!(
+            text_edit(&press("ƒ", alt), true),
+            Some(TextInputEvent::Insert("ƒ".into()))
+        );
+        assert_eq!(text_edit(&press("Dead", none), false), None);
+        // AltGr reports Control+Alt and still produces text.
+        let alt_graph = Modifiers {
+            control: true,
+            alt: true,
+            ..none
+        };
+        assert_eq!(
+            text_edit(&press("@", alt_graph), false),
+            Some(TextInputEvent::Insert("@".into()))
+        );
+    }
+}
