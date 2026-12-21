@@ -406,7 +406,11 @@ impl UiPainter {
                 }
             }
         }
-        self.compositions.insert(ui.tree_id(), Arc::new(plan));
+        // The plan holds wgpu handles, which are thread-bound on wasm32 only.
+        // Both targets share this representation.
+        #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+        let plan = Arc::new(plan);
+        self.compositions.insert(ui.tree_id(), plan);
         Ok(())
     }
     fn composition_plan<T: View>(

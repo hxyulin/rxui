@@ -359,3 +359,13 @@ fn caption_and_invalid_label_children_cannot_bypass_leaf_validation() {
     ui.prepare(&mut runtime, [800., 600.], &mut Measure)
         .unwrap();
 }
+
+/// Native images cross threads. The wasm32 build shares the same `Arc`
+/// representation without that guarantee.
+#[cfg(all(feature = "rendering", not(target_arch = "wasm32")))]
+#[test]
+fn native_images_are_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<crate::Image>();
+    assert_send_sync::<crate::ExternalTexture>();
+}

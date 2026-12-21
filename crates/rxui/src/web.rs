@@ -38,6 +38,30 @@ use crate::{
 /// Logical pixels scrolled by one `DOM_DELTA_LINE` step, as the native host uses.
 const LINE: f32 = 40.;
 
+/// Drawing buffer size in device pixels for a CSS size, clamped to the device's
+/// texture limit. A side is zero when the box rounds to no pixels.
+fn buffer_size(css: [f32; 2], scale: f32, limit: u32) -> [u32; 2] {
+    css.map(|side| ((side * scale).round().max(0.) as u32).min(limit))
+}
+
+/// The earlier of the runtime wakeup and the caret toggle, in frame-clock
+/// milliseconds. The host passes no caret deadline while nothing is drawn.
+fn next_wake(runtime: Option<f64>, caret: Option<f64>) -> Option<f64> {
+    runtime.into_iter().chain(caret).reduce(f64::min)
+}
+
+/// Whether routing a DOM event needs prepared geometry. Focus changes and
+/// pointer cancellation hit nothing, so they also reach a collapsed canvas.
+fn needs_geometry(event: &str) -> bool {
+    !matches!(event, "focus" | "blur" | "pointercancel")
+}
+
+/// Whether a key event belongs to an input method composition. Safari reports
+/// the key that ends a composition with `isComposing` false and key code 229.
+fn composing(is_composing: bool, key_code: u32) -> bool {
+    is_composing || key_code == 229
+}
+
 /// `KeyboardEvent.key` to a logical key.
 fn logical_key(key: &str) -> KeyboardKey {
     use KeyboardKey as K;
@@ -335,6 +359,56 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn a_box_that_rounds_to_no_pixels_has_an_empty_buffer() {
+        assert_eq!(buffer_size([300., 150.], 2., 8192), [600, 300]);
+        assert_eq!(buffer_size([0., 150.], 2., 8192), [0, 300]);
+        // Nonzero CSS sizes still suspend drawing.
+        assert_eq!(buffer_size([0.4, 150.], 1., 8192), [0, 150]);
+        assert_eq!(buffer_size([300., 0.2], 2., 8192), [600, 0]);
+        assert_eq!(buffer_size([-1., f32::NAN], 1., 8192), [0, 0]);
+        assert_eq!(buffer_size([5000., 10.], 2., 8192), [8192, 20]);
+    }
+
+    #[test]
+    fn a_suspended_caret_adds_no_wakeup() {
+        // The host passes `None` for the caret while the buffer is empty, so an
+        // expired blink deadline cannot rearm the timer.
+        assert_eq!(next_wake(None, None), None);
+        assert_eq!(next_wake(Some(900.), None), Some(900.));
+        assert_eq!(next_wake(None, Some(500.)), Some(500.));
+        assert_eq!(next_wake(Some(900.), Some(500.)), Some(500.));
+        assert_eq!(next_wake(Some(100.), Some(500.)), Some(100.));
+    }
+
+    #[test]
+    fn blur_and_cancel_do_not_wait_for_geometry() {
+        for event in ["focus", "blur", "pointercancel"] {
+            assert!(!needs_geometry(event), "{event}");
+        }
+        for event in [
+            "pointermove",
+            "pointerdown",
+            "pointerup",
+            "pointerleave",
+            "wheel",
+            "keydown",
+            "keyup",
+        ] {
+            assert!(needs_geometry(event), "{event}");
+        }
+    }
+
+    #[test]
+    fn composition_keys_are_recognized() {
+        assert!(composing(true, 13));
+        assert!(composing(true, 229));
+        // Safari ends a composition with `isComposing` already false.
+        assert!(composing(false, 229));
+        assert!(!composing(false, 13));
+        assert!(!composing(false, 27));
     }
 
     #[test]

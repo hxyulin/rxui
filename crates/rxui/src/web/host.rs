@@ -1,5 +1,8 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
-use super::{css_cursor, logical_key, physical_key, pointer_button, text_edit, wheel_delta};
+use super::{
+    buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
+    pointer_button, text_edit, wheel_delta,
+};
 use crate::{
     AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PointerButton,
     PointerButtons, PointerEvent, Runtime, TextInputEvent, TextMeasure, Theme, ThemeColor, Ui,
@@ -15,8 +18,9 @@ use std::{
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
-    AddEventListenerOptions, Event, EventTarget, HtmlCanvasElement, KeyboardEvent,
-    PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent, Window, console, js_sys,
+    AddEventListenerOptions, CssStyleDeclaration, Event, EventTarget, HtmlCanvasElement,
+    KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent, Window, console,
+    js_sys,
 };
 
 /// Half of the caret blink period.
@@ -133,7 +137,9 @@ impl WebCanvas {
         self
     }
     /// Creates the WebGPU surface, mounts the view from `root` and schedules the
-    /// first frame. Dropping the returned handle removes the listeners.
+    /// first frame. Dropping the returned handle removes the listeners and
+    /// restores the canvas attributes the host changed. A failed mount does the
+    /// same before it returns.
     ///
     /// # Errors
     ///
@@ -177,11 +183,6 @@ impl WebCanvas {
             if dark { Theme::dark() } else { Theme::light() }
         });
         ui.set_theme(theme)?;
-        if canvas.get_attribute("tabindex").is_none() {
-            canvas.set_tab_index(0);
-        }
-        // Touch input must reach the canvas instead of panning the page.
-        canvas.style().set_property("touch-action", "none")?;
         let platform = window.navigator().platform().unwrap_or_default();
         let host = Rc::new(Host {
             mac: ["Mac", "iPhone", "iPad"]
@@ -201,6 +202,7 @@ impl WebCanvas {
                 position: [0.; 2],
                 buttons: PointerButtons::default(),
                 clicks: None,
+                suspended: true,
                 text_focus: false,
                 caret_visible: true,
                 blink_at: 0.,
@@ -209,7 +211,9 @@ impl WebCanvas {
             root,
             frame: Cell::new(None),
             timer: Cell::new(None),
+            capture: Cell::new(None),
             callbacks: RefCell::new(None),
+            claimed: RefCell::new(Claimed::default()),
         });
         host.attach()?;
         host.request_frame();
@@ -227,7 +231,8 @@ impl WebCanvas {
     }
 }
 
-/// A mounted view. Dropping it removes the listeners and stops drawing.
+/// A mounted view. Dropping it removes the listeners, restores the canvas
+/// `tabindex`, `touch-action` and `cursor` the host changed, and stops drawing.
 pub struct WebApp<T: View> {
     host: Rc<Host<T>>,
 }
@@ -288,8 +293,40 @@ struct Callbacks {
     /// Held for `observer`, which calls it.
     _resize: TimerCallback,
     observer: ResizeObserver,
+    /// Canvas listeners added so far. `Drop` removes exactly these.
     events: Vec<(&'static str, EventCallback)>,
     window_resize: EventCallback,
+}
+
+/// Canvas attributes the host changed, and the inline values they replaced.
+#[derive(Default)]
+struct Claimed {
+    /// The host added `tabindex="0"`.
+    tab_index: bool,
+    /// Inline `touch-action` value and priority before the host wrote `none`.
+    touch_action: Option<(String, String)>,
+    /// Inline `cursor` value and priority at mount.
+    cursor: (String, String),
+}
+
+fn inline(style: &CssStyleDeclaration, name: &str) -> (String, String) {
+    (
+        style.get_property_value(name).unwrap_or_default(),
+        style.get_property_priority(name),
+    )
+}
+/// Puts back `prior` unless the page has replaced the host's value `ours`.
+fn restore(style: &CssStyleDeclaration, name: &str, ours: &str, prior: &(String, String)) {
+    if style.get_property_value(name).as_deref() != Ok(ours)
+        || !style.get_property_priority(name).is_empty()
+    {
+        return;
+    }
+    let _ = if prior.0.is_empty() {
+        style.remove_property(name).map(drop)
+    } else {
+        style.set_property_with_priority(name, &prior.0, &prior.1)
+    };
 }
 
 struct Host<T: View> {
@@ -301,7 +338,10 @@ struct Host<T: View> {
     frame: Cell<Option<i32>>,
     /// Pending `setTimeout` handle and its deadline on the frame clock.
     timer: Cell<Option<(i32, f64)>>,
+    /// Pointer id the canvas captured on the last primary press.
+    capture: Cell<Option<i32>>,
     callbacks: RefCell<Option<Callbacks>>,
+    claimed: RefCell<Claimed>,
     /// `performance.now()` at mount; the origin of the frame clock.
     started: f64,
     mac: bool,
@@ -320,7 +360,10 @@ struct State<T: View> {
     buttons: PointerButtons,
     /// Time, position, target and count of the last primary press.
     clicks: Option<(f64, [f32; 2], Option<ElementId>, u8)>,
-    /// Whether a text input had focus at the last frame.
+    /// Whether the drawing buffer has no pixels, so nothing is drawn or hit.
+    /// True until the first frame has measured the canvas.
+    suspended: bool,
+    /// Whether a text input had focus at the last drawn frame.
     text_focus: bool,
     caret_visible: bool,
     /// Frame-clock milliseconds of the next caret toggle.
@@ -383,11 +426,22 @@ impl<T: View> Host<T> {
             let weak = weak.clone();
             EventCallback::new(move |_: Event| with_host(&weak, &|host| host.request_frame()))
         };
+        let observer = ResizeObserver::new(resize.as_ref().unchecked_ref())?;
+        // The host owns the table before the first registration. From here `Drop`
+        // undoes what was added, also when a later step fails.
+        *self.callbacks.borrow_mut() = Some(Callbacks {
+            frame,
+            timer,
+            _resize: resize,
+            observer,
+            events: Vec::with_capacity(EVENTS.len()),
+            window_resize,
+        });
+        self.claim_canvas()?;
         // Wheel and touch defaults can only be cancelled by non-passive listeners.
         let options = AddEventListenerOptions::new();
         options.set_passive(false);
         let target: &EventTarget = &self.canvas;
-        let mut events = Vec::with_capacity(EVENTS.len());
         for name in EVENTS {
             let weak = weak.clone();
             let callback = EventCallback::new(move |event: Event| {
@@ -402,22 +456,41 @@ impl<T: View> Host<T> {
                 callback.as_ref().unchecked_ref(),
                 &options,
             )?;
-            events.push((name, callback));
+            if let Some(callbacks) = self.callbacks.borrow_mut().as_mut() {
+                callbacks.events.push((name, callback));
+            }
         }
-        // Zoom and monitor changes alter the pixel ratio without resizing the box.
-        self.window
-            .add_event_listener_with_callback("resize", window_resize.as_ref().unchecked_ref())?;
-        let observer = ResizeObserver::new(resize.as_ref().unchecked_ref())?;
-        observer.observe(&self.canvas);
-        *self.callbacks.borrow_mut() = Some(Callbacks {
-            frame,
-            timer,
-            _resize: resize,
-            observer,
-            events,
-            window_resize,
-        });
+        let callbacks = self.callbacks.borrow();
+        if let Some(callbacks) = callbacks.as_ref() {
+            // Zoom and monitor changes alter the pixel ratio without resizing the box.
+            self.window.add_event_listener_with_callback(
+                "resize",
+                callbacks.window_resize.as_ref().unchecked_ref(),
+            )?;
+            callbacks.observer.observe(&self.canvas);
+        }
         Ok(())
+    }
+    /// Makes the canvas focusable and keeps touch input from panning the page,
+    /// recording each change so `Drop` can undo it.
+    fn claim_canvas(&self) -> Result<(), WebError> {
+        let mut claimed = self.claimed.borrow_mut();
+        let style = self.canvas.style();
+        claimed.cursor = inline(&style, "cursor");
+        if self.canvas.get_attribute("tabindex").is_none() {
+            self.canvas.set_tab_index(0);
+            claimed.tab_index = true;
+        }
+        let prior = inline(&style, "touch-action");
+        style.set_property("touch-action", "none")?;
+        claimed.touch_action = Some(prior);
+        Ok(())
+    }
+    fn release_capture(&self) {
+        if let Some(pointer) = self.capture.take() {
+            // The browser may already have released it.
+            let _ = self.canvas.release_pointer_capture(pointer);
+        }
     }
     fn request_frame(&self) {
         if self.frame.get().is_some() {
@@ -496,6 +569,11 @@ impl<T: View> Host<T> {
         }
     }
     fn event(&self, name: &str, event: &Event) -> Result<(), WebError> {
+        // Ignore secondary touches before they can focus the canvas or end
+        // the primary gesture, even while the canvas is collapsed.
+        if name.starts_with("pointer") && !event.unchecked_ref::<DomPointerEvent>().is_primary() {
+            return Ok(());
+        }
         // Focusing dispatches `focus` synchronously, so do it before borrowing.
         if name == "pointerdown" {
             self.canvas.focus()?;
@@ -509,30 +587,50 @@ impl<T: View> Host<T> {
             return Err(WebError::Busy);
         };
         let time = self.elapsed_ms();
-        let handled = state.prepare_input().and_then(|ready| {
-            if !ready {
-                return Ok(false);
-            }
-            match name {
-                "focus" => Ok(state.ui.set_active(true)),
-                "blur" => state.deactivate(),
+        let handled = if needs_geometry(name) {
+            state.prepare_input().and_then(|ready| match name {
+                // A release that cannot be routed ends the gesture without
+                // activating anything.
+                "pointerup" if !ready => {
+                    self.release_capture();
+                    state.cancel_pointer()
+                }
+                _ if !ready => Ok(false),
                 "wheel" => state.wheel(event.unchecked_ref()),
                 "keydown" | "keyup" => {
                     state.key(event.unchecked_ref(), name == "keydown", self.mac, time)
                 }
                 _ => {
                     let pointer: &DomPointerEvent = event.unchecked_ref();
-                    if !pointer.is_primary() {
-                        return Ok(false);
-                    }
                     if name == "pointerdown" {
                         // Keep receiving the gesture when it leaves the canvas.
-                        let _ = self.canvas.set_pointer_capture(pointer.pointer_id());
+                        let id = pointer.pointer_id();
+                        if self.canvas.set_pointer_capture(id).is_ok() {
+                            self.capture.set(Some(id));
+                        }
+                    } else if name == "pointerup" {
+                        // The browser releases capture after the last button.
+                        self.capture.set(None);
                     }
                     state.pointer(name, pointer, time)
                 }
+            })
+        } else {
+            // Focus changes and cancellation hit nothing, so they also apply to a
+            // collapsed canvas and to a view whose preparation fails.
+            match name {
+                "focus" => Ok(state.ui.set_active(true)),
+                "blur" => {
+                    self.release_capture();
+                    state.deactivate()
+                }
+                "pointercancel" => {
+                    self.release_capture();
+                    state.cancel_pointer()
+                }
+                _ => Ok(false),
             }
-        });
+        };
         let changed = matches!(handled, Ok(true));
         let schedule = handled.and_then(|handled| {
             // Keys and wheel steps the view used must not also scroll the page.
@@ -553,6 +651,19 @@ impl<T: View> Drop for Host<T> {
         if let Some((handle, _)) = self.timer.take() {
             self.window.clear_timeout_with_handle(handle);
         }
+        self.release_capture();
+        let claimed = self.claimed.get_mut();
+        let style = self.canvas.style();
+        if claimed.tab_index && self.canvas.get_attribute("tabindex").as_deref() == Some("0") {
+            let _ = self.canvas.remove_attribute("tabindex");
+        }
+        if let Some(prior) = &claimed.touch_action {
+            restore(&style, "touch-action", "none", prior);
+        }
+        let cursor = self.state.get_mut().cursor;
+        if !cursor.is_empty() {
+            restore(&style, "cursor", cursor, &claimed.cursor);
+        }
         if let Some(callbacks) = self.callbacks.get_mut().take() {
             callbacks.observer.disconnect();
             let target: &EventTarget = &self.canvas;
@@ -570,9 +681,9 @@ impl<T: View> Drop for Host<T> {
 
 impl<T: View> State<T> {
     /// Brings geometry up to date so input is routed against what is on screen.
-    /// Returns false until the first frame has measured the canvas.
+    /// Returns false while the drawing buffer has no pixels.
     fn prepare_input(&mut self) -> Result<bool, WebError> {
-        if self.logical.contains(&0.) {
+        if self.suspended {
             return Ok(false);
         }
         if self
@@ -598,13 +709,14 @@ impl<T: View> State<T> {
     }
     fn schedule(&mut self, frame: bool) -> Schedule {
         let cursor = css_cursor(self.ui.cursor());
-        let wake = self
-            .runtime
-            .next_wakeup()
-            .map(|at| at.as_secs_f64() * 1000.)
-            .into_iter()
-            .chain(self.ui.has_text_focus().then_some(self.blink_at))
-            .reduce(f64::min);
+        // A caret nobody can see must not wake the page.
+        let caret = (!self.suspended && self.ui.has_text_focus()).then_some(self.blink_at);
+        let wake = next_wake(
+            self.runtime
+                .next_wakeup()
+                .map(|at| at.as_secs_f64() * 1000.),
+            caret,
+        );
         Schedule {
             frame,
             wake,
@@ -621,7 +733,7 @@ impl<T: View> State<T> {
             1.
         };
         let limit = self.graphics.device().limits().max_texture_dimension_2d;
-        let [width, height] = css.map(|side| ((side * scale).round().max(0.) as u32).min(limit));
+        let [width, height] = buffer_size(css, scale, limit);
         self.target.resize(width, height).map_err(UiError::from)?;
         if css != self.logical || scale != self.scale {
             self.logical = css;
@@ -631,7 +743,11 @@ impl<T: View> State<T> {
         self.runtime
             .begin_frame(Duration::from_secs_f64(time / 1000.));
         self.runtime.flush()?;
-        if width == 0 || height == 0 {
+        // A nonzero CSS size can still round to an empty buffer.
+        self.suspended = width == 0 || height == 0;
+        if self.suspended {
+            // The next drawn frame restarts the blink with the caret shown.
+            self.text_focus = false;
             return Ok(self.schedule(false));
         }
         let text_focus = self.ui.has_text_focus();
@@ -842,6 +958,12 @@ impl<T: View> State<T> {
         mac: bool,
         time: f64,
     ) -> Result<bool, WebError> {
+        // Composition is not supported yet. Its keys, including the Enter or
+        // Escape that ends it, belong to the browser and reach no listener,
+        // shortcut or control.
+        if composing(event.is_composing(), event.key_code()) {
+            return Ok(false);
+        }
         let key = KeyEvent {
             key: logical_key(&event.key()),
             physical_key: physical_key(&event.code()),
@@ -856,8 +978,7 @@ impl<T: View> State<T> {
         };
         let result = self.ui.key(&mut self.runtime, key.clone())?;
         let mut handled = result.changed || result.default_prevented;
-        // Composition is not supported yet: leave those keys to the browser.
-        if !pressed || result.default_prevented || event.is_composing() {
+        if !pressed || result.default_prevented {
             return Ok(handled);
         }
         if key.key == KeyboardKey::Tab {

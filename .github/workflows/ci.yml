@@ -76,6 +76,20 @@ jobs:
       - run: cargo test --workspace --all-features --locked --no-fail-fast
       - run: cargo check --workspace --all-targets --all-features --locked
 
+  web:
+    timeout-minutes: 30
+    name: Browser canvas host (wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+      # The host in rxui::web is compiled only for wasm32, so the native jobs skip it.
+      - run: cargo clippy -p rxui --features web --lib --example web_canvas --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo build -p rxui --features web --example web_canvas --target wasm32-unknown-unknown --release --locked
+
   features:
     timeout-minutes: 30
     name: RXUI feature subset (${{ matrix.features }})

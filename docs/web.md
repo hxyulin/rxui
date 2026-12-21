@@ -39,7 +39,8 @@ fn main() {
 `WebCanvas::new` takes the `id` of a canvas already in the document. `spawn` mounts
 in the background and keeps the view for the lifetime of the page. `mount` is the
 asynchronous form. It returns a `WebApp` handle. Dropping the handle removes
-the listeners and stops drawing. `WebApp::update` changes state from outside a view
+the listeners, restores the canvas attributes the host changed and stops drawing.
+A failed mount does the same before it returns. `WebApp::update` changes state from outside a view
 listener, for example when a `fetch` completes. `WebApp::set_theme` replaces the
 theme and `WebApp::request_redraw` schedules one frame.
 
@@ -49,7 +50,9 @@ a registered font draws nothing.
 The page owns the canvas box. Size it with CSS. The host reads its CSS size and
 `devicePixelRatio` each frame and sets the drawing buffer to match. The host sets
 `tabindex="0"` when the canvas has none and `touch-action: none`, and writes the
-`cursor` style. Add `outline: none` to the canvas rule, because RXUI draws its own
+`cursor` style. Unmounting removes that `tabindex` and puts back the earlier
+inline `touch-action` and `cursor`, unless the page changed them in the
+meantime. Add `outline: none` to the canvas rule, because RXUI draws its own
 focus ring.
 
 ## Running the example
@@ -83,11 +86,12 @@ For deployment outside localhost, serve the page over HTTPS.
 | Rendering | WebGPU through `rxui-draw`'s managed surface, with an sRGB view of the canvas format. The clear color is the theme background. |
 | Size and scale | The CSS size and `devicePixelRatio` are read each frame. A `ResizeObserver` and the window `resize` event request that frame. The buffer is clamped to the device's texture limit. |
 | Redraw on demand | One `requestAnimationFrame` per change. An idle page requests none. Animations request frames until they settle. |
-| Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and the 500 ms caret blink. |
+| Collapsed canvas | A drawing buffer with a zero side draws nothing and routes no pointer, wheel or key input. That includes a nonzero CSS size that rounds to zero device pixels. Blur and pointer cancellation still apply, and a pointer release cancels the gesture without activating anything. The caret blink stops and restarts with the caret shown when the canvas has pixels again. |
+| Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and, while the canvas has pixels, the 500 ms caret blink. |
 | Pointer | Pointer Events for mouse, pen and the primary touch: hover, press, release, drag with pointer capture, double and triple click, cancel. A lifted finger ends hover. |
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
-| Keyboard | Key listeners, then Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. |
+| Keyboard | Key listeners, then shortcuts registered for application `Commands`, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
 | Theme | `prefers-color-scheme` picks light or dark once at mount unless `WebCanvas::theme` is set. |
@@ -100,10 +104,14 @@ For deployment outside localhost, serve the page over HTTPS.
 - **Accessibility.** No DOM mirror or AccessKit web adapter exists, so screen
   readers see an empty canvas.
 - **Input methods.** Composition events are not handled. Keys pressed during a
-  composition go to the browser, and there is no hidden text field, so software
-  keyboards on phones do not open.
-- **Clipboard, undo and command shortcuts.** Copy, cut, paste, select all, undo and
-  redo have no key bindings on the web, and `Commands` are not dispatched.
+  composition go to the browser, including the Enter or Escape that ends it. They
+  run no key listener, shortcut, overlay dismissal or control default, and the
+  host does not cancel their browser default. There is no hidden text field, so
+  composed text is not inserted and software keyboards on phones do not open.
+- **Native editing commands.** Copy, cut, paste, select all, undo and redo have
+  no key bindings on the web, and the host provides no clipboard service. A
+  shortcut that an application registers for its own command does dispatch, as
+  on the desktop.
 - **Tasks.** The host installs no executor and no `Promise` adapter. Run futures
   with `wasm_bindgen_futures::spawn_local` and bring results back with
   `WebApp::update`.
@@ -124,7 +132,13 @@ For deployment outside localhost, serve the page over HTTPS.
 ## Checks
 
 Native tests cover the key, button, wheel, cursor and text-key translation in
-`rxui::web`. The host itself runs only in a browser. The example was loaded in
+`rxui::web`. They also cover the decisions the host takes from that module: the
+drawing buffer size, the wakeup deadline without a caret, which events skip
+geometry and which keys belong to a composition. CI builds the release example
+for `wasm32-unknown-unknown` and runs Clippy on that target. The host itself
+runs only in a browser, and no automated test drives it there.
+
+The example was loaded in
 headless Chromium 156 (Metal adapter) and driven with real input events: first
 paint, mouse clicks, Enter and Space on a focused button, a slider drag, wheel
 scrolling, typing, Tab, viewport resizes, a device pixel ratio of 2 and touch taps.

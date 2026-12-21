@@ -115,6 +115,10 @@ impl Image {
     pub fn from_external_texture(source: ExternalTexture, alpha: ImageAlpha) -> Self {
         Self::new(Source::External(source), alpha)
     }
+    // wgpu handles are `Send + Sync` on native targets and wrap thread-bound
+    // JavaScript objects on wasm32. One `Arc` representation serves both, so
+    // native images stay shareable across threads unchanged.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     fn new(source: Source, alpha: ImageAlpha) -> Self {
         Self(Arc::new(Data {
             id: ImageId(next_runtime()),
@@ -177,6 +181,8 @@ type ExternalTextureView = (crate::wgpu::TextureView, [u32; 2]);
 #[cfg(feature = "rendering")]
 impl ExternalTexture {
     /// Imports a single-sampled, sampleable 2D color view and its intrinsic dimensions.
+    // See `Image::new`: the texture view is thread-bound on wasm32 only.
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     pub fn new(view: crate::wgpu::TextureView, size: [u32; 2]) -> Result<Self, UiError> {
         let source = Self(Arc::new(std::sync::RwLock::new(None)));
         source.replace(view, size)?;
