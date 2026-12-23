@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rxui", "crates/rxui-draw", "crates/rxui-host", "crates/draglet"]
+members = ["crates/rxui", "crates/rxui-draw", "crates/rxui-host", "crates/rxui-cli", "crates/draglet"]
 default-members = ["crates/rxui"]
 
 [workspace.package]

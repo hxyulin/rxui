@@ -1,0 +1,27 @@
+[package]
+name = "rxui-cli"
+description = "Command that inspects, drives and measures a running RXUI application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["gui", "ui", "testing", "inspector", "automation"]
+categories = ["command-line-utilities", "development-tools", "gui"]
+
+[[bin]]
+name = "rxui"
+path = "src/main.rs"
+# Its documentation would replace that of the `rxui` library.
+doc = false
+
+# The connection is a Unix socket, so the command does nothing on Windows yet.
+[target.'cfg(unix)'.dependencies]
+png = "0.18.1"
+rustix = { version = "1.1.7", default-features = false, features = ["process", "std"] }
+serde_json = { version = "1.0.140", features = ["preserve_order"] }
+
+[lints]
+workspace = true
