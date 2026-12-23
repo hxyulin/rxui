@@ -12,7 +12,7 @@ use rxui_host::{
     winit::{
         dpi::{LogicalPosition, LogicalSize},
         event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
-        keyboard::{Key, ModifiersState, NamedKey},
+        keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
         window::Window,
     },
 };
@@ -78,6 +78,45 @@ impl Default for WindowInput {
             ime_allowed: false,
             ime_area: None,
             window_drag: None,
+        }
+    }
+}
+/// A key event. Winit's own cannot be built outside winit, so the devtools connection
+/// builds this one instead.
+#[derive(Clone, Copy)]
+pub(super) struct KeyStroke<'a> {
+    pub(super) logical: &'a Key,
+    pub(super) physical: PhysicalKey,
+    /// Text the press produces.
+    pub(super) text: Option<&'a str>,
+    pub(super) pressed: bool,
+    pub(super) repeat: bool,
+    /// Reported by the window system for keys held during a focus change.
+    pub(super) synthetic: bool,
+}
+/// Input for one window.
+#[derive(Clone, Copy)]
+pub(super) enum HostInput<'a> {
+    Key(KeyStroke<'a>),
+    /// Anything but a key.
+    Window(&'a WindowEvent),
+}
+impl<'a> From<&'a WindowEvent> for HostInput<'a> {
+    fn from(event: &'a WindowEvent) -> Self {
+        match event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => Self::Key(KeyStroke {
+                logical: &event.logical_key,
+                physical: event.physical_key,
+                text: event.text.as_deref(),
+                pressed: event.state == ElementState::Pressed,
+                repeat: event.repeat,
+                synthetic: *is_synthetic,
+            }),
+            _ => Self::Window(event),
         }
     }
 }
@@ -157,6 +196,7 @@ impl WindowInput {
     ) -> Result<WindowInputResult, UiError> {
         let ui: &mut dyn HostedUi = ui;
         ui.prepare_input(runtime, metrics, painter)?;
+        let event = HostInput::from(event);
         let (mut changed, mut prevented) = self.key(runtime, ui, event)?;
         let mut command = None;
         if !prevented && let Some((id, repeat)) = self.shortcut(event) {
@@ -239,24 +279,19 @@ impl WindowInput {
         &mut self,
         runtime: &mut Runtime,
         ui: &mut dyn HostedUi,
-        event: &WindowEvent,
+        event: HostInput<'_>,
     ) -> Result<(bool, bool), UiError> {
-        let WindowEvent::KeyboardInput {
-            event,
-            is_synthetic,
-            ..
-        } = event
-        else {
+        let HostInput::Key(event) = event else {
             return Ok((false, false));
         };
         let key = KeyEvent {
-            key: keyboard_key(&event.logical_key),
-            physical_key: physical_key(event.physical_key),
-            pressed: event.state == ElementState::Pressed,
+            key: keyboard_key(event.logical),
+            physical_key: physical_key(event.physical),
+            pressed: event.pressed,
             repeat: event.repeat,
             modifiers: input_modifiers(self.modifiers),
         };
-        let Some(key) = self.track_key(key, *is_synthetic) else {
+        let Some(key) = self.track_key(key, event.synthetic) else {
             return Ok((false, true));
         };
         let result = ui.key(runtime, key)?;
@@ -307,23 +342,18 @@ impl WindowInput {
             .flatten()
     }
     /// The standard shortcut of a key press, with its repeat flag.
-    pub(super) fn shortcut(&self, event: &WindowEvent) -> Option<(CommandId, bool)> {
+    pub(super) fn shortcut(&self, event: HostInput<'_>) -> Option<(CommandId, bool)> {
         if !self.standard_shortcuts || !self.active {
             return None;
         }
-        let WindowEvent::KeyboardInput {
-            event,
-            is_synthetic: false,
-            ..
-        } = event
-        else {
+        let HostInput::Key(event) = event else {
             return None;
         };
-        if event.state != ElementState::Pressed {
+        if event.synthetic || !event.pressed {
             return None;
         }
         self.shortcut_key(
-            &keyboard_key(&event.logical_key),
+            &keyboard_key(event.logical),
             input_modifiers(self.modifiers),
         )
         .map(|id| (id, event.repeat))
@@ -336,9 +366,16 @@ impl WindowInput {
         ui: &mut dyn HostedUi,
         painter: &mut UiPainter,
         scale: f64,
-        event: &WindowEvent,
+        event: HostInput<'_>,
         key_prevented: bool,
     ) -> Result<bool, UiError> {
+        let event = match event {
+            HostInput::Window(event) => event,
+            HostInput::Key(event) => {
+                let acts = event.pressed && !event.synthetic && !key_prevented && self.active;
+                return Ok(acts && self.key_default(runtime, ui, painter, event)?);
+            }
+        };
         let modifiers = input_modifiers(self.modifiers);
         let extend = self.modifiers.shift_key();
         let mut changed = false;
@@ -470,117 +507,113 @@ impl WindowInput {
                 changed = ui.text_input(runtime, TextInputEvent::CancelComposition, painter)?;
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } if event.state == ElementState::Pressed && !key_prevented && self.active => {
-                let modifiers = self.modifiers;
-                let primary = if cfg!(target_os = "macos") {
-                    modifiers.super_key()
-                } else {
-                    modifiers.control_key() && !modifiers.alt_key()
-                };
-                let word = if cfg!(target_os = "macos") {
-                    modifiers.alt_key()
-                } else {
-                    modifiers.control_key()
-                };
-                let mac = cfg!(target_os = "macos");
-                let movement = |movement| Some(TextInputEvent::Move { movement, extend });
-                if event.logical_key == Key::Named(NamedKey::Tab) && !event.repeat {
-                    changed |= ui.focus_next(extend);
-                } else if ui.has_text_focus() {
-                    let input = match &event.logical_key {
-                        Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
-                            let right = event.logical_key == Key::Named(NamedKey::ArrowRight);
-                            let movement = if mac && primary {
-                                if right {
-                                    TextMovement::LineEnd
-                                } else {
-                                    TextMovement::LineStart
-                                }
-                            } else if word {
-                                if right {
-                                    TextMovement::WordRight
-                                } else {
-                                    TextMovement::WordLeft
-                                }
-                            } else if right {
-                                TextMovement::Right
-                            } else {
-                                TextMovement::Left
-                            };
-                            Some(TextInputEvent::Move { movement, extend })
-                        }
-                        // Command+Up/Down on macOS, and Control+Home/End elsewhere,
-                        // reach the start/end of the value.
-                        Key::Named(NamedKey::ArrowUp) if mac && primary => {
-                            movement(TextMovement::Start)
-                        }
-                        Key::Named(NamedKey::ArrowDown) if mac && primary => {
-                            movement(TextMovement::End)
-                        }
-                        Key::Named(NamedKey::ArrowUp) => movement(TextMovement::Up),
-                        Key::Named(NamedKey::ArrowDown) => movement(TextMovement::Down),
-                        Key::Named(NamedKey::PageUp) => movement(TextMovement::PageUp),
-                        Key::Named(NamedKey::PageDown) => movement(TextMovement::PageDown),
-                        // macOS Home/End reach the document edges, as in Cocoa text
-                        // views; elsewhere they stay on the line.
-                        Key::Named(NamedKey::Home) => movement(if mac || primary {
-                            TextMovement::Start
+            _ => {}
+        }
+        Ok(changed)
+    }
+    /// What a key press does by default: focus traversal, activation or editing.
+    fn key_default(
+        &mut self,
+        runtime: &mut Runtime,
+        ui: &mut dyn HostedUi,
+        painter: &mut UiPainter,
+        event: KeyStroke<'_>,
+    ) -> Result<bool, UiError> {
+        let extend = self.modifiers.shift_key();
+        let mut changed = false;
+
+        let modifiers = self.modifiers;
+        let primary = if cfg!(target_os = "macos") {
+            modifiers.super_key()
+        } else {
+            modifiers.control_key() && !modifiers.alt_key()
+        };
+        let word = if cfg!(target_os = "macos") {
+            modifiers.alt_key()
+        } else {
+            modifiers.control_key()
+        };
+        let mac = cfg!(target_os = "macos");
+        let movement = |movement| Some(TextInputEvent::Move { movement, extend });
+        if *event.logical == Key::Named(NamedKey::Tab) && !event.repeat {
+            changed |= ui.focus_next(extend);
+        } else if ui.has_text_focus() {
+            let input = match event.logical {
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
+                    let right = *event.logical == Key::Named(NamedKey::ArrowRight);
+                    let movement = if mac && primary {
+                        if right {
+                            TextMovement::LineEnd
                         } else {
                             TextMovement::LineStart
-                        }),
-                        Key::Named(NamedKey::End) => movement(if mac || primary {
-                            TextMovement::End
-                        } else {
-                            TextMovement::LineEnd
-                        }),
-                        Key::Named(NamedKey::Backspace) => {
-                            Some(deletion_input(true, primary, word))
                         }
-                        Key::Named(NamedKey::Delete) => Some(deletion_input(false, primary, word)),
-                        Key::Named(NamedKey::Escape) => Some(TextInputEvent::CancelComposition),
-                        Key::Named(NamedKey::Enter) => Some(TextInputEvent::Enter {
-                            modifiers: input_modifiers(modifiers),
-                            repeat: event.repeat,
-                        }),
-                        _ if !primary && (!modifiers.control_key() || modifiers.alt_key()) => event
-                            .text
-                            .as_ref()
-                            .filter(|text| text.chars().any(|c| !c.is_control()))
-                            .map(|text| TextInputEvent::Insert(text.to_string())),
-                        _ => None,
+                    } else if word {
+                        if right {
+                            TextMovement::WordRight
+                        } else {
+                            TextMovement::WordLeft
+                        }
+                    } else if right {
+                        TextMovement::Right
+                    } else {
+                        TextMovement::Left
                     };
-                    if let Some(input) = input {
-                        changed |= ui.text_input(runtime, input, painter)?;
-                    }
-                } else if ui.has_text_client_focus() {
-                    // A text input client handles editing keys in its key listeners;
-                    // only the produced text and Escape's IME cancellation remain.
-                    let input = match &event.logical_key {
-                        Key::Named(NamedKey::Escape) => Some(TextInputEvent::CancelComposition),
-                        _ if !primary && (!modifiers.control_key() || modifiers.alt_key()) => event
-                            .text
-                            .as_ref()
-                            .filter(|text| text.chars().any(|c| !c.is_control()))
-                            .map(|text| TextInputEvent::Insert(text.to_string())),
-                        _ => None,
-                    };
-                    if let Some(input) = input {
-                        changed |= ui.text_input(runtime, input, painter)?;
-                    }
-                } else if !event.repeat
-                    && matches!(
-                        event.logical_key,
-                        Key::Named(NamedKey::Enter | NamedKey::Space)
-                    )
-                {
-                    changed |= ui.activate(runtime)?;
+                    Some(TextInputEvent::Move { movement, extend })
                 }
+                // Command+Up/Down on macOS, and Control+Home/End elsewhere,
+                // reach the start/end of the value.
+                Key::Named(NamedKey::ArrowUp) if mac && primary => movement(TextMovement::Start),
+                Key::Named(NamedKey::ArrowDown) if mac && primary => movement(TextMovement::End),
+                Key::Named(NamedKey::ArrowUp) => movement(TextMovement::Up),
+                Key::Named(NamedKey::ArrowDown) => movement(TextMovement::Down),
+                Key::Named(NamedKey::PageUp) => movement(TextMovement::PageUp),
+                Key::Named(NamedKey::PageDown) => movement(TextMovement::PageDown),
+                // macOS Home/End reach the document edges, as in Cocoa text
+                // views; elsewhere they stay on the line.
+                Key::Named(NamedKey::Home) => movement(if mac || primary {
+                    TextMovement::Start
+                } else {
+                    TextMovement::LineStart
+                }),
+                Key::Named(NamedKey::End) => movement(if mac || primary {
+                    TextMovement::End
+                } else {
+                    TextMovement::LineEnd
+                }),
+                Key::Named(NamedKey::Backspace) => Some(deletion_input(true, primary, word)),
+                Key::Named(NamedKey::Delete) => Some(deletion_input(false, primary, word)),
+                Key::Named(NamedKey::Escape) => Some(TextInputEvent::CancelComposition),
+                Key::Named(NamedKey::Enter) => Some(TextInputEvent::Enter {
+                    modifiers: input_modifiers(modifiers),
+                    repeat: event.repeat,
+                }),
+                _ if !primary && (!modifiers.control_key() || modifiers.alt_key()) => event
+                    .text
+                    .filter(|text| text.chars().any(|c| !c.is_control()))
+                    .map(|text| TextInputEvent::Insert(text.to_string())),
+                _ => None,
+            };
+            if let Some(input) = input {
+                changed |= ui.text_input(runtime, input, painter)?;
             }
-            _ => {}
+        } else if ui.has_text_client_focus() {
+            // A text input client handles editing keys in its key listeners;
+            // only the produced text and Escape's IME cancellation remain.
+            let input = match event.logical {
+                Key::Named(NamedKey::Escape) => Some(TextInputEvent::CancelComposition),
+                _ if !primary && (!modifiers.control_key() || modifiers.alt_key()) => event
+                    .text
+                    .filter(|text| text.chars().any(|c| !c.is_control()))
+                    .map(|text| TextInputEvent::Insert(text.to_string())),
+                _ => None,
+            };
+            if let Some(input) = input {
+                changed |= ui.text_input(runtime, input, painter)?;
+            }
+        } else if !event.repeat
+            && matches!(event.logical, Key::Named(NamedKey::Enter | NamedKey::Space))
+        {
+            changed |= ui.activate(runtime)?;
         }
         Ok(changed)
     }

@@ -140,6 +140,7 @@ pub use pointer::{PointerLock, PointerLockState};
 #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
 mod docking;
 mod window_input;
+use window_input::HostInput;
 pub use window_input::{WindowInput, WindowInputResult};
 
 /// A native file-drag notification for one managed window. Multiple files produce
@@ -2471,6 +2472,89 @@ impl<F> Host<F> {
         self.sync_mounts(id);
         Ok(())
     }
+    /// Routes native input, and input from the devtools connection.
+    fn window_input(
+        &mut self,
+        cx: &mut NativeContext<'_, Wake>,
+        id: NativeWindowId,
+        event: HostInput<'_>,
+    ) -> Result<(), ApplicationError> {
+        let (mut changed, mut key_prevented) = {
+            let Some(window) = self.windows.get_mut(&id) else {
+                return Ok(());
+            };
+            let (Some(ui), Some(painter), Some(native)) =
+                (&mut window.ui, &mut self.painter, cx.window(id))
+            else {
+                return Ok(());
+            };
+            if ui.prepare_input(&mut self.runtime, native.metrics(), painter)? {
+                record_mounts(&self.commands, window.life.id, ui.as_ref());
+            }
+            window.input.key(&mut self.runtime, ui.as_mut(), event)?
+        };
+        if !key_prevented && let Some((command, repeat)) = self.windows[&id].input.shortcut(event) {
+            // Standard lifecycle requests do not repeat while a save/veto is
+            // outstanding. Editing still receives normal key repetition.
+            let status = if repeat && WindowInput::lifecycle(command) {
+                CommandStatus::Disabled
+            } else {
+                self.invoke_command(cx, Some(id), command)?
+            };
+            key_prevented = status != CommandStatus::Unhandled;
+            changed |= status == CommandStatus::Handled;
+        }
+        #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
+        let external = match event {
+            HostInput::Window(event) => self.before_dock_input(cx, id, event)?,
+            HostInput::Key(_) => None,
+        };
+        let Some(window) = self.windows.get_mut(&id) else {
+            return Ok(());
+        };
+        let (Some(ui), Some(painter), Some(native)) =
+            (&mut window.ui, &mut self.painter, cx.window(id))
+        else {
+            return Ok(());
+        };
+        if matches!(event, HostInput::Window(WindowEvent::Focused(true))) {
+            self.focused_window = Some(id);
+        }
+        changed |= window.input.event(
+            &mut self.runtime,
+            ui.as_mut(),
+            painter,
+            native.metrics().scale_factor(),
+            event,
+            key_prevented,
+        )?;
+        if changed {
+            window.caret_visible = true;
+            window.blink_at = Instant::now() + Duration::from_millis(500);
+            ui.caret_visible(true);
+            cx.request_redraw(id)
+                .map_err(|e| ApplicationError::Native(Box::new(e)))?;
+        }
+        #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
+        if let HostInput::Window(event) = event {
+            self.after_dock_input(cx, id, event, external)?;
+        }
+        self.run_menu_fallback(cx, id)?;
+        self.sync_text_platform(cx, id)?;
+        if let HostInput::Window(&WindowEvent::Focused(active)) = event {
+            let handle = WindowHandle {
+                life: self.windows[&id].life.clone(),
+            };
+            handle.life.active.set(active);
+            if let Some(hook) = &mut self.active_changed {
+                self.runtime.update(|cx| hook(&handle, active, cx));
+            }
+            if !active && self.focused_window == Some(id) {
+                self.focused_window = None;
+            }
+        }
+        self.progress(cx, None)
+    }
     fn request_dirty_windows(
         &self,
         cx: &mut NativeContext<'_, Wake>,
@@ -2953,77 +3037,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         if matches!(event, WindowEvent::RedrawRequested) {
             return Ok(());
         }
-        let (mut changed, mut key_prevented) = {
-            let Some(window) = self.windows.get_mut(&id) else {
-                return Ok(());
-            };
-            let (Some(ui), Some(painter), Some(native)) =
-                (&mut window.ui, &mut self.painter, cx.window(id))
-            else {
-                return Ok(());
-            };
-            if ui.prepare_input(&mut self.runtime, native.metrics(), painter)? {
-                record_mounts(&self.commands, window.life.id, ui.as_ref());
-            }
-            window.input.key(&mut self.runtime, ui.as_mut(), &event)?
-        };
-        if !key_prevented && let Some((command, repeat)) = self.windows[&id].input.shortcut(&event)
-        {
-            // Standard lifecycle requests do not repeat while a save/veto is
-            // outstanding. Editing still receives normal key repetition.
-            let status = if repeat && WindowInput::lifecycle(command) {
-                CommandStatus::Disabled
-            } else {
-                self.invoke_command(cx, Some(id), command)?
-            };
-            key_prevented = status != CommandStatus::Unhandled;
-            changed |= status == CommandStatus::Handled;
-        }
-        #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-        let external = self.before_dock_input(cx, id, &event)?;
-        let Some(window) = self.windows.get_mut(&id) else {
-            return Ok(());
-        };
-        let (Some(ui), Some(painter), Some(native)) =
-            (&mut window.ui, &mut self.painter, cx.window(id))
-        else {
-            return Ok(());
-        };
-        if matches!(event, WindowEvent::Focused(true)) {
-            self.focused_window = Some(id);
-        }
-        changed |= window.input.event(
-            &mut self.runtime,
-            ui.as_mut(),
-            painter,
-            native.metrics().scale_factor(),
-            &event,
-            key_prevented,
-        )?;
-        if changed {
-            window.caret_visible = true;
-            window.blink_at = Instant::now() + Duration::from_millis(500);
-            ui.caret_visible(true);
-            cx.request_redraw(id)
-                .map_err(|e| ApplicationError::Native(Box::new(e)))?;
-        }
-        #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-        self.after_dock_input(cx, id, &event, external)?;
-        self.run_menu_fallback(cx, id)?;
-        self.sync_text_platform(cx, id)?;
-        if let WindowEvent::Focused(active) = event {
-            let handle = WindowHandle {
-                life: self.windows[&id].life.clone(),
-            };
-            handle.life.active.set(active);
-            if let Some(hook) = &mut self.active_changed {
-                self.runtime.update(|cx| hook(&handle, active, cx));
-            }
-            if !active && self.focused_window == Some(id) {
-                self.focused_window = None;
-            }
-        }
-        self.progress(cx, None)
+        self.window_input(cx, id, HostInput::from(&event))
     }
     fn device_event(
         &mut self,
