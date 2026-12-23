@@ -388,6 +388,33 @@ The GPU cache test is opt-in on a machine with a native adapter:
 cargo test -p rxui --features rendering painting::tests --locked -- --ignored
 ```
 
+### Release builds of an application
+
+Cargo reads profiles only from the application's own workspace, so RXUI cannot set
+them. This profile makes a small native application 31% smaller, 9.0 instead of 13.0 MB
+on macOS. A clean build takes 34 instead of 21 seconds:
+
+```toml
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+```
+
+- `strip = true` alone saves 21% and no build time. It removes function names from
+  panic backtraces.
+- `lto = "fat"` saves another 12%, and a clean build takes 58 seconds.
+- `panic = "abort"` saves another 13%, but a panic in a background task then ends the
+  application instead of arriving as `TaskError::Panicked`.
+- `opt-level = "s"` makes frames 20 to 32% slower on the CPU.
+- Leave the `devtools` feature out. It adds 2 MB.
+
+For faster debug builds that still show lines in backtraces, set
+`debug = "line-tables-only"` under `[profile.dev]`. A debugger then shows no variables.
+
+See [build time and binary size](performance/build.md) for the measurements, and
+[the browser host](web.md#running-the-example) for the browser.
+
 ## Inspector
 
 With the `devtools` feature, `Application::inspector()` adds an overlay that shows the

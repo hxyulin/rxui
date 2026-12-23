@@ -79,6 +79,12 @@ python3 -m http.server --directory target/web_canvas --bind 127.0.0.1 8000
 Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled.
 For deployment outside localhost, serve the page over HTTPS.
 
+The example is 5.2 MB, or 1.7 MB with gzip. For a smaller download, set `lto = "fat"`,
+`codegen-units = 1` and `opt-level = "s"` in the release profile and run `wasm-opt -Os`
+on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
+`strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm features. See
+[build time and binary size](performance/build.md#browser).
+
 ## What works
 
 | Area | Behavior |
