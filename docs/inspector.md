@@ -99,7 +99,8 @@ around the size of its content, then its outer size and its position in logical 
 | Orange dashes | A scroll area that cannot scroll |
 | Orange line | A container without a width or height |
 
-Tags name up to 24 marks. A tag that would cover another one is left out.
+Tags name up to 24 marks. An element that is out of view or under the panel has no tag,
+and a tag that would cover another one is left out.
 
 ### Frames
 

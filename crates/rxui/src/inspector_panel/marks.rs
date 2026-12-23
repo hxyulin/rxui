@@ -117,21 +117,35 @@ impl Marks {
         }
     }
 }
-/// `b` where it is inside `area`, or a line on the edge nearest to it.
-fn shown_part(b: Bounds, area: Bounds) -> Bounds {
-    let least = 3.;
-    let (right, bottom) = (area.x + area.width, area.y + area.height);
-    let x = b.x.clamp(area.x, (right - least).max(area.x));
-    let y = b.y.clamp(area.y, (bottom - least).max(area.y));
-    Bounds {
+/// The part of `b` inside `area`, or none if it is elsewhere. At least a line, for an
+/// element without a width or height.
+fn part_inside(b: Bounds, area: Bounds) -> Option<Bounds> {
+    // The start and length of the part along one axis.
+    let along = |start: f32, length: f32, from: f32, space: f32| {
+        let end = (start + length).min(from + space);
+        let first = start.max(from);
+        let inside = if length > 0. {
+            end > first
+        } else {
+            end >= first
+        };
+        let length = (end - first).max(3.).min(space);
+        (inside && space > 0.).then_some((first.min(from + space - length), length))
+    };
+    let (x, width) = along(b.x, b.width, area.x, area.width)?;
+    let (y, height) = along(b.y, b.height, area.y, area.height)?;
+    Some(Bounds {
         x,
         y,
-        width: ((b.x + b.width).min(right) - x).max(least),
-        height: ((b.y + b.height).min(bottom) - y).max(least),
-    }
+        width,
+        height,
+    })
 }
 struct Tag {
+    /// Its width is an estimate.
     area: Bounds,
+    /// It ends at the right edge of the free space.
+    ends_at_edge: bool,
     text: String,
     color: Color,
 }
@@ -144,7 +158,11 @@ struct Tags {
 impl Tags {
     fn add(&mut self, element: Bounds, text: String, color: Color) {
         let free = self.free;
-        let width = (text.chars().count() as f32 * 6.4 + 10.).min(free.width);
+        // Beside another element a tag would name the wrong one.
+        let Some(element) = part_inside(element, free) else {
+            return;
+        };
+        let width = (text.chars().count() as f32 * 5.4 + 10.).min(free.width);
         let above = element.y - TAG_HEIGHT - 1.;
         let below = element.y + element.height + 1.;
         let highest = (free.y + free.height - TAG_HEIGHT).max(free.y);
@@ -153,8 +171,9 @@ impl Tags {
             () if below <= highest => below,
             () => element.y,
         };
+        let last = free.x + free.width - width;
         let area = Bounds {
-            x: element.x.clamp(free.x, free.x + free.width - width),
+            x: element.x.min(last),
             y: y.clamp(free.y, highest),
             width,
             height: TAG_HEIGHT,
@@ -164,7 +183,12 @@ impl Tags {
             both.width > 0. && both.height > 0.
         };
         if self.placed.len() < TAGS && !self.placed.iter().any(covered) {
-            self.placed.push(Tag { area, text, color });
+            self.placed.push(Tag {
+                area,
+                ends_at_edge: element.x > last,
+                text,
+                color,
+            });
         }
     }
 }
@@ -195,17 +219,15 @@ impl Panel {
         let element = element.and_then(|id| self.get(id));
         if let Some(element) = element {
             let b = element.bounds;
-            let part = shown_part(b, window);
-            let mut text = format!(
-                "{}  {}",
-                self.short_title(element),
-                size([b.width, b.height])
-            );
-            let inside = part.intersection(free);
-            if inside.width <= 0. || inside.height <= 0. {
-                text.push_str("  behind the panel");
+            // Scrolled out of view, it lies over or under other content.
+            let problem = self.problems.iter().any(|(id, _)| *id == element.id);
+            let part = element.visible_bounds;
+            let part = part.or_else(|| self.scrolled_part(element, window).filter(|_| problem));
+            if let Some(part) = part {
+                let title = self.short_title(element);
+                let text = format!("{title}  {}", size([b.width, b.height]));
+                tags.add(part, text, OUTLINE);
             }
-            tags.add(part, text, OUTLINE);
         }
         if let Some(element) = element {
             let b = element.bounds;
@@ -232,7 +254,9 @@ impl Panel {
             let Some(marked) = self.get(*id) else {
                 continue;
             };
-            let part = shown_part(marked.bounds, window);
+            let Some(part) = self.scrolled_part(marked, window) else {
+                continue;
+            };
             let color = color(problem);
             match problem {
                 LayoutProblem::CutOff(_) => {
@@ -272,12 +296,16 @@ impl Panel {
             marks.outline(inset(focus.bounds, [-4.; 4]), 2., fade(focus.id, FOCUS));
         }
         let tags = tags.placed.into_iter().enumerate().map(|(index, tag)| {
-            label(tag.text)
-                .key(index)
-                .absolute()
-                .left(tag.area.x)
+            let label = label(tag.text).key(index).absolute();
+            let label = match tag.ends_at_edge {
+                true => label.right(width - free.x - free.width),
+                false => label.left(tag.area.x),
+            };
+            label
                 .top(tag.area.y)
                 .height(TAG_HEIGHT)
+                .max_width((free.x + free.width - tag.area.x).max(0.))
+                .text_overflow(TextOverflow::Ellipsis)
                 .padding_x(5.)
                 .radius(3.)
                 .text_role(TextRole::Caption)
@@ -289,6 +317,30 @@ impl Panel {
                 })
         });
         (marks, tags.collect())
+    }
+    /// The part of an element that no scroll area around it has scrolled away.
+    fn scrolled_part(&self, element: &InspectedElement, window: Bounds) -> Option<Bounds> {
+        let areas = self.parents(element).map(|parent| {
+            let [x, y] = parent.scroll_range.map(|range| range > 0.);
+            let (b, all) = (parent.bounds, window);
+            let (x, width) = if x {
+                (b.x, b.width)
+            } else {
+                (all.x, all.width)
+            };
+            let (y, height) = if y {
+                (b.y, b.height)
+            } else {
+                (all.y, all.height)
+            };
+            Bounds {
+                x,
+                y,
+                width,
+                height,
+            }
+        });
+        part_inside(element.bounds, areas.fold(window, Bounds::intersection))
     }
     fn short_title(&self, element: &InspectedElement) -> String {
         let title = title(element);
@@ -315,5 +367,64 @@ impl CustomElement for Marks {
         });
         paint.draw_shapes(&rects.collect::<Vec<_>>())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds([x, y, width, height]: [f32; 4]) -> Bounds {
+        Bounds {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+    /// The area of the tag of an element, in a window that is 400 by 300 with the panel
+    /// at the right from 250 on.
+    fn tag(element: [f32; 4]) -> Option<Bounds> {
+        let mut tags = Tags {
+            free: bounds([0., 0., 250., 300.]),
+            placed: Vec::new(),
+        };
+        tags.add(bounds(element), "fully hidden".into(), HIDDEN);
+        tags.placed.pop().map(|tag| tag.area)
+    }
+    #[test]
+    fn a_tag_touches_its_element() {
+        for element in [
+            [20., 100., 60., 20.],
+            [20., 0., 60., 20.],
+            [20., 0., 60., 300.],
+            [20., 290., 60., 40.],
+            [-50., 100., 60., 20.],
+            // Partly under the panel.
+            [240., 100., 60., 20.],
+            // Without a height, at the edges of the window too.
+            [20., 0., 60., 0.],
+            [20., 300., 60., 0.],
+        ] {
+            let tag = tag(element).unwrap();
+            let near = inset(bounds(element), [-5.; 4]).intersection(tag);
+            assert!(near.width > 0. && near.height > 0., "{element:?} {tag:?}");
+            assert!(tag.x >= 0. && tag.x + tag.width <= 250., "{tag:?}");
+            assert!(tag.y >= 0. && tag.y + tag.height <= 300., "{tag:?}");
+        }
+    }
+    #[test]
+    fn an_element_out_of_view_or_under_the_panel_has_no_tag() {
+        for element in [
+            [20., -80., 60., 20.],
+            [20., -20., 60., 20.],
+            [20., 300., 60., 20.],
+            [-80., 100., 60., 20.],
+            [250., 100., 60., 20.],
+            [500., 100., 60., 20.],
+            [20., -1., 60., 0.],
+        ] {
+            assert_eq!(tag(element), None, "{element:?}");
+        }
     }
 }

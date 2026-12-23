@@ -148,7 +148,7 @@ fn text_at(test: &mut Test, text: &str) -> [f32; 2] {
     let mut elements = inspector(test).unwrap().ui.elements();
     center(elements.find(|e| e.text == Some(text)).unwrap().bounds)
 }
-fn click(test: &mut Test, position: [f32; 2]) {
+fn click<T: View>(test: &mut TestUi<T, FixedMeasure>, position: [f32; 2]) {
     let (button, modifiers) = (PointerButton::Primary, Modifiers::default());
     test.pointer(PointerEvent::Moved(position)).unwrap();
     for event in [
@@ -469,6 +469,49 @@ fn it_moves_and_resizes_without_touching_the_content() {
         test.settle().unwrap();
     }
     assert_eq!(area(&mut test), left);
+}
+
+/// A button that is too wide for its row, in a page that scrolls under a header.
+struct Scrolled;
+impl View for Scrolled {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let wide = button("Wide").key("wide").width(150.).height(20.);
+        column()
+            .size(100., 400.)
+            .child(column().height(100.).flex_shrink(0.))
+            .child(
+                column()
+                    .key("page")
+                    .scroll_y()
+                    .height(300.)
+                    .child(wide.flex_shrink(0.))
+                    .child(column().height(900.).flex_shrink(0.)),
+            )
+    }
+}
+#[test]
+fn a_problem_that_is_scrolled_away_has_no_tag() {
+    let mut test = TestUi::with_measure([800, 400], Scrolled, FixedMeasure).unwrap();
+    test.parts().1.enable_inspector();
+    test.prepare().unwrap();
+    press(&mut test, default_shortcut());
+    let tags = |test: &mut TestUi<Scrolled, FixedMeasure>| -> Vec<Bounds> {
+        test.settle().unwrap();
+        let ui = &inspector(test).unwrap().ui;
+        let hidden = ui
+            .elements()
+            .filter(|e| e.text == Some("right 50 px hidden"));
+        let content = hidden.map(|e| e.bounds).filter(|b| b.x < 480.);
+        content.collect()
+    };
+    let [tag] = tags(&mut test)[..] else {
+        panic!("one tag");
+    };
+    assert_eq!((tag.x, tag.y + tag.height), (0., 99.));
+    // The button is now where the header is, and still a problem.
+    test.wheel([50., 200.], [0., 60.]).unwrap();
+    assert_eq!(tags(&mut test), []);
+    assert_eq!(shown(&mut test, |panel| panel.problems().len()), 1);
 }
 
 struct Many;
