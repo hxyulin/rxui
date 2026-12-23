@@ -169,6 +169,27 @@ impl TextAlign {
     }
 }
 
+/// Sets a feature, replacing the value of an existing tag.
+pub(crate) fn set_feature(features: &mut Vec<([u8; 4], u32)>, tag: [u8; 4], value: u32) {
+    if let Some(feature) = features.iter_mut().find(|(t, _)| *t == tag) {
+        feature.1 = value;
+    } else {
+        features.push((tag, value));
+    }
+}
+pub(crate) fn valid_features(features: &[([u8; 4], u32)]) -> bool {
+    features
+        .iter()
+        .all(|(tag, _)| tag.iter().all(|b| (0x20..=0x7e).contains(b)))
+}
+pub(crate) fn backend_features(features: &[([u8; 4], u32)]) -> cosmic::FontFeatures {
+    let mut result = cosmic::FontFeatures::new();
+    for (tag, value) in features {
+        result.set(cosmic::FeatureTag::new(tag), *value);
+    }
+    result
+}
+
 /// Font selection and paragraph metrics. Colors and DPI are not shaping properties.
 ///
 /// Setters on [`super::TextBuffer`] validate this value before changing retained
@@ -249,11 +270,7 @@ impl TextStyle {
     }
     /// Overrides an OpenType feature, for example `.feature(*b"liga", 0)`.
     pub fn feature(mut self, tag: [u8; 4], value: u32) -> Self {
-        if let Some(feature) = self.features.iter_mut().find(|(t, _)| *t == tag) {
-            feature.1 = value;
-        } else {
-            self.features.push((tag, value));
-        }
+        set_feature(&mut self.features, tag, value);
         self
     }
     /// Validates metrics, weight, tracking, and printable OpenType feature tags.
@@ -264,27 +281,20 @@ impl TextStyle {
             || self.line_height <= 0.
             || !(1..=1000).contains(&self.weight)
             || !self.letter_spacing.is_finite()
-            || self
-                .features
-                .iter()
-                .any(|(tag, _)| tag.iter().any(|b| !(0x20..=0x7e).contains(b)))
+            || !valid_features(&self.features)
         {
             return Err(TextError::InvalidStyle);
         }
         Ok(())
     }
     pub(crate) fn attrs(&self) -> cosmic::Attrs<'_> {
-        let mut features = cosmic::FontFeatures::new();
-        for (tag, value) in &self.features {
-            features.set(cosmic::FeatureTag::new(tag), *value);
-        }
         cosmic::Attrs::new()
             .family(self.family.backend())
             .weight(cosmic::Weight(self.weight))
             .style(self.slant.backend())
             .stretch(self.stretch)
             .letter_spacing(self.letter_spacing)
-            .font_features(features)
+            .font_features(backend_features(&self.features))
     }
     pub(crate) fn same_shaping(&self, other: &Self) -> bool {
         self.family == other.family

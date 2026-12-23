@@ -176,6 +176,13 @@ content width, so it only moves text in a leaf wider than its text, such as one 
 they scroll horizontally from the start edge. Changing any of these attributes
 invalidates the leaf's measurement and prepared text; color changes still do not.
 
+`font_feature(tag, value)` sets an OpenType feature, such as
+`.font_feature(*b"tnum", 1)` for digits of equal width or
+`.font_feature(*b"liga", 0)` to turn standard ligatures off. Many code fonts put
+their ligatures in `calt`. Each tag inherits separately. A font without the feature
+ignores it. Changing a feature reshapes and measures the text again. A tag with
+non-printable or non-ASCII bytes is rejected with `UiError::InvalidStyle`.
+
 Labels and button captions wrap by default. `text_overflow` inherits and shortens
 text that does not fit:
 
@@ -197,8 +204,9 @@ and inputs and selectable labels always wrap or scroll instead. In a flex row, s
 rejected with `UiError::InvalidStyle`.
 
 `ElementInfo::text_style` and `TextRequest::style` carry the resolved attributes to
-custom painters and `TextMeasure` implementations. Rich text spans within one leaf
-are not supported yet.
+custom painters and `TextMeasure` implementations. `TextRequest::spans` carries the
+resolved [rich text spans](rich-text.md) of the leaf, which override that style for
+their byte ranges.
 
 ## Live switching and custom hosts
 

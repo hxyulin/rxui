@@ -975,6 +975,7 @@ fn typography_inherits_and_relayouts_when_line_height_changes() {
             line_height: 2.,
             align: TextAlign::Start,
             overflow: TextOverflow::Wrap,
+            features: Vec::new(),
         }
     );
     assert_eq!(inherited.bounds.height, inherited.font_size * 2.);

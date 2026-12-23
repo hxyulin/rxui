@@ -2,7 +2,7 @@ use super::{
     FontId, TextAlign, TextDecoration, TextDecorationKind, TextError, TextFont, TextGlyph,
     TextLayout, TextLine, TextLineMetrics, TextShaping, TextSpan, TextStyle, TextSystem, TextWrap,
     cosmic,
-    span::{Segment, paragraph_attrs, segments},
+    span::{Segment, paragraph_attrs, segments, separate_features},
 };
 use crate::Rect;
 use std::{collections::HashMap, ops::Range, sync::Arc};
@@ -18,7 +18,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 /// Every snapshot remains usable after later edits.
 ///
 /// [`Self::set_rich_text`] adds [`TextSpan`] overrides of family, size, weight,
-/// slant, tracking, color and decorations over byte ranges of the same buffer.
+/// slant, tracking, OpenType features, color and decorations over byte ranges of the same buffer.
 ///
 /// [`Self::measure`] and [`Self::intrinsic_widths`] size the content at other widths
 /// from the same shaped runs, without changing the configured width or snapshot.
@@ -299,6 +299,7 @@ impl TextBuffer {
         self.backend.set_wrap(self.wrap.backend());
         if self.text_dirty || self.evaluated_system != Some(source) {
             self.segments = segments(self.text.len(), &self.style, &self.spans);
+            separate_features(&self.style, &mut self.segments, system.backend.db());
         }
         if self.evaluated_system != Some(source) {
             self.backend.set_text(

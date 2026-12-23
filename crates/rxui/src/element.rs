@@ -889,6 +889,19 @@ impl Element {
         self.text_overrides().overflow = Some(overflow);
         self
     }
+    /// Inherited value of an OpenType feature: 0 turns it off, 1 turns it on, and some
+    /// features select an alternate by number. Descendants inherit each tag until they
+    /// set it themselves. Features the font lacks have no effect.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// let code = label("a != b").font_feature(*b"liga", 0).font_feature(*b"calt", 0);
+    /// let elapsed = label("12:07").font_feature(*b"tnum", 1); // Digits of equal width.
+    /// ```
+    pub fn font_feature(mut self, tag: [u8; 4], value: u32) -> Self {
+        crate::typography::set_feature(&mut self.text_overrides().features, tag, value);
+        self
+    }
     fn text_overrides(&mut self) -> &mut crate::typography::Overrides {
         self.text_style.get_or_insert_with(Default::default)
     }

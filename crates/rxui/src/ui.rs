@@ -2259,6 +2259,7 @@ impl<T: View> Ui<T> {
                         || a.weight != b.weight
                         || a.style != b.style
                         || a.font_size != b.font_size
+                        || a.features != b.features
                 });
             if metrics {
                 self.taffy.mark_dirty(layout_id)?;

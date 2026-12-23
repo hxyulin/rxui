@@ -561,6 +561,41 @@ fn overflow_inherits_updates_text_revision_and_preserves_editing_geometry() {
     assert!(keyed(&ui, "caption").text_revision > revision);
 }
 #[test]
+fn font_features_inherit_per_tag_and_invalid_text_styles_are_rejected() {
+    let content = |tabular| {
+        column()
+            .font_feature(*b"liga", 0)
+            .font_feature(*b"zero", 1)
+            .child(
+                rich_text([
+                    crate::span("took "),
+                    crate::span("42").font_feature(*b"tnum", tabular),
+                ])
+                .key("text")
+                .font_feature(*b"liga", 1),
+            )
+    };
+    let (mut runtime, root, mut ui) = setup(content(1));
+    let text = keyed(&ui, "text");
+    let revision = text.text_revision;
+    assert_eq!(text.text_style.features, [(*b"liga", 1), (*b"zero", 1)]);
+    runtime.update(|cx| root.update(cx, |s, _| s.0 = content(0)));
+    ui.prepare(&mut runtime, [800., 600.], &mut Measure)
+        .unwrap();
+    assert!(keyed(&ui, "text").text_revision > revision);
+    for invalid in [
+        label("a").font_feature([0; 4], 1),
+        rich_text([crate::span("a").font_feature([0; 4], 1)]),
+        label("a").text_overflow(TextOverflow::Lines(0)),
+    ] {
+        runtime.update(|cx| root.update(cx, |s, _| s.0 = column().child(invalid)));
+        assert!(matches!(
+            ui.prepare(&mut runtime, [800., 600.], &mut Measure),
+            Err(UiError::InvalidStyle)
+        ));
+    }
+}
+#[test]
 fn padded_scroll_container_clips_at_padding_box_and_scrolls_through_end_padding() {
     let handle = ScrollHandle::new();
     let (_, _, mut ui) = setup(

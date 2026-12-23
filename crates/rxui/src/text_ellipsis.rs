@@ -599,6 +599,30 @@ mod tests {
         }
     }
     #[test]
+    fn style_and_span_features_reach_shaping_measurement_and_the_ellipsis_search() {
+        let mut text = Text::new();
+        let source = "office waffle ffi";
+        let plain = style(TextOverflow::Wrap);
+        let mut separate = plain.clone();
+        separate.features = vec![(*b"liga", 0)];
+        let glyphs = |layout: &TextLayout| layout.glyphs().len();
+        let joined = glyphs(&text.layout(source, &[], &plain, 400.).0);
+        let split = glyphs(&text.layout(source, &[], &separate, 400.).0);
+        assert_eq!(split, source.len());
+        assert!(joined < split);
+        // The last word's span turns its ligature back on.
+        let mut last = colored(14..17, None);
+        last.features = vec![(*b"liga", 1)];
+        let spans = [last];
+        let mixed = glyphs(&text.layout(source, &spans, &separate, 400.).0);
+        assert!(joined < mixed && mixed < split);
+        // The shown end keeps the span's features.
+        separate.overflow = TextOverflow::EllipsisStart;
+        let (cut, _) = text.layout(source, &spans, &separate, 40.);
+        assert!(cut.text().ends_with("ffi"), "{:?}", cut.text());
+        assert!(glyphs(&cut) < cut.text().chars().count());
+    }
+    #[test]
     fn offsets_map_between_source_and_shown_text() {
         // "abcdefgh" shown as "ab…gh".
         let cut = Cut {

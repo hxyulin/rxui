@@ -1,4 +1,7 @@
-use super::{FontFamily, FontSlant, FontStretch, TextError, TextStyle, cosmic};
+use super::{
+    FontFamily, FontSlant, FontStretch, TextError, TextStyle, cosmic,
+    style::{backend_features, set_feature, valid_features},
+};
 use std::{collections::BTreeSet, ops::Range};
 
 /// Style overrides for one UTF-8 byte range of a [`super::TextBuffer`].
@@ -33,6 +36,13 @@ pub struct TextSpan {
     pub letter_spacing: Option<f32>,
     /// Linear, straight RGBA with alpha in `0..=1`.
     pub color: Option<[f32; 4]>,
+    /// OpenType feature values that replace the buffer's for the same tags.
+    /// Overlapping spans combine their features; later spans win per tag.
+    ///
+    /// Features can start and end inside a word, with one exception: if the family
+    /// has separate faces both narrower and wider than the requested width, the word
+    /// keeps the features it starts with.
+    pub features: Vec<([u8; 4], u32)>,
     /// Draws a single underline.
     pub underline: Option<bool>,
     /// Draws a strikethrough line.
@@ -86,6 +96,11 @@ impl TextSpan {
         self.color = Some(value);
         self
     }
+    /// Overrides an OpenType feature, for example `.feature(*b"tnum", 1)`.
+    pub fn feature(mut self, tag: [u8; 4], value: u32) -> Self {
+        set_feature(&mut self.features, tag, value);
+        self
+    }
     /// Underlines the range.
     pub fn underline(mut self) -> Self {
         self.underline = Some(true);
@@ -105,6 +120,7 @@ impl TextSpan {
             || !positive(self.line_height)
             || self.weight.is_some_and(|w| !(1..=1000).contains(&w))
             || self.letter_spacing.is_some_and(|v| !v.is_finite())
+            || !valid_features(&self.features)
             || self
                 .color
                 .is_some_and(|c| !c.iter().all(|v| v.is_finite()) || !(0. ..=1.).contains(&c[3]))
@@ -125,6 +141,7 @@ pub(crate) struct Segment {
     slant: FontSlant,
     stretch: FontStretch,
     letter_spacing: f32,
+    features: Vec<([u8; 4], u32)>,
     pub color: Option<[f32; 4]>,
     underline: bool,
     strikethrough: bool,
@@ -139,6 +156,7 @@ impl Segment {
             .style(self.slant.backend())
             .stretch(self.stretch)
             .letter_spacing(self.letter_spacing)
+            .font_features(backend_features(&self.features))
             .metadata(metadata);
         if let Some((size, line_height)) = self.metrics {
             attrs = attrs.metrics(cosmic::Metrics::new(size, line_height));
@@ -166,7 +184,7 @@ pub(crate) fn segments(text_len: usize, base: &TextStyle, spans: &[TextSpan]) ->
         }
     }
     events.sort_unstable();
-    let mut active: [BTreeSet<usize>; 10] = std::array::from_fn(|_| BTreeSet::new());
+    let mut active: [BTreeSet<usize>; 11] = std::array::from_fn(|_| BTreeSet::new());
     let mut covering = 0usize;
     let mut cursor = 0;
     let mut result: Vec<Segment> = Vec::new();
@@ -186,6 +204,7 @@ pub(crate) fn segments(text_len: usize, base: &TextStyle, spans: &[TextSpan]) ->
                 span.color.is_some(),
                 span.underline.is_some(),
                 span.strikethrough.is_some(),
+                !span.features.is_empty(),
             ];
             for (set, present) in active.iter_mut().zip(fields) {
                 if present {
@@ -217,6 +236,7 @@ pub(crate) fn segments(text_len: usize, base: &TextStyle, spans: &[TextSpan]) ->
             slant: base.slant,
             stretch: base.stretch,
             letter_spacing: base.letter_spacing,
+            features: base.features.clone(),
             color: None,
             underline: false,
             strikethrough: false,
@@ -235,6 +255,11 @@ pub(crate) fn segments(text_len: usize, base: &TextStyle, spans: &[TextSpan]) ->
         segment.color = winner(7).and_then(|s| s.color);
         segment.underline = winner(8).and_then(|s| s.underline).unwrap_or(false);
         segment.strikethrough = winner(9).and_then(|s| s.strikethrough).unwrap_or(false);
+        for &index in &active[10] {
+            for &(tag, value) in &spans[index].features {
+                set_feature(&mut segment.features, tag, value);
+            }
+        }
         if size.is_some() || line_height.is_some() {
             let size = size.unwrap_or(base.font_size);
             let line_height = line_height.unwrap_or(base.line_height * size / base.font_size);
@@ -258,6 +283,112 @@ pub(crate) fn segments(text_len: usize, base: &TextStyle, spans: &[TextSpan]) ->
     result
 }
 
+/// Makes the backend shape neighbors with different features separately.
+///
+/// Within a word, cosmic-text 0.19 only starts a new shaping run where the family,
+/// weight, slope or width class changes (`Attrs::compatible`), so a run would take
+/// the features at its start. The width class only selects a face. Where neighbors
+/// differ in nothing but features, one asks for another width class that selects
+/// the same face.
+pub(crate) fn separate_features(
+    base: &TextStyle,
+    segments: &mut [Segment],
+    db: &cosmic::fontdb::Database,
+) {
+    if segments.iter().all(|s| s.features == base.features) {
+        return;
+    }
+    // Text outside segments has the buffer style.
+    let plain = Segment {
+        range: 0..0,
+        family: base.family.clone(),
+        metrics: None,
+        weight: base.weight,
+        slant: base.slant,
+        stretch: base.stretch,
+        letter_spacing: base.letter_spacing,
+        features: base.features.clone(),
+        color: None,
+        underline: false,
+        strikethrough: false,
+    };
+    for index in 0..segments.len() {
+        let (before, rest) = segments.split_at_mut(index);
+        let (segment, after) = rest.split_first_mut().unwrap();
+        let previous = before
+            .last()
+            .filter(|s| s.range.end == segment.range.start)
+            .unwrap_or(&plain);
+        // An adjacent next segment separates itself from this one in its turn.
+        let next = after
+            .first()
+            .is_none_or(|s| s.range.start != segment.range.end)
+            .then_some(&plain);
+        let merges = |segment: &Segment| {
+            [Some(previous), next].into_iter().flatten().any(|other| {
+                other.features != segment.features
+                    && other.family == segment.family
+                    && other.weight == segment.weight
+                    && other.slant == segment.slant
+                    && other.stretch == segment.stretch
+            })
+        };
+        if !merges(segment) {
+            continue;
+        }
+        let requested = segment.stretch;
+        let face = segment.face(db);
+        let separated = WIDTHS.into_iter().any(|width| {
+            segment.stretch = width;
+            !merges(segment) && segment.face(db) == face
+        });
+        if !separated {
+            segment.stretch = requested;
+        }
+    }
+}
+const WIDTHS: [FontStretch; 9] = [
+    FontStretch::Normal,
+    FontStretch::SemiCondensed,
+    FontStretch::SemiExpanded,
+    FontStretch::Condensed,
+    FontStretch::Expanded,
+    FontStretch::ExtraCondensed,
+    FontStretch::ExtraExpanded,
+    FontStretch::UltraCondensed,
+    FontStretch::UltraExpanded,
+];
+impl Segment {
+    /// The faces the backend can prefer for this segment: the database's match, and
+    /// the family's closest face in the backend's own fallback order.
+    fn face(&self, db: &cosmic::fontdb::Database) -> [Option<cosmic::fontdb::ID>; 2] {
+        let family = self.family.backend();
+        let (weight, style) = (cosmic::Weight(self.weight), self.slant.backend());
+        let query = db.query(&cosmic::fontdb::Query {
+            families: &[family],
+            weight,
+            stretch: self.stretch,
+            style,
+        });
+        let name = db.family_name(&family);
+        let closest = db
+            .faces()
+            .filter(|face| face.families.iter().any(|(n, _)| n == name))
+            .min_by_key(|face| {
+                let width = face.stretch.to_number();
+                (
+                    face.weight.0.abs_diff(self.weight),
+                    width.abs_diff(self.stretch.to_number()),
+                    face.style != style,
+                    face.weight.0,
+                    width,
+                    face.id,
+                )
+            });
+        [query, closest.map(|face| face.id)]
+    }
+}
+
 /// Attribute list for one paragraph at `paragraph` in the whole buffer.
 pub(crate) fn paragraph_attrs(
     base: &TextStyle,
@@ -267,6 +398,14 @@ pub(crate) fn paragraph_attrs(
 ) -> cosmic::AttrsList {
     let mut list = cosmic::AttrsList::new(defaults);
     let first = segments.partition_point(|segment| segment.range.end <= paragraph.start);
+    // The backend ignores text without a span when it looks for style changes in an
+    // ASCII word, so the text between segments needs one too.
+    if segments
+        .get(first)
+        .is_some_and(|segment| segment.range.start < paragraph.end)
+    {
+        list.add_span(0..paragraph.len(), defaults);
+    }
     for (index, segment) in segments.iter().enumerate().skip(first) {
         if segment.range.start >= paragraph.end {
             break;
@@ -312,6 +451,7 @@ mod sweep_tests {
                 slant: base.slant,
                 stretch: base.stretch,
                 letter_spacing: base.letter_spacing,
+                features: base.features.clone(),
                 color: None,
                 underline: false,
                 strikethrough: false,
@@ -327,6 +467,9 @@ mod sweep_tests {
                 segment.slant = span.slant.unwrap_or(segment.slant);
                 segment.stretch = span.stretch.unwrap_or(segment.stretch);
                 segment.letter_spacing = span.letter_spacing.unwrap_or(segment.letter_spacing);
+                for &(tag, value) in &span.features {
+                    set_feature(&mut segment.features, tag, value);
+                }
                 segment.color = span.color.or(segment.color);
                 segment.underline = span.underline.unwrap_or(segment.underline);
                 segment.strikethrough = span.strikethrough.unwrap_or(segment.strikethrough);
@@ -399,6 +542,10 @@ mod sweep_tests {
                     }
                     if mask & 512 != 0 {
                         span.strikethrough = Some(random() % 2 == 0);
+                    }
+                    if mask & 1024 != 0 {
+                        let tag = [*b"liga", *b"tnum"][random() % 2];
+                        span = span.feature(tag, (random() % 2) as u32);
                     }
                     spans.push(span);
                 }

@@ -806,3 +806,85 @@ fn minimum_line_metrics_preserve_baselines_decorations_and_measurement() {
     buffer.set_minimum_line_metrics(None).unwrap();
     assert_eq!(buffer.layout(&mut fonts).unwrap().lines(), natural.lines());
 }
+
+fn glyph_ids(system: &mut TextSystem, text: &str, spans: Vec<TextSpan>) -> Vec<u16> {
+    let mut buffer = TextBuffer::new();
+    buffer.set_rich_text(text, style(), spans).unwrap();
+    let layout = buffer.layout(system).unwrap();
+    valid_clusters(&layout);
+    layout.glyphs().iter().map(|g| g.glyph_id).collect()
+}
+#[test]
+fn span_features_apply_exactly_to_their_range_within_a_word() {
+    let mut system = system();
+    let caps = |range| TextSpan::new(range).feature(*b"smcp", 1);
+    let plain = glyph_ids(&mut system, "abab", vec![]);
+    let small = glyph_ids(&mut system, "abab", vec![caps(0..4)]);
+    assert!(plain.iter().zip(&small).all(|(a, b)| a != b));
+    for (start, end) in [(0, 2), (2, 4), (1, 3), (3, 4), (0, 1)] {
+        let mixed = glyph_ids(&mut system, "abab", vec![caps(start..end)]);
+        let expected: Vec<_> = (0..4)
+            .map(|i| {
+                if (start..end).contains(&i) {
+                    small[i]
+                } else {
+                    plain[i]
+                }
+            })
+            .collect();
+        assert_eq!(mixed, expected, "{start}..{end}");
+    }
+    // Adjacent spans that differ from the base and from each other.
+    let zero = |range| TextSpan::new(range).feature(*b"zero", 1);
+    let digits = glyph_ids(
+        &mut system,
+        "0a0a",
+        vec![zero(0..1), caps(1..2), zero(2..3)],
+    );
+    let slashed = glyph_ids(&mut system, "0", vec![zero(0..1)])[0];
+    let cap = glyph_ids(&mut system, "a", vec![caps(0..1)])[0];
+    let a = glyph_ids(&mut system, "a", vec![])[0];
+    assert_ne!(slashed, glyph_ids(&mut system, "0", vec![])[0]);
+    assert_eq!(digits, [slashed, cap, slashed, a]);
+}
+#[test]
+fn span_features_combine_per_tag_and_override_the_style() {
+    let mut system = system();
+    let mut buffer = TextBuffer::new();
+    let base = style().feature(*b"liga", 0);
+    buffer.set_text("ffi", base.clone()).unwrap();
+    let separate = buffer.layout(&mut system).unwrap();
+    assert_eq!(separate.glyphs().len(), 3);
+    // Changing only features reshapes; identical input keeps the snapshot.
+    let on = vec![TextSpan::new(0..3).feature(*b"liga", 1)];
+    buffer
+        .set_rich_text("ffi", base.clone(), on.clone())
+        .unwrap();
+    let joined = buffer.layout(&mut system).unwrap();
+    assert!(joined.glyphs().len() < 3);
+    assert_eq!(buffer.measure(&mut system, None).unwrap(), joined.size());
+    buffer
+        .set_rich_text("ffi", base.clone(), on.clone())
+        .unwrap();
+    assert!(Arc::ptr_eq(&joined, &buffer.layout(&mut system).unwrap()));
+    // Another tag on top leaves the ligature on.
+    let both = [on, vec![TextSpan::new(0..3).feature(*b"tnum", 1)]].concat();
+    buffer.set_rich_text("ffi", base.clone(), both).unwrap();
+    let layout = buffer.layout(&mut system).unwrap();
+    assert_eq!(layout.glyphs().len(), joined.glyphs().len());
+    let invalid = vec![TextSpan::new(0..3).feature([0, b'a', b'a', b'a'], 1)];
+    assert_eq!(
+        buffer.set_rich_text("ffi", base, invalid),
+        Err(TextError::InvalidSpan)
+    );
+}
+#[test]
+fn a_span_at_the_start_of_a_word_leaves_the_rest_unstyled() {
+    let mut system = system();
+    let mut buffer = TextBuffer::new();
+    let other = vec![TextSpan::new(0..2).family("Noto Sans Arabic")];
+    buffer.set_rich_text("abab", style(), other).unwrap();
+    let layout = buffer.layout(&mut system).unwrap();
+    let fonts: Vec<_> = layout.glyphs().iter().map(|g| g.font_index).collect();
+    assert_eq!(fonts, [0, 0, 1, 1]);
+}

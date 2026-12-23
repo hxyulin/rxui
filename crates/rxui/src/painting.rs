@@ -111,6 +111,7 @@ fn spans(
             span.weight = s.weight.map(|w| w.0);
             span.slant = s.style.map(slant);
             span.font_size = s.font_size;
+            span.features.clone_from(&s.features);
             span.color = s.color;
             span.underline = s.underline.then_some(true);
             span.strikethrough = s.strikethrough.then_some(true);
@@ -128,14 +129,16 @@ impl TextResource {
         offset: usize,
     ) -> Result<(), UiError> {
         let style = request.style;
+        let mut font = TextStyle::new()
+            .family(family(&style.family, families))
+            .font_size(request.font_size)
+            .line_height(request.font_size * style.line_height)
+            .weight(style.weight.0)
+            .slant(slant(style.style));
+        font.features.clone_from(&style.features);
         self.buffer.set_rich_text(
             request.text,
-            TextStyle::new()
-                .family(family(&style.family, families))
-                .font_size(request.font_size)
-                .line_height(request.font_size * style.line_height)
-                .weight(style.weight.0)
-                .slant(slant(style.style)),
+            font,
             spans(request.spans, offset..offset + request.text.len(), families),
         )?;
         // Editors scroll horizontally from the start edge, so they ignore alignment.
@@ -2143,6 +2146,7 @@ mod tests {
             weight: Some(crate::FontWeight::BOLD),
             style: None,
             font_size: Some(16.),
+            features: Vec::new(),
             color: None,
             underline: false,
             strikethrough: false,

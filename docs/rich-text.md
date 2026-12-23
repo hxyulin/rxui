@@ -28,8 +28,8 @@ impl View for Status {
 
 `rich_text(spans)` is a label whose text is the concatenation of its spans. A
 `TextSpan` may set a family (`.monospace()` for inline code), weight (`.bold()`),
-slope (`.italic()`), font size, color (literal or a `ThemeColor` token), underline
-and strikethrough. Unset attributes inherit the element's resolved text style and
+slope (`.italic()`), font size, OpenType features (`.font_feature(*b"tnum", 1)`),
+color (literal or a `ThemeColor` token), underline and strikethrough. Unset attributes inherit the element's resolved text style and
 color, so a rich text label inside a button or a themed container behaves like a
 plain label. Plain strings convert into unstyled spans.
 
@@ -38,6 +38,10 @@ like `label`, reports `ElementType::Label`, and accepts `.selectable(true)`.
 Assistive technology receives its plain text with the Label role; span attributes
 are not published. [Links](#links) are the exception: each is focusable,
 activatable and published as a Link node.
+
+Features apply to exactly the span's range, also inside a word. The exception is a
+family that has separate faces both narrower and wider than the regular width: there
+a word keeps the features it starts with.
 
 ### Data flow and invalidation
 
@@ -52,11 +56,11 @@ activatable and published as a Link node.
   selection foreground is redrawn with span colors disabled so selected text takes
   one color. Long rich text is chunked like plain text, with spans clipped to each
   chunk.
-- A change of range, family, weight, slope or size re-measures and reshapes. A color
+- A change of range, family, weight, slope, size or font feature re-measures and reshapes. A color
   change, including a theme switch for theme-bound colors, reshapes the affected
   paragraphs without layout. Theme switches leave literal-colored spans untouched.
 - Validation rejects weights outside `1..=1000`, non-finite or non-positive sizes,
-  empty family names and invalid literal colors with `UiError::InvalidStyle`.
+  empty family names, invalid feature tags and invalid literal colors with `UiError::InvalidStyle`.
 
 ## Links
 

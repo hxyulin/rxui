@@ -144,6 +144,21 @@ pub struct TextStyle {
     pub align: TextAlign,
     /// Wrapping, line limit or single-line truncation.
     pub overflow: TextOverflow,
+    /// OpenType feature values by tag, such as `(*b"tnum", 1)`. Tags are unique.
+    pub features: Vec<([u8; 4], u32)>,
+}
+/// Sets a feature, replacing the value of an existing tag.
+pub(crate) fn set_feature(features: &mut Vec<([u8; 4], u32)>, tag: [u8; 4], value: u32) {
+    if let Some(feature) = features.iter_mut().find(|(t, _)| *t == tag) {
+        feature.1 = value;
+    } else {
+        features.push((tag, value));
+    }
+}
+fn valid_features(features: &[([u8; 4], u32)]) -> bool {
+    features
+        .iter()
+        .all(|(tag, _)| tag.iter().all(|b| (0x20..=0x7e).contains(b)))
 }
 impl Default for TextStyle {
     fn default() -> Self {
@@ -154,6 +169,7 @@ impl Default for TextStyle {
             line_height: 1.4,
             align: TextAlign::default(),
             overflow: TextOverflow::default(),
+            features: Vec::new(),
         }
     }
 }
@@ -166,6 +182,8 @@ pub(crate) struct Overrides {
     pub line_height: Option<f32>,
     pub align: Option<TextAlign>,
     pub overflow: Option<TextOverflow>,
+    /// Combined per tag with inherited ones.
+    pub features: Vec<([u8; 4], u32)>,
     /// Own type-scale role. It never inherits: descendants inherit the size and
     /// weight it resolves to instead.
     pub role: Option<TextRole>,
@@ -181,6 +199,13 @@ impl Overrides {
             line_height: self.line_height.or(inherited.line_height),
             align: self.align.or(inherited.align),
             overflow: self.overflow.or(inherited.overflow),
+            features: {
+                let mut features = inherited.features.clone();
+                for &(tag, value) in &self.features {
+                    set_feature(&mut features, tag, value);
+                }
+                features
+            },
         }
     }
     /// Fills unset fields with defaults; line height defaults to the theme's.
@@ -192,12 +217,14 @@ impl Overrides {
             line_height: self.line_height.unwrap_or(theme.sizes().line_height),
             align: self.align.unwrap_or_default(),
             overflow: self.overflow.unwrap_or_default(),
+            features: self.features.clone(),
         }
     }
     pub fn valid(&self) -> bool {
         self.weight.is_none_or(|w| (1..=1000).contains(&w.0))
             && self.line_height.is_none_or(|v| v.is_finite() && v > 0.)
             && self.overflow != Some(TextOverflow::Lines(0))
+            && valid_features(&self.features)
             && !matches!(&self.family, Some(FontFamily::Named(name)) if name.is_empty())
     }
 }
@@ -234,6 +261,7 @@ pub(crate) struct SpanStyle {
     pub weight: Option<FontWeight>,
     pub style: Option<FontStyle>,
     pub font_size: Option<f32>,
+    pub features: Vec<([u8; 4], u32)>,
     pub color: Option<crate::StyleColor>,
     /// Explicit underline; unset means underlined only for links.
     pub underline: Option<bool>,
@@ -335,6 +363,12 @@ impl TextSpan {
         self.style.font_size = Some(size);
         self
     }
+    /// Value of an OpenType feature, such as `(*b"tnum", 1)` for tabular digits;
+    /// see [`crate::Element::font_feature`]. Other tags inherit.
+    pub fn font_feature(mut self, tag: [u8; 4], value: u32) -> Self {
+        set_feature(&mut self.style.features, tag, value);
+        self
+    }
     /// Literal or theme-bound color, replacing the element's text color.
     pub fn color(mut self, color: impl Into<crate::StyleColor>) -> Self {
         self.style.color = Some(color.into());
@@ -413,6 +447,7 @@ impl SpanStyle {
         self.weight.is_none_or(|w| (1..=1000).contains(&w.0))
             && self.font_size.is_none_or(|s| s.is_finite() && s > 0.)
             && self.color.is_none_or(|c| c.valid())
+            && valid_features(&self.features)
             && !matches!(&self.family, Some(FontFamily::Named(name)) if name.is_empty())
     }
     pub fn resolve(&self, range: std::ops::Range<usize>, theme: &crate::Theme) -> ResolvedSpan {
@@ -426,6 +461,7 @@ impl SpanStyle {
             weight: self.weight,
             style: self.style,
             font_size: self.font_size,
+            features: self.features.clone(),
             color: color.map(|c| c.resolve(theme)),
             underline: self.underline.unwrap_or(self.link),
             strikethrough: self.strikethrough,
@@ -496,6 +532,8 @@ pub struct ResolvedSpan {
     pub style: Option<FontStyle>,
     /// Font size override in logical units.
     pub font_size: Option<f32>,
+    /// OpenType feature values that replace the style's for the same tags.
+    pub features: Vec<([u8; 4], u32)>,
     /// Linear RGBA color override.
     pub color: Option<crate::Color>,
     /// Single underline.
