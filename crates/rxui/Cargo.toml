@@ -141,6 +141,10 @@ name = "images_window"
 required-features = ["native"]
 
 [[example]]
+name = "dashboard_window"
+required-features = ["native"]
+
+[[example]]
 name = "framebuffer_window"
 required-features = ["native"]
 
