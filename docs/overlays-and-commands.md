@@ -295,9 +295,9 @@ There are three kinds of item:
 
 `MenuItem` also has `.icon(..)`, `.enabled(..)`, `.checked(..)`, `.radio(..)`,
 `.shortcut(..)` and `.danger()`. A mark takes the icon's place, and when any item has
-either, all captions align past them. The first shortcut of a command trails its
-caption as a [key cap](controls.md#key-caps) and is published as the item's keyboard
-shortcut. Separators that separate nothing are left out, and a submenu without items
+either, all captions align past them. A command's first shortcut in the [keymap](#key-bindings)
+trails its caption as a [key cap](controls.md#key-caps) and is published as the item's
+keyboard shortcut. `.shortcut(..)` is only a label, shown when the keymap has none. Separators that separate nothing are left out, and a submenu without items
 is disabled, so a description can add groups conditionally.
 
 `menu_button` and `context_menu` keep their own open state and call their closure
@@ -320,6 +320,10 @@ Keys:
 | Enter, Space | Opens the submenu or chooses the item |
 | Escape | Closes one menu |
 | F10, or Alt pressed and released alone | Opens or closes the menu bar |
+
+A [key binding](#key-bindings) on F10, Shift+F10, the Menu key or a menu button's keys
+wins, and none of these keys opens a menu while a key sequence is pending. Alt alone
+cannot be bound.
 
 Alt does not open the bar on macOS, where Option types characters. Other keys do not
 reach what is behind an open menu, but chords with Control, Alt or Command do.

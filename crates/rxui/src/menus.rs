@@ -225,8 +225,9 @@ impl MenuItem {
         self.icon = Some(icon);
         self
     }
-    /// Shows this shortcut after the caption. This does not bind it; a command's
-    /// shortcut comes from the [`Keymap`](crate::Keymap).
+    /// Shows this shortcut after the caption. This does not bind it. A
+    /// command shows its shortcut from the [`Keymap`](crate::Keymap) instead, if it
+    /// has one. A native menu bar shows only shortcuts that are bound.
     pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
         self.shortcut = Some(shortcut);
         self
@@ -294,8 +295,8 @@ impl MenuItem {
         });
         info.enabled &= self.enabled;
         info.mark = self.mark.or(info.mark);
-        if let Some(shortcut) = &self.shortcut {
-            info.shortcuts.insert(0, shortcut.clone());
+        if info.shortcuts.is_empty() {
+            info.shortcuts.extend(self.shortcut.clone());
         }
         info
     }

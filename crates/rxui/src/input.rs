@@ -701,6 +701,8 @@ pub(crate) struct InputProperties {
     pub overlay: Option<Box<crate::overlay::Properties>>,
     /// An open menu, which shows and runs commands for the focus it took.
     pub menu: Option<std::rc::Rc<crate::standard::OpenMenu>>,
+    /// Opens this element's menu by key, unless a key binding takes the key.
+    pub menu_keys: Option<crate::standard::MenuKeys>,
     /// Opens or closes a menu bar's menu for F10 and Alt.
     pub menu_bar: Option<Listener<crate::ClickEvent>>,
     pub raw_keyboard: bool,

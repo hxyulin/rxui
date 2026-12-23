@@ -236,7 +236,9 @@ impl Harness {
         elements.find(|e| e.key == Some(&key)).unwrap().id
     }
     fn focus(&mut self, key: &str) {
-        assert!(self.ui.focus(self.id(key)));
+        let id = self.id(key);
+        self.ui.focus(id);
+        assert_eq!(self.focused(), Some(id));
         self.prepare();
     }
     fn focused(&self) -> Option<ElementId> {
@@ -702,4 +704,135 @@ fn accesskit_publishes_menu_roles() {
     assert_eq!(wrap.toggled(), Some(Toggled::False));
     assert!(node(Role::MenuItem, "Locked").is_disabled());
     node(Role::Menu, "Options");
+}
+
+fn chord(key: KeyboardKey, modifiers: Modifiers) -> Shortcut {
+    Shortcut::new(key, modifiers)
+}
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    control: false,
+    alt: false,
+    meta: false,
+};
+const CONTROL: Modifiers = Modifiers {
+    shift: false,
+    control: true,
+    alt: false,
+    meta: false,
+};
+
+#[test]
+fn key_bindings_win_over_the_keys_that_open_menus() {
+    let mut h = Harness::new();
+    let plain = Modifiers::default();
+    let keys = [
+        ("text", KeyboardKey::Function(10), plain),
+        ("inside", KeyboardKey::Function(10), SHIFT),
+        ("inside", KeyboardKey::ContextMenu, plain),
+        ("options", KeyboardKey::ArrowDown, plain),
+    ];
+    for (focus, key, modifiers) in keys.clone() {
+        h.focus(focus);
+        assert!(h.send(key, true, modifiers).default_prevented);
+        assert_eq!(h.menus().len(), 1, "{focus}");
+        h.key(KeyboardKey::Escape);
+    }
+    h.r.update(|cx| {
+        let bind = |map: Keymap, (_, key, modifiers): &(&str, KeyboardKey, Modifiers)| {
+            map.with(KeyBinding {
+                shortcut: chord(key.clone(), *modifiers),
+                command: CommandId::of::<Save>(),
+                context: None,
+            })
+        };
+        cx.set_keymap(keys.iter().fold(Keymap::new(), bind));
+    });
+    h.prepare();
+    for (index, (focus, key, modifiers)) in keys.into_iter().enumerate() {
+        h.focus(focus);
+        h.send(key, true, modifiers);
+        assert!(h.menus().is_empty(), "{focus}");
+        assert_eq!(h.log().len(), index + 1, "{focus}");
+    }
+}
+
+#[test]
+fn a_pending_key_sequence_opens_no_menu() {
+    let mut h = Harness::new();
+    let k = || chord(KeyboardKey::Character("k".into()), CONTROL);
+    h.r.update(|cx| cx.set_keymap(Keymap::new().bind::<Save>(k().then(k()))));
+    h.prepare();
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    for (focus, key, modifiers) in [
+        ("text", KeyboardKey::Function(10), Modifiers::default()),
+        ("text", KeyboardKey::Alt, alt),
+        ("inside", KeyboardKey::Function(10), SHIFT),
+        ("inside", KeyboardKey::ContextMenu, Modifiers::default()),
+        ("options", KeyboardKey::ArrowDown, Modifiers::default()),
+        ("options", KeyboardKey::Enter, Modifiers::default()),
+    ] {
+        h.focus(focus);
+        h.send(KeyboardKey::Character("k".into()), true, CONTROL);
+        assert!(h.ui.key_sequence_pending());
+        h.send(key.clone(), true, modifiers);
+        h.send(key.clone(), false, Modifiers::default());
+        assert!(h.menus().is_empty(), "{key:?}");
+        // A held modifier may start the next chord; any other key ended the sequence.
+        assert_eq!(h.ui.key_sequence_pending(), key == KeyboardKey::Alt);
+        h.key(KeyboardKey::Escape);
+    }
+    // Without a sequence the tap opens the bar again.
+    h.focus("text");
+    h.send(KeyboardKey::Alt, true, alt);
+    h.send(KeyboardKey::Alt, false, Modifiers::default());
+    assert_eq!(h.menus(), ["File"]);
+}
+
+#[test]
+fn items_show_the_current_binding_before_their_own_label() {
+    let mut h = Harness::new();
+    let (one, two) = (Shortcut::primary("1"), Shortcut::primary("2").shift());
+    h.focus("options");
+    h.key(KeyboardKey::ArrowDown);
+    for shortcut in [&one, &two] {
+        h.r.update(|cx| cx.set_keymap(Keymap::new().bind::<Wrap>(shortcut.clone())));
+        h.prepare();
+        let shown = h.item("Wrap lines").keyboard_shortcut.map(str::to_owned);
+        assert_eq!(shown, Some(shortcut.label()));
+    }
+    let info = |live: Vec<Shortcut>| {
+        let item = MenuItem::new("Copy").shortcut(Shortcut::primary("c"));
+        item.live_info(Some(CommandInfo {
+            label: "Copy".into(),
+            enabled: true,
+            shortcuts: live,
+            mark: None,
+        }))
+        .shortcuts
+    };
+    assert_eq!(info(vec![one.clone()]), [one]);
+    assert_eq!(info(Vec::new()), [Shortcut::primary("c")]);
+}
+
+#[test]
+fn assistive_expand_and_collapse_open_and_close_a_button_menu() {
+    let mut h = Harness::new();
+    let button = h.id("options");
+    let act = |h: &mut Harness, action| {
+        let changed =
+            h.ui.semantic_action(&mut h.r, action, &mut Measure)
+                .unwrap();
+        h.prepare();
+        changed
+    };
+    assert!(!act(&mut h, SemanticAction::Collapse(button)));
+    assert!(act(&mut h, SemanticAction::Expand(button)));
+    assert_eq!(h.menus(), ["Options"]);
+    assert!(!act(&mut h, SemanticAction::Expand(button)));
+    assert!(act(&mut h, SemanticAction::Collapse(button)));
+    assert!(h.menus().is_empty());
 }

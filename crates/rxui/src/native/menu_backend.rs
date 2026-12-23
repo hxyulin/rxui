@@ -168,16 +168,18 @@ impl Backend {
     ) -> Result<(), ApplicationError> {
         let mut installed: Vec<Shortcut> = Vec::new();
         for item in &mut self.items {
-            let info = item.model.live_info(query(item.command));
-            let shortcut = info
-                .shortcuts
+            let live = query(item.command);
+            // Native items act on the shortcut they show, so a mere label is left out.
+            let shortcut = live
                 .iter()
+                .flat_map(|info| &info.shortcuts)
                 .find(|s| {
                     accelerator(s).is_some()
                         && !installed.contains(*s)
                         && winner(s).is_none_or(|id| id == item.command)
                 })
                 .cloned();
+            let info = item.model.live_info(live);
             if let Some(s) = &shortcut {
                 installed.push(s.clone());
             }

@@ -182,15 +182,7 @@ impl<T: View> Ui<T> {
         target: ElementId,
         event: &crate::KeyEvent,
     ) -> Result<InputResult, UiError> {
-        let requested = matches!(&event.key, crate::KeyboardKey::Other(name) if name == "ContextMenu")
-            && event.modifiers == Default::default()
-            || matches!(&event.key, crate::KeyboardKey::Other(name) if name == "F10")
-                && event.modifiers
-                    == crate::Modifiers {
-                        shift: true,
-                        ..Default::default()
-                    };
-        if requested {
+        if menu_dispatch::is_context_menu_key(event) {
             let b = self.nodes[&target].bounds;
             return self.dock_context(runtime, target, [b.x, b.y + b.height]);
         }

@@ -13,6 +13,18 @@ struct Scope {
     /// Where commands resolve from.
     origin: Option<ElementId>,
 }
+/// The Menu key, or Shift+F10.
+pub(super) fn is_context_menu_key(event: &KeyEvent) -> bool {
+    let shift = crate::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    match event.key {
+        KeyboardKey::ContextMenu => event.modifiers == Default::default(),
+        KeyboardKey::Function(10) => event.modifiers == shift,
+        _ => false,
+    }
+}
 impl<T: View> Ui<T> {
     fn open_menu(&self) -> Option<Scope> {
         let mut id = self.focused?;
@@ -89,6 +101,44 @@ impl<T: View> Ui<T> {
         }
         Ok(status == CommandStatus::Handled)
     }
+    /// Opens the menu of the nearest menu button or context menu target for its keys.
+    /// Runs after commands, so a key binding or a pending sequence takes them first.
+    pub(super) fn open_menu_key(
+        &mut self,
+        runtime: &mut Runtime,
+        target: ElementId,
+        event: &KeyEvent,
+    ) -> Result<InputResult, UiError> {
+        let contextual = is_context_menu_key(event);
+        let opens = matches!(
+            event.key,
+            KeyboardKey::Enter | KeyboardKey::Space | KeyboardKey::ArrowDown
+        ) && !event.repeat
+            && event.modifiers == Default::default();
+        if !contextual && !opens {
+            return Ok(InputResult::default());
+        }
+        let mut current = Some(target);
+        while let Some(id) = current {
+            let node = &self.nodes[&id];
+            if let Some(keys) = node
+                .element
+                .input
+                .as_ref()
+                .and_then(|p| p.menu_keys.as_ref())
+                && keys.contextual == contextual
+                && self.input_available(id)
+            {
+                let (open, bounds) = (keys.open.clone(), self.nodes[&target].bounds);
+                return Ok(InputResult {
+                    changed: runtime.update(|cx| open.dispatch(&bounds, cx))? == Dispatch::Handled,
+                    default_prevented: true,
+                });
+            }
+            current = node.parent;
+        }
+        Ok(InputResult::default())
+    }
     /// F10, and Alt pressed and released alone, open and close the menu bar. macOS
     /// uses Option for typing, so only F10 works there.
     pub(super) fn menu_bar_key(
@@ -100,7 +150,8 @@ impl<T: View> Ui<T> {
         let bare = event.modifiers == Default::default();
         let alt = event.key == KeyboardKey::Alt && cfg!(any(test, not(target_os = "macos")));
         let held = event.modifiers;
-        let tap = alt && !(held.shift || held.control || held.meta);
+        // Alt can also belong to the next chord of a pending sequence.
+        let tap = alt && !(held.shift || held.control || held.meta) && !self.key_sequence_pending();
         let tapped = self.input.alt_tap;
         self.input.alt_tap = event.pressed && tap && !prevented && (!event.repeat || tapped);
         let open = if event.pressed {

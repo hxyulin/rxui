@@ -115,6 +115,15 @@ pub(crate) struct OpenMenu {
     pub contextual: bool,
 }
 
+/// Keys that open a menu which is closed now.
+#[derive(Clone)]
+pub(crate) struct MenuKeys {
+    /// Opens for the Menu key and Shift+F10, instead of Enter, Space and Down.
+    pub contextual: bool,
+    /// Receives the bounds of the focused element.
+    pub open: Listener<Bounds>,
+}
+
 struct Row {
     info: CommandInfo,
     icon: Option<Icon>,
@@ -788,26 +797,21 @@ pub fn menu_button<T>(
     button = button
         .accessibility_expanded(shown)
         .on_click(callback(move |_: &ClickEvent, cx| {
+            if shown {
+                // An assistive collapse; a press outside the menu closes it already.
+                return close(&click, cx);
+            }
             open(&click, cx, Place::Title(0), Lit::None)
         }));
     if shown {
         button = button.accessibility_controls(handle.clone());
     }
-    let root = root
-        .child(button)
-        .on_key_down(callback(move |input: &KeyInput, cx| {
-            let opens = matches!(
-                input.event.key,
-                KeyboardKey::Enter | KeyboardKey::Space | KeyboardKey::ArrowDown
-            );
-            if shown || !opens || input.event.repeat || input.event.modifiers != Default::default()
-            {
-                return Ok(Dispatch::Unchanged);
-            }
-            input.prevent_default();
-            open(&key, cx, Place::Title(0), Lit::First)
-        }));
+    let mut root = root.child(button);
     if !shown {
+        root.input.get_or_insert_with(Default::default).menu_keys = Some(MenuKeys {
+            contextual: false,
+            open: callback(move |_: &Bounds, cx| open(&key, cx, Place::Title(0), Lit::First)),
+        });
         return root;
     }
     let mut popup = MenuPopover::new(cx, state, anchor, menu());
@@ -849,38 +853,23 @@ pub fn context_menu<T>(
     };
     let root = wrap(&mut target).child(target);
     let (press, key) = (state.clone(), state.clone());
-    let root = root
-        .on_pointer_down(callback(move |input: &PointerInput, cx| {
-            // A press outside the open menu arrives here as well, wherever it was.
-            if input.button != Some(PointerButton::Secondary)
-                || !input.bounds.contains(input.position)
-            {
-                return Ok(Dispatch::Unchanged);
-            }
-            input.prevent_default();
-            input.stop_propagation();
-            open(&press, cx, Place::Point(input.position), Lit::None)
-        }))
-        .on_key_down(callback(move |input: &KeyInput, cx| {
-            let m = input.event.modifiers;
-            let shift = crate::Modifiers {
-                shift: true,
-                ..Default::default()
-            };
-            let opens = match input.event.key {
-                KeyboardKey::ContextMenu => m == Default::default(),
-                KeyboardKey::Function(10) => m == shift,
-                _ => false,
-            };
-            if at.is_some() || !opens {
-                return Ok(Dispatch::Unchanged);
-            }
-            input.prevent_default();
-            input.stop_propagation();
-            let b = input.target_bounds;
-            open(&key, cx, Place::Point([b.x, b.y + b.height]), Lit::First)
-        }));
+    let mut root = root.on_pointer_down(callback(move |input: &PointerInput, cx| {
+        // A press outside the open menu arrives here as well, wherever it was.
+        if input.button != Some(PointerButton::Secondary) || !input.bounds.contains(input.position)
+        {
+            return Ok(Dispatch::Unchanged);
+        }
+        input.prevent_default();
+        input.stop_propagation();
+        open(&press, cx, Place::Point(input.position), Lit::None)
+    }));
     let Some(at) = at else {
+        root.input.get_or_insert_with(Default::default).menu_keys = Some(MenuKeys {
+            contextual: true,
+            open: callback(move |b: &Bounds, cx| {
+                open(&key, cx, Place::Point([b.x, b.y + b.height]), Lit::First)
+            }),
+        });
         return root;
     };
     let mut popup = MenuPopover::new(cx, state, at, menu());

@@ -65,7 +65,7 @@ pub use list_view::{
     ListItem, ListSelection, ListSelectionEvent, ListView, list_view, list_view_keyed,
 };
 pub use matcher::{FuzzyMatcher, Match, Matcher, PassthroughMatcher, SubstringMatcher};
-pub(crate) use menu::OpenMenu;
+pub(crate) use menu::{MenuKeys, OpenMenu};
 pub use menu::{MenuPopover, context_menu, menu_bar, menu_button, menu_popover};
 pub use number_field::{NumberEvent, NumberField, NumberPhase, number_field, number_field_keyed};
 pub use progress::{ProgressBar, progress_bar, spinner};

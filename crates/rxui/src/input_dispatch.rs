@@ -852,6 +852,11 @@ impl<T: View> Ui<T> {
                 self.cancel_key_sequence();
             }
             if event.pressed && !result.default_prevented {
+                let menu = self.open_menu_key(runtime, target, &event)?;
+                result.changed |= menu.changed;
+                result.default_prevented |= menu.default_prevented;
+            }
+            if event.pressed && !result.default_prevented {
                 let context = self.dock_context_key(runtime, target, &event)?;
                 result.changed |= context.changed;
                 result.default_prevented |= context.default_prevented;

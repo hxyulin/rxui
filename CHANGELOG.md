@@ -68,6 +68,8 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- Shift+F10 and the Menu key open a dock header's context menu again. They matched key
+  names that hosts no longer send.
 - Focus that a closing popover returns to its owner no longer notifies that owner's
   focus listeners as a fresh entry.
 - Mounting a row that is a view no longer evaluates its virtual list again, and a

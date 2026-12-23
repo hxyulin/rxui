@@ -548,7 +548,7 @@ fn dock_context_requests_do_not_select_or_drag_and_have_keyboard_equivalents() {
         &mut r,
         KeyEvent {
             physical_key: Default::default(),
-            key: KeyboardKey::Other("F10".into()),
+            key: KeyboardKey::Function(10),
             modifiers: Modifiers {
                 shift: true,
                 ..Default::default()
