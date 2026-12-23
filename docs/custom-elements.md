@@ -78,6 +78,51 @@ custom(Meter { fraction: 0.4 })
 Custom elements are leaves and reject children. Compose them with containers to
 mix them with labels and images.
 
+## Lines over long or live data
+
+`Trace` from `rxui::drawing` draws a chart line whose cost follows its width in pixels
+instead of the number of samples. The application keeps its history and lends it
+through `TraceSource`. An index must keep naming the same sample, so count the
+samples you drop from the front.
+
+```rust
+use rxui::drawing::{TraceSample, TraceSource};
+use std::{collections::VecDeque, ops::Range};
+
+struct History { dropped: u64, samples: VecDeque<(f64, f64)> }
+impl TraceSource for History {
+    fn range(&self) -> Range<u64> {
+        self.dropped..self.dropped + self.samples.len() as u64
+    }
+    fn sample(&self, index: u64) -> TraceSample {
+        let (time, value) = self.samples[(index - self.dropped) as usize];
+        TraceSample::new(time, value)
+    }
+}
+```
+
+Keep one `Trace` per line in the element's `State`. In `prepare`, call
+`trace.prepare(cx.painter, cx.format, view, &history)` with the data at the edges of
+the plot and its size in physical pixels. In `paint`, clip the session to the plot and
+call `trace.draw(&mut paint, bounds, style)`. `style` is a `PolylineDraw`; give it
+`LineJoin::Round`, because miters turn noise into spikes, and a width in physical pixels.
+
+- Each slice of the horizontal axis, at most a pixel wide, keeps its lowest and highest
+  sample. A one-sample spike stays visible at any zoom.
+- New samples upload only their own points. Moving the view by less than a quarter of
+  its width, or zooming within a factor of two, uploads nothing. Past that the trace
+  reads the samples around the view again, at about 2 ns each on an M5 Max.
+- `TraceSample::break_before` and values that are not finite leave gaps.
+  `Trace::stepped` holds each value until the next.
+- Positions are `f64` and are stored relative to a nearby origin. Subtract your own
+  origin first if a clock or counter exceeds 2^53.
+- Call `Trace::reset` after editing samples in place.
+- Dashes are not supported. Draw the few segments of a dashed line with `draw_lines`.
+- Preparation fails on devices without storage buffers in vertex shaders, such as
+  WebGL2.
+
+Axes, legends, units, cursors and hit testing stay in the application.
+
 ## Testing
 
 `TestUi` tests layout, input, focus and semantics of a view with custom elements

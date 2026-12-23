@@ -18,7 +18,9 @@ use rxui::{
     CustomElement, CustomPrepare, Element, ElementInfo, ElementType, PointerEvent, PointerInput,
     ScrollHandle, UiError, UiPainter, custom,
     drawing::{
-        FramebufferOptions, GraphicsContext, LineCap, LineDraw, PaintSession, Rect, ShapeDraw, wgpu,
+        FramebufferOptions, GraphicsContext, LineCap, LineDraw, LineJoin, PaintSession, Point2D,
+        PointBuffer, PointBufferOptions, PolylineDraw, Rect, ShapeDraw, Trace, TraceSample,
+        TraceSource, TraceView, Transform2D, wgpu,
     },
     prelude::*,
     taffy::prelude::{AlignItems, JustifyContent},
@@ -85,19 +87,64 @@ impl PartialEq for Series {
     }
 }
 
-/// Reduces the visible samples to first, extrema and last per physical pixel and paints
-/// one line segment between each pair, all rebuilt whenever a sample arrives.
+/// Lines of one chart over a grid.
 #[derive(PartialEq)]
-struct Segments {
+struct Plot {
+    lines: Lines,
     series: Vec<Series>,
     window: Window,
     axis: [f32; 2],
     cursor: Option<f32>,
 }
+/// How charts turn samples into lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Lines {
+    /// Reduces the visible samples to first, extrema and last per physical pixel and
+    /// paints a line between each pair, all rebuilt whenever a sample arrives.
+    #[default]
+    Segments,
+    /// Every retained sample in a point buffer.
+    Points,
+    /// Reduced points that stay on the GPU.
+    Trace,
+}
 #[derive(Default)]
-struct SegmentState {
+struct PlotState {
     prepared: Option<(Vec<Series>, Window, [f32; 5])>,
     lines: Vec<LineDraw>,
+    points: Vec<Points>,
+    traces: Vec<Trace>,
+}
+/// All samples of one trace, relative to the time of the first upload.
+struct Points {
+    buffer: PointBuffer,
+    base: u64,
+    sent: u64,
+}
+impl TraceSource for History {
+    fn range(&self) -> std::ops::Range<u64> {
+        self.total - self.samples.len() as u64..self.total
+    }
+    fn sample(&self, index: u64) -> TraceSample {
+        let (t, v) = self.samples[(index - self.range().start) as usize];
+        TraceSample::new(t as f64, v.into())
+    }
+}
+impl Plot {
+    fn view(&self, size: [f32; 2]) -> TraceView {
+        let Window { start, span } = self.window;
+        TraceView {
+            x: [start as f64, (start + span) as f64],
+            y: self.axis.map(f64::from),
+            size_pixels: size,
+        }
+    }
+    fn line(ink: [f32; 4]) -> PolylineDraw {
+        PolylineDraw::new(ink)
+            .width_pixels(1.8 * SCALE)
+            .join(LineJoin::Round)
+            .cap(LineCap::Round)
+    }
 }
 fn visible(samples: &VecDeque<(u64, f32)>, window: Window) -> std::ops::Range<usize> {
     let end = window.start + window.span;
@@ -140,14 +187,14 @@ fn reduce(
         }
     }
 }
-impl CustomElement for Segments {
-    type State = SegmentState;
+impl CustomElement for Plot {
+    type State = PlotState;
     fn measure_eq(&self, _: &Self) -> bool {
         true
     }
     fn prepare(
         &self,
-        state: &mut SegmentState,
+        state: &mut PlotState,
         element: &ElementInfo<'_>,
         cx: &mut CustomPrepare<'_>,
     ) -> Result<(), UiError> {
@@ -176,8 +223,35 @@ impl CustomElement for Segments {
         let Window { start, span } = self.window;
         let [low, high] = self.axis;
         let pixels = f64::from(b.width * cx.raster_scale) / span as f64;
-        for series in &self.series {
+        for (index, series) in self.series.iter().enumerate() {
             let data = series.data.borrow();
+            if self.lines == Lines::Trace {
+                state.traces.resize_with(self.series.len(), Trace::new);
+                let view = self.view([b.width, b.height].map(|v| v * cx.raster_scale));
+                state.traces[index].prepare(cx.painter, cx.format, view, &*data)?;
+                continue;
+            }
+            if self.lines == Lines::Points {
+                if state.points.len() == index {
+                    let options = PointBufferOptions::new(data.samples.len() + 1000).ring();
+                    state.points.push(Points {
+                        buffer: cx.painter.graphics().create_point_buffer(options)?,
+                        base: data.samples[0].0,
+                        sent: data.range().start,
+                    });
+                    cx.painter.prepare_points(cx.format)?;
+                }
+                let points = &mut state.points[index];
+                let new = (data.total - points.sent) as usize;
+                let new: Vec<_> = data
+                    .samples
+                    .range(data.samples.len() - new..)
+                    .map(|&(t, v)| Point2D::new([(t - points.base) as f32, v]))
+                    .collect();
+                points.buffer.append(&new)?;
+                points.sent = data.total;
+                continue;
+            }
             let mut previous: Option<[f32; 2]> = None;
             reduce(
                 data.samples
@@ -202,11 +276,33 @@ impl CustomElement for Segments {
     }
     fn paint(
         &self,
-        state: &SegmentState,
+        state: &PlotState,
         element: &ElementInfo<'_>,
         paint: &mut PaintSession<'_, '_>,
     ) -> Result<(), UiError> {
         paint.draw_lines(&state.lines)?;
+        let b = element.content_bounds;
+        let bounds = Rect::new(b.x, b.y, b.width, b.height);
+        if self.lines != Lines::Segments {
+            let mut paint = paint.clipped(bounds)?;
+            for (series, trace) in self.series.iter().zip(&state.traces) {
+                trace.draw(&mut paint, bounds, Self::line(series.ink))?;
+            }
+            for (series, points) in self.series.iter().zip(&state.points) {
+                let [low, high] = self.axis;
+                let scale = [b.width / self.window.span as f32, -b.height / (high - low)];
+                let start = self.window.start as f64 - points.base as f64;
+                let transform = Transform2D([
+                    scale[0],
+                    0.,
+                    0.,
+                    scale[1],
+                    b.x - start as f32 * scale[0],
+                    b.y - high * scale[1],
+                ]);
+                paint.draw_polyline(&points.buffer, Self::line(series.ink).transform(transform))?;
+            }
+        }
         cursor(self.cursor, element, paint)
     }
 }
@@ -229,6 +325,7 @@ fn cursor(
 
 #[derive(Clone, Copy, Default)]
 struct Parts {
+    lines: Lines,
     charts: usize,
     traces: usize,
     /// Rows of the value table, and how many of them change per tick.
@@ -401,7 +498,8 @@ impl Dashboard {
                     .child(small("signal"))
                     .child(mono(format!("{reading:.4}")).width(70.))
             }));
-        let plot = custom(Segments {
+        let plot = custom(Plot {
+            lines: self.parts.lines,
             series,
             window,
             axis,
@@ -643,6 +741,7 @@ struct Args {
     only: Vec<String>,
     frames: usize,
     paced: bool,
+    lines: Lines,
     system_fonts: bool,
     forever: bool,
 }
@@ -677,12 +776,13 @@ impl Bench {
         &self,
         name: &str,
         hz: u64,
-        dashboard: Dashboard,
+        mut dashboard: Dashboard,
         mut step: impl FnMut(&mut Live, usize),
     ) {
         if !self.args.only.is_empty() && !self.args.only.iter().any(|only| only == name) {
             return;
         }
+        dashboard.parts.lines = self.args.lines;
         let mut target = self
             .graphics
             .create_framebuffer(
@@ -800,6 +900,7 @@ fn main() {
         only: Vec::new(),
         frames: 600,
         paced: false,
+        lines: Lines::default(),
         system_fonts: false,
         forever: std::env::var_os("RXUI_BENCH_LOOP").is_some(),
     };
@@ -809,6 +910,14 @@ fn main() {
             "--paced" => args.paced = true,
             "--system-fonts" => args.system_fonts = true,
             "--frames" => args.frames = given.next().unwrap().parse().unwrap(),
+            "--lines" => {
+                args.lines = match &*given.next().unwrap() {
+                    "segments" => Lines::Segments,
+                    "points" => Lines::Points,
+                    "trace" => Lines::Trace,
+                    other => panic!("unknown lines {other}"),
+                }
+            }
             // Cargo passes `--bench`.
             _ if arg.starts_with("--") => {}
             _ => args.only.push(arg),
@@ -907,6 +1016,7 @@ fn main() {
     let workspace = || {
         Dashboard::new(
             Parts {
+                lines: Lines::default(),
                 charts: 4,
                 traces: 4,
                 rows: 32,

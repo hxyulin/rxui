@@ -44,6 +44,7 @@ mod recording;
 mod target;
 mod texture;
 mod texture_renderer;
+mod trace;
 mod uploads;
 mod vertex;
 pub use recording::{Recording, RecordingResources};
@@ -100,6 +101,7 @@ pub use texture_renderer::{
     TextureBindingOptions, TextureBlend, TextureDraw, TextureDrawSession, TextureFilter,
     TextureMaterial, TextureMaterialOptions, TextureRenderer, UvRect,
 };
+pub use trace::{Trace, TraceSample, TraceSource, TraceView};
 pub use vertex::{Vertex, VertexLayout};
 
 pub use uploads::UploadStats;

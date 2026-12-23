@@ -490,7 +490,8 @@ pub mod drawing {
         PathOptions, PathStroke, PreparedPath, PreparedText, Rect, RenderFormat, Shape, ShapeDraw,
         Stroke, StrokePlacement, TextBuffer, TextDraw, TextLayout, TextRasterOptions, TextRenderer,
         TextRendererOptions, TextRendererStats, TextSystem, TextureAlpha, TextureBinding,
-        TextureBindingOptions, TextureDraw, TextureFilter, Transform2D, UvRect, wgpu,
+        TextureBindingOptions, TextureDraw, TextureFilter, Trace, TraceSample, TraceSource,
+        TraceView, Transform2D, UvRect, wgpu,
     };
     // Optional managed rendering conveniences used by the native host.
     pub use rxui_draw::{

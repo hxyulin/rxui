@@ -108,6 +108,10 @@ impl Painter {
             self.text.prepare(format)
         }
     }
+    /// Context that owns this painter's resources, for creating others on its device.
+    pub fn graphics(&self) -> &GraphicsContext {
+        &self.graphics
+    }
     /// Warms brush shading for shapes, lines, and paths in these attachments/MSAA.
     /// Brushes are created separately on GraphicsContext; this uploads no stops or geometry.
     pub fn prepare_brush(&mut self, format: &RenderFormat) -> Result<(), Error> {
