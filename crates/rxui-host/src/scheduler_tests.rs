@@ -1,4 +1,7 @@
-use crate::{RedrawMode, scheduler::Schedule};
+use crate::{
+    RedrawMode,
+    scheduler::{MESSAGE_BUDGET, Messages, Schedule},
+};
 use std::time::{Duration, Instant};
 #[test]
 fn callback_invalidations_survive_submission_and_skip() {
@@ -128,4 +131,24 @@ fn persistent_surface_loss_backs_off_but_stays_schedulable() {
     assert_eq!(schedule.recovery_delay(base, 3), base);
     schedule.recoveries = u32::MAX;
     assert_eq!(schedule.recovery_delay(Duration::MAX, 3), Duration::MAX);
+}
+
+#[test]
+fn messages_stay_in_order_and_yield_when_a_turn_runs_out_of_time() {
+    let mut messages = Messages::new();
+    assert_eq!(messages.receive(1), Some(1));
+    messages.spend(MESSAGE_BUDGET / 2);
+    assert_eq!(messages.receive(2), Some(2));
+    messages.spend(MESSAGE_BUDGET / 2);
+    // Winit delivers these in the same turn; they wait for the next one.
+    assert_eq!(messages.receive(3), None);
+    assert_eq!(messages.receive(4), None);
+    assert_eq!(messages.next(), None);
+    assert!(!messages.is_empty());
+    messages.begin_turn();
+    assert_eq!(messages.next(), Some(3));
+    // A new message never overtakes a queued one.
+    assert_eq!(messages.receive(5), Some(4));
+    assert_eq!(messages.next(), Some(5));
+    assert!(messages.is_empty());
 }

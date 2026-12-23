@@ -38,7 +38,10 @@ use std::{
     error::Error,
     fmt,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -1835,8 +1838,10 @@ impl Application {
                 ThreadPoolExecutor::new(2, 2).map_err(|e| ApplicationError::Native(Box::new(e)))?,
             ),
         };
+        let wake_state = Arc::new(AtomicU8::new(WAKE_IDLE));
         let wake = ApplicationWakeHandle {
             proxy: proxy.clone(),
+            state: wake_state.clone(),
         };
         runtime.configure_tasks(executor, move || {
             let _ = proxy.send_event(Wake::Tasks);
@@ -1867,6 +1872,8 @@ impl Application {
             families: self.families,
             system_fonts: self.system_fonts,
             installed_fonts,
+            wake_state,
+            tasks_behind: false,
             active: false,
             error: self.error,
             prepare_graphics: self.prepare_graphics,
@@ -1925,17 +1932,34 @@ impl InstalledFonts {
 #[derive(Clone)]
 pub struct ApplicationWakeHandle {
     proxy: rxui_host::winit::event_loop::EventLoopProxy<Wake>,
+    state: Arc<AtomicU8>,
 }
 impl ApplicationWakeHandle {
     /// Wakes the application, returning `Exited` after the event loop closes.
-    /// Each successful call schedules a `woken` callback; batch/coalesce payloads
-    /// in the producer's channel when sending a continuous stream.
+    /// A `woken` callback starts after every successful call. Calls made before
+    /// that callback starts share it, so drain the whole channel in the callback.
     pub fn wake(&self) -> Result<(), ApplicationError> {
-        self.proxy
-            .send_event(Wake::External)
-            .map_err(|_| ApplicationError::Exited)
+        match self.state.compare_exchange(
+            WAKE_IDLE,
+            WAKE_QUEUED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => self.proxy.send_event(Wake::External).map_err(|_| {
+                self.state.store(WAKE_EXITED, Ordering::Release);
+                ApplicationError::Exited
+            }),
+            Err(WAKE_EXITED) => Err(ApplicationError::Exited),
+            Err(_) => Ok(()),
+        }
     }
 }
+const WAKE_IDLE: u8 = 0;
+/// Sent, and the callback has not started.
+const WAKE_QUEUED: u8 = 1;
+const WAKE_EXITED: u8 = 2;
+/// UI-thread time for one batch of task results, under half a 120 Hz frame.
+const TASK_BUDGET: Duration = Duration::from_millis(4);
 enum Wake {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
     Docking,
@@ -2059,6 +2083,10 @@ struct Host<F> {
     families: Vec<(crate::FontFamily, Arc<str>)>,
     system_fonts: bool,
     installed_fonts: Option<InstalledFonts>,
+    /// Shared with every `ApplicationWakeHandle`.
+    wake_state: Arc<AtomicU8>,
+    /// The last batch of task results ran out of time; its wake is queued.
+    tasks_behind: bool,
     active: bool,
     error: Option<Box<ErrorHook>>,
     prepare_graphics: Option<Box<GraphicsPrepareHook>>,
@@ -2433,7 +2461,11 @@ impl<F> Host<F> {
             return Ok(());
         }
         if !self.commands.exited.get() {
-            self.runtime.poll_tasks();
+            // Results left over from a full batch wait for its wake, so a burst of
+            // input or a frame does not repeat the batch.
+            if !self.tasks_behind {
+                self.tasks_behind = self.runtime.deliver_tasks(Some(TASK_BUDGET)).1;
+            }
             self.runtime.flush()?;
         }
         #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
@@ -3009,6 +3041,8 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                 self.progress(cx, None)
             }
             Wake::External => {
+                // Cleared first: a wake during the callback schedules another.
+                self.wake_state.store(WAKE_IDLE, Ordering::Release);
                 if !self.commands.exited.get()
                     && let Some(hook) = &mut self.woken
                 {
@@ -3016,7 +3050,10 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                 }
                 self.progress(cx, None)
             }
-            Wake::Tasks => self.progress(cx, None),
+            Wake::Tasks => {
+                self.tasks_behind = false;
+                self.progress(cx, None)
+            }
             Wake::Preferences(preferences) => {
                 let preferences = SystemPreferences {
                     // Keep winit's appearance where the portal has none.
@@ -3314,6 +3351,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
         drop(self.docking.take());
         self.commands.exited.set(true);
+        self.wake_state.store(WAKE_EXITED, Ordering::Release);
         #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
         self.commands.dialogs.borrow_mut().abandon();
         let pending = std::mem::take(&mut *self.commands.queue.borrow_mut());

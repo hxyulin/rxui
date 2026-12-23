@@ -1,5 +1,47 @@
 use crate::RedrawMode;
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+/// Handler time for application messages between two chances to redraw.
+pub(crate) const MESSAGE_BUDGET: Duration = Duration::from_millis(4);
+
+/// Messages waiting for a later event-loop turn. Winit keeps delivering messages
+/// until its channel is empty, before it redraws, so a steady sender would
+/// otherwise hold back every frame.
+pub(crate) struct Messages<M> {
+    queued: VecDeque<M>,
+    spent: Duration,
+}
+impl<M> Messages<M> {
+    pub(crate) fn new() -> Self {
+        Self {
+            queued: VecDeque::new(),
+            spent: Duration::ZERO,
+        }
+    }
+    /// Returns the message to handle now, or keeps it in order for a later turn.
+    pub(crate) fn receive(&mut self, message: M) -> Option<M> {
+        self.queued.push_back(message);
+        self.next()
+    }
+    /// Next message, while this turn has handler time left.
+    pub(crate) fn next(&mut self) -> Option<M> {
+        (self.spent < MESSAGE_BUDGET)
+            .then(|| self.queued.pop_front())
+            .flatten()
+    }
+    pub(crate) fn spend(&mut self, time: Duration) {
+        self.spent += time;
+    }
+    pub(crate) fn begin_turn(&mut self) {
+        self.spent = Duration::ZERO;
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queued.is_empty()
+    }
+}
 
 /// Pure per-window scheduling state. Native requests are emitted by the driver.
 pub(crate) struct Schedule {

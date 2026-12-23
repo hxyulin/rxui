@@ -101,7 +101,60 @@ fn main() {
     assert_eq!(seen.get(), runtime.update(|cx| *model.read(cx)));
     drop(subscription);
     #[cfg(feature = "tasks")]
-    dispose_task_owners();
+    {
+        dispose_task_owners();
+        deliver_completions();
+    }
+}
+
+/// A burst of finished background tasks, each taking about 20 µs to apply. Reports
+/// the longest single `poll_tasks` call, which is how long the burst holds a frame.
+#[cfg(feature = "tasks")]
+fn deliver_completions() {
+    use rxui::{BackgroundFuture, SpawnError, TaskExecutor};
+    use std::{sync::Arc, time::Duration};
+    struct Inline;
+    impl TaskExecutor for Inline {
+        fn spawn(&self, future: BackgroundFuture) -> Result<(), SpawnError> {
+            pollster::block_on(future);
+            Ok(())
+        }
+    }
+    println!("operation,tasks,samples,polls,median_longest_poll_ns,median_total_ns");
+    for tasks in [100, 1000, 10_000] {
+        let mut longest = Vec::new();
+        let mut total = Vec::new();
+        let mut polls = 0;
+        for _ in 0..11 {
+            let mut runtime = Runtime::new();
+            runtime.configure_tasks(Arc::new(Inline), || {}).unwrap();
+            runtime.update(|cx| {
+                for _ in 0..tasks {
+                    cx.spawn(async {}, |_, _| {
+                        let start = Instant::now();
+                        while start.elapsed() < Duration::from_micros(20) {}
+                    })
+                    .detach();
+                }
+            });
+            polls = 0;
+            let (mut max, start) = (0., Instant::now());
+            while runtime.pending_tasks() > 0 {
+                let start = Instant::now();
+                runtime.poll_tasks();
+                polls += 1;
+                max = start.elapsed().as_secs_f64().max(max);
+            }
+            longest.push(max * 1e9);
+            total.push(start.elapsed().as_secs_f64() * 1e9);
+        }
+        longest.sort_by(f64::total_cmp);
+        total.sort_by(f64::total_cmp);
+        println!(
+            "deliver_completions,{tasks},11,{polls},{:.0},{:.0}",
+            longest[5], total[5]
+        );
+    }
 }
 
 /// Disposing entities cancels their owner-scoped tasks. Each operation creates

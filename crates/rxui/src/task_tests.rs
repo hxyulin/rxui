@@ -402,3 +402,21 @@ fn mount_scope_cancels_queued_results_without_affecting_a_shared_owner() {
     executor.blocking();
     assert_eq!(runtime.poll_tasks(), 0);
 }
+
+#[test]
+fn a_time_budget_ends_a_batch_after_one_packet_and_wakes_for_the_rest() {
+    let (mut runtime, executor, wake) = setup();
+    let seen = Rc::new(Cell::new(0));
+    for i in 1..=3 {
+        let seen = seen.clone();
+        runtime.update(|cx| cx.spawn(async {}, move |_, _| seen.set(i)).detach());
+        executor.tick();
+    }
+    assert_eq!(wake.load(Ordering::SeqCst), 1);
+    for delivered in 1..=3 {
+        assert_eq!(runtime.deliver_tasks(Some(Duration::ZERO)), (1, true));
+        assert_eq!(seen.get(), delivered);
+        assert_eq!(wake.load(Ordering::SeqCst), 1 + delivered);
+    }
+    assert_eq!(runtime.deliver_tasks(Some(Duration::ZERO)), (0, false));
+}

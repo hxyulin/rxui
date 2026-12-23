@@ -1,6 +1,7 @@
 use crate::{
     Callback, CloseResponse, ErrorAction, Handler, PrepareAction, RedrawMode, RunError,
-    SurfaceSettings, UnknownWindow, WindowContext, WindowError, scheduler::Schedule,
+    SurfaceSettings, UnknownWindow, WindowContext, WindowError,
+    scheduler::{Messages, Schedule},
 };
 use rxui_draw::{FrameError, GpuEvent, GraphicsContext, wgpu};
 use std::{
@@ -386,6 +387,7 @@ impl<Message: 'static> Runner<Message> {
             },
             failure: None,
             shut_down: false,
+            messages: Messages::new(),
         };
         let result = self.event_loop.run_app(&mut driver);
         if let Some(error) = driver.failure {
@@ -458,6 +460,7 @@ struct Driver<'a, H: Handler> {
     state: State,
     failure: Option<RunError>,
     shut_down: bool,
+    messages: Messages<H::Message>,
 }
 impl<H: Handler> Driver<'_, H> {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: RunError) {
@@ -584,6 +587,14 @@ impl<H: Handler> Driver<'_, H> {
             w.schedule
                 .retry(Instant::now(), self.state.options.retry_delay);
         }
+    }
+    fn deliver(&mut self, event_loop: &ActiveEventLoop, message: H::Message) {
+        let start = Instant::now();
+        self.call(event_loop, Callback::UserEvent, None, |h, cx| {
+            h.user_event(cx, message)
+        });
+        self.drain(event_loop);
+        self.messages.spend(start.elapsed());
     }
     fn gpu_events(&mut self, event_loop: &ActiveEventLoop) {
         let events: Vec<_> = self
@@ -929,10 +940,9 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
         if self.failure.is_some() || event_loop.exiting() {
             return;
         }
-        self.call(event_loop, Callback::UserEvent, None, |h, cx| {
-            h.user_event(cx, message)
-        });
-        self.drain(event_loop);
+        if let Some(message) = self.messages.receive(message) {
+            self.deliver(event_loop, message);
+        }
     }
     fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
         if self.failure.is_some() || event_loop.exiting() {
@@ -948,7 +958,14 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
             return;
         }
         self.drain(event_loop);
-        if event_loop.exiting() {
+        self.messages.begin_turn();
+        while self.failure.is_none()
+            && !event_loop.exiting()
+            && let Some(message) = self.messages.next()
+        {
+            self.deliver(event_loop, message);
+        }
+        if self.failure.is_some() || event_loop.exiting() {
             return;
         }
         self.gpu_events(event_loop);
@@ -958,6 +975,9 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
         let now = Instant::now();
         // Wgpu callbacks may run on worker threads, outside native event delivery.
         let mut wake = (!self.state.windows.is_empty()).then(|| now + Duration::from_millis(100));
+        if !self.messages.is_empty() {
+            wake = Some(now);
+        }
         for w in self.state.windows.values_mut().filter(|w| !w.closing) {
             let eligible = self.state.active
                 && (w.context.can_present() || (w.recovering && w.context.can_recover()));

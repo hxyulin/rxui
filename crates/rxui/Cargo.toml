@@ -303,6 +303,11 @@ name = "native_frame_events"
 harness = false
 required-features = ["native"]
 
+[[test]]
+name = "native_responsiveness"
+harness = false
+required-features = ["native"]
+
 [[example]]
 name = "web_canvas"
 required-features = ["web"]

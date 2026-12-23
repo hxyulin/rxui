@@ -19,7 +19,9 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
+#[cfg(target_arch = "wasm32")]
+use web_time::{Duration, Instant};
 
 /// Owned, Send future submitted to an application's executor.
 pub type BackgroundFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
@@ -262,6 +264,12 @@ impl Runtime {
     /// queues with a shared 1,024-packet budget. Does not drive either executor.
     /// A callback unwind rearms host notifications and preserves later results.
     pub fn poll_tasks(&mut self) -> usize {
+        self.deliver_tasks(None).0
+    }
+    /// [`Self::poll_tasks`] that also stops once `budget` has passed, always after at
+    /// least one packet. Returns whether it stopped early and requested another wake.
+    pub(crate) fn deliver_tasks(&mut self, budget: Option<Duration>) -> (usize, bool) {
+        let start = budget.map(|budget| (Instant::now(), budget));
         profiling::scope!("rxui::poll_tasks");
         self.inner.synchronize();
         let background = self.inner.tasks.borrow().as_ref().map(|t| t.hub.clone());
@@ -298,6 +306,9 @@ impl Runtime {
                     });
                 }
                 self.inner.synchronize();
+                if start.is_some_and(|(start, budget)| start.elapsed() >= budget) {
+                    return (delivered, true);
+                }
             }
             (delivered, true)
         }));
@@ -319,7 +330,7 @@ impl Runtime {
             }
         }
         match result {
-            Ok((delivered, _)) => delivered,
+            Ok(result) => result,
             Err(panic) => std::panic::resume_unwind(panic),
         }
     }

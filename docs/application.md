@@ -383,8 +383,9 @@ runtime and transfer owned snapshots across the thread boundary.
 through a channel and call `wake()`. `Application::woken` then drains the channel
 and updates entities on the UI thread, followed by normal effects, window commands
 and redraw scheduling. Calls after event-loop shutdown return
-`ApplicationError::Exited`. Each successful wake schedules a callback; producers
-should batch or coalesce a stream rather than accumulate unbounded work.
+`ApplicationError::Exited`. Wakes sent before the callback starts share it, so the
+callback must drain the whole channel. After 4 ms of application messages the host
+draws pending frames before it handles more.
 See [streaming updates](async.md#streaming-updates-from-external-runtimes) for a
 50 Hz example using an application-owned Tokio runtime.
 

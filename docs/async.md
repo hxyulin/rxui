@@ -114,7 +114,9 @@ results using `poll_tasks()` on the UI thread, followed by its normal `flush()`.
 Completion wakes the native event loop through its proxy. Wake notifications
 coalesce; the host does not periodically poll or redraw to discover jobs.
 `poll_tasks` consumes up to 1,024 queue records per call and reschedules if its
-budget is exhausted. Callbacks run without the task registry or model metadata
+budget is exhausted. The native host also ends a batch after 4 ms, so a burst of
+results never holds back frames or input for longer than that plus one callback.
+Callbacks run without the task registry or model metadata
 borrowed, so they can update entities, schedule other jobs or cancel handles.
 Observers remain deferred until flush after those update scopes end.
 
