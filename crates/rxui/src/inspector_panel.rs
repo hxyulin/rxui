@@ -129,6 +129,8 @@ pub(crate) struct Panel {
     scroll: [ScrollHandle; 3],
     /// The list should show the selected row.
     reveal: Cell<bool>,
+    /// Height of the list, and whether the selected row was in view at that height.
+    in_view: Cell<(f32, bool)>,
     /// Rows in view, for PageUp and PageDown.
     page: Cell<usize>,
     held: Option<frames::Held>,
@@ -150,6 +152,7 @@ impl Panel {
             tree: Vec::new(),
             scroll: Default::default(),
             reveal: Cell::new(false),
+            in_view: Cell::new((0., false)),
             page: Cell::new(1),
             held: None,
             dock_right: Icon::from_svg_path([24.; 2], dock_right).expect("valid path data"),
@@ -403,9 +406,15 @@ impl Panel {
     }
     /// The list of the tab and what belongs to its selected row, below it or beside it.
     fn split(main: Element, side: Option<Element>, wide: bool) -> Element {
-        let both = if wide { row() } else { column() };
-        // Without the second part too, so that the list keeps its place and focus.
-        both.fill_width()
+        // The same elements either way, and without the second part too, so that the list
+        // keeps its place and focus. `row` instead of `column` would be another element.
+        column()
+            .layout(|style| {
+                if wide {
+                    style.flex_direction = taffy::FlexDirection::Row;
+                }
+            })
+            .fill_width()
             .fill_height()
             .child(
                 main.flex_grow(1.)

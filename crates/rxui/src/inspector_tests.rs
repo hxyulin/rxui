@@ -514,6 +514,42 @@ fn a_problem_that_is_scrolled_away_has_no_tag() {
     assert_eq!(shown(&mut test, |panel| panel.problems().len()), 1);
 }
 
+/// The tree, with a selected row that is far down and in view.
+fn far_down() -> TestUi<Many, FixedMeasure> {
+    let mut test = TestUi::with_measure([800, 400], Many, FixedMeasure).unwrap();
+    test.parts().1.enable_inspector();
+    test.prepare().unwrap();
+    press(&mut test, default_shortcut());
+    let middle = shown(&mut test, |panel| panel.inspection.elements[5_000].id);
+    let open = test.parts().1.inspector.open.as_mut().unwrap();
+    open.set_controls(|controls| controls.pick(Some(middle)));
+    test.settle().unwrap();
+    test
+}
+fn list_offset(test: &TestUi<Many, FixedMeasure>) -> f32 {
+    let ui = &inspector(test).unwrap().ui;
+    let row = ui.elements().find(|e| e.text == Some("#4999 \"row\""));
+    let list = ui.elements().find(|e| e.key == Some(&"Elements".into()));
+    let (row, list) = (row.map(|e| e.bounds), list.unwrap().bounds);
+    let row = row.expect("a selected row that is mounted");
+    assert!(row.y >= list.y && row.y + row.height <= list.y + list.height);
+    row.y
+}
+#[test]
+fn the_selected_row_stays_in_view_when_the_panel_moves() {
+    let mut test = far_down();
+    list_offset(&test);
+    for dock in ["bottom", "right", "left", "bottom", "left", "right"] {
+        test.settle().unwrap();
+        let ui = &inspector(&test).unwrap().ui;
+        let button = ui.elements().find(|e| e.key == Some(&dock.into()));
+        let position = center(button.unwrap().bounds);
+        click(&mut test, position);
+        test.settle().unwrap();
+        list_offset(&test);
+    }
+}
+
 struct Many;
 impl View for Many {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {

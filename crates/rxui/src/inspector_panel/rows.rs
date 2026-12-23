@@ -211,14 +211,19 @@ impl Panel {
         let state = scroll.state(cx).filter(|state| state.viewport[1] > 0.);
         let selected = self.selected_row();
         if let Some(state) = state
-            && self.reveal.take()
             && let Some(selected) = selected
             && let Some(tree) = scroll.source_tree(cx)
         {
-            // A row out of view comes to the middle, with its neighbours.
             let (top, view) = (selected as f32 * height, state.viewport[1]);
             let offset = state.offset[1];
-            if top < offset || top + height > offset + view {
+            let hidden = top < offset || top + height > offset + view;
+            // A row that the user scrolled away stays there. One that the panel hides by
+            // moving or resizing comes back.
+            let (before, was_in_view) = self.in_view.get();
+            let reveal = self.reveal.take() || was_in_view && before != view;
+            self.in_view.set((view, reveal || !hidden));
+            // It comes to the middle, with its neighbours.
+            if reveal && hidden {
                 let middle = (top - (view - height) / 2.).max(0.);
                 scroll.anchor_to(tree, [0., middle], [0.; 2]);
             }
