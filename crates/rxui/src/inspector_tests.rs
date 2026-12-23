@@ -112,6 +112,10 @@ fn change(test: &mut Test, change: impl FnOnce(&mut Controls)) {
     let open = test.parts().1.inspector.open.as_mut().unwrap();
     open.set_controls(change);
 }
+fn keyboard(test: &mut Test) {
+    let open = test.parts().1.inspector.open.as_mut().unwrap();
+    open.set_keyboard(true);
+}
 fn controls(test: &Test) -> Controls {
     inspector(test).unwrap().controls.get()
 }
@@ -351,6 +355,79 @@ fn a_row_under_the_pointer_highlights_its_element() {
     assert_eq!(controls(&test).selected, None);
     test.pointer(PointerEvent::Moved([5., 300.])).unwrap();
     assert_eq!(shown(&mut test, |panel| panel.shown.highlighted), None);
+}
+
+#[test]
+fn the_panel_has_the_keyboard_only_when_the_user_gives_it() {
+    let mut test = opened();
+    test.click("name").unwrap();
+    let focus = test.ui().focused_element();
+    let down = plain(KeyboardKey::ArrowDown);
+    press(&mut test, down.clone());
+    assert_eq!(controls(&test).selected, None);
+
+    let row = text_at(&mut test, "\"Undo\"");
+    click(&mut test, row);
+    assert!(controls(&test).keyboard);
+    change(&mut test, |controls| controls.tab = Some(Tab::Elements));
+    test.settle().unwrap();
+    let result = press(&mut test, plain(KeyboardKey::Home));
+    assert!(result.default_prevented);
+    test.settle().unwrap();
+    assert_eq!(controls(&test).selected, id(&mut test, "root"));
+    press(&mut test, down.clone());
+    test.settle().unwrap();
+    assert_eq!(controls(&test).selected, id(&mut test, "toolbar"));
+    // Letters do not type into the application, its focus stays where it was.
+    let letter = plain(KeyboardKey::Character("a".into()));
+    assert!(press(&mut test, letter.clone()).default_prevented);
+    assert_eq!(test.ui().focused_element(), focus);
+    // Shortcuts are still for the application.
+    assert!(!press(&mut test, Shortcut::primary("s")).default_prevented);
+
+    press(&mut test, plain(KeyboardKey::Escape));
+    assert!(!controls(&test).keyboard);
+    assert!(!press(&mut test, letter).default_prevented);
+    let f6 = plain(KeyboardKey::Function(6));
+    for keyboard in [true, false, true] {
+        press(&mut test, f6.clone());
+        assert_eq!(controls(&test).keyboard, keyboard);
+    }
+    // A press in the content takes it back.
+    test.click("name").unwrap();
+    assert!(!controls(&test).keyboard);
+}
+
+#[test]
+fn the_tree_folds_and_follows_the_selection() {
+    let mut test = opened();
+    change(&mut test, |controls| controls.tab = Some(Tab::Elements));
+    let toolbar = id(&mut test, "toolbar");
+    let save = id(&mut test, "save");
+    change(&mut test, |controls| controls.selected = toolbar);
+    keyboard(&mut test);
+    let listed = |test: &mut Test| {
+        let texts = panel_texts(test);
+        texts.iter().any(|text| text == "#save")
+    };
+    assert!(listed(&mut test));
+    press(&mut test, plain(KeyboardKey::ArrowLeft));
+    assert!(!listed(&mut test));
+    // Picking an element in a folded branch unfolds it.
+    let position = at(&mut test, "save");
+    pick(&mut test, position);
+    // The panel also names the element under the pointer.
+    test.pointer(PointerEvent::Moved([5., 390.])).unwrap();
+    assert!(listed(&mut test));
+    assert_eq!(controls(&test).selected, save);
+    // Folding a parent selects the parent instead of hiding the selection.
+    keyboard(&mut test);
+    for expected in [toolbar, toolbar] {
+        press(&mut test, plain(KeyboardKey::ArrowLeft));
+        test.settle().unwrap();
+        assert_eq!(controls(&test).selected, expected);
+    }
+    assert!(!listed(&mut test));
 }
 
 #[test]

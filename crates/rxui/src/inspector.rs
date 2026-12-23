@@ -118,6 +118,8 @@ impl Inspector {
         let panel = runtime.update(|cx| cx.new(|_| Panel::new(controls.clone())));
         let mut ui = Ui::new(&mut runtime, panel).expect("a new entity can be mounted");
         ui.theme = Theme::dark().compact();
+        // Like a window without the keyboard, until the user gives it to the panel.
+        ui.set_active(false);
         Self {
             runtime,
             ui,
@@ -141,6 +143,44 @@ impl Inspector {
         change(&mut controls);
         self.controls.set(controls);
     }
+    fn set_keyboard(&mut self, keyboard: bool) {
+        self.set_controls(|controls| controls.keyboard = keyboard);
+        self.ui.set_active(keyboard || self.hovered == Owner::Panel);
+        if !keyboard {
+            // Hides the focus ring, but keeps the focus for the next time.
+            self.ui.set_keyboard_modality(false);
+        }
+    }
+    /// Gives the panel a key. Returns whether it is done with.
+    fn key(&mut self, event: &KeyEvent) -> Result<bool, UiError> {
+        let result = self.ui.key(&mut self.runtime, event.clone())?;
+        if result.default_prevented {
+            return Ok(true);
+        }
+        let modifiers = event.modifiers;
+        // Shortcuts still reach the application.
+        let shortcut = modifiers.control || modifiers.alt || modifiers.meta;
+        if shortcut || !event.pressed {
+            return Ok(!shortcut);
+        }
+        match event.key {
+            KeyboardKey::Tab => {
+                self.ui.focus_next(modifiers.shift);
+            }
+            KeyboardKey::Enter | KeyboardKey::Space if !event.repeat => {
+                self.ui.activate_focused(&mut self.runtime)?;
+            }
+            _ => {
+                let panel = self.ui.entity().clone();
+                self.runtime
+                    .update(|cx| panel.update(cx, |panel, _| panel.key(event)));
+                if !self.controls.get().keyboard {
+                    self.set_keyboard(false);
+                }
+            }
+        }
+        Ok(true)
+    }
     fn panel_pointer(&mut self, event: PointerEvent) -> Result<bool, UiError> {
         self.ui.pointer(&mut self.runtime, event)
     }
@@ -154,6 +194,7 @@ impl Inspector {
             self.set_controls(|controls| controls.highlighted = None);
             self.hovered = Owner::Content;
             let changed = self.panel_pointer(event)?;
+            self.ui.set_active(self.controls.get().keyboard);
             return Ok(Routed {
                 changed,
                 content: Some(event),
@@ -170,6 +211,11 @@ impl Inspector {
         };
         if kind == 0 && self.held.is_none() {
             self.held = button.map(|button| (owner, button));
+            match owner {
+                Owner::Panel => self.set_keyboard(true),
+                Owner::Content => self.set_keyboard(false),
+                Owner::Pick => {}
+            }
         } else if kind == 2 && self.held.is_some_and(|(_, held)| Some(held) == button) {
             self.held = None;
         }
@@ -184,10 +230,13 @@ impl Inspector {
             pick: owner == Owner::Pick && kind == 0,
         };
         if owner == Owner::Panel {
+            // Without the keyboard too, else nothing reacts to the pointer.
+            self.ui.set_active(true);
             routed.changed = self.panel_pointer(event)?;
         } else if previous == Owner::Panel {
             routed.changed = self.panel_pointer(PointerEvent::Left)?;
             self.set_controls(|controls| controls.highlighted = None);
+            self.ui.set_active(self.controls.get().keyboard);
         }
         Ok(routed)
     }
@@ -313,9 +362,23 @@ impl<T: View> Ui<T> {
             _ => None,
         }
     }
-    /// The default chord, for a key that nothing else took, unless the keymap binds
+    /// The default keys, for a key that nothing else took: F6 gives the keyboard to an
+    /// open panel, and the default chord opens and closes it, unless the keymap binds
     /// the command.
-    pub(super) fn inspector_default_key(&self, runtime: &Runtime, event: &KeyEvent) -> bool {
+    pub(super) fn inspector_default_key(&mut self, runtime: &Runtime, event: &KeyEvent) -> bool {
+        if let Some(open) = &mut self.inspector.open
+            && event.pressed
+            && event.key == KeyboardKey::Function(6)
+            && event.modifiers == crate::Modifiers::default()
+        {
+            open.set_keyboard(true);
+            open.ui.set_keyboard_modality(true);
+            if open.ui.focused_element().is_none() {
+                open.ui.focus_next(false);
+            }
+            self.inspector.own_frame();
+            return true;
+        }
         let default = |chord: &KeyChord| chord.matches(event);
         if self.inspector.action.is_none()
             || !event.pressed
@@ -335,18 +398,22 @@ impl<T: View> Ui<T> {
         }
         true
     }
-    /// Takes Escape while picking.
-    pub(super) fn inspector_pick_key(&mut self, event: &KeyEvent) -> bool {
-        let picking = self.inspector.open.as_mut().filter(|open| open.picking());
-        if event.pressed
-            && event.key == KeyboardKey::Escape
-            && let Some(open) = picking
-        {
+    /// Takes Escape while picking, and the keys while the panel has the keyboard.
+    pub(super) fn inspector_key(&mut self, event: &KeyEvent) -> Result<bool, UiError> {
+        let Some(open) = &mut self.inspector.open else {
+            return Ok(false);
+        };
+        let taken = if open.picking() && event.pressed && event.key == KeyboardKey::Escape {
             open.set_controls(|controls| controls.picking = false);
+            true
+        } else {
+            open.controls.get().keyboard && open.key(event)?
+        };
+        if taken {
             self.inspector.own_frame();
-            return true;
+            self.close_inspector();
         }
-        false
+        Ok(taken)
     }
     /// Closes the inspector if the panel asked for it.
     fn close_inspector(&mut self) -> bool {

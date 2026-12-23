@@ -775,7 +775,7 @@ impl<T: View> Ui<T> {
     /// has no control default here.
     pub fn key(&mut self, runtime: &mut Runtime, event: KeyEvent) -> Result<InputResult, UiError> {
         #[cfg(feature = "devtools")]
-        if self.inspector_pick_key(&event) {
+        if self.inspector_key(&event)? {
             return Ok(InputResult {
                 changed: true,
                 default_prevented: true,
