@@ -28,6 +28,8 @@ desktop-services = ["native", "dep:opener"]
 native-menus = ["native", "dep:muda", "dep:windows-sys"]
 image-decoding = ["layout", "dep:image_codec"]
 accessibility = ["layout", "dep:accesskit"]
+# Built-in inspector; see docs/inspector.md.
+devtools = ["layout"]
 layout = ["dep:taffy", "dep:unicode-segmentation"]
 tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-timer"]
 # Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.

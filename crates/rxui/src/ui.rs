@@ -533,6 +533,8 @@ pub enum PointerEvent {
 
 pub(crate) trait Component {
     fn entity_id(&self) -> crate::EntityId;
+    #[cfg(feature = "devtools")]
+    fn view_name(&self) -> &'static str;
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError>;
     /// Set when the content is built from the element's own laid-out size.
     fn container(&self) -> Option<&dyn container_dispatch::Container> {
@@ -543,6 +545,10 @@ pub(crate) struct ViewEntity<T: View>(pub Entity<T>);
 impl<T: View> Component for ViewEntity<T> {
     fn entity_id(&self) -> crate::EntityId {
         self.0.id()
+    }
+    #[cfg(feature = "devtools")]
+    fn view_name(&self) -> &'static str {
+        std::any::type_name::<T>()
     }
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError> {
         Ok(Box::new(runtime.update(|cx| cx.mount(&self.0))?))
@@ -1068,6 +1074,8 @@ pub struct Ui<T: View> {
     style_roots: IdSet<ElementId>,
     motion: animation_dispatch::Motion,
     scroll_motion: Option<Box<scroll_motion::ScrollMotion>>,
+    #[cfg(feature = "devtools")]
+    pub(crate) inspector: inspector::State,
 }
 impl<T: View> Ui<T> {
     /// Mounts a root view. Preparing evaluates it for the first time.
@@ -1139,6 +1147,8 @@ impl<T: View> Ui<T> {
             style_roots: IdSet::default(),
             motion: Default::default(),
             scroll_motion: None,
+            #[cfg(feature = "devtools")]
+            inspector: inspector::State::default(),
         })
     }
     /// Root theme for this placement; subtree overrides remain independent.
@@ -1285,6 +1295,19 @@ impl<T: View> Ui<T> {
     /// A later child/measurement failure can follow earlier committed components;
     /// preparation is not a whole-tree rollback transaction. Retry after correction.
     pub fn prepare(
+        &mut self,
+        runtime: &mut Runtime,
+        viewport: [f32; 2],
+        measurer: &mut impl TextMeasure,
+    ) -> Result<(), UiError> {
+        #[cfg(feature = "devtools")]
+        let started = self.begin_inspected_prepare();
+        self.prepare_content(runtime, viewport, measurer)?;
+        #[cfg(feature = "devtools")]
+        self.update_inspector(runtime, started);
+        Ok(())
+    }
+    fn prepare_content(
         &mut self,
         runtime: &mut Runtime,
         viewport: [f32; 2],
@@ -1526,6 +1549,8 @@ impl<T: View> Ui<T> {
         measurer: &mut impl TextMeasure,
     ) -> Result<(), UiError> {
         profiling::scope!("rxui::layout");
+        #[cfg(feature = "devtools")]
+        let started = self.inspector.clock();
         let nodes = &self.nodes;
         let mut error = None;
         let measurements = &mut self.stats.measurements;
@@ -1662,6 +1687,8 @@ impl<T: View> Ui<T> {
             }
         }
         self.stats.layout_passes += 1;
+        #[cfg(feature = "devtools")]
+        self.inspector.record(inspection::Phase::Layout, started);
         if let Some(error) = error {
             self.taffy.mark_dirty(layout_root)?;
             return Err(error);
@@ -1675,6 +1702,8 @@ impl<T: View> Ui<T> {
         builds: Builds,
     ) -> Result<(), UiError> {
         profiling::scope!("rxui::evaluate_views");
+        #[cfg(feature = "devtools")]
+        let started = self.inspector.clock();
         self.capture_editing_commands();
         // Cleared on success; an error or unwind leaves it for the next prepare.
         self.partial_tree = true;
@@ -1720,6 +1749,9 @@ impl<T: View> Ui<T> {
         self.publish_editing_bindings();
         self.restore_editing_requests();
         self.partial_tree = false;
+        #[cfg(feature = "devtools")]
+        self.inspector
+            .record(inspection::Phase::Evaluation, started);
         Ok(())
     }
     fn button_labels(&self, id: ElementId, labels: &mut Vec<String>) {
@@ -2145,7 +2177,12 @@ impl<T: View> Ui<T> {
                     }
                 });
                 let description = description?;
-                self.nodes.get_mut(&id).unwrap().reads = reads;
+                let node = self.nodes.get_mut(&id).unwrap();
+                node.reads = reads;
+                #[cfg(feature = "devtools")]
+                if let Some(state) = &mut node.container {
+                    state.builds += 1;
+                }
                 self.stats.component_evaluations += 1;
                 self.reconcile_children(runtime, id, vec![description])
             })();
@@ -4985,6 +5022,12 @@ mod tab_dispatch;
 #[path = "visibility.rs"]
 mod visibility;
 pub use visibility::ClippedControl;
+#[cfg(feature = "devtools")]
+#[path = "inspection.rs"]
+pub(crate) mod inspection;
+#[cfg(feature = "devtools")]
+#[path = "inspector.rs"]
+mod inspector;
 
 impl<T: crate::View> crate::Ui<T> {
     /// Publishes intrinsic content heights after layout. There is no user callback

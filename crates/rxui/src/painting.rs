@@ -609,6 +609,22 @@ impl UiPainter {
         format: &RenderFormat,
         raster_scale: f32,
     ) -> Result<(), UiError> {
+        #[cfg(feature = "devtools")]
+        let started = ui.inspector.clock();
+        self.prepare_placement(ui, format, raster_scale)?;
+        #[cfg(feature = "devtools")]
+        {
+            use crate::ui::inspection::Phase;
+            ui.inspector.record(Phase::Preparation, started);
+        }
+        Ok(())
+    }
+    fn prepare_placement<T: View>(
+        &mut self,
+        ui: &Ui<T>,
+        format: &RenderFormat,
+        raster_scale: f32,
+    ) -> Result<(), UiError> {
         profiling::scope!("rxui::UiPainter::prepare");
         if !ui.is_prepared()
             || ui.measurement_generation() != self.generation
@@ -1148,6 +1164,26 @@ impl UiPainter {
             })
     }
     fn paint_scope<T: View>(
+        &mut self,
+        ui: &Ui<T>,
+        pass: &mut RenderPass<'_>,
+        scale: f32,
+        scope: composition::PaintScope<'_>,
+    ) -> Result<(), UiError> {
+        #[cfg(feature = "devtools")]
+        let (started, layer) = (ui.inspector.clock(), scope.group.is_some());
+        self.paint_placement(ui, pass, scale, scope)?;
+        #[cfg(feature = "devtools")]
+        {
+            use crate::ui::inspection::Phase;
+            ui.inspector.record(Phase::Painting, started);
+            if !layer {
+                ui.inspector.painted();
+            }
+        }
+        Ok(())
+    }
+    fn paint_placement<T: View>(
         &mut self,
         ui: &Ui<T>,
         pass: &mut RenderPass<'_>,

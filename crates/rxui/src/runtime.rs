@@ -549,7 +549,7 @@ impl fmt::Debug for Subscription {
 }
 
 impl RuntimeInner {
-    #[cfg(feature = "native")]
+    #[cfg(any(feature = "native", feature = "devtools"))]
     pub(crate) fn frame_requested(&self, mount: MountId) -> bool {
         self.frames.borrow().0.contains(&mount)
     }

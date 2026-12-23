@@ -84,6 +84,46 @@ impl<T: View> Ui<T> {
                     p.focusable == Some(true) || p.pointer.iter().any(Option::is_some)
                 }))
     }
+    /// Scroll areas that cannot scroll and reach outside an ancestor or the
+    /// viewport, usually because they grew to the size of their content. The clipped
+    /// part of the content is out of reach.
+    #[cfg(feature = "devtools")]
+    pub(super) fn stuck_scroll_areas(&self) -> Vec<ElementId> {
+        let stuck = |id: &ElementId| {
+            let node = &self.nodes[id];
+            let Some(axes) = node.element.scroll.filter(|_| node.visible) else {
+                return false;
+            };
+            let scrolls = axes.allowed();
+            let hidden = self.unreachable(*id);
+            let outside = self.outside_ancestors(*id);
+            (0..2).any(|axis| {
+                scrolls[axis]
+                    && node.scroll_range[axis] <= 0.
+                    && hidden[axis].max(outside[axis]) > TOLERANCE
+            })
+        };
+        self.order.iter().copied().filter(stuck).collect()
+    }
+    /// How far an element reaches past the right and bottom edges of the ancestors
+    /// that hold it without clipping it.
+    #[cfg(feature = "devtools")]
+    fn outside_ancestors(&self, id: ElementId) -> [f32; 2] {
+        let b = self.nodes[&id].bounds;
+        let mut outside = [0_f32; 2];
+        let mut current = id;
+        while !self.is_overlay(current)
+            && self.nodes[&current].element.style.position != taffy::Position::Absolute
+            && let Some(parent) = self.nodes[&current].parent
+            && !self.nodes[&parent].element.clip
+        {
+            let p = self.nodes[&parent].bounds;
+            outside[0] = outside[0].max(b.x + b.width - p.x - p.width);
+            outside[1] = outside[1].max(b.y + b.height - p.y - p.height);
+            current = parent;
+        }
+        outside
+    }
     /// Width and height of an element that stay clipped wherever its ancestors scroll.
     fn unreachable(&self, id: ElementId) -> [f32; 2] {
         let b = self.nodes[&id].bounds;

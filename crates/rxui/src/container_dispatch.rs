@@ -23,11 +23,17 @@ pub(crate) struct State {
     selected: Option<Box<dyn Any>>,
     /// Without a box, below a `Display::None` element: building waits until shown.
     hidden: bool,
+    /// Times the content was built, for the inspector.
+    #[cfg(feature = "devtools")]
+    pub(super) builds: u32,
 }
 
 pub(crate) trait Container {
     /// The value for a content-box `size`, or `None` when it equals the current one.
     fn select(&self, size: [f32; 2], state: &State) -> Option<Box<dyn Any>>;
+    /// Whether the height follows the content, so that zero can mean no content.
+    #[cfg(feature = "devtools")]
+    fn height_follows_content(&self) -> bool;
     fn evaluate(
         &self,
         mounted: &dyn MountedView,
@@ -52,6 +58,10 @@ where
     fn entity_id(&self) -> crate::EntityId {
         self.owner.id()
     }
+    #[cfg(feature = "devtools")]
+    fn view_name(&self) -> &'static str {
+        std::any::type_name::<T>()
+    }
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError> {
         let owner = self.owner.upgrade().ok_or(AccessError::Disposed)?;
         Ok(Box::new(ContainerMount(runtime.inner.mount(&owner)?)))
@@ -71,6 +81,10 @@ where
         let next = (self.select)(size);
         let current = state.selected.as_ref().and_then(|s| s.downcast_ref::<K>());
         (current != Some(&next)).then(|| Box::new(next) as Box<dyn Any>)
+    }
+    #[cfg(feature = "devtools")]
+    fn height_follows_content(&self) -> bool {
+        matches!(self.containment, Containment::Width)
     }
     fn evaluate(
         &self,

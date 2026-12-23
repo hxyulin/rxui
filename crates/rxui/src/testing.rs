@@ -242,6 +242,12 @@ impl<T: View, M: TextMeasure> TestUi<T, M> {
         self.prepare()?;
         Ok(self.ui.clipped_controls())
     }
+    /// The data of the inspector, without opening it; see [`Ui::inspect`].
+    #[cfg(feature = "devtools")]
+    pub fn inspect(&mut self, point: Option<[f32; 2]>) -> Result<crate::Inspection, UiError> {
+        self.prepare()?;
+        Ok(self.ui.inspect(point))
+    }
     /// Presses and releases the primary button at the center of the element with `key`.
     ///
     /// # Panics

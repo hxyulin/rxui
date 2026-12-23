@@ -370,6 +370,8 @@ pub use ui::editing_transfer::{
 };
 #[cfg(feature = "layout")]
 pub use ui::focus::{FocusError, FocusHandle, FocusPlacement, FocusScope};
+#[cfg(feature = "devtools")]
+pub use ui::inspection::{FrameTimes, InspectedElement, Inspection, LayoutProblem};
 #[cfg(feature = "layout")]
 pub use ui::{
     Bounds, ClippedControl, ElementId, ElementInfo, ElementType, LinkInfo, PointerEvent,
