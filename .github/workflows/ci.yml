@@ -89,6 +89,12 @@ jobs:
       # The host in rxui::web is compiled only for wasm32, so the native jobs skip it.
       - run: cargo clippy -p rxui --features web --lib --example web_canvas --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo build -p rxui --features web --example web_canvas --target wasm32-unknown-unknown --release --locked
+      # 6.5 MB when this limit was set. Raise it when a change is worth its size.
+      - name: Browser build size
+        run: |
+          size=$(stat -c %s target/wasm32-unknown-unknown/release/examples/web_canvas.wasm)
+          echo "web_canvas.wasm: $size bytes"
+          test "$size" -le 7500000
 
   features:
     timeout-minutes: 30
