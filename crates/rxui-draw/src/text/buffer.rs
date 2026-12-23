@@ -1,7 +1,7 @@
 use super::{
-    FontId, TextAlign, TextDecoration, TextDecorationKind, TextError, TextFont, TextGlyph,
-    TextLayout, TextLine, TextLineMetrics, TextShaping, TextSpan, TextStyle, TextSystem, TextWrap,
-    cosmic,
+    FontFamily, FontId, TextAlign, TextDecoration, TextDecorationKind, TextError, TextFont,
+    TextGlyph, TextLayout, TextLine, TextLineMetrics, TextShaping, TextSpan, TextStyle, TextSystem,
+    TextWrap, cosmic,
     span::{Segment, paragraph_attrs, segments, separate_features},
 };
 use crate::Rect;
@@ -297,14 +297,27 @@ impl TextBuffer {
         ));
         self.backend.set_size(self.width, None);
         self.backend.set_wrap(self.wrap.backend());
+        // Shaping names a concrete monospace face; the snapshot keeps the caller's style.
+        let mut style = std::borrow::Cow::Borrowed(&self.style);
         if self.text_dirty || self.evaluated_system != Some(source) {
             self.segments = segments(self.text.len(), &self.style, &self.spans);
-            separate_features(&self.style, &mut self.segments, system.backend.db());
+            if style.family == FontFamily::Monospace
+                && let Some((family, weight)) =
+                    system.monospace(&self.text, (style.weight, style.slant, style.stretch))
+            {
+                let style = style.to_mut();
+                style.family = FontFamily::Named(family);
+                style.weight = weight;
+            }
+            for segment in &mut self.segments {
+                segment.name_monospace(&self.text, system);
+            }
+            separate_features(&style, &mut self.segments, system.backend.db());
         }
         if self.evaluated_system != Some(source) {
             self.backend.set_text(
                 &self.text,
-                &self.style.attrs(),
+                &style.attrs(),
                 self.shaping.backend(),
                 self.align.backend(),
             );
@@ -312,7 +325,7 @@ impl TextBuffer {
                 update_paragraphs(
                     &mut self.backend,
                     &self.text,
-                    &self.style,
+                    &style,
                     self.align,
                     self.shaping,
                     &self.segments,
@@ -322,7 +335,7 @@ impl TextBuffer {
             update_paragraphs(
                 &mut self.backend,
                 &self.text,
-                &self.style,
+                &style,
                 self.align,
                 self.shaping,
                 &self.segments,

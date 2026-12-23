@@ -888,3 +888,46 @@ fn a_span_at_the_start_of_a_word_leaves_the_rest_unstyled() {
     let fonts: Vec<_> = layout.glyphs().iter().map(|g| g.font_index).collect();
     assert_eq!(fonts, [0, 0, 1, 1]);
 }
+
+/// Source Sans 3 marked as a fixed-pitch face with another weight.
+fn fixed_pitch(weight: u16) -> Vec<u8> {
+    let mut font = LATIN.to_vec();
+    let table = |font: &[u8], tag: &[u8; 4]| {
+        let record = (12..).step_by(16).find(|&at| &font[at..at + 4] == tag);
+        let offset = record.unwrap() + 8;
+        u32::from_be_bytes(font[offset..offset + 4].try_into().unwrap()) as usize
+    };
+    let post = table(&font, b"post");
+    font[post + 12..post + 16].copy_from_slice(&1u32.to_be_bytes());
+    let os2 = table(&font, b"OS/2");
+    font[os2 + 4..os2 + 6].copy_from_slice(&weight.to_be_bytes());
+    font
+}
+#[test]
+fn generic_monospace_uses_the_nearest_fixed_pitch_weight() {
+    let mut system = system();
+    let faces: Vec<_> = [500, 800]
+        .map(|weight| system.load_font(&fixed_pitch(weight)).unwrap()[0].id)
+        .into();
+    let mono = |weight| {
+        TextStyle::new()
+            .family(FontFamily::Monospace)
+            .weight(weight)
+    };
+    for (weight, face) in [(400, faces[0]), (600, faces[0]), (700, faces[1])] {
+        let layout = layout(&mut system, "0x1F rad/s", mono(weight));
+        assert_eq!(layout.fonts().len(), 1);
+        assert_eq!(layout.fonts()[0].id(), face, "weight {weight}");
+        assert_eq!(layout.style(), &mono(weight));
+    }
+    // A span follows the same rule, and a missing character still finds a font.
+    let mut buffer = TextBuffer::new();
+    let span = TextSpan::new(4..8).family(FontFamily::Monospace);
+    buffer
+        .set_rich_text("abc 1234", style().weight(500), vec![span])
+        .unwrap();
+    let spanned = buffer.layout(&mut system).unwrap();
+    assert!(spanned.fonts().iter().any(|font| font.id() == faces[0]));
+    let mixed = layout(&mut system, "12 مرحبا", mono(500));
+    assert!(mixed.glyphs().iter().all(|glyph| glyph.glyph_id != 0));
+}

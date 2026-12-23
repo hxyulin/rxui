@@ -10,7 +10,9 @@
 //!
 //! Arguments that do not start with `--` select scenarios. `--frames <n>` changes the
 //! frame count and `--paced` sleeps until each tick is due, as a display would, which
-//! lets the processor lower its clock. Set `RXUI_BENCH_LOOP=1` to repeat the selected
+//! lets the processor lower its clock. `--system-fonts` adds the installed fonts, as the
+//! native host does. Fallback searches then cost what they cost in an application, and
+//! results depend on the machine's fonts. Set `RXUI_BENCH_LOOP=1` to repeat the selected
 //! scenario forever, for attaching a sampling profiler.
 use rxui::{
     CustomElement, CustomPrepare, Element, ElementInfo, ElementType, PointerEvent, PointerInput,
@@ -641,6 +643,7 @@ struct Args {
     only: Vec<String>,
     frames: usize,
     paced: bool,
+    system_fonts: bool,
     forever: bool,
 }
 struct Bench {
@@ -694,6 +697,9 @@ impl Bench {
                 include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice(),
             ))
             .unwrap();
+        if self.args.system_fonts {
+            painter.fonts_mut().load_system_fonts();
+        }
         let mut runtime = Runtime::new();
         let root = runtime.update(|cx| cx.new(|_| dashboard));
         let ui = Ui::new(&mut runtime, root.clone()).unwrap();
@@ -794,12 +800,14 @@ fn main() {
         only: Vec::new(),
         frames: 600,
         paced: false,
+        system_fonts: false,
         forever: std::env::var_os("RXUI_BENCH_LOOP").is_some(),
     };
     let mut given = std::env::args().skip(1);
     while let Some(arg) = given.next() {
         match &*arg {
             "--paced" => args.paced = true,
+            "--system-fonts" => args.system_fonts = true,
             "--frames" => args.frames = given.next().unwrap().parse().unwrap(),
             // Cargo passes `--bench`.
             _ if arg.starts_with("--") => {}

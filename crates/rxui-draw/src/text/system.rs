@@ -49,6 +49,16 @@ pub struct TextSystem {
     pub(crate) id: u64,
     pub(crate) generation: u64,
     pub(crate) measure: MeasureScratch,
+    monospace: Vec<(FaceRequest, Option<MonospaceFace>)>,
+}
+/// Weight, slope and width class asked of a family.
+type FaceRequest = (u16, FontSlant, FontStretch);
+/// The installed face that stands for the generic monospace family.
+#[derive(Clone, Debug)]
+struct MonospaceFace {
+    id: cosmic::fontdb::ID,
+    family: String,
+    weight: u16,
 }
 /// Reused line-layout storage for [`super::TextBuffer::measure`].
 #[derive(Default)]
@@ -81,6 +91,7 @@ impl TextSystem {
             id: NEXT_SYSTEM.fetch_add(1, Ordering::Relaxed),
             generation: 0,
             measure: MeasureScratch::default(),
+            monospace: Vec::new(),
         }
     }
     /// Copies font bytes once and loads all usable faces from a TTF/OTF/collection.
@@ -149,11 +160,77 @@ impl TextSystem {
             );
         }
         self.backend = backend;
+        self.monospace.clear();
         self.generation += 1;
         accepted
             .into_iter()
             .map(|id| self.info(id).unwrap())
             .collect()
+    }
+    /// Names the face that generic monospace text uses, as a family and weight.
+    ///
+    /// The backend compares every installed fixed-pitch font for each word of the
+    /// generic family. A named family costs one lookup. Returns `None`, keeping the
+    /// generic family and its search, when the face lacks a character of `text`.
+    pub(crate) fn monospace(&mut self, text: &str, request: FaceRequest) -> Option<(String, u16)> {
+        let face = match self.monospace.iter().find(|(key, _)| *key == request) {
+            Some((_, face)) => face.clone(),
+            None => {
+                let face = self.find_monospace(request);
+                self.monospace.push((request, face.clone()));
+                face
+            }
+        }?;
+        (text.is_ascii() || self.covers(face.id, text.chars().filter(|c| !c.is_ascii())))
+            .then_some((face.family, face.weight))
+    }
+    fn find_monospace(&mut self, (weight, slant, stretch): FaceRequest) -> Option<MonospaceFace> {
+        use cosmic::fontdb::{Family, Query, Weight};
+        let db = self.backend.db();
+        let style = slant.backend();
+        let preferred = db
+            .query(&Query {
+                families: &[Family::Monospace],
+                weight: Weight(weight),
+                stretch,
+                style,
+            })
+            .filter(|&id| db.face(id).is_some_and(|face| face.weight.0 == weight));
+        let mut faces: Vec<_> = db
+            .faces()
+            .filter(|face| face.monospaced && !face.post_script_name.contains("Emoji"))
+            .map(|face| {
+                let order = (
+                    Some(face.id) != preferred,
+                    face.weight.0.abs_diff(weight),
+                    face.style != style,
+                    face.stretch.to_number().abs_diff(stretch.to_number()),
+                    face.weight.0,
+                    face.id,
+                );
+                (order, face.id)
+            })
+            .collect();
+        faces.sort_unstable();
+        let id = faces
+            .into_iter()
+            .map(|(_, id)| id)
+            .find(|&id| self.covers(id, ' '..='~'))?;
+        let face = self.backend.db().face(id)?;
+        Some(MonospaceFace {
+            id,
+            family: face.families.first()?.0.clone(),
+            weight: face.weight.0,
+        })
+    }
+    fn covers(&mut self, id: cosmic::fontdb::ID, mut chars: impl Iterator<Item = char>) -> bool {
+        let Some(weight) = self.backend.db().face(id).map(|face| face.weight) else {
+            return false;
+        };
+        self.backend.get_font(id, weight).is_some_and(|font| {
+            let map = font.as_swash().charmap();
+            chars.all(|c| c.is_control() || map.map(c) != 0)
+        })
     }
     fn info(&self, id: cosmic::fontdb::ID) -> Option<FontInfo> {
         let face = self.backend.db().face(id)?;

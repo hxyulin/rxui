@@ -147,6 +147,18 @@ pub(crate) struct Segment {
     strikethrough: bool,
 }
 impl Segment {
+    /// Replaces the generic monospace family with the face it stands for.
+    pub(crate) fn name_monospace(&mut self, text: &str, system: &mut super::TextSystem) {
+        if self.family == FontFamily::Monospace
+            && let Some((family, weight)) = system.monospace(
+                &text[self.range.clone()],
+                (self.weight, self.slant, self.stretch),
+            )
+        {
+            self.family = FontFamily::Named(family);
+            self.weight = weight;
+        }
+    }
     /// Shaping attributes; `metadata` identifies the segment in laid-out glyphs.
     pub(crate) fn attrs<'a>(&'a self, base: &'a TextStyle, metadata: usize) -> cosmic::Attrs<'a> {
         let mut attrs = base
