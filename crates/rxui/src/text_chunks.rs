@@ -217,11 +217,13 @@ impl Chunks {
         self.laid_out = Some(key);
         Ok(())
     }
-    /// Prepares glyph geometry for chunks whose layout or raster density changed.
+    /// Prepares glyph geometry for chunks whose layout or raster density changed,
+    /// once they can reach the clip.
     pub fn prepare(
         &mut self,
         painter: &mut rxui_draw::Painter,
         raster_scale: f32,
+        request: &TextRequest<'_>,
         origin: [f32; 2],
         clip: crate::Bounds,
         shadow: Option<crate::TextShadow>,
@@ -247,10 +249,15 @@ impl Chunks {
                 || phase_changed
                 || resource.prepared.as_ref().is_none_or(|p| p.atlas_full())
             {
+                if super::text_out_of_reach(layout.size()[1], request, origin, clip, shadow) {
+                    resource.defer(layout.clone());
+                    continue;
+                }
                 resource.prepared = None;
                 resource.prepared = Some(
                     painter.prepare_text(layout, super::raster_options(origin, raster_scale))?,
                 );
+                resource.deferred = false;
                 resource.prepared_layout = Some(layout.clone());
                 resource.raster_scale = raster_scale;
                 resource.raster_phase = Some(phase);
@@ -272,10 +279,10 @@ impl Chunks {
         self.ink = ink;
         Ok(())
     }
-    /// Whether every chunk has geometry prepared from its current layout.
+    /// Whether every chunk that can paint has geometry from its current layout.
     pub fn prepared(&self) -> bool {
         self.list.iter().all(|c| {
-            c.resource.prepared.is_some()
+            (c.resource.prepared.is_some() || c.resource.deferred)
                 && c.layout
                     .as_ref()
                     .zip(c.resource.prepared_layout.as_ref())

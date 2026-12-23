@@ -1,6 +1,7 @@
 use crate::{
-    Bounds, ElementId, TextMeasure, TextRequest, TextWidth, Ui, UiError, View, id::IdMap,
-    ui::VisibleContent,
+    Bounds, ElementId, TextMeasure, TextRequest, TextWidth, Ui, UiError, View,
+    id::IdMap,
+    ui::{VisibleContent, VisibleText},
 };
 use rxui_draw::{
     CornerRadii, FontFamily, FontSlant, GraphicsContext, Painter, PreparedText, Rect, RenderFormat,
@@ -43,6 +44,10 @@ struct TextResource {
     prepared_cut: Option<ellipsis::Cut>,
     /// Source text hidden by the latest layout.
     cut: Option<ellipsis::Cut>,
+    /// Glyph geometry is withheld while the laid-out text cannot reach its clip.
+    deferred: bool,
+    /// Height of the text whose geometry is withheld.
+    deferred_height: f32,
     raster_scale: f32,
     raster_phase: Option<[f32; 2]>,
     prepared_width: f32,
@@ -211,13 +216,23 @@ impl TextResource {
             None => self.chunks.as_ref()?.ink,
         }
     }
-    /// Whether drawable geometry exists for the current layout.
+    /// Whether the current layout has drawable geometry, or needs none off screen.
     fn ready(&self) -> bool {
-        self.prepared.is_some() || self.chunks.as_ref().is_some_and(|c| c.prepared())
+        self.prepared.is_some()
+            || self.deferred
+            || self.chunks.as_ref().is_some_and(|c| c.prepared())
     }
     fn atlas_full(&self) -> bool {
         self.prepared.as_ref().is_some_and(|p| p.atlas_full())
             || self.chunks.as_ref().is_some_and(|c| c.atlas_full())
+    }
+    /// Keeps a layout for interaction without glyph geometry.
+    fn defer(&mut self, layout: Arc<TextLayout>) {
+        self.prepared = None;
+        self.deferred_height = layout.size()[1];
+        self.prepared_layout = Some(layout);
+        self.raster_phase = None;
+        self.deferred = true;
     }
     /// Selection rectangles with the index of the drawable part each lies in.
     fn selection_rects(
@@ -330,6 +345,28 @@ fn text_ink_visible<T: View>(
         || ui.text_shadow(id).is_some_and(|(shadow, _)| {
             ink_intersects(ink, shadow.origin(origin), extent.clip, scale)
         })
+}
+/// Whether text laid out at `origin` is too far above or below its clip to paint.
+/// Two ems cover glyph overhang, which is unknown before geometry is prepared.
+#[inline]
+fn text_out_of_reach(
+    height: f32,
+    request: &TextRequest<'_>,
+    origin: [f32; 2],
+    clip: Bounds,
+    shadow: Option<crate::TextShadow>,
+) -> bool {
+    let em = request
+        .spans
+        .iter()
+        .filter_map(|span| span.font_size)
+        .fold(request.font_size, f32::max);
+    let misses = |origin: [f32; 2]| {
+        origin[1] - 2. * em >= clip.y + clip.height || origin[1] + height + 2. * em <= clip.y
+    };
+    clip.width <= 0.
+        || clip.height <= 0.
+        || (misses(origin) && shadow.is_none_or(|shadow| misses(shadow.origin(origin))))
 }
 fn text_ink_at(ink: Rect, origin: [f32; 2]) -> Bounds {
     Bounds {
@@ -636,9 +673,14 @@ impl UiPainter {
                     );
                 }
             }
-            let request = match ui.visible_content(id) {
+            let VisibleText {
+                request,
+                origin,
+                clip,
+                shadow,
+            } = match ui.visible_content(id) {
                 None => continue,
-                Some(VisibleContent::Text(request)) => request,
+                Some(VisibleContent::Text(text)) => text,
                 Some(content) => {
                     match content {
                         VisibleContent::Image => images.push(id),
@@ -650,7 +692,6 @@ impl UiPainter {
                 }
             };
             let width = text_width(request.width).unwrap_or_default();
-            let origin = ui.text_origin(id, false).ok_or(UiError::InvalidGeometry)?;
             let phase = raster_phase(origin, raster_scale);
             // Only an empty input shows a placeholder.
             if request.text.is_empty()
@@ -693,6 +734,14 @@ impl UiPainter {
                 atlas_full |= entry.resource.atlas_full();
             }
             let resource = self.texts.entry(id).or_default();
+            if resource.deferred
+                && resource.prepared_revision == request.revision
+                && resource.prepared_width == width
+                && resource.font_generation == self.generation
+                && text_out_of_reach(resource.deferred_height, &request, origin, clip, shadow)
+            {
+                continue;
+            }
             let phase_current = resource.raster_phase == Some(phase)
                 || !text_ink_visible(ui, id, resource, origin, raster_scale);
             let current = resource.prepared_revision == request.revision
@@ -706,15 +755,16 @@ impl UiPainter {
                 continue;
             }
             if resource.chunked(&request) {
-                let clip = ui.ink_extent(id).ok_or(UiError::InvalidGeometry)?.clip;
+                resource.deferred = false;
                 let chunks = resource.chunks.as_mut().unwrap();
                 chunks.layout(&mut self.fonts, &self.families, request, self.generation)?;
                 chunks.prepare(
                     &mut self.painter,
                     raster_scale,
+                    &request,
                     origin,
                     clip,
-                    ui.text_shadow(id).map(|(shadow, _)| shadow),
+                    shadow,
                 )?;
                 atlas_full |= chunks.atlas_full();
                 resource.prepared_revision = request.revision;
@@ -738,14 +788,21 @@ impl UiPainter {
             {
                 resource.prepared = None;
                 resource.prepared_layout = None;
+                resource.prepared_width = width;
+                if text_out_of_reach(layout.size()[1], &request, origin, clip, shadow) {
+                    resource.defer(layout);
+                    resource.prepared_revision = request.revision;
+                    resource.font_generation = self.generation;
+                    continue;
+                }
                 let prepared = self
                     .painter
                     .prepare_text(&layout, raster_options(origin, raster_scale))?;
+                resource.deferred = false;
                 resource.prepared = Some(prepared);
                 resource.prepared_layout = Some(layout);
                 resource.raster_scale = raster_scale;
                 resource.raster_phase = Some(phase);
-                resource.prepared_width = width;
             }
             // Hidden text can change while the layout stays the same.
             resource.prepared_cut = resource.cut;
@@ -947,7 +1004,7 @@ impl UiPainter {
             }
             match ui.visible_content(id) {
                 None | Some(VisibleContent::Other) => {}
-                Some(VisibleContent::Text(request)) => {
+                Some(VisibleContent::Text(VisibleText { request, .. })) => {
                     let resource = self.texts.get(&id).ok_or(UiError::InvalidGeometry)?;
                     if !resource.ready()
                         || resource.prepared_revision != request.revision
@@ -1427,7 +1484,7 @@ impl UiPainter {
                             paint.draw_text_mask(prepared, TextDraw::new(origin).color(color))?;
                         }
                         paint.draw_text(prepared, TextDraw::new(origin).color(color))?;
-                    } else {
+                    } else if !resource.deferred {
                         // Only chunks overlapping the clip record draws.
                         let chunks = resource.chunks.as_ref().ok_or(UiError::InvalidGeometry)?;
                         if let Some(([x, y], color)) = text_shadow {

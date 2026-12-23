@@ -2,7 +2,8 @@
 //! change, `Ui::prepare` and `UiPainter::prepare`, as the native host runs them for
 //! one frame. Encoding, submission and presentation are not timed, except in
 //! `idle_encode`, which adds CPU encoding of the composed frame.
-//! Pass `--accessibility` to add an AccessKit update after each frame. Set
+//! Pass `--accessibility` to add an AccessKit update after each frame, and case names
+//! to run only those cases. Set
 //! `RXUI_BENCH_LOOP=<operation>` to repeat one 1,000-row operation forever, for
 //! attaching a sampling profiler.
 use rxui::{
@@ -56,7 +57,35 @@ impl View for App {
             .child(scroll_area(self.rows.clone()))
     }
 }
+/// Paragraphs that wrap, for live window resizing.
+struct Prose(usize);
+impl View for Prose {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let text = "The quick brown fox jumps over the lazy dog. ".repeat(6);
+        column()
+            .fill_width()
+            .fill_height()
+            .scroll_y()
+            .children((0..self.0).map(|i| label(format!("{i}: {text}")).key(i)))
+    }
+}
+/// A select's popup list, which mounts every option.
+struct Choices(usize);
+impl View for Choices {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column()
+            .size(800., 600.)
+            .child(select(cx).options((0..self.0).map(|i| choice(i, format!("Option {i}")))))
+    }
+}
 fn sample(case: &str, count: usize, mut f: impl FnMut()) {
+    let only: Vec<_> = std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with("--"))
+        .collect();
+    if !only.is_empty() && !only.iter().any(|only| only == case) {
+        return;
+    }
     if let Ok(only) = std::env::var("RXUI_BENCH_LOOP") {
         if only == case && count == 1000 {
             loop {
@@ -65,19 +94,41 @@ fn sample(case: &str, count: usize, mut f: impl FnMut()) {
         }
         return;
     }
-    for _ in 0..20 {
+    // Slow cases take fewer iterations so that a whole run stays short.
+    let start = Instant::now();
+    f();
+    f();
+    let iterations = if start.elapsed() > Duration::from_millis(2) {
+        2
+    } else {
+        20
+    };
+    for _ in 0..iterations {
         f();
     }
     let mut times = Vec::new();
     for _ in 0..20 {
         let start = Instant::now();
-        for _ in 0..20 {
+        for _ in 0..iterations {
             f();
         }
-        times.push(start.elapsed().as_secs_f64() * 1e6 / 20.);
+        times.push(start.elapsed().as_secs_f64() * 1e6 / f64::from(iterations));
     }
     times.sort_by(f64::total_cmp);
-    println!("{case},{count},20,20,{:.3},{:.3}", times[10], times[18]);
+    println!(
+        "{case},{count},20,{iterations},{:.3},{:.3}",
+        times[10], times[18]
+    );
+}
+fn painter(graphics: &GraphicsContext) -> UiPainter {
+    let mut painter = UiPainter::with_graphics(graphics);
+    painter
+        .fonts_mut()
+        .load_font_shared(std::sync::Arc::<[u8]>::from(
+            include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice(),
+        ))
+        .unwrap();
+    painter
 }
 fn main() {
     let accessibility = std::env::args().any(|a| a == "--accessibility");
@@ -89,7 +140,7 @@ fn main() {
         .unwrap();
     let format = target.render_format();
     println!("operation,rows,samples,iterations_per_sample,median_us,p95_us");
-    for count in [100, 1000] {
+    for count in [100, 1000, 10_000] {
         let mut runtime = Runtime::new();
         let root = runtime.update(|cx| {
             let rows = cx.new(|_| Rows {
@@ -103,13 +154,7 @@ fn main() {
             })
         });
         let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
-        let mut painter = UiPainter::with_graphics(&graphics);
-        painter
-            .fonts_mut()
-            .load_font_shared(std::sync::Arc::<[u8]>::from(
-                include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice(),
-            ))
-            .unwrap();
+        let mut painter = painter(&graphics);
         let mut tree = AccessKitTree::new();
         let mut time = Duration::ZERO;
         let mut frame = |runtime: &mut Runtime, ui: &mut Ui<App>, painter: &mut UiPainter| {
@@ -175,6 +220,32 @@ fn main() {
             direction = -direction;
             frame(&mut runtime, &mut ui, &mut painter);
         });
+        // Ten wheel events before one redraw, each prepared as the native host does.
+        sample("wheel_burst_10", count, || {
+            for _ in 0..10 {
+                let delta = [0., direction * 24.];
+                ui.wheel(&mut runtime, rows[0], delta, Modifiers::default())
+                    .unwrap();
+                if ui.needs_prepare(&runtime).unwrap() {
+                    ui.prepare(&mut runtime, [800., 600.], &mut painter)
+                        .unwrap();
+                }
+            }
+            direction = -direction;
+            frame(&mut runtime, &mut ui, &mut painter);
+        });
+        sample("add_or_remove_row", count, || {
+            runtime.update(|cx| {
+                list.update(cx, |rows, _| {
+                    rows.count = if rows.count == count {
+                        count + 1
+                    } else {
+                        count
+                    }
+                })
+            });
+            frame(&mut runtime, &mut ui, &mut painter);
+        });
         let input = ui
             .elements()
             .find(|e| e.kind == ElementType::TextInput)
@@ -211,5 +282,57 @@ fn main() {
         });
         runtime.update(|cx| root.update(cx, |app, _| app.animate = false));
         frame(&mut runtime, &mut ui, &mut painter);
+    }
+    for count in [100, 1000] {
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| Prose(count)));
+        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        let mut painter = painter(&graphics);
+        let mut tree = AccessKitTree::new();
+        let mut width = 600.;
+        // Every step has a new width, as a dragged window edge does.
+        sample("resize_wrapped", count, || {
+            width = if width >= 1000. { 600. } else { width + 1. };
+            ui.prepare(&mut runtime, [width, 600.], &mut painter)
+                .unwrap();
+            painter.prepare(&ui, &format, 1.).unwrap();
+            if accessibility {
+                black_box(tree.update(&ui, "Benchmark", 1.).unwrap());
+            }
+        });
+    }
+    for count in [100, 1000] {
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| Choices(count)));
+        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        let mut painter = painter(&graphics);
+        let mut tree = AccessKitTree::new();
+        let mut frame = |runtime: &mut Runtime, ui: &mut Ui<Choices>, painter: &mut UiPainter| {
+            ui.prepare(runtime, [800., 600.], painter).unwrap();
+            painter.prepare(ui, &format, 1.).unwrap();
+            if accessibility {
+                black_box(tree.update(ui, "Benchmark", 1.).unwrap());
+            }
+        };
+        frame(&mut runtime, &mut ui, &mut painter);
+        let trigger = ui
+            .elements()
+            .find(|e| e.kind == ElementType::Button)
+            .unwrap()
+            .id;
+        assert!(ui.focus(trigger));
+        sample("popup_open_close", count, || {
+            for key in [KeyboardKey::ArrowDown, KeyboardKey::Escape] {
+                let event = KeyEvent {
+                    key,
+                    physical_key: Default::default(),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                };
+                assert!(ui.key(&mut runtime, event).unwrap().changed);
+                frame(&mut runtime, &mut ui, &mut painter);
+            }
+        });
     }
 }

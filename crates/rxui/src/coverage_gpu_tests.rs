@@ -211,12 +211,13 @@ fn phased_chunks_placeholders_and_input_scroll_use_their_own_origins() {
         let chunks = painter.texts[&id].chunks.as_ref().unwrap();
         assert!(chunks.list.len() > 1);
         for chunk in &chunks.list {
+            // Chunks below the viewport wait for geometry until they approach it.
             assert_eq!(
                 chunk.resource.raster_phase,
-                Some(raster_phase([origin[0], origin[1] + chunk.top], 2.))
+                (!chunk.resource.deferred)
+                    .then(|| raster_phase([origin[0], origin[1] + chunk.top], 2.))
             );
         }
-        let initial_bytes = painter.painter.text().stats().geometry_bytes;
         // The second move preserves the base phase but reveals different chunks.
         // Their deferred phase preparation must still run.
         for top in [-200.125, -400.125] {
@@ -235,9 +236,9 @@ fn phased_chunks_placeholders_and_input_scroll_use_their_own_origins() {
                 })
             });
             ui.prepare(&mut runtime, [64.; 2], &mut painter).unwrap();
-            let before = painter.painter.text().stats().geometry_bytes;
             painter.prepare(&ui, &target.render_format(), 2.).unwrap();
-            assert!(painter.painter.text().stats().geometry_bytes - before < initial_bytes);
+            let list = &painter.texts[&id].chunks.as_ref().unwrap().list;
+            assert!(list.iter().any(|chunk| chunk.resource.deferred));
             let origin = ui.text_origin(id, false).unwrap();
             let clip = ui.ink_extent(id).unwrap().clip;
             for chunk in &painter.texts[&id].chunks.as_ref().unwrap().list {
@@ -310,5 +311,105 @@ fn phased_chunks_placeholders_and_input_scroll_use_their_own_origins() {
             &layout,
             painter.texts[&id].prepared_layout.as_ref().unwrap()
         ));
+    });
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn text_without_geometry_never_has_ink_in_its_clip_while_resizing_and_scrolling() {
+    pollster::block_on(async {
+        let graphics = GraphicsContext::headless().await.unwrap();
+        let target = graphics
+            .create_framebuffer(FramebufferOptions::new(64, 64))
+            .unwrap();
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| {
+            cx.new(|_| {
+                Page(
+                    column()
+                        .fill_width()
+                        .fill_height()
+                        .scroll_y()
+                        .children((0..200).map(|i| {
+                            let text = label(format!("Áj Áj wrapped row {i}")).key(i);
+                            match i % 5 {
+                                // Ink reaches far outside these boxes.
+                                0 => text.height(2.),
+                                1 => text
+                                    .height(1.)
+                                    .text_shadow(TextShadow::new([0., 0., 0., 1.]).offset(0., 40.)),
+                                2 => text.padding_y(60.),
+                                _ => text,
+                            }
+                        }))
+                        .child(label("chunked row\n".repeat(60)).key("chunks")),
+                )
+            })
+        });
+        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        let mut painter = painter(&graphics);
+        let format = target.render_format();
+        ui.prepare(&mut runtime, [64.; 2], &mut painter).unwrap();
+        painter.prepare(&ui, &format, 2.).unwrap();
+        let bytes = |painter: &mut UiPainter| painter.painter().text().stats().geometry_bytes;
+        let first = bytes(&mut painter);
+        let mut withheld = 0;
+        for step in 0..60 {
+            let width = 64. + (step % 7) as f32;
+            ui.prepare(&mut runtime, [width, 64.], &mut painter)
+                .unwrap();
+            ui.scroll([8., 8.], [0., if step < 50 { 37.3 } else { 900. }])
+                .unwrap();
+            painter.prepare(&ui, &format, 2.).unwrap();
+            painter.validate_resources(&ui, 2.).unwrap();
+            let mut hidden = Vec::new();
+            for (&id, text) in &painter.texts {
+                let origin = ui.text_origin(id, false).unwrap();
+                let clip = ui.ink_extent(id).unwrap().clip;
+                let shadow = ui.text_shadow(id).map(|(shadow, _)| shadow);
+                let mut check = |resource: &TextResource, top: f32| {
+                    let origin = [origin[0], origin[1] + top];
+                    if resource.deferred {
+                        assert!(resource.prepared.is_none());
+                        hidden.push((
+                            resource.prepared_layout.clone().unwrap(),
+                            origin,
+                            clip,
+                            shadow,
+                        ));
+                    } else {
+                        assert!(resource.prepared.is_some());
+                    }
+                };
+                match &text.chunks {
+                    Some(chunks) => {
+                        for chunk in &chunks.list {
+                            check(&chunk.resource, chunk.top);
+                        }
+                    }
+                    None => check(text, 0.),
+                }
+            }
+            withheld += hidden.len();
+            // Preparing every row here is slow, so check the geometry of some steps.
+            if step % 6 != 0 {
+                continue;
+            }
+            for (layout, origin, clip, shadow) in hidden {
+                let text = painter
+                    .painter()
+                    .prepare_text(&layout, raster_options(origin, 2.))
+                    .unwrap();
+                let ink = text.ink_bounds().unwrap();
+                assert!(!ink_intersects(ink, origin, clip, 2.));
+                assert!(shadow.is_none_or(|s| !ink_intersects(ink, s.origin(origin), clip, 2.)));
+            }
+        }
+        assert!(withheld > 60 * 150, "most rows are off screen: {withheld}");
+        // A new width re-prepares the few visible rows, not all of them.
+        let before = bytes(&mut painter);
+        ui.prepare(&mut runtime, [90., 64.], &mut painter).unwrap();
+        painter.prepare(&ui, &format, 2.).unwrap();
+        assert!(bytes(&mut painter) - before <= first);
     });
 }

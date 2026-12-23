@@ -664,10 +664,19 @@ pub(crate) struct InkExtent {
     /// Extent of a visible focus ring, which can reach outside `bounds`.
     pub(crate) focus: Option<Bounds>,
 }
+/// Text of one visible node with its placement, read in one lookup.
+#[cfg(feature = "rendering")]
+pub(crate) struct VisibleText<'a> {
+    pub(crate) request: TextRequest<'a>,
+    /// Final logical origin; see [`Ui::text_origin`].
+    pub(crate) origin: [f32; 2],
+    pub(crate) clip: Bounds,
+    pub(crate) shadow: Option<crate::TextShadow>,
+}
 /// Painter-relevant content of one visible node; see [`Ui::visible_content`].
 #[cfg(feature = "rendering")]
 pub(crate) enum VisibleContent<'a> {
-    Text(TextRequest<'a>),
+    Text(VisibleText<'a>),
     Image,
     Custom,
     Other,
@@ -2621,12 +2630,18 @@ impl<T: View> Ui<T> {
     /// What `UiPainter::prepare` needs from a visible node, without building its
     /// `ElementInfo`. `None` for hidden or removed nodes.
     #[cfg(feature = "rendering")]
+    #[inline]
     pub(crate) fn visible_content(&self, id: ElementId) -> Option<VisibleContent<'_>> {
         let node = self.painted_node(id).filter(|n| n.visible)?;
         Some(match &node.element.kind {
             ElementKind::Image(_) => VisibleContent::Image,
             ElementKind::Custom(_) => VisibleContent::Custom,
-            _ if node.displayed_text().is_some() => VisibleContent::Text(node.text_request()),
+            _ if node.displayed_text().is_some() => VisibleContent::Text(VisibleText {
+                request: node.text_request(),
+                origin: Self::node_text_origin(node, false),
+                clip: node.clip_bounds,
+                shadow: node.element.text_shadow,
+            }),
             _ => VisibleContent::Other,
         })
     }
@@ -2634,7 +2649,11 @@ impl<T: View> Ui<T> {
     #[cfg(feature = "rendering")]
     pub(crate) fn text_origin(&self, id: ElementId, placeholder: bool) -> Option<[f32; 2]> {
         let node = self.painted_node(id).filter(|n| n.visible)?;
-        Some([
+        Some(Self::node_text_origin(node, placeholder))
+    }
+    #[cfg(feature = "rendering")]
+    fn node_text_origin(node: &Node, placeholder: bool) -> [f32; 2] {
+        [
             node.content_bounds.x
                 - if placeholder {
                     0.
@@ -2649,7 +2668,7 @@ impl<T: View> Ui<T> {
                     }
                     _ => 0.,
                 },
-        ])
+        ]
     }
     #[cfg(feature = "rendering")]
     pub(crate) fn text_shadow(&self, id: ElementId) -> Option<(crate::TextShadow, Color)> {
