@@ -107,7 +107,7 @@ install Tokio or a network runtime.
 
 The default desktop host creates two async workers and two separate blocking
 workers when run begins. It uses async-executor to poll futures; `rxui::sleep`
-uses async-io's timer. Blocking jobs do not occupy async polling threads. The
+uses futures-timer's shared timer thread. Blocking jobs do not occupy async polling threads. The
 headless runtime can call `configure_tasks(executor, wake)` once and deliver ready
 results using `poll_tasks()` on the UI thread, followed by its normal `flush()`.
 

@@ -504,10 +504,10 @@ impl Drop for Scheduling<'_> {
     }
 }
 
-/// Asynchronous desktop delay driven by the timer reactor, without UI polling.
+/// Asynchronous desktop delay driven by a shared timer thread, without UI polling.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn sleep(duration: Duration) {
-    async_io::Timer::after(duration).await;
+    futures_timer::Delay::new(duration).await;
 }
 
 /// Fixed-size desktop worker pools: async polling and blocking work use separate

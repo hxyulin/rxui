@@ -233,7 +233,7 @@ mod platform {
                 }
             },
             async {
-                async_io::Timer::after(Duration::from_millis(300)).await;
+                futures_timer::Delay::new(Duration::from_millis(300)).await;
                 SystemPreferences::default()
             },
         ))
