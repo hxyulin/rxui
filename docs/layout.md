@@ -54,6 +54,101 @@ each see their own size.
 While a window is dragged, a view that reads the size is evaluated for every new
 size. Read it in a small component, not in a root view that describes everything.
 
+## Containers: content chosen from its own size
+
+A container builds its content from the size its parent gives it. The same row can
+be compact in a narrow dock and full in a wide window:
+
+```rust
+impl View for Signals {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        virtual_list(self.rows.len(), 28., &self.scroll, cx, |index| {
+            cx.container_width(
+                |width| width < 320.,
+                move |this, compact, cx| {
+                    let signal = &this.rows[index];
+                    let line = row().child(label(signal.name.clone()));
+                    if *compact {
+                        line
+                    } else {
+                        line.child(label(signal.unit.clone())).child(signal.trend(cx))
+                    }
+                },
+            )
+        })
+    }
+}
+```
+
+| Method | Selects from | Size of the container |
+| --- | --- | --- |
+| `cx.container_width(select, build)` | the content-box width | the width ignores the content, the height follows it |
+| `cx.container_size(select, build)` | the content-box `[width, height]` | neither axis depends on the content |
+
+The first closure reduces the size to the value that the content depends on. The
+second describes the content for that value. It gets the current view state, so
+closures capture keys or indices rather than data. Both closures are `'static`.
+
+`build` runs again only when the selected value changes, when the view around it is
+evaluated, or when something `build` read changes. Select a breakpoint or a rounded
+size where possible. With `|width| width` the content is rebuilt for every pixel of
+a drag; with a breakpoint, only when the width crosses it.
+
+### Sizing a container
+
+Content never widens a container, so its width has to come from outside. The
+defaults are `fill_width()`, and also `fill_height()` for `container_size`. Change
+them with the sizing builders on the returned element:
+
+- Beside siblings in a row, use `.flex_grow(1.).flex_basis(0.)`.
+- A parent that shrinks to fit its content gives a container only the width of its
+  other children, or zero. Give the parent or the container a width.
+- `container_size` in a parent without a definite height is zero high. Set a height.
+
+A container with a definite height passes it on, so content can use `fill_height()`.
+Content that is larger than its container overflows it, as in other elements. Row
+slots of virtual lists, split panes, docked panels and popovers with a width all
+provide a definite width.
+
+### When content is built
+
+Containers settle inside `Ui::prepare`, before bounds, scroll offsets and measured
+row heights are published:
+
+1. The tree is laid out. New containers are empty, others hold their previous content.
+2. The outermost containers whose value changed, or whose builder is new, are built.
+3. The layout is brought up to date. If that affects further containers, repeat.
+
+`build` therefore only sees sizes that were just laid out, and no painted frame, the
+first included, shows content for another size. A container is normally built at most
+once per preparation. Each level of nesting that has to be built adds one layout
+pass. A resize that changes no value costs one layout and one `select` per container.
+An idle preparation checks each container for changes and does nothing else. Views
+without containers skip all of this.
+
+One case has no stable answer. Content height can change the width of its own
+container through a wrapping column or an aspect ratio. A container that would be
+built a fourth time for this reason keeps its content, laid out at its actual size,
+until the next layout. Preparation succeeds, and idle frames do not change it. Set
+the width, or use `container_size`, to remove the feedback.
+
+Between frames, text events update the content for the last laid-out size, as they do
+for other views. Containers below a `Display::None` element, such as the hidden tabs
+of `TabContentPolicy::KeepMounted`, are built when they are shown.
+
+### State and identity
+
+The content is a separate placement of the same view. Listeners reach the view as
+usual. `use_state` and `animate` inside `build` belong to the container and last as
+long as it does, whichever variant is shown. Compact and full variants reconcile like
+two descriptions of one view: give shared elements the same keys and structure to keep
+their focus and editing state. State read only inside `build` rebuilds only that
+container.
+
+An owner that changes on every step of a splitter drag rebuilds its containers on
+every step, because their builders are new. Put the panes in their own entities to
+avoid that.
+
 ## Stacked and positioned content
 
 ```rust

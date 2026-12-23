@@ -353,7 +353,7 @@ impl<T> ReadContext for Context<'_, T> {
 /// no application-mutation Deref, so evaluation cannot update state through it.
 pub struct ViewContext<'a, T: 'static> {
     pub(crate) runtime: &'a Rc<RuntimeInner>,
-    owner: WeakEntity<T>,
+    pub(crate) owner: WeakEntity<T>,
     mount: Weak<MountLife>,
     id: MountId,
     pub(crate) dependencies: RefCell<HashSet<EntityId>>,

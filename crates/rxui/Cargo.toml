@@ -148,6 +148,11 @@ name = "layout"
 harness = false
 required-features = ["layout"]
 
+[[bench]]
+name = "containers"
+harness = false
+required-features = ["layout"]
+
 [[example]]
 name = "opacity_window"
 required-features = ["native"]

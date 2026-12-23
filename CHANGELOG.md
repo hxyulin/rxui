@@ -31,6 +31,11 @@ version may contain breaking changes. The independently versioned
 - `CommandAction::checked` and `radio`, shown by menus including native ones.
 - `KeyInput::target_bounds`, for placing a menu asked for by key.
 - `SemanticRole::MenuBar`, `MenuItemCheckBox` and `MenuItemRadio`.
+- `ViewContext::window_size` gives a view the logical window size, and evaluates the
+  view again when it changes.
+- `ViewContext::container_width` and `container_size` build content from the size of
+  its container, without a frame for the wrong size. See
+  [containers](docs/layout.md#containers-content-chosen-from-its-own-size).
 
 ### Changed
 
@@ -51,6 +56,8 @@ version may contain breaking changes. The independently versioned
 
 - Focus that a closing popover returns to its owner no longer notifies that owner's
   focus listeners as a fresh entry.
+- Mounting a row that is a view no longer evaluates its virtual list again, and a
+  measured list of such rows no longer fails when its height estimates are poor.
 - `rxui-draw` compiles for `wasm32`: upload buffers are released after submitted
   work completes without requiring them to be `Send`.
 

@@ -534,6 +534,10 @@ pub enum PointerEvent {
 pub(crate) trait Component {
     fn entity_id(&self) -> crate::EntityId;
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError>;
+    /// Set when the content is built from the element's own laid-out size.
+    fn container(&self) -> Option<&dyn container_dispatch::Container> {
+        None
+    }
 }
 pub(crate) struct ViewEntity<T: View>(pub Entity<T>);
 impl<T: View> Component for ViewEntity<T> {
@@ -548,6 +552,7 @@ pub(crate) trait MountedView {
     fn mount_id(&self) -> crate::MountId;
     fn dirty(&self, runtime: &Runtime) -> Result<bool, AccessError>;
     fn evaluate(&self, runtime: &mut Runtime) -> Result<Element, UiError>;
+    fn as_any(&self) -> &dyn std::any::Any;
 }
 /// Placement values a view read during its last evaluation.
 #[derive(Default)]
@@ -597,6 +602,9 @@ impl<T: View> MountedView for Mount<T> {
     fn evaluate(&self, runtime: &mut Runtime) -> Result<Element, UiError> {
         runtime.evaluate_checked(self, describe)
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 fn kind(element: &Element) -> ElementType {
     match element.kind {
@@ -644,7 +652,9 @@ fn disabled_kind(element: &Element) -> bool {
 }
 fn compatible(old: &Element, new: &Element) -> bool {
     match (&old.kind, &new.kind) {
-        (ElementKind::Component(a), ElementKind::Component(b)) => a.entity_id() == b.entity_id(),
+        (ElementKind::Component(a), ElementKind::Component(b)) => {
+            a.entity_id() == b.entity_id() && a.container().is_some() == b.container().is_some()
+        }
         (ElementKind::Custom(a), ElementKind::Custom(b)) => {
             std::any::Any::type_id(a.as_any()) == std::any::Any::type_id(b.as_any())
         }
@@ -688,6 +698,7 @@ pub(crate) struct Node {
     layout: NodeId,
     children: Vec<ElementId>,
     mounted: Option<Box<dyn MountedView>>,
+    container: Option<Box<container_dispatch::State>>,
     pub(crate) bounds: Bounds,
     pub(crate) content_bounds: Bounds,
     pub(crate) visible: bool,
@@ -969,6 +980,18 @@ fn compute_layout(
     taffy.compute_layout_with_measure(root, available, measure)
 }
 
+/// Which layout roots a pass computed.
+#[derive(Clone, Copy, Default)]
+struct LaidOut {
+    root: bool,
+    overlay: bool,
+}
+impl LaidOut {
+    fn any(self) -> bool {
+        self.root || self.overlay
+    }
+}
+
 /// One retained UI placement, with keyed reconciliation and Taffy flex layout.
 /// It owns no window, fonts, device, event loop, or executor. Prepare before routing
 /// geometry-based input, and flush Runtime effects at the host's update boundary.
@@ -1019,6 +1042,9 @@ pub struct Ui<T: View> {
     stats: UiStats,
     active_views: Vec<crate::EntityId>,
     component_nodes: Vec<ElementId>,
+    /// Containers, whose content is built after their size is known. A container is
+    /// always listed after the containers around it.
+    container_nodes: Vec<ElementId>,
     editor_nodes: Vec<ElementId>,
     editing_restore_nodes: Vec<ElementId>,
     editing_commands: std::rc::Rc<std::cell::RefCell<Vec<editing_transfer::CaptureCommand>>>,
@@ -1091,6 +1117,7 @@ impl<T: View> Ui<T> {
             stats: UiStats::default(),
             active_views: Vec::new(),
             component_nodes: Vec::new(),
+            container_nodes: Vec::new(),
             editor_nodes: Vec::new(),
             editing_restore_nodes: Vec::new(),
             editing_commands: Default::default(),
@@ -1173,7 +1200,8 @@ impl<T: View> Ui<T> {
     /// Current component placement identities, including the root. Native hosts use
     /// these to resolve the source window for a bound listener's update context.
     pub fn mount_ids(&self) -> impl Iterator<Item = crate::MountId> + '_ {
-        std::iter::once(self.owner.id()).chain(self.component_nodes.iter().filter_map(|id| {
+        let nodes = self.component_nodes.iter().chain(&self.container_nodes);
+        std::iter::once(self.owner.id()).chain(nodes.filter_map(|id| {
             self.nodes
                 .get(id)?
                 .mounted
@@ -1241,7 +1269,7 @@ impl<T: View> Ui<T> {
                 return Ok(true);
             }
         }
-        Ok(false)
+        self.containers_pending(runtime)
     }
     /// Invalidates geometry after a viewport/DPI lifecycle change. State and retained
     /// identities survive, but geometry-based input waits for successful preparation.
@@ -1358,7 +1386,7 @@ impl<T: View> Ui<T> {
         let resized = self.window_size != viewport;
         if resized {
             self.window_size = viewport;
-            for id in &self.component_nodes {
+            for id in self.component_nodes.iter().chain(&self.container_nodes) {
                 if let Some(node) = self.nodes.get_mut(id) {
                     node.needs_evaluation |= node.reads.window;
                 }
@@ -1369,11 +1397,11 @@ impl<T: View> Ui<T> {
         self.snapshot_overlay_focus();
         let focus_anchor = self.tab_anchor();
         let evaluated = self.stats.component_evaluations;
-        self.refresh_descriptions(runtime, force_evaluation)?;
+        self.refresh_descriptions(runtime, force_evaluation, Builds::None)?;
         self.resolve_styles()?;
         self.cancel_invalid_capture();
         if self.flush_input_cancellations(runtime)? {
-            self.refresh_descriptions(runtime, false)?;
+            self.refresh_descriptions(runtime, false, Builds::None)?;
             self.resolve_styles()?;
         }
         self.refresh_images(evaluated != self.stats.component_evaluations)?;
@@ -1390,11 +1418,14 @@ impl<T: View> Ui<T> {
                 }
             }
         }
-        let mut laid_out = false;
-        let layout_root = self.nodes[&root].layout;
-        if self.viewport != Some(viewport) || self.taffy.dirty(layout_root)? {
-            laid_out = true;
-            self.layout_subtree(layout_root, viewport, measurer)?;
+        // Until bounds follow the new layout, a retry has to lay out again.
+        let resized = self.viewport.take() != Some(viewport);
+        let mut laid_out = self.layout_roots(root, viewport, resized, measurer)?;
+        if !self.container_nodes.is_empty() {
+            laid_out =
+                self.settle_containers(runtime, root, viewport, before_focus, laid_out, measurer)?;
+        }
+        if laid_out.root {
             self.update_bounds(
                 root,
                 [0., 0.],
@@ -1406,18 +1437,6 @@ impl<T: View> Ui<T> {
                     height: viewport[1],
                 },
             )?;
-        }
-        let portals = self
-            .overlays
-            .as_ref()
-            .map(|s| s.roots.clone())
-            .unwrap_or_default();
-        for id in portals {
-            let layout = self.nodes[&id].layout;
-            if self.viewport != Some(viewport) || self.taffy.dirty(layout)? {
-                laid_out = true;
-                self.layout_subtree(layout, viewport, measurer)?;
-            }
         }
         self.refresh_overlay_bounds(viewport)?;
         self.dismiss_unavailable_overlays(runtime)?;
@@ -1434,7 +1453,7 @@ impl<T: View> Ui<T> {
         }
         self.refresh_links(measurer)?;
         self.refresh_accessibility_handles();
-        if self.active_reveal_evaluations != self.stats.component_evaluations || laid_out {
+        if self.active_reveal_evaluations != self.stats.component_evaluations || laid_out.any() {
             let active: IdMap<_, _> = self
                 .order
                 .iter()
@@ -1465,6 +1484,34 @@ impl<T: View> Ui<T> {
         self.geometry_ready = true;
         self.needs_evaluation = false;
         Ok(())
+    }
+    /// Lays out the root and every overlay whose layout is stale, or all of them.
+    fn layout_roots(
+        &mut self,
+        root: ElementId,
+        viewport: [f32; 2],
+        all: bool,
+        measurer: &mut impl TextMeasure,
+    ) -> Result<LaidOut, UiError> {
+        let mut laid_out = LaidOut::default();
+        let layout = self.nodes[&root].layout;
+        if all || self.taffy.dirty(layout)? {
+            laid_out.root = true;
+            self.layout_subtree(layout, viewport, measurer)?;
+        }
+        let portals = self
+            .overlays
+            .as_ref()
+            .map(|s| s.roots.clone())
+            .unwrap_or_default();
+        for id in portals {
+            let layout = self.nodes[&id].layout;
+            if all || self.taffy.dirty(layout)? {
+                laid_out.overlay = true;
+                self.layout_subtree(layout, viewport, measurer)?;
+            }
+        }
+        Ok(laid_out)
     }
     fn layout_subtree(
         &mut self,
@@ -1619,6 +1666,7 @@ impl<T: View> Ui<T> {
         &mut self,
         runtime: &mut Runtime,
         force_evaluation: bool,
+        builds: Builds,
     ) -> Result<(), UiError> {
         profiling::scope!("rxui::evaluate_views");
         self.capture_editing_commands();
@@ -1647,6 +1695,7 @@ impl<T: View> Ui<T> {
             }
             index += 1;
         }
+        self.build_containers(runtime, builds)?;
         if before != self.stats.component_evaluations {
             self.composed_buttons.retain(|id| {
                 self.nodes.get(id).is_some_and(|n| {
@@ -1714,6 +1763,7 @@ impl<T: View> Ui<T> {
             }
         }
         if let ElementKind::Component(component) = &element.kind
+            && component.container().is_none()
             && self.active_views.contains(&component.entity_id())
         {
             return Err(UiError::RecursiveComponent(component.entity_id()));
@@ -1890,8 +1940,18 @@ impl<T: View> Ui<T> {
             } else {
                 None
             };
+            let container = match &element.kind {
+                ElementKind::Component(component) if component.container().is_some() => {
+                    Some(Box::default())
+                }
+                _ => None,
+            };
             let ancestors = if mounted.is_some() {
-                self.component_nodes.push(id);
+                if container.is_some() {
+                    self.container_nodes.push(id);
+                } else {
+                    self.component_nodes.push(id);
+                }
                 self.active_views.clone()
             } else {
                 Vec::new()
@@ -1926,6 +1986,7 @@ impl<T: View> Ui<T> {
                     layout,
                     children: Vec::new(),
                     mounted,
+                    container,
                     bounds: Bounds::default(),
                     content_bounds: Bounds::default(),
                     visible: false,
@@ -1985,7 +2046,10 @@ impl<T: View> Ui<T> {
         }
         self.register_link_node(id);
         self.register_overlay_node(id);
-        if self.nodes[&id].mounted.is_some() {
+        if self.nodes[&id].container.is_some() {
+            // The new builder runs once the size it needs is laid out.
+            self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
+        } else if self.nodes[&id].mounted.is_some() {
             self.refresh_component(runtime, id)?;
         } else {
             self.reconcile_children(runtime, id, descriptions)?;
@@ -2057,6 +2121,7 @@ impl<T: View> Ui<T> {
             let ElementKind::Component(component) = &node.element.kind else {
                 unreachable!()
             };
+            let component = component.clone();
             let entity_id = component.entity_id();
             let previous = std::mem::replace(&mut self.active_views, node.ancestors.clone());
             self.active_views.push(entity_id);
@@ -2064,7 +2129,14 @@ impl<T: View> Ui<T> {
             let theme = self.evaluation_theme(id);
             let result = (|| {
                 let (description, reads) = placed(runtime, theme, self.window_size, |runtime| {
-                    self.nodes[&id].mounted.as_ref().unwrap().evaluate(runtime)
+                    let node = &self.nodes[&id];
+                    let mounted = node.mounted.as_deref().unwrap();
+                    match (component.container(), &node.container) {
+                        (Some(container), Some(state)) => {
+                            container.evaluate(mounted, state, runtime)
+                        }
+                        _ => mounted.evaluate(runtime),
+                    }
                 });
                 let description = description?;
                 self.nodes.get_mut(&id).unwrap().reads = reads;
@@ -3353,7 +3425,8 @@ impl<T: View> Ui<T> {
         changed
     }
     fn sync_edit_views(&mut self, runtime: &mut Runtime) -> Result<(), UiError> {
-        if let Err(error) = self.refresh_descriptions(runtime, self.needs_evaluation) {
+        let builds = Builds::LaidOut;
+        if let Err(error) = self.refresh_descriptions(runtime, self.needs_evaluation, builds) {
             self.geometry_ready = false;
             self.needs_evaluation = true;
             return Err(error);
@@ -4863,6 +4936,10 @@ pub use link_dispatch::LinkInfo;
 mod overlay_dispatch;
 #[path = "text_client_dispatch.rs"]
 mod text_client_dispatch;
+
+#[path = "container_dispatch.rs"]
+mod container_dispatch;
+use container_dispatch::Builds;
 
 #[path = "range_dispatch.rs"]
 mod range_dispatch;
