@@ -158,6 +158,9 @@ mod id;
 mod image;
 #[cfg(feature = "layout")]
 mod input;
+// Only the connection in `native` needs them, and a feature cannot ask for two others.
+#[cfg(all(feature = "devtools", unix, not(feature = "native")))]
+use {rustix as _, serde as _, serde_json as _};
 #[cfg(feature = "devtools")]
 mod inspector_panel;
 #[cfg(feature = "layout")]
