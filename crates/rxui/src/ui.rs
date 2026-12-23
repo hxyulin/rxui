@@ -927,6 +927,23 @@ struct ActiveReveal {
     // Border and content boxes in layout coordinates, independent of scrolling.
     path: Vec<(ElementId, Bounds, Bounds)>,
 }
+type MeasureLeaf<'a> = dyn FnMut(taffy::LayoutInput, NodeId, Option<&mut ElementId>, &taffy::Style) -> taffy::LayoutOutput
+    + 'a;
+/// Taffy's layout code is generic over the measure function. A closure type names
+/// its view, so passing one directly compiles all of Taffy again for every view, with
+/// debug info that can outgrow an object file. Keep this function free of generics.
+fn compute_layout(
+    taffy: &mut TaffyTree<ElementId>,
+    root: NodeId,
+    viewport: [f32; 2],
+    measure: &mut MeasureLeaf<'_>,
+) -> Result<(), taffy::TaffyError> {
+    let available = Size {
+        width: AvailableSpace::Definite(viewport[0]),
+        height: AvailableSpace::Definite(viewport[1]),
+    };
+    taffy.compute_layout_with_measure(root, available, measure)
+}
 
 /// One retained UI placement, with keyed reconciliation and Taffy flex layout.
 /// It owns no window, fonts, device, event loop, or executor. Prepare before routing
@@ -1421,13 +1438,11 @@ impl<T: View> Ui<T> {
         let mut error = None;
         let measurements = &mut self.stats.measurements;
         let mut captions = Vec::new();
-        self.taffy.compute_layout_with_measure(
+        compute_layout(
+            &mut self.taffy,
             layout_root,
-            Size {
-                width: AvailableSpace::Definite(viewport[0]),
-                height: AvailableSpace::Definite(viewport[1]),
-            },
-            |inputs, _, context, style| {
+            viewport,
+            &mut |inputs, _, context, style| {
                 taffy::compute_leaf_layout(
                     inputs,
                     style,

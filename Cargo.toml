@@ -20,10 +20,8 @@ draglet = { path = "crates/draglet", version = "0.1.0", default-features = false
 taffy = { version = "0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }
 profiling = { version = "1.0.18", default-features = false }
 
-# Each test view type instantiates its own Ui<T>, and with full debug info one
-# object file of the lib test binary outgrows Mach-O's 4 GiB relocation limit on
-# macOS ("object file too large"). Line tables keep file:line in test panics
-# and bring the largest object to about 2.7 GB.
+# Line tables keep file:line in test backtraces. Full debug info for the many test
+# view types makes the test binary much larger.
 [profile.test]
 debug = "line-tables-only"
 
