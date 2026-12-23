@@ -10,7 +10,7 @@ use std::{cell::Cell, collections::VecDeque, time::Duration};
 use web_time::Instant;
 
 /// Frames kept by the recorder.
-pub(crate) const INSPECTED_FRAMES: usize = 90;
+pub(crate) const INSPECTED_FRAMES: usize = 240;
 /// A longer gap between frames is a pause, such as a hidden window, not lost frames.
 const PAUSE: Duration = Duration::from_secs(1);
 
@@ -32,7 +32,7 @@ pub struct Inspection {
     pub pointer_target: Option<ElementId>,
     /// Mistakes that hide content without an error.
     pub problems: Vec<(ElementId, LayoutProblem)>,
-    /// Up to 90 painted frames, oldest first. Recorded from
+    /// Up to 240 painted frames, oldest first. Recorded from
     /// [`Ui::enable_inspector`] on.
     pub frames: Vec<FrameTimes>,
     /// Time between two frames of the display, 1/60 s if the host does not know it.
