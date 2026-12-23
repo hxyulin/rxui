@@ -2,13 +2,12 @@
 use crate::{
     arguments::{self, Action, Arguments, Command},
     client::{self, App, Failure},
-    text,
+    mcp, text,
 };
 use serde_json::{Value, json};
 use std::{
     fs::File,
     io::{self, BufWriter, Read, Write},
-    path::Path,
     process::ExitCode,
     time::{Duration, Instant},
 };
@@ -29,6 +28,7 @@ pub(crate) fn main() -> ExitCode {
     let result = match &arguments.action {
         Action::Help => return print(arguments::HELP.trim_end()),
         Action::Version => return print(concat!("rxui ", env!("CARGO_PKG_VERSION"))),
+        Action::Mcp => return mcp::main(),
         Action::Windows => windows(arguments.app.as_deref()).map(|reply| ("windows", reply)),
         Action::Send(command) => send(&arguments, command).map(|reply| (command.name, reply)),
     };
@@ -54,7 +54,7 @@ fn print(text: &str) -> ExitCode {
 }
 
 /// What each running application says about itself.
-fn windows(wanted: Option<&str>) -> Result<Value, Failure> {
+pub(crate) fn windows(wanted: Option<&str>) -> Result<Value, Failure> {
     let mut list = Vec::new();
     for app in client::apps()? {
         let reply = client::send(&app, None, "windows", &json!({}), LIST);
@@ -105,6 +105,39 @@ fn find(wanted: Option<&str>) -> Result<App, Failure> {
     })
 }
 
+/// One command for one application.
+pub(crate) struct Request<'a> {
+    pub(crate) app: Option<&'a str>,
+    pub(crate) window: Option<u64>,
+    pub(crate) name: &'a str,
+    pub(crate) args: &'a Value,
+    /// Seconds that the application may spend on it.
+    pub(crate) seconds: f64,
+}
+/// Sends a command and returns its reply with the pixels of a screenshot.
+pub(crate) fn request(request: &Request<'_>) -> Result<(Value, Vec<u8>), Failure> {
+    let started = Instant::now();
+    let limit = Duration::try_from_secs_f64(request.seconds).unwrap_or_default();
+    let timeout = limit.saturating_add(Duration::from_secs(20));
+    loop {
+        let sent = find(request.app).and_then(|app| {
+            let gone = || Failure::new("no-app", "the application has exited");
+            let (name, args) = (request.name, request.args);
+            client::send(&app, request.window, name, args, timeout)?.ok_or_else(gone)
+        });
+        match sent {
+            // An application that was just started has no window yet.
+            Err(failure)
+                if request.name == "wait"
+                    && matches!(failure.code(), "no-app" | "no-window")
+                    && started.elapsed() < limit =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            sent => return sent,
+        }
+    }
+}
 fn send(arguments: &Arguments, command: &Command) -> Result<Value, Failure> {
     let mut args = command.args.clone();
     if command.reads_text {
@@ -114,41 +147,31 @@ fn send(arguments: &Arguments, command: &Command) -> Result<Value, Failure> {
         // The line end belongs to the shell command, such as `echo`.
         args["text"] = text.strip_suffix('\n').unwrap_or(&text).into();
     }
-    let started = Instant::now();
-    let limit = Duration::try_from_secs_f64(command.seconds).unwrap_or_default();
-    let timeout = limit.saturating_add(Duration::from_secs(20));
-    loop {
-        let sent = find(arguments.app.as_deref()).and_then(|app| {
-            let gone = || Failure::new("no-app", "the application has exited");
-            client::send(&app, arguments.window, command.name, &args, timeout)?.ok_or_else(gone)
-        });
-        match sent {
-            // An application that was just started has no window yet.
-            Err(failure)
-                if command.name == "wait"
-                    && matches!(failure.code(), "no-app" | "no-window")
-                    && started.elapsed() < limit =>
-            {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(failure) => return Err(failure),
-            Ok((mut reply, pixels)) => {
-                if let Some(path) = &command.output {
-                    let size = ["width", "height"].map(|side| reply[side].as_u64());
-                    save(path, size, &pixels)?;
-                    if let Some(reply) = reply.as_object_mut() {
-                        reply.shift_remove("bytes");
-                        reply.insert("file".into(), path.to_string_lossy().into());
-                    }
-                }
-                return Ok(reply);
-            }
+    let (mut reply, pixels) = request(&Request {
+        app: arguments.app.as_deref(),
+        window: arguments.window,
+        name: command.name,
+        args: &args,
+        seconds: command.seconds,
+    })?;
+    if let Some(path) = &command.output {
+        let size = image_size(&reply, &pixels)?;
+        let file = File::create(path).map_err(png::EncodingError::from);
+        file.and_then(|file| write_png(BufWriter::new(file), size, &pixels))
+            .map_err(|error| {
+                Failure::new("io", format!("cannot write {}: {error}", path.display()))
+            })?;
+        if let Some(reply) = reply.as_object_mut() {
+            reply.shift_remove("bytes");
+            reply.insert("file".into(), path.to_string_lossy().into());
         }
     }
+    Ok(reply)
 }
-fn save(path: &Path, size: [Option<u64>; 2], pixels: &[u8]) -> Result<(), Failure> {
-    let side = |side: Option<u64>| side.and_then(|side| u32::try_from(side).ok());
-    let [Some(width), Some(height)] = size.map(side) else {
+/// Width and height of a screenshot, if they fit its pixels.
+pub(crate) fn image_size(reply: &Value, pixels: &[u8]) -> Result<[u32; 2], Failure> {
+    let side = |side: &str| reply[side].as_u64().and_then(|side| side.try_into().ok());
+    let (Some(width), Some(height)) = (side("width"), side("height")) else {
         return Err(Failure::new(
             "protocol",
             "the application sent no image size",
@@ -160,15 +183,19 @@ fn save(path: &Path, size: [Option<u64>; 2], pixels: &[u8]) -> Result<(), Failur
             "the application sent an incomplete image",
         ));
     }
-    let write = || -> Result<(), png::EncodingError> {
-        let mut encoder = png::Encoder::new(BufWriter::new(File::create(path)?), width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
-        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(pixels)?;
-        writer.finish()
-    };
-    write().map_err(|error| Failure::new("io", format!("cannot write {}: {error}", path.display())))
+    Ok([width, height])
+}
+pub(crate) fn write_png(
+    out: impl Write,
+    [width, height]: [u32; 2],
+    pixels: &[u8],
+) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(pixels)?;
+    writer.finish()
 }

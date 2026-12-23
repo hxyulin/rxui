@@ -5,6 +5,8 @@ mod arguments;
 #[cfg(unix)]
 mod client;
 #[cfg(unix)]
+mod mcp;
+#[cfg(unix)]
 mod run;
 #[cfg(unix)]
 mod text;

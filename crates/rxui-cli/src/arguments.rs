@@ -42,6 +42,8 @@ Usage: rxui [--json] [--app <name or pid>] [--window <number>] <command>
   frames                       Show the times of recent frames
       --for <seconds>          Measure the frames of the coming seconds instead
       --all                    List every frame
+  mcp                          Serve these commands to a coding agent over standard
+                               input and output, with the Model Context Protocol
 
 An element is named by its role and accessible name, by its key, or by the id from
 `tree`. Quotes that the shell removes are not needed:
@@ -66,6 +68,8 @@ pub(crate) struct Arguments {
 pub(crate) enum Action {
     Help,
     Version,
+    /// Serves an agent until it closes standard input.
+    Mcp,
     Windows,
     /// One request to one application.
     Send(Command),
@@ -231,6 +235,10 @@ fn action(name: &str, words: Vec<String>, options: &mut Parsed) -> Result<Action
         element(words)?.ok_or_else(missing)
     };
     let name = match name {
+        "mcp" => {
+            none(&words)?;
+            return Ok(Action::Mcp);
+        }
         "windows" => {
             none(&words)?;
             return Ok(Action::Windows);
@@ -402,5 +410,11 @@ mod tests {
         assert_eq!(parsed(&[]).unwrap().action, Action::Help);
         assert_eq!(parsed(&["tree", "--help"]).unwrap().action, Action::Help);
         assert_eq!(parsed(&["--version"]).unwrap().action, Action::Version);
+    }
+    #[test]
+    fn mcp_has_no_options_of_its_own() {
+        assert_eq!(parsed(&["mcp"]).unwrap().action, Action::Mcp);
+        assert!(parsed(&["mcp", "tree"]).is_err());
+        assert!(parsed(&["mcp", "--values"]).is_err());
     }
 }
