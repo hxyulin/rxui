@@ -1,0 +1,41 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+# Run with `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Report unmaintained and unsound crates anywhere in the graph, not only direct ones.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# Unmaintained crates with no known vulnerability, pulled in only by other crates.
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: from fontdb 0.23 (cosmic-text 0.19) and ab_glyph (winit 0.30 on Wayland)" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant 5: from accesskit_unix and opener, which still use zbus 5" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names 4: same as zvariant 5" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5: same as zvariant 5" },
+]
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+# Most duplicates come from winit 0.30 and AccessKit pinning older crates.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
