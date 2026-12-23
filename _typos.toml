@@ -9,3 +9,5 @@ extend-exclude = [
 [default.extend-words]
 # Fuzzy-match query used in tests, benches and docs.
 thm = "thm"
+# "buffer" shortened by a middle ellipsis in a text test.
+uffer = "uffer"
