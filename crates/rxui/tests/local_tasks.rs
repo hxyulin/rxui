@@ -1,5 +1,5 @@
 //! Local task lifetime, delivery, fairness, and idle-host regressions.
-#![cfg(feature = "tasks")]
+#![cfg(all(feature = "tasks", not(target_arch = "wasm32")))]
 use rxui::*;
 use std::{
     cell::Cell,
