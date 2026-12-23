@@ -22,9 +22,6 @@ x11 = ["dep:x11rb", "dep:log"]
 wayland = ["dep:wayland-client", "dep:wayland-backend"]
 
 [dependencies]
-x11rb = { version = "0.14.0", optional = true, features = ["shape", "xtest"] }
-log = { version = "0.4.34", optional = true }
-
 winit = "0.30.13"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -45,7 +42,10 @@ unsafe_op_in_unsafe_fn = "deny"
 all = "warn"
 undocumented_unsafe_blocks = "warn"
 
-[target.'cfg(unix)'.dependencies]
+# winit has no X11 or Wayland windows on macOS.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb = { version = "0.14.0", optional = true, features = ["shape", "xtest"] }
+log = { version = "0.4.34", optional = true }
 wayland-client = { version = "0.31.15", optional = true }
 wayland-backend = { version = "0.3.17", optional = true, features = ["client_system", "dlopen"] }
 

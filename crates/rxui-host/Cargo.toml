@@ -26,6 +26,8 @@ profiling.workspace = true
 winit.workspace = true
 draglet = { workspace = true, optional = true, features = ["appkit", "win32"] }
 pollster = "1.0.1"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb = { version = "0.14.0", optional = true, features = ["shape", "xtest"] }
 
 [dev-dependencies]

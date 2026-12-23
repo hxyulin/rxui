@@ -14,7 +14,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-#[cfg(feature = "x11-drag")]
+#[cfg(all(feature = "x11-drag", unix, not(target_os = "macos")))]
 pub mod x11;
 
 #[cfg(feature = "desktop-drag")]

@@ -34,7 +34,9 @@ All four features are enabled by default. These switches select draglet's
 implementations; winit's platform features are configured independently. For a
 Linux application supporting both display systems, enable `x11` and `wayland`,
 then choose the adapter matching the event loop's actual display backend.
-`draglet::Adapter` does not automatically select a Linux backend.
+`draglet::Adapter` does not automatically select a Linux backend. The `x11` and
+`wayland` modules exist only on Unix targets other than macOS; elsewhere those
+features add nothing.
 
 ## Try the standalone demos
 

@@ -158,11 +158,11 @@ mod tests {
 }
 
 /// Compositor-driven same-client Wayland dragging on the application's connection.
-#[cfg(all(feature = "wayland", unix))]
+#[cfg(all(feature = "wayland", unix, not(target_os = "macos")))]
 #[allow(unsafe_code)]
 pub mod wayland;
 /// Safe X11 protocol backend. Must be armed before the initiating press.
-#[cfg(feature = "x11")]
+#[cfg(all(feature = "x11", unix, not(target_os = "macos")))]
 pub mod x11;
 
 /// Backend capabilities; unavailable guarantees must never be inferred from OS name.
