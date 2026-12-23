@@ -13,8 +13,8 @@ use std::ops::Range;
 /// caps. To clip a continuing curve, include neighboring samples and use scissor.
 /// Connected miter/bevel/round joins avoid ordinary shared-edge overblending, but
 /// self-intersections, reversals, and very short/sharp segments can overlap. This
-/// fast renderer does not union strokes like PreparedPath. Round joins use eight
-/// arc segments. Coverage is approximate; target MSAA remains independently chosen.
+/// fast renderer does not union strokes like PreparedPath. Coverage is approximate;
+/// target MSAA remains independently chosen.
 #[derive(Clone, Debug)]
 pub struct PolylineDraw {
     /// Linear straight RGBA; shader output is premultiplied.
@@ -324,7 +324,7 @@ fn polyline(
         LineCap::Square => 1,
         LineCap::Round => 2,
     };
-    let stride = (if join == 2 { 30 } else { 9 }) + if cap == 2 { 12 } else { 0 };
+    let stride = (if join == 2 { 15 } else { 9 }) + if cap == 2 { 12 } else { 0 };
     parameters(
         points,
         draw.range,

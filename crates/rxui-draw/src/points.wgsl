@@ -74,7 +74,7 @@ fn section(j:Join,t:vec2<f32>,side:f32,r:f32,limit:f32) -> vec2<f32> {
     let outgoing=unit(next.p-b.p);
     let start=join_at(incoming,t,prev.valid && any(a.p!=prev.p),kind,style.y);
     let end=join_at(t,outgoing,next.valid && any(b.p!=next.p),kind,style.y);
-    let base=select(9u,30u,kind==2u);
+    let base=select(9u,15u,kind==2u);
     if v<6u {
         let sides=array(-1.0,-1.0,1.0,1.0,-1.0,1.0);
         let ends=array(false,true,false,false,true,true);
@@ -99,10 +99,11 @@ fn section(j:Join,t:vec2<f32>,side:f32,r:f32,limit:f32) -> vec2<f32> {
             let triangle=(v-6u)/3u;
             let corner=(v-6u)%3u;
             let angle=atan2(n0.x*n1.y-n0.y*n1.x,dot(n0,n1));
-            let fraction=f32(triangle+select(0u,1u,corner==2u))/8.0;
+            let fraction=f32(triangle+select(0u,1u,corner==2u))/3.0;
             let angle_step=angle*fraction;
             let rotated=vec2(n0.x*cos(angle_step)-n0.y*sin(angle_step),n0.x*sin(angle_step)+n0.y*cos(angle_step));
-            if corner!=0u { q=rotated*r; }
+            // Three triangles enclose the arc, which the fragment shader cuts exactly.
+            if corner!=0u { q=rotated*r/cos(angle/6.0); }
             return output_at(a.p+q,q,vec4(radius,0.0,0.0,2.0),vec4(m,style.z,0.0),color,placement.zw);
         }
         if v==7u { q=n0*r; }

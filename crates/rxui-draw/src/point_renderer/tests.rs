@@ -720,3 +720,38 @@ fn low_device_limits_and_stencil_policy_fail_before_drawing() {
         assert!(errors.pop().await.is_none());
     });
 }
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn round_joins_fill_the_arc_at_every_turn() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let center = [32f32, 32.];
+    for turn in [10f32, 60., 90., 135., 170.] {
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let points = upload(
+            &g,
+            &[[32., 90.], center, [32. + 60. * sin, 32. - 60. * cos]],
+        );
+        let mut target = target(&g, 1);
+        let mut renderer = PolylineRenderer::new(&g);
+        renderer.prepare(&target.render_format()).unwrap();
+        let bytes = pixels(&g, &mut target, |frame| {
+            let mut pass = frame.render_pass().begin().unwrap();
+            let draw = hard().width_pixels(24.).join(LineJoin::Round);
+            renderer.draw(&mut pass, &points, draw).unwrap();
+        });
+        // Between the outer normals of both segments the edge is a circle.
+        for step in 1..10 {
+            let angle = std::f32::consts::PI + turn.to_radians() * step as f32 / 10.;
+            let at = |radius: f32| {
+                let q = [angle.cos(), angle.sin()].map(|v| 32. + v * radius);
+                pixel(&bytes, q[0] as usize, q[1] as usize)[0]
+            };
+            assert_eq!(
+                [at(10.5), at(13.5)],
+                [255, 0],
+                "{turn} degrees, step {step}"
+            );
+        }
+    }
+}
