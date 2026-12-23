@@ -1809,6 +1809,8 @@ impl Application {
             any(target_os = "macos", target_os = "windows")
         ))]
         let menus = self.menu_bar.map(menu_backend::Menus::new);
+        // Discovery reads every installed face. The event loop and GPU start meanwhile.
+        let installed_fonts = self.system_fonts.then(InstalledFonts::load).flatten();
         let mut builder = rxui_host::winit::event_loop::EventLoop::<Wake>::with_user_event();
         #[cfg(all(feature = "native-menus", target_os = "windows"))]
         if let Some(menus) = &menus {
@@ -1862,6 +1864,7 @@ impl Application {
             fonts: self.fonts,
             families: self.families,
             system_fonts: self.system_fonts,
+            installed_fonts,
             active: false,
             error: self.error,
             prepare_graphics: self.prepare_graphics,
@@ -1893,6 +1896,25 @@ impl Application {
         runner
             .run(&mut host)
             .map_err(|e| ApplicationError::Native(Box::new(e)))
+    }
+}
+/// Installed fonts loading on their own thread while the application starts.
+struct InstalledFonts(std::thread::JoinHandle<rxui_draw::TextSystem>);
+impl InstalledFonts {
+    fn load() -> Option<Self> {
+        std::thread::Builder::new()
+            .name("rxui-fonts".into())
+            .spawn(|| {
+                let mut fonts = rxui_draw::TextSystem::new();
+                fonts.load_system_fonts();
+                fonts
+            })
+            .ok()
+            .map(Self)
+    }
+    /// Waits for discovery. `None` asks the caller to load on this thread instead.
+    fn finish(self) -> Option<rxui_draw::TextSystem> {
+        self.0.join().ok()
     }
 }
 /// Cloneable, `Send + Sync` event-loop wake handle for external producers.
@@ -2034,6 +2056,7 @@ struct Host<F> {
     fonts: Vec<Arc<[u8]>>,
     families: Vec<(crate::FontFamily, Arc<str>)>,
     system_fonts: bool,
+    installed_fonts: Option<InstalledFonts>,
     active: bool,
     error: Option<Box<ErrorHook>>,
     prepare_graphics: Option<Box<GraphicsPrepareHook>>,
@@ -2709,7 +2732,12 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         if self.painter.is_none() {
             let mut painter = UiPainter::with_graphics(cx.window(id).unwrap().graphics());
             if self.system_fonts {
-                painter.fonts_mut().load_system_fonts();
+                match self.installed_fonts.take().and_then(InstalledFonts::finish) {
+                    Some(fonts) => painter.set_fonts(fonts),
+                    None => {
+                        painter.fonts_mut().load_system_fonts();
+                    }
+                }
             }
             for bytes in &self.fonts {
                 painter.register_font(bytes.clone())?;

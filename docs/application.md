@@ -72,6 +72,12 @@ its possible closure.
 its handle has native_window available for platform adapter setup. The built-in
 AccessKit adapter is already installed at that point. Use `.accessibility(false)`
 when a custom hook will own accessibility integration.
+
+On macOS and Windows the first frame is prepared, drawn and submitted while the
+window is still hidden, so the window appears with its content. `prepare_graphics`,
+`render_graphics` and `frame_submitted` can therefore run before it is visible. See
+[startup and shutdown](performance/startup.md) for what runs in parallel at launch.
+
 `.close_requested(...)` can return CloseResponse::KeepOpen for an OS close request,
 for example while asynchronous saving completes. Once saving succeeds, use an
 explicit `cx.close_window(...)`, which bypasses that veto hook. This separates an

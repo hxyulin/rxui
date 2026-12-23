@@ -557,6 +557,12 @@ impl UiPainter {
         self.invalidate_fonts();
         &mut self.fonts
     }
+    /// Replaces every font, for a host that loaded them on another thread.
+    #[cfg(feature = "native")]
+    pub(crate) fn set_fonts(&mut self, fonts: TextSystem) {
+        self.fonts = fonts;
+        self.invalidate_fonts();
+    }
     fn invalidate_fonts(&mut self) {
         self.generation = self
             .generation

@@ -46,6 +46,12 @@ fn main() -> Result<(), ApplicationError> {
             let mut state = prepare.borrow_mut();
             if state.window.is_none() {
                 state.events.push("skip");
+                // The first frame is drawn before its window appears.
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                assert_eq!(
+                    frame.window.native_window().unwrap().is_visible(),
+                    Some(false)
+                );
                 let root = cx.new(|_| TestView);
                 state.window = Some(cx.open_window(WindowOptions::new(), root)?);
                 cx.close_window(frame.window)?;

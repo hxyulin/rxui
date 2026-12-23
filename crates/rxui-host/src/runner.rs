@@ -66,6 +66,8 @@ struct State {
     windows: HashMap<WindowId, ManagedWindow>,
     operations: VecDeque<Operation>,
     graphics: Option<GraphicsContext>,
+    /// Device being created on another thread for the first window.
+    pending_graphics: Option<PendingGraphics>,
     graphics_invalidated: bool,
     active: bool,
     had_window: bool,
@@ -97,6 +99,26 @@ impl State {
             .get_mut(&id)
             .filter(|w| !w.closing)
             .ok_or(UnknownWindow(id))
+    }
+}
+
+/// A device created on its own thread while the platform launches the application.
+struct PendingGraphics(std::thread::JoinHandle<Option<GraphicsContext>>);
+impl PendingGraphics {
+    /// Only macOS starts early: every Metal device can present to any window, so
+    /// choosing one needs no surface. Elsewhere the first surface selects the adapter.
+    fn start() -> Option<Self> {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        std::thread::Builder::new()
+            .name("rxui-graphics".into())
+            .spawn(|| pollster::block_on(GraphicsContext::headless()).ok())
+            .ok()
+            .map(Self)
+    }
+    fn finish(self) -> Option<GraphicsContext> {
+        self.0.join().ok().flatten()
     }
 }
 
@@ -136,8 +158,16 @@ impl<Message: 'static> AppContext<'_, Message> {
         let visible = attributes.visible;
         attributes.visible = false;
         let window = Arc::new(self.event_loop.create_window(attributes)?);
+        let pending = self.state.pending_graphics.take();
         let mut context = if let Some(graphics) = &self.state.graphics {
             WindowContext::with_graphics(graphics, window, settings)?
+        } else if let Some(context) = pending
+            .and_then(PendingGraphics::finish)
+            // A device that cannot present here falls through to surface-first selection.
+            .and_then(|g| WindowContext::with_graphics(&g, window.clone(), settings).ok())
+        {
+            self.state.graphics = Some(context.graphics().clone());
+            context
         } else {
             let context = pollster::block_on(WindowContext::with_display(
                 window,
@@ -336,6 +366,11 @@ impl<Message: 'static> Runner<Message> {
     /// failure, and a submitted-hook error cannot undo a successful submission.
     pub fn run<H: Handler<Message = Message>>(self, handler: &mut H) -> Result<(), RunError> {
         self.options.validate()?;
+        let pending_graphics = if self.graphics.is_none() {
+            PendingGraphics::start()
+        } else {
+            None
+        };
         let mut driver = Driver {
             handler,
             proxy: self.event_loop.create_proxy(),
@@ -343,6 +378,7 @@ impl<Message: 'static> Runner<Message> {
                 windows: HashMap::new(),
                 operations: VecDeque::new(),
                 graphics: self.graphics,
+                pending_graphics,
                 graphics_invalidated: false,
                 active: false,
                 had_window: false,
@@ -490,6 +526,7 @@ impl<H: Handler> Driver<'_, H> {
                         self.call(event_loop, Callback::WindowCreated, Some(id), |h, cx| {
                             h.window_created(cx, id)
                         });
+                        self.draw_before_showing(event_loop, id);
                         if self.failure.is_none()
                             && !event_loop.exiting()
                             && let Some(w) = self.state.windows.get_mut(&id).filter(|w| !w.closing)
@@ -513,6 +550,24 @@ impl<H: Handler> Driver<'_, H> {
         {
             event_loop.exit();
         }
+    }
+    /// Presents a new window's first frame while it is still hidden, so it appears
+    /// with its content. A failed frame retries as usual once the window is shown.
+    fn draw_before_showing(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+        // Wayland has no hidden windows, and X11 may discard a hidden window's frame.
+        if !cfg!(any(target_os = "macos", target_os = "windows")) || !self.ready(id, event_loop) {
+            return;
+        }
+        let w = self.state.windows.get_mut(&id).expect("ready window");
+        if !w.context.defer_show {
+            return;
+        }
+        // This frame covers creation's invalidations, not those its callbacks make.
+        w.context.invalidated = false;
+        w.context.availability_invalidated = false;
+        w.was_eligible = true;
+        w.schedule.begin_redraw();
+        self.redraw(event_loop, id);
     }
     fn ready(&self, id: WindowId, event_loop: &ActiveEventLoop) -> bool {
         self.failure.is_none()
