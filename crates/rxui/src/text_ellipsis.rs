@@ -12,8 +12,8 @@
 //! - Below the ellipsis width, start and end cuts overflow; middle cuts can also
 //!   overflow above it.
 use super::{FamilyMap, TextResource, text_width};
-use crate::{ResolvedSpan, TextOverflow, TextRequest, UiError};
-use rxui_draw::TextSystem;
+use crate::{ResolvedSpan, TextOverflow, TextRequest, TextWidth, UiError};
+use rxui_draw::{TextSystem, TextWrap};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -90,6 +90,17 @@ impl Shown {
         }
     }
 }
+/// Places where a text can be cut.
+struct Source {
+    /// Possible ends of the text before the ellipsis, ascending.
+    heads: Vec<usize>,
+    /// Possible starts of the text after the ellipsis, descending.
+    tails: Vec<usize>,
+    /// Largest number of graphemes to show.
+    count: usize,
+    /// Paragraph the ellipsis is in.
+    paragraph: Range<usize>,
+}
 /// Grapheme boundaries of `text[range]` as offsets in `text`, including both ends.
 fn boundaries(text: &str, range: Range<usize>) -> Vec<usize> {
     text[range.clone()]
@@ -111,18 +122,18 @@ impl TextResource {
             return Ok(None);
         }
         let text = request.text;
-        let end = text.find(BREAKS).unwrap_or(text.len());
-        let line = TextRequest {
-            text: &text[..end],
-            ..request
-        };
-        if end == text.len() && self.fits(fonts, families, line)? {
+        let Some(source) = self.source(fonts, families, request)? else {
             return Ok(None);
-        }
-        let heads = boundaries(text, 0..end);
-        let hidden = |shown: usize| heads[shown]..text.len();
+        };
+        let hidden = |shown: usize| {
+            // Alternate between both ends until one runs out.
+            let tail = (shown / 2)
+                .min(source.tails.len() - 1)
+                .max((shown + 1).saturating_sub(source.heads.len()));
+            source.heads[shown - tail]..source.tails[tail]
+        };
         // The longest shown text that fits, by number of graphemes.
-        let (mut low, mut high) = (0, heads.len());
+        let (mut low, mut high) = (0, source.count + 1);
         while low < high {
             let mid = low + (high - low) / 2;
             let shown = Shown::new(request, hidden(mid), "…");
@@ -142,12 +153,126 @@ impl TextResource {
         }
         // Hiding the first strong character can turn the paragraph around. A
         // zero-width direction mark keeps the source's direction.
-        let rtl = self.rtl(fonts, families, line)?;
+        let paragraph = TextRequest {
+            text: &text[source.paragraph],
+            spans: &[],
+            ..request
+        };
+        let rtl = self.rtl(fonts, families, paragraph)?;
         if self.rtl(fonts, families, shown.request(request))? == rtl {
             return Ok(Some(shown));
         }
         let ellipsis = if rtl { "\u{200f}…" } else { "\u{200e}…" };
         Ok(Some(Shown::new(request, hidden(count), ellipsis)))
+    }
+    /// Where the text can be cut, or `None` when all of it fits.
+    fn source(
+        &mut self,
+        fonts: &mut TextSystem,
+        families: &FamilyMap,
+        request: TextRequest<'_>,
+    ) -> Result<Option<Source>, UiError> {
+        let text = request.text;
+        let overflow = request.style.overflow;
+        if let TextOverflow::Lines(limit) = overflow {
+            return self.last_line(fonts, families, request, limit.max(1).into());
+        }
+        let first = text.find(BREAKS).unwrap_or(text.len());
+        let whole = first == text.len();
+        if whole && self.fits(fonts, families, request)? {
+            return Ok(None);
+        }
+        let last = text.rfind(BREAKS).map_or(0, |at| {
+            at + text[at..].chars().next().map_or(0, char::len_utf8)
+        });
+        let (head, tail) = match overflow {
+            TextOverflow::EllipsisStart => (0..0, last..text.len()),
+            TextOverflow::EllipsisMiddle => (0..first, last..text.len()),
+            _ => (0..first, text.len()..text.len()),
+        };
+        let paragraph = if overflow == TextOverflow::EllipsisStart {
+            tail.clone()
+        } else {
+            head.clone()
+        };
+        let heads = boundaries(text, head);
+        let mut tails = boundaries(text, tail);
+        tails.reverse();
+        let mut count = heads.len() + tails.len() - 2;
+        if whole {
+            // Both ends come from the same line.
+            count = count.min(heads.len().max(tails.len()) - 1);
+        }
+        Ok(Some(Source {
+            heads,
+            tails,
+            count,
+            paragraph,
+        }))
+    }
+    /// Cuts in the last of `limit` wrapped lines, or `None` when there are no more
+    /// lines than that.
+    fn last_line(
+        &mut self,
+        fonts: &mut TextSystem,
+        families: &FamilyMap,
+        request: TextRequest<'_>,
+        limit: usize,
+    ) -> Result<Option<Source>, UiError> {
+        // Every line ending has at most two characters, so this prefix has more
+        // than `limit` lines; later paragraphs need no shaping.
+        let text = request.text;
+        let mut breaks = text.match_indices(['\n', '\r']);
+        let end = breaks.nth(2 * limit + 1).map_or(text.len(), |(at, _)| at);
+        let prefix = TextRequest {
+            text: &text[..end],
+            ..request
+        };
+        self.configure(prefix, families, 0)?;
+        self.buffer.set_width(text_width(request.width))?;
+        let layout = self.buffer.layout(fonts)?;
+        let lines = layout.lines();
+        if lines.len() <= limit {
+            return Ok(None);
+        }
+        let extent = |line| {
+            let source = layout.visual_line_source(line);
+            source.ok_or(UiError::InvalidGeometry)
+        };
+        let mut range = extent(limit - 1)?;
+        // Part of the next line's first word can fit before the ellipsis.
+        if lines[limit].paragraph_index == lines[limit - 1].paragraph_index {
+            range.end = extent(limit)?.end;
+        }
+        let heads = boundaries(text, range);
+        Ok(Some(Source {
+            count: heads.len() - 1,
+            heads,
+            tails: vec![text.len()],
+            paragraph: lines[limit - 1].source.clone(),
+        }))
+    }
+    /// The width of minimum-content requests with a line limit: the widest word, as
+    /// for wrapped text, instead of the widest glyph.
+    pub(super) fn minimum_width<'a>(
+        &mut self,
+        fonts: &mut TextSystem,
+        families: &FamilyMap,
+        request: TextRequest<'a>,
+    ) -> Result<TextRequest<'a>, UiError> {
+        if request.single_line
+            || request.width != TextWidth::MinContent
+            || !matches!(request.style.overflow, TextOverflow::Lines(_))
+        {
+            return Ok(request);
+        }
+        self.configure(request, families, 0)?;
+        self.buffer.set_wrap(TextWrap::Word);
+        let width = self.buffer.measure(fonts, Some(0.))?[0];
+        Ok(TextRequest {
+            width: TextWidth::Available(width),
+            ..request
+        })
     }
     fn fits(
         &mut self,
@@ -156,8 +281,14 @@ impl TextResource {
         request: TextRequest<'_>,
     ) -> Result<bool, UiError> {
         self.configure(request, families, 0)?;
-        let width = text_width(request.width).unwrap_or(f32::INFINITY);
-        Ok(self.buffer.measure(fonts, None)?[0] <= width)
+        let width = text_width(request.width);
+        if let TextOverflow::Lines(limit) = request.style.overflow {
+            // As when wrapping, only an indivisible cluster can exceed the width.
+            self.buffer.set_width(width)?;
+            let lines = self.buffer.layout(fonts)?.total_line_count();
+            return Ok(lines <= limit.max(1).into());
+        }
+        Ok(self.buffer.measure(fonts, None)?[0] <= width.unwrap_or(f32::INFINITY))
     }
     /// Direction of the text's last line.
     fn rtl(
@@ -176,7 +307,7 @@ impl TextResource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TextStyle, TextWidth};
+    use crate::TextStyle;
     use rxui_draw::TextLayout;
     use std::sync::Arc;
 
@@ -262,7 +393,129 @@ mod tests {
         for ending in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
             let source = format!("first{ending}second");
             assert_eq!(text.shown(&source, TextOverflow::Ellipsis, 300.), "first…");
+            assert_eq!(
+                text.shown(&source, TextOverflow::EllipsisStart, 300.),
+                "…second"
+            );
+            assert_eq!(
+                text.shown(&source, TextOverflow::EllipsisMiddle, 300.),
+                "first…second"
+            );
         }
+        assert_eq!(
+            text.shown("one\ntwo\nthree", TextOverflow::EllipsisMiddle, 300.),
+            "one…three"
+        );
+    }
+    #[test]
+    fn single_line_text_is_cut_at_its_start_or_middle() {
+        let mut text = Text::new();
+        let path = "crates/rxui-draw/src/text/buffer.rs";
+        assert_eq!(
+            text.shown(path, TextOverflow::EllipsisStart, 100.),
+            "…ext/buffer.rs"
+        );
+        assert_eq!(
+            text.shown(path, TextOverflow::EllipsisMiddle, 120.),
+            "crates/rx…uffer.rs"
+        );
+        for overflow in [TextOverflow::EllipsisStart, TextOverflow::EllipsisMiddle] {
+            assert_eq!(text.shown(path, overflow, 400.), path);
+            // Exactly one line's width is enough.
+            let width = text.layout(path, &[], &style(overflow), 400.).0.size()[0];
+            assert_eq!(text.shown(path, overflow, width), path);
+            assert_ne!(text.shown(path, overflow, width - 0.1), path);
+        }
+    }
+    #[test]
+    fn line_limits_apply_to_the_whole_text_and_fill_the_last_line() {
+        let mut text = Text::new();
+        let words = "alpha beta gamma delta epsilon";
+        let lines = TextOverflow::Lines;
+        // "gamma" and "delta" wrap to the second and third line.
+        assert_eq!(text.shown(words, lines(2), 80.), "alpha beta gamma d…");
+        assert_eq!(
+            text.shown("alpha beta gamma", lines(2), 75.),
+            "alpha beta gamma"
+        );
+        assert_eq!(text.shown("one\ntwo\nthree", lines(2), 300.), "one\ntwo…");
+        assert_eq!(text.shown("one\r\n\r\nthree", lines(2), 300.), "one\r\n…");
+        assert_eq!(text.shown("one\ntwo", lines(2), 300.), "one\ntwo");
+        assert_eq!(text.shown("one\n", lines(1), 300.), "one…");
+        assert_eq!(
+            text.shown(&"line\n".repeat(500), lines(3), 300.),
+            "line\nline\nline…"
+        );
+        // A limit of one line cuts like the single-line policy.
+        assert_eq!(
+            text.shown(words, lines(1), 60.),
+            text.shown(words, TextOverflow::Ellipsis, 60.)
+        );
+        let long = format!(
+            "{words} {ARABIC} supercalifragilisticexpialidocious q\u{301}q\u{301}\n{words}"
+        );
+        for limit in 1..5 {
+            for width in 1..60 {
+                let width = width as f32 * 5.;
+                let (layout, cut) = text.layout(&long, &[], &style(lines(limit)), width);
+                assert!(
+                    layout.lines().len() <= limit.into(),
+                    "{limit} lines at {width}"
+                );
+                // As in wrapped text, a space before a right-to-left run can hang.
+                assert!(
+                    width < 20. || layout.size()[0] <= width + 4.,
+                    "{limit} lines at {width}"
+                );
+                let Some(cut) = cut else {
+                    let wrapped = text.layout(&long, &[], &style(lines(100)), width).0;
+                    assert_eq!(wrapped.lines().len(), layout.lines().len());
+                    continue;
+                };
+                assert!(boundaries(&long, 0..long.len()).contains(&cut.head));
+                // One more grapheme would not fit.
+                let next = long[cut.head..].graphemes(true).next().unwrap();
+                if next != "\n" {
+                    let more = format!("{}…", &long[..cut.head + next.len()]);
+                    let wrapped = text.layout(&more, &[], &style(lines(100)), width).0;
+                    assert!(
+                        wrapped.lines().len() > limit.into(),
+                        "{limit} lines at {width}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn line_limits_measure_minimum_content_as_the_widest_word() {
+        let mut text = Text::new();
+        let mut measure = |overflow, width| {
+            let request = TextRequest {
+                text: "alpha gamma epsilon",
+                font_size: 16.,
+                width,
+                single_line: false,
+                style: &style(overflow),
+                spans: &[],
+                revision: 1,
+            };
+            let Text { fonts, resource } = &mut text;
+            resource
+                .measure(fonts, &FamilyMap::default(), request)
+                .unwrap()
+        };
+        let wrapped = measure(TextOverflow::Wrap, TextWidth::MinContent);
+        let limited = measure(TextOverflow::Lines(2), TextWidth::MinContent);
+        assert!(
+            (limited[0] - wrapped[0]).abs() < 15.,
+            "{limited:?} {wrapped:?}"
+        );
+        assert!(limited[0] <= wrapped[0]);
+        assert_eq!(limited[1] * 3., wrapped[1] * 2.);
+        assert_eq!(
+            measure(TextOverflow::Lines(1), TextWidth::MaxContent),
+            measure(TextOverflow::Wrap, TextWidth::MaxContent)
+        );
     }
     #[test]
     fn cuts_keep_grapheme_clusters_whole_and_never_exceed_the_width() {
@@ -317,6 +570,16 @@ mod tests {
         let at = layout.text().find('\u{200f}').unwrap();
         let mut glyphs = layout.glyphs().iter();
         assert!(glyphs.all(|g| g.cluster.start != at || g.advance == 0.));
+        // Only right-to-left text is left of a left-to-right paragraph.
+        let source = format!("hello world {ARABIC}{ARABIC}");
+        let (layout, _) = text.layout(&source, &[], &style(TextOverflow::EllipsisStart), 60.);
+        assert!(
+            layout.text().starts_with("\u{200e}…"),
+            "{:?}",
+            layout.text()
+        );
+        assert!(!layout.lines()[0].rtl);
+        assert_eq!(ellipsis(&layout).advance_origin[0], 0.);
     }
     #[test]
     fn shortened_lines_align_in_the_available_width() {

@@ -874,10 +874,17 @@ impl Element {
         self.text_overrides().align = Some(align);
         self
     }
-    /// Inherited text overflow policy for labels and button captions. Ellipsis
-    /// uses a single line at the content width; set `min_width(0.)` on flex items
-    /// that must shrink below their intrinsic text width. Inputs and selectable labels
-    /// keep their editing behavior.
+    /// Inherited text overflow policy for labels and button captions: wrapping, a
+    /// line limit, or one line with an ellipsis at its start, middle or end. Set
+    /// `min_width(0.)` on flex items that must shrink below their intrinsic text
+    /// width. Inputs and selectable labels keep their editing behavior.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// let result = column()
+    ///     .child(label("src/text/buffer.rs").text_overflow(TextOverflow::EllipsisMiddle))
+    ///     .child(label("A longer description").text_overflow(TextOverflow::Lines(2)));
+    /// ```
     pub fn text_overflow(mut self, overflow: crate::TextOverflow) -> Self {
         self.text_overrides().overflow = Some(overflow);
         self

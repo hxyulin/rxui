@@ -148,13 +148,12 @@ impl TextResource {
             crate::TextAlign::Center => TextAlign::Center,
             crate::TextAlign::Justified => TextAlign::Justified,
         });
-        self.buffer.set_wrap(
-            if request.single_line || request.style.overflow == crate::TextOverflow::Ellipsis {
-                TextWrap::None
-            } else {
-                TextWrap::Word
-            },
-        );
+        self.buffer.set_wrap(match style.overflow {
+            _ if request.single_line => TextWrap::None,
+            crate::TextOverflow::Wrap => TextWrap::Word,
+            crate::TextOverflow::Lines(_) => TextWrap::WordOrGlyph,
+            _ => TextWrap::None,
+        });
         Ok(())
     }
     fn layout(
@@ -173,6 +172,7 @@ impl TextResource {
         request: TextRequest<'_>,
         offset: usize,
     ) -> Result<Arc<TextLayout>, UiError> {
+        let request = self.minimum_width(fonts, families, request)?;
         let shown = self.shorten(fonts, families, request)?;
         self.cut = shown.as_ref().map(|s| s.cut);
         let request = shown.as_ref().map_or(request, |s| s.request(request));
@@ -181,9 +181,9 @@ impl TextResource {
         Ok(self.buffer.layout(fonts)?)
     }
     /// Whether this text uses paragraph chunks, deciding again when its revision
-    /// changes. Single-line text never does.
+    /// changes. Single-line and shortened text never does.
     fn chunked(&mut self, request: &TextRequest<'_>) -> bool {
-        if request.single_line || request.style.overflow == crate::TextOverflow::Ellipsis {
+        if request.single_line || request.style.overflow != crate::TextOverflow::Wrap {
             self.chunks = None;
             return false;
         }
@@ -262,6 +262,7 @@ impl TextResource {
         request: TextRequest<'_>,
         offset: usize,
     ) -> Result<[f32; 2], UiError> {
+        let request = self.minimum_width(fonts, families, request)?;
         let shown = self.shorten(fonts, families, request)?;
         let request = shown.as_ref().map_or(request, |s| s.request(request));
         self.configure(request, families, offset)?;

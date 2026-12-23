@@ -176,6 +176,26 @@ content width, so it only moves text in a leaf wider than its text, such as one 
 they scroll horizontally from the start edge. Changing any of these attributes
 invalidates the leaf's measurement and prepared text; color changes still do not.
 
+Labels and button captions wrap by default. `text_overflow` inherits and shortens
+text that does not fit:
+
+| `TextOverflow` | Shows |
+| --- | --- |
+| `Wrap` | All text, wrapped at words |
+| `Ellipsis` | The start of the text on one line: `crates/rxui/s…` |
+| `EllipsisStart` | The end of the text on one line: `…src/painting.rs` |
+| `EllipsisMiddle` | Both ends on one line: `crates/…nting.rs` |
+| `Lines(n)` | At most `n` wrapped lines, the last one ending in an ellipsis |
+
+Cuts keep grapheme clusters whole. Hiding text after an explicit line break also
+shows an ellipsis, and each break counts as a line for `Lines(n)`. The one-line
+policies show nothing when the width is smaller than the ellipsis. In rich text, the
+ellipsis takes a span's style only if the span covers all hidden text. Measurement
+and painting shorten text the same way, assistive technology receives the full text,
+and inputs and selectable labels always wrap or scroll instead. In a flex row, set
+`min_width(0.)` on an element that must shrink below its text width. `Lines(0)` is
+rejected with `UiError::InvalidStyle`.
+
 `ElementInfo::text_style` and `TextRequest::style` carry the resolved attributes to
 custom painters and `TextMeasure` implementations. Rich text spans within one leaf
 are not supported yet.

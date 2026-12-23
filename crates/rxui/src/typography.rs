@@ -97,9 +97,20 @@ pub enum TextOverflow {
     /// Wrap at word boundaries and preserve paragraph breaks.
     #[default]
     Wrap,
-    /// Show one line, replacing hidden text with an ellipsis. Explicit paragraph
-    /// breaks end the visible line. Inputs and selectable labels keep their editing behavior.
+    /// Show the start of the text on one line and end it with an ellipsis where it
+    /// is cut. An explicit line break also ends the visible line. Inputs and
+    /// selectable labels wrap instead with every ellipsis policy.
     Ellipsis,
+    /// Show the end of the text on one line, after an ellipsis. Only text after the
+    /// last explicit line break is visible.
+    EllipsisStart,
+    /// Show both ends of the text on one line around an ellipsis, such as for file
+    /// paths. Text between the first and last explicit line breaks is hidden.
+    EllipsisMiddle,
+    /// Wrap to at most this many lines, at least 1, ending the last one with an
+    /// ellipsis when text is hidden. Explicit line breaks count as lines. Words
+    /// wider than the available width break between glyph clusters.
+    Lines(u16),
 }
 /// Step of the theme's type scale; see [`crate::ThemeMetrics`]. Set it with
 /// [`crate::Element::text_role`], which resolves the size and weight in the
@@ -131,7 +142,7 @@ pub struct TextStyle {
     pub line_height: f32,
     /// Line alignment. Single-line text inputs always start-align.
     pub align: TextAlign,
-    /// Wrapping or single-line truncation.
+    /// Wrapping, line limit or single-line truncation.
     pub overflow: TextOverflow,
 }
 impl Default for TextStyle {
@@ -186,6 +197,7 @@ impl Overrides {
     pub fn valid(&self) -> bool {
         self.weight.is_none_or(|w| (1..=1000).contains(&w.0))
             && self.line_height.is_none_or(|v| v.is_finite() && v > 0.)
+            && self.overflow != Some(TextOverflow::Lines(0))
             && !matches!(&self.family, Some(FontFamily::Named(name)) if name.is_empty())
     }
 }
