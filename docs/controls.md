@@ -344,7 +344,7 @@ the button foreground, including the disabled text color.
 | Check box, radio, switch indicator | Input fill, TextMuted outline and switch knob | Accent fill, AccentText mark | ControlDisabled with BorderDisabled; TextDisabled when checked |
 | Slider rail and thumb | Input fill, TextMuted outline | Accent fill | ControlDisabled, BorderDisabled, TextDisabled fill |
 | Progress track | Input fill, TextMuted outline | Accent fill | (not interactive) |
-| Select list | Raised popover with a Divider outline and popover shadow | RowHover for the highlight, a check for the selection | TextDisabled options |
+| Select list | Raised popover with a RaisedBorder outline and popover shadow | RowHover for the highlight, a check for the selection | TextDisabled options |
 | Tooltip | Raised popover, Caption text | | |
 | Segmented track | Input fill, InputBorder outline; TextMuted segments | Control fill, Border outline, control shadow, Text | TextDisabled segments |
 | Toggle button | Quiet: no fill, TextMuted | RowSelected fill, Text | TextDisabled, keeping the pressed fill |

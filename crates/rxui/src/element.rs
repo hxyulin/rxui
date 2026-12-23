@@ -1118,7 +1118,7 @@ impl Element {
         self
     }
     /// Paints a floating surface at `level`: the theme's raised fill, a 1-unit
-    /// divider-colored border, the large corner radius and the level's shadow, all
+    /// [`crate::ThemeColor::RaisedBorder`] border, the large corner radius and the level's shadow, all
     /// resolved in the nearest theme and again on theme switches. Explicit paint
     /// builders override each part. Popovers, menus and dialogs use it.
     ///

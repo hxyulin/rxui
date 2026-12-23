@@ -789,7 +789,7 @@ fn default_paint(
     match element.surface {
         Surface::Raised(level) => {
             paint.background = Some(c.raised);
-            paint.border_color = Some(c.divider);
+            paint.border_color = Some(c.raised_border);
             paint.radii = [m.radius_large; 4];
             paint.shadow = crate::StyleShadow::Theme(level).resolve(theme);
         }

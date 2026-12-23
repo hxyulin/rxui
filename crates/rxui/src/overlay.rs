@@ -121,6 +121,7 @@ pub fn popover(anchor: impl Into<OverlayAnchor>, content: impl IntoElement) -> O
 }
 /// Creates a centered modal dialog. Background pointer/keyboard/assistive actions
 /// are unavailable while mounted; focus is contained and restored on removal.
+/// [`ThemeColor::Scrim`] dims the window behind it.
 pub fn modal(content: impl IntoElement) -> Overlay {
     Overlay::new(None, content, true)
 }
@@ -249,7 +250,7 @@ impl IntoElement for Overlay {
             root = root.pointer_events(PointerEvents::Block);
         }
         if self.props.modal {
-            root = root.background([0., 0., 0., 0.4]);
+            root = root.background(ThemeColor::Scrim);
         }
         root.key = key;
         if let Some(transition) = self.transition {

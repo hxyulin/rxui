@@ -301,8 +301,10 @@ light), an InputBorder outline that keeps its fill on hover, and a Focus-colored
 border while focused.
 
 Popovers, menus, select lists, tooltips and dialogs are `Element::raised`
-surfaces: the Raised fill, a one-unit Divider outline, the large radius and the
-`Elevation::Popover` shadow, or `Elevation::Modal` for dialogs. Their surfaces
+surfaces: the Raised fill, a one-unit RaisedBorder outline, the large radius and the
+`Elevation::Popover` shadow, or `Elevation::Modal` for dialogs. RaisedBorder has the
+Divider color in the presets, and a theme can set `raised_border` alone to give them
+a stronger edge. Their surfaces
 scope focus without a ring of their own; their items show focus. A clipping
 element clips only its descendants, so its own shadow and focus ring extend past
 its box. Menu items, tree
@@ -335,6 +337,20 @@ Row hover white at 12/255 (dark) or black at 10/255 (light). For example, the
 dark accent tint stores 0.052 and shows #1A2340 on the surface, where CSS
 shows #1C2437.
 
+Scrim dims the window behind a modal. Every preset uses black at a linear alpha of
+0.4, which is a literal value and not a converted CSS alpha. Black over a color scales
+the color's light by one minus the alpha, so 0.4 looks like about 21% in CSS whatever
+is behind it. To match a black CSS scrim of alpha `a`, set the linear alpha to about
+`1 - (1 - a)^2.2`: 0.4 becomes 0.67 and 0.5 becomes 0.78.
+
+```rust
+use rxui::{Theme, rgb8};
+let theme = Theme::dark().colors(|c| {
+    c.scrim = [0., 0., 0., 0.75];
+    c.raised_border = rgb8(72, 72, 72);
+});
+```
+
 | Token (sRGB) | Dark | Light | High contrast |
 | --- | --- | --- | --- |
 | Background | #111214 | #F6F6F7 | #000000 |
@@ -348,7 +364,8 @@ shows #1C2437.
 | Disabled text | #5C5F66 | #A4A6AD | #9A9A9A |
 | Border | #34363C | #D3D5DA | #FFFFFF |
 | Input / input border | #0D0E10 / #34363C | #FFFFFF / #C9CBD1 | #000000 / #FFFFFF |
-| Divider | #26282C | #E4E5E8 | #FFFFFF |
+| Divider / raised border | #26282C | #E4E5E8 | #FFFFFF |
+| Scrim | Black at 0.4 linear alpha | Black at 0.4 linear alpha | Black at 0.4 linear alpha |
 | Accent / hover / pressed | #3A6FE5 / #2F63DB / #335FC8 | #2F6BEB / #245FDD / #1F52C2 | #FFD400 / #FFE34D / #E6BF00 |
 | Accent text | #FFFFFF | #FFFFFF | #000000 |
 | Focus | #77A2FF | #2560DF | #FFD400 |

@@ -3,7 +3,7 @@
 //! Lightness steps are chosen in OKLCH, where equal lightness looks equally light
 //! across hues, so one ramp serves every accent and neutral tint.
 use crate::appearance::{contrast, luminance, over};
-use crate::theme::{SUBTLE_DARK, SUBTLE_LIGHT, css_alpha};
+use crate::theme::{SCRIM, SUBTLE_DARK, SUBTLE_LIGHT, css_alpha};
 use crate::{Color, ColorScheme, Theme, ThemeColors, ThemeMetrics, ThemeShadows};
 
 /// Inputs of [`Theme::generate`].
@@ -124,6 +124,8 @@ impl Theme {
             input,
             input_border: n(pick(0.33, 0.855)),
             divider: n(pick(0.27, 0.925)),
+            raised_border: n(pick(0.27, 0.925)),
+            scrim: SCRIM,
             accent: accent_fill,
             accent_hover: accent.step(HOVER_STEP),
             accent_pressed: accent.step(PRESSED_STEP),

@@ -50,6 +50,9 @@ pub(crate) fn css_alpha(color: Color, backdrop: Color, css_alpha: f32) -> Color 
     };
     out
 }
+/// Black over the window behind a modal dialog, in linear light. Over any window
+/// color it looks like a CSS alpha of about 21%.
+pub(crate) const SCRIM: Color = [0., 0., 0., 0.4];
 /// Semantic color binding resolved in the element's nearest theme scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -84,6 +87,11 @@ pub enum ThemeColor {
     InputBorder,
     /// Subtle separator between regions, weaker than Border.
     Divider,
+    /// Outline of [`crate::Element::raised`] surfaces: popovers, menus, select
+    /// lists, tooltips and dialogs.
+    RaisedBorder,
+    /// Translucent layer that dims the window behind a modal dialog.
+    Scrim,
     /// Primary action fill.
     Accent,
     /// Hovered primary action fill.
@@ -204,6 +212,12 @@ pub struct ThemeColors {
     pub input_border: Color,
     /// Subtle separator between regions, weaker than border.
     pub divider: Color,
+    /// Outline of popovers, menus, tooltips and dialogs. The presets use the
+    /// divider's color.
+    pub raised_border: Color,
+    /// Layer over the window behind a modal dialog. Its alpha blends in linear
+    /// light, where black dims less than at the same CSS alpha.
+    pub scrim: Color,
     /// Primary action fill.
     pub accent: Color,
     /// Hovered primary action fill.
@@ -244,7 +258,7 @@ pub struct ThemeColors {
     pub success_subtle: Color,
 }
 impl ThemeColors {
-    fn values(&self) -> [Color; 34] {
+    fn values(&self) -> [Color; 36] {
         [
             self.background,
             self.surface,
@@ -261,6 +275,8 @@ impl ThemeColors {
             self.input,
             self.input_border,
             self.divider,
+            self.raised_border,
+            self.scrim,
             self.accent,
             self.accent_hover,
             self.accent_pressed,
@@ -616,6 +632,8 @@ impl Theme {
                     input: hex(0xFFFFFF),
                     input_border: hex(0xC9CBD1),
                     divider: hex(0xE4E5E8),
+                    raised_border: hex(0xE4E5E8),
+                    scrim: SCRIM,
                     accent: hex(0x2F6BEB),
                     accent_hover: hex(0x245FDD),
                     accent_pressed: hex(0x1F52C2),
@@ -658,6 +676,8 @@ impl Theme {
                     input: hex(0x0D0E10),
                     input_border: hex(0x34363C),
                     divider: hex(0x26282C),
+                    raised_border: hex(0x26282C),
+                    scrim: SCRIM,
                     accent: hex(0x3A6FE5),
                     // Darker than the accent so white text keeps 4.5:1 on hover.
                     accent_hover: hex(0x2F63DB),
@@ -703,6 +723,8 @@ impl Theme {
                         input: hex(0x000000),
                         input_border: hex(0xFFFFFF),
                         divider: hex(0xFFFFFF),
+                        raised_border: hex(0xFFFFFF),
+                        scrim: SCRIM,
                         accent: hex(0xFFD400),
                         accent_hover: hex(0xFFE34D),
                         accent_pressed: hex(0xE6BF00),
@@ -849,6 +871,8 @@ impl Theme {
             ThemeColor::Input => c.input,
             ThemeColor::InputBorder => c.input_border,
             ThemeColor::Divider => c.divider,
+            ThemeColor::RaisedBorder => c.raised_border,
+            ThemeColor::Scrim => c.scrim,
             ThemeColor::Accent => c.accent,
             ThemeColor::AccentHover => c.accent_hover,
             ThemeColor::AccentPressed => c.accent_pressed,

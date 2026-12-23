@@ -151,7 +151,7 @@ openers do not receive focus.
 
 The innermost visible modal blocks background pointer, wheel, keyboard focus,
 programmatic focus and assistive actions. Background painting continues beneath
-the scrim. Background nodes are excluded from actionable semantic output while
+the scrim, which has the theme's [Scrim](styling.md) color. Background nodes are excluded from actionable semantic output while
 structural ancestors remain available to connect the tree. Nonmodal popovers
 consume outside pointer presses but do not disable background programmatic or
 assistive focus. State remains application-owned: sharing a view entity also

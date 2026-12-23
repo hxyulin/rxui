@@ -1056,3 +1056,44 @@ fn custom_theme_tokens_resolve_per_scope_and_validate() {
         assert!(matches!(theme.validate(), Err(UiError::InvalidStyle)));
     }
 }
+#[test]
+fn modal_scrim_and_raised_borders_follow_the_theme_and_keep_their_defaults() {
+    struct Page;
+    impl View for Page {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .child(popover([10., 10.], label("Popover")).key("popover"))
+                .child(modal(menu()).key("modal"))
+        }
+    }
+    // The scrim, and the outlines of the popover and dialog surfaces.
+    let paints = |ui: &Ui<Page>| {
+        let background = |key| keyed(ui, key).paint.background;
+        let edges: Vec<_> = ui
+            .elements()
+            .filter(|e| e.border.iter().any(|w| *w > 0.))
+            .map(|e| e.paint.border_color.unwrap())
+            .collect();
+        (background("popover"), background("modal"), edges)
+    };
+    let mut r = Runtime::new();
+    let e = r.update(|cx| cx.new(|_| Page));
+    let mut ui = Ui::new(&mut r, e).unwrap();
+    for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+        ui.set_theme(theme.clone()).unwrap();
+        ui.prepare(&mut r, [400., 300.], &mut Measure).unwrap();
+        let divider = theme.palette().divider;
+        assert_eq!(
+            paints(&ui),
+            (None, Some([0., 0., 0., 0.4]), vec![divider; 2])
+        );
+    }
+    let (scrim, edge) = ([0., 0., 0., 0.75], rgb8(72, 72, 72));
+    ui.set_theme(Theme::dark().colors(|c| {
+        c.scrim = scrim;
+        c.raised_border = edge;
+    }))
+    .unwrap();
+    ui.prepare(&mut r, [400., 300.], &mut Measure).unwrap();
+    assert_eq!(paints(&ui), (None, Some(scrim), vec![edge; 2]));
+}
