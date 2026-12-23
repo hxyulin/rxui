@@ -32,22 +32,25 @@ fn output_at(pixel:vec2<f32>,local:vec2<f32>,geometry:vec4<f32>,style:vec4<f32>,
 fn empty_output() -> Output {
     return Output(vec4(0.0,0.0,0.0,1.0),vec2(0.0),vec4(0.0),vec4(0.0),vec4(0.0));
 }
-struct Join { m:vec2<f32>, d:f32, outer:f32, connected:bool, bevel:bool };
-fn join_at(before:vec2<f32>,after:vec2<f32>,valid:bool,kind:u32,limit:f32) -> Join {
+struct Join { m:vec2<f32>, d:f32, outer:f32, connected:bool, bevel:bool, overlap:bool };
+// `reach` is the length of the shorter segment in units of the stroke radius.
+fn join_at(before:vec2<f32>,after:vec2<f32>,valid:bool,kind:u32,limit:f32,reach:f32) -> Join {
     let n0=normal(before);
     let n1=normal(after);
     let m=unit(n0+n1);
     let d=dot(m,n1);
     let turn=before.x*after.y-before.y*after.x;
     let connected=valid && d>0.0001 && dot(before,after)>-0.9999;
-    return Join(m,d,-sign(turn),connected,kind!=0u || d<1.0/limit);
+    // The inner corner lies this far along both segments. Where one is shorter,
+    // meeting there would narrow the stroke, so they overlap instead.
+    let overlap=sqrt(max(1.0-d*d,0.0))>reach*d;
+    return Join(m,d,-sign(turn),connected,kind!=0u || d<1.0/limit,overlap);
 }
-fn section(j:Join,t:vec2<f32>,side:f32,r:f32,limit:f32) -> vec2<f32> {
+fn section(j:Join,t:vec2<f32>,side:f32,r:f32) -> vec2<f32> {
     if !j.connected { return normal(t)*side*r; }
     if j.bevel && side==j.outer { return normal(t)*side*r; }
-    // Inner intersections are bounded too: short/reversing segments can still
-    // overlap, but never produce unbounded spikes. This is a fast stroke, not a union.
-    return j.m*side*(r/max(j.d,max(1.0/limit,0.0001)));
+    if j.overlap && side!=j.outer { return normal(t)*side*r; }
+    return j.m*side*(r/max(j.d,0.0001));
 }
 @vertex fn polyline_vertex(@builtin(vertex_index) vertex:u32,
     @location(0) axes:vec4<f32>,@location(1) placement:vec4<f32>,
@@ -72,15 +75,15 @@ fn section(j:Join,t:vec2<f32>,side:f32,r:f32,limit:f32) -> vec2<f32> {
     let next=sample_point(i+2u,range,axes,placement);
     let incoming=unit(a.p-prev.p);
     let outgoing=unit(next.p-b.p);
-    let start=join_at(incoming,t,prev.valid && any(a.p!=prev.p),kind,style.y);
-    let end=join_at(t,outgoing,next.valid && any(b.p!=next.p),kind,style.y);
+    let start=join_at(incoming,t,prev.valid && any(a.p!=prev.p),kind,style.y,min(norm(a.p-prev.p),length)/r);
+    let end=join_at(t,outgoing,next.valid && any(b.p!=next.p),kind,style.y,min(length,norm(next.p-b.p))/r);
     let base=select(9u,15u,kind==2u);
     if v<6u {
         let sides=array(-1.0,-1.0,1.0,1.0,-1.0,1.0);
         let ends=array(false,true,false,false,true,true);
         let side=sides[v];
-        var q=a.p+section(start,t,side,r,style.y);
-        if ends[v] { q=b.p+section(end,t,side,r,style.y); }
+        var q=a.p+section(start,t,side,r);
+        if ends[v] { q=b.p+section(end,t,side,r); }
         if !start.connected && !ends[v] && cap!=2u { q-=t*(padding+select(0.0,radius,cap==1u)); }
         if !end.connected && ends[v] && cap!=2u { q+=t*(padding+select(0.0,radius,cap==1u)); }
         let local=vec2(dot(q-a.p,t),dot(q-a.p,n));
@@ -91,7 +94,7 @@ fn section(j:Join,t:vec2<f32>,side:f32,r:f32,limit:f32) -> vec2<f32> {
         if !start.connected || !start.bevel || start.outer==0.0 { return empty_output(); }
         let outer=start.outer;
         let m=start.m*outer;
-        let inner=section(start,t,-outer,r,style.y);
+        let inner=section(start,t,-outer,r);
         let n0=normal(incoming)*outer;
         let n1=n*outer;
         var q=inner;

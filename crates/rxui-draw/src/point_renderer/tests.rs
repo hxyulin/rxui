@@ -755,3 +755,31 @@ fn round_joins_fill_the_arc_at_every_turn() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn sharp_turns_keep_the_full_stroke_width() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    // A sawtooth whose falling edges are nearly vertical, as sampled resets are.
+    let points = upload(
+        &g,
+        &[[2., 60.], [30., 4.], [31., 60.], [60., 4.], [61., 60.]],
+    );
+    for join in [LineJoin::Bevel, LineJoin::Round] {
+        let mut target = target(&g, 1);
+        let mut renderer = PolylineRenderer::new(&g);
+        renderer.prepare(&target.render_format()).unwrap();
+        let bytes = pixels(&g, &mut target, |frame| {
+            let mut pass = frame.render_pass().begin().unwrap();
+            renderer
+                .draw(&mut pass, &points, hard().join(join))
+                .unwrap();
+        });
+        for y in [16, 32] {
+            let lit = (24..40)
+                .filter(|&x| pixel(&bytes, x, y)[0] == 255 && x > 27)
+                .count();
+            assert!(lit >= 4, "{join:?} at row {y}: {lit} pixels");
+        }
+    }
+}
