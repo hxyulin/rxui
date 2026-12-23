@@ -591,17 +591,25 @@ impl<T: View> Ui<T> {
                 data.measurements.remove(&self.tree);
                 data.anchors.remove(&self.tree);
             }
-            let changed = data.bindings.get(&self.tree).is_none_or(|b| {
-                b.element != id || b.state != state || b.scopes != scrolling.scopes
-            });
+            // Readers that saw the current metrics, unless the metrics changed. Mounting
+            // other views, such as new rows, does not concern them.
+            let previous = data
+                .bindings
+                .get(&self.tree)
+                .filter(|b| b.element == id)
+                .map(|b| (b.state, b.scopes.clone()));
+            let current = previous.as_ref().is_some_and(|(old, _)| *old == state);
+            let informed = |reader: &MountId| {
+                previous.as_ref().is_some_and(|(_, scopes)| {
+                    Rc::ptr_eq(scopes, &scrolling.scopes) || scopes.contains(reader)
+                })
+            };
             let measurement_feedback = refining_viewports.contains(&id)
-                && data.bindings.get(&self.tree).is_some_and(|b| {
-                    b.element == id
-                        && b.scopes == scrolling.scopes
-                        && b.state.viewport == state.viewport
-                        && b.state.bounds == state.bounds
-                        && b.state.range[0] == state.range[0]
-                        && b.state.offset[0] == state.offset[0]
+                && previous.as_ref().is_some_and(|(old, _)| {
+                    old.viewport == state.viewport
+                        && old.bounds == state.bounds
+                        && old.range[0] == state.range[0]
+                        && old.offset[0] == state.offset[0]
                 });
             data.bindings.insert(
                 self.tree,
@@ -615,12 +623,11 @@ impl<T: View> Ui<T> {
             );
             data.readers
                 .retain(|m| m.runtime != runtime.inner.id || runtime.inner.mount_live(*m));
-            if changed {
-                for &reader in &data.readers {
-                    if scrolling.scopes.contains(&reader) {
-                        runtime.inner.invalidate_mount(reader);
-                        invalidated |= !measurement_feedback;
-                    }
+            for &reader in &data.readers {
+                let informed = informed(&reader);
+                if (!current || !informed) && scrolling.scopes.contains(&reader) {
+                    runtime.inner.invalidate_mount(reader);
+                    invalidated |= !(measurement_feedback && informed);
                 }
             }
         }

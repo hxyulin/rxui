@@ -893,3 +893,69 @@ fn measured_content_preserves_explicit_height_constraints() {
         100.
     );
 }
+
+/// A list whose rows are views, so that mounting a row adds a component mount.
+struct RowViews {
+    scroll: ScrollHandle,
+    rows: Option<VirtualRows>,
+    views: Vec<Entity<RowView>>,
+    evaluations: Rc<Cell<usize>>,
+}
+struct RowView;
+impl View for RowView {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column().height(20.)
+    }
+}
+impl View for RowViews {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        self.evaluations.set(self.evaluations.get() + 1);
+        let row = |i: usize| self.views[i].clone();
+        match &self.rows {
+            Some(rows) => variable_list(rows, &self.scroll, cx, row)
+                .measured()
+                .fill_height()
+                .into_element(),
+            None => virtual_list(self.views.len(), 20., &self.scroll, cx, row)
+                .fill_height()
+                .into_element(),
+        }
+    }
+}
+fn row_views(rows: Option<VirtualRows>) -> (Runtime, Ui<RowViews>, Rc<Cell<usize>>) {
+    let evaluations = Rc::new(Cell::new(0));
+    let mut runtime = Runtime::new();
+    let root = runtime.update(|cx| {
+        let views = (0..200).map(|_| cx.new(|_| RowView)).collect();
+        cx.new(|_| RowViews {
+            scroll: ScrollHandle::new(),
+            rows,
+            views,
+            evaluations: evaluations.clone(),
+        })
+    });
+    let ui = Ui::new(&mut runtime, root).unwrap();
+    (runtime, ui, evaluations)
+}
+#[test]
+fn measured_rows_that_are_views_refine_across_frames() {
+    let (mut runtime, mut ui, _) = row_views(Some((0..200u64).map(|i| (i, 100.)).collect()));
+    let mut frames = 0;
+    while !ui.is_prepared() || ui.needs_prepare(&runtime).unwrap() {
+        ui.prepare(&mut runtime, [400., 300.], &mut Measure)
+            .unwrap();
+        frames += 1;
+        assert!(frames < 10);
+    }
+}
+#[test]
+fn mounting_row_views_does_not_describe_the_list_again() {
+    let (mut runtime, mut ui, evaluations) = row_views(None);
+    ui.prepare(&mut runtime, [400., 300.], &mut Measure)
+        .unwrap();
+    evaluations.set(0);
+    ui.scroll([10., 10.], [0., 200.]).unwrap();
+    ui.prepare(&mut runtime, [400., 300.], &mut Measure)
+        .unwrap();
+    assert_eq!(evaluations.get(), 1);
+}
