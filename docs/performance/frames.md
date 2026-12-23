@@ -33,6 +33,13 @@ operations, then times 20 batches of 20.
 | type_character | Insert, then backspace, in the focused controlled input. |
 | theme_switch | Dark and light themes alternate. |
 | opacity_animation | The status label's opacity follows the frame time. |
+| wheel_burst_10 | Ten wheel events before one frame. |
+| add_or_remove_row | One row is appended, then removed. |
+| resize_wrapped | 100 or 1,000 wrapped paragraphs get a new width. |
+| popup_open_close | A select with 100 or 1,000 options opens, then closes. |
+
+The last four were added later and also run with 10,000 rows (not the last two).
+Pass case names to run only those.
 
 `--accessibility` adds an `AccessKitTree::update` after each frame, as the host
 does while an assistive technology is active.
@@ -91,6 +98,28 @@ State `dispose_task_owners` (create N owners with one pending task each, drop an
 synchronize; three runs) went from 145–146 to 68–70 µs at 256 owners and from
 1161–1174 to 275–281 µs at 1,024.
 
+## Off-screen text and accessibility, 2026-12-24
+
+`b3bbdf0` with the current benchmarks against `perf/reduce-frame-stalls`. The
+machine was busy, so compare rows only with each other. Medians of three to five
+alternating runs, in microseconds.
+
+| Case | Count | Before | After |
+| --- | ---: | ---: | ---: |
+| resize_wrapped | 1,000 | 46,964 | 4,596 |
+| popup_open_close | 1,000 | 29,311 | 10,371 |
+| text area `resize` (`benches/text.rs`) | 5,000 lines | 48,831 | 11,951 |
+| wheel_scroll | 1,000 | 79 | 79 |
+| type_character | 1,000 | 65 | 68 |
+| wheel_scroll with accessibility | 1,000 | 278 | 109 |
+| type_character with accessibility | 1,000 | 263 | 97 |
+| opacity_animation with accessibility | 1,000 | 267 | 86 |
+| wheel_scroll with accessibility | 10,000 | 5,885 | 1,699 |
+
+Text that cannot reach its clip gets no glyph geometry, and labels no layout, until
+they can. With 10,000 retained rows and no accessibility, typing measured 0.95 ms
+before and 1.17 ms after, with overlapping ranges.
+
 ## Where the time went
 
 Sampling the baseline showed over 80% of every frame in `UiPainter::prepare`
@@ -118,14 +147,19 @@ mount bookkeeping changes, with new measurements and raw runs.
 - AccessKit encoding uses per-node description revisions and retained state/geometry
   keys. Unchanged nodes reuse their published encoding, including text runs.
   A changed leaf beside 1,000 retained labels encodes fewer than ten nodes.
-  Semantic discovery and publication-map maintenance still walk the tree.
-  The original full-encoding cost was about 330 µs at 1,000 rows.
+  Each update still walks the tree, comparing about 60 bytes per element. A view
+  that is evaluated again gives all its elements new descriptions, so their nodes
+  are encoded again even when equal; keep long lists in their own component.
 - Wheel scrolling and typing walk every node in `update_bounds` after layout.
   Taking child lists instead of cloning them in that walk measured no gain here.
 - A theme switch resolves styles for every node (about 100 µs at 1,000 rows); it
   is a rare event and was left alone.
-- Text for off-screen rows is still shaped and prepared when it changes. Painting
-  skips it; preparing lazily would move that work into scroll frames.
+- Text for off-screen rows is still shaped and measured, because layout needs its
+  size. Glyph geometry is prepared in the first frame that can show it.
+- Ten wheel events in one frame update all bounds ten times: about 0.4 ms at 1,000
+  retained rows and 7 ms at 10,000. Use a virtual list for that many rows.
+- Finding view timers and dirty placements costs about 2 µs per 100 component
+  mounts, up to 40 µs at 1,000.
 - These are CPU timings. They do not include surface acquisition, submission,
   presentation or the native event loop. Native mount ownership bookkeeping now
   checks `Ui::mount_revision` before collecting identities. Ordinary state updates

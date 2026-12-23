@@ -159,7 +159,8 @@ prepared geometry and a finite positive DPI scale. It returns a complete initial
 TreeUpdate, a changed-node update, or None when semantics are unchanged. Nodes
 are encoded again only when their description revision, retained interaction
 state or local geometry changes. Unchanged nodes and their text runs reuse the
-previous encoding. Visibility changes rebuild relationship and child filtering.
+previous encoding. Showing or hiding an element also rebuilds the nodes that list
+or refer to it.
 Snapshot discovery still walks the retained tree; it does not yet maintain a
 queue of changed subtrees. Its bounds
 and parent-relative transforms compose into physical window coordinates; scroll
