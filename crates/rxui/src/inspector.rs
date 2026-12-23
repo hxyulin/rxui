@@ -338,6 +338,19 @@ impl<T: View> Ui<T> {
         }
         false
     }
+    /// Whether a pointer event needs a frame. Frames that show only a change of the
+    /// panel, such as another pointer target, are not recorded.
+    pub(super) fn inspector_after_pointer(
+        &mut self,
+        content: bool,
+        panel: bool,
+    ) -> Result<bool, UiError> {
+        let panel = panel || self.inspector_stale()?;
+        if panel && !content {
+            self.inspector.own_frame();
+        }
+        Ok(content || panel)
+    }
     /// Handles a pointer event over the panel or while picking. Returns the event
     /// for the content, if it gets one, and whether something changed.
     pub(super) fn inspector_pointer(

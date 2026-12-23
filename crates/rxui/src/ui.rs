@@ -3364,7 +3364,7 @@ impl<T: View> Ui<T> {
         };
         let changed = self.pointer_general(runtime, event, 1)?;
         #[cfg(feature = "devtools")]
-        let changed = changed || inspected || self.inspector_stale()?;
+        let changed = self.inspector_after_pointer(changed, inspected)?;
         Ok(changed)
     }
     /// Moves focus in tree order, wrapping at the end. Hidden/disabled controls are skipped.
@@ -4311,7 +4311,7 @@ impl<T: View> Ui<T> {
         };
         let changed = self.pointer_with_carets(runtime, event, measure, extend, click_count)?;
         #[cfg(feature = "devtools")]
-        let changed = changed || inspected || self.inspector_stale()?;
+        let changed = self.inspector_after_pointer(changed, inspected)?;
         Ok(changed)
     }
     fn pointer_with_carets(
