@@ -28,8 +28,9 @@ desktop-services = ["native", "dep:opener"]
 native-menus = ["native", "dep:muda", "dep:windows-sys"]
 image-decoding = ["layout", "dep:image_codec"]
 accessibility = ["layout", "dep:accesskit"]
-# Built-in inspector; see docs/inspector.md.
-devtools = ["layout"]
+# Built-in inspector and, with `native`, the connection for the `rxui` command; see
+# docs/inspector.md and docs/devtools-cli.md.
+devtools = ["layout", "dep:rustix", "dep:serde", "dep:serde_json"]
 layout = ["dep:log", "dep:taffy", "dep:unicode-segmentation"]
 tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-timer"]
 # Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.
@@ -55,6 +56,12 @@ async-executor = { version = "1.14.0", optional = true }
 futures-timer = { version = "3.0.4", optional = true }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
 opener = { version = "0.9.0", features = ["reveal"], optional = true }
+
+# The devtools connection: JSON messages, and the user id that owns its directory.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", default-features = false, features = ["process", "std"], optional = true }
+serde = { version = "1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "1.0.140", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 muda = { version = "0.22.3", default-features = false, optional = true }
@@ -324,6 +331,11 @@ required-features = ["rendering"]
 name = "native_frame_events"
 harness = false
 required-features = ["native"]
+
+[[test]]
+name = "native_devtools"
+harness = false
+required-features = ["native", "devtools"]
 
 [[test]]
 name = "native_responsiveness"

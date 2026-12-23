@@ -147,7 +147,7 @@ impl<T: View> Ui<T> {
         }
         self.content_animating()
     }
-    pub(super) fn content_animating(&self) -> bool {
+    pub(crate) fn content_animating(&self) -> bool {
         self.motion.active.is_some() || self.scroll_motion.is_some() || self.drag_scrolling()
     }
     /// Whether transitions animate, whether the frame time is fresh, and the frame

@@ -229,3 +229,43 @@ fn dropped_frames_count_missed_display_intervals() {
         assert_eq!(dropped(ms(busy), gap, ms(10)), expected, "{busy} {gap:?}");
     }
 }
+
+#[cfg(all(feature = "native", unix))]
+#[test]
+fn recorded_frames_are_counted_on_when_old_ones_are_dropped() {
+    let mut recorder = Recorder::new([0; 4], 0);
+    recorder.kept = 3;
+    let paint = |recorder: &mut Recorder, layout| {
+        recorder.worked = true;
+        recorder.add(Phase::Layout, Duration::from_millis(layout));
+        recorder.painted.set(Some(Instant::now()));
+    };
+    let layouts = |frames: Vec<FrameTimes>| -> Vec<_> {
+        frames.iter().map(|f| f.layout.as_millis()).collect()
+    };
+    for layout in 1..=5 {
+        recorder.begin();
+        paint(&mut recorder, layout);
+    }
+    // Three finished ones and the last, which nothing has closed yet.
+    let (frames, next) = recorder.frames_since(0);
+    assert_eq!((layouts(frames), next), (vec![2, 3, 4, 5], 5));
+    assert!(recorder.frames_since(next).0.is_empty());
+    assert!(recorder.frames_since(u64::MAX).0.is_empty());
+    recorder.begin();
+    paint(&mut recorder, 6);
+    let (frames, next) = recorder.frames_since(next);
+    assert_eq!((layouts(frames), next), (vec![6], 6));
+}
+#[cfg(all(feature = "native", unix))]
+#[test]
+fn a_paused_recorder_ignores_a_screenshot() {
+    let mut test = app();
+    test.parts().1.record_frames(10);
+    test.ui().pause_recording(true);
+    assert!(test.ui().inspector.clock().is_none());
+    test.ui().inspector.painted();
+    assert!(test.ui().frames_since(0).0.is_empty());
+    test.ui().pause_recording(false);
+    assert!(test.ui().inspector.clock().is_some());
+}

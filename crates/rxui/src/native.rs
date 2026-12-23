@@ -137,6 +137,8 @@ pub use geometry::WindowGeometry;
 mod pointer;
 mod preferences;
 pub use pointer::{PointerLock, PointerLockState};
+#[cfg(all(feature = "devtools", unix))]
+mod devtools;
 #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
 mod docking;
 mod window_input;
@@ -621,6 +623,39 @@ trait HostedUi {
     fn wants_refresh_rate(&self) -> bool;
     #[cfg(feature = "devtools")]
     fn set_inspector_refresh_rate(&mut self, millihertz: u32);
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspect(&self) -> crate::Inspection;
+    #[cfg(all(feature = "devtools", unix))]
+    fn semantic_node(&self, id: ElementId) -> Option<crate::SemanticNode<'_>>;
+    #[cfg(all(feature = "devtools", unix))]
+    fn input_value(&self, id: ElementId) -> Option<(&str, bool)>;
+    #[cfg(all(feature = "devtools", unix))]
+    fn pointer_target(&self, point: [f32; 2]) -> Option<ElementId>;
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspector_covers(&self, point: [f32; 2]) -> bool;
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspector_scrolls(&self, point: [f32; 2]) -> bool;
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspector_keyboard(&self) -> bool;
+    #[cfg(all(feature = "devtools", unix))]
+    fn content_animating(&self) -> bool;
+    #[cfg(all(feature = "devtools", unix))]
+    fn frame_requests(&self, runtime: &Runtime) -> Vec<(crate::MountId, &'static str)>;
+    #[cfg(all(feature = "devtools", unix))]
+    fn record_frames(&mut self, kept: usize);
+    #[cfg(all(feature = "devtools", unix))]
+    fn pause_recording(&self, paused: bool);
+    #[cfg(all(feature = "devtools", unix))]
+    fn frames_since(&self, since: u64) -> (Vec<crate::FrameTimes>, u64);
+    #[cfg(all(feature = "devtools", unix))]
+    fn display_interval(&self) -> Duration;
+    #[cfg(all(feature = "devtools", unix))]
+    fn prepare_painter(
+        &self,
+        painter: &mut UiPainter,
+        format: &rxui_draw::RenderFormat,
+        scale: f32,
+    ) -> Result<(), UiError>;
     fn cursor_icon(&self) -> crate::Cursor;
     fn prepare_input(
         &mut self,
@@ -816,6 +851,67 @@ impl<T: View> HostedUi for Ui<T> {
     #[cfg(feature = "devtools")]
     fn set_inspector_refresh_rate(&mut self, millihertz: u32) {
         self.set_inspector_refresh_rate(millihertz);
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspect(&self) -> crate::Inspection {
+        self.inspect(None)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn semantic_node(&self, id: ElementId) -> Option<crate::SemanticNode<'_>> {
+        self.semantic_node(id)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn input_value(&self, id: ElementId) -> Option<(&str, bool)> {
+        self.input_value(id)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn pointer_target(&self, point: [f32; 2]) -> Option<ElementId> {
+        self.pointer_target(point)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspector_covers(&self, point: [f32; 2]) -> bool {
+        self.inspector_covers(point)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspector_scrolls(&self, point: [f32; 2]) -> bool {
+        self.inspector_scrolls(point)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn inspector_keyboard(&self) -> bool {
+        self.inspector_keyboard()
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn content_animating(&self) -> bool {
+        self.content_animating()
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn frame_requests(&self, runtime: &Runtime) -> Vec<(crate::MountId, &'static str)> {
+        self.frame_requests(runtime)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn record_frames(&mut self, kept: usize) {
+        self.record_frames(kept);
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn pause_recording(&self, paused: bool) {
+        self.pause_recording(paused);
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn frames_since(&self, since: u64) -> (Vec<crate::FrameTimes>, u64) {
+        self.frames_since(since)
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn display_interval(&self) -> Duration {
+        self.display_interval()
+    }
+    #[cfg(all(feature = "devtools", unix))]
+    fn prepare_painter(
+        &self,
+        painter: &mut UiPainter,
+        format: &rxui_draw::RenderFormat,
+        scale: f32,
+    ) -> Result<(), UiError> {
+        painter.prepare(self, format, scale)
     }
     fn cursor_icon(&self) -> crate::Cursor {
         self.cursor()
@@ -1927,6 +2023,8 @@ impl Application {
             focus_ring: self.focus_ring,
             #[cfg(feature = "devtools")]
             inspector: self.inspector,
+            #[cfg(all(feature = "devtools", unix))]
+            devtools: devtools::Devtools::from_environment(runner.proxy()),
             system_ui_font: self.system_ui_font,
             close: self.close,
             quit: self.quit,
@@ -2002,6 +2100,9 @@ enum Wake {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
     Docking,
     External,
+    /// A client of the devtools connection has a job.
+    #[cfg(all(feature = "devtools", unix))]
+    Devtools,
     Geometry(NativeWindowId),
     /// Pushed preference snapshot (the Linux/BSD portal watcher).
     Preferences(SystemPreferences),
@@ -2068,6 +2169,21 @@ struct HostedWindow {
     sync_native_theme: bool,
     /// Native appearance last applied, None before the first sync.
     native_theme: Option<Option<NativeTheme>>,
+}
+impl HostedWindow {
+    fn clear_color(&self) -> wgpu::Color {
+        let [r, g, b, a] = self
+            .background
+            .unwrap_or_else(|| {
+                if self.transparent {
+                    [0.; 4]
+                } else {
+                    self.life.theme.borrow().palette().background
+                }
+            })
+            .map(f64::from);
+        wgpu::Color { r, g, b, a }
+    }
 }
 /// Matches the native title bar to the window theme; see `Commands::native_theme`.
 fn sync_native_theme(commands: &Commands, window: &mut HostedWindow) {
@@ -2143,6 +2259,8 @@ struct Host<F> {
     focus_ring: FocusRingPolicy,
     #[cfg(feature = "devtools")]
     inspector: bool,
+    #[cfg(all(feature = "devtools", unix))]
+    devtools: Option<Box<devtools::Devtools>>,
     system_ui_font: bool,
     close: Option<Box<CloseHook>>,
     quit: Option<Box<QuitHook>>,
@@ -2953,6 +3071,10 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         if self.inspector {
             ui.enable_inspector();
         }
+        #[cfg(all(feature = "devtools", unix))]
+        if self.devtools.is_some() {
+            devtools::Devtools::window_created(window);
+        }
         sync_native_theme(&self.commands, window);
         if self.accessibility_enabled {
             window.accessibility = Some(accesskit_winit::Adapter::with_event_loop_proxy(
@@ -3107,6 +3229,8 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                 }
                 self.progress(cx, None)
             }
+            #[cfg(all(feature = "devtools", unix))]
+            Wake::Devtools => self.run_devtools_job(cx),
             Wake::Tasks => {
                 self.tasks_behind = false;
                 self.progress(cx, None)
@@ -3287,6 +3411,8 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
             .text_atlas_full(self.painter.as_ref().unwrap())
             .then(|| Instant::now() + Duration::from_millis(100));
         self.sync_mounts(id);
+        #[cfg(all(feature = "devtools", unix))]
+        self.observe_frame_requests(id);
         self.sync_text_platform(cx, id)?;
         self.publish_accessibility(cx, id)?;
         // Capture readiness can change during this window's preparation, after
@@ -3323,23 +3449,11 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
             hook(&handle, window, frame)?;
         }
         let hosted = &self.windows[&window.id()];
-        let c = hosted.background.unwrap_or_else(|| {
-            if hosted.transparent {
-                [0.; 4]
-            } else {
-                hosted.life.theme.borrow().palette().background
-            }
-        });
         hosted.ui.as_ref().unwrap().compose(
             self.painter.as_mut().unwrap(),
             frame,
             window.metrics().scale_factor() as f32,
-            wgpu::Color {
-                r: c[0] as f64,
-                g: c[1] as f64,
-                b: c[2] as f64,
-                a: c[3] as f64,
-            },
+            hosted.clear_color(),
         )?;
         Ok(())
     }
@@ -3415,6 +3529,8 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
         drop(self.docking.take());
         self.commands.exited.set(true);
+        #[cfg(all(feature = "devtools", unix))]
+        drop(self.devtools.take());
         self.wake_state.store(WAKE_EXITED, Ordering::Release);
         #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
         self.commands.dialogs.borrow_mut().abandon();

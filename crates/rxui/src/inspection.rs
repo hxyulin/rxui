@@ -139,6 +139,12 @@ pub(crate) enum Phase {
 /// one, so it includes the preparations that input causes.
 pub(super) struct Recorder {
     history: VecDeque<FrameTimes>,
+    /// Longest `history`.
+    kept: usize,
+    /// Frames that entered `history` so far. This is also the number of the next one.
+    recorded: u64,
+    /// Painting is for a screenshot, not for a frame.
+    pub(super) paused: Cell<bool>,
     /// None until the host reports it.
     pub(super) interval: Option<Duration>,
     frame: Cell<FrameTimes>,
@@ -160,6 +166,9 @@ impl Recorder {
     pub(super) fn new(work: [u64; 4], evaluations: u64) -> Self {
         Self {
             history: VecDeque::new(),
+            kept: INSPECTED_FRAMES,
+            recorded: 0,
+            paused: Cell::new(false),
             interval: None,
             frame: Cell::default(),
             inside: Duration::ZERO,
@@ -202,16 +211,27 @@ impl Recorder {
             .skip(count.saturating_sub(INSPECTED_FRAMES))
             .collect()
     }
+    /// The kept frames from number `since` on, and the number of the next frame.
+    #[cfg(all(feature = "native", unix))]
+    fn frames_since(&self, since: u64) -> (Vec<FrameTimes>, u64) {
+        let finished = self.finished();
+        let first = self.recorded - self.history.len() as u64;
+        let next = self.recorded + u64::from(finished.is_some());
+        let frames = self.history.iter().copied().chain(finished);
+        let skipped = usize::try_from(since.saturating_sub(first)).unwrap_or(usize::MAX);
+        (frames.skip(skipped).collect(), next)
+    }
     /// Closes the last frame if it was painted.
     pub(super) fn begin(&mut self) {
         let Some(painted) = self.painted.get() else {
             return;
         };
         if let Some(frame) = self.finished() {
-            if self.history.len() == INSPECTED_FRAMES {
+            if self.history.len() == self.kept {
                 self.history.pop_front();
             }
             self.history.push_back(frame);
+            self.recorded += 1;
         }
         self.painted.set(None);
         self.frame.take();
@@ -322,6 +342,53 @@ impl<T: View> Ui<T> {
         let containers = self.container_nodes.iter();
         let collapsed = containers.filter_map(|id| Some((*id, collapsed(&self.nodes, *id)?)));
         clipped.chain(stuck).chain(collapsed).collect()
+    }
+}
+/// What the devtools connection needs besides [`Ui::inspect`].
+#[cfg(all(feature = "native", unix))]
+impl<T: View> Ui<T> {
+    /// Records frame times without the inspector and keeps the last `kept`.
+    pub(crate) fn record_frames(&mut self, kept: usize) {
+        let (work, evaluations) = (self.work(), self.stats.component_evaluations);
+        let recorder = self
+            .inspector
+            .recorder
+            .get_or_insert_with(|| Box::new(Recorder::new(work, evaluations)));
+        recorder.kept = kept;
+    }
+    pub(crate) fn frames_since(&self, since: u64) -> (Vec<FrameTimes>, u64) {
+        let recorder = self.inspector.recorder.as_ref();
+        recorder.map_or_else(Default::default, |r| r.frames_since(since))
+    }
+    pub(crate) fn display_interval(&self) -> Duration {
+        let recorder = self.inspector.recorder.as_ref();
+        recorder.map_or(Duration::from_secs(1) / 60, |r| r.interval())
+    }
+    pub(crate) fn pause_recording(&self, paused: bool) {
+        if let Some(recorder) = &self.inspector.recorder {
+            recorder.paused.set(paused);
+        }
+    }
+    /// The value of a text input, and whether it is a password input. Others have none.
+    pub(crate) fn input_value(&self, id: ElementId) -> Option<(&str, bool)> {
+        let node = self.nodes.get(&id)?;
+        matches!(node.element.kind, ElementKind::TextInput { .. })
+            .then(|| (node.edit_value(), node.masked()))
+    }
+    /// Views in this placement that asked for the next frame.
+    pub(crate) fn frame_requests(&self, runtime: &Runtime) -> Vec<(crate::MountId, &'static str)> {
+        let nodes = self.component_nodes.iter().chain(&self.container_nodes);
+        let nodes = nodes.filter_map(|id| {
+            let node = self.nodes.get(id)?;
+            let ElementKind::Component(component) = &node.element.kind else {
+                return None;
+            };
+            Some((node.mounted.as_ref()?.mount_id(), component.view_name()))
+        });
+        std::iter::once((self.owner.id(), std::any::type_name::<T>()))
+            .chain(nodes)
+            .filter(|(mount, _)| runtime.inner.frame_requested(*mount))
+            .collect()
     }
 }
 impl InspectedElement {

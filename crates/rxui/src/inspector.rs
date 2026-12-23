@@ -41,7 +41,8 @@ impl State {
     }
     /// The start of a timed phase, once the inspector is enabled.
     pub(crate) fn clock(&self) -> Option<Instant> {
-        self.recorder.as_ref().map(|_| Instant::now())
+        let recorder = self.recorder.as_ref();
+        recorder.filter(|r| !r.paused.get()).map(|_| Instant::now())
     }
     pub(crate) fn record(&self, phase: Phase, started: Option<Instant>) {
         if let (Some(recorder), Some(started)) = (&self.recorder, started) {
@@ -50,7 +51,7 @@ impl State {
     }
     #[cfg(feature = "rendering")]
     pub(crate) fn painted(&self) {
-        if let Some(recorder) = &self.recorder {
+        if let Some(recorder) = self.recorder.as_ref().filter(|r| !r.paused.get()) {
             recorder.painted.set(Some(Instant::now()));
         }
     }
@@ -314,7 +315,7 @@ impl<T: View> Ui<T> {
         }
     }
     /// Counters that change with every evaluation, layout, restyling or scroll.
-    fn work(&self) -> [u64; 4] {
+    pub(super) fn work(&self) -> [u64; 4] {
         [
             self.stats.component_evaluations,
             self.stats.layout_passes,
@@ -351,14 +352,21 @@ impl<T: View> Ui<T> {
         let open = self.inspector.open.as_ref();
         open.is_some_and(|open| open.follow_up.is_some())
     }
-    /// Whether keys go to the panel instead of the content.
-    pub(super) fn inspector_has_keyboard(&self) -> bool {
-        let open = self.inspector.open.as_ref();
-        open.is_some_and(|open| open.controls.get().keyboard)
-    }
-    pub(super) fn inspector_covers(&self, point: [f32; 2]) -> bool {
+    /// Whether the inspector and not the content gets the pointer at `point`.
+    pub(crate) fn inspector_covers(&self, point: [f32; 2]) -> bool {
         let open = self.inspector.open.as_ref();
         open.is_some_and(|open| open.covers(point) || open.picking())
+    }
+    /// Whether the panel gets the wheel at `point`. Picking leaves it to the content.
+    #[cfg(all(feature = "native", unix))]
+    pub(crate) fn inspector_scrolls(&self, point: [f32; 2]) -> bool {
+        let open = self.inspector.open.as_ref();
+        open.is_some_and(|open| open.covers(point))
+    }
+    /// Whether keys go to the panel. Shortcuts still reach the content.
+    pub(crate) fn inspector_keyboard(&self) -> bool {
+        let open = self.inspector.open.as_ref();
+        open.is_some_and(|open| open.controls.get().keyboard)
     }
     pub(super) fn inspector_cursor(&self) -> Option<crate::Cursor> {
         match self.inspector.open.as_ref()? {

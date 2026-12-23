@@ -185,6 +185,13 @@ pub struct ElementId {
     pub(crate) tree: u64,
     serial: u64,
 }
+#[cfg(all(feature = "devtools", feature = "native", unix))]
+impl ElementId {
+    /// Number within the placement. It is not used again after the element is removed.
+    pub(crate) fn serial(self) -> u64 {
+        self.serial
+    }
+}
 
 /// Logical rectangle, with X right and Y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2932,7 +2939,7 @@ impl<T: View> Ui<T> {
                 _ => true,
             }
     }
-    fn pointer_target(&self, point: [f32; 2]) -> Option<ElementId> {
+    pub(crate) fn pointer_target(&self, point: [f32; 2]) -> Option<ElementId> {
         self.painting_order().iter().rev().copied().find(|id| {
             let n = &self.nodes[id];
             Self::node_contains(n, point)
@@ -3588,7 +3595,7 @@ impl<T: View> Ui<T> {
     /// not masked, or a text input client. Password inputs take committed text only.
     pub fn accepts_ime(&self) -> bool {
         #[cfg(feature = "devtools")]
-        if self.inspector_has_keyboard() {
+        if self.inspector_keyboard() {
             return false;
         }
         if self.raw_keyboard() {
