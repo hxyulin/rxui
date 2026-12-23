@@ -553,6 +553,7 @@ fn a_controlled_menu_reports_why_it_closes_before_the_item_runs() {
 }
 
 /// Opens File with its Recent submenu and returns the pointer's position on Recent.
+#[cfg(feature = "native")]
 fn recent(h: &mut Harness) -> [f32; 2] {
     h.click(h.center("File"));
     let at = h.center("Recent");
@@ -561,6 +562,8 @@ fn recent(h: &mut Harness) -> [f32; 2] {
     at
 }
 
+// The native host names and enables Close Window.
+#[cfg(feature = "native")]
 #[test]
 fn the_pointer_can_cut_across_items_into_a_submenu() {
     let mut h = Harness::new();
@@ -584,6 +587,8 @@ fn the_pointer_can_cut_across_items_into_a_submenu() {
     assert_eq!(h.lit().as_deref(), Some("Close Window"));
 }
 
+// The native host names and enables Close Window.
+#[cfg(feature = "native")]
 #[test]
 fn resting_on_the_way_to_a_submenu_switches_after_a_pause() {
     let mut h = Harness::new();
