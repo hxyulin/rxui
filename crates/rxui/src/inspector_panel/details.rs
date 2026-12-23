@@ -137,8 +137,9 @@ impl Panel {
             ("Size", size([b.width, b.height])),
             ("Position", format!("{}, {}", number(b.x), number(b.y))),
         ];
-        if let (Some(_), Some(name)) = (&element.key, &element.name) {
-            facts.push(("Name", name.lines().next().unwrap_or_default().to_owned()));
+        let line = element.name.as_ref().and_then(|name| name.lines().next());
+        if let (Some(_), Some(line)) = (&element.key, line) {
+            facts.push(("Name", line.to_owned()));
         }
         let ([x, y], [width, height]) = (element.scroll_offset, element.scroll_range);
         if width > 0. {

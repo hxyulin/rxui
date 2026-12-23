@@ -620,6 +620,7 @@ impl View for Gallery {
                 .child(
                     row()
                         .gap(8.)
+                        .layout(|s| s.flex_wrap = FlexWrap::Wrap)
                         .align_items(AlignItems::CENTER)
                         .child(
                             select(cx)
