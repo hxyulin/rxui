@@ -128,8 +128,7 @@ superseded tasks, panic/setup failures, callback unwind, coalesced wakeups and
 bounded draining. A real worker-pool test checks that a timer progresses while a
 blocking worker is occupied. The native example exercises shared-window jobs.
 
-Executor implementation references: [async-executor](https://docs.rs/async-executor/latest/async_executor/struct.Executor.html),
-[futures-util Abortable](https://docs.rs/futures-util/latest/futures_util/future/struct.Abortable.html),
+Executor implementation references: [async-executor](https://docs.rs/async-executor/latest/async_executor/struct.Executor.html)
 and [async-channel](https://docs.rs/async-channel/latest/async_channel/).
 
 ## Streaming updates from external runtimes

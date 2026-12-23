@@ -1,18 +1,13 @@
 use super::{
-    CANCELLED, Delivery, FINISHED, RUNNING, SpawnError, TaskResult, TaskScope, panic_error,
+    CANCELLED, Delivery, FINISHED, RUNNING, SpawnError, TaskResult, TaskScope, run_abortable,
 };
 use crate::{AppContext, EntityId, Runtime, runtime::RuntimeInner};
-use futures_util::{
-    FutureExt,
-    future::{AbortHandle, Abortable},
-};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     fmt,
     future::Future,
-    panic::AssertUnwindSafe,
     pin::Pin,
     rc::{Rc, Weak},
 };
@@ -59,7 +54,7 @@ impl Hub {
 struct Control {
     id: u64,
     status: Cell<u8>,
-    abort: AbortHandle,
+    abort: async_channel::Sender<()>,
     hub: Weak<Hub>,
 }
 impl Control {
@@ -68,7 +63,7 @@ impl Control {
             return false;
         }
         self.status.set(CANCELLED);
-        self.abort.abort();
+        self.abort.close();
         if let Some(hub) = self.hub.upgrade() {
             hub.send(Packet {
                 id: self.id,
@@ -227,14 +222,14 @@ fn start_scoped<R: 'static>(
     completion: impl FnOnce(TaskResult<R>, &mut AppContext<'_>) + 'static,
     future: impl Future<Output = R> + 'static,
 ) -> Result<LocalTask, SpawnError> {
-    let (executor, hub, control, registration) = {
+    let (executor, hub, control, aborted) = {
         let mut slot = runtime.local_tasks.borrow_mut();
         let tasks = slot.as_mut().ok_or(SpawnError::Unavailable)?;
         let id = tasks.next;
         tasks.next = id
             .checked_add(1)
             .expect("RXUI local task identity exhausted");
-        let (abort, registration) = AbortHandle::new_pair();
+        let (abort, aborted) = async_channel::bounded(1);
         let hub = Rc::downgrade(&tasks.hub);
         let control = Rc::new(Control {
             id,
@@ -256,7 +251,7 @@ fn start_scoped<R: 'static>(
                 }),
             },
         );
-        (tasks.executor.clone(), hub, control, registration)
+        (tasks.executor.clone(), hub, control, aborted)
     };
     struct Scheduling<'a> {
         runtime: &'a Rc<RuntimeInner>,
@@ -284,17 +279,12 @@ fn start_scoped<R: 'static>(
     };
     let id = control.id;
     executor.spawn_local(Box::pin(async move {
-        if let Ok(outcome) =
-            Abortable::new(AssertUnwindSafe(future).catch_unwind(), registration).await
+        if let Some(outcome) = run_abortable(future, aborted).await
             && let Some(hub) = hub.upgrade()
         {
             hub.send(Packet {
                 id,
-                outcome: Some(
-                    outcome
-                        .map(|v| Box::new(v) as Box<dyn Any>)
-                        .map_err(panic_error),
-                ),
+                outcome: Some(outcome.map(|v| Box::new(v) as Box<dyn Any>)),
             });
         }
     }))?;

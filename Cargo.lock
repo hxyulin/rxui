@@ -2553,7 +2553,6 @@ dependencies = [
  "async-io",
  "draglet",
  "futures-lite",
- "futures-util",
  "image",
  "muda",
  "objc2 0.6.5",

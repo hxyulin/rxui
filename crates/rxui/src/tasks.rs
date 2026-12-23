@@ -2,10 +2,7 @@ pub(crate) mod local;
 pub use local::{LocalFuture, LocalTask, LocalTaskExecutor};
 
 use crate::{AppContext, EntityId, Runtime, runtime::RuntimeInner};
-use futures_util::{
-    FutureExt,
-    future::{AbortHandle, Abortable},
-};
+use futures_lite::FutureExt;
 use std::{
     any::Any,
     collections::HashMap,
@@ -117,7 +114,7 @@ impl Hub {
 struct Control {
     id: u64,
     status: AtomicU8,
-    abort: AbortHandle,
+    abort: async_channel::Sender<()>,
     hub: Weak<Hub>,
 }
 impl Control {
@@ -129,7 +126,7 @@ impl Control {
         {
             return false;
         }
-        self.abort.abort();
+        self.abort.close();
         if let Some(hub) = self.hub.upgrade() {
             hub.send(Packet {
                 id: self.id,
@@ -377,6 +374,19 @@ fn panic_error(payload: Box<dyn Any + Send>) -> TaskError {
             .unwrap_or_else(|| "non-string panic payload".into()),
     )
 }
+/// Runs work to its result, or drops it and returns `None` once `aborted` closes.
+async fn run_abortable<R>(
+    future: impl Future<Output = R>,
+    aborted: async_channel::Receiver<()>,
+) -> Option<TaskResult<R>> {
+    let abort = async {
+        let _ = aborted.recv().await;
+        None
+    };
+    let work = async { Some(AssertUnwindSafe(future).catch_unwind().await) };
+    // The abort side is polled first, so cancelled work is never polled again.
+    abort.or(work).await.map(|r| r.map_err(panic_error))
+}
 pub(crate) fn start<R: Send + 'static>(
     runtime: &std::rc::Rc<RuntimeInner>,
     owner: Option<EntityId>,
@@ -392,7 +402,7 @@ fn start_scoped<R: Send + 'static>(
     completion: impl FnOnce(TaskResult<R>, &mut AppContext<'_>) + 'static,
     work: Work<R>,
 ) -> Result<Task, SpawnError> {
-    let (executor, hub, control, registration) = {
+    let (executor, hub, control, aborted) = {
         let mut slot = runtime.tasks.borrow_mut();
         let tasks = slot.as_mut().ok_or(SpawnError::Unavailable)?;
         let id = tasks.next;
@@ -400,7 +410,7 @@ fn start_scoped<R: Send + 'static>(
             .next
             .checked_add(1)
             .expect("RXUI task identity exhausted");
-        let (abort, registration) = AbortHandle::new_pair();
+        let (abort, aborted) = async_channel::bounded(1);
         let control = Arc::new(Control {
             id,
             status: AtomicU8::new(RUNNING),
@@ -425,7 +435,7 @@ fn start_scoped<R: Send + 'static>(
             tasks.executor.clone(),
             Arc::downgrade(&tasks.hub),
             control,
-            registration,
+            aborted,
         )
     };
     let id = control.id;
@@ -436,17 +446,12 @@ fn start_scoped<R: Send + 'static>(
     };
     let scheduled = match work {
         Work::Future(future) => executor.spawn(Box::pin(async move {
-            if let Ok(outcome) =
-                Abortable::new(AssertUnwindSafe(future).catch_unwind(), registration).await
+            if let Some(outcome) = run_abortable(future, aborted).await
                 && let Some(hub) = hub.upgrade()
             {
                 hub.send(Packet {
                     id,
-                    outcome: Some(
-                        outcome
-                            .map(|value| Box::new(value) as Box<dyn Any + Send>)
-                            .map_err(panic_error),
-                    ),
+                    outcome: Some(outcome.map(|value| Box::new(value) as Box<dyn Any + Send>)),
                 });
             }
         })),
