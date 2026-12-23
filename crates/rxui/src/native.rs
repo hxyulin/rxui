@@ -2623,10 +2623,7 @@ impl<F> Host<F> {
             changed |= status == CommandStatus::Handled;
         }
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-        let external = match event {
-            HostInput::Window(event) => self.before_dock_input(cx, id, event)?,
-            HostInput::Key(_) => None,
-        };
+        let external = self.before_dock_input(cx, id, event)?;
         let Some(window) = self.windows.get_mut(&id) else {
             return Ok(());
         };
@@ -2654,9 +2651,7 @@ impl<F> Host<F> {
                 .map_err(|e| ApplicationError::Native(Box::new(e)))?;
         }
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-        if let HostInput::Window(event) = event {
-            self.after_dock_input(cx, id, event, external)?;
-        }
+        self.after_dock_input(cx, id, event, external)?;
         self.run_menu_fallback(cx, id)?;
         self.sync_text_platform(cx, id)?;
         if let HostInput::Window(&WindowEvent::Focused(active)) = event {

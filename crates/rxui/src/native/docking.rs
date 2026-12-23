@@ -227,8 +227,18 @@ fn release_route(source: NativeWindowId, target: Target) -> ReleaseRoute {
         _ => ReleaseRoute::External(None), // foreign, decorations, unknown: no detach
     }
 }
-fn primary(event: &WindowEvent, state: ElementState) -> bool {
-    matches!(event, WindowEvent::MouseInput { state: actual, button: MouseButton::Left, .. } if *actual == state)
+fn primary(event: HostInput<'_>, state: ElementState) -> bool {
+    matches!(event, HostInput::Window(WindowEvent::MouseInput { state: actual, button: MouseButton::Left, .. }) if *actual == state)
+}
+/// Whether input of the source window ends a drag without a drop.
+fn cancels(event: HostInput<'_>) -> bool {
+    match event {
+        HostInput::Key(key) => key.pressed && *key.logical == Key::Named(NamedKey::Escape),
+        HostInput::Window(event) => matches!(
+            event,
+            WindowEvent::Focused(false) | WindowEvent::Destroyed | WindowEvent::CloseRequested
+        ),
+    }
 }
 
 impl<F> Host<F> {
@@ -366,7 +376,7 @@ impl<F> Host<F> {
         &mut self,
         cx: &mut NativeContext<'_, Wake>,
         id: NativeWindowId,
-        event: &WindowEvent,
+        event: HostInput<'_>,
     ) -> Result<Option<ReleaseRoute>, ApplicationError> {
         let Some(source) = self.docking.as_ref().and_then(|d| d.source) else {
             return Ok(None);
@@ -409,11 +419,7 @@ impl<F> Host<F> {
             }
             return Ok(Some(route));
         }
-        if matches!(
-            event,
-            WindowEvent::Focused(false) | WindowEvent::Destroyed | WindowEvent::CloseRequested
-        ) || matches!(event, WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape))
-        {
+        if cancels(event) {
             self.cancel_docking(cx)?;
         }
         Ok(None)
@@ -422,7 +428,7 @@ impl<F> Host<F> {
         &mut self,
         cx: &mut NativeContext<'_, Wake>,
         id: NativeWindowId,
-        event: &WindowEvent,
+        event: HostInput<'_>,
         route: Option<ReleaseRoute>,
     ) -> Result<(), ApplicationError> {
         if let Some(route) = route {
@@ -468,7 +474,27 @@ impl<F> Host<F> {
 
 #[cfg(test)]
 mod tests {
+    use super::window_input::KeyStroke;
     use super::*;
+    use rxui_host::winit::keyboard::{KeyCode, PhysicalKey};
+    #[test]
+    fn escape_and_losing_the_window_cancel_a_drag() {
+        let press = |logical: &Key, pressed| {
+            cancels(HostInput::Key(KeyStroke {
+                logical,
+                physical: PhysicalKey::Code(KeyCode::Escape),
+                text: None,
+                pressed,
+                repeat: false,
+                synthetic: false,
+            }))
+        };
+        assert!(press(&Key::Named(NamedKey::Escape), true));
+        assert!(!press(&Key::Named(NamedKey::Escape), false));
+        assert!(!press(&Key::Named(NamedKey::Tab), true));
+        assert!(cancels(HostInput::Window(&WindowEvent::Focused(false))));
+        assert!(!cancels(HostInput::Window(&WindowEvent::Focused(true))));
+    }
     fn id(n: u64) -> NativeWindowId {
         NativeWindowId::from(n)
     }
