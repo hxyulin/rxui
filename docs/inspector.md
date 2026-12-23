@@ -45,69 +45,106 @@ buttons can invoke the command like any other.
 Custom hosts call `Ui::enable_inspector` once per placement. `UiPainter` paints the
 inspector with the placement.
 
-## What it shows
+## The panel
 
-**Pick element** selects the next element you click. The click does not reach the
-application, and Escape cancels. The panel then shows the element's kind and key, its
-size and position in logical pixels, and its chain of parents. Click a parent, or any
-other element named in the panel, to select it. Padding and margin are listed as top,
-right, bottom and left.
+The panel covers one edge of the window. The buttons in its header move it to the left,
+the bottom or the right, and dragging its inner edge resizes it. The content keeps its
+size and stays under the panel. The panel opens again where it was closed.
+
+**Pick element** hides the panel and selects the next element you click. The click does
+not reach the application, and Escape cancels. The panel then shows the element in its
+tree. Rows work the other way round: the element of the row under the pointer is
+highlighted in the content, and a click selects it.
 
 An element is named by its kind and key, such as `Button #save`. Without a key, the
 caption takes its place. The value of a text input is never shown.
 
-The window has these marks:
+The panel opens with the problems, or with the elements if there are none. The element
+with focus and the one that receives a click at the pointer are always at its lower
+edge.
 
-| Color | Mark |
-| --- | --- |
-| Blue | The selected element, with padding in green and margin in orange |
-| Purple | The element with focus |
-| Teal | The element that receives a click at the pointer |
-| Red | A control that is cut off where no scrolling can reveal it |
+### Problems
 
-**Cut off** lists the controls with a red mark and their hidden width and height. It is
-the result of [`Ui::clipped_controls`](application.md#headless-testing).
-
-**Layout problems** lists mistakes that hide content without an error:
+Problems that cause others come first:
 
 - *cannot scroll*: a scroll area has nothing to scroll and reaches past an ancestor or
   the window. It has a fixed size or `flex_shrink(0.)`, or its parent grew to its
   content. See [scroll areas](layout.md#scroll-areas-and-split-panes).
-- *has no width* or *has no height*: a `container_width` or `container_size` element
-  has a zero size, so its content cannot be seen.
+- *no width* or *no height*: a `container_width` or `container_size` element has a zero
+  size, so its content cannot be seen.
+- *right 11.1 px hidden* or *fully hidden*: a control is cut off where no scrolling can
+  reveal it. It is the result of
+  [`Ui::clipped_controls`](application.md#headless-testing).
 
-**Containers** lists the elements from `container_width` and `container_size` with
-their size and how often their content was built. The most built come first.
+Select a problem to see which parent cuts the element off. Click that parent to select
+it. The list shows up to 200 problems, and the number in the tab counts all of them.
 
-Each list shows up to 20 entries. The number in its heading counts all of them.
+### Elements
 
-## Frame times
+The tree has every element of the window. Colored squares mark the rows with a problem,
+the focus or the pointer. The selected element shows its margin, border and padding
+around the size of its content, then its outer size and its position in logical pixels.
 
-The graph shows the last 90 frames, and the line marks one display interval. Bars
-longer than four intervals are cut off. The values below the graph belong to the last
-frame:
+### Marks in the content
+
+| Mark | Meaning |
+| --- | --- |
+| Blue outline | The selected or highlighted element, with padding in green and margin in orange |
+| Purple outline | The element with focus |
+| Teal corners | The element that receives a click at the pointer |
+| Red tint and bar | The hidden part of a control, and the edge where it is cut off |
+| Orange dashes | A scroll area that cannot scroll |
+| Orange line | A container without a width or height |
+
+Tags name up to 24 marks. A tag that would cover another one is left out.
+
+### Frames
+
+The graph shows the last frames, up to 240, as far as they fit. The newest is at the
+right. The line marks one display interval, a red cap marks dropped frames, and bars
+longer than four intervals are cut off.
+
+Below the graph are the phases of the slowest frame. Move the pointer over the graph to
+see another frame: the graph then stands still. Click to keep that frame, and click
+again to let go.
 
 - **Evaluation**: running `View::view` and matching the result with the old elements.
 - **Layout**: measuring and placing elements.
 - **Preparation**: shaping text and preparing resources for the GPU.
 - **Painting**: recording draw commands. GPU time is not included.
-- **Views evaluated**: how many views ran in the frame.
 
-**Dropped frames** is the total over the graph. A frame counts the display intervals
-that its CPU work filled, or that passed after a frame that asked for another at once,
-whichever is more. A gap of a second or longer counts as a pause. The native host uses the
-refresh rate of the monitor. Other hosts use 60 Hz.
+A frame counts as dropped the display intervals that its CPU work filled, or that passed
+after a frame that asked for another at once, whichever is more. A gap of a second or
+longer counts as a pause. The native host uses the refresh rate of the monitor. Other
+hosts use 60 Hz.
 
-The inspector leaves out its own work and the frames that only it asked for. While it
-is open, it asks for one more frame after each frame, to show the finished times. It
-records times from the moment it is enabled, so opening it shows the frames before.
+**Containers** lists the elements from `container_width` and `container_size` with how
+often their content was built. The most built come first.
+
+The inspector leaves out its own work and the frames that only it asked for. While the
+graph is open, it asks for one more frame after each frame, to show the finished times.
+It records times from the moment it is enabled, so opening it shows the frames before.
+
+## Keyboard
+
+The application keeps the keyboard until you click in the panel or press F6. The panel
+has a blue edge while it has the keyboard. F6, Escape or a click in the content give it
+back. F6 reaches the panel only if the application does not use it.
+
+| Key | Action |
+| --- | --- |
+| Up, Down, Page Up, Page Down, Home, End | Move the selection in the list |
+| Right, Left | Unfold or fold an element, or go to its first child or its parent |
+| Left, Right, Home, End in the graph | Choose a frame; Escape lets go of it |
+| Tab, Shift+Tab | Move between the parts of the panel |
+
+Shortcuts with Command, Control or Alt still reach the application.
 
 ## Effect on the application
 
 The inspector is a separate tree over the content. It does not change the layout of
-the content, take its focus or appear in its accessibility tree. The panel takes the
-pointer where it covers the content. The arrow in its header moves it to the other
-side.
+the content, its focus or its accessibility tree. The panel takes the pointer where it
+covers the content, and the keys while it has the keyboard.
 
 Without the `devtools` feature, none of its code is compiled. See the
 [measured cost](performance/inspector.md).
@@ -133,5 +170,5 @@ Frame times need `Ui::enable_inspector` and a host that paints, such as
 ## Limits
 
 - The browser host has no way to enable it yet.
-- The inspector's panel is not reachable with the keyboard or a screen reader.
+- A screen reader cannot reach the panel.
 - Popups of the operating system, such as native menus, are not part of the tree.
