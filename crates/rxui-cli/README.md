@@ -17,5 +17,8 @@ rxui click button "Save"
 rxui screenshot -o window.png
 ```
 
+`rxui mcp` offers the same commands to a coding agent as a Model Context Protocol server
+over standard input and output.
+
 [The guide](https://github.com/hxyulin/rxui/blob/main/docs/devtools-cli.md) lists every
 command and explains who can connect. macOS and Linux only.

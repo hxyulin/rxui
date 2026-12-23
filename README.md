@@ -143,7 +143,7 @@ rxui = { version = "0.1", features = ["native"] }
 | `desktop-services` | Opening URLs and files, and revealing files in the file manager |
 | `web` | Opt-in browser host that mounts one view on a WebGPU canvas on `wasm32`; see [what works and what is missing](docs/web.md) |
 | `image-decoding` | PNG and JPEG decoding |
-| `devtools` | An [inspector](docs/inspector.md) inside the window for layout, clipping, focus and frame times, and the connection for the [`rxui` command](docs/devtools-cli.md) |
+| `devtools` | An [inspector](docs/inspector.md) inside the window for layout, clipping, focus and frame times, and the connection for the [`rxui` command](docs/devtools-cli.md) and its MCP server |
 | `accessibility`, `tasks` | AccessKit translation or background tasks without the native host |
 
 With `--no-default-features`, only the state runtime remains.

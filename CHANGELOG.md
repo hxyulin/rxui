@@ -63,6 +63,9 @@ version may contain breaking changes. The independently versioned
   windows of a running application on macOS and Linux, for scripts and coding agents.
   The application needs the `devtools` feature and `RXUI_DEVTOOLS=1`. Only the same user
   can connect. See [docs/devtools-cli.md](docs/devtools-cli.md).
+- `rxui mcp`: the same commands as tools of a Model Context Protocol server over standard
+  input and output, for coding agents. See
+  [docs/devtools-cli.md](docs/devtools-cli.md#coding-agents).
 - `dashboard_window` example: charts, a table and side panels with live values.
 
 ### Changed

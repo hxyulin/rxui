@@ -45,6 +45,7 @@ windows, choose one with `--window` and its number.
 | `resize <width> <height>` | Resizes the window itself |
 | `wait` | Returns once the application has settled |
 | `frames` | Times of recent frames, or of the coming seconds with `--for` |
+| `mcp` | Serves these commands to a [coding agent](#coding-agents) |
 
 `rxui --help` lists every option. `--json` prints JSON. The exit code is 1 if a command
 fails and 2 for a wrong command line. Sizes and positions are in logical pixels.
@@ -145,6 +146,45 @@ differ by up to 3%, so this shows no difference.
 
 `tree`, `inspect` and commands that search for an element visit the whole tree once. A
 screenshot draws the window once more. Its frames are not part of `frames`.
+
+## Coding agents
+
+`rxui mcp` offers the commands as tools of the
+[Model Context Protocol](https://modelcontextprotocol.io) over standard input and output.
+Most agents take a configuration like this one, under their own file name:
+
+```json
+{
+  "mcpServers": {
+    "rxui": { "command": "rxui", "args": ["mcp"] }
+  }
+}
+```
+
+If the agent does not find `rxui`, write the full path of the command. The agent starts the
+application itself, with `RXUI_DEVTOOLS=1`, or uses one that runs already. The server is one
+more client of the same socket, so [who can connect](#who-can-connect) does not change.
+
+There is one tool for each command, with the same name. They differ from the command line
+in these ways:
+
+- `app` and `window` choose one of several, as `--app` and `--window` do.
+- `click`, `type`, `key`, `scroll`, `drag` and `resize` wait up to 5 seconds for the
+  application to settle, and report it. If it does not settle, the input has still happened.
+- `screenshot` returns a PNG image and writes no file. On a display with scale 2 or
+  another whole number, one image pixel is one logical pixel, so a position in the image
+  works in `click`. `full` keeps all pixels.
+- A text result has at most 20,000 bytes. A larger `tree` stops at the deepest level that
+  fits, and its first line says so. `element` lists the inside of one element.
+- `frames` gives the summary only, not every frame.
+- `values` includes the values of text inputs, and never those of password inputs.
+
+A command that fails gives a tool result with `isError`. If several elements match, it
+lists them with their ids. Calls run one after another. A cancelled call gets no answer, but
+the application finishes what it has started.
+
+The server speaks version 2026-07-28 of the protocol, and 2025-11-25 and 2025-06-18 for
+clients that begin with `initialize`.
 
 ## Protocol
 
