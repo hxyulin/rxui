@@ -6,25 +6,15 @@ use crate::{
     native_menus::{Entry, NativeMenu},
 };
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use std::sync::{Mutex, Once};
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 mod windows;
 
-// Muda's event handler can only be installed once. Keep the wake destination in
-// replaceable storage instead of permanently retaining a finished application's loop.
-static INSTALL: Once = Once::new();
-static PROXY: Mutex<Option<rxui_host::winit::event_loop::EventLoopProxy<Wake>>> = Mutex::new(None);
 fn install(proxy: rxui_host::winit::event_loop::EventLoopProxy<Wake>) {
-    *PROXY.lock().expect("menu proxy") = Some(proxy);
-    INSTALL.call_once(|| {
-        MenuEvent::set_event_handler(Some(|event| {
-            if let Some(proxy) = &*PROXY.lock().expect("menu proxy") {
-                let _ = proxy.send_event(Wake::Menu(event));
-            }
-        }))
-    });
+    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
+        let _ = proxy.send_event(Wake::Menu(event));
+    })));
 }
 fn literal(text: &str) -> String {
     text.replace('&', "&&")
@@ -132,7 +122,7 @@ impl Backend {
             if item.current.as_ref() != Some(&next) {
                 #[cfg(target_os = "macos")]
                 if next.1.is_none() && item.current.as_ref().is_some_and(|c| c.1.is_some()) {
-                    // Muda 0.20 leaves the AppKit key equivalent installed when
+                    // Muda (as of 0.22.3) leaves the AppKit key equivalent installed when
                     // set_key_accelerator(None) is called. Replace the native item.
                     let replacement = MenuItem::new(literal(&next.0.label), next.0.enabled, None);
                     #[cfg(feature = "native-dialogs")]
@@ -367,7 +357,7 @@ impl Menus {
 }
 impl Drop for Menus {
     fn drop(&mut self) {
-        *PROXY.lock().expect("menu proxy") = None;
+        MenuEvent::set_event_handler(None);
         #[cfg(target_os = "macos")]
         if let Some(backend) = &self.backend {
             backend.menu.remove_for_nsapp();
