@@ -152,8 +152,9 @@ their focus and editing state. State read only inside `build` rebuilds only that
 container.
 
 An owner that changes on every step of a splitter drag rebuilds its containers on
-every step, because their builders are new. Put the panes in their own entities to
-avoid that.
+every step. `build` reads the owner and may capture data, so RXUI cannot tell that the
+content would stay the same. Put the panes or rows in their own entities to avoid that.
+The [performance report](performance/containers.md) has the cost of both.
 
 ## Stacked and positioned content
 
