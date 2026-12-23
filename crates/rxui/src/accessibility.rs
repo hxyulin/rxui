@@ -1,6 +1,8 @@
 use crate::{
-    ElementId, SemanticAction, SemanticRole, TextPosition, TextSelection, Ui, UiError, View,
+    ElementId, SemanticAction, SemanticNode, SemanticRole, TextPosition, TextSelection, Ui,
+    UiError, View,
     id::{IdMap, IdSet},
+    semantics::Base,
 };
 use accesskit::{
     Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate,
@@ -24,14 +26,11 @@ pub struct AccessKitStats {
 /// inputs cover retained interaction/geometry changes that do not re-evaluate views.
 #[derive(PartialEq)]
 struct NodeVersion {
-    description: u64,
-    text: u64,
-    origin: [f64; 2],
-    size: [f32; 2],
-    scroll: [f32; 5],
+    base: Base,
+    text_scroll_x: f32,
     selection: Option<TextSelection>,
     range: Option<crate::RangeInfo>,
-    flags: [bool; 9],
+    flags: [bool; 8],
     relationships: [Option<ElementId>; 3],
     link_geometry: [u64; 2],
 }
@@ -133,6 +132,9 @@ pub struct AccessKitTree {
     value_only_revisions: IdMap<ElementId, u64>,
     nodes: IdMap<NodeId, Arc<Node>>,
     versions: IdMap<ElementId, NodeVersion>,
+    /// Published elements in tree order.
+    order: Vec<ElementId>,
+    modal: Option<ElementId>,
     key: Option<crate::semantics::Key>,
     title: String,
     scale: f32,
@@ -158,6 +160,8 @@ impl AccessKitTree {
             value_only_revisions: IdMap::default(),
             nodes: IdMap::default(),
             versions: IdMap::default(),
+            order: Vec::new(),
+            modal: None,
             key: None,
             title: String::new(),
             scale: 0.,
@@ -175,6 +179,9 @@ impl AccessKitTree {
         self.key = None;
         self.nodes.clear();
         self.versions.clear();
+        self.order.clear();
+        self.reverse.clear();
+        self.link_reverse.clear();
     }
     /// Releases published text/node caches while inactive. Structural identity
     /// remains stable; old text-run identities are retired and never reused.
@@ -182,8 +189,6 @@ impl AccessKitTree {
         self.reset();
         self.runs.clear();
         self.value_only_revisions.clear();
-        self.reverse.clear();
-        self.link_reverse.clear();
     }
     /// Splits a value into paragraph runs, each ending with its line break; a
     /// trailing break leaves an empty final run. Paragraphs unchanged since `old`
@@ -270,29 +275,15 @@ impl AccessKitTree {
             return Ok(None);
         }
         let full = self.key.is_none();
-        self.ids.retain(|id, _| ui.contains_element(*id));
-        self.link_ids.retain(|id, _| ui.contains_element(*id));
-        self.runs.retain(|id, _| ui.contains_element(*id));
-        self.value_only_revisions
-            .retain(|id, _| ui.contains_element(*id));
-        let semantics: Vec<_> = ui.semantics().collect();
-        let visible: IdSet<_> = semantics.iter().map(|node| node.id).collect();
-        // Visibility changes affect child filtering and semantic relationships.
-        // Rebuild those dependencies together; unchanged structures reuse nodes.
-        let reuse = !full
-            && self.scale == scale
-            && self.reverse.len() == visible.len()
-            && self.reverse.values().all(|id| visible.contains(id));
-        self.versions.retain(|id, _| visible.contains(id));
-        for semantic in &semantics {
-            if !self.ids.contains_key(&semantic.id) {
-                let id = self.allocate();
-                self.ids.insert(semantic.id, id);
-            }
+        let order = ui.semantic_ids();
+        let same_elements = !full && order == self.order;
+        if !same_elements {
+            self.track(ui, &order);
         }
-        let mut next = IdMap::with_capacity_and_hasher(semantics.len() + 1, Default::default());
-        let mut reverse = IdMap::with_capacity_and_hasher(semantics.len(), Default::default());
-        let mut link_reverse = IdMap::default();
+        let same_scale = self.scale == scale;
+        let modal = ui.semantic_modal();
+        let same_modal = self.modal == modal;
+        let mut changed = Vec::new();
         let mut focused_link = None;
         let root_id = NodeId(0);
         let mut root = Node::new(Role::Window);
@@ -308,30 +299,44 @@ impl AccessKitTree {
             scale,
         ));
         root.set_children(
-            semantics
+            order
                 .iter()
-                .filter(|n| n.parent.is_none() || n.viewport_overlay)
-                .map(|n| self.ids[&n.id])
+                .filter(|id| ui.semantic_root(**id))
+                .map(|id| self.ids[id])
                 .collect::<Vec<_>>(),
         );
         root.set_clips_children();
-        insert(&self.nodes, &mut next, root_id, root);
-        for semantic in semantics {
-            let id = self.ids[&semantic.id];
-            reverse.insert(id, semantic.id);
-            let origin = ui.semantic_origin(semantic.id)?;
+        publish(&mut self.nodes, &mut changed, root_id, root);
+        for &element in &order {
+            let base = match ui.semantic_base(element) {
+                Ok(base) => base,
+                Err(error) => {
+                    // Some nodes may be published already; start over next time.
+                    self.reset();
+                    return Err(error);
+                }
+            };
+            if same_scale
+                && same_modal
+                && base.plain
+                && self.versions.get(&element).is_some_and(|v| v.base == base)
+                && (same_elements || self.children_current(ui, element))
+            {
+                continue;
+            }
+            let semantic = ui.semantic_node(element).expect("visible element");
+            let id = self.ids[&element];
+            let origin = base.origin;
+            let clipped = base.clipped;
+            let relationships = [
+                semantic.labelled_by,
+                semantic.controls,
+                semantic.active_descendant,
+            ]
+            .map(|target| target.filter(|id| self.published(*id).is_some()));
             let version = NodeVersion {
-                description: ui.semantic_revision(semantic.id),
-                text: semantic.text_revision,
-                origin,
-                size: [semantic.bounds.width, semantic.bounds.height],
-                scroll: [
-                    semantic.scroll_offset[0],
-                    semantic.scroll_offset[1],
-                    semantic.scroll_range[0],
-                    semantic.scroll_range[1],
-                    semantic.text_scroll_x,
-                ],
+                base,
+                text_scroll_x: semantic.text_scroll_x,
                 selection: semantic.selection,
                 range: semantic.range,
                 flags: [
@@ -343,37 +348,22 @@ impl AccessKitTree {
                     semantic.adjustable,
                     semantic.modal,
                     semantic.invalid,
-                    semantic.bounds.intersection(semantic.clip_bounds) != semantic.bounds,
                 ],
-                relationships: [
-                    semantic.labelled_by,
-                    semantic.controls,
-                    semantic.active_descendant,
-                ],
+                relationships,
                 link_geometry: if semantic.links > 0 {
                     [key.geometry, key.layouts]
                 } else {
                     [0; 2]
                 },
             };
-            if reuse
-                && self.versions.get(&semantic.id) == Some(&version)
-                && let Some(old) = self.nodes.get(&id)
-                && old.label() == semantic.label
+            if same_scale
+                && self.versions.get(&element) == Some(&version)
+                && self
+                    .nodes
+                    .get(&id)
+                    .is_some_and(|old| old.label() == semantic.label)
+                && (same_elements || self.children_current(ui, element))
             {
-                next.insert(id, old.clone());
-                for child in old
-                    .children()
-                    .iter()
-                    .filter(|child| !self.reverse.contains_key(child))
-                {
-                    if let Some(node) = self.nodes.get(child) {
-                        next.insert(*child, node.clone());
-                    }
-                    if let Some(link) = self.link_reverse.get(child) {
-                        link_reverse.insert(*child, *link);
-                    }
-                }
                 continue;
             }
             self.versions.insert(semantic.id, version);
@@ -412,26 +402,16 @@ impl AccessKitTree {
             if let Some(selected) = semantic.selected {
                 node.set_selected(selected);
             }
-            if let Some(label) = semantic
-                .labelled_by
-                .and_then(|id| self.ids.get(&id))
-                .filter(|_| semantic.labelled_by.is_some_and(|id| visible.contains(&id)))
-            {
-                node.set_labelled_by(vec![*label]);
+            let [labelled_by, controls, active_descendant] =
+                relationships.map(|target| target.map(|id| self.ids[&id]));
+            if let Some(label) = labelled_by {
+                node.set_labelled_by(vec![label]);
             }
-            if let Some(target) = semantic
-                .controls
-                .and_then(|id| self.ids.get(&id))
-                .filter(|_| semantic.controls.is_some_and(|id| visible.contains(&id)))
-            {
-                node.set_controls(vec![*target]);
+            if let Some(target) = controls {
+                node.set_controls(vec![target]);
             }
-            if let Some(target) = semantic
-                .active_descendant
-                .filter(|id| visible.contains(id))
-                .and_then(|id| self.ids.get(&id))
-            {
-                node.set_active_descendant(*target);
+            if let Some(target) = active_descendant {
+                node.set_active_descendant(target);
             }
             if let Some(priority) = semantic.live {
                 node.set_live(match priority {
@@ -482,12 +462,8 @@ impl AccessKitTree {
                 }
             }
             node.set_children(
-                semantic
-                    .children
-                    .iter()
-                    .filter(|id| visible.contains(id))
-                    .filter(|id| !ui.is_overlay(**id))
-                    .map(|id| self.ids[id])
+                ui.semantic_children(element)
+                    .filter_map(|id| self.published(id))
                     .collect::<Vec<_>>(),
             );
             if semantic.disabled {
@@ -544,7 +520,7 @@ impl AccessKitTree {
             if semantic.editable {
                 node.add_action(Action::SetValue);
             }
-            if semantic.bounds.intersection(semantic.clip_bounds) != semantic.bounds {
+            if clipped {
                 node.add_action(Action::ScrollIntoView);
             }
             for axis in 0..2 {
@@ -570,16 +546,11 @@ impl AccessKitTree {
             if let Some(placeholder) = semantic.placeholder {
                 node.set_placeholder(placeholder);
             }
+            if !has_runs(&semantic) {
+                self.runs.remove(&element);
+            }
             if let Some(value) = semantic.value {
-                if semantic.selection.is_some()
-                    || matches!(
-                        semantic.role,
-                        SemanticRole::TextInput
-                            | SemanticRole::MultilineTextInput
-                            | SemanticRole::PasswordInput
-                            | SemanticRole::SpinButton
-                    )
-                {
+                if has_runs(&semantic) {
                     let stale = self
                         .runs
                         .get(&semantic.id)
@@ -603,7 +574,14 @@ impl AccessKitTree {
                     if let Some(run) = self.runs.get(&semantic.id) {
                         node.set_children(run.runs.iter().map(|r| r.id).collect::<Vec<_>>());
                         for run in &run.runs {
-                            next.insert(run.id, run.node.clone());
+                            if self
+                                .nodes
+                                .get(&run.id)
+                                .is_none_or(|old| !Arc::ptr_eq(old, &run.node))
+                            {
+                                changed.push((run.id, run.node.as_ref().clone()));
+                                self.nodes.insert(run.id, run.node.clone());
+                            }
                         }
                         if !semantic.disabled
                             && let Some(selection) = semantic.selection
@@ -633,7 +611,7 @@ impl AccessKitTree {
                         self.link_ids.entry(semantic.id).or_default().push(id);
                     }
                     let link_id = self.link_ids[&semantic.id][link.index];
-                    link_reverse.insert(link_id, (semantic.id, link.index));
+                    self.link_reverse.insert(link_id, (semantic.id, link.index));
                     let mut link_node = Node::new(Role::Link);
                     link_node.set_label(link.name);
                     link_node.set_bounds(rect(
@@ -657,12 +635,15 @@ impl AccessKitTree {
                     if link.focused {
                         focused_link = Some(link_id);
                     }
-                    insert(&self.nodes, &mut next, link_id, link_node);
+                    publish(&mut self.nodes, &mut changed, link_id, link_node);
                     children.push(link_id);
                 }
                 node.set_children(children);
             }
-            insert(&self.nodes, &mut next, id, node);
+            if let Some(old) = self.nodes.get(&id).cloned() {
+                self.drop_children(old.children(), node.children());
+            }
+            publish(&mut self.nodes, &mut changed, id, node);
         }
         let focused_link = focused_link.or_else(|| {
             key.focus
@@ -671,22 +652,13 @@ impl AccessKitTree {
         });
         let focus = focused_link.unwrap_or_else(|| {
             ui.semantic_focus()
-                .filter(|id| visible.contains(id))
-                .map_or(root_id, |id| self.ids[&id])
+                .and_then(|id| self.published(id))
+                .unwrap_or(root_id)
         });
-        let mut changed: Vec<_> = next
-            .iter()
-            .filter(|(id, node)| {
-                // `insert` keeps the previous Arc for an equal node.
-                full || self.nodes.get(id).is_none_or(|old| !Arc::ptr_eq(old, node))
-            })
-            .map(|(id, node)| (*id, node.as_ref().clone()))
-            .collect();
         changed.sort_by_key(|(id, _)| id.0);
         let publish = full || !changed.is_empty() || focus != self.focus;
-        self.reverse = reverse;
-        self.link_reverse = link_reverse;
-        self.nodes = next;
+        self.order = order;
+        self.modal = modal;
         self.key = Some(key);
         self.title.clear();
         self.title.push_str(title);
@@ -712,6 +684,69 @@ impl AccessKitTree {
             tree_id: TreeId::ROOT,
             focus,
         }))
+    }
+    /// Assigns identities to the elements to publish and forgets the others.
+    fn track<T: View>(&mut self, ui: &Ui<T>, order: &[ElementId]) {
+        let mut reverse = IdMap::with_capacity_and_hasher(order.len(), Default::default());
+        for &element in order {
+            let id = match self.ids.get(&element) {
+                Some(id) => *id,
+                None => {
+                    let id = self.allocate();
+                    self.ids.insert(element, id);
+                    id
+                }
+            };
+            reverse.insert(id, element);
+        }
+        let old = std::mem::replace(&mut self.reverse, reverse);
+        for (id, element) in old {
+            if !self.reverse.contains_key(&id) {
+                self.versions.remove(&element);
+                if let Some(node) = self.nodes.remove(&id) {
+                    self.drop_children(node.children(), &[]);
+                }
+            }
+        }
+        self.ids.retain(|id, _| ui.contains_element(*id));
+        self.link_ids.retain(|id, _| ui.contains_element(*id));
+        self.runs.retain(|id, _| ui.contains_element(*id));
+        self.value_only_revisions
+            .retain(|id, _| ui.contains_element(*id));
+    }
+    /// Node of an element that is part of the published tree.
+    fn published(&self, element: ElementId) -> Option<NodeId> {
+        let id = *self.ids.get(&element)?;
+        self.reverse.contains_key(&id).then_some(id)
+    }
+    /// Whether the element's last node lists the children it has now. Text runs
+    /// replace element children, and links follow them.
+    fn children_current<T: View>(&self, ui: &Ui<T>, element: ElementId) -> bool {
+        self.runs.contains_key(&element)
+            || self.nodes.get(&self.ids[&element]).is_some_and(|old| {
+                old.children()
+                    .iter()
+                    .copied()
+                    .take_while(|id| !self.link_reverse.contains_key(id))
+                    .eq(ui
+                        .semantic_children(element)
+                        .filter_map(|id| self.published(id)))
+            })
+    }
+    /// Removes text runs and links that a node no longer lists.
+    fn drop_children(&mut self, old: &[NodeId], new: &[NodeId]) {
+        let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let (old, new) = (&old[same..], &new[same..]);
+        let same = (old.iter().rev().zip(new.iter().rev()))
+            .take_while(|(a, b)| a == b)
+            .count();
+        let new: IdSet<_> = new[..new.len() - same].iter().collect();
+        for id in &old[..old.len() - same] {
+            if !new.contains(id) && !self.reverse.contains_key(id) {
+                self.nodes.remove(id);
+                self.link_reverse.remove(id);
+            }
+        }
     }
     /// Decodes a request from the last published tree into a portable action. Text
     /// runs carry their published revision; Ui::semantic_action checks it against
@@ -823,18 +858,29 @@ impl AccessKitTree {
         })
     }
 }
-fn insert(
-    old: &IdMap<NodeId, Arc<Node>>,
-    next: &mut IdMap<NodeId, Arc<Node>>,
+/// Whether the value is published as text runs, which support native selection.
+fn has_runs(semantic: &SemanticNode<'_>) -> bool {
+    semantic.value.is_some()
+        && (semantic.selection.is_some()
+            || matches!(
+                semantic.role,
+                SemanticRole::TextInput
+                    | SemanticRole::MultilineTextInput
+                    | SemanticRole::PasswordInput
+                    | SemanticRole::SpinButton
+            ))
+}
+/// Stores a node and queues it for publication if it differs from the last one.
+fn publish(
+    nodes: &mut IdMap<NodeId, Arc<Node>>,
+    changed: &mut Vec<(NodeId, Node)>,
     id: NodeId,
     node: Node,
 ) {
-    let node = old
-        .get(&id)
-        .filter(|old| old.as_ref() == &node)
-        .cloned()
-        .unwrap_or_else(|| Arc::new(node));
-    next.insert(id, node);
+    if nodes.get(&id).is_none_or(|old| **old != node) {
+        changed.push((id, node.clone()));
+        nodes.insert(id, Arc::new(node));
+    }
 }
 fn rect(bounds: crate::Bounds, scale: f32) -> accesskit::Rect {
     let scale = f64::from(scale);

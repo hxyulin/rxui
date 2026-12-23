@@ -397,3 +397,20 @@ pub(crate) struct Key {
     pub selection: Option<TextSelection>,
     pub composing: bool,
 }
+/// The part of an element's published semantics that is cheap to read. For a
+/// `plain` element nothing else can change without changing one of these fields,
+/// its visible children, or the active modal.
+#[cfg(feature = "accessibility")]
+#[derive(PartialEq)]
+pub(crate) struct Base {
+    /// Counts new descriptions and child lists.
+    pub description: u64,
+    pub text: u64,
+    pub origin: [f64; 2],
+    pub size: [f32; 2],
+    pub scroll: [[f32; 2]; 2],
+    pub clipped: bool,
+    /// False for elements that also depend on interaction, a range, link geometry
+    /// or other elements.
+    pub plain: bool,
+}

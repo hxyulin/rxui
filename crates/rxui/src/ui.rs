@@ -4287,14 +4287,56 @@ impl<T: View> Ui<T> {
         let mut current = Some(id);
         while let Some(id) = current {
             let node = &self.nodes[&id];
-            if node.element.style.display == Display::None
-                || node.element.semantics.as_ref().is_some_and(|p| p.hidden)
-            {
+            if Self::hides_semantics(node) {
                 return false;
             }
             current = node.parent;
         }
         true
+    }
+    /// Whether this element removes its whole subtree from the semantic tree.
+    fn hides_semantics(node: &Node) -> bool {
+        node.element.style.display == Display::None
+            || node.element.semantics.as_ref().is_some_and(|p| p.hidden)
+    }
+    /// Identities `semantics` yields, in the same order, in one tree walk.
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn semantic_ids(&self) -> Vec<ElementId> {
+        let modal = self.active_modal().is_some();
+        let mut ids = Vec::with_capacity(self.order.len());
+        // Ancestors of the current element, and whether each shows its children.
+        let mut path: Vec<(ElementId, bool)> = Vec::new();
+        for &id in &self.order {
+            let node = &self.nodes[&id];
+            while path.last().is_some_and(|(p, _)| Some(*p) != node.parent) {
+                path.pop();
+            }
+            let shown = path.last().is_none_or(|p| p.1) && !Self::hides_semantics(node);
+            path.push((id, shown));
+            if shown && node.visible && !node.inert && (!modal || self.overlay_semantic_allows(id))
+            {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+    /// Whether the element is a direct child of the window's node.
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn semantic_root(&self, id: ElementId) -> bool {
+        self.nodes[&id].parent.is_none() || self.is_overlay(id)
+    }
+    /// Modal that limits which elements take part in interaction.
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn semantic_modal(&self) -> Option<ElementId> {
+        self.active_modal()
+    }
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn semantic_children(&self, id: ElementId) -> impl Iterator<Item = ElementId> {
+        self.nodes[&id]
+            .children
+            .iter()
+            .copied()
+            .filter(|id| !self.is_overlay(*id))
     }
     /// Iterates borrowed semantics after successful preparation. Offscreen controls
     /// remain available for assistive navigation/reveal; hidden subtrees are excluded.
@@ -4528,27 +4570,53 @@ impl<T: View> Ui<T> {
         self.focused.filter(|id| self.semantic_visible(*id))
     }
     #[cfg(feature = "accessibility")]
-    pub(crate) fn semantic_revision(&self, id: ElementId) -> u64 {
-        self.nodes[&id].semantic_revision
-    }
-    #[cfg(feature = "accessibility")]
-    pub(crate) fn semantic_origin(&self, id: ElementId) -> Result<[f64; 2], UiError> {
+    pub(crate) fn semantic_base(&self, id: ElementId) -> Result<crate::semantics::Base, UiError> {
         let node = &self.nodes[&id];
-        if self.is_overlay(id) || node.parent.is_some_and(|p| self.is_overlay(p)) {
-            return Ok([f64::from(node.bounds.x), f64::from(node.bounds.y)]);
-        }
-        let node = &self.nodes[&id];
-        let layout = self.taffy.layout(node.layout)?;
-        let scroll = node
-            .parent
-            .map_or([0.; 2], |parent| self.nodes[&parent].scroll_offset);
-        // Derive parent-relative coordinates from stable layout, not by subtracting
-        // accumulated window bounds. Fractional scrolling must not introduce tiny
-        // position changes in every descendant through floating-point cancellation.
-        Ok([
-            f64::from(layout.location.x) - f64::from(scroll[0]),
-            f64::from(layout.location.y) - f64::from(scroll[1]),
-        ])
+        let parent = node.parent.map(|p| &self.nodes[&p]);
+        let is_overlay = |node: &Node| {
+            let input = node.element.input.as_ref();
+            input.is_some_and(|p| p.overlay.is_some())
+        };
+        let overlay = is_overlay(node) || parent.is_some_and(is_overlay);
+        let origin = if overlay {
+            [f64::from(node.bounds.x), f64::from(node.bounds.y)]
+        } else {
+            let layout = self.taffy.layout(node.layout)?;
+            let scroll = parent.map_or([0.; 2], |p| p.scroll_offset);
+            // Derive parent-relative coordinates from stable layout, not by subtracting
+            // accumulated window bounds. Fractional scrolling must not introduce tiny
+            // position changes in every descendant through floating-point cancellation.
+            [
+                f64::from(layout.location.x) - f64::from(scroll[0]),
+                f64::from(layout.location.y) - f64::from(scroll[1]),
+            ]
+        };
+        let plain_kind = match &node.element.kind {
+            ElementKind::Scrollbar(_)
+            | ElementKind::Splitter(_)
+            | ElementKind::TextInput { .. }
+            // Named by its content.
+            | ElementKind::Button { text: None, .. } => false,
+            ElementKind::RichText(rich) => !rich.has_links(),
+            _ => true,
+        };
+        let related = node.element.semantics.as_ref().is_some_and(|p| {
+            p.labelled_by.is_some() || p.controls.is_some() || p.active_descendant.is_some()
+        });
+        let tabs = node
+            .element
+            .input
+            .as_ref()
+            .is_some_and(|p| p.tabs.is_some());
+        Ok(crate::semantics::Base {
+            description: node.semantic_revision,
+            text: node.text_revision,
+            origin,
+            size: [node.bounds.width, node.bounds.height],
+            scroll: [node.scroll_offset, node.scroll_range],
+            clipped: node.bounds.intersection(node.clip_bounds) != node.bounds,
+            plain: plain_kind && !overlay && !related && !tabs && node.editor.is_none(),
+        })
     }
     #[cfg(feature = "accessibility")]
     pub(crate) fn semantic_key(&self) -> crate::semantics::Key {
