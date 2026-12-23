@@ -125,7 +125,10 @@ This example also opts into continuing lifecycle/input failures. Return
 runner failures and uncaptured GPU diagnostics through the `log` facade; RXUI
 installs no logging backend. Applications choose one to retain those messages.
 The runner polls and drains `GraphicsContext::take_gpu_events()` before rendering
-and sleeping, including idle checks at least every 100 ms while windows exist.
+and sleeping. While submitted GPU work is in flight it polls every 100 ms; after
+that an idle application sleeps until its next event or deadline. Code that submits
+GPU work or can fail on another thread wakes the application to have its callbacks
+and diagnostics delivered.
 RXUI forwards the resulting `RunError::Graphics` through the same error hook and
 does not drain the shared queue a second time. Shared-device diagnostics affect
 all resources on that device, even though delivery names one window.

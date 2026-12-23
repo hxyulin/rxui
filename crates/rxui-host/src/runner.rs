@@ -388,6 +388,7 @@ impl<Message: 'static> Runner<Message> {
             failure: None,
             shut_down: false,
             messages: Messages::new(),
+            gpu_busy: false,
         };
         let result = self.event_loop.run_app(&mut driver);
         if let Some(error) = driver.failure {
@@ -461,6 +462,8 @@ struct Driver<'a, H: Handler> {
     failure: Option<RunError>,
     shut_down: bool,
     messages: Messages<H::Message>,
+    /// Whether a device still had submissions in flight when last polled.
+    gpu_busy: bool,
 }
 impl<H: Handler> Driver<'_, H> {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: RunError) {
@@ -597,6 +600,7 @@ impl<H: Handler> Driver<'_, H> {
         self.messages.spend(start.elapsed());
     }
     fn gpu_events(&mut self, event_loop: &ActiveEventLoop) {
+        let mut busy = false;
         let events: Vec<_> = self
             .state
             .windows
@@ -604,14 +608,16 @@ impl<H: Handler> Driver<'_, H> {
             .flat_map(|(id, w)| {
                 let graphics = w.context.graphics();
                 // Poll is nonblocking and drives completion leases/callbacks while idle too.
-                if !graphics.is_device_lost()
-                    && let Err(error) = graphics.device().poll(wgpu::PollType::Poll)
-                {
-                    log::warn!("device poll failed: {error}");
+                if !graphics.is_device_lost() {
+                    match graphics.device().poll(wgpu::PollType::Poll) {
+                        Ok(status) => busy |= !status.is_queue_empty(),
+                        Err(error) => log::warn!("device poll failed: {error}"),
+                    }
                 }
                 graphics.take_gpu_events().into_iter().map(|e| (*id, e))
             })
             .collect();
+        self.gpu_busy = busy;
         for (window, source) in events {
             self.fail(event_loop, RunError::Graphics { window, source });
             if self.failure.is_some() || event_loop.exiting() {
@@ -973,8 +979,8 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
             return;
         }
         let now = Instant::now();
-        // Wgpu callbacks may run on worker threads, outside native event delivery.
-        let mut wake = (!self.state.windows.is_empty()).then(|| now + Duration::from_millis(100));
+        // Submitted GPU work completes without a native event; poll until it has.
+        let mut wake = self.gpu_busy.then(|| now + Duration::from_millis(100));
         if !self.messages.is_empty() {
             wake = Some(now);
         }
