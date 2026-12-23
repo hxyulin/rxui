@@ -46,7 +46,7 @@ struct TextResource {
     cut: Option<ellipsis::Cut>,
     /// Glyph geometry is withheld while the laid-out text cannot reach its clip.
     deferred: bool,
-    /// Height of the text whose geometry is withheld.
+    /// Height of the text whose geometry is withheld; infinite if not measured.
     deferred_height: f32,
     raster_scale: f32,
     raster_phase: Option<[f32; 2]>,
@@ -226,11 +226,12 @@ impl TextResource {
         self.prepared.as_ref().is_some_and(|p| p.atlas_full())
             || self.chunks.as_ref().is_some_and(|c| c.atlas_full())
     }
-    /// Keeps a layout for interaction without glyph geometry.
-    fn defer(&mut self, layout: Arc<TextLayout>) {
+    /// Drops glyph geometry until the text can reach its clip. A given layout is
+    /// kept for interaction.
+    fn defer(&mut self, height: f32, layout: Option<Arc<TextLayout>>) {
         self.prepared = None;
-        self.deferred_height = layout.size()[1];
-        self.prepared_layout = Some(layout);
+        self.deferred_height = height;
+        self.prepared_layout = layout;
         self.raster_phase = None;
         self.deferred = true;
     }
@@ -241,6 +242,7 @@ impl TextResource {
     ) -> Result<Vec<(Rect, usize)>, UiError> {
         match &self.chunks {
             Some(chunks) => chunks.selection_rects(range),
+            None if self.deferred && self.prepared_layout.is_none() => Ok(Vec::new()),
             None => Ok(self
                 .prepared_layout
                 .as_ref()
@@ -678,6 +680,7 @@ impl UiPainter {
                 origin,
                 clip,
                 shadow,
+                editor,
             } = match ui.visible_content(id) {
                 None => continue,
                 Some(VisibleContent::Text(text)) => text,
@@ -774,6 +777,22 @@ impl UiPainter {
                 resource.raster_phase = Some(phase);
                 continue;
             }
+            if !editor {
+                // Text that starts below its clip needs no height. Other text has
+                // usually been measured at this width already.
+                let mut height = f32::INFINITY;
+                if origin[1] < clip.y && !text_out_of_reach(height, &request, origin, clip, shadow)
+                {
+                    height = resource.measure(&mut self.fonts, &self.families, request)?[1];
+                }
+                if text_out_of_reach(height, &request, origin, clip, shadow) {
+                    resource.defer(height, None);
+                    resource.prepared_revision = request.revision;
+                    resource.prepared_width = width;
+                    resource.font_generation = self.generation;
+                    continue;
+                }
+            }
             let layout = resource.layout(&mut self.fonts, &self.families, request)?;
             if request.single_line {
                 layout.prepare_interaction()?;
@@ -790,7 +809,7 @@ impl UiPainter {
                 resource.prepared_layout = None;
                 resource.prepared_width = width;
                 if text_out_of_reach(layout.size()[1], &request, origin, clip, shadow) {
-                    resource.defer(layout);
+                    resource.defer(layout.size()[1], Some(layout));
                     resource.prepared_revision = request.revision;
                     resource.font_generation = self.generation;
                     continue;
@@ -2088,7 +2107,11 @@ mod tests {
                     ui.prepare(&mut runtime, size, &mut painter).unwrap();
                     painter.prepare(&ui, &target.render_format(), 1.).unwrap();
                     for e in ui.elements().filter(|e| e.kind == ElementType::Button) {
-                        let layout = painter.texts[&e.id].prepared_layout.as_ref().unwrap();
+                        let shown = e.bounds.intersection(e.clip_bounds);
+                        let Some(layout) = &painter.texts[&e.id].prepared_layout else {
+                            assert!(shown.height <= 0., "a visible row has no layout");
+                            continue;
+                        };
                         assert_eq!(layout.lines().len(), 1);
                         assert!(
                             layout.text().ends_with('…')

@@ -672,6 +672,8 @@ pub(crate) struct VisibleText<'a> {
     pub(crate) origin: [f32; 2],
     pub(crate) clip: Bounds,
     pub(crate) shadow: Option<crate::TextShadow>,
+    /// Has a caret or selection, whose geometry comes from the layout.
+    pub(crate) editor: bool,
 }
 /// Painter-relevant content of one visible node; see [`Ui::visible_content`].
 #[cfg(feature = "rendering")]
@@ -2641,6 +2643,7 @@ impl<T: View> Ui<T> {
                 origin: Self::node_text_origin(node, false),
                 clip: node.clip_bounds,
                 shadow: node.element.text_shadow,
+                editor: node.editor.is_some(),
             }),
             _ => VisibleContent::Other,
         })

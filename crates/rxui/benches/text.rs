@@ -18,7 +18,7 @@ struct Doc {
 }
 impl View for Doc {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        column().size(800., 600.).scroll_y().child(
+        column().fill_width().fill_height().scroll_y().child(
             text_area(self.text.clone())
                 .key("doc")
                 .fill_width()
@@ -137,6 +137,15 @@ fn main() {
                 frame(&mut runtime, &mut ui, &mut painter);
             });
         }
+        let mut width = 600.;
+        // Every step has a new width, as a dragged window edge does.
+        sample("resize", lines, || {
+            width = if width >= 1000. { 600. } else { width + 1. };
+            ui.prepare(&mut runtime, [width, 600.], &mut painter)
+                .unwrap();
+            painter.prepare(&ui, &format, 1.).unwrap();
+        });
+        frame(&mut runtime, &mut ui, &mut painter);
         ui.text_input(
             &mut runtime,
             TextInputEvent::Paste("pasted".into()),

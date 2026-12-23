@@ -371,12 +371,7 @@ fn text_without_geometry_never_has_ink_in_its_clip_while_resizing_and_scrolling(
                     let origin = [origin[0], origin[1] + top];
                     if resource.deferred {
                         assert!(resource.prepared.is_none());
-                        hidden.push((
-                            resource.prepared_layout.clone().unwrap(),
-                            origin,
-                            clip,
-                            shadow,
-                        ));
+                        hidden.push((id, resource.prepared_layout.clone(), origin, clip, shadow));
                     } else {
                         assert!(resource.prepared.is_some());
                     }
@@ -395,7 +390,16 @@ fn text_without_geometry_never_has_ink_in_its_clip_while_resizing_and_scrolling(
             if step % 6 != 0 {
                 continue;
             }
-            for (layout, origin, clip, shadow) in hidden {
+            for (id, layout, origin, clip, shadow) in hidden {
+                let layout = layout.unwrap_or_else(|| {
+                    let Some(VisibleContent::Text(text)) = ui.visible_content(id) else {
+                        panic!("text without a request")
+                    };
+                    match painter.interaction_layout(id, text.request).unwrap() {
+                        Query::Single(layout, _) => layout,
+                        Query::Chunked(_) => panic!("chunks keep their layouts"),
+                    }
+                });
                 let text = painter
                     .painter()
                     .prepare_text(&layout, raster_options(origin, 2.))

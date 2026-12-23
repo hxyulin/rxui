@@ -250,7 +250,7 @@ impl Chunks {
                 || resource.prepared.as_ref().is_none_or(|p| p.atlas_full())
             {
                 if super::text_out_of_reach(layout.size()[1], request, origin, clip, shadow) {
-                    resource.defer(layout.clone());
+                    resource.defer(layout.size()[1], Some(layout.clone()));
                     continue;
                 }
                 resource.prepared = None;
