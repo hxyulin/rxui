@@ -256,7 +256,10 @@ impl View for Workspace {
     }
 }
 fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
+    let application = Application::new();
+    #[cfg(feature = "devtools")]
+    let application = application.inspector();
+    application.run(|cx| {
         let root = cx.new(|_| Workspace::new());
         cx.open_window(
             WindowOptions::new()

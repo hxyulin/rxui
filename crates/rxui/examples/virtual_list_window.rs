@@ -64,7 +64,10 @@ impl View for Files {
     }
 }
 fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
+    let application = Application::new();
+    #[cfg(feature = "devtools")]
+    let application = application.inspector();
+    application.run(|cx| {
         let root = cx.new(|_| Files {
             scroll: ScrollHandle::new(),
             selected: 0,

@@ -99,7 +99,10 @@ impl View for Dashboard {
     }
 }
 fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
+    let application = Application::new();
+    #[cfg(feature = "devtools")]
+    let application = application.inspector();
+    application.run(|cx| {
         let root = cx.new(|_| Dashboard {
             position: SplitPosition::Fraction(0.4),
         });

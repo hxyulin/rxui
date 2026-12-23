@@ -71,7 +71,10 @@ impl View for Notes {
     }
 }
 fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
+    let application = Application::new();
+    #[cfg(feature = "devtools")]
+    let application = application.inspector();
+    application.run(|cx| {
         let notes = cx.new(|_| Notes {
             document:
                 "Shopping\n\t- bread\n\t- coffee\n\nMixed scripts wrap and select by grapheme: \
