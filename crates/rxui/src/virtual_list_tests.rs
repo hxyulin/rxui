@@ -88,6 +88,24 @@ fn hundred_thousand_rows_have_bounded_builds_nodes_and_correct_extent() {
     );
 }
 #[test]
+fn a_growing_list_is_described_once_per_change() {
+    let (mut runtime, root, mut ui) = setup(1000);
+    scroll(&mut runtime, &mut ui, 40.);
+    let evaluations = ui.stats().component_evaluations;
+    runtime.update(|cx| root.update(cx, |s, _| s.count += 1));
+    ui.prepare(&mut runtime, [200., 100.], &mut Measure)
+        .unwrap();
+    assert_eq!(ui.stats().component_evaluations, evaluations + 1);
+    assert_eq!(
+        ui.semantic_node(viewport(&ui)).unwrap().scroll_range[1],
+        19_920.
+    );
+    // A taller viewport shows more rows, so it still describes the list again.
+    ui.prepare(&mut runtime, [200., 200.], &mut Measure)
+        .unwrap();
+    assert!(row(&ui, "row11").is_some());
+}
+#[test]
 fn overlapping_rows_keep_identity_and_data_keys_survive_insertions() {
     let (mut runtime, root, mut ui) = setup(1000);
     let id = row(&ui, "row4").unwrap();

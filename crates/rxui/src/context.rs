@@ -30,7 +30,7 @@ pub trait ReadContext: sealed::Sealed {
     /// Internal metric-read tracking, distinct from ordinary event reads.
     #[doc(hidden)]
     #[cfg(feature = "layout")]
-    fn track_scroll(&self, _handle: &crate::ScrollHandle) {}
+    fn track_scroll(&self, _handle: &crate::ScrollHandle, _reads: crate::scrolling::ScrollRead) {}
 }
 
 /// Application mutation capability, valid during Runtime::update or effect flush.
@@ -358,7 +358,7 @@ pub struct ViewContext<'a, T: 'static> {
     id: MountId,
     pub(crate) dependencies: RefCell<HashSet<EntityId>>,
     #[cfg(feature = "layout")]
-    scroll_dependencies: RefCell<Vec<crate::ScrollHandle>>,
+    scroll_dependencies: RefCell<crate::scrolling::ScrollDependencies>,
     wakeup: Cell<Option<std::time::Duration>>,
     committed: bool,
     mount_hook: RefCell<Option<crate::runtime::LifecycleHook>>,
@@ -370,10 +370,11 @@ impl<T> ReadContext for ViewContext<'_, T> {
         Some(self.id)
     }
     #[cfg(feature = "layout")]
-    fn track_scroll(&self, handle: &crate::ScrollHandle) {
+    fn track_scroll(&self, handle: &crate::ScrollHandle, read: crate::scrolling::ScrollRead) {
         let mut reads = self.scroll_dependencies.borrow_mut();
-        if !reads.iter().any(|h| h.id() == handle.id()) {
-            reads.push(handle.clone());
+        match reads.iter_mut().find(|(h, _)| h.id() == handle.id()) {
+            Some((_, old)) => *old = read.max(*old),
+            None => reads.push((handle.clone(), read)),
         }
     }
     fn validate(&self, entity: EntityId) -> Result<(), AccessError> {

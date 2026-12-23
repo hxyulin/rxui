@@ -182,7 +182,7 @@ pub fn list_view_keyed<'a, T>(cx: &ViewContext<'_, T>, key: impl std::hash::Hash
     ListView {
         root: column(),
         state,
-        scroll_state: scroll.state(cx),
+        scroll_state: scroll.window_state(cx),
         scroll,
         mount: crate::ReadContext::placement_scope(cx),
         focus: FocusHandle::new(),

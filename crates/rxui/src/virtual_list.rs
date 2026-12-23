@@ -66,7 +66,7 @@ where
     F: FnMut(usize) -> E,
     E: IntoElement,
 {
-    virtual_list_in(count, row_height, handle, handle.state(cx), render)
+    virtual_list_in(count, row_height, handle, handle.window_state(cx), render)
 }
 /// Like [`virtual_list`], with scroll metrics a builder read earlier from its
 /// view context.

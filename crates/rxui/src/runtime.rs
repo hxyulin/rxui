@@ -746,7 +746,11 @@ impl RuntimeInner {
         Ok(Subscription { observer })
     }
     #[cfg(feature = "layout")]
-    pub(crate) fn commit_scroll_reads(&self, mount: MountId, handles: Vec<crate::ScrollHandle>) {
+    pub(crate) fn commit_scroll_reads(
+        &self,
+        mount: MountId,
+        handles: crate::scrolling::ScrollDependencies,
+    ) {
         let old = self
             .state
             .borrow_mut()

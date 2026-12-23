@@ -46,6 +46,15 @@ impl fmt::Display for ScrollError {
     }
 }
 impl Error for ScrollError {}
+/// Which metrics a view depends on, ordered so that the larger covers the smaller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScrollRead {
+    /// The offset and viewport size, which select the rows of a virtual list.
+    Window,
+    /// Every field of [`ScrollState`].
+    All,
+}
+pub(crate) type ScrollDependencies = Vec<(ScrollHandle, ScrollRead)>;
 struct Binding {
     element: ElementId,
     scopes: Rc<Vec<MountId>>,
@@ -56,7 +65,7 @@ struct Binding {
 #[derive(Default)]
 struct Data {
     bindings: HashMap<u64, Binding>,
-    readers: HashSet<MountId>,
+    readers: HashMap<MountId, ScrollRead>,
     /// Scroll anchor of a variable-height list, per UI tree.
     anchors: HashMap<u64, crate::virtual_rows::Anchor>,
     measurements: HashMap<u64, crate::virtual_rows::MeasurementCache>,
@@ -116,8 +125,16 @@ impl ScrollHandle {
     /// Current metrics in the source placement, absent before first layout/after removal.
     /// A read during view evaluation subscribes only that mount, not other windows.
     pub fn state(&self, cx: &impl ReadContext) -> Option<ScrollState> {
+        self.read(cx, ScrollRead::All)
+    }
+    /// [`Self::state`] for a caller that uses only the offset and viewport size. The
+    /// view is not evaluated again when just the content extent or position changes.
+    pub(crate) fn window_state(&self, cx: &impl ReadContext) -> Option<ScrollState> {
+        self.read(cx, ScrollRead::Window)
+    }
+    fn read(&self, cx: &impl ReadContext, read: ScrollRead) -> Option<ScrollState> {
         let scope = cx.placement_scope()?;
-        cx.track_scroll(self);
+        cx.track_scroll(self, read);
         let data = self.0.borrow();
         data.bindings
             .values()
@@ -272,19 +289,19 @@ impl ScrollHandle {
 }
 pub(crate) struct ScrollReads {
     mount: MountId,
-    handles: Vec<ScrollHandle>,
+    handles: ScrollDependencies,
 }
 impl ScrollReads {
-    pub(crate) fn new(mount: MountId, handles: Vec<ScrollHandle>) -> Self {
-        for h in &handles {
-            h.0.borrow_mut().readers.insert(mount);
+    pub(crate) fn new(mount: MountId, handles: ScrollDependencies) -> Self {
+        for (h, read) in &handles {
+            h.0.borrow_mut().readers.insert(mount, *read);
         }
         Self { mount, handles }
     }
 }
 impl Drop for ScrollReads {
     fn drop(&mut self) {
-        for h in &self.handles {
+        for (h, _) in &self.handles {
             h.0.borrow_mut().readers.remove(&self.mount);
         }
     }
@@ -546,7 +563,7 @@ impl<T: View> Ui<T> {
                 data.anchors.remove(&self.tree);
                 data.measurements.remove(&self.tree);
                 if data.bindings.remove(&self.tree).is_some() {
-                    for &reader in &data.readers {
+                    for &reader in data.readers.keys() {
                         if scrolling.scopes.contains(&reader) {
                             runtime.inner.invalidate_mount(reader);
                             invalidated = true;
@@ -566,7 +583,7 @@ impl<T: View> Ui<T> {
                 data.measurements.remove(&self.tree);
                 data.anchors.remove(&self.tree);
                 if data.bindings.remove(&self.tree).is_some() {
-                    for &reader in &data.readers {
+                    for &reader in data.readers.keys() {
                         if scrolling.scopes.contains(&reader) {
                             runtime.inner.invalidate_mount(reader);
                             invalidated = true;
@@ -598,7 +615,14 @@ impl<T: View> Ui<T> {
                 .get(&self.tree)
                 .filter(|b| b.element == id)
                 .map(|b| (b.state, b.scopes.clone()));
-            let current = previous.as_ref().is_some_and(|(old, _)| *old == state);
+            let current = |read: ScrollRead| {
+                previous.as_ref().is_some_and(|(old, _)| match read {
+                    ScrollRead::All => *old == state,
+                    ScrollRead::Window => {
+                        old.offset == state.offset && old.viewport == state.viewport
+                    }
+                })
+            };
             let informed = |reader: &MountId| {
                 previous.as_ref().is_some_and(|(_, scopes)| {
                     Rc::ptr_eq(scopes, &scrolling.scopes) || scopes.contains(reader)
@@ -622,10 +646,10 @@ impl<T: View> Ui<T> {
                 },
             );
             data.readers
-                .retain(|m| m.runtime != runtime.inner.id || runtime.inner.mount_live(*m));
-            for &reader in &data.readers {
+                .retain(|m, _| m.runtime != runtime.inner.id || runtime.inner.mount_live(*m));
+            for (&reader, &read) in &data.readers {
                 let informed = informed(&reader);
-                if (!current || !informed) && scrolling.scopes.contains(&reader) {
+                if (!current(read) || !informed) && scrolling.scopes.contains(&reader) {
                     runtime.inner.invalidate_mount(reader);
                     invalidated |= !(measurement_feedback && informed);
                 }

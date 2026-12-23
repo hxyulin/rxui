@@ -486,7 +486,7 @@ where
     F: FnMut(usize, &TreeNode, &TreeRow) -> E,
     E: IntoElement,
 {
-    let metrics = scroll.state(cx);
+    let metrics = scroll.window_state(cx);
     let page = metrics.map_or(1, |m| (m.viewport[1] / row_height).floor().max(1.) as usize);
     let root_focus = crate::FocusHandle::new();
     let active_handle = AccessibilityHandle::new();
