@@ -100,12 +100,11 @@ or glyph geometry bytes. Three runs use the same batching and linear target as a
 | One group with text | 276.5–283.6 | 1623.7–1650.2 | 601.7–608.1 | 2379.7–2467.2 |
 
 Native verification exposed missing unrelated glyphs at layer-to-direct transitions
-when retaining cached pass bindings. RXUI conservatively reapplies text pass state
-before retained text drawing, including the ordinary opacity-one path. It still
-reuses shaping, atlases and prepared geometry; no glyph uploads occur in painting.
-The text results include that rebind cost. This is a correctness workaround for the
-observed native Metal behavior, not an established diagnosis of an upstream wgpu
-bug. Headless pixel tests alone did not reproduce the missing native glyphs.
+when retaining cached pass bindings. At the time of these runs RXUI worked around it by
+reapplying text pass state before retained text drawing, including the ordinary
+opacity-one path, so the text results include that rebind cost. The workaround was
+removed after a [native check](../native-host-followups.md#native-window-verification)
+on 2026-10-25 passed without it; these figures predate the removal.
 
 ## Behavior and native verification
 

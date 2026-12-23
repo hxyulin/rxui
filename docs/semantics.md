@@ -229,9 +229,11 @@ publish their selection through a text run.
 
 Rich text links publish Link children of their label, with names, bounds, URLs and
 Focus/Click actions; see [rich text](rich-text.md#semantics).
-Per-character bounds/advances, text-range geometry, rich text attributes, runs per
-soft-wrapped visual line, table row/column indices and expand
-or collapse actions are not implemented yet. Shaped pointer/caret/selection geometry used
+Tree items publish Expand or Collapse actions. Other controls with an expanded state,
+such as selects, comboboxes and disclosures, publish the state without the actions.
+
+Per-character bounds/advances, text-range geometry, rich text attributes and runs per
+soft-wrapped visual line are not implemented yet. Shaped pointer/caret/selection geometry used
 for rendering remains available through UiPainter, but it is not yet exported as
 AccessKit character geometry. Exporting it requires revision-aligned shaped runs,
 visual-line mapping, coordinate transforms and range hit-testing contracts.
