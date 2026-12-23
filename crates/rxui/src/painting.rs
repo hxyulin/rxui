@@ -616,6 +616,12 @@ impl UiPainter {
         {
             use crate::ui::inspection::Phase;
             ui.inspector.record(Phase::Preparation, started);
+            if let Some(closed) = ui.inspector.take_closed() {
+                self.forget(&closed.ui);
+            }
+            if let Some(panel) = ui.inspector.panel() {
+                self.prepare_placement(panel, format, raster_scale)?;
+            }
         }
         Ok(())
     }
@@ -1179,6 +1185,11 @@ impl UiPainter {
             ui.inspector.record(Phase::Painting, started);
             if !layer {
                 ui.inspector.painted();
+                if let Some(panel) = ui.inspector.panel()
+                    && self.passes.contains_key(&panel.tree_id())
+                {
+                    self.paint_placement(panel, pass, scale, Default::default())?;
+                }
             }
         }
         Ok(())
@@ -1828,6 +1839,10 @@ impl UiPainter {
         self.placeholders.retain(|id, _| !ui.owns_element(*id));
         self.compositions.remove(&ui.tree_id());
         self.passes.remove(&ui.tree_id());
+        #[cfg(feature = "devtools")]
+        if let Some(panel) = ui.inspector.panel() {
+            self.forget(panel);
+        }
     }
 }
 pub(crate) fn font_face(info: rxui_draw::FontInfo) -> crate::FontFace {

@@ -1242,6 +1242,12 @@ impl<T: View> Ui<T> {
     /// Whether this placement has unevaluated component work or unavailable geometry.
     /// Hosts also account for viewport, font-generation and visual-input changes.
     pub fn needs_prepare(&self, runtime: &Runtime) -> Result<bool, AccessError> {
+        let stale = self.content_needs_prepare(runtime)?;
+        #[cfg(feature = "devtools")]
+        let stale = stale || self.inspector_stale()?;
+        Ok(stale)
+    }
+    fn content_needs_prepare(&self, runtime: &Runtime) -> Result<bool, AccessError> {
         if self.editing_transfer_pending()
             || self.scroll_commands_pending()
             || self.overlay_pending()
@@ -1304,7 +1310,7 @@ impl<T: View> Ui<T> {
         let started = self.begin_inspected_prepare();
         self.prepare_content(runtime, viewport, measurer)?;
         #[cfg(feature = "devtools")]
-        self.update_inspector(runtime, started);
+        self.update_inspector(runtime, viewport, measurer, started)?;
         Ok(())
     }
     fn prepare_content(
@@ -1358,7 +1364,7 @@ impl<T: View> Ui<T> {
                 self.geometry_ready = true;
                 self.needs_evaluation = false;
                 self.sync_open_menu(runtime)?;
-                unrelated_work = self.needs_prepare(runtime)?;
+                unrelated_work = self.content_needs_prepare(runtime)?;
                 unrelated_work |= self.publish_scroll_refinement(runtime, &refining_viewports)?;
                 measurement_work = !refining_viewports.is_empty();
                 refining_viewports = self.measure_virtual_rows(runtime)?;
@@ -1374,7 +1380,7 @@ impl<T: View> Ui<T> {
             self.geometry_ready = true;
             self.needs_evaluation = false;
             let defer_measurements = attempt == 3 && measurement_work && !unrelated_work;
-            if !self.needs_prepare(runtime)? || defer_measurements {
+            if !self.content_needs_prepare(runtime)? || defer_measurements {
                 self.end_focus_request();
                 self.finish_motion(runtime);
                 return Ok(());
@@ -3351,7 +3357,15 @@ impl<T: View> Ui<T> {
     /// and release on the same surviving identity; explicit capture routes gestures
     /// independently of hit_target. Hosts prepare geometry before sending input.
     pub fn pointer(&mut self, runtime: &mut Runtime, event: PointerEvent) -> Result<bool, UiError> {
-        self.pointer_general(runtime, event, 1)
+        #[cfg(feature = "devtools")]
+        let (event, inspected) = match self.inspector_pointer(event)? {
+            (Some(event), changed) => (event, changed),
+            (None, changed) => return Ok(changed),
+        };
+        let changed = self.pointer_general(runtime, event, 1)?;
+        #[cfg(feature = "devtools")]
+        let changed = changed || inspected || self.inspector_stale()?;
+        Ok(changed)
     }
     /// Moves focus in tree order, wrapping at the end. Hidden/disabled controls are skipped.
     /// This is keyboard navigation, so the focus ring becomes visible.
@@ -3388,6 +3402,10 @@ impl<T: View> Ui<T> {
     /// topmost pointer target there is marked with `Element::window_drag_region`.
     /// Interactive descendants, such as title-bar buttons, keep their input.
     pub fn window_drag_region_at(&self, point: [f32; 2]) -> bool {
+        #[cfg(feature = "devtools")]
+        if self.inspector_covers(point) {
+            return false;
+        }
         let Some([width, height]) = self.viewport.filter(|_| self.is_prepared()) else {
             return false;
         };
@@ -4279,6 +4297,24 @@ impl<T: View> Ui<T> {
     /// single line. Word drags extend by whole segments. Shift retains ordinary
     /// caret extension. Hosts determine timing/distance/target continuity.
     pub fn pointer_with_text_clicks(
+        &mut self,
+        runtime: &mut Runtime,
+        event: PointerEvent,
+        measure: &mut impl TextMeasure,
+        extend: bool,
+        click_count: u8,
+    ) -> Result<bool, UiError> {
+        #[cfg(feature = "devtools")]
+        let (event, inspected) = match self.inspector_pointer(event)? {
+            (Some(event), changed) => (event, changed),
+            (None, changed) => return Ok(changed),
+        };
+        let changed = self.pointer_with_carets(runtime, event, measure, extend, click_count)?;
+        #[cfg(feature = "devtools")]
+        let changed = changed || inspected || self.inspector_stale()?;
+        Ok(changed)
+    }
+    fn pointer_with_carets(
         &mut self,
         runtime: &mut Runtime,
         event: PointerEvent,

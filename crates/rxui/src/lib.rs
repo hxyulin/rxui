@@ -158,6 +158,8 @@ mod id;
 mod image;
 #[cfg(feature = "layout")]
 mod input;
+#[cfg(feature = "devtools")]
+mod inspector_panel;
 #[cfg(feature = "layout")]
 mod keymap;
 mod listener;

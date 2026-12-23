@@ -90,6 +90,13 @@ pub mod standard_commands {
     /// Requests application shutdown, honoring Application::quit_requested.
     pub struct Quit;
     impl Command for Quit {}
+    /// Opens or closes the inspector of the window with focus, where it is enabled.
+    /// Without a binding for it in the [`Keymap`](crate::Keymap), it runs on
+    /// Command+Shift+I on macOS and Ctrl+Shift+I elsewhere.
+    #[cfg(feature = "devtools")]
+    pub struct ToggleInspector;
+    #[cfg(feature = "devtools")]
+    impl Command for ToggleInspector {}
 }
 /// One exact logical key chord. Character spelling matches ASCII case-insensitively;
 /// modifiers match exactly.
@@ -312,7 +319,7 @@ impl<C: Command> fmt::Debug for CommandAction<C> {
     }
 }
 impl<C: Command> CommandAction<C> {
-    fn new(
+    pub(crate) fn new(
         runtime: &Rc<RuntimeInner>,
         callback: impl Fn(&mut AppContext<'_>) -> Result<Dispatch, AccessError> + 'static,
     ) -> Self {

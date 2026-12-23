@@ -141,6 +141,13 @@ impl<T: View> Ui<T> {
     /// `Runtime::begin_frame` and preparing, while this holds; it becomes false
     /// once everything has settled. `Runtime::animation_frame_requested` includes it.
     pub fn is_animating(&self) -> bool {
+        #[cfg(feature = "devtools")]
+        if self.inspector_pending() {
+            return true;
+        }
+        self.content_animating()
+    }
+    pub(super) fn content_animating(&self) -> bool {
         self.motion.active.is_some() || self.scroll_motion.is_some() || self.drag_scrolling()
     }
     /// Whether transitions animate, whether the frame time is fresh, and the frame

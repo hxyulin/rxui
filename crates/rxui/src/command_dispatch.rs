@@ -69,6 +69,13 @@ impl<T: View> Ui<T> {
             level += 1;
             current = node.parent;
         }
+        #[cfg(feature = "devtools")]
+        actions.extend(
+            self.inspector
+                .action()
+                .filter(|a| matches(a))
+                .map(|a| (usize::MAX, a.clone())),
+        );
         if let Some(runtime) = self.runtime.upgrade() {
             actions.extend(
                 runtime

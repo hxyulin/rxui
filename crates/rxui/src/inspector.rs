@@ -1,20 +1,42 @@
-//! Records frame times for [`Ui::inspect`].
+//! The built-in inspector: a private placement painted over the inspected one.
+//!
+//! It has its own runtime, so nothing it does reaches the inspected layout, focus,
+//! accessibility tree or counters. The inspected placement owns it, gives it an
+//! `Inspection` after each preparation and hands it the pointer events over its panel.
 use super::{
     inspection::{Phase, Recorder},
     *,
 };
+use crate::{
+    CommandAction, CommandId, KeyChord, KeyEvent, KeyboardKey, PointerButton, Shortcut,
+    commands::Action,
+    inspector_panel::{Controls, Panel},
+    standard_commands::ToggleInspector,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+use std::{cell::Cell, rc::Rc};
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
 /// What an inspected placement keeps.
 #[derive(Default)]
 pub(crate) struct State {
-    /// Records frame times; set once the inspector is enabled.
+    /// Answers [`ToggleInspector`]; set once the inspector is enabled.
+    action: Option<Box<Action>>,
+    /// The command ran. The next preparation opens or closes the inspector.
+    toggle: Rc<Cell<bool>>,
+    /// Records frame times, also while the inspector is closed; set once it is enabled.
     pub(super) recorder: Option<Box<Recorder>>,
+    open: Option<Box<Inspector>>,
+    /// Closed, but the painter may still hold resources for it.
+    #[cfg(feature = "rendering")]
+    closed: std::cell::RefCell<Option<Box<Inspector>>>,
 }
 impl State {
+    pub(crate) fn action(&self) -> Option<&Action> {
+        self.action.as_deref()
+    }
     /// The start of a timed phase, once the inspector is enabled.
     pub(crate) fn clock(&self) -> Option<Instant> {
         self.recorder.as_ref().map(|_| Instant::now())
@@ -30,14 +52,206 @@ impl State {
             recorder.painted.set(Some(Instant::now()));
         }
     }
+    /// The next frame shows a change of the panel, not of the content.
+    fn own_frame(&mut self) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.own_next = true;
+        }
+    }
+    /// The open panel, once it has a layout to paint.
+    #[cfg(feature = "rendering")]
+    pub(crate) fn panel(&self) -> Option<&Ui<Panel>> {
+        self.open
+            .as_ref()
+            .map(|open| &open.ui)
+            .filter(|ui| ui.is_prepared())
+    }
+    #[cfg(feature = "rendering")]
+    pub(crate) fn take_closed(&self) -> Option<Box<Inspector>> {
+        self.closed.take()
+    }
+}
+
+/// Who a pointer event is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Content,
+    Panel,
+    /// The inspector, choosing an element of the content.
+    Pick,
+}
+/// What the panel depends on. Elements and problems change only with `work`.
+#[derive(Clone, Copy, PartialEq)]
+struct Seen {
+    work: [u64; 4],
+    focus: Option<ElementId>,
+    target: Option<ElementId>,
+    picked: Option<ElementId>,
+    controls: Controls,
+}
+pub(crate) struct Inspector {
+    runtime: Runtime,
+    pub(crate) ui: Ui<Panel>,
+    controls: Rc<Cell<Controls>>,
+    /// Where the panel is.
+    area: Bounds,
+    /// Last pointer position over the content.
+    pointer: Option<[f32; 2]>,
+    held: Option<(Owner, PointerButton)>,
+    hovered: Owner,
+    seen: Option<Seen>,
+    /// Asks the host for one more frame, to show the times of the one in progress.
+    follow_up: Option<animation_dispatch::FrameRequest>,
+}
+/// A pointer event after the inspector has seen it.
+struct Routed {
+    content: Option<PointerEvent>,
+    changed: bool,
+    pick: bool,
+}
+impl Inspector {
+    fn new() -> Self {
+        let mut runtime = Runtime::new();
+        let controls = Rc::new(Cell::new(Controls::default()));
+        let panel = runtime.update(|cx| cx.new(|_| Panel::new(controls.clone())));
+        let mut ui = Ui::new(&mut runtime, panel).expect("a new entity can be mounted");
+        ui.theme = Theme::dark().compact();
+        Self {
+            runtime,
+            ui,
+            controls,
+            area: Bounds::default(),
+            pointer: None,
+            held: None,
+            hovered: Owner::Content,
+            seen: None,
+            follow_up: None,
+        }
+    }
+    fn covers(&self, point: [f32; 2]) -> bool {
+        self.area.contains(point)
+    }
+    fn picking(&self) -> bool {
+        self.controls.get().picking
+    }
+    fn set_controls(&mut self, change: impl FnOnce(&mut Controls)) {
+        let mut controls = self.controls.get();
+        change(&mut controls);
+        self.controls.set(controls);
+    }
+    fn panel_pointer(&mut self, event: PointerEvent) -> Result<bool, UiError> {
+        self.ui.pointer(&mut self.runtime, event)
+    }
+    /// `captured`: the content is in the middle of a press or drag.
+    fn route(&mut self, event: PointerEvent, captured: bool) -> Result<Routed, UiError> {
+        let (kind, point, button, _) = event.parts();
+        let Some(point) = point else {
+            // The pointer left the window, or its capture was cancelled.
+            self.pointer = None;
+            self.held = None;
+            return Ok(Routed {
+                changed: self.panel_pointer(event)?,
+                content: Some(event),
+                pick: false,
+            });
+        };
+        let owner = match self.held {
+            Some((owner, _)) => owner,
+            // An unmatched release ends a press from before the inspector opened.
+            None if captured || kind == 2 => Owner::Content,
+            None if self.covers(point) => Owner::Panel,
+            None if self.picking() => Owner::Pick,
+            None => Owner::Content,
+        };
+        if kind == 0 && self.held.is_none() {
+            self.held = button.map(|button| (owner, button));
+        } else if kind == 2 && self.held.is_some_and(|(_, held)| Some(held) == button) {
+            self.held = None;
+        }
+        self.pointer = (owner != Owner::Panel).then_some(point);
+        let previous = std::mem::replace(&mut self.hovered, owner);
+        let mut routed = Routed {
+            content: match owner {
+                Owner::Content => Some(event),
+                _ => (previous == Owner::Content).then_some(PointerEvent::Left),
+            },
+            changed: false,
+            pick: owner == Owner::Pick && kind == 0,
+        };
+        if owner == Owner::Panel {
+            routed.changed = self.panel_pointer(event)?;
+        } else if previous == Owner::Panel {
+            routed.changed = self.panel_pointer(PointerEvent::Left)?;
+        }
+        Ok(routed)
+    }
+    /// Lays the panel out. Not generic, so the panel is compiled once.
+    fn prepare(
+        &mut self,
+        viewport: [f32; 2],
+        measurer: &mut dyn TextMeasure,
+    ) -> Result<(), UiError> {
+        self.area = self.controls.get().panel_area(viewport);
+        self.ui
+            .prepare(&mut self.runtime, viewport, &mut Measurer(measurer))
+    }
+}
+/// The host's measurer behind one type, for the panel.
+struct Measurer<'a>(&'a mut dyn TextMeasure);
+impl TextMeasure for Measurer<'_> {
+    fn measure(&mut self, id: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
+        self.0.measure(id, request)
+    }
+    fn generation(&self) -> u64 {
+        self.0.generation()
+    }
 }
 
 impl<T: View> Ui<T> {
-    /// Records frame times for [`Self::inspect`] from now on.
+    /// Lets the [`ToggleInspector`] command open and close the inspector in this
+    /// placement, and records frame times for [`Self::inspect`] from now on.
+    /// `Application::inspector` does this for every native window.
+    ///
+    /// Hosts that route input and frames as `Ui` describes need nothing else. The
+    /// inspector is painted by `UiPainter` with the placement.
     pub fn enable_inspector(&mut self) {
+        let Some(runtime) = self.runtime.upgrade() else {
+            return;
+        };
+        let toggle = self.inspector.toggle.clone();
+        let action = CommandAction::<ToggleInspector>::new(&runtime, move |_| {
+            toggle.set(!toggle.get());
+            Ok(Dispatch::Handled)
+        });
+        let action = action.label("Inspector").allow_in_modal(true).action;
+        self.inspector.action = Some(Box::new(action));
         if self.inspector.recorder.is_none() {
             let recorder = Recorder::new(self.work(), self.stats.component_evaluations);
             self.inspector.recorder = Some(Box::new(recorder));
+        }
+    }
+    fn toggle_inspector(&mut self) {
+        match self.inspector.open.take() {
+            Some(mut open) => {
+                open.follow_up = None;
+                #[cfg(feature = "rendering")]
+                self.inspector.closed.get_mut().get_or_insert(open);
+            }
+            None => self.inspector.open = Some(Box::new(Inspector::new())),
+        }
+    }
+    /// Whether the recorder should hear the refresh rate again. Closed, the first one
+    /// has to do, because asking the window system takes time.
+    #[cfg(feature = "native")]
+    pub(crate) fn wants_refresh_rate(&self) -> bool {
+        let recorder = self.inspector.recorder.as_ref();
+        recorder.is_some_and(|r| r.interval.is_none() || self.inspector.open.is_some())
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn set_inspector_refresh_rate(&mut self, millihertz: u32) {
+        if let Some(recorder) = &mut self.inspector.recorder {
+            let thousand = std::time::Duration::from_secs(1000);
+            recorder.interval = Some(thousand / millihertz.max(1000));
         }
     }
     /// Counters that change with every evaluation, layout, restyling or scroll.
@@ -49,23 +263,203 @@ impl<T: View> Ui<T> {
             self.geometry_revision,
         ]
     }
+    fn seen(&self, open: &Inspector) -> Seen {
+        let controls = open.controls.get();
+        let picked = open.pointer.filter(|_| controls.picking).and_then(|point| {
+            let mut order = self.painting_order().iter().rev().copied();
+            order.find(|id| Self::node_contains(&self.nodes[id], point))
+        });
+        Seen {
+            work: self.work(),
+            focus: self.focused,
+            target: open.pointer.and_then(|point| self.pointer_target(point)),
+            picked,
+            controls,
+        }
+    }
+    /// Whether the panel shows something else than it should. Needs geometry.
+    pub(super) fn inspector_stale(&self) -> Result<bool, AccessError> {
+        if self.inspector.toggle.get() {
+            return Ok(true);
+        }
+        let Some(open) = &self.inspector.open else {
+            return Ok(false);
+        };
+        Ok(open.seen != Some(self.seen(open)) || open.ui.needs_prepare(&open.runtime)?)
+    }
+    /// Whether the inspector asks for a frame of its own.
+    pub(super) fn inspector_pending(&self) -> bool {
+        let open = self.inspector.open.as_ref();
+        open.is_some_and(|open| open.follow_up.is_some())
+    }
+    pub(super) fn inspector_covers(&self, point: [f32; 2]) -> bool {
+        let open = self.inspector.open.as_ref();
+        open.is_some_and(|open| open.covers(point) || open.picking())
+    }
+    pub(super) fn inspector_cursor(&self) -> Option<crate::Cursor> {
+        match self.inspector.open.as_ref()? {
+            open if open.hovered == Owner::Panel => Some(open.ui.cursor()),
+            open if open.picking() => Some(crate::Cursor::Crosshair),
+            _ => None,
+        }
+    }
+    /// The default chord, for a key that nothing else took, unless the keymap binds
+    /// the command.
+    pub(super) fn inspector_default_key(&self, runtime: &Runtime, event: &KeyEvent) -> bool {
+        let default = |chord: &KeyChord| chord.matches(event);
+        if self.inspector.action.is_none()
+            || !event.pressed
+            || !Shortcut::primary("i").shift().chords().iter().all(default)
+        {
+            return false;
+        }
+        let keymap = runtime.inner.keymap.borrow().keymap.clone();
+        if keymap
+            .shortcut(CommandId::of::<ToggleInspector>())
+            .is_some()
+        {
+            return false;
+        }
+        if !event.repeat {
+            self.inspector.toggle.set(!self.inspector.toggle.get());
+        }
+        true
+    }
+    /// Takes Escape while picking.
+    pub(super) fn inspector_pick_key(&mut self, event: &KeyEvent) -> bool {
+        let picking = self.inspector.open.as_mut().filter(|open| open.picking());
+        if event.pressed
+            && event.key == KeyboardKey::Escape
+            && let Some(open) = picking
+        {
+            open.set_controls(|controls| controls.picking = false);
+            self.inspector.own_frame();
+            return true;
+        }
+        false
+    }
+    /// Handles a pointer event over the panel or while picking. Returns the event
+    /// for the content, if it gets one, and whether something changed.
+    pub(super) fn inspector_pointer(
+        &mut self,
+        event: PointerEvent,
+    ) -> Result<(Option<PointerEvent>, bool), UiError> {
+        let captured = self.pressed.is_some()
+            || self.input.capture.is_some()
+            || self.dock_drag.is_some()
+            || self.drag_active();
+        let Some(open) = &mut self.inspector.open else {
+            return Ok((Some(event), false));
+        };
+        let mut routed = open.route(event, captured)?;
+        if routed.changed || routed.pick {
+            self.inspector.own_frame();
+        }
+        if !self.is_prepared() {
+            return Ok((routed.content, routed.changed));
+        }
+        if routed.pick {
+            let picked = self.inspector.open.as_ref().map(|open| self.seen(open));
+            let picked = picked.and_then(|seen| seen.picked);
+            if let Some(open) = &mut self.inspector.open {
+                open.set_controls(|controls| {
+                    controls.selected = picked;
+                    controls.picking = false;
+                });
+            }
+        }
+        if let Some(open) = &self.inspector.open
+            && open.controls.get().closed
+        {
+            self.toggle_inspector();
+            routed.changed = true;
+        }
+        routed.changed |= self.inspector_stale()?;
+        Ok((routed.content, routed.changed))
+    }
+    pub(super) fn inspector_wheel(
+        &mut self,
+        position: [f32; 2],
+        delta: [f32; 2],
+        source: crate::WheelSource,
+    ) -> Option<Result<crate::InputResult, UiError>> {
+        let open = self.inspector.open.as_mut()?;
+        if !open.covers(position) {
+            return None;
+        }
+        let modifiers = crate::Modifiers::default();
+        let (ui, runtime) = (&mut open.ui, &mut open.runtime);
+        let result = ui.wheel_with_source(runtime, position, delta, modifiers, source);
+        self.inspector.own_frame();
+        Some(result)
+    }
     pub(super) fn begin_inspected_prepare(&mut self) -> Option<Instant> {
-        self.inspector.recorder.as_mut()?.begin();
+        if let Some(recorder) = &mut self.inspector.recorder {
+            recorder.begin();
+        }
+        if self.inspector.toggle.take() {
+            self.toggle_inspector();
+            if let Some(recorder) = &mut self.inspector.recorder {
+                recorder.own = true;
+            }
+        }
         self.inspector.clock()
     }
-    /// Records the preparation that just ended.
-    pub(super) fn update_inspector(&mut self, runtime: &Runtime, started: Option<Instant>) {
+    /// Records the preparation that just ended, and shows its result if the inspector
+    /// is open.
+    pub(super) fn update_inspector(
+        &mut self,
+        runtime: &Runtime,
+        viewport: [f32; 2],
+        measurer: &mut impl TextMeasure,
+        started: Option<Instant>,
+    ) -> Result<(), UiError> {
         let Some(started) = started else {
-            return;
+            return Ok(());
         };
         let elapsed = started.elapsed();
-        let continues = self.is_animating()
+        let continues = self.content_animating()
             || self
                 .mount_ids()
                 .any(|mount| runtime.inner.frame_requested(mount));
         let (work, evaluations) = (self.work(), self.stats.component_evaluations);
-        if let Some(recorder) = &mut self.inspector.recorder {
-            recorder.prepared(elapsed, work, evaluations, continues);
+        let Some(recorder) = &mut self.inspector.recorder else {
+            return Ok(());
+        };
+        let recorded = recorder.prepared(elapsed, work, evaluations, continues);
+        let Some(mut open) = self.inspector.open.take() else {
+            return Ok(());
+        };
+        // A recorded frame needs a further one that shows it.
+        recorder.own_next = recorded;
+        if recorded != open.follow_up.is_some() {
+            open.follow_up = recorded.then(|| animation_dispatch::FrameRequest::new(&self.runtime));
         }
+        let seen = self.seen(&open);
+        let before = open.seen.replace(seen);
+        let tree = before.is_none_or(|before| before.work != seen.work);
+        let panel = open.ui.entity().clone();
+        open.runtime.update(|cx| {
+            panel.update(cx, |panel, cx| {
+                let changed = self.inspect_into(&mut panel.inspection, open.pointer, tree);
+                if !changed && before == Some(seen) {
+                    cx.unchanged();
+                }
+                panel.shown = Controls {
+                    selected: seen.picked.or(seen.controls.selected),
+                    ..seen.controls
+                };
+                if tree {
+                    panel.index();
+                }
+            })
+        });
+        let result = open.prepare(viewport, measurer);
+        self.inspector.open = Some(open);
+        result
     }
 }
+
+#[cfg(test)]
+#[path = "inspector_tests.rs"]
+mod tests;

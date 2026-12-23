@@ -614,6 +614,12 @@ trait HostedUi {
     fn hit_test(&self, point: [f32; 2]) -> Option<ElementId>;
     fn window_drag_region_at(&self, point: [f32; 2]) -> bool;
     fn set_focus_ring_policy(&mut self, policy: FocusRingPolicy);
+    #[cfg(feature = "devtools")]
+    fn enable_inspector(&mut self);
+    #[cfg(feature = "devtools")]
+    fn wants_refresh_rate(&self) -> bool;
+    #[cfg(feature = "devtools")]
+    fn set_inspector_refresh_rate(&mut self, millihertz: u32);
     fn cursor_icon(&self) -> crate::Cursor;
     fn prepare_input(
         &mut self,
@@ -797,6 +803,18 @@ impl<T: View> HostedUi for Ui<T> {
     }
     fn set_focus_ring_policy(&mut self, policy: FocusRingPolicy) {
         self.set_focus_ring_policy(policy);
+    }
+    #[cfg(feature = "devtools")]
+    fn enable_inspector(&mut self) {
+        self.enable_inspector();
+    }
+    #[cfg(feature = "devtools")]
+    fn wants_refresh_rate(&self) -> bool {
+        self.wants_refresh_rate()
+    }
+    #[cfg(feature = "devtools")]
+    fn set_inspector_refresh_rate(&mut self, millihertz: u32) {
+        self.set_inspector_refresh_rate(millihertz);
     }
     fn cursor_icon(&self) -> crate::Cursor {
         self.cursor()
@@ -1439,6 +1457,8 @@ pub struct Application {
     themes: ThemeSet,
     preferences_changed: Option<Box<PreferencesHook>>,
     focus_ring: FocusRingPolicy,
+    #[cfg(feature = "devtools")]
+    inspector: bool,
     system_ui_font: bool,
     fonts: Vec<Arc<[u8]>>,
     families: Vec<(crate::FontFamily, Arc<str>)>,
@@ -1479,6 +1499,8 @@ impl Application {
             themes: ThemeSet::default(),
             preferences_changed: None,
             focus_ring: FocusRingPolicy::default(),
+            #[cfg(feature = "devtools")]
+            inspector: false,
             system_ui_font: true,
             fonts: Vec::new(),
             families: Vec::new(),
@@ -1554,6 +1576,19 @@ impl Application {
     #[must_use]
     pub fn focus_ring(mut self, policy: FocusRingPolicy) -> Self {
         self.focus_ring = policy;
+        self
+    }
+    /// Enables the inspector in every window. It shows why something is laid out, cut
+    /// off, focused or slow; see
+    /// [its guide](https://github.com/hxyulin/rxui/blob/main/docs/inspector.md).
+    ///
+    /// Command+Shift+I on macOS and Ctrl+Shift+I elsewhere open and close it. To use
+    /// other keys, bind [`ToggleInspector`](crate::standard_commands::ToggleInspector)
+    /// in the [`Keymap`](crate::Keymap).
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn inspector(mut self) -> Self {
+        self.inspector = true;
         self
     }
     /// Uses the platform's interface font for the generic sans-serif family when
@@ -1889,6 +1924,8 @@ impl Application {
             preferences_changed: self.preferences_changed,
             preferences_started: false,
             focus_ring: self.focus_ring,
+            #[cfg(feature = "devtools")]
+            inspector: self.inspector,
             system_ui_font: self.system_ui_font,
             close: self.close,
             quit: self.quit,
@@ -2103,6 +2140,8 @@ struct Host<F> {
     /// Initial preferences were read and any watcher was started.
     preferences_started: bool,
     focus_ring: FocusRingPolicy,
+    #[cfg(feature = "devtools")]
+    inspector: bool,
     system_ui_font: bool,
     close: Option<Box<CloseHook>>,
     quit: Option<Box<QuitHook>>,
@@ -2826,6 +2865,10 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         let ui = window.ui.as_mut().unwrap();
         ui.set_theme(window.life.theme.borrow().clone())?;
         ui.set_focus_ring_policy(self.focus_ring);
+        #[cfg(feature = "devtools")]
+        if self.inspector {
+            ui.enable_inspector();
+        }
         sync_native_theme(&self.commands, window);
         if self.accessibility_enabled {
             window.accessibility = Some(accesskit_winit::Adapter::with_event_loop_proxy(
@@ -3207,6 +3250,13 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                 .unwrap()
                 .caret_visible(window.caret_visible);
             window.blink_at = Instant::now() + Duration::from_millis(500);
+        }
+        #[cfg(feature = "devtools")]
+        if let Some(ui) = window.ui.as_mut().filter(|ui| ui.wants_refresh_rate())
+            && let Some(monitor) = native.window().current_monitor()
+            && let Some(rate) = monitor.refresh_rate_millihertz()
+        {
+            ui.set_inspector_refresh_rate(rate);
         }
         window.ui.as_mut().unwrap().prepare(
             &mut self.runtime,

@@ -916,7 +916,10 @@ impl View for Gallery {
 }
 
 fn main() -> Result<(), ApplicationError> {
-    Application::new().theme(Theme::dark()).run(|cx| {
+    let application = Application::new().theme(Theme::dark());
+    #[cfg(feature = "devtools")]
+    let application = application.inspector();
+    application.run(|cx| {
         cx.set_keymap(
             Keymap::new()
                 .bind::<NewWindow>(Shortcut::primary("n"))

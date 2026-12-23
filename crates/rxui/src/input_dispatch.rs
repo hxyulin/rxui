@@ -327,6 +327,10 @@ impl<T: View> Ui<T> {
         modifiers: Modifiers,
         source: WheelSource,
     ) -> Result<InputResult, UiError> {
+        #[cfg(feature = "devtools")]
+        if let Some(result) = self.inspector_wheel(position, delta, source) {
+            return result;
+        }
         self.dock_release = None;
         if position.iter().chain(delta.iter()).any(|v| !v.is_finite()) {
             return Err(UiError::InvalidGeometry);
@@ -449,6 +453,10 @@ impl<T: View> Ui<T> {
     }
     /// Cursor from the capture owner or current pointer target, then its ancestors.
     pub fn cursor(&self) -> Cursor {
+        #[cfg(feature = "devtools")]
+        if let Some(cursor) = self.inspector_cursor() {
+            return cursor;
+        }
         if let Some(cursor) = self.drag_cursor().or_else(|| self.dock_cursor()) {
             return cursor;
         }
@@ -766,6 +774,13 @@ impl<T: View> Ui<T> {
     /// explicit capture unless prevented, and always cancels an element drag. Key-up
     /// has no control default here.
     pub fn key(&mut self, runtime: &mut Runtime, event: KeyEvent) -> Result<InputResult, UiError> {
+        #[cfg(feature = "devtools")]
+        if self.inspector_pick_key(&event) {
+            return Ok(InputResult {
+                changed: true,
+                default_prevented: true,
+            });
+        }
         self.dock_release = None;
         profiling::scope!("rxui::dispatch_key");
         runtime.is_dirty(&self.owner)?;
@@ -904,6 +919,11 @@ impl<T: View> Ui<T> {
                 self.cancel_capture(PointerCancelReason::Escape);
                 result.changed = true;
                 result.changed |= self.flush_input_cancellations(runtime)?;
+            }
+            #[cfg(feature = "devtools")]
+            if !result.default_prevented && self.inspector_default_key(runtime, &event) {
+                result.changed = true;
+                result.default_prevented = true;
             }
             Ok(result)
         })();
