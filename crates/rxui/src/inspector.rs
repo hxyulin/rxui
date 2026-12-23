@@ -351,6 +351,11 @@ impl<T: View> Ui<T> {
         let open = self.inspector.open.as_ref();
         open.is_some_and(|open| open.follow_up.is_some())
     }
+    /// Whether keys go to the panel instead of the content.
+    pub(super) fn inspector_has_keyboard(&self) -> bool {
+        let open = self.inspector.open.as_ref();
+        open.is_some_and(|open| open.controls.get().keyboard)
+    }
     pub(super) fn inspector_covers(&self, point: [f32; 2]) -> bool {
         let open = self.inspector.open.as_ref();
         open.is_some_and(|open| open.covers(point) || open.picking())

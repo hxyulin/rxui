@@ -369,6 +369,8 @@ fn the_panel_has_the_keyboard_only_when_the_user_gives_it() {
     let row = text_at(&mut test, "\"Undo\"");
     click(&mut test, row);
     assert!(controls(&test).keyboard);
+    // Composed text does not go past the panel either.
+    assert!(!test.ui().accepts_ime());
     change(&mut test, |controls| controls.tab = Some(Tab::Elements));
     test.settle().unwrap();
     let result = press(&mut test, plain(KeyboardKey::Home));
@@ -387,6 +389,7 @@ fn the_panel_has_the_keyboard_only_when_the_user_gives_it() {
 
     press(&mut test, plain(KeyboardKey::Escape));
     assert!(!controls(&test).keyboard);
+    assert!(test.ui().accepts_ime());
     assert!(!press(&mut test, letter).default_prevented);
     let f6 = plain(KeyboardKey::Function(6));
     for keyboard in [true, false, true] {

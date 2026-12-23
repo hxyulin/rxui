@@ -3583,6 +3583,10 @@ impl<T: View> Ui<T> {
     /// Whether the focus accepts platform IME composition: an editable input that is
     /// not masked, or a text input client. Password inputs take committed text only.
     pub fn accepts_ime(&self) -> bool {
+        #[cfg(feature = "devtools")]
+        if self.inspector_has_keyboard() {
+            return false;
+        }
         if self.raw_keyboard() {
             return false;
         }
