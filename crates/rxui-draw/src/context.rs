@@ -7,7 +7,6 @@ use crate::{Mesh, Vertex};
 
 /// Asynchronous device failure reported without invoking wgpu's panic handler.
 #[derive(Debug)]
-#[non_exhaustive]
 pub enum GpuEvent {
     /// The device cannot be used again. All device-owned resources must be rebuilt.
     DeviceLost {

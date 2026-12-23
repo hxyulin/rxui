@@ -16,7 +16,6 @@ pub enum PointerLock {
 
 /// What RXUI can observe about its current native pointer-grab request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PointerLockState {
     /// RXUI has no outstanding request. Automatic release errors are reported separately.
     #[default]

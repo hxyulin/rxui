@@ -299,7 +299,6 @@ pub struct SemanticLink<'a> {
 /// Backend-independent assistive action. Unsupported, disabled, hidden, removed,
 /// foreign-placement and stale text targets are ignored with Ok(false).
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum SemanticAction {
     /// Focus a control and reveal it through scroll ancestors.
     Focus(ElementId),

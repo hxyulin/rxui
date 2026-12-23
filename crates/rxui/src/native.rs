@@ -143,7 +143,6 @@ pub use window_input::{WindowInput, WindowInputResult};
 /// separate events. Paths are OS payloads, not file contents or verified files.
 /// Winit supplies no reliable drop position or explicit batch-end notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum FileDropEvent {
     /// One file is hovering over the window. Some platforms omit hover events.
     Hovered(std::path::PathBuf),

@@ -207,7 +207,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 this.dropped.len()
                             );
                         }
-                        _ => {}
                     }
                 });
             }

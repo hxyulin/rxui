@@ -68,7 +68,6 @@ impl NativeMenu {
 }
 /// System-managed macOS application menu roles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum NativeMenuRole {
     /// Standard About panel using native application metadata.
     About,

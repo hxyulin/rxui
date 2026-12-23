@@ -220,7 +220,6 @@ impl Error for DockError {}
 /// Controlled UI proposal. Applications may accept with DockTree::apply, modify,
 /// ignore or defer it (for example, confirming unsaved data before Close).
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum DockEvent {
     /// Propose a completed header drag. No layout changes during pointer motion.
     Drop {
@@ -255,7 +254,6 @@ pub enum DockEvent {
 }
 /// Destination of a header drag, or an application-created docking proposal.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum DockDropTarget {
     /// Insert into a tab sequence. Index is the final index after source removal.
     Tab {

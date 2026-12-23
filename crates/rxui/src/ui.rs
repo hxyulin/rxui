@@ -473,7 +473,6 @@ pub struct UiStats {
 }
 /// Logical mouse input. Legacy short variants represent an unmodified primary mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
 pub enum PointerEvent {
     /// Pointer moved.
     Moved([f32; 2]),

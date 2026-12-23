@@ -16,7 +16,6 @@ use std::{
 /// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Dispatch {
     /// The callback updated its current owner successfully.
     Handled,

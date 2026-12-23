@@ -26,7 +26,6 @@ impl Modifiers {
 }
 /// Mouse buttons supported by the first general input slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PointerButton {
     /// Left/primary button.
     Primary,
@@ -66,7 +65,6 @@ pub enum EventPhase {
 }
 /// Reason a captured mouse gesture ends without a normal release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PointerCancelReason {
     /// Host/platform cancellation, including loss of native activation.
     Host,
@@ -553,7 +551,6 @@ impl TextInsertInput {
 }
 /// Why a text input client's IME composition ended without a commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum ImeCancelReason {
     /// The host cancelled composition: Escape, or the platform disabled the IME.
     Host,
@@ -571,7 +568,6 @@ pub enum ImeCancelReason {
 }
 /// IME composition change for a text input client.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum ImeEvent {
     /// The composing (preedit) text changed. Display it at the client's caret, in
     /// place of its selection, without changing the document. Empty text clears the
