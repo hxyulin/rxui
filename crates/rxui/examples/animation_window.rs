@@ -13,8 +13,6 @@ struct Delete;
 impl Command for Delete {}
 
 struct Demo {
-    anchor: AnchorHandle,
-    menu: bool,
     dialog: bool,
     drawer: bool,
     level: f32,
@@ -33,6 +31,19 @@ impl View for Demo {
             Transition::spring(Spring::new(Duration::from_millis(450), 0.55)),
         );
         let reduce = cx.reduce_motion();
+        // The menu's commands; their shortcuts work while the window has focus.
+        let rename = cx
+            .command(Rename, |_, _, _| {})
+            .label("Rename")
+            .shortcut(Shortcut::new(
+                KeyboardKey::Function(2),
+                Modifiers::default(),
+            ));
+        let duplicate = cx
+            .command(Duplicate, |_, _, _| {})
+            .label("Duplicate")
+            .shortcut(Shortcut::primary("d"));
+        let delete = cx.command(Delete, |_, _, _| {}).label("Delete");
         let controls = column()
             .gap(12.)
             .child(label("Implicit state transitions").text_role(TextRole::Subheading))
@@ -60,11 +71,13 @@ impl View for Demo {
             .child(
                 row()
                     .gap(8.)
-                    .child(
-                        button("Actions")
-                            .anchor_handle(self.anchor.clone())
-                            .on_click(cx.listener(|s, _, _| s.menu = !s.menu)),
-                    )
+                    .child(menu_button(cx, button("Actions"), || {
+                        Menu::new("Actions")
+                            .item(MenuItem::from(&rename).icon(Icon::PENCIL))
+                            .item(MenuItem::from(&duplicate).icon(Icon::COPY))
+                            .separator()
+                            .item(MenuItem::from(&delete).icon(Icon::TRASH).danger())
+                    }))
                     .child(button("Open dialog").on_click(cx.listener(|s, _, _| s.dialog = true)))
                     .child(
                         button(if self.dark {
@@ -128,19 +141,6 @@ impl View for Demo {
                 label("Layout never animates implicitly; the drawer and meter use cx.animate.")
                     .color(ThemeColor::TextMuted),
             );
-        // The menu's commands; their shortcuts work while the window has focus.
-        let rename = cx
-            .command(Rename, |s, _, _| s.menu = false)
-            .label("Rename")
-            .shortcut(Shortcut::new(
-                KeyboardKey::Function(2),
-                Modifiers::default(),
-            ));
-        let duplicate = cx
-            .command(Duplicate, |s, _, _| s.menu = false)
-            .label("Duplicate")
-            .shortcut(Shortcut::primary("d"));
-        let delete = cx.command(Delete, |s, _, _| s.menu = false).label("Delete");
         let mut root = row()
             .fill_width()
             .fill_height()
@@ -159,26 +159,6 @@ impl View for Demo {
                     .child(label("Drawer")),
             )
             .child(column().padding(24.).gap(16.).child(controls));
-        if self.menu {
-            root = root.child(
-                popover(
-                    self.anchor.clone(),
-                    menu()
-                        .child(menu_item(&rename).icon(Icon::PENCIL))
-                        .child(menu_item(&duplicate).icon(Icon::COPY))
-                        .child(menu_separator())
-                        .child(
-                            menu_item(&delete)
-                                .icon(Icon::TRASH)
-                                .variant(ButtonVariant::Danger),
-                        ),
-                )
-                .key("menu")
-                .width(200.)
-                .accessibility_label("Actions")
-                .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.menu = false)),
-            );
-        }
         if self.dialog {
             root = root.child(
                 modal(
@@ -216,8 +196,6 @@ impl View for Demo {
 fn main() -> Result<(), ApplicationError> {
     Application::new().run(|cx| {
         let root = cx.new(|_| Demo {
-            anchor: AnchorHandle::new(),
-            menu: false,
             dialog: false,
             drawer: true,
             level: 0.4,

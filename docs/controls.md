@@ -378,7 +378,7 @@ order ⌃⌥⇧⌘ followed by the key, such as `⇧⌘P`. Elsewhere it is
 Named keys use symbols on macOS (`↩`, `⎋`, `⇥`, `⌫`, `⌦`, arrows) and words
 elsewhere (`Enter`, `Esc`, `Tab`, `Backspace`, `Del`, `Left`). Function keys are
 `F1`, `F2` and so on in both styles. Assistive technology reads the text of a standalone key
-cap. [Menu items](overlays-and-commands.md) show their command's shortcut with a
+cap. [Menu items](overlays-and-commands.md#menus) show their command's shortcut with a
 key cap and publish it as a keyboard shortcut instead.
 
 ## Theming

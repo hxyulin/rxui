@@ -34,8 +34,8 @@ and the widgets planned for later.
 Implemented. The contracts are in [icons.md](icons.md) (icons, icon placement
 and icon buttons), [controls.md](controls.md#separators) (`Tone`, `separator`,
 `badge` and `kbd`) and
-[overlays-and-commands.md](overlays-and-commands.md#focus-menus-and-modal-boundaries)
-(menu item icons, shortcuts, danger items and `menu_separator`).
+[overlays-and-commands.md](overlays-and-commands.md#menus)
+(menu item icons, shortcuts, danger items and separators).
 
 ## Batch 2: toolbar and choices
 

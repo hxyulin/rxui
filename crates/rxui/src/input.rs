@@ -487,6 +487,8 @@ pub struct KeyInput {
     pub current_target: ElementId,
     /// Routing stage.
     pub phase: EventPhase,
+    /// Target's border bounds in the window, for placing a menu asked for by key.
+    pub target_bounds: Bounds,
     /// Native logical key event.
     pub event: KeyEvent,
     pub(crate) requests: Cell<Requests>,
@@ -682,11 +684,10 @@ pub(crate) struct InputProperties {
     pub anchor: Option<crate::AnchorHandle>,
     pub measured_row: Option<crate::virtual_rows::MeasuredRow>,
     pub overlay: Option<Box<crate::overlay::Properties>>,
-    pub menu: bool,
-    /// A menu with an item that has an icon, so every item reserves the column.
-    pub menu_icons: bool,
-    /// A row built by `menu_item`, which can reserve an icon column.
-    pub menu_item: bool,
+    /// An open menu, which shows and runs commands for the focus it took.
+    pub menu: Option<std::rc::Rc<crate::standard::OpenMenu>>,
+    /// Opens or closes a menu bar's menu for F10 and Alt.
+    pub menu_bar: Option<Listener<crate::ClickEvent>>,
     pub raw_keyboard: bool,
     pub commands: Vec<crate::commands::Action>,
     pub dock: Option<Box<crate::dock_view::Metadata>>,

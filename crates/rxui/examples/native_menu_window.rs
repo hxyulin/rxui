@@ -1,4 +1,4 @@
-//! Native menu bars with live scoped commands, editing and vetoable lifecycle.
+//! Native and in-window menu bars with live scoped commands, editing and vetoable lifecycle.
 //! Run: cargo run -p rxui --example native_menu_window --features native-menus
 use rxui::prelude::*;
 use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
@@ -9,13 +9,68 @@ struct NewWindow;
 impl Command for NewWindow {}
 struct SaveAll;
 impl Command for SaveAll {}
+struct ShowBar;
+impl Command for ShowBar {}
+struct PlainText;
+impl Command for PlainText {}
+struct CodeText;
+impl Command for CodeText {}
 
 type Editors = Rc<RefCell<HashMap<rxui::WindowId, rxui::WeakEntity<Editor>>>>;
+/// One description for the native bar and the bar in the window.
+fn menus() -> MenuBar {
+    use rxui::standard_commands::*;
+    MenuBar::new()
+        .application_menu(
+            Menu::new("RXUI")
+                .role(NativeMenuRole::About)
+                .separator()
+                .role(NativeMenuRole::Services)
+                .separator()
+                .role(NativeMenuRole::Hide)
+                .role(NativeMenuRole::HideOthers)
+                .role(NativeMenuRole::ShowAll)
+                .separator()
+                .command::<Quit>("Quit"),
+        )
+        .menu(
+            Menu::new("File")
+                .command::<NewWindow>("New Window")
+                .command::<Save>("Save Document")
+                .separator()
+                .submenu(Menu::new("Documents").command::<SaveAll>("Save All Documents"))
+                .separator()
+                .command::<CloseWindow>("Close Window")
+                // Elsewhere, Quit has no application menu to be in.
+                .items((!cfg!(target_os = "macos")).then(|| MenuItem::command::<Quit>("Quit"))),
+        )
+        .menu(
+            Menu::new("Edit")
+                .command::<Undo>("Undo")
+                .command::<Redo>("Redo")
+                .separator()
+                .command::<Cut>("Cut")
+                .command::<Copy>("Copy")
+                .command::<Paste>("Paste")
+                .separator()
+                .command::<SelectAll>("Select All"),
+        )
+        .menu(
+            Menu::new("View")
+                .command::<ShowBar>("Menu Bar in Window")
+                .separator()
+                .section("Text")
+                .command::<PlainText>("Plain")
+                .command::<CodeText>("Code"),
+        )
+}
 struct Editor {
     text: String,
     saved: String,
     saves: usize,
     status: String,
+    bar: bool,
+    code: bool,
 }
 impl Editor {
     fn dirty(&self) -> bool {
@@ -38,12 +93,27 @@ impl View for Editor {
             })
             .enabled(self.dirty())
             .shortcut(Shortcut::primary("s"));
-        column()
+        let bar = cx
+            .command(ShowBar, |s, _, _| s.bar = !s.bar)
+            .label("Menu Bar in Window")
+            .checked(self.bar);
+        let plain = cx
+            .command(PlainText, |s, _, _| s.code = false)
+            .label("Plain")
+            .radio(!self.code);
+        let code = cx
+            .command(CodeText, |s, _, _| s.code = true)
+            .label("Code")
+            .radio(self.code);
+        let font = if self.code {
+            FontFamily::Monospace
+        } else {
+            FontFamily::SansSerif
+        };
+        let body = column()
             .fill_width()
-            .fill_height()
             .padding(24.)
             .gap(12.)
-            .on_command(save.clone())
             .child(label("Native menus and scoped commands").text_role(TextRole::Title))
             .child(
                 label(
@@ -58,6 +128,7 @@ impl View for Editor {
             .child(
                 text_input(self.text.clone())
                     .key("document")
+                    .font_family(font)
                     .fill_width()
                     .on_change(cx.listener(|s, e: &TextChangeEvent, _| {
                         s.text = e.value.clone();
@@ -79,7 +150,16 @@ impl View for Editor {
             } else {
                 "Saved — Close and Quit are allowed."
             }))
-            .child(label(self.status.clone()).color(ThemeColor::TextMuted))
+            .child(label(self.status.clone()).color(ThemeColor::TextMuted));
+        column()
+            .fill_width()
+            .fill_height()
+            .on_command(save)
+            .on_command(bar)
+            .on_command(plain)
+            .on_command(code)
+            .children(self.bar.then(|| menu_bar(cx, menus())))
+            .child(body)
     }
 }
 fn open_editor(editors: &Editors, cx: &mut rxui::AppContext<'_>) -> Result<(), ApplicationError> {
@@ -88,6 +168,8 @@ fn open_editor(editors: &Editors, cx: &mut rxui::AppContext<'_>) -> Result<(), A
         saved: "Select me, then use the Edit menu.".into(),
         saves: 0,
         status: "Ready.".into(),
+        bar: !Application::HAS_NATIVE_MENU_BAR,
+        code: false,
     });
     let weak = editor.downgrade();
     let window = cx.open_window(
@@ -101,46 +183,12 @@ fn open_editor(editors: &Editors, cx: &mut rxui::AppContext<'_>) -> Result<(), A
     Ok(())
 }
 fn main() -> Result<(), Box<dyn Error>> {
-    use rxui::standard_commands::*;
     let editors: Editors = Rc::default();
     let closing = editors.clone();
     let quitting = editors.clone();
     let mut registrations = Vec::new();
-    let menu = NativeMenuBar::new()
-        .menu(
-            NativeMenu::new("RXUI")
-                .role(NativeMenuRole::About)
-                .separator()
-                .role(NativeMenuRole::Services)
-                .separator()
-                .role(NativeMenuRole::Hide)
-                .role(NativeMenuRole::HideOthers)
-                .role(NativeMenuRole::ShowAll)
-                .separator()
-                .command::<Quit>("Quit"),
-        )
-        .menu(
-            NativeMenu::new("File")
-                .command::<NewWindow>("New Window")
-                .command::<Save>("Save Document")
-                .separator()
-                .submenu(NativeMenu::new("Documents").command::<SaveAll>("Save All Documents"))
-                .separator()
-                .command::<CloseWindow>("Close Window"),
-        )
-        .menu(
-            NativeMenu::new("Edit")
-                .command::<Undo>("Undo")
-                .command::<Redo>("Redo")
-                .separator()
-                .command::<Cut>("Cut")
-                .command::<Copy>("Copy")
-                .command::<Paste>("Paste")
-                .separator()
-                .command::<SelectAll>("Select All"),
-        );
     Application::new()
-        .menu_bar(menu)
+        .menu_bar(menus())
         .close_requested(move |window, cx| {
             let editor = closing.borrow().get(&window.id()).and_then(|e| e.upgrade());
             if let Some(editor) = editor

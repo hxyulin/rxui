@@ -39,6 +39,16 @@ pub struct CommandInfo {
     pub enabled: bool,
     /// Exact logical shortcuts in preference order.
     pub shortcuts: Vec<Shortcut>,
+    /// Mark for a menu item that shows an on/off state or a choice.
+    pub mark: Option<MenuMark>,
+}
+/// The state a menu item shows before its caption.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuMark {
+    /// An on/off item; a check mark while on.
+    Check(bool),
+    /// One choice of a group; a dot while chosen.
+    Radio(bool),
 }
 /// Standard desktop requests. Native hosts supply editing/lifecycle fallbacks;
 /// scoped application handlers can override any of these command types.
@@ -217,6 +227,7 @@ pub(crate) struct Action {
     pub enabled: bool,
     pub repeat: bool,
     pub shortcuts: Vec<Shortcut>,
+    pub mark: Option<MenuMark>,
     pub callback: Rc<Callback>,
     pub live: Rc<dyn Fn() -> bool>,
 }
@@ -256,6 +267,7 @@ impl<C: Command> CommandAction<C> {
                 enabled: true,
                 repeat: false,
                 shortcuts: Vec::new(),
+                mark: None,
                 callback: Rc::new(callback),
                 live: Rc::new(|| true),
             },
@@ -283,6 +295,16 @@ impl<C: Command> CommandAction<C> {
     /// Adds an exact chord. Register this action on a scope to activate shortcuts.
     pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
         self.action.shortcuts.push(shortcut);
+        self
+    }
+    /// Shows the command as an on/off item with this state in menus.
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.action.mark = Some(MenuMark::Check(checked));
+        self
+    }
+    /// Shows the command as one choice of a group in menus, chosen or not.
+    pub fn radio(mut self, chosen: bool) -> Self {
+        self.action.mark = Some(MenuMark::Radio(chosen));
         self
     }
     /// Allows repeated keyboard invocations in RXUI's routed input (default false).
@@ -442,6 +464,7 @@ impl Action {
             label: self.label.clone(),
             enabled: self.enabled,
             shortcuts: self.shortcuts.clone(),
+            mark: self.mark,
         }
     }
 }
@@ -526,6 +549,7 @@ pub(crate) fn standard_info(
     Some(CommandInfo {
         label: label.into(),
         enabled,
+        mark: None,
         shortcuts: if id == CommandId::of::<Redo>() {
             if cfg!(target_os = "macos") {
                 vec![Shortcut::primary("z").shift()]

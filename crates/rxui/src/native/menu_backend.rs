@@ -2,10 +2,10 @@ use super::*;
 #[cfg(target_os = "macos")]
 use crate::NativeMenuRole;
 use crate::{
-    CommandId, CommandInfo, NativeMenuBar, Shortcut,
-    native_menus::{Entry, NativeMenu},
+    CommandId, CommandInfo, MenuBar, MenuMark, Shortcut,
+    menus::{Entry, Menu as Model, MenuItem as ItemModel},
 };
-use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
@@ -19,16 +19,71 @@ fn install(proxy: rxui_host::winit::event_loop::EventLoopProxy<Wake>) {
 fn literal(text: &str) -> String {
     text.replace('&', "&&")
 }
+/// Muda has a type of its own for items with a check mark. Neither platform's Muda
+/// backend draws a radio dot, so a chosen radio item shows a check mark.
+enum Native {
+    Plain(MenuItem),
+    Check(CheckMenuItem),
+}
+impl Native {
+    fn new(info: &CommandInfo) -> Self {
+        let text = literal(&info.label);
+        match checked(info) {
+            Some(on) => Self::Check(CheckMenuItem::new(text, info.enabled, on, None)),
+            None => Self::Plain(MenuItem::new(text, info.enabled, None)),
+        }
+    }
+    fn item(&self) -> &dyn IsMenuItem {
+        match self {
+            Self::Plain(item) => item,
+            Self::Check(item) => item,
+        }
+    }
+    fn id(&self) -> &muda::MenuId {
+        match self {
+            Self::Plain(item) => item.id(),
+            Self::Check(item) => item.id(),
+        }
+    }
+    fn set_text(&self, text: String) {
+        match self {
+            Self::Plain(item) => item.set_text(text),
+            Self::Check(item) => item.set_text(text),
+        }
+    }
+    fn set_enabled(&self, enabled: bool) {
+        match self {
+            Self::Plain(item) => item.set_enabled(enabled),
+            Self::Check(item) => item.set_enabled(enabled),
+        }
+    }
+    fn set_checked(&self, on: bool) {
+        if let Self::Check(item) = self {
+            item.set_checked(on);
+        }
+    }
+    fn set_key_accelerator(
+        &self,
+        key: Option<muda::accelerator::KeyAccelerator>,
+    ) -> muda::Result<()> {
+        match self {
+            Self::Plain(item) => item.set_key_accelerator(key),
+            Self::Check(item) => item.set_key_accelerator(key),
+        }
+    }
+}
+fn checked(info: &CommandInfo) -> Option<bool> {
+    info.mark
+        .map(|(MenuMark::Check(on) | MenuMark::Radio(on))| on)
+}
 struct Item {
-    #[cfg(target_os = "macos")]
     parent: Submenu,
-    #[cfg(target_os = "macos")]
     position: usize,
     #[cfg(all(feature = "native-dialogs", target_os = "macos"))]
     native_edit: Option<PredefinedMenuItem>,
-    native: MenuItem,
+    native: Native,
     command: CommandId,
-    fallback: String,
+    model: Box<ItemModel>,
     current: Option<(CommandInfo, Option<Shortcut>)>,
 }
 pub(super) struct Backend {
@@ -36,41 +91,53 @@ pub(super) struct Backend {
     items: Vec<Item>,
 }
 impl Backend {
-    fn new(model: &NativeMenuBar) -> Result<Self, ApplicationError> {
+    fn new(model: &MenuBar) -> Result<Self, ApplicationError> {
         let mut result = Self {
             menu: Menu::new(),
             items: Vec::new(),
         };
-        for menu in &model.menus {
+        let application = model
+            .application
+            .iter()
+            .filter(|_| cfg!(target_os = "macos"));
+        for menu in application.chain(&model.menus) {
             let submenu = result.submenu(menu)?;
             result.menu.append(&submenu).map_err(native_error)?;
         }
         Ok(result)
     }
-    fn submenu(&mut self, model: &NativeMenu) -> Result<Submenu, ApplicationError> {
-        let menu = Submenu::new(literal(&model.label), true);
-        for entry in &model.entries {
+    fn submenu(&mut self, model: &Model) -> Result<Submenu, ApplicationError> {
+        let menu = Submenu::new(literal(&model.title), true);
+        for entry in model.entries(cfg!(target_os = "macos")) {
             match entry {
-                Entry::Command(command, fallback) => {
-                    let native = MenuItem::new(literal(fallback), false, None);
-                    #[cfg(target_os = "macos")]
+                Entry::Item(item) => {
                     let position = menu.items().len();
-                    menu.append(&native).map_err(native_error)?;
+                    let info = CommandInfo {
+                        enabled: false,
+                        ..item.info(&HashMap::new())
+                    };
+                    let native = Native::new(&info);
+                    menu.append(native.item()).map_err(native_error)?;
+                    // A view callback has no place in a menu that outlives its view.
+                    let Some(command) = item.command_id() else {
+                        continue;
+                    };
                     self.items.push(Item {
-                        #[cfg(target_os = "macos")]
                         parent: menu.clone(),
-                        #[cfg(target_os = "macos")]
                         position,
                         #[cfg(all(feature = "native-dialogs", target_os = "macos"))]
                         native_edit: None,
                         native,
-                        command: *command,
-                        fallback: fallback.clone(),
+                        command,
+                        model: item.clone(),
                         current: None,
                     });
                 }
                 Entry::Separator => menu
                     .append(&PredefinedMenuItem::separator())
+                    .map_err(native_error)?,
+                Entry::Section(title) => menu
+                    .append(&MenuItem::new(literal(title), false, None))
                     .map_err(native_error)?,
                 Entry::Submenu(model) => {
                     menu.append(&self.submenu(model)?).map_err(native_error)?
@@ -101,11 +168,7 @@ impl Backend {
     ) -> Result<(), ApplicationError> {
         let mut installed: Vec<Shortcut> = Vec::new();
         for item in &mut self.items {
-            let info = query(item.command).unwrap_or_else(|| CommandInfo {
-                label: item.fallback.clone(),
-                enabled: false,
-                shortcuts: Vec::new(),
-            });
+            let info = item.model.live_info(query(item.command));
             let shortcut = info
                 .shortcuts
                 .iter()
@@ -120,22 +183,29 @@ impl Backend {
             }
             let next = (info, shortcut);
             if item.current.as_ref() != Some(&next) {
-                #[cfg(target_os = "macos")]
-                if next.1.is_none() && item.current.as_ref().is_some_and(|c| c.1.is_some()) {
-                    // Muda (as of 0.22.3) leaves the AppKit key equivalent installed when
-                    // set_key_accelerator(None) is called. Replace the native item.
-                    let replacement = MenuItem::new(literal(&next.0.label), next.0.enabled, None);
-                    #[cfg(feature = "native-dialogs")]
+                // Muda (as of 0.22.3) leaves the AppKit key equivalent installed when
+                // set_key_accelerator(None) is called. Replace the native item.
+                let stale_key = cfg!(target_os = "macos")
+                    && next.1.is_none()
+                    && item.current.as_ref().is_some_and(|c| c.1.is_some());
+                // An item cannot gain or lose its check mark column either.
+                let marked = matches!(item.native, Native::Check(_));
+                if stale_key || marked != next.0.mark.is_some() {
+                    let replacement = Native::new(&next.0);
+                    #[cfg(all(feature = "native-dialogs", target_os = "macos"))]
                     let visible = item.native_edit.is_none();
-                    #[cfg(not(feature = "native-dialogs"))]
+                    #[cfg(not(all(feature = "native-dialogs", target_os = "macos")))]
                     let visible = true;
                     if visible {
-                        item.parent.remove(&item.native).map_err(native_error)?;
                         item.parent
-                            .insert(&replacement, item.position)
+                            .remove(item.native.item())
+                            .map_err(native_error)?;
+                        item.parent
+                            .insert(replacement.item(), item.position)
                             .map_err(native_error)?;
                     }
                     item.native = replacement;
+                    item.current = None;
                 }
                 if item
                     .current
@@ -155,6 +225,9 @@ impl Backend {
                     item.native
                         .set_key_accelerator(next.1.as_ref().and_then(accelerator))
                         .map_err(native_error)?;
+                }
+                if let Some(on) = checked(&next.0) {
+                    item.native.set_checked(on);
                 }
                 item.current = Some(next);
             }
@@ -178,7 +251,9 @@ impl Backend {
                     None
                 };
                 if let Some(native) = native {
-                    item.parent.remove(&item.native).map_err(native_error)?;
+                    item.parent
+                        .remove(item.native.item())
+                        .map_err(native_error)?;
                     item.parent
                         .insert(&native, item.position)
                         .map_err(native_error)?;
@@ -187,17 +262,19 @@ impl Backend {
             } else if !active && let Some(native) = item.native_edit.take() {
                 item.parent.remove(&native).map_err(native_error)?;
                 item.parent
-                    .insert(&item.native, item.position)
+                    .insert(item.native.item(), item.position)
                     .map_err(native_error)?;
             }
         }
         Ok(())
     }
     fn command(&self, id: &muda::MenuId) -> Option<CommandId> {
-        self.items
-            .iter()
-            .find(|i| i.native.id() == id)
-            .map(|i| i.command)
+        let item = self.items.iter().find(|i| i.native.id() == id)?;
+        // The platform flipped the mark. The application decides whether it changes.
+        if let Some(on) = item.current.as_ref().and_then(|c| checked(&c.0)) {
+            item.native.set_checked(on);
+        }
+        Some(item.command)
     }
 }
 fn native_error(error: muda::Error) -> ApplicationError {
@@ -249,14 +326,14 @@ fn accelerator(shortcut: &Shortcut) -> Option<muda::accelerator::KeyAccelerator>
 type WindowMenus = Rc<RefCell<HashMap<NativeWindowId, (Arc<Window>, Backend)>>>;
 
 pub(super) struct Menus {
-    model: NativeMenuBar,
+    model: MenuBar,
     #[cfg(target_os = "macos")]
     backend: Option<Backend>,
     #[cfg(target_os = "windows")]
     windows: WindowMenus,
 }
 impl Menus {
-    pub(super) fn new(model: NativeMenuBar) -> Self {
+    pub(super) fn new(model: MenuBar) -> Self {
         Self {
             model,
             #[cfg(target_os = "macos")]

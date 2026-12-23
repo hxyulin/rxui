@@ -137,8 +137,9 @@ remain open:
 
 - **Linux native menus.** Muda's Linux backend needs a GTK window, which the winit
   host does not create. Options are a GTK-hosted window, a D-Bus `com.canonical.dbusmenu`
-  global menu where the desktop offers one, or RXUI-drawn menu bars (the portable
-  `menu()` popovers already work).
+  global menu where the desktop offers one. Until then,
+  [`menu_bar`](overlays-and-commands.md#menus) shows the same description in the
+  window.
 - **Tray/status icons.** A `tray-icon`-style integration with the same command
   resolution as native menus, plus StatusNotifierItem on Linux.
 - **Notifications.** `UNUserNotificationCenter` on macOS (requires a bundled app),

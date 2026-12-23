@@ -35,8 +35,14 @@ pub enum SemanticRole {
     Dialog,
     /// Popup menu.
     Menu,
+    /// Row of menus, such as a [`crate::menu_bar`].
+    MenuBar,
     /// Activatable menu command.
     MenuItem,
+    /// On/off menu command; pair with `accessibility_checked`.
+    MenuItemCheckBox,
+    /// One choice of a group in a menu; pair with `accessibility_checked`.
+    MenuItemRadio,
     /// Structural container, normally transparent to assistive navigation.
     Container,
     /// Named group of related elements.

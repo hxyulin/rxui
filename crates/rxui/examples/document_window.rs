@@ -317,15 +317,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let closing = document.clone();
     let quitting = document.clone();
     let created = document.clone();
-    let menus = NativeMenuBar::new()
-        .menu(
-            NativeMenu::new("RXUI")
+    let menus = MenuBar::new()
+        .application_menu(
+            Menu::new("RXUI")
                 .role(NativeMenuRole::About)
                 .separator()
                 .command::<Quit>("Quit"),
         )
         .menu(
-            NativeMenu::new("File")
+            Menu::new("File")
                 .command::<Open>("Open…")
                 .command::<Save>("Save")
                 .command::<SaveAs>("Save As…")
@@ -333,7 +333,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .command::<CloseWindow>("Close Window"),
         )
         .menu(
-            NativeMenu::new("Edit")
+            Menu::new("Edit")
                 .command::<Undo>("Undo")
                 .command::<Redo>("Redo")
                 .separator()

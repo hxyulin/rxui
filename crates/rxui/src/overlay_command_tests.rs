@@ -246,7 +246,7 @@ impl View for OverlayPage {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
         let run = cx.command(Run, |s, _, _| s.clicked += 1).label("Run");
         let off = cx
-            .command(Other, |_, _, _| panic!("disabled menu item"))
+            .command(Other, |_, _, _| panic!("disabled button"))
             .label("Unavailable")
             .enabled(false);
         let mut clipped = column()
@@ -273,10 +273,10 @@ impl View for OverlayPage {
                 .unwrap_or_else(|| OverlayAnchor::Element(self.anchor.clone()));
             let overlay = popover(
                 anchor,
-                menu()
-                    .child(menu_item(&run).key("first"))
-                    .child(menu_item(&off).key("disabled"))
-                    .child(menu_item(&run).key("last")),
+                column()
+                    .child(run.button().key("first"))
+                    .child(off.button().key("disabled"))
+                    .child(run.button().key("last")),
             )
             .key("popup")
             .width(180.)
@@ -368,11 +368,9 @@ fn popover_escapes_ancestor_clip_flips_constrains_and_restores_focus_without_cli
     assert_eq!(popup.clip_bounds.x, 0.);
     assert_eq!(ui.focused_element(), Some(id(&ui, "first")));
     assert_eq!(ui.hit_test(center(&ui, "first")), Some(id(&ui, "first")));
-    let mut event = key(KeyboardKey::ArrowDown);
-    assert!(ui.key(&mut r, event.clone()).unwrap().default_prevented);
+    ui.focus_next(false);
     assert_eq!(ui.focused_element(), Some(id(&ui, "last")));
-    event.key = KeyboardKey::ArrowDown;
-    ui.key(&mut r, event).unwrap();
+    ui.focus_next(false);
     assert_eq!(ui.focused_element(), Some(id(&ui, "first")));
     let point = center(&ui, "background");
     ui.pointer(&mut r, PointerEvent::Pressed(point)).unwrap();
@@ -667,7 +665,7 @@ fn native_semantic_tree_lifts_overlays_and_preserves_bounds_and_modal_state() {
     let item = update
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == accesskit::Role::MenuItem && n.label() == Some("Run"))
+        .find(|(_, n)| n.role() == accesskit::Role::Button && n.label() == Some("Run"))
         .unwrap()
         .0;
     let consumer = accesskit_consumer::Tree::new(update, true);

@@ -3,35 +3,49 @@
 RXUI owns the portable menu description, command resolution and Muda adapter.
 The host uses rxui-host's caller-provided event loop and proxy. Menu commands
 and platform integration belong to RXUI; the drawing layer stays independent.
+The description is the [`MenuBar` and `Menu`](overlays-and-commands.md#menus) that
+menus in a window use.
 
 Enable `native-menus` to add native hosting and Muda. The existing `native`
 feature has no menu dependency. macOS uses an application menu bar; Windows uses
 separate menu bars for managed windows. Muda's Linux/BSD backend requires a GTK
-window, so this winit host returns an unsupported-platform error before starting
-an event loop when a menu bar is requested there. Headless and portable builds
-remain independent of Muda.
+window, which the winit host does not have, so `Application::menu_bar` does nothing
+there. `Application::HAS_NATIVE_MENU_BAR` tells a view when to show the same bar in
+the window. Headless and portable builds remain independent of Muda.
 
 ```rust
 use rxui::prelude::*;
 use rxui::standard_commands::{CloseWindow, Copy, Cut, Paste, Quit, SelectAll};
 struct Save;
 impl Command for Save {}
-let menus = NativeMenuBar::new()
-    .menu(NativeMenu::new("My App").role(NativeMenuRole::About)
-        .separator().command::<Quit>("Quit"))
-    .menu(NativeMenu::new("File").command::<Save>("Save")
-        .separator().command::<CloseWindow>("Close Window"))
-    .menu(NativeMenu::new("Edit").command::<Cut>("Cut")
-        .command::<Copy>("Copy").command::<Paste>("Paste")
-        .separator().command::<SelectAll>("Select All"));
-let application = Application::new().menu_bar(menus);
+fn menus() -> MenuBar {
+    MenuBar::new()
+        .application_menu(Menu::new("My App").role(NativeMenuRole::About)
+            .separator().command::<Quit>("Quit"))
+        .menu(Menu::new("File").command::<Save>("Save")
+            .separator().command::<CloseWindow>("Close Window"))
+        .menu(Menu::new("Edit").command::<Cut>("Cut")
+            .command::<Copy>("Copy").command::<Paste>("Paste")
+            .separator().command::<SelectAll>("Select All"))
+}
+let application = Application::new().menu_bar(menus());
+// In the window's view:
+let bar = (!Application::HAS_NATIVE_MENU_BAR).then(|| menu_bar(cx, menus()));
+column().children(bar).child(content)
 ```
 
-On macOS, put the application menu first; the system uses the app bundle name
-for its displayed title. NativeMenu::submenu supports nested menus. Literal ampersands are escaped rather
+`application_menu` is shown on macOS only, where the system uses the app bundle name
+for its displayed title. Commands in it, such as Quit, need a place in another menu
+on the other platforms; a description can test `cfg!(target_os = "macos")` for that.
+Literal ampersands are escaped rather
 than assigning accidental Windows mnemonics. About, Services, Hide, Hide Others
-and Show All are system-managed macOS roles and are omitted on Windows. Editing,
+and Show All are system-managed macOS roles and are omitted elsewhere. Editing,
 Close and Quit use RXUI commands so our controls and veto hooks remain authoritative.
+
+A command with `.checked(..)` or `.radio(..)` gets a native check mark, which follows
+the action rather than the click. Muda has no radio dot. Section titles are disabled
+items. A native bar runs commands only, so an item with `on_click` is disabled there.
+Icons are not shown.
 
 ## Live command resolution
 
@@ -57,7 +71,7 @@ the global Quit request remains available. Editing targets the permitted input
 inside the modal, never a blocked background input.
 
 Ui::query_command::<C>() and query_command_id(id) inspect a prepared snapshot
-without invoking callbacks, returning CommandInfo { label, enabled, shortcuts }.
+without invoking callbacks, returning CommandInfo { label, enabled, shortcuts, mark }.
 Reconcile model changes before querying. These portable queries cover declared
 handlers; standard native fallbacks are supplied by the host. AppContext provides
 query_command::<C>() and dispatch_command::<C>() for application registrations
@@ -102,7 +116,8 @@ without document windows.
 
 The single-file example [native_menu_window.rs](../crates/rxui/examples/native_menu_window.rs)
 shows independent documents, live Save captions and availability, a nested Save
-All menu, editing and Close/Quit vetoes:
+All menu, editing, check marks and Close/Quit vetoes. View → Menu Bar in Window shows the
+same menus in the window:
 
 ```sh
 cargo run -p rxui --example native_menu_window --features native-menus
@@ -124,6 +139,6 @@ window/menu lifetimes and borrowed MSG lifetimes documented. The package denies
 unsafe elsewhere; the workspace default remains forbid for other crates. The
 menu model and public API contain no unsafe code.
 
-RXUI popovers continue to provide context menus. Checked/radio items, dynamic menu
-structure/replacement and a GTK host remain separate extensions. Live captions,
-availability and shortcuts do not require rebuilding menu structure.
+Replacing the structure of a native bar while the application runs and a GTK host
+remain separate extensions. Live captions, availability, marks and shortcuts do not
+rebuild the structure.

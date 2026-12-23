@@ -1063,7 +1063,7 @@ fn modal_scrim_and_raised_borders_follow_the_theme_and_keep_their_defaults() {
         fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
             column()
                 .child(popover([10., 10.], label("Popover")).key("popover"))
-                .child(modal(menu()).key("modal"))
+                .child(modal(column()).key("modal"))
         }
     }
     // The scrim, and the outlines of the popover and dialog surfaces.

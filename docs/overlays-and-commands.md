@@ -31,7 +31,7 @@ impl View for Counter {
         column()
             .on_command(increment.clone())
             .child(increment.button())
-            .child(menu().child(menu_item(&increment)))
+            .child(menu_button(cx, button("More"), || Menu::new("More").item(&increment)))
     }
 }
 ```
@@ -44,9 +44,10 @@ binding falls through; the nearest disabled binding shadows outer matches.
 Duplicate command types or equivalent chords within one scope produce
 `UiError::AmbiguousCommand`. Separate nested scopes can deliberately override them.
 
-`action.button()` and `menu_item(&action)` explicitly target that action instance;
+`action.button()` and a menu's `.item(&action)` explicitly target that action instance;
 they do not redirect according to incidental focus. Both share its caption,
-availability and weak callback. `action.invoke(cx)` provides explicit invocation
+availability and weak callback. `.checked(bool)` and `.radio(bool)` give the
+action a mark that its menu items show. `action.invoke(cx)` provides explicit invocation
 inside an update scope and returns Handled, Disabled or Unhandled. It is useful
 for completions/application actions that already have an explicit target.
 
@@ -54,8 +55,7 @@ Description properties are snapshots. Reevaluate a view to change its caption,
 enabled state or chords. Availability is not a substitute for application checks
 inside callbacks, such as checking that a document still exists.
 
-Routed key listeners run first and may prevent defaults. Commands run before menu,
-tab, range and host editing/activation defaults. Only key-down invokes commands.
+Routed key listeners run first and may prevent defaults. Commands run before tab, range and host editing/activation defaults. Only key-down invokes commands.
 Chords match modifiers exactly; character keys compare ASCII case-insensitively.
 `Shortcut::new(KeyboardKey, Modifiers)` supports named keys, and
 `Shortcut::primary("k").shift()`/`.alt()` build common character chords. Primary
@@ -135,14 +135,15 @@ the owner. Such unavailability contributes to `needs_prepare` so the application
 receives the proposal at preparation. Point anchors are independent of elements.
 An overlay cannot anchor to a descendant of itself.
 
-`DismissEvent` proposes Escape, OutsidePointer or AnchorUnavailable. The listener
+`DismissEvent` proposes Escape, OutsidePointer or AnchorUnavailable, and from a
+[menu popover](#menus) also Selected. The listener
 owns open state and may reject the proposal. Escape/outside presses still stay
 within the overlay when no listener is supplied. Outside presses are consumed,
 including the associated release, rather than clicking a control behind the
 closing overlay. Routed prevention can override these defaults. Captured gestures
 receive Escape cancellation before a subsequent Escape dismisses the overlay.
 
-## Focus, menus and modal boundaries
+## Focus and modal boundaries
 
 Opening acquires the first eligible surface descendant, with the surface itself
 as a fallback. Popovers can opt out with `.autofocus(false)`; modal dialogs always
@@ -162,48 +163,104 @@ assistive focus. State remains application-owned: sharing a view entity also
 shares its open state. Use separate per-window view entities referring to shared
 document entities when menus/dialogs should be independent.
 
-`menu()` adds Menu semantics and arrow navigation. Up/Down wrap through enabled
-MenuItem descendants; Home/End jump to the endpoints. Enter/Space use ordinary
-button activation. Command callbacks explicitly close the controlled menu.
+## Menus
+
+A `Menu` is a titled list of items, and one description serves every place a menu
+can appear:
+
+| Surface | Builder |
+| --- | --- |
+| Bar in the window | `menu_bar(cx, MenuBar)` |
+| Native bar on macOS and Windows | [`Application::menu_bar(MenuBar)`](native-menus.md) |
+| Below a button | `menu_button(cx, button, \|\| menu)` |
+| Secondary press, Shift+F10 or Menu key | `context_menu(cx, target, \|\| menu)` |
+| Open state owned by the application | `menu_popover(cx, anchor, menu)` |
 
 ```rust
-menu()
-    .child(menu_item(&open).icon(Icon::FOLDER_OPEN))
-    .child(menu_item(&save).icon(Icon::SAVE))
-    .child(menu_separator())
-    .child(menu_item(&delete).icon(Icon::TRASH).variant(ButtonVariant::Danger))
+menu_button(cx, button("Chart"), || {
+    Menu::new("Chart")
+        .item(MenuItem::from(&rename).icon(Icon::PENCIL))
+        .submenu(Menu::new("Move to").items(self.pages.iter().enumerate().map(|(i, page)| {
+            MenuItem::new(page).on_click(cx.listener(move |s, _, _| s.move_to(i)))
+        })))
+        .separator()
+        .item(MenuItem::new("Grid").checked(self.grid)
+            .on_click(cx.listener(|s, _, _| s.grid = !s.grid)))
+        .section("Scale")
+        .item(MenuItem::new("Linear").radio(!self.log).on_click(linear))
+        .item(MenuItem::new("Logarithmic").radio(self.log).on_click(logarithmic))
+        .separator()
+        .item(MenuItem::from(&delete).icon(Icon::TRASH).danger())
+})
 ```
 
-`menu_item(&command)` returns a `MenuItem`: a list row with the MenuItem role,
-the command's caption and enabled state. Its content is a row of an optional
-icon column (`.icon(Icon)`), the caption growing to fill the width, and the
-command's first shortcut as a trailing [key cap](controls.md#key-caps), 24 units
-after the caption. A disabled item shows its key cap in TextDisabled. The
-shortcut is published as the item's AccessKit keyboard shortcut, from
-`Element::accessibility_shortcut`; the key cap and icon are hidden, so the
-caption alone names the item.
+There are three kinds of item:
 
-When any `menu_item` child of a `menu()` has an icon, every `menu_item` child
-reserves an icon-sized column, so captions align. `menu()` does this as children
-are added, including items added before the first one with an icon. Only direct
-children take part, so items nested in another container align among
-themselves only through their own `menu()`.
+- `.command::<C>("Fallback")`, or `MenuItem::command::<C>(..)`, runs the action that
+  handles `C` where the focus was before the menu opened. That action supplies the
+  caption, availability, mark and shortcut, and changes to it show while the menu is
+  open. Without a handler the item shows its fallback caption, disabled. The native
+  host adds the [standard commands](native-menus.md#shortcuts-and-editing) such as
+  Copy, so an Edit menu needs no code.
+- `.item(&action)` runs that `CommandAction`, wherever the focus is.
+- `MenuItem::new("Caption").on_click(listener)` runs a listener.
 
-`.variant(ButtonVariant::Danger)` paints a destructive item's caption and icon in
-Danger while keeping the row's RowHover fill, rather than a bordered danger
-button. A disabled danger item uses TextDisabled like other rows. Other variants
-paint an ordinary row. `menu_separator()` is a horizontal
-[separator](controls.md#separators) with 4 units above and below; arrow keys skip
-it. `MenuItem` also accepts `.key(...)`, `.accessibility_label(...)` and the
-other root builders of the standard controls. Submenus,
-checked/radio items, typeahead, hover-open delays, native OS menu bars and noninteractive
-tooltips remain separate extensions; this is an in-window popup menu foundation.
+`MenuItem` also has `.icon(..)`, `.enabled(..)`, `.checked(..)`, `.radio(..)`,
+`.shortcut(..)` and `.danger()`. A mark takes the icon's place, and when any item has
+either, all captions align past them. The first shortcut of a command trails its
+caption as a [key cap](controls.md#key-caps) and is published as the item's keyboard
+shortcut. Separators that separate nothing are left out, and a submenu without items
+is disabled, so a description can add groups conditionally.
+
+`menu_button` and `context_menu` keep their own open state and call their closure
+only while the menu is open. A closed menu costs nothing, and an open one requests no
+frames at rest. The menu closes before its item runs. `menu_popover` is for open
+state that is application data, such as a dock header's request below: include it
+while it is open, and close it in `.on_dismiss(..)`, which also receives
+`DismissReason::Selected` before a chosen item runs.
+
+Keys:
+
+| Key | Effect |
+| --- | --- |
+| Enter, Space, Down on a menu button | Opens it with the first item highlighted |
+| Up, Down | Previous or next item that can be chosen, wrapping |
+| Home, End | First or last item |
+| Letters | Next item that starts with what was typed within a second |
+| Right | Opens the submenu; otherwise the bar's next menu |
+| Left | Closes the submenu; otherwise the bar's previous menu |
+| Enter, Space | Opens the submenu or chooses the item |
+| Escape | Closes one menu |
+| F10, or Alt pressed and released alone | Opens or closes the menu bar |
+
+Alt does not open the bar on macOS, where Option types characters. Other keys do not
+reach what is behind an open menu, but chords with Control, Alt or Command do.
+
+A press on a bar title opens its menu, and moving over another title switches to that
+one. Items highlight under the pointer and submenus open at once. While the pointer
+heads for an open submenu, crossing other items does not close it; resting on one for
+300 ms does. Submenus open at the right, or at the left without room, and a menu
+taller than the window scrolls.
+
+The menu takes focus and returns it when it closes. The menu bar itself is never
+focused and is not a Tab stop. Losing the window's focus closes a menu. A context
+menu's commands resolve from its target outward, or from the focused element when
+that is inside the target. Nested targets each get their own menu, and the innermost
+wins.
+
+The bar, menus and items publish MenuBar, Menu, MenuItem, MenuItemCheckBox and
+MenuItemRadio roles with their checked, expanded and disabled state. The highlighted
+item is the menu's active descendant.
+
+Limits: menus have no mnemonics, and a secondary press-drag-release does not choose.
+
+### Dock headers
 
 `Dock::on_context_menu` supplies a `DockContextEvent` with group, panel and logical
 position. Secondary presses on actual dock headers, Shift+F10 and ContextMenu keys
 request a menu without changing selection or beginning a drag. Close controls and
-nested ordinary tabs retain their own behavior. Applications provide the menu and
-validate any deferred/stale panel operation through checked `DockTree` edits.
+nested ordinary tabs retain their own behavior. Applications show a
+`menu_popover(cx, event.position, ..)` and validate any deferred/stale panel operation through checked `DockTree` edits.
 
 ## Rendering and accessibility
 
@@ -225,16 +282,17 @@ layer. See [the animation contract](animation.md).
 logical ownership distinct from visual parentage when implementing composition.
 `SemanticNode::viewport_overlay` marks native adapter boundaries: AccessKit attaches
 these to the window root and publishes the surface's positioned transform. Dialog,
-Menu and MenuItem roles and modal state are published. Custom hosts still honor
+menu bar, menu and menu item roles, marks and modal state are published. Custom hosts still honor
 `Ui::key`'s default_prevented before text/control defaults and apply queued focus
 commands during preparation.
 
 Headless tests cover routing/availability, registration disposal/runtime checks,
 modifier/repeat/prevention, placement/focus/cancellation, nested dialogs, anchor
-scrolling and context requests. Menu item tests cover icon column alignment,
-including items added before the first icon, the trailing shortcut, danger paint
-and hover, the published shortcut apart from the name, separators and arrow keys
-across them. An AccessKit consumer validates lifted coordinates
+scrolling and context requests. Menu tests cover lazy building, marks, shortcuts
+and captions, keys through submenus and type-ahead, the bar with keys, F10, Alt and
+the pointer, live command state and dispatch for the former focus, context menu
+placement and scope, dismissal reasons, the diagonal path into a submenu, window
+edges, assistive actions, roles and idle frames. An AccessKit consumer validates lifted coordinates
 and modal trees. A native GPU readback checks clipping/z/opacity escape, backdrop
 pixels, 4x MSAA, 2x DPI and caller viewport/scissor preservation. Native macOS
 computer-use checks exercise menus, keyboard activation, context-targeted closing,
@@ -242,7 +300,7 @@ window/application shortcuts and modal input/focus. Temporary probe windows use
 normal attributes with background creation and are closed afterward. These are
 functional checks, not frame-pacing measurements or full screen-reader certification.
 
-Native menu bars reuse these same typed actions and scope rules. See
+Native menu bars use the same [menu description](#menus), typed actions and scopes. See
 [native menus and desktop requests](native-menus.md) for the optional Muda adapter,
 command queries, standard editing and vetoable Close/Quit.
 

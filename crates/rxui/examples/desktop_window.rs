@@ -14,16 +14,11 @@ struct CancelRestore;
 impl Command for CancelRestore {}
 struct ShowHelp;
 impl Command for ShowHelp {}
-struct MenuRequest {
-    anchor: OverlayAnchor,
-    panel: Option<(DockNodeId, Key)>,
-}
 struct Desktop {
     layout: DockTree,
     notes: HashMap<Key, String>,
     next: u32,
-    anchor: AnchorHandle,
-    menu: Option<MenuRequest>,
+    menu: Option<DockContextEvent>,
     confirm: bool,
     status: String,
     help: Option<CommandRegistration>,
@@ -60,12 +55,15 @@ impl View for Desktop {
                 s.layout.insert(group, index, panel.clone()).unwrap();
                 s.layout.select(group, &panel).unwrap();
                 s.notes.insert(panel, "New document".into());
-                s.menu = None;
                 s.status = "Panel created.".into();
             })
             .label("New panel")
             .shortcut(Shortcut::primary("n"));
-        let close_target = self.menu.as_ref().and_then(|m| m.panel.clone()).or(active);
+        let close_target = self
+            .menu
+            .as_ref()
+            .map(|e| (e.group, e.panel.clone()))
+            .or(active);
         let can_close = close_target
             .as_ref()
             .is_some_and(|(group, key)| self.layout.group_for(key) == Some(*group));
@@ -80,53 +78,37 @@ impl View for Desktop {
                         Err(error) => s.status = error.to_string(),
                     }
                 }
-                s.menu = None;
             })
             .label("Close panel")
             .enabled(can_close)
             .shortcut(Shortcut::primary("w"));
         let restore = cx
             .command(RequestRestore, |s, _, _| {
-                s.menu = None;
                 s.confirm = true;
             })
             .label("Restore layout")
             .shortcut(Shortcut::primary("r").shift());
-        let mut tools = row().padding(12.).child(
+        let actions = || {
+            Menu::new("Actions")
+                .item(MenuItem::from(&new).icon(Icon::PLUS))
+                .item(MenuItem::from(&close).icon(Icon::X))
+                .separator()
+                .item(MenuItem::from(&restore).icon(Icon::ROTATE_CCW))
+        };
+        let tools = row().padding(12.).child(
             toolbar()
                 .accessibility_label("Panels")
                 .child(new.button())
                 .child(close.button())
                 .child(restore.button())
                 .child(separator())
-                .child(
-                    button("Actions…")
-                        .anchor_handle(self.anchor.clone())
-                        .on_click(cx.listener(|s, _, _| {
-                            s.menu = Some(MenuRequest {
-                                anchor: s.anchor.clone().into(),
-                                panel: None,
-                            });
-                        })),
-                ),
+                .child(menu_button(cx, button("Actions…"), actions)),
         );
-        if let Some(request) = &self.menu {
-            tools = tools.child(
-                popover(
-                    request.anchor.clone(),
-                    menu()
-                        .on_command(close.clone())
-                        .child(menu_item(&new).icon(Icon::PLUS))
-                        .child(menu_item(&close).icon(Icon::X))
-                        .child(menu_separator())
-                        .child(menu_item(&restore).icon(Icon::ROTATE_CCW)),
-                )
-                .key("actions-menu")
-                .width(240.)
-                .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.menu = None)),
-            );
-        }
-        // The popover is logically inside this clipped bar, yet paints against
+        let header_menu = self.menu.as_ref().map(|request| {
+            menu_popover(cx, request.position, actions())
+                .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.menu = None))
+        });
+        // The menu is logically inside this clipped bar, yet paints against
         // the viewport. The bar itself keeps ordinary layout/scroll behavior.
         let tools = column().height(52.).fill_width().clip().child(tools);
         let content = dock(&self.layout, |key| {
@@ -158,13 +140,10 @@ impl View for Desktop {
             }
         }))
         .on_context_menu(cx.listener(|s, e: &DockContextEvent, _| {
-            s.menu = Some(MenuRequest {
-                anchor: e.position.into(),
-                panel: Some((e.group, e.panel.clone())),
-            });
+            s.menu = Some(e.clone());
         }));
         let mut root=column().fill_width().fill_height().on_command(new).on_command(close).on_command(restore)
-            .child(tools).child(content)
+            .child(tools).child(content).children(header_menu)
             .child(row().fill_width().padding_x(12.).padding_y(8.).gap(16.)
                 .border_top(1.).border_color(ThemeColor::Divider)
                 .child(label("Primary+N: new · Primary+W: close · Primary+Shift+R: restore · Primary+Shift+I: app help")
@@ -218,7 +197,6 @@ fn main() -> Result<(), ApplicationError> {
                 (Key::from("preview"), "Preview document".into()),
             ]),
             next: 0,
-            anchor: AnchorHandle::new(),
             menu: None,
             confirm: false,
             status: "Ready.".into(),

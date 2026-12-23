@@ -157,10 +157,10 @@ mod image;
 #[cfg(feature = "layout")]
 mod input;
 mod listener;
+#[cfg(feature = "layout")]
+mod menus;
 #[cfg(feature = "native")]
 mod native;
-#[cfg(feature = "native-menus")]
-mod native_menus;
 #[cfg(feature = "layout")]
 mod overlay;
 #[cfg(feature = "rendering")]
@@ -204,8 +204,8 @@ pub use animation::{Animated, Easing, Interpolate, Spring, ThemeMotion, Transiti
 pub use appearance::{ColorScheme, SystemPreferences, ThemeMode, ThemeSet};
 #[cfg(feature = "layout")]
 pub use commands::{
-    Command, CommandAction, CommandId, CommandInfo, CommandRegistration, CommandStatus, Shortcut,
-    standard_commands,
+    Command, CommandAction, CommandId, CommandInfo, CommandRegistration, CommandStatus, MenuMark,
+    Shortcut, standard_commands,
 };
 pub use context::{AppContext, Context, ReadContext, ViewContext};
 #[cfg(feature = "layout")]
@@ -266,6 +266,8 @@ pub use input::{
     PointerCancelReason, PointerInput, TextInsertInput, TextInsertSource, WheelInput, WheelSource,
 };
 pub use listener::{Dispatch, Listener};
+#[cfg(feature = "layout")]
+pub use menus::{Menu, MenuBar, MenuItem, NativeMenuRole};
 #[cfg(feature = "native")]
 pub use native::{
     Application, ApplicationError, ApplicationWakeHandle, GraphicsPrepareContext, PointerLock,
@@ -273,12 +275,10 @@ pub use native::{
 };
 #[cfg(feature = "native")]
 pub use native::{FileDropEvent, WindowGeometry, WindowInput, WindowInputResult};
-#[cfg(feature = "native-menus")]
-pub use native_menus::{NativeMenu, NativeMenuBar, NativeMenuRole};
 #[cfg(feature = "layout")]
 pub use overlay::{
-    AnchorHandle, DismissEvent, DismissReason, MenuItem, Overlay, OverlayAnchor, PopoverPlacement,
-    menu, menu_item, menu_separator, modal, popover,
+    AnchorHandle, DismissEvent, DismissReason, Overlay, OverlayAnchor, PopoverPlacement, modal,
+    popover,
 };
 #[cfg(feature = "rendering")]
 pub use painting::{ComposedUi, ImageStats, LayerStats, UiPainter};
@@ -321,6 +321,8 @@ pub use standard::{
 pub use standard::{
     ListItem, ListSelection, ListSelectionEvent, ListView, list_view, list_view_keyed,
 };
+#[cfg(feature = "layout")]
+pub use standard::{MenuPopover, context_menu, menu_bar, menu_button, menu_popover};
 #[cfg(feature = "layout")]
 pub use tabs::{
     Tab, TabActivation, TabCloseEvent, TabContentPolicy, TabSelectEvent, Tabs, tab, tabs,
@@ -394,9 +396,8 @@ pub mod prelude {
     };
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,
-        CommandStatus, DismissEvent, DismissReason, MenuItem, Overlay, OverlayAnchor,
-        PopoverPlacement, Shortcut, menu, menu_item, menu_separator, modal, popover,
-        standard_commands,
+        CommandStatus, DismissEvent, DismissReason, Overlay, OverlayAnchor, PopoverPlacement,
+        Shortcut, modal, popover, standard_commands,
     };
     pub use crate::{Animated, Easing, Interpolate, Spring, Transition};
     #[cfg(feature = "native")]
@@ -457,8 +458,10 @@ pub mod prelude {
     };
     #[cfg(feature = "tasks")]
     pub use crate::{LocalTask, Task, TaskError, TaskResult};
-    #[cfg(feature = "native-menus")]
-    pub use crate::{NativeMenu, NativeMenuBar, NativeMenuRole};
+    pub use crate::{
+        Menu, MenuBar, MenuItem, MenuPopover, NativeMenuRole, context_menu, menu_bar, menu_button,
+        menu_popover,
+    };
     pub use crate::{
         TextEditingCapture, TextEditingError, TextEditingHandle, TextEditingIdentity,
         TextEditingSnapshot,

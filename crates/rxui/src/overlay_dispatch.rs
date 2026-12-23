@@ -284,6 +284,12 @@ impl<T: View> Ui<T> {
                 visible,
                 clip,
             )?;
+            if let Some(placed) = &props.placed {
+                placed.set(self.nodes[&surface].bounds);
+            }
+            if let Some((anchor, bounds)) = &props.through {
+                bounds.set(self.anchor_geometry(anchor).unwrap_or_default());
+            }
         }
         Ok(())
     }
@@ -316,6 +322,14 @@ impl<T: View> Ui<T> {
             self.dismiss_overlay(runtime, id, DismissReason::AnchorUnavailable)?;
         }
         Ok(())
+    }
+    /// The focus the overlay containing `id` took over when it opened.
+    pub(super) fn overlay_opener(&self, mut id: ElementId) -> Option<ElementId> {
+        while !self.is_overlay(id) {
+            id = self.nodes[&id].parent?;
+        }
+        let opened = &self.overlays.as_ref()?.opened;
+        opened.iter().find(|o| o.id == id)?.previous
     }
     pub(super) fn sync_overlay_focus(&mut self) {
         let Some(mut state) = self.overlays.take() else {
@@ -442,55 +456,6 @@ impl<T: View> Ui<T> {
                 changed: self.dismiss_overlay(runtime, root, DismissReason::Escape)?,
                 default_prevented: true,
             });
-        }
-        let mut current = self.focused;
-        while let Some(id) = current {
-            if self.nodes[&id]
-                .element
-                .input
-                .as_ref()
-                .is_some_and(|p| p.menu)
-            {
-                let items: Vec<_> = self
-                    .order
-                    .iter()
-                    .copied()
-                    .filter(|child| {
-                        self.within(*child, id)
-                            && self.enabled(*child)
-                            && self.nodes[child]
-                                .element
-                                .semantics
-                                .as_ref()
-                                .and_then(|p| p.role)
-                                == Some(crate::SemanticRole::MenuItem)
-                    })
-                    .collect();
-                if items.is_empty() {
-                    break;
-                }
-                let index = items
-                    .iter()
-                    .position(|i| Some(*i) == self.focused)
-                    .unwrap_or(0);
-                let next = match event.key {
-                    crate::KeyboardKey::ArrowDown => (index + 1) % items.len(),
-                    crate::KeyboardKey::ArrowUp => (index + items.len() - 1) % items.len(),
-                    crate::KeyboardKey::Home => 0,
-                    crate::KeyboardKey::End => items.len() - 1,
-                    _ => break,
-                };
-                if event.modifiers != Default::default() {
-                    break;
-                }
-                self.change_focus(Some(items[next]));
-                self.reveal(items[next]);
-                return Ok(crate::InputResult {
-                    changed: true,
-                    default_prevented: true,
-                });
-            }
-            current = self.nodes[&id].parent;
         }
         Ok(Default::default())
     }

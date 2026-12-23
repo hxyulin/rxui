@@ -12,7 +12,6 @@ version may contain breaking changes. The independently versioned
   `wasm32`, with pointer, wheel, keyboard and basic text input, resize and
   device-pixel-ratio handling, and frames only on change. See
   [docs/web.md](docs/web.md) for the limits. The `web_canvas` example runs it.
-
 - `TestUi::with_fonts` tests interaction, layout, focus and accessibility without a
   GPU, shaping text on the CPU with fonts the test supplies. `TestUi::with_measure`
   and `FixedMeasure` do the same with the `layout` feature alone. `TestUi::render`
@@ -24,11 +23,28 @@ version may contain breaking changes. The independently versioned
   Tab can enter, anchored to an element or to an area within one, such as an editor
   token or a chart point. See [docs/controls.md](docs/controls.md#hover-cards).
 - `OverlayAnchor::Area` places a popover against a rectangle inside an element.
+- `Menu` and `MenuBar`: one description for native menu bars, `menu_bar` in the
+  window, `menu_button`, `context_menu` and `menu_popover`. Menus have submenus,
+  checked and radio items, sections, type-ahead, F10 and Alt for the bar, and live
+  captions and state for typed commands. See
+  [docs/overlays-and-commands.md](docs/overlays-and-commands.md#menus).
+- `CommandAction::checked` and `radio`, shown by menus including native ones.
+- `KeyInput::target_bounds`, for placing a menu asked for by key.
+- `SemanticRole::MenuBar`, `MenuItemCheckBox` and `MenuItemRadio`.
 
 ### Changed
 
 - `TestUi` has a second type parameter for its text measurement. It defaults to
   `UiPainter` with the `rendering` feature, so `TestUi<T>` keeps its meaning.
+- **Breaking:** `NativeMenuBar` and `NativeMenu` are now `MenuBar` and `Menu`, and need
+  no feature. Put the macOS application menu in `MenuBar::application_menu`.
+- **Breaking:** `menu`, `menu_item` and `menu_separator` are replaced by `Menu`. Use
+  `menu_button` or `context_menu`, or `menu_popover` where the application keeps the
+  open state. `MenuItem::variant(ButtonVariant::Danger)` is `MenuItem::danger()`.
+- **Breaking:** `Application::menu_bar` does nothing on Linux instead of failing.
+  `Application::HAS_NATIVE_MENU_BAR` tells whether it shows a bar.
+- **Breaking:** `CommandInfo` has a `mark` field and `DismissReason` a `Selected`
+  variant.
 - **Breaking:** `TOOLTIP_DELAY` is now `HOVER_OPEN_DELAY`, which hover cards share.
 
 ### Fixed

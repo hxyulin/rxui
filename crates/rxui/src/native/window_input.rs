@@ -423,6 +423,7 @@ impl WindowInput {
                 if !active {
                     // Clear host state before dispatch, even if a listener fails.
                     let (keys, buttons) = self.deactivate();
+                    ui.cancel_alt_tap();
                     let mut released = |result: Result<bool, UiError>| match result {
                         Ok(updated) => changed |= updated,
                         Err(error) => {

@@ -40,6 +40,7 @@ mod glyph;
 mod hover_card;
 mod list_view;
 mod matcher;
+mod menu;
 mod number_field;
 mod progress;
 mod radio;
@@ -64,6 +65,8 @@ pub use list_view::{
     ListItem, ListSelection, ListSelectionEvent, ListView, list_view, list_view_keyed,
 };
 pub use matcher::{FuzzyMatcher, Match, Matcher, PassthroughMatcher, SubstringMatcher};
+pub(crate) use menu::OpenMenu;
+pub use menu::{MenuPopover, context_menu, menu_bar, menu_button, menu_popover};
 pub use number_field::{NumberEvent, NumberField, NumberPhase, number_field, number_field_keyed};
 pub use progress::{ProgressBar, progress_bar, spinner};
 pub use radio::{RadioGroup, radio_group};
@@ -89,6 +92,8 @@ mod hover_card_tests;
 mod list_view_tests;
 #[cfg(test)]
 mod matcher_tests;
+#[cfg(test)]
+mod menu_tests;
 #[cfg(test)]
 mod small_tests;
 #[cfg(test)]

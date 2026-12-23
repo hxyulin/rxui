@@ -1276,6 +1276,7 @@ impl<T: View> Ui<T> {
                 // first, even when it dirties the same mount as a measured list.
                 self.geometry_ready = true;
                 self.needs_evaluation = false;
+                self.sync_open_menu(runtime)?;
                 unrelated_work = self.needs_prepare(runtime)?;
                 unrelated_work |= self.publish_scroll_refinement(runtime, &refining_viewports)?;
                 measurement_work = !refining_viewports.is_empty();
@@ -2732,7 +2733,10 @@ impl<T: View> Ui<T> {
             .input
             .as_ref()
             .and_then(|p| p.overlay.as_ref())
-            .is_some_and(|p| p.passive);
+            .is_some_and(|p| {
+                let through = p.through.as_ref();
+                p.passive || through.is_some_and(|(_, bounds)| bounds.get().contains(point))
+            });
         !passive
             && n.visible
             && n.bounds.contains(point)
@@ -4566,7 +4570,8 @@ impl<T: View> Ui<T> {
             {
                 return Ok(false);
             }
-            return Ok(runtime.update(|cx| listener.dispatch(&action, cx))? == Dispatch::Handled);
+            let changed = runtime.update(|cx| listener.dispatch(&action, cx))? == Dispatch::Handled;
+            return Ok(self.run_menu_command(runtime)? | changed);
         }
         match action {
             crate::SemanticAction::Focus(_) => {
@@ -4733,6 +4738,8 @@ mod command_dispatch;
 mod input_dispatch;
 #[path = "link_dispatch.rs"]
 mod link_dispatch;
+#[path = "menu_dispatch.rs"]
+mod menu_dispatch;
 pub use link_dispatch::LinkInfo;
 #[path = "overlay_dispatch.rs"]
 mod overlay_dispatch;

@@ -590,6 +590,7 @@ trait HostedUi {
         runtime: &mut Runtime,
         event: crate::KeyEvent,
     ) -> Result<crate::InputResult, UiError>;
+    fn cancel_alt_tap(&mut self);
     fn command_info(&self, id: CommandId) -> Option<CommandInfo>;
     fn dispatch_command(
         &self,
@@ -756,6 +757,9 @@ impl<T: View> HostedUi for Ui<T> {
         event: crate::KeyEvent,
     ) -> Result<crate::InputResult, UiError> {
         self.key(runtime, event)
+    }
+    fn cancel_alt_tap(&mut self) {
+        self.cancel_alt_tap();
     }
     fn command_info(&self, id: CommandId) -> Option<CommandInfo> {
         self.native_command_info(id)
@@ -1426,7 +1430,7 @@ pub struct Application {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
     multi_viewport_docking: bool,
     #[cfg(feature = "native-menus")]
-    menu_bar: Option<crate::NativeMenuBar>,
+    menu_bar: Option<crate::MenuBar>,
     theme: Theme,
     theme_mode: Option<ThemeMode>,
     themes: ThemeSet,
@@ -1763,13 +1767,16 @@ impl Application {
         self.quit = Some(Box::new(hook));
         self
     }
-    /// Installs a native menu bar backed by current typed command resolution.
-    /// macOS uses one application menu; Windows uses a menu per window. Linux/BSD
-    /// attachment is unsupported by the winit host and returns an error at run.
-    /// RXUI owns Muda's process-wide event handler while the application runs.
+    /// Whether [`Self::menu_bar`] shows a menu bar on this platform. Where it does
+    /// not, show the same menus in the window with [`menu_bar`](crate::menu_bar).
+    #[cfg(feature = "native-menus")]
+    pub const HAS_NATIVE_MENU_BAR: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+    /// Installs a native menu bar whose items run the action that currently handles
+    /// their command. macOS has one for the application and Windows one per window.
+    /// Elsewhere this does nothing; see [`Self::HAS_NATIVE_MENU_BAR`]. RXUI owns Muda's process-wide event handler while the application runs.
     #[cfg(feature = "native-menus")]
     #[must_use]
-    pub fn menu_bar(mut self, menu: crate::NativeMenuBar) -> Self {
+    pub fn menu_bar(mut self, menu: crate::MenuBar) -> Self {
         self.menu_bar = Some(menu);
         self
     }
@@ -1798,12 +1805,7 @@ impl Application {
             feature = "native-menus",
             not(any(target_os = "macos", target_os = "windows"))
         ))]
-        if self.menu_bar.is_some() {
-            return Err(ApplicationError::Native(Box::new(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "RXUI native menu bars require macOS or Windows; Muda's Linux/BSD backend needs a GTK window",
-            ))));
-        }
+        drop(self.menu_bar);
         #[cfg(all(
             feature = "native-menus",
             any(target_os = "macos", target_os = "windows")
@@ -2120,6 +2122,18 @@ impl<F> Host<F> {
             preferences,
             &mut self.preferences_changed,
         );
+    }
+    /// Applies the standard behavior of a command chosen in one of the window's own
+    /// menus, such as Copy or Quit, when no action handled it.
+    fn run_menu_fallback(
+        &mut self,
+        cx: &mut NativeContext<'_, Wake>,
+        id: NativeWindowId,
+    ) -> Result<(), ApplicationError> {
+        if let Some(command) = self.runtime.inner.menu_fallback.take() {
+            self.invoke_command(cx, Some(id), command)?;
+        }
+        Ok(())
     }
     fn invoke_command(
         &mut self,
@@ -2920,6 +2934,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         }
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
         self.after_dock_input(cx, id, &event, external)?;
+        self.run_menu_fallback(cx, id)?;
         self.sync_text_platform(cx, id)?;
         if let WindowEvent::Focused(active) = event {
             let handle = WindowHandle {
@@ -3071,6 +3086,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                             cx.request_redraw(id)
                                 .map_err(|e| ApplicationError::Native(Box::new(e)))?;
                         }
+                        self.run_menu_fallback(cx, id)?;
                         self.sync_text_platform(cx, id)?;
                         self.progress(cx, None)
                     }

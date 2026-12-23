@@ -268,24 +268,13 @@ impl Element {
     }
     /// Appends a child. Leaf elements reject children during preparation.
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        let child = child.into_element();
-        if self.input.as_ref().is_some_and(|i| i.menu) {
-            self.push_menu_child(child);
-        } else {
-            self.children.push(child);
-        }
+        self.children.push(child.into_element());
         self
     }
     /// Appends children in description order; dynamic collections should use stable keys.
     pub fn children(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
-        let children = children.into_iter().map(IntoElement::into_element);
-        if self.input.as_ref().is_some_and(|i| i.menu) {
-            for child in children {
-                self.push_menu_child(child);
-            }
-        } else {
-            self.children.extend(children);
-        }
+        self.children
+            .extend(children.into_iter().map(IntoElement::into_element));
         self
     }
     /// Includes/excludes this element in focus navigation. Controls default true;
@@ -1379,8 +1368,8 @@ impl Element {
         self
     }
     /// Keyboard shortcut that performs this element's action, published to
-    /// assistive technology separately from the name. Menu items built with
-    /// [`crate::menu_item`] set it from their command's first shortcut.
+    /// assistive technology separately from the name. A
+    /// [`crate::MenuItem`] sets it from its command's first shortcut.
     ///
     /// ```
     /// use rxui::prelude::*;

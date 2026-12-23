@@ -97,8 +97,8 @@ struct Gallery {
     filter: String,
     tab: Key,
     tabs_open: Vec<&'static str>,
-    menu_anchor: AnchorHandle,
-    menu_open: bool,
+    wrap_menu: bool,
+    zoom_menu: usize,
     query: String,
     files: Vec<(String, String)>,
     rows: ListSelection,
@@ -198,21 +198,18 @@ impl View for Gallery {
         let new = cx
             .command(NewWindow, |s, _, _| {
                 s.status = "New window".into();
-                s.menu_open = false;
             })
             .label("New window")
             .shortcut(Shortcut::primary("n"));
         let open = cx
             .command(OpenFile, |s, _, _| {
                 s.status = "Open…".into();
-                s.menu_open = false;
             })
             .label("Open…")
             .shortcut(Shortcut::primary("o"));
         let save = cx
             .command(SaveFile, |s, _, _| {
                 s.status = "Save".into();
-                s.menu_open = false;
             })
             .label("Save")
             .enabled(false)
@@ -220,14 +217,12 @@ impl View for Gallery {
         let close = cx
             .command(CloseWindow, |s, _, _| {
                 s.status = "Close window".into();
-                s.menu_open = false;
             })
             .label("Close window")
             .shortcut(Shortcut::primary("w"));
         let delete = cx
             .command(DeleteFile, |s, _, _| {
                 s.status = "Delete file".into();
-                s.menu_open = false;
             })
             .label("Delete file");
 
@@ -404,33 +399,56 @@ impl View for Gallery {
         tab_set = tab_set.tab(tab("Profiler", "Profiler", label("")).disabled(true));
         let tabs_section = section("Tabs", tab_set);
 
-        let mut menu_row = row().gap(8.).child(
-            button("File")
-                .trailing_icon(Icon::CHEVRON_DOWN)
-                .anchor_handle(self.menu_anchor.clone())
-                .on_click(cx.listener(|s, _, _| s.menu_open = !s.menu_open)),
-        );
-        if self.menu_open {
-            menu_row = menu_row.child(
-                popover(
-                    self.menu_anchor.clone(),
-                    menu()
-                        .child(menu_item(&new).icon(Icon::PLUS))
-                        .child(menu_item(&open).icon(Icon::FOLDER_OPEN))
-                        .child(menu_item(&save).icon(Icon::SAVE))
-                        .child(menu_separator())
-                        .child(menu_item(&close))
-                        .child(
-                            menu_item(&delete)
-                                .icon(Icon::TRASH)
-                                .variant(ButtonVariant::Danger),
-                        ),
+        let file_menu = || {
+            Menu::new("File")
+                .item(MenuItem::from(&new).icon(Icon::PLUS))
+                .item(MenuItem::from(&open).icon(Icon::FOLDER_OPEN))
+                .item(MenuItem::from(&save).icon(Icon::SAVE))
+                .submenu(
+                    Menu::new("Recent").items(["main.rs", "lib.rs", "Cargo.toml"].map(|name| {
+                        MenuItem::new(name)
+                            .on_click(cx.listener(move |s, _, _| s.status = name.into()))
+                    })),
                 )
-                .key("file-menu")
-                .width(240.)
-                .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.menu_open = false)),
+                .separator()
+                .item(&close)
+                .item(MenuItem::from(&delete).icon(Icon::TRASH).danger())
+        };
+        let view_menu = || {
+            let zooms = ["Small", "Medium", "Large"].into_iter().enumerate();
+            Menu::new("View")
+                .item(
+                    MenuItem::new("Wrap lines")
+                        .checked(self.wrap_menu)
+                        .on_click(cx.listener(|s, _, _| s.wrap_menu = !s.wrap_menu)),
+                )
+                .section("Text size")
+                .items(zooms.map(|(index, name)| {
+                    MenuItem::new(name)
+                        .radio(self.zoom_menu == index)
+                        .on_click(cx.listener(move |s, _, _| s.zoom_menu = index))
+                }))
+        };
+        let menu_row = column()
+            .gap(8.)
+            .child(menu_bar(
+                cx,
+                MenuBar::new().menu(file_menu()).menu(view_menu()),
+            ))
+            .child(
+                row()
+                    .gap(8.)
+                    .child(menu_button(
+                        cx,
+                        button("File").trailing_icon(Icon::CHEVRON_DOWN),
+                        file_menu,
+                    ))
+                    .child(context_menu(
+                        cx,
+                        panel(label("Right-click for a menu")).key("context"),
+                        view_menu,
+                    )),
             );
-        }
         let menu_section = section("Menu", menu_row);
 
         let quick_open = section(
@@ -909,8 +927,8 @@ fn main() -> Result<(), ApplicationError> {
             filter: "theme".into(),
             tab: Key::from("Overview"),
             tabs_open: vec!["Overview", "Layout", "Logs"],
-            menu_anchor: AnchorHandle::new(),
-            menu_open: false,
+            wrap_menu: true,
+            zoom_menu: 1,
             query: String::new(),
             files: workspace_files(),
             rows: ListSelection::new(SelectionMode::Multiple),

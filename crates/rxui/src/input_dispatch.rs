@@ -25,6 +25,8 @@ pub(super) struct State {
     pub modifiers: Modifiers,
     pub prevented: bool,
     pub click_count: u8,
+    /// Alt is held and nothing else happened since, so its release is a tap.
+    pub alt_tap: bool,
     /// Elements with hover listeners whose subtree holds the hit target, outermost first.
     hover: Vec<(ElementId, crate::Listener<HoverEvent>)>,
     pending_hover: Vec<(crate::Listener<HoverEvent>, HoverEvent)>,
@@ -568,7 +570,10 @@ impl<T: View> Ui<T> {
         click_count: u8,
     ) -> Result<bool, UiError> {
         let release = event.parts().0 == 2;
-        let result = self.pointer_general_inner(runtime, event, click_count);
+        self.input.alt_tap = false;
+        let result = self
+            .pointer_general_inner(runtime, event, click_count)
+            .and_then(|changed| Ok(self.run_menu_command(runtime)? | changed));
         if release && result.is_err() {
             // A native release still ends the gesture when a routed callback
             // fails. Never let a later release commit an armed stale drag.
@@ -806,6 +811,7 @@ impl<T: View> Ui<T> {
                     } else {
                         EventPhase::Bubble
                     },
+                    target_bounds: self.nodes[&target].bounds,
                     event: event.clone(),
                     requests: Cell::new(Requests::default()),
                 };
@@ -860,6 +866,9 @@ impl<T: View> Ui<T> {
                 result.changed |= changed;
                 result.default_prevented = true;
             }
+            let bar = self.menu_bar_key(runtime, &event, result.default_prevented)?;
+            result.changed |= bar.changed;
+            result.default_prevented |= bar.default_prevented;
             if event.pressed
                 && event.key == KeyboardKey::Escape
                 && !result.default_prevented
@@ -873,6 +882,7 @@ impl<T: View> Ui<T> {
         })();
         self.input.route = path;
         let mut result = result?;
+        result.changed |= self.run_menu_command(runtime)?;
         result.changed |= self.flush_focus_notifications(runtime)?;
         Ok(result)
     }

@@ -849,7 +849,10 @@ fn role(role: SemanticRole) -> Role {
     match role {
         SemanticRole::Dialog => Role::Dialog,
         SemanticRole::Menu => Role::Menu,
+        SemanticRole::MenuBar => Role::MenuBar,
         SemanticRole::MenuItem => Role::MenuItem,
+        SemanticRole::MenuItemCheckBox => Role::MenuItemCheckBox,
+        SemanticRole::MenuItemRadio => Role::MenuItemRadio,
         SemanticRole::Tab => Role::Tab,
         SemanticRole::TabList => Role::TabList,
         SemanticRole::TabPanel => Role::TabPanel,

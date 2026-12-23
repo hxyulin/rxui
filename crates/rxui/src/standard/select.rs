@@ -18,8 +18,55 @@ use web_time::Instant;
 pub(crate) struct SelectState {
     open: bool,
     highlight: Option<Key>,
+    typed: TypeAhead,
+}
+
+/// Prefix typed so far. It lasts one second between keys; a repeated single letter
+/// cycles through its matches.
+#[derive(Default)]
+pub(super) struct TypeAhead {
     prefix: String,
     typed_at: Option<Instant>,
+}
+impl TypeAhead {
+    /// Next of `len` options after `from`, wrapping, that `matches` the lowercase
+    /// prefix with `text` added. Without one, `text` starts a new search.
+    pub fn find(
+        &mut self,
+        from: Option<usize>,
+        text: &str,
+        len: usize,
+        matches: impl Fn(usize, &str) -> bool,
+    ) -> Option<usize> {
+        let now = Instant::now();
+        if self
+            .typed_at
+            .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1))
+        {
+            self.prefix.clear();
+        }
+        let text = text.to_lowercase();
+        let cycle = self.prefix == text;
+        if !cycle {
+            self.prefix.push_str(&text);
+        }
+        self.typed_at = Some(now);
+        let search = |start: usize, prefix: &str| {
+            let mut candidates = (0..len).map(|offset| (start + offset) % len);
+            candidates.find(|i| matches(*i, prefix))
+        };
+        let after = from.map_or(0, |i| i + 1);
+        // Continuing a prefix includes the current match; single letters cycle.
+        let start = if !cycle && self.prefix != text {
+            from.unwrap_or(0)
+        } else {
+            after
+        };
+        search(start, &self.prefix).or_else(|| {
+            self.prefix = text;
+            search(after, &self.prefix)
+        })
+    }
 }
 
 /// Controlled select builder: a ComboBox button showing the current option that
@@ -161,15 +208,6 @@ impl Options {
         }
         .or(Some(from))
     }
-    /// Next enabled option after `from` whose caption starts with `text`, wrapping.
-    fn type_ahead(&self, from: Option<usize>, text: &str) -> Option<usize> {
-        let text = text.to_lowercase();
-        let n = self.labels.len();
-        let start = from.map_or(0, |i| i + 1);
-        (0..n)
-            .map(|offset| (start + offset) % n)
-            .find(|i| self.enabled[*i] && self.labels[*i].to_lowercase().starts_with(&text))
-    }
 }
 
 fn set(
@@ -184,8 +222,7 @@ fn set(
             return Dispatch::Unchanged;
         }
         if s.open != open {
-            s.prefix.clear();
-            s.typed_at = None;
+            s.typed = TypeAhead::default();
         }
         s.open = open;
         s.highlight = highlight;
@@ -193,8 +230,7 @@ fn set(
     })
 }
 
-/// Accumulate a prefix for one second; repeated single letters cycle. If the
-/// prefix has no match, start a new search with the latest input.
+/// Next enabled option after `from` for typed `text`.
 fn type_ahead(
     state: &Entity<SelectState>,
     options: &Options,
@@ -203,37 +239,9 @@ fn type_ahead(
     cx: &mut crate::AppContext<'_>,
 ) -> Result<Option<usize>, crate::AccessError> {
     state.try_update(cx, |s, _| {
-        let now = Instant::now();
-        if s.typed_at
-            .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1))
-        {
-            s.prefix.clear();
-        }
-        let text = text.to_lowercase();
-        let cycle = s.prefix == text;
-        if !cycle {
-            s.prefix.push_str(&text);
-        }
-        s.typed_at = Some(now);
-        // Continuing a prefix includes the current match; single letters cycle.
-        let start = if !cycle && s.prefix != text {
-            from.map(|i| {
-                if i == 0 {
-                    options.keys.len() - 1
-                } else {
-                    i - 1
-                }
-            })
-        } else {
-            from
-        };
-        let found = options.type_ahead(start, &s.prefix);
-        if found.is_some() {
-            found
-        } else {
-            s.prefix = text;
-            options.type_ahead(from, &s.prefix)
-        }
+        s.typed.find(from, text, options.keys.len(), |i, prefix| {
+            options.enabled[i] && options.labels[i].to_lowercase().starts_with(prefix)
+        })
     })
 }
 

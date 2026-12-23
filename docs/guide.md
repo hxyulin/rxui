@@ -492,8 +492,9 @@ cargo run -p rxui --example docking_window --features native --locked
 ## Popovers, dialogs and commands
 
 `popover(anchor, content)` and `modal(content)` provide controlled viewport overlays
-with placement, dismissal, focus restoration and semantic output. `menu()` and
-`menu_item(&action)` add popup menu roles and keyboard navigation. Typed
+with placement, dismissal, focus restoration and semantic output. One `Menu`
+description drives `menu_button`, `context_menu`, the in-window `menu_bar` and the
+native bar, with submenus, checked and radio items and full keyboard access. Typed
 `cx.command(value, callback)` actions share captions, availability and callbacks
 across buttons, menu items and scoped shortcuts, with explicit application fallback
 registrations. See [the overlay and command contract](overlays-and-commands.md).

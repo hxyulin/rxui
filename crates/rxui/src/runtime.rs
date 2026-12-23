@@ -72,6 +72,12 @@ pub(crate) struct RuntimeInner {
     pub(crate) commands: RefCell<Vec<std::rc::Weak<crate::commands::Registration>>>,
     #[cfg(feature = "layout")]
     pub(crate) focus: RefCell<crate::ui::focus::Queue>,
+    /// Command chosen in an open menu, for the `Ui` that dispatched the choice.
+    #[cfg(feature = "layout")]
+    pub(crate) menu_command: Cell<Option<crate::CommandId>>,
+    /// Chosen command no action handled, for the native host's standard fallback.
+    #[cfg(feature = "native")]
+    pub(crate) menu_fallback: Cell<Option<crate::CommandId>>,
     pub(crate) id: u64,
     pub(crate) state: RefCell<Bookkeeping>,
     pub(crate) releases: RefCell<Vec<Release>>,
@@ -115,6 +121,10 @@ impl Runtime {
                 commands: RefCell::new(Vec::new()),
                 #[cfg(feature = "layout")]
                 focus: Default::default(),
+                #[cfg(feature = "layout")]
+                menu_command: Cell::new(None),
+                #[cfg(feature = "native")]
+                menu_fallback: Cell::new(None),
                 id: next_runtime(),
                 state: RefCell::new(Bookkeeping {
                     slots: Vec::new(),
