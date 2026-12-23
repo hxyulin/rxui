@@ -502,8 +502,6 @@ pub struct KeyInput {
     pub current_target: ElementId,
     /// Routing stage.
     pub phase: EventPhase,
-    /// Target's border bounds in the window, for placing a menu asked for by key.
-    pub target_bounds: Bounds,
     /// Native logical key event.
     pub event: KeyEvent,
     pub(crate) requests: Cell<Requests>,

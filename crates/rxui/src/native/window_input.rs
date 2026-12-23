@@ -406,7 +406,9 @@ impl WindowInput {
                 // Wheel steps may animate; trackpad pixel deltas are already smooth.
                 let (delta, source) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
-                        ([-x * 40., -y * 40.], crate::WheelSource::Lines)
+                        // macOS turns Shift+wheel into horizontal steps itself.
+                        let sideways = !cfg!(target_os = "macos") && modifiers.shift;
+                        (line_delta(*x, *y, sideways), crate::WheelSource::Lines)
                     }
                     MouseScrollDelta::PixelDelta(p) => (
                         [-(p.x / scale) as f32, -(p.y / scale) as f32],
@@ -668,8 +670,26 @@ fn discard_marked_text(window: &Window) {
     }
 }
 
+/// Logical scroll distance of mouse-wheel steps. `sideways` turns a vertical wheel
+/// into horizontal scrolling and leaves a tilted one alone.
+fn line_delta(x: f32, y: f32, sideways: bool) -> [f32; 2] {
+    if sideways && x == 0. {
+        [-y * 40., 0.]
+    } else {
+        [-x * 40., -y * 40.]
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shift_turns_vertical_wheel_steps_sideways() {
+        use super::line_delta;
+        assert_eq!(line_delta(0., -1., false), [0., 40.]);
+        assert_eq!(line_delta(0., -1., true), [40., 0.]);
+        assert_eq!(line_delta(-1., 0., true)[0], 40.);
+    }
+
     use super::*;
     use rxui_draw::GraphicsContext;
     use rxui_host::winit::{

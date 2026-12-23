@@ -99,6 +99,8 @@ containers animate only steps. Custom hosts call `Ui::wheel` for precise deltas 
 `Ui::wheel_with_source` for steps; `Ui::scroll` remains the direct default
 scrolling alone.
 
+Shift with a mouse wheel scrolls horizontally on every native platform.
+
 `PointerButton` covers the primary, secondary, middle, back and forward buttons.
 Back and forward presses route like the others and have no default action, so a
 root `on_pointer_down` listener can navigate history. The native host drops any

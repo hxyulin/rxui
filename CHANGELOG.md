@@ -38,8 +38,8 @@ version may contain breaking changes. The independently versioned
   captions and state for typed commands. See
   [docs/overlays-and-commands.md](docs/overlays-and-commands.md#menus).
 - `CommandAction::checked` and `radio`, shown by menus including native ones.
-- `KeyInput::target_bounds`, for placing a menu asked for by key.
 - `SemanticRole::MenuBar`, `MenuItemCheckBox` and `MenuItemRadio`.
+- Shift with a mouse wheel scrolls horizontally on Windows and Linux too.
 - `ViewContext::window_size` gives a view the logical window size, and evaluates the
   view again when it changes.
 - `ViewContext::container_width` and `container_size` build content from the size of

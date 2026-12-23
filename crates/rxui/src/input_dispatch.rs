@@ -832,7 +832,6 @@ impl<T: View> Ui<T> {
                     } else {
                         EventPhase::Bubble
                     },
-                    target_bounds: self.nodes[&target].bounds,
                     event: event.clone(),
                     requests: Cell::new(Requests::default()),
                 };
