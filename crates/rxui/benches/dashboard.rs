@@ -334,6 +334,9 @@ struct Parts {
     logs: bool,
     /// Dock the parts beside a signal tree instead of stacking them.
     docked: bool,
+    /// Show this many values as cards in place of the charts. Each card is a container
+    /// that drops its detail when narrow.
+    cards: usize,
 }
 struct Frame {
     time: u64,
@@ -576,6 +579,37 @@ impl Dashboard {
             },
         ))
     }
+    fn cards(&self, cx: &ViewContext<'_, Self>) -> Element {
+        let card = |i: usize| {
+            grow(cx.container_width(
+                |width| width < 250.,
+                move |this, narrow, _| {
+                    let line = line()
+                        .fill_width()
+                        .height(22.)
+                        .padding_x(6.)
+                        .border(1., ThemeColor::Divider)
+                        .child(grow(small(format!("phase[{i}]"))))
+                        .child(mono(format!("{:.4}", this.values[i])));
+                    if *narrow {
+                        return line;
+                    }
+                    line.child(small("mA"))
+                        .child(icon(Icon::EYE).size(14., 14.))
+                        .child(small("live"))
+                },
+            ))
+            .key(i)
+        };
+        grow(column().fill_width().gap(2.).clip()).children((0..self.parts.cards).step_by(4).map(
+            |first| {
+                row()
+                    .fill_width()
+                    .gap(4.)
+                    .children((first..first + 4).map(card))
+            },
+        ))
+    }
     fn watches(&self, cx: &ViewContext<'_, Self>) -> Element {
         let list = virtual_list(self.values.len(), 26., &self.table, cx, |i| {
             line()
@@ -706,6 +740,9 @@ impl View for Dashboard {
             return root.child(
                 dock(&self.dock, |key| {
                     let content = match key {
+                        Key::String(s) if &**s == "charts" && self.parts.cards > 0 => {
+                            self.cards(cx)
+                        }
                         Key::String(s) if &**s == "charts" => self.charts(cx),
                         Key::String(s) if &**s == "watches" => self.watches(cx),
                         Key::String(s) if &**s == "console" => self.console(cx),
@@ -1013,21 +1050,23 @@ fn main() {
             live.tick(TICK);
         },
     );
-    let workspace = || {
+    let docked = |charts, rows, cards| {
         Dashboard::new(
             Parts {
                 lines: Lines::default(),
-                charts: 4,
+                charts,
                 traces: 4,
-                rows: 32,
+                rows,
                 changing: 32,
                 logs: true,
                 docked: true,
+                cards,
             },
             10,
             2 * SECOND,
         )
     };
+    let workspace = || docked(4, 32, 0);
     bench.run("workspace", 120, workspace(), |live, _| live.tick(TICK));
     bench.run("workspace", 60, workspace(), |live, _| live.tick(2 * TICK));
     // Four batches of samples for every frame drawn.
@@ -1039,7 +1078,8 @@ fn main() {
     bench.run("workspace_unchanged", 120, workspace(), |live, _| {
         live.edit(|_| {})
     });
-    bench.run("workspace_splitter", 120, workspace(), |live, i| {
+    // Drags the divider beside the signals 100 units each way.
+    let drag = |live: &mut Live, i: usize| {
         live.tick(TICK);
         let x = |i: usize| VIEWPORT[0] * 0.2 + 100. * (i as f32 * 0.05).sin();
         if i == 10 {
@@ -1058,7 +1098,13 @@ fn main() {
         } else if i > 10 {
             live.move_to([x(i), 400.]);
         }
+    };
+    bench.run("workspace_splitter", 120, workspace(), drag);
+    // The same drag moves 80 containers across their breakpoint together.
+    bench.run("containers_live", 120, docked(0, 80, 80), |live, _| {
+        live.tick(TICK)
     });
+    bench.run("containers_splitter", 120, docked(0, 80, 80), drag);
     bench.run("workspace_resize", 120, workspace(), |live, i| {
         live.tick(TICK);
         let swing = (i as f32 * 0.05).sin().abs() * 200.;
