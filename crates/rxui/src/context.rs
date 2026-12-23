@@ -555,6 +555,12 @@ impl<'a, T> ViewContext<'a, T> {
     pub fn frame_time(&self) -> std::time::Duration {
         self.runtime.frames.borrow().1
     }
+    /// Whether [`Self::frame_time`] is this frame's, rather than a time left over
+    /// from the frame before the input being handled.
+    #[cfg(feature = "layout")]
+    pub(crate) fn frame_fresh(&self) -> bool {
+        self.runtime.motion.get().fresh()
+    }
     /// Whether motion is reduced (`Runtime::set_reduce_motion`). Views can pick a
     /// gentler alternative; [`Self::animate`] already completes immediately then.
     /// Reading subscribes this mount to future preference changes.

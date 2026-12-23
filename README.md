@@ -166,7 +166,7 @@ Run any of the [examples](crates/rxui/examples) with
 | [Styling](docs/styling.md), [images](docs/images.md) and [compositing](docs/compositing.md) | Themes, pictures and group opacity |
 | [Animation](docs/animation.md) | Transitions, overlay motion, smooth scrolling, animated values and reduce motion |
 | [Custom elements](docs/custom-elements.md) | Leaves that measure, hit-test and paint themselves, and text input clients for custom editors |
-| [Standard controls](docs/controls.md) | Check boxes, switches, toggle buttons, radio groups, segmented controls, toolbars, sliders, progress, selects, tooltips, separators, badges and key caps |
+| [Standard controls](docs/controls.md) | Check boxes, switches, toggle buttons, radio groups, segmented controls, toolbars, sliders, progress, selects, tooltips, hover cards, separators, badges and key caps |
 | [Icons](docs/icons.md) | Built-in Lucide icons, application icons from SVG path data, and icon buttons |
 | [Overlays and commands](docs/overlays-and-commands.md) and [docking](docs/docking.md) | Menus, dialogs, shortcuts and dock layouts |
 | [Browser canvas host](docs/web.md) | Mounting a view on a WebGPU canvas, and the current limits |

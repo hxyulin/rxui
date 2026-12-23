@@ -70,7 +70,7 @@ past. Do not discard mount dirtiness when rendering is skipped. Repeatedly askin
 for a past deadline after successful evaluation intentionally schedules continuous
 work, so callers should stop requesting once their delayed action has happened.
 Tooltips request one fresh frame to establish entry time, then one deadline for
-the hover delay; waiting does not periodically evaluate their owning view.
+the hover delay, and hover cards one more for the close delay; waiting does not periodically evaluate their owning view.
 
 ## Timing and values
 

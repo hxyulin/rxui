@@ -37,6 +37,7 @@ mod disclosure;
 mod feedback;
 mod field;
 mod glyph;
+mod hover_card;
 mod list_view;
 mod matcher;
 mod number_field;
@@ -56,6 +57,9 @@ pub use feedback::{
     Callout, Toast, ToastAction, ToastDismiss, ToastPosition, Toasts, callout, toasts,
 };
 pub use field::{Field, field};
+pub use hover_card::{
+    HOVER_CLOSE_DELAY, HOVER_OPEN_DELAY, HoverArea, HoverCard, OpenCard, hover_card, hover_card_at,
+};
 pub use list_view::{
     ListItem, ListSelection, ListSelectionEvent, ListView, list_view, list_view_keyed,
 };
@@ -69,7 +73,7 @@ pub use slider::{Slider, SliderEvent, SliderPhase, slider};
 pub use small::{Badge, Separator, Tone, badge, kbd, separator};
 pub use toggle::{Toggle, checkbox, switch};
 pub use toolbar::{ToggleButton, ToggleContent, Toolbar, toggle_button, toolbar};
-pub use tooltip::{TOOLTIP_DELAY, tooltip};
+pub use tooltip::tooltip;
 
 #[cfg(test)]
 mod combobox_tests;
@@ -79,6 +83,8 @@ mod feedback_tests;
 mod forms_tests;
 #[cfg(all(test, feature = "rendering"))]
 mod gpu_tests;
+#[cfg(test)]
+mod hover_card_tests;
 #[cfg(test)]
 mod list_view_tests;
 #[cfg(test)]

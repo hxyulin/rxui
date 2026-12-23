@@ -2726,14 +2726,14 @@ impl<T: View> Ui<T> {
     /// Whether a visible node's clipped box, and a custom element's own hit test,
     /// contain the point.
     fn node_contains(n: &Node, point: [f32; 2]) -> bool {
-        // A corner overlay's root fills the viewport but only its surface is a target.
-        let corner = n
+        // A passive overlay's root fills the viewport but only its surface is a target.
+        let passive = n
             .element
             .input
             .as_ref()
             .and_then(|p| p.overlay.as_ref())
-            .is_some_and(|p| p.corner.is_some());
-        !corner
+            .is_some_and(|p| p.passive);
+        !passive
             && n.visible
             && n.bounds.contains(point)
             && n.clip_bounds.contains(point)

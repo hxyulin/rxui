@@ -619,7 +619,27 @@ impl View for Gallery {
                             button("Format")
                                 .on_click(cx.listener(|s, _, _| s.status = "Formatted".into())),
                             "Reformat the document with the selected language's rules",
-                        )),
+                        ))
+                        .child(hover_card(cx, button("fn parse"), |card| {
+                            let card = card.clone();
+                            let open = cx.listener(move |s, _: &LinkEvent, cx| {
+                                s.status = "Opened parse.rs".into();
+                                card.close(cx);
+                            });
+                            column()
+                                .width(280.)
+                                .gap(6.)
+                                .child(
+                                    label("fn parse(text: &str) -> Result<Tree>")
+                                        .font_family(FontFamily::Monospace)
+                                        .selectable(true),
+                                )
+                                .child(
+                                    label("Parses a document. The tree borrows nothing.")
+                                        .selectable(true),
+                                )
+                                .child(rich_text([link("parse.rs:12", open)]))
+                        })),
                 ),
         );
 

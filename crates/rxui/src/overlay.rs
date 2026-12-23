@@ -44,8 +44,27 @@ impl AnchorHandle {
 pub enum OverlayAnchor {
     /// Follow an element, including scrolling and resizing.
     Element(AnchorHandle),
+    /// Follow a rectangle inside an element, in logical units from its border-box
+    /// origin, such as a token in an editor or a point on a chart.
+    Area(AnchorHandle, Bounds),
     /// Fixed logical pointer/context-menu position.
     Point([f32; 2]),
+}
+impl OverlayAnchor {
+    /// The element this anchor follows.
+    pub(crate) fn handle(&self) -> Option<&AnchorHandle> {
+        match self {
+            Self::Element(handle) | Self::Area(handle, _) => Some(handle),
+            Self::Point(_) => None,
+        }
+    }
+    pub(crate) fn finite(&self) -> bool {
+        match self {
+            Self::Element(_) => true,
+            Self::Area(_, b) => [b.x, b.y, b.width, b.height].iter().all(|v| v.is_finite()),
+            Self::Point(p) => p.iter().all(|v| v.is_finite()),
+        }
+    }
 }
 impl From<AnchorHandle> for OverlayAnchor {
     fn from(h: AnchorHandle) -> Self {
@@ -101,6 +120,9 @@ pub(crate) struct Properties {
     pub modal: bool,
     pub autofocus: bool,
     pub dismiss: Option<Listener<DismissEvent>>,
+    /// Only the surface receives input: what is beneath the rest of the viewport
+    /// stays interactive and outside presses are left alone, as for a hover card.
+    pub passive: bool,
     /// A passive corner overlay, such as a toast: it stacks in its viewport
     /// corner, never takes focus, and leaves outside presses and Escape alone.
     pub corner: Option<crate::ToastPosition>,
@@ -156,6 +178,7 @@ impl Overlay {
                 modal,
                 autofocus: true,
                 dismiss: None,
+                passive: false,
                 corner: None,
             },
             transition: None,
@@ -174,10 +197,21 @@ impl Overlay {
                 modal: false,
                 autofocus: false,
                 dismiss: None,
+                passive: true,
                 corner: Some(position),
             },
             transition: None,
         }
+    }
+    /// Leaves input outside the surface to the window behind it.
+    pub(crate) fn passive(mut self) -> Self {
+        self.props.passive = true;
+        self
+    }
+    /// Changes the surface element.
+    pub(crate) fn surface(mut self, configure: impl FnOnce(Element) -> Element) -> Self {
+        self.surface = configure(self.surface);
+        self
     }
     /// Receives controlled dismissal proposals. Without a listener outside presses
     /// and Escape still stay within the overlay but do not remove it.
@@ -245,8 +279,7 @@ impl IntoElement for Overlay {
     fn into_element(mut self) -> Element {
         let key = self.surface.key.take();
         let mut root = stack().fill_width().fill_height();
-        // A corner overlay lets the window behind it receive input.
-        if self.props.corner.is_none() {
+        if !self.props.passive {
             root = root.pointer_events(PointerEvents::Block);
         }
         if self.props.modal {

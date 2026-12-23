@@ -2,7 +2,7 @@
 
 Status: check boxes, switches, radio groups, segmented controls, toggle buttons,
 toolbars, sliders, progress bars, spinners, selects, hover/keyboard-focus
-tooltips, separators, badges and key caps are implemented with the default
+tooltips, hover cards, separators, badges and key caps are implemented with the default
 layout feature.
 `rendering` paints their vector marks; `accessibility` publishes them through
 AccessKit. Every control is composed from existing primitives, so focus, input
@@ -243,7 +243,8 @@ loop or a helper function, need `select_keyed(cx, key)` with distinct keys.
 ## Tooltips
 
 `tooltip(cx, target, text)` wraps any element. After the pointer rests on the
-target, or keyboard focus rests in its subtree, for `TOOLTIP_DELAY` (600 ms) a small popover shows the text below the target,
+target, or keyboard focus rests in its subtree, for
+`HOVER_OPEN_DELAY` (600 ms), a small popover shows the text below the target,
 flipped above when there is no room. It hides when neither hover nor keyboard focus remains, on native deactivation, on any
 press or key press inside the target, on Escape, and when the target is hidden or
 scrolled out of view; a hidden tooltip returns after the pointer leaves and enters
@@ -258,10 +259,57 @@ already has one, and the popover is hidden from assistive technology.
 The wrapper takes over the target's flex and grid item properties (grow, shrink,
 basis, alignment, margins, insets, position, grid placement and percentage
 sizes) so the target keeps its place in the parent layout. Hover state is
-placement-local, keyed by call site, the target's key and the text; tooltips built
-in a loop should wrap keyed targets. The delay counts frames from the host clock:
-the first fresh frame after the pointer enters starts it, and the owning view is
-evaluated once per frame until the tooltip shows.
+placement-local, keyed by call site and the target's key; tooltips built in a loop
+should wrap keyed targets. The first fresh frame after the pointer enters starts
+the delay, and the owning view is evaluated once more at its deadline. A shown
+tooltip requests no frames.
+
+A tooltip is a [hover card](#hover-cards) that holds one line of text and takes no
+input.
+
+## Hover cards
+
+`hover_card(cx, target, |card| content)` shows arbitrary content the pointer can
+enter, such as type information, diagnostics or signal details:
+
+```rust
+hover_card(cx, button("motor.speed"), |card| {
+    let card = card.clone();
+    let open = cx.listener(move |view, _, cx| {
+        view.open_docs();
+        card.close(cx);
+    });
+    column().width(240.).gap(4.)
+        .child(label("motor.speed").text_role(TextRole::Subheading))
+        .child(label(format!("{} rpm", self.rpm)).selectable(true))
+        .child(button("Documentation").on_click(open))
+})
+```
+
+The card opens after the pointer, or keyboard focus, has rested on the target for
+`HOVER_OPEN_DELAY`. It closes `HOVER_CLOSE_DELAY` (300 ms) after both have left the
+target and the card, which leaves time to cross the gap. While the pointer or focus
+is inside, it stays open: content can scroll, text can be selected, and links and
+controls work. `content` runs only while the card is open. Its argument is an
+`OpenCard`; `card.close(cx)` closes the card from a link or button. A closed card,
+and an open one at rest, request no frames.
+
+Tab moves from the target into the card, and Escape inside it returns focus to the
+target. A press or another key on the target closes the card, as does scrolling the
+target out of view. Presses outside the card are not consumed.
+
+`hover_card_at(cx, target, hit, content)` serves parts of one element, such as
+editor tokens or chart points. `hit` maps a pointer position within the target to a
+`HoverArea`, a key and a rectangle, and the card is placed against that rectangle.
+Moving to another area keeps the card for the close delay, so the pointer can cross
+neighbors on its way in. Scrolling the target closes the card. Areas take no focus.
+For keyboard access, let a command open a
+[popover](overlays-and-commands.md#controlled-popovers-and-dialogs) with the same
+content at `OverlayAnchor::Area`.
+
+The target publishes the open card as the element it controls, and the card is a
+Group named by its target or by `.accessibility_label(...)`. Hovering does not reach
+every user, so describe the target when the card says something it does not.
 
 ## Separators
 
@@ -397,7 +445,7 @@ select chevron and the selected option's check are [icons](icons.md).
 - Spinners and animated indeterminate bars re-evaluate their owning view every
   frame unless reduced motion is enabled.
 - Indicators and paddings do not follow compact metrics.
-- Tooltip delay, placement and the select list's maximum height are fixed.
+- Tooltip and hover card delays, tooltip placement and the select list's maximum height are fixed.
 - No tooltip "warm-up" (an immediate tooltip when moving between targets).
 
 ## Verification
@@ -414,6 +462,8 @@ controls relationships, timed multi-character type-ahead in both states,
 Enter/Escape/Tab, hover and click choice, disabled options and consumed outside
 presses; tooltip delay by frame clock, focus preservation, pointer transparency,
 press/Escape/leave hiding and description publication; tooltip layout adoption;
+hover card delays, entering, scrolling, selection, links, area anchors, keyboard
+entry and dismissal, and frame requests;
 and preset contrast. Toolbar tests cover arrow keys, Home and End, wrapping,
 skipped separators and disabled items, the hand-off from a segmented control,
 Tab entering once and remembering the last item from keys and clicks, the

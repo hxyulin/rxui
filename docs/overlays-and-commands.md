@@ -91,6 +91,10 @@ through a prepared `Ui`; none of this requires a native window or GPU.
 Bind `AnchorHandle::new()` with `.anchor_handle(handle.clone())` on any element.
 `popover(handle, content)` follows its window-local border bounds.
 `popover([x, y], content)` uses a logical point, suitable for context menus.
+`popover(OverlayAnchor::Area(handle, bounds), content)` follows a rectangle inside an
+element, in logical units from its border-box origin, such as the token at an
+editor's caret. It is unavailable while that rectangle is scrolled out of view.
+[Hover cards](controls.md#hover-cards) are popovers that open and close by themselves.
 `modal(content)` centers a dialog in the viewport. Mount overlays conditionally
 while open and give them stable keys:
 

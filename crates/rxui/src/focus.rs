@@ -285,6 +285,17 @@ impl<T: View> Ui<T> {
             if state.keyboard != self.keyboard_modality
                 || !state.path.iter().any(|(old, _)| id == old)
             {
+                // Focus that left and came back before anyone was told, as when a
+                // closing overlay returns it to its owner, did not change here.
+                let left = state
+                    .notifications
+                    .iter()
+                    .position(|(_, e)| e.target == *id && !e.focused);
+                if let Some(left) = left
+                    && state.notifications.remove(left).1.keyboard == self.keyboard_modality
+                {
+                    continue;
+                }
                 state.notifications.push((
                     listener.clone(),
                     crate::FocusEvent {

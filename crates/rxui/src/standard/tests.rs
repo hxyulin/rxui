@@ -611,9 +611,9 @@ fn tooltips_appear_after_the_hover_delay_without_focus_or_blocking_input() {
     assert!(h.shown("tooltip").is_none());
     assert!(h.r.animation_frame_requested());
     h.frame(1_000);
-    h.frame(1_000 + TOOLTIP_DELAY.as_millis() as u64 / 2);
+    h.frame(1_000 + HOVER_OPEN_DELAY.as_millis() as u64 / 2);
     assert!(h.shown("tooltip").is_none());
-    h.frame(1_000 + TOOLTIP_DELAY.as_millis() as u64);
+    h.frame(1_000 + HOVER_OPEN_DELAY.as_millis() as u64);
     let tip = h.id("tooltip");
     let info = h.ui.element(tip).unwrap();
     assert!(info.viewport_overlay);
@@ -621,7 +621,7 @@ fn tooltips_appear_after_the_hover_delay_without_focus_or_blocking_input() {
     assert!(h.ui.semantic_node(tip).is_none());
     assert_eq!(h.ui.focused_element(), focus);
     // Its enter motion and the hover transition settle, then frames stop.
-    h.frame(1_000 + TOOLTIP_DELAY.as_millis() as u64 + 1_000);
+    h.frame(1_000 + HOVER_OPEN_DELAY.as_millis() as u64 + 1_000);
     assert!(h.shown("tooltip").is_some());
     assert!(!h.r.animation_frame_requested() && !h.ui.is_animating());
 
@@ -1098,7 +1098,7 @@ fn tooltip_deadline_wait_is_idle_and_cancels_on_leave_suppression_and_unmount() 
     assert!(r.animation_frame_requested()); // Need fresh entry time.
     r.begin_frame(ms(16));
     ui.prepare(&mut r, [800., 600.], &mut Measure).unwrap();
-    assert_eq!(ui.next_wakeup(&r), Some(ms(16) + TOOLTIP_DELAY));
+    assert_eq!(ui.next_wakeup(&r), Some(ms(16) + HOVER_OPEN_DELAY));
     assert!(!r.animation_frame_requested());
     let before = ui.stats();
     for frame in 2..=30 {
@@ -1111,7 +1111,7 @@ fn tooltip_deadline_wait_is_idle_and_cancels_on_leave_suppression_and_unmount() 
     );
     assert_eq!(ui.stats().reused_nodes, before.reused_nodes);
     assert_eq!(ui.stats().layout_passes, before.layout_passes);
-    assert!(r.begin_frame(ms(16) + TOOLTIP_DELAY));
+    assert!(r.begin_frame(ms(16) + HOVER_OPEN_DELAY));
     ui.prepare(&mut r, [800., 600.], &mut Measure).unwrap();
     assert!(ui.elements().any(|e| e.key == Some(&Key::from("tooltip"))));
     assert_eq!(r.next_wakeup(), None);

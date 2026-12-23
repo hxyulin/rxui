@@ -298,9 +298,9 @@ pub use semantics::{
 #[cfg(feature = "layout")]
 pub use standard::{
     Badge, Choice, ChoiceEvent, ProgressBar, RadioGroup, Segmented, Select, Separator, Slider,
-    SliderEvent, SliderPhase, TOOLTIP_DELAY, Toggle, ToggleButton, ToggleContent, ToggleEvent,
-    Tone, Toolbar, badge, checkbox, choice, kbd, progress_bar, radio_group, segmented, select,
-    select_keyed, separator, slider, spinner, switch, toggle_button, toolbar, tooltip,
+    SliderEvent, SliderPhase, Toggle, ToggleButton, ToggleContent, ToggleEvent, Tone, Toolbar,
+    badge, checkbox, choice, kbd, progress_bar, radio_group, segmented, select, select_keyed,
+    separator, slider, spinner, switch, toggle_button, toolbar, tooltip,
 };
 #[cfg(feature = "layout")]
 pub use standard::{
@@ -312,6 +312,10 @@ pub use standard::{
 pub use standard::{
     ChooseEvent, ComboItem, Combobox, FuzzyMatcher, Match, Matcher, PassthroughMatcher, QueryEvent,
     SubstringMatcher, combobox, combobox_keyed,
+};
+#[cfg(feature = "layout")]
+pub use standard::{
+    HOVER_CLOSE_DELAY, HOVER_OPEN_DELAY, HoverArea, HoverCard, OpenCard, hover_card, hover_card_at,
 };
 #[cfg(feature = "layout")]
 pub use standard::{
@@ -446,6 +450,7 @@ pub mod prelude {
     pub use crate::{
         FontFace, LinkEvent, SubmitShortcut, TextSpan, link, rich_text, span, text_area,
     };
+    pub use crate::{HoverArea, HoverCard, OpenCard, hover_card, hover_card_at};
     pub use crate::{ImeCancelReason, ImeEvent, ImeInput, TextInsertInput, TextInsertSource};
     pub use crate::{
         ListItem, ListSelection, ListSelectionEvent, ListView, list_view, list_view_keyed,

@@ -59,10 +59,10 @@ impl<T: View> Ui<T> {
             s.roots.iter().any(|id| {
                 self.nodes.get(id).is_some_and(|n| !n.visible)
                     && !s.unavailable.contains(id)
-                    && matches!(
-                        self.overlay_properties(*id).and_then(|p| p.anchor.as_ref()),
-                        Some(OverlayAnchor::Element(_))
-                    )
+                    && self
+                        .overlay_properties(*id)
+                        .and_then(|p| p.anchor.as_ref()?.handle())
+                        .is_some()
             })
         })
     }
@@ -131,6 +131,33 @@ impl<T: View> Ui<T> {
         let clipped = node.bounds.intersection(node.clip_bounds);
         (node.visible && !node.inert && clipped.width > 0. && clipped.height > 0.)
             .then_some(node.bounds)
+    }
+    /// Window bounds an overlay is placed against, unless they are unavailable.
+    pub(super) fn anchor_rect(&self, anchor: &OverlayAnchor) -> Option<Bounds> {
+        match anchor {
+            OverlayAnchor::Point(p) => Some(Bounds {
+                x: p[0],
+                y: p[1],
+                width: 0.,
+                height: 0.,
+            }),
+            OverlayAnchor::Element(handle) => self.anchor_geometry(handle),
+            OverlayAnchor::Area(handle, area) => {
+                let element = self.anchor_geometry(handle)?;
+                let clip = self.nodes[&self.anchor_node(handle)?].clip_bounds;
+                let area = Bounds {
+                    x: element.x + area.x,
+                    y: element.y + area.y,
+                    ..*area
+                };
+                // An empty area, such as a caret or a chart point, can still be visible.
+                let visible = area.x <= clip.x + clip.width
+                    && area.x + area.width >= clip.x
+                    && area.y <= clip.y + clip.height
+                    && area.y + area.height >= clip.y;
+                visible.then_some(area)
+            }
+        }
     }
     pub(super) fn collect_overlays(
         &mut self,
@@ -221,17 +248,15 @@ impl<T: View> Ui<T> {
                 .is_none_or(|p| self.nodes[&p].visible && !self.nodes[&p].inert);
             let anchor = match &props.anchor {
                 None => None,
-                Some(OverlayAnchor::Point(p)) => Some(Bounds {
-                    x: p[0],
-                    y: p[1],
-                    width: 0.,
-                    height: 0.,
-                }),
-                Some(OverlayAnchor::Element(h)) => {
-                    if self.anchor_node(h).is_some_and(|id| self.within(id, root)) {
+                Some(anchor) => {
+                    if anchor
+                        .handle()
+                        .and_then(|h| self.anchor_node(h))
+                        .is_some_and(|id| self.within(id, root))
+                    {
                         return Err(UiError::InvalidOverlay);
                     }
-                    let bounds = self.anchor_geometry(h);
+                    let bounds = self.anchor_rect(anchor);
                     visible &= bounds.is_some();
                     bounds
                 }
@@ -276,14 +301,12 @@ impl<T: View> Ui<T> {
         for id in &state.roots {
             let node = &self.nodes[id];
             if !node.visible
-                && matches!(
-                    node.element
-                        .input
-                        .as_ref()
-                        .and_then(|p| p.overlay.as_ref())
-                        .and_then(|p| p.anchor.as_ref()),
-                    Some(OverlayAnchor::Element(_))
-                )
+                && node
+                    .element
+                    .input
+                    .as_ref()
+                    .and_then(|p| p.overlay.as_ref()?.anchor.as_ref()?.handle())
+                    .is_some()
                 && state.unavailable.insert(*id)
             {
                 notify.push(*id);
@@ -325,14 +348,12 @@ impl<T: View> Ui<T> {
                 .focused
                 .or(fallback)
                 .filter(|focus| self.enabled_unconfined(*focus) && !self.within(*focus, id))
-                .or_else(
-                    || match self.overlay_properties(id).and_then(|p| p.anchor.as_ref()) {
-                        Some(OverlayAnchor::Element(handle)) => self
-                            .anchor_node(handle)
-                            .filter(|anchor| self.enabled_unconfined(*anchor)),
-                        _ => None,
-                    },
-                );
+                .or_else(|| {
+                    self.overlay_properties(id)
+                        .and_then(|p| p.anchor.as_ref()?.handle())
+                        .and_then(|handle| self.anchor_node(handle))
+                        .filter(|anchor| self.enabled_unconfined(*anchor))
+                });
             opened.push(Opened {
                 id,
                 previous,
@@ -362,7 +383,7 @@ impl<T: View> Ui<T> {
                     && !self.nodes[id].inert
                     && self
                         .overlay_properties(*id)
-                        .is_some_and(|p| p.corner.is_none())
+                        .is_some_and(|p| p.corner.is_none() && !(pointer && p.passive))
                     && self.modal_allows(*id)
                     && (!pointer || self.pointer_allowed(*id))
             })
@@ -394,7 +415,11 @@ impl<T: View> Ui<T> {
             return Ok(Default::default());
         };
         let surface = self.nodes[&root].children[0];
-        if !self.nodes[&surface].bounds.contains(self.input.position) {
+        // A card or submenu opened from this overlay may extend past its surface.
+        let nested = self
+            .pointer_target(self.input.position)
+            .is_some_and(|hit| hit != root && self.within(hit, root));
+        if !nested && !self.nodes[&surface].bounds.contains(self.input.position) {
             self.cancel_capture(crate::PointerCancelReason::Host);
             self.pressed = None;
             return Ok(crate::InputResult {

@@ -20,14 +20,21 @@ version may contain breaking changes. The independently versioned
   [headless testing](docs/application.md#headless-testing).
 - `TestUi::settle`, `is_visible`, `focused_key` and `clipped_controls`, with
   `Ui::clipped_controls` and `ElementInfo::visible_bounds` behind them.
+- `hover_card` and `hover_card_at`: popups with any content that the pointer and
+  Tab can enter, anchored to an element or to an area within one, such as an editor
+  token or a chart point. See [docs/controls.md](docs/controls.md#hover-cards).
+- `OverlayAnchor::Area` places a popover against a rectangle inside an element.
 
 ### Changed
 
 - `TestUi` has a second type parameter for its text measurement. It defaults to
   `UiPainter` with the `rendering` feature, so `TestUi<T>` keeps its meaning.
+- **Breaking:** `TOOLTIP_DELAY` is now `HOVER_OPEN_DELAY`, which hover cards share.
 
 ### Fixed
 
+- Focus that a closing popover returns to its owner no longer notifies that owner's
+  focus listeners as a fresh entry.
 - `rxui-draw` compiles for `wasm32`: upload buffers are released after submitted
   work completes without requiring them to be `Send`.
 

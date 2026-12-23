@@ -247,3 +247,8 @@ Tooltips use these notifications to show after the same 600 ms delay on keyboard
 focus as on hover. Presses, keys and Escape suppress the tooltip until a fresh
 hover/focus entry. Tooltips remain nonfocusable, transparent to pointer input and
 hidden from assistive technology; the target retains its accessible description.
+[Hover cards](controls.md#hover-cards) share the delay, but Tab enters them and they
+stay open while they hold focus.
+
+Focus that leaves an element and returns before preparation delivers the
+notifications, as when a closing popover restores it, notifies neither change.

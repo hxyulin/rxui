@@ -1470,7 +1470,7 @@ impl Element {
                     || p.gap < 0.
                     || !p.margin.is_finite()
                     || p.margin < 0.
-                    || matches!(&p.anchor, Some(crate::OverlayAnchor::Point(point)) if point.iter().any(|n| !n.is_finite())))
+                    || p.anchor.as_ref().is_some_and(|a| !a.finite()))
             {
                 return Err(UiError::InvalidOverlay);
             }

@@ -498,14 +498,13 @@ impl<T: View> Ui<T> {
             Some(_) => return [0., -distance],
             None => {}
         }
-        let anchor = match &props.anchor {
-            None => return [0.; 2],
-            Some(crate::OverlayAnchor::Point(p)) => [p[0], p[1]],
-            Some(crate::OverlayAnchor::Element(handle)) => match self.anchor_bounds(handle) {
-                Some(b) => [b.x + b.width * 0.5, b.y + b.height * 0.5],
-                None => return [0.; 2],
-            },
+        let Some(anchor) = props.anchor.as_ref().and_then(|a| self.anchor_rect(a)) else {
+            return [0.; 2];
         };
+        let anchor = [
+            anchor.x + anchor.width * 0.5,
+            anchor.y + anchor.height * 0.5,
+        ];
         let Some(surface) = self.nodes[&id]
             .children
             .first()
