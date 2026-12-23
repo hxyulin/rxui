@@ -39,6 +39,10 @@ struct TextResource {
     buffer: TextBuffer,
     prepared: Option<PreparedText>,
     prepared_layout: Option<Arc<TextLayout>>,
+    /// Source text hidden by the prepared layout.
+    prepared_cut: Option<ellipsis::Cut>,
+    /// Source text hidden by the latest layout.
+    cut: Option<ellipsis::Cut>,
     raster_scale: f32,
     raster_phase: Option<[f32; 2]>,
     prepared_width: f32,
@@ -169,97 +173,12 @@ impl TextResource {
         request: TextRequest<'_>,
         offset: usize,
     ) -> Result<Arc<TextLayout>, UiError> {
-        let truncated = self.ellipsized(fonts, families, request, offset)?;
-        let request = TextRequest {
-            text: truncated.as_ref().map_or(request.text, |t| t.0.as_str()),
-            spans: truncated.as_ref().map_or(request.spans, |t| t.1.as_slice()),
-            ..request
-        };
+        let shown = self.shorten(fonts, families, request)?;
+        self.cut = shown.as_ref().map(|s| s.cut);
+        let request = shown.as_ref().map_or(request, |s| s.request(request));
         self.configure(request, families, offset)?;
         self.buffer.set_width(text_width(request.width))?;
         Ok(self.buffer.layout(fonts)?)
-    }
-    /// Choose the same grapheme-safe display text for measurement and painting.
-    fn ellipsized(
-        &mut self,
-        fonts: &mut TextSystem,
-        families: &FamilyMap,
-        request: TextRequest<'_>,
-        offset: usize,
-    ) -> Result<Option<(String, Vec<crate::ResolvedSpan>)>, UiError> {
-        if request.single_line || request.style.overflow != crate::TextOverflow::Ellipsis {
-            return Ok(None);
-        }
-        use unicode_segmentation::UnicodeSegmentation;
-        let end = request
-            .text
-            .find(['\n', '\r', '\u{2028}', '\u{2029}'])
-            .unwrap_or(request.text.len());
-        let line = &request.text[..end];
-        let width = text_width(request.width).unwrap_or(f32::INFINITY);
-        // Probe without alignment or a wrapping constraint; the final layout still
-        // uses the requested alignment and width.
-        self.configure(
-            TextRequest {
-                text: line,
-                ..request
-            },
-            families,
-            offset,
-        )?;
-        if end == request.text.len() && self.buffer.measure(fonts, None)?[0] <= width {
-            return Ok(None);
-        }
-        let boundaries: Vec<_> = line
-            .grapheme_indices(true)
-            .map(|(i, _)| i)
-            .chain(std::iter::once(line.len()))
-            .collect();
-        let candidate = |end: usize| format!("{}…", &line[..end]);
-        let finish = |text: String, end: usize| {
-            let spans = request
-                .spans
-                .iter()
-                .filter_map(|span| {
-                    let mut span = span.clone();
-                    span.range.end = span.range.end.min(offset + end);
-                    (span.range.start < span.range.end).then_some(span)
-                })
-                .collect();
-            Some((text, spans))
-        };
-        self.configure(
-            TextRequest {
-                text: "…",
-                spans: &[],
-                ..request
-            },
-            families,
-            offset,
-        )?;
-        if self.buffer.measure(fonts, None)?[0] > width {
-            return Ok(finish(String::new(), 0));
-        }
-        let (mut low, mut high) = (0, boundaries.len());
-        while low + 1 < high {
-            let mid = low + (high - low) / 2;
-            let (text, spans) = finish(candidate(boundaries[mid]), boundaries[mid]).unwrap();
-            self.configure(
-                TextRequest {
-                    text: &text,
-                    spans: &spans,
-                    ..request
-                },
-                families,
-                offset,
-            )?;
-            if self.buffer.measure(fonts, None)?[0] <= width {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        Ok(finish(candidate(boundaries[low]), boundaries[low]))
     }
     /// Whether this text uses paragraph chunks, deciding again when its revision
     /// changes. Single-line text never does.
@@ -308,7 +227,7 @@ impl TextResource {
                 .prepared_layout
                 .as_ref()
                 .ok_or(UiError::InvalidGeometry)?
-                .selection_rects(range)?
+                .selection_rects(self.prepared_cut.map_or(range.clone(), |c| c.shown(range)))?
                 .map(|r| (r, 0))
                 .collect()),
         }
@@ -343,12 +262,8 @@ impl TextResource {
         request: TextRequest<'_>,
         offset: usize,
     ) -> Result<[f32; 2], UiError> {
-        let truncated = self.ellipsized(fonts, families, request, offset)?;
-        let request = TextRequest {
-            text: truncated.as_ref().map_or(request.text, |t| t.0.as_str()),
-            spans: truncated.as_ref().map_or(request.spans, |t| t.1.as_slice()),
-            ..request
-        };
+        let shown = self.shorten(fonts, families, request)?;
+        let request = shown.as_ref().map_or(request, |s| s.request(request));
         self.configure(request, families, offset)?;
         Ok(self.buffer.measure(fonts, text_width(request.width))?)
     }
@@ -828,6 +743,8 @@ impl UiPainter {
                 resource.raster_phase = Some(phase);
                 resource.prepared_width = width;
             }
+            // Hidden text can change while the layout stays the same.
+            resource.prepared_cut = resource.cut;
             resource.prepared_revision = request.revision;
             resource.font_generation = self.generation;
             atlas_full |= resource.atlas_full();
@@ -1888,20 +1805,47 @@ fn physical_clip(
     [left, top, right - left, bottom - top]
 }
 /// Geometry for interaction queries: one layout, or stacked paragraph chunks.
+/// Offsets are in the source text, also when the layout shows a shortened one.
 enum Query<'a> {
-    Single(Arc<TextLayout>),
+    Single(Arc<TextLayout>, Option<ellipsis::Cut>),
     Chunked(&'a chunks::Chunks),
+}
+fn to_source(
+    cut: &Option<ellipsis::Cut>,
+    position: rxui_draw::TextPosition,
+) -> rxui_draw::TextPosition {
+    rxui_draw::TextPosition {
+        byte_offset: cut.map_or(position.byte_offset, |c| c.source(position.byte_offset)),
+        ..position
+    }
+}
+/// Hidden offsets map to the end of the ellipsis.
+fn to_shown(
+    cut: &Option<ellipsis::Cut>,
+    position: rxui_draw::TextPosition,
+) -> rxui_draw::TextPosition {
+    let at = position.byte_offset;
+    rxui_draw::TextPosition {
+        byte_offset: cut.map_or(at, |c| c.shown(at..at).start),
+        ..position
+    }
 }
 impl Query<'_> {
     fn hit_test(&self, point: [f32; 2]) -> Option<rxui_draw::TextPosition> {
         match self {
-            Self::Single(layout) => layout.hit_test(point),
+            Self::Single(layout, cut) => layout.hit_test(point).map(|p| to_source(cut, p)),
             Self::Chunked(chunks) => chunks.hit_test(point),
         }
     }
     fn caret(&self, position: rxui_draw::TextPosition) -> Option<rxui_draw::TextCaret> {
         match self {
-            Self::Single(layout) => layout.caret(position),
+            Self::Single(layout, cut) => {
+                let caret = layout.caret(to_shown(cut, position))?;
+                Some(rxui_draw::TextCaret {
+                    position: to_source(cut, caret.position),
+                    ..caret
+                })
+            }
             Self::Chunked(chunks) => chunks.caret(position),
         }
     }
@@ -1911,13 +1855,17 @@ impl Query<'_> {
         right: bool,
     ) -> Option<rxui_draw::TextPosition> {
         match self {
-            Self::Single(layout) => layout.visual_neighbor(position, right),
+            Self::Single(layout, cut) => layout
+                .visual_neighbor(to_shown(cut, position), right)
+                .map(|p| to_source(cut, p)),
             Self::Chunked(chunks) => chunks.neighbor(position, right),
         }
     }
     fn selection_rects(&self, range: std::ops::Range<usize>) -> Result<Vec<Rect>, UiError> {
         Ok(match self {
-            Self::Single(layout) => layout.selection_rects(range)?.collect(),
+            Self::Single(layout, cut) => layout
+                .selection_rects(cut.map_or(range.clone(), |c| c.shown(range)))?
+                .collect(),
             Self::Chunked(chunks) => chunks
                 .selection_rects(range)?
                 .into_iter()
@@ -1943,13 +1891,10 @@ impl UiPainter {
             && request.width == TextWidth::Available(resource.prepared_width)
             && let Some(layout) = &resource.prepared_layout
         {
-            return Ok(Query::Single(layout.clone()));
+            return Ok(Query::Single(layout.clone(), resource.prepared_cut));
         }
-        Ok(Query::Single(resource.layout(
-            &mut self.fonts,
-            &self.families,
-            request,
-        )?))
+        let layout = resource.layout(&mut self.fonts, &self.families, request)?;
+        Ok(Query::Single(layout, resource.cut))
     }
 }
 impl TextMeasure for UiPainter {
@@ -3666,6 +3611,8 @@ mod composition;
 
 #[path = "text_chunks.rs"]
 mod chunks;
+#[path = "text_ellipsis.rs"]
+mod ellipsis;
 pub use composition::{ComposedUi, LayerStats};
 
 #[cfg(test)]

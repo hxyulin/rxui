@@ -110,6 +110,9 @@ link span keeps its index but is never hit, focused or published.
 - `Ui::hovered_link()` reports the element and link under the pointer. A hovered
   link shows `Cursor::Pointer`, also over selectable text. Another element's pointer
   capture or a selection drag keeps its own cursor.
+- When `text_overflow` hides part of the text, link rectangles cover only the
+  shown part. A link that is hidden completely has no pointer target. It keeps its
+  Tab stop and its Link node, whose bounds are the element's content box.
 - Hover and press only change paint. The hovered link's glyphs and decorations are
   drawn again in `ThemeColor::AccentHover`, and the pressed link's in
   `AccentPressed`, clipped to the link's rectangles, the same way the selection

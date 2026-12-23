@@ -908,6 +908,47 @@ mod gpu {
         }
         count
     }
+    struct Cut;
+    impl View for Cut {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let open = cx.listener(|_, _: &LinkEvent, _| {});
+            rich_text([
+                link("first", open.clone()),
+                span(" then a long caption before the "),
+                link("last", open),
+            ])
+            .key("cut")
+            .width(100.)
+            .text_overflow(TextOverflow::Ellipsis)
+        }
+    }
+    #[test]
+    #[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+    fn links_hidden_by_an_ellipsis_keep_their_semantics() {
+        let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let mut test = TestUi::new(&graphics, [320, 64], Cut).unwrap();
+        test.painter_mut()
+            .fonts_mut()
+            .load_font(include_bytes!("fonts/SourceSans3-Regular.otf"))
+            .unwrap();
+        test.render().unwrap();
+        let element = test.element("cut").unwrap().unwrap();
+        let (id, content) = (element.id, element.content_bounds);
+        let links: Vec<_> = test.ui().semantic_links(id).collect();
+        assert!(links[0].bounds.width > 20. && links[0].bounds.width < 50.);
+        // Without shown text, the link's bounds are the element's content box.
+        assert_eq!(links[1].bounds, content);
+        assert_eq!(links[1].name, "last");
+        let node = test.ui().semantic_node(id).unwrap();
+        assert_eq!(
+            node.value,
+            Some("first then a long caption before the last")
+        );
+        // The hidden link still takes focus; drawing its empty ring is not an error.
+        test.parts().1.focus(id);
+        test.parts().1.focus_next(true);
+        test.render().unwrap();
+    }
     #[test]
     #[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
     fn shaped_links_hit_test_recolor_on_hover_and_ring_their_text() {
