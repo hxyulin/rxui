@@ -28,6 +28,12 @@ this.task = Some(cx.spawn(async move {
 }));
 ```
 
+A timer can fire late. On macOS 27.2 an 8 ms wait took 12 ms and a 16 ms wait 24 ms, at
+every thread priority. A display fed by a 16 ms timer therefore updates about 40 times a
+second. To keep up with a 120 Hz display, wait 4 ms or less, or wake when data arrives,
+and take all data that is due at each wake. For motion that depends only on time, use
+[`request_animation_frame`](animation.md) instead of a timer.
+
 `Context<T>::spawn` binds completion weakly to the current entity. Its callback
 is `FnOnce(&mut T, TaskResult<R>, &mut Context<T>)`. `AppContext::spawn` is scoped
 to the runtime instead; its callback receives `TaskResult<R>` and AppContext.

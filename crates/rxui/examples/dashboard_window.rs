@@ -1,5 +1,5 @@
 //! A dense live dashboard: signals and settings in narrow side panels, charts over a
-//! table of values, all fed 60 times a second by simulated samples.
+//! table of values, all fed 250 times a second by simulated samples.
 use rxui::{
     CustomElement, Element, ElementInfo, UiError, custom,
     drawing::{LineCap, LineDraw, PaintSession},
@@ -14,9 +14,10 @@ use std::{
 
 const SIGNALS: usize = 60;
 const CHARTS: usize = 4;
-const TICK: Duration = Duration::from_millis(16);
+/// Shorter than a frame at 120 Hz, even when macOS delivers the timer 50% late.
+const TICK: Duration = Duration::from_millis(4);
 /// Samples across a chart.
-const SHOWN: usize = 240;
+const SHOWN: usize = 500;
 
 struct ToggleRun;
 impl Command for ToggleRun {}
@@ -101,7 +102,7 @@ impl Dashboard {
     }
     fn sample(&mut self) {
         self.ticks += 1;
-        let time = self.ticks as f32 / 60.;
+        let time = self.ticks as f32 * TICK.as_secs_f32();
         for (index, history) in self.history.iter_mut().enumerate() {
             let speed = 1. + index as f32 * 0.13;
             let value = (time * speed).sin() * 0.7 + (time * speed * 7.3).sin() * 0.2;
