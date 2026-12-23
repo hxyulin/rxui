@@ -311,9 +311,10 @@ pub enum SemanticAction {
     /// Use the same button listener as pointer/keyboard activation, or the element's
     /// `on_semantic_action` listener.
     Activate(ElementId),
-    /// Expand a mounted disclosure through its semantic listener.
+    /// Expand a collapsed element through its semantic listener, or by activating it
+    /// when it is a button.
     Expand(ElementId),
-    /// Collapse a mounted disclosure through its semantic listener.
+    /// Collapse an expanded element, the same way as `Expand`.
     Collapse(ElementId),
     /// Select a mounted collection item (distinct from text SetSelection).
     Select(ElementId),

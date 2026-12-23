@@ -905,11 +905,7 @@ impl<T: View> State<T> {
         let held = std::mem::take(&mut self.buttons);
         self.clicks = None;
         let mut changed = false;
-        for button in [
-            PointerButton::Primary,
-            PointerButton::Secondary,
-            PointerButton::Middle,
-        ] {
+        for button in PointerButton::ALL {
             if held.contains(button) {
                 changed |= self.ui.pointer(
                     &mut self.runtime,

@@ -98,8 +98,13 @@ containers animate only steps. Custom hosts call `Ui::wheel` for precise deltas 
 `Ui::wheel_with_source` for steps; `Ui::scroll` remains the direct default
 scrolling alone.
 
-Capture is per UI and covers one mouse gesture with primary, secondary or middle
-buttons. It routes events delivered by the host; it is not an OS-wide drag session,
+`PointerButton` covers the primary, secondary, middle, back and forward buttons.
+Back and forward presses route like the others and have no default action, so a
+root `on_pointer_down` listener can navigate history. The native host drops any
+further buttons. In the browser, back and forward stay with the page's own history
+and do not reach views.
+
+Capture is per UI and covers one mouse gesture with any of those buttons. It routes events delivered by the host; it is not an OS-wide drag session,
 touch/pen API, drag-and-drop data transfer, or cross-window capture service. Dragging
 within a window is the capture pattern above: capture on press, follow
 `drag_delta()` on motion, and finish on release or cancellation. Native file drops
@@ -302,8 +307,7 @@ PrintScreen, ContextMenu and function keys now have typed `KeyboardKey` variants
 instead of `Other` strings. Existing `KeyEvent` literals must supply `physical_key`;
 use `Default::default()` when the host has no physical identity.
 
-`WindowInput` tracks physical keys and RXUI's supported primary, secondary and
-middle pointer buttons. Native deactivation drains the held state, sends key-up
+`WindowInput` tracks physical keys and the buttons in `PointerButton::ALL`. Native deactivation drains the held state, sends key-up
 and `PointerEvent::CancelledUp` for held buttons, cancels pointer gestures and then
 calls `Ui::set_active(false)`. Cancelled button releases reach the capture owner
 without clicking controls or committing a gesture; the following cancellation

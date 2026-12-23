@@ -11,7 +11,7 @@ use rxui_host::{
     WindowMetrics,
     winit::{
         dpi::{LogicalPosition, LogicalSize},
-        event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
+        event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
         keyboard::{Key, ModifiersState, NamedKey},
         window::Window,
     },
@@ -364,15 +364,13 @@ impl WindowInput {
             WindowEvent::CursorLeft { .. } => {
                 changed = ui.pointer(runtime, PointerEvent::Left, painter, false, 1)?
             }
-            WindowEvent::MouseInput { state, button, .. }
-                if matches!(
-                    button,
-                    MouseButton::Left | MouseButton::Right | MouseButton::Middle
-                ) =>
-            {
+            WindowEvent::MouseInput { state, button, .. } => {
+                let Some(button) = input_button(*button) else {
+                    return Ok(false);
+                };
                 let position = self.cursor_position(scale);
                 let pressed = *state == ElementState::Pressed;
-                let count = if pressed && *button == MouseButton::Left {
+                let count = if pressed && button == PointerButton::Primary {
                     self.clicks
                         .press(Instant::now(), position, ui.hit_test(position))
                 } else {
@@ -380,11 +378,11 @@ impl WindowInput {
                 };
                 // A drag region moves the window instead of reaching the UI, like a
                 // native title bar; focus and capture stay where they were.
-                if pressed && *button == MouseButton::Left && ui.window_drag_region_at(position) {
+                if pressed && button == PointerButton::Primary && ui.window_drag_region_at(position)
+                {
                     self.window_drag = Some(count);
                     return Ok(false);
                 }
-                let button = input_button(*button);
                 if !self.active || (!pressed && !self.buttons.contains(button)) {
                     return Ok(false);
                 }
@@ -433,11 +431,7 @@ impl WindowInput {
                     for key in keys {
                         released(ui.key(runtime, key).map(|result| result.changed));
                     }
-                    for button in [
-                        PointerButton::Primary,
-                        PointerButton::Secondary,
-                        PointerButton::Middle,
-                    ] {
+                    for button in PointerButton::ALL {
                         if buttons.contains(button) {
                             released(ui.pointer(
                                 runtime,
@@ -678,7 +672,10 @@ fn discard_marked_text(window: &Window) {
 mod tests {
     use super::*;
     use rxui_draw::GraphicsContext;
-    use rxui_host::winit::{dpi::PhysicalSize, event::Modifiers};
+    use rxui_host::winit::{
+        dpi::PhysicalSize,
+        event::{Modifiers, MouseButton},
+    };
 
     fn press() -> KeyEvent {
         KeyEvent {
@@ -714,7 +711,13 @@ mod tests {
             },
         );
         assert_eq!(input.cursor_position(2.), point);
-        for button in [MouseButton::Right, MouseButton::Middle, MouseButton::Left] {
+        for button in [
+            MouseButton::Right,
+            MouseButton::Middle,
+            MouseButton::Back,
+            MouseButton::Forward,
+            MouseButton::Left,
+        ] {
             for state in [ElementState::Pressed, ElementState::Released] {
                 send(
                     &mut input,
@@ -725,7 +728,7 @@ mod tests {
                     },
                 );
                 assert_eq!(
-                    input.buttons.contains(input_button(button)),
+                    input.buttons.contains(input_button(button).unwrap()),
                     state == ElementState::Pressed
                 );
             }
@@ -800,11 +803,7 @@ mod tests {
             },
             false,
         );
-        for button in [
-            PointerButton::Primary,
-            PointerButton::Secondary,
-            PointerButton::Middle,
-        ] {
+        for button in PointerButton::ALL {
             input.buttons.set(button, true);
         }
         assert!(matches!(
@@ -824,7 +823,9 @@ mod tests {
                 "KeyA",
                 "Some(Primary)",
                 "Some(Secondary)",
-                "Some(Middle)"
+                "Some(Middle)",
+                "Some(Back)",
+                "Some(Forward)"
             ]
         );
         assert!(!input.active);

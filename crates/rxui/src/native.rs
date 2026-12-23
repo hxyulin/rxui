@@ -3414,12 +3414,15 @@ fn input_modifiers(m: ModifiersState) -> crate::Modifiers {
         meta: m.super_key(),
     }
 }
-fn input_button(b: MouseButton) -> crate::PointerButton {
-    match b {
+fn input_button(b: MouseButton) -> Option<crate::PointerButton> {
+    Some(match b {
+        MouseButton::Left => crate::PointerButton::Primary,
         MouseButton::Right => crate::PointerButton::Secondary,
         MouseButton::Middle => crate::PointerButton::Middle,
-        _ => crate::PointerButton::Primary,
-    }
+        MouseButton::Back => crate::PointerButton::Back,
+        MouseButton::Forward => crate::PointerButton::Forward,
+        MouseButton::Other(_) => return None,
+    })
 }
 fn keyboard_key(key: &Key) -> crate::KeyboardKey {
     use crate::KeyboardKey as K;

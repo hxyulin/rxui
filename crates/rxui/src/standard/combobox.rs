@@ -3,8 +3,8 @@ use super::{Matcher, callback, local, propose, root_builders};
 use crate::{
     AccessibilityHandle, AnchorHandle, DismissEvent, Dispatch, Element, Entity, FontWeight,
     HoverEvent, Icon, IntoElement, KeyInput, KeyboardKey, Listener, PointerButton, PointerInput,
-    ScrollHandle, ScrollState, SemanticRole, TextChangeEvent, TextOverflow, ThemeColor,
-    ViewContext, column, label, popover, rich_text, row, span, text_input,
+    ScrollHandle, ScrollState, SemanticAction, SemanticRole, TextChangeEvent, TextOverflow,
+    ThemeColor, ViewContext, column, label, popover, rich_text, row, span, text_input,
 };
 use std::any::TypeId;
 use std::borrow::Cow;
@@ -541,6 +541,18 @@ impl IntoElement for Combobox<'_> {
                 )?;
                 Ok(Dispatch::Handled)
             }));
+        }
+        if !self.inline {
+            let shared = shared.clone();
+            input =
+                input.on_semantic_action(callback(
+                    move |action: &SemanticAction, cx| match action {
+                        SemanticAction::Expand(_) => shared.set(cx, true, highlight),
+                        SemanticAction::Collapse(_) => shared.set(cx, false, highlight),
+                        SemanticAction::Activate(_) => shared.set(cx, !visible, highlight),
+                        _ => Ok(Dispatch::Unchanged),
+                    },
+                ));
         }
         let (key_shared, inline, open) = (shared.clone(), self.inline, self.open);
         root = root.on_key_down(callback(move |input: &KeyInput, cx| {

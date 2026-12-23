@@ -530,14 +530,10 @@ impl<T: View> Ui<T> {
                             self.input.capture = Some(Capture {
                                 id,
                                 button: button.unwrap_or_else(|| {
-                                    [
-                                        PointerButton::Primary,
-                                        PointerButton::Secondary,
-                                        PointerButton::Middle,
-                                    ]
-                                    .into_iter()
-                                    .find(|b| self.input.buttons.contains(*b))
-                                    .expect("held button")
+                                    PointerButton::ALL
+                                        .into_iter()
+                                        .find(|b| self.input.buttons.contains(*b))
+                                        .expect("held button")
                                 }),
                                 position: self.input.position,
                                 bounds: self.nodes[&id].bounds,

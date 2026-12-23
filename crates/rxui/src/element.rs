@@ -1397,7 +1397,10 @@ impl Element {
         self.semantics.get_or_insert_with(Default::default).checked = Some(checked.into());
         self
     }
-    /// Expanded state for a combo box, tree item or other disclosure.
+    /// Expanded state for a combo box, tree item or other disclosure. An element that
+    /// can be activated also offers the matching `Expand` or `Collapse` action: a
+    /// button's click listener must toggle the state, and an `on_semantic_action`
+    /// listener receives the action itself.
     pub fn accessibility_expanded(mut self, expanded: bool) -> Self {
         self.semantics.get_or_insert_with(Default::default).expanded = Some(expanded);
         self

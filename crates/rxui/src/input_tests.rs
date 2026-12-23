@@ -758,11 +758,7 @@ fn cancelled_button_release_reaches_capture_without_clicking_and_clears_buttons(
     let entity = r.update(|cx| cx.new(|_| Buttons::default()));
     let mut ui = Ui::new(&mut r, entity.clone()).unwrap();
     ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
-    for button in [
-        PointerButton::Primary,
-        PointerButton::Secondary,
-        PointerButton::Middle,
-    ] {
+    for button in PointerButton::ALL {
         ui.pointer(
             &mut r,
             PointerEvent::Down {
@@ -773,11 +769,7 @@ fn cancelled_button_release_reaches_capture_without_clicking_and_clears_buttons(
         )
         .unwrap();
     }
-    for button in [
-        PointerButton::Primary,
-        PointerButton::Secondary,
-        PointerButton::Middle,
-    ] {
+    for button in PointerButton::ALL {
         ui.pointer(
             &mut r,
             PointerEvent::CancelledUp {
@@ -794,8 +786,60 @@ fn cancelled_button_release_reaches_capture_without_clicking_and_clears_buttons(
     r.update(|cx| {
         let state = entity.read(cx);
         assert_eq!(state.clicks, 0);
-        assert_eq!(state.ups.len(), 3);
+        assert_eq!(state.ups.len(), PointerButton::ALL.len());
         assert!(!state.ups.last().unwrap().1.any());
         assert_eq!(state.cancels, 1);
+    });
+}
+
+#[test]
+fn back_and_forward_presses_reach_an_ancestor_without_activating_controls() {
+    #[derive(Default)]
+    struct History {
+        steps: Vec<PointerButton>,
+        clicks: usize,
+    }
+    impl View for History {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .on_pointer_down(cx.listener(|s, e: &PointerInput, _| {
+                    if let Some(b @ (PointerButton::Back | PointerButton::Forward)) = e.button {
+                        s.steps.push(b);
+                    }
+                }))
+                .child(
+                    button("Open")
+                        .size(100., 40.)
+                        .on_click(cx.listener(|s, _, _| s.clicks += 1)),
+                )
+        }
+    }
+    let mut r = Runtime::new();
+    let entity = r.update(|cx| cx.new(|_| History::default()));
+    let mut ui = Ui::new(&mut r, entity.clone()).unwrap();
+    ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
+    for button in [PointerButton::Back, PointerButton::Forward] {
+        let (position, modifiers) = ([10., 10.], Default::default());
+        for event in [
+            PointerEvent::Down {
+                position,
+                button,
+                modifiers,
+            },
+            PointerEvent::Up {
+                position,
+                button,
+                modifiers,
+            },
+        ] {
+            ui.pointer(&mut r, event).unwrap();
+            ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
+        }
+    }
+    assert_eq!(ui.focused_element(), None);
+    r.update(|cx| {
+        let state = entity.read(cx);
+        assert_eq!(state.steps, [PointerButton::Back, PointerButton::Forward]);
+        assert_eq!(state.clicks, 0);
     });
 }

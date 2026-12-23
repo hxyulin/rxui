@@ -24,7 +24,8 @@ impl Modifiers {
         }
     }
 }
-/// Mouse buttons supported by the first general input slice.
+/// Mouse buttons RXUI routes. Native hosts drop other buttons, which have no agreed
+/// meaning; the browser keeps Back and Forward for its own history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerButton {
     /// Left/primary button.
@@ -33,6 +34,20 @@ pub enum PointerButton {
     Secondary,
     /// Middle button.
     Middle,
+    /// Back side button, usually history navigation.
+    Back,
+    /// Forward side button, usually history navigation.
+    Forward,
+}
+impl PointerButton {
+    /// Every button, in the order held buttons are released on cancellation.
+    pub const ALL: [Self; 5] = [
+        Self::Primary,
+        Self::Secondary,
+        Self::Middle,
+        Self::Back,
+        Self::Forward,
+    ];
 }
 /// Small, allocation-free held-button snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

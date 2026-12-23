@@ -4742,6 +4742,14 @@ impl<T: View> Ui<T> {
         if unsupported_collection_action {
             return Ok(false);
         }
+        // An open list takes its keys from the combo box, as after a pointer press.
+        if let crate::SemanticAction::Activate(_) | crate::SemanticAction::Expand(_) = action
+            && properties.and_then(|p| p.role) == Some(crate::SemanticRole::ComboBox)
+            && self.geometry_ready
+            && self.enabled(id)
+        {
+            self.change_focus(Some(id));
+        }
         if let crate::SemanticAction::Activate(_)
         | crate::SemanticAction::Expand(_)
         | crate::SemanticAction::Collapse(_)
@@ -4777,10 +4785,11 @@ impl<T: View> Ui<T> {
                 }
                 Ok(self.flush_focus_notifications(runtime)? || changed || revealed)
             }
-            crate::SemanticAction::Activate(_) => self.activate(runtime, id),
-            crate::SemanticAction::Expand(_)
-            | crate::SemanticAction::Collapse(_)
-            | crate::SemanticAction::Select(_) => Ok(false),
+            // The state was checked above, so a button's toggle expands or collapses.
+            crate::SemanticAction::Activate(_)
+            | crate::SemanticAction::Expand(_)
+            | crate::SemanticAction::Collapse(_) => self.activate(runtime, id),
+            crate::SemanticAction::Select(_) => Ok(false),
             crate::SemanticAction::SetValue {
                 value: proposed, ..
             } => {

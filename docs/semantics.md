@@ -230,8 +230,14 @@ publish their selection through a text run.
 
 Rich text links publish Link children of their label, with names, bounds, URLs and
 Focus/Click actions; see [rich text](rich-text.md#semantics).
-Tree items publish Expand or Collapse actions. Other controls with an expanded state,
-such as selects, comboboxes and disclosures, publish the state without the actions.
+An element with an expanded state that can be activated publishes Expand while
+collapsed and Collapse while expanded. That covers tree items, selects, comboboxes
+with a popover, disclosures, and application buttons with `accessibility_expanded`.
+An `on_semantic_action` listener receives the action; without one, the action runs
+the button's click listener, which must toggle the state. A request that no longer
+matches the state is ignored. Expanding or activating a combo box also focuses it,
+so arrow keys reach the open list. An inline combobox has no actions because its
+list cannot close.
 
 Per-character bounds/advances, text-range geometry, rich text attributes and runs per
 soft-wrapped visual line are not implemented yet. Shaped pointer/caret/selection geometry used

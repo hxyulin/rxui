@@ -625,6 +625,20 @@ fn disclosures_toggle_controlled_and_uncontrolled() {
         h.prepare();
         assert_eq!(h.read(|s| s.toggles.clone()), [true, false]);
         assert!(h.find("inside").is_none());
+
+        // Assistive expand and collapse toggle only from the opposite state.
+        for (action, expanded) in [
+            (SemanticAction::Collapse(header), false),
+            (SemanticAction::Expand(header), true),
+            (SemanticAction::Expand(header), true),
+            (SemanticAction::Collapse(header), false),
+        ] {
+            h.ui.semantic_action(&mut h.r, action, &mut Measure)
+                .unwrap();
+            h.prepare();
+            assert_eq!(h.ui.semantic_node(header).unwrap().expanded, Some(expanded));
+        }
+        assert_eq!(h.read(|s| s.toggles.len()), 4);
     }
     // A controlled disclosure follows the application, not its clicks.
     let mut h = H::new(Sections {

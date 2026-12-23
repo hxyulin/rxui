@@ -484,7 +484,7 @@ impl AccessKitTree {
             if semantic.focusable {
                 node.add_action(Action::Focus);
             }
-            if semantic.activatable && semantic.role == SemanticRole::TreeItem {
+            if semantic.activatable {
                 match semantic.expanded {
                     Some(true) => node.add_action(Action::Collapse),
                     Some(false) => node.add_action(Action::Expand),

@@ -215,7 +215,8 @@ fn function_number(name: &str) -> Option<u8> {
     digits.parse().ok().filter(|n| (1..=35).contains(n))
 }
 
-/// `MouseEvent.button` to a button RXUI routes.
+/// `MouseEvent.button` to a button RXUI routes. The browser navigates its history
+/// with buttons 3 and 4, so views do not see them.
 fn pointer_button(button: i16) -> Option<PointerButton> {
     match button {
         0 => Some(PointerButton::Primary),

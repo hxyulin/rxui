@@ -374,6 +374,32 @@ fn no_results_show_the_empty_text() {
 }
 
 #[test]
+fn assistive_expand_and_collapse_open_and_close_the_popover() {
+    let mut h = Harness::new(Files::new(&FILES));
+    let input = h.id("input");
+    for (action, open) in [
+        (SemanticAction::Expand(input), true),
+        (SemanticAction::Collapse(input), false),
+        (SemanticAction::Activate(input), true),
+        (SemanticAction::Activate(input), false),
+    ] {
+        assert!(
+            h.ui.semantic_action(&mut h.r, action, &mut h.measure)
+                .unwrap()
+        );
+        h.prepare();
+        assert_eq!(h.open(), open);
+        assert_eq!(h.ui.focused_element(), Some(input));
+    }
+    assert!(h.read(|s| s.chosen.is_empty()));
+    // An inline list cannot close, so it offers no actions.
+    let mut files = Files::new(&FILES);
+    files.inline = true;
+    let h = Harness::new(files);
+    assert!(!h.ui.semantic_node(h.id("input")).unwrap().activatable);
+}
+
+#[test]
 fn inline_results_show_every_item_in_flow_below_the_input() {
     let mut files = Files::new(&FILES);
     files.inline = true;

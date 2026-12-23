@@ -598,6 +598,20 @@ fn selects_open_a_listbox_keep_focus_and_choose_with_keys_type_ahead_and_pointer
 }
 
 #[test]
+fn assistive_expand_and_collapse_open_and_close_a_select() {
+    let mut h = Harness::new(Form::default());
+    let trigger = h.within("language", "button");
+    assert!(!h.action(SemanticAction::Collapse(trigger)));
+    assert!(h.action(SemanticAction::Expand(trigger)));
+    assert!(h.find("list").is_some());
+    // The list takes its keys from the combo box.
+    assert_eq!(h.ui.focused_element(), Some(trigger));
+    assert!(!h.action(SemanticAction::Expand(trigger)));
+    assert!(h.action(SemanticAction::Collapse(trigger)));
+    assert!(h.find("list").is_none());
+}
+
+#[test]
 fn tooltips_appear_after_the_hover_delay_without_focus_or_blocking_input() {
     let mut h = Harness::new(Form::default());
     let save = h.id("save");
@@ -849,6 +863,8 @@ fn standard_controls_publish_accesskit_roles_states_and_actions() {
         (combo.role(), combo.is_expanded()),
         (Role::ComboBox, Some(false))
     );
+    assert!(combo.supports_action(Action::Expand));
+    assert!(!combo.supports_action(Action::Collapse));
     let request = |target, action| ActionRequest {
         target_tree: TreeId::ROOT,
         target_node: target,

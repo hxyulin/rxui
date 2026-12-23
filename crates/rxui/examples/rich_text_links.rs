@@ -59,6 +59,14 @@ struct Workspace {
     history: Vec<usize>,
     status: String,
 }
+impl Workspace {
+    fn back(&mut self) {
+        if let Some(previous) = self.history.pop() {
+            self.symbol = previous;
+            self.status = format!("Showing {}", SYMBOLS[self.symbol].name);
+        }
+    }
+}
 impl View for Workspace {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
         let symbol = &SYMBOLS[self.symbol];
@@ -67,14 +75,12 @@ impl View for Workspace {
         let navigate = cx.listener(move |this, event: &LinkEvent, _| {
             // Link 0 is "Back"; the rest follow the see-also list.
             if event.index == 0 {
-                if let Some(previous) = this.history.pop() {
-                    this.symbol = previous;
-                }
+                this.back();
             } else {
                 this.history.push(this.symbol);
                 this.symbol = see_also[event.index - 1];
+                this.status = format!("Showing {}", SYMBOLS[this.symbol].name);
             }
-            this.status = format!("Showing {}", SYMBOLS[this.symbol].name);
         });
         let mut docs = vec![
             link("Back", navigate.clone()).link_description("Previous symbol"),
@@ -127,6 +133,14 @@ impl View for Workspace {
             .fill_height()
             .padding(24.)
             .gap(16.)
+            // The mouse's back button works anywhere in the window.
+            .on_pointer_down(cx.listener(|this, event: &PointerInput, cx| {
+                if event.button == Some(PointerButton::Back) {
+                    this.back();
+                } else {
+                    cx.unchanged();
+                }
+            }))
             .child(
                 label("Hover documentation")
                     .text_role(TextRole::Heading)
