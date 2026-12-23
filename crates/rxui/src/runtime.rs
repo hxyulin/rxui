@@ -99,6 +99,9 @@ pub(crate) struct RuntimeInner {
     /// Theme of the placement whose view is being evaluated, and whether it was read.
     #[cfg(feature = "layout")]
     pub(crate) view_theme: RefCell<Option<(crate::Theme, bool)>>,
+    /// Window size of the placement whose view is being evaluated, and whether it was read.
+    #[cfg(feature = "layout")]
+    pub(crate) view_window: Cell<Option<([f32; 2], bool)>>,
 }
 
 /// Headless, single-UI-thread state runtime. It owns metadata, not strong entities.
@@ -151,6 +154,8 @@ impl Runtime {
                 animating: Cell::new(0),
                 #[cfg(feature = "layout")]
                 view_theme: RefCell::new(None),
+                #[cfg(feature = "layout")]
+                view_window: Cell::new(None),
             }),
         }
     }

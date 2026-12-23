@@ -549,25 +549,38 @@ pub(crate) trait MountedView {
     fn dirty(&self, runtime: &Runtime) -> Result<bool, AccessError>;
     fn evaluate(&self, runtime: &mut Runtime) -> Result<Element, UiError>;
 }
-/// Runs a view evaluation with `theme` available through `ViewContext::theme`,
-/// returning the theme when the view read it.
-fn themed<R>(
+/// Placement values a view read during its last evaluation.
+#[derive(Default)]
+struct PlacementReads {
+    theme: Option<Theme>,
+    window: bool,
+}
+/// Runs a view evaluation with `theme` and `window` available through
+/// `ViewContext::theme` and `ViewContext::window_size`, returning what the view read.
+fn placed<R>(
     runtime: &mut Runtime,
     theme: Theme,
+    window: [f32; 2],
     evaluate: impl FnOnce(&mut Runtime) -> R,
-) -> (R, Option<Theme>) {
-    struct Clear<'a>(&'a std::cell::RefCell<Option<(Theme, bool)>>);
+) -> (R, PlacementReads) {
+    struct Clear<'a>(&'a crate::runtime::RuntimeInner);
     impl Drop for Clear<'_> {
         fn drop(&mut self) {
-            self.0.borrow_mut().take();
+            self.0.view_theme.borrow_mut().take();
+            self.0.view_window.take();
         }
     }
     let inner = runtime.inner.clone();
     *inner.view_theme.borrow_mut() = Some((theme, false));
-    let clear = Clear(&inner.view_theme);
+    inner.view_window.set(Some((window, false)));
+    let _clear = Clear(&inner);
     let result = evaluate(runtime);
-    let read = clear.0.borrow_mut().take();
-    (result, read.and_then(|(theme, read)| read.then_some(theme)))
+    let theme = inner.view_theme.borrow_mut().take();
+    let reads = PlacementReads {
+        theme: theme.and_then(|(theme, read)| read.then_some(theme)),
+        window: inner.view_window.take().is_some_and(|(_, read)| read),
+    };
+    (result, reads)
 }
 fn describe<T: View>(value: &T, cx: &mut ViewContext<'_, T>) -> Result<Element, UiError> {
     let element = value.view(cx).into_element();
@@ -679,8 +692,8 @@ pub(crate) struct Node {
     pub(crate) scroll_offset: [f32; 2],
     pub(crate) scroll_range: [f32; 2],
     editor: Option<Box<Editor>>,
-    /// Theme a component's view read during its last evaluation.
-    theme_read: Option<Theme>,
+    /// What a component's view read during its last evaluation.
+    reads: PlacementReads,
     resolved_theme: Theme,
     color_binding: StyleColor,
     font_binding: Option<f32>,
@@ -1011,8 +1024,10 @@ pub struct Ui<T: View> {
     active: bool,
     caret_visible: bool,
     theme: Theme,
-    /// Theme the root view read during its last evaluation.
-    root_theme_read: Option<Theme>,
+    /// What the root view read during its last evaluation.
+    root_reads: PlacementReads,
+    /// Window size that views see; `viewport` follows once it is laid out.
+    window_size: [f32; 2],
     style_roots: IdSet<ElementId>,
     motion: animation_dispatch::Motion,
     scroll_motion: Option<Box<scroll_motion::ScrollMotion>>,
@@ -1081,7 +1096,8 @@ impl<T: View> Ui<T> {
             active: true,
             caret_visible: true,
             theme: Theme::default(),
-            root_theme_read: None,
+            root_reads: PlacementReads::default(),
+            window_size: [0.; 2],
             style_roots: IdSet::default(),
             motion: Default::default(),
             scroll_motion: None,
@@ -1099,7 +1115,8 @@ impl<T: View> Ui<T> {
             return Ok(false);
         }
         if self
-            .root_theme_read
+            .root_reads
+            .theme
             .as_ref()
             .is_some_and(|read| *read != theme)
         {
@@ -1327,6 +1344,16 @@ impl<T: View> Ui<T> {
             return Err(UiError::InvalidGeometry);
         }
         self.collect_focus_commands(runtime);
+        let resized = self.window_size != viewport;
+        if resized {
+            self.window_size = viewport;
+            for id in &self.component_nodes {
+                if let Some(node) = self.nodes.get_mut(id) {
+                    node.needs_evaluation |= node.reads.window;
+                }
+            }
+        }
+        let force_evaluation = force_evaluation || resized && self.root_reads.window;
         let before_focus = self.focused;
         self.snapshot_overlay_focus();
         let focus_anchor = self.tab_anchor();
@@ -1590,11 +1617,12 @@ impl<T: View> Ui<T> {
         self.active_views.clear();
         self.active_views.push(self.owner.entity().id());
         if runtime.is_dirty(&self.owner)? || force_evaluation {
-            let (description, theme_read) = themed(runtime, self.theme.clone(), |runtime| {
-                runtime.evaluate_checked(&self.owner, describe)
-            });
+            let (description, reads) =
+                placed(runtime, self.theme.clone(), self.window_size, |runtime| {
+                    runtime.evaluate_checked(&self.owner, describe)
+                });
             let description = description?;
-            self.root_theme_read = theme_read;
+            self.root_reads = reads;
             self.stats.component_evaluations += 1;
             self.reconcile(runtime, self.root, description, None)?;
         }
@@ -1901,7 +1929,7 @@ impl<T: View> Ui<T> {
                     scroll_offset: [0.; 2],
                     scroll_range: [0.; 2],
                     editor,
-                    theme_read: None,
+                    reads: PlacementReads::default(),
                     resolved_theme: Theme::default(),
                     color_binding: ThemeColor::Text.into(),
                     font_binding: None,
@@ -2024,11 +2052,11 @@ impl<T: View> Ui<T> {
             self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
             let theme = self.evaluation_theme(id);
             let result = (|| {
-                let (description, theme_read) = themed(runtime, theme, |runtime| {
+                let (description, reads) = placed(runtime, theme, self.window_size, |runtime| {
                     self.nodes[&id].mounted.as_ref().unwrap().evaluate(runtime)
                 });
                 let description = description?;
-                self.nodes.get_mut(&id).unwrap().theme_read = theme_read;
+                self.nodes.get_mut(&id).unwrap().reads = reads;
                 self.stats.component_evaluations += 1;
                 self.reconcile_children(runtime, id, vec![description])
             })();
@@ -2315,7 +2343,7 @@ impl<T: View> Ui<T> {
                 .checked_add(1)
                 .expect("RXUI text revision exhausted");
         }
-        if node.theme_read.as_ref().is_some_and(|read| *read != theme) {
+        if node.reads.theme.as_ref().is_some_and(|read| *read != theme) {
             node.needs_evaluation = true;
         }
         node.resolved_theme = theme.clone();

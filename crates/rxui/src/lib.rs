@@ -517,6 +517,8 @@ mod theme_tests;
 mod image_tests;
 
 #[cfg(all(test, feature = "layout"))]
+mod container_tests;
+#[cfg(all(test, feature = "layout"))]
 mod layout_tests;
 
 #[cfg(all(test, feature = "layout"))]

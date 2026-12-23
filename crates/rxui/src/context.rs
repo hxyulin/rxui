@@ -661,6 +661,18 @@ impl<'a, T> ViewContext<'a, T> {
             None => crate::Theme::default(),
         }
     }
+    /// Logical `[width, height]` of the window this placement is prepared for, or of
+    /// the canvas on the web. A view that reads it is evaluated again when the size
+    /// changes, before that frame is laid out. Outside a `Ui` (for example in
+    /// `Runtime::evaluate`), this is zero.
+    #[cfg(feature = "layout")]
+    pub fn window_size(&self) -> [f32; 2] {
+        let Some((size, _)) = self.runtime.view_window.get() else {
+            return [0.; 2];
+        };
+        self.runtime.view_window.set(Some((size, true)));
+        size
+    }
     pub(crate) fn commit(&mut self) {
         let next = std::mem::take(self.dependencies.get_mut());
         self.runtime.commit_dependencies(self.id, next);

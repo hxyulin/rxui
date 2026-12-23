@@ -38,6 +38,22 @@ including flex wrapping, aspect ratios, percentages, per-edge spacing and grid
 configuration. A row/column can select Display::Grid through that escape hatch;
 `stack` itself manages its direct in-flow children's cell placement.
 
+## Reading the window size
+
+```rust
+let narrow = cx.window_size()[0] < 720.;
+```
+
+`ViewContext::window_size` returns the logical width and height that the host
+prepares the placement at: the window in the native host, the canvas on the web and
+the size given to `TestUi`. A view that reads it is evaluated again when the size
+changes, before that frame is laid out, so no frame shows a layout for the old size.
+Views that do not read it are not evaluated again. Two windows showing one entity
+each see their own size.
+
+While a window is dragged, a view that reads the size is evaluated for every new
+size. Read it in a small component, not in a root view that describes everything.
+
 ## Stacked and positioned content
 
 ```rust
