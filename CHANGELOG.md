@@ -67,6 +67,14 @@ version may contain breaking changes. The independently versioned
   input and output, for coding agents. See
   [docs/devtools-cli.md](docs/devtools-cli.md#coding-agents).
 - `dashboard_window` example: charts, a table and side panels with live values.
+- `TextOverflow::Lines` wraps text to a number of lines and ends the last one with an
+  ellipsis. `EllipsisStart` and `EllipsisMiddle` shorten one line at its start or
+  middle, such as a path.
+- `Element::font_feature` and `TextSpan::font_feature` set OpenType features by tag,
+  such as `tnum` for digits of equal width.
+- `ThemeColor::Scrim` and `ThemeColor::RaisedBorder` for the backdrop of dialogs and the
+  outline of popovers, menus and dialogs. The presets look as before.
+- `Dock::min_size` returns the smallest size that fits every pane.
 
 ### Changed
 
@@ -92,9 +100,37 @@ version may contain breaking changes. The independently versioned
 - **Breaking:** `TOOLTIP_DELAY` is now `HOVER_OPEN_DELAY`, which hover cards share.
 - `FontFamily::Monospace` resolves once to the nearest installed fixed-pitch face, and
   prefers an upright one. Shaping no longer compares every installed font per word.
+- **Breaking:** wgpu is now 31 and taffy 0.17. RXUI re-exports both, so their changes
+  reach applications. `Frame::finish` returns `Option<SubmissionIndex>`.
+- **Breaking:** enums that describe a closed set, such as `PointerEvent`, `TextRole`,
+  `DockEvent` and `FrameError`, are no longer `#[non_exhaustive]`. Remove the fallback
+  arm from matches on them. Error enums that may still grow keep the attribute.
+- **Breaking:** the X11 and Wayland parts of `draglet` and `rxui-host` do not exist on
+  macOS and Windows, where they never worked.
+- `FocusHandle::focus` and `blur` take effect at the next layout, so a change can focus
+  an element that it adds.
+- Applications start faster. Fonts load on their own thread, and macOS creates the GPU
+  device while the application launches. A window appears with its first frame drawn on
+  macOS and Windows. The first frame of `counter_window` came after 98 ms, before 183 ms.
+- A flood of wakes or task results no longer stops drawing and input. The host handles
+  them for 4 ms at a time.
+- Resizing a window no longer lays out text far out of view. A step with 1,000 wrapped
+  paragraphs took 5 ms, before 51 ms.
+- With a screen reader or another accessibility client, an update visits only the
+  elements it affects.
+- An idle application sleeps until its next event, instead of waking every 100 ms.
+- Applications with many views compile faster and link again on macOS, because the
+  layout engine is compiled once and not for each view.
+- Tasks use `futures-timer` in place of `async-io`, which removes several dependencies on
+  macOS and Windows.
 
 ### Fixed
 
+- A link that an ellipsis shortened or hid no longer makes `Ui::prepare` fail.
+- A text span at the start of a word no longer applies its font family to the rest of it.
+- A dock without room for all its panes scrolls instead of hiding the last ones.
+- Polylines keep their width through sharp turns and short segments.
+- `url` 2.5.9 fixes a stack overflow, RUSTSEC-2026-0592.
 - A list, tree or other control scrolls the page to its highlighted row only while it
   has focus. Pages with a list further down opened scrolled to it.
 - Shift+F10 and the Menu key open a dock header's context menu again. They matched key
