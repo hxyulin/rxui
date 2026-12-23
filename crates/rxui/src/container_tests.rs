@@ -662,3 +662,90 @@ fn a_failed_build_is_retried() {
     h.resize([200., 300.]);
     assert_eq!(width(&h.ui, "row"), 200.);
 }
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+#[cfg(debug_assertions)]
+#[test]
+fn containers_without_a_size_warn_once_while_they_hide_content() {
+    struct Logger;
+    impl log::Log for Logger {
+        fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            if record.target().starts_with("rxui::") {
+                WARNINGS.with_borrow_mut(|warnings| warnings.push(record.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+    log::set_logger(&Logger).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+
+    /// `shown` shows the content, `selected` picks the case, `pane` is a pane's width.
+    fn view(s: &Fixture, cx: &mut Cx<'_>) -> Element {
+        let shown = s.shown;
+        let content = move || if shown { label("text") } else { column() };
+        let wide = cx.container_width(|_| (), move |_, _, _| column().child(content()));
+        let tall = cx.container_size(|_| (), move |_, _, _| column().child(content()));
+        let (wide, tall) = (wide.key("wide"), tall.key("tall"));
+        let shrunk = |child: Element| row().child(column().child(child));
+        match s.selected {
+            0 => shrunk(wide),
+            1 => column().fill_width().child(tall),
+            // Hidden, closed or opening, holding only an overlay, and with a size.
+            2 => shrunk(wide).layout(|s| s.display = taffy::Display::None),
+            3 => column().width(s.pane).child(wide),
+            4 => split_row(wide, column())
+                .position(SplitPosition::Pixels(s.pane))
+                .min_first(0.)
+                .into_element(),
+            5 => shrunk(cx.container_width(
+                |_| (),
+                move |_, _, _| column().child(popover([5., 5.], content()).width(50.)),
+            )),
+            6 => column().fill_width().child(wide).child(tall.height(50.)),
+            // Only the outer container is reported.
+            _ => shrunk(
+                cx.container_width(
+                    |_| (),
+                    |_, _, cx| {
+                        cx.container_width(|_| (), |_, _, _| label("text"))
+                            .key("inner")
+                    },
+                )
+                .key("outer"),
+            ),
+        }
+    }
+    let warnings = |case, size| {
+        let mut h = Harness::new(view, size);
+        h.update(|s| (s.selected, s.pane) = (case, 0.));
+        h.prepare();
+        assert_eq!(WARNINGS.take(), [""; 0], "without content, case {case}");
+        h.update(|s| s.shown = true);
+        h.prepare();
+        h.resize([size[0] + 1., size[1]]);
+        WARNINGS.take()
+    };
+    for (case, key, axis) in [(0, "wide", "width"), (1, "tall", "height")] {
+        let warnings = warnings(case, [400., 300.]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        for part in [key, axis, "Fixture"] {
+            assert!(warnings[0].contains(part), "{warnings:?}");
+        }
+    }
+    for case in 2..=6 {
+        assert_eq!(warnings(case, [400., 300.]), [""; 0], "case {case}");
+    }
+    assert_eq!(warnings(1, [400., 0.]), [""; 0], "no window");
+    let mut h = Harness::new(view, [400., 300.]);
+    h.update(|s| s.selected = 7);
+    h.prepare();
+    let warnings = WARNINGS.take();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("outer"), "{warnings:?}");
+}

@@ -26,13 +26,16 @@ pub(crate) struct State {
     /// Times the content was built, for the inspector.
     #[cfg(feature = "devtools")]
     pub(super) builds: u32,
+    /// Whether the missing size of this container was reported.
+    #[cfg(debug_assertions)]
+    warned: bool,
 }
 
 pub(crate) trait Container {
     /// The value for a content-box `size`, or `None` when it equals the current one.
     fn select(&self, size: [f32; 2], state: &State) -> Option<Box<dyn Any>>;
     /// Whether the height follows the content, so that zero can mean no content.
-    #[cfg(feature = "devtools")]
+    #[cfg(any(feature = "devtools", debug_assertions))]
     fn height_follows_content(&self) -> bool;
     fn evaluate(
         &self,
@@ -58,7 +61,7 @@ where
     fn entity_id(&self) -> crate::EntityId {
         self.owner.id()
     }
-    #[cfg(feature = "devtools")]
+    #[cfg(any(feature = "devtools", debug_assertions))]
     fn view_name(&self) -> &'static str {
         std::any::type_name::<T>()
     }
@@ -82,7 +85,7 @@ where
         let current = state.selected.as_ref().and_then(|s| s.downcast_ref::<K>());
         (current != Some(&next)).then(|| Box::new(next) as Box<dyn Any>)
     }
-    #[cfg(feature = "devtools")]
+    #[cfg(any(feature = "devtools", debug_assertions))]
     fn height_follows_content(&self) -> bool {
         matches!(self.containment, Containment::Width)
     }
@@ -368,4 +371,96 @@ impl<T: View> Ui<T> {
         }
         Ok(due)
     }
+    /// Warns once about each shown container that has content but no size to show it in.
+    /// The inspector lists these on request, with fewer exceptions.
+    #[cfg(debug_assertions)]
+    pub(super) fn warn_about_missing_sizes(&mut self) {
+        // A minimized window.
+        if self.window_size.contains(&0.) {
+            return;
+        }
+        for index in 0..self.container_nodes.len() {
+            let id = self.container_nodes[index];
+            let Some((missing, view)) = self.missing_size(id) else {
+                continue;
+            };
+            let node = self.nodes.get_mut(&id).unwrap();
+            let state = node.container.as_mut().unwrap();
+            if !std::mem::replace(&mut state.warned, true) {
+                let key = node.element.key.as_ref();
+                let key = key.map_or(String::new(), |key| format!(" with key {key:?}"));
+                log::warn!(
+                    "a container in {view}{key} has no {missing}, so its content cannot be \
+                     seen; set the {missing} of the container or its parent"
+                );
+            }
+        }
+    }
+    /// What a container lacks to show its content, and the view that describes it.
+    #[cfg(debug_assertions)]
+    fn missing_size(&self, id: ElementId) -> Option<(&'static str, &'static str)> {
+        let node = self.nodes.get(&id).filter(|node| node.visible)?;
+        let ElementKind::Component(component) = &node.element.kind else {
+            unreachable!()
+        };
+        let (axis, name) = if node.content_bounds.width <= 0. {
+            (0, "width")
+        } else if node.content_bounds.height <= 0.
+            && !component.container()?.height_follows_content()
+        {
+            (1, "height")
+        } else {
+            return None;
+        };
+        if !node.children.iter().any(|id| self.shows_something(*id)) {
+            return None;
+        }
+        // A closed pane, or a container around this one that is reported instead.
+        let mut current = Some(id);
+        while let Some(ancestor) = current {
+            let node = &self.nodes[&ancestor];
+            let content = [node.content_bounds.width, node.content_bounds.height];
+            if closed(&node.element.style, axis)
+                || ancestor != id && node.container.is_some() && content[axis] <= 0.
+            {
+                return None;
+            }
+            current = node.parent;
+        }
+        Some((name, component.view_name()))
+    }
+    /// Whether an element is more than empty boxes. Overlays have a place of their own.
+    #[cfg(debug_assertions)]
+    fn shows_something(&self, id: ElementId) -> bool {
+        let node = &self.nodes[&id];
+        if !node.visible || self.is_overlay(id) {
+            return false;
+        }
+        match node.element.kind {
+            ElementKind::Row
+            | ElementKind::Column
+            | ElementKind::Stack
+            | ElementKind::Component(_) => node.children.iter().any(|id| self.shows_something(*id)),
+            _ => true,
+        }
+    }
+}
+/// Whether a style itself asks for no size on an axis, as a closed pane or a panel that
+/// starts to open does.
+#[cfg(debug_assertions)]
+fn closed(style: &taffy::Style, axis: usize) -> bool {
+    let (size, min, max) = if axis == 0 {
+        (style.size.width, style.min_size.width, style.max_size.width)
+    } else {
+        (
+            style.size.height,
+            style.min_size.height,
+            style.max_size.height,
+        )
+    };
+    let zero = |size| size == length(0.) || size == percent(0.);
+    // The slot around content has no size either, but a minimum of 100%.
+    zero(size) && min != percent(1.)
+        || max == length(0.)
+        || zero(style.flex_basis) && style.flex_grow == 0.
 }

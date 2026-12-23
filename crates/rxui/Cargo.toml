@@ -30,7 +30,7 @@ image-decoding = ["layout", "dep:image_codec"]
 accessibility = ["layout", "dep:accesskit"]
 # Built-in inspector; see docs/inspector.md.
 devtools = ["layout"]
-layout = ["dep:taffy", "dep:unicode-segmentation"]
+layout = ["dep:log", "dep:taffy", "dep:unicode-segmentation"]
 tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-timer"]
 # Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.
 web = ["rendering", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
@@ -41,6 +41,7 @@ image_codec = { package = "image", version = "0.25.10", default-features = false
 rxui-draw = { workspace = true, optional = true }
 rxui-host = { workspace = true, optional = true }
 draglet = { workspace = true, optional = true, features = ["appkit", "win32"] }
+log = { version = "0.4.34", optional = true }
 accesskit = { version = "0.25.1", optional = true }
 accesskit_winit = { version = "0.34.1", optional = true }
 taffy = { workspace = true, optional = true }

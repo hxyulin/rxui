@@ -106,6 +106,11 @@ them with the sizing builders on the returned element:
   other children, or zero. Give the parent or the container a width.
 - `container_size` in a parent without a definite height is zero high. Set a height.
 
+Debug builds log a warning through the `log` facade, once per container, when a shown
+container has content but no width, or no height for `container_size`. A container that
+is closed on purpose, with a zero size on itself or on an element around it, is left
+out.
+
 A container with a definite height passes it on, so content can use `fill_height()`.
 Content that is larger than its container overflows it, as in other elements. Row
 slots of virtual lists, split panes, docked panels and popovers with a width all

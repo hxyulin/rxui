@@ -533,7 +533,7 @@ pub enum PointerEvent {
 
 pub(crate) trait Component {
     fn entity_id(&self) -> crate::EntityId;
-    #[cfg(feature = "devtools")]
+    #[cfg(any(feature = "devtools", debug_assertions))]
     fn view_name(&self) -> &'static str;
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError>;
     /// Set when the content is built from the element's own laid-out size.
@@ -546,7 +546,7 @@ impl<T: View> Component for ViewEntity<T> {
     fn entity_id(&self) -> crate::EntityId {
         self.0.id()
     }
-    #[cfg(feature = "devtools")]
+    #[cfg(any(feature = "devtools", debug_assertions))]
     fn view_name(&self) -> &'static str {
         std::any::type_name::<T>()
     }
@@ -1470,6 +1470,10 @@ impl<T: View> Ui<T> {
             )?;
         }
         self.refresh_overlay_bounds(viewport)?;
+        #[cfg(debug_assertions)]
+        if laid_out.any() {
+            self.warn_about_missing_sizes();
+        }
         self.dismiss_unavailable_overlays(runtime)?;
         self.viewport = Some(viewport);
         self.measurement_generation = generation;
