@@ -45,6 +45,9 @@ buttons can invoke the command like any other.
 Custom hosts call `Ui::enable_inspector` once per placement. `UiPainter` paints the
 inspector with the placement.
 
+The [`rxui` command](devtools-cli.md) reads the same data from a shell, and drives and
+measures the application.
+
 ## The panel
 
 The panel covers one edge of the window. The buttons in its header move it to the left,

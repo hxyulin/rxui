@@ -44,6 +44,7 @@ backend features.
 | Location | Purpose |
 | --- | --- |
 | `crates/rxui/src/` | State runtime, elements, layout, input, painting, native host and their tests |
+| `crates/rxui-cli/` | The `rxui` command, which talks to `crates/rxui/src/native/devtools/` |
 | `crates/rxui/examples/` | Standalone, copyable programs, one per file |
 | `crates/rxui/benches/` | Benchmarks for state, elements, layout, interaction, images and compositing |
 | `crates/rxui/tests/fonts/` | The licensed test font |

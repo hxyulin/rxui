@@ -59,6 +59,11 @@ version may contain breaking changes. The independently versioned
   and uploads only new ones. See [docs/custom-elements.md](docs/custom-elements.md).
 - `Painter::graphics` returns the context that owns the painter, so custom elements can
   create point buffers and other resources.
+- `rxui-cli`: the `rxui` command lists, inspects, draws, drives and measures the
+  windows of a running application on macOS and Linux, for scripts and coding agents.
+  The application needs the `devtools` feature and `RXUI_DEVTOOLS=1`. Only the same user
+  can connect. See [docs/devtools-cli.md](docs/devtools-cli.md).
+- `dashboard_window` example: charts, a table and side panels with live values.
 
 ### Changed
 

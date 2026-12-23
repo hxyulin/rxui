@@ -392,7 +392,8 @@ cargo test -p rxui --features rendering painting::tests --locked -- --ignored
 
 With the `devtools` feature, `Application::inspector()` adds an overlay that shows the
 layout, clipping, focus and frame times of a running window. Primary+Shift+I opens it.
-See [the inspector](inspector.md).
+See [the inspector](inspector.md). The [`rxui` command](devtools-cli.md) drives and
+measures the application from a shell.
 
 ## Rendering and embedding
 
