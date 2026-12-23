@@ -256,12 +256,7 @@ fn segment_bounds_cover_curves() {
     assert_eq!(bounds(&parse("M3 3").unwrap()), None);
 }
 
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([r.text.chars().count() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 
 struct Icons {
     name_button: bool,

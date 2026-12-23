@@ -2,12 +2,7 @@
 //! regions and scrollbar styles.
 use crate::*;
 
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([r.text.len() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 fn center<T: View>(ui: &Ui<T>, key: &str) -> [f32; 2] {
     let b = ui
         .elements()

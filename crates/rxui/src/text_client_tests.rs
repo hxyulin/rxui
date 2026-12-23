@@ -2,12 +2,7 @@
 //! cancellation, key precedence, Tab and the IME candidate area.
 use crate::*;
 
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([r.text.len() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 #[derive(PartialEq)]
 struct Surface;
 impl CustomElement for Surface {

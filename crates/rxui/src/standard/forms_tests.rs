@@ -2,12 +2,7 @@ use crate::*;
 use std::time::Duration;
 
 /// Measures 8 units per char and 20 per line.
-pub(super) struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([r.text.chars().count() as f32 * 8., 20.])
-    }
-}
+pub(super) use crate::FixedMeasure as Measure;
 
 /// A mounted view with input helpers.
 pub(super) struct H<V: View> {

@@ -6,12 +6,7 @@ impl View for Page {
         self.0.clone()
     }
 }
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([request.text.len() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 fn setup(element: Element) -> (Runtime, Entity<Page>, Ui<Page>) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| cx.new(|_| Page(element)));

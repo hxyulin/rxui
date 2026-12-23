@@ -1,12 +1,6 @@
 use crate::*;
 
-#[derive(Default)]
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([request.text.len() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 struct Page {
     value: String,
     label: String,

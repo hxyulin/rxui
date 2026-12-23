@@ -235,12 +235,7 @@ fn hierarchy_navigation_pages_and_browser_safe_typeahead() {
         assert_eq!(s.active(), Some(&expected.into()));
     }
 }
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([r.text.len() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 struct Demo {
     state: TreeState,
     scroll: ScrollHandle,

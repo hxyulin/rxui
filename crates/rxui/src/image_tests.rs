@@ -6,12 +6,7 @@ impl View for Static {
         self.0.clone()
     }
 }
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([request.text.chars().count() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 fn source() -> Image {
     Image::from_rgba8(200, 100, vec![255; 200 * 100 * 4]).unwrap()
 }

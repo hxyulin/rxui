@@ -360,13 +360,8 @@ impl<T: View> Ui<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FixedMeasure as Measure;
     use crate::*;
-    struct Measure;
-    impl TextMeasure for Measure {
-        fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-            Ok([r.text.len() as f32 * 8., 20.])
-        }
-    }
     struct Session {
         value: String,
         identity: TextEditingIdentity,

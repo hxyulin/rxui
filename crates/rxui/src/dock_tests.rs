@@ -201,12 +201,7 @@ fn dock_many_edits_keep_global_uniqueness_and_collapsed_branches() {
     }
 }
 
-struct Measure;
-impl TextMeasure for Measure {
-    fn measure(&mut self, _: ElementId, r: TextRequest<'_>) -> Result<[f32; 2], UiError> {
-        Ok([r.text.len() as f32 * 8., 20.])
-    }
-}
+use crate::FixedMeasure as Measure;
 struct Document {
     name: String,
     scroll: ScrollHandle,
