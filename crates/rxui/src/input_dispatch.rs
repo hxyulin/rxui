@@ -587,6 +587,7 @@ impl<T: View> Ui<T> {
         click_count: u8,
     ) -> Result<bool, UiError> {
         runtime.is_dirty(&self.owner)?;
+        self.begin_focus_input();
         // External release tokens are available only until the next source input.
         self.dock_release = None;
         self.input.prevented = false;
@@ -748,6 +749,7 @@ impl<T: View> Ui<T> {
         self.dock_release = None;
         profiling::scope!("rxui::dispatch_key");
         runtime.is_dirty(&self.owner)?;
+        self.begin_focus_input();
         if !self.is_prepared() || (!self.active && event.pressed) {
             return Ok(InputResult::default());
         }

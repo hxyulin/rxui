@@ -58,9 +58,20 @@ pub(crate) struct Bookkeeping {
     scheduled: HashSet<EntityId>,
     effects: VecDeque<Effect>,
 }
+#[cfg(feature = "layout")]
+impl Bookkeeping {
+    /// Whether a placement still exists.
+    pub(crate) fn mounted(&self, mount: MountId) -> bool {
+        self.mounts
+            .get(&mount)
+            .is_some_and(|r| r.life.strong_count() != 0)
+    }
+}
 pub(crate) struct RuntimeInner {
     #[cfg(feature = "layout")]
     pub(crate) commands: RefCell<Vec<std::rc::Weak<crate::commands::Registration>>>,
+    #[cfg(feature = "layout")]
+    pub(crate) focus: RefCell<crate::ui::focus::Queue>,
     pub(crate) id: u64,
     pub(crate) state: RefCell<Bookkeeping>,
     pub(crate) releases: RefCell<Vec<Release>>,
@@ -102,6 +113,8 @@ impl Runtime {
             inner: Rc::new(RuntimeInner {
                 #[cfg(feature = "layout")]
                 commands: RefCell::new(Vec::new()),
+                #[cfg(feature = "layout")]
+                focus: Default::default(),
                 id: next_runtime(),
                 state: RefCell::new(Bookkeeping {
                     slots: Vec::new(),

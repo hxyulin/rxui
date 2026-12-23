@@ -951,6 +951,10 @@ pub struct Ui<T: View> {
     keyboard_modality: bool,
     focus_ring: crate::FocusRingPolicy,
     focus_state: Option<Box<focus::State>>,
+    /// Focus request serial at the start of the last host input, and the serial
+    /// below which requests ended because input moved focus.
+    focus_input: u64,
+    focus_cut: u64,
     links: Option<Box<link_dispatch::State>>,
     dock_drag: Option<Box<dock_dispatch::Drag>>,
     dock_release: Option<Box<dock_dispatch::DockDragSession>>,
@@ -1019,6 +1023,8 @@ impl<T: View> Ui<T> {
             keyboard_modality: true,
             focus_ring: crate::FocusRingPolicy::default(),
             focus_state: None,
+            focus_input: 0,
+            focus_cut: 0,
             links: None,
             dock_drag: None,
             dock_release: None,
@@ -1149,6 +1155,7 @@ impl<T: View> Ui<T> {
             || self.input.pending()
             || self.text_client.pending()
             || self.focus_state.as_ref().is_some_and(|s| s.pending())
+            || self.focus_commands_queued(runtime)
         {
             return Ok(true);
         }
@@ -1232,7 +1239,7 @@ impl<T: View> Ui<T> {
                 self.publish_focus()?;
                 self.sync_overlay_focus();
                 self.restore_dock_drop_focus();
-                self.apply_focus_commands();
+                self.apply_focus_commands(runtime);
                 self.apply_scroll_commands()?;
                 self.clear_invalid_interaction();
                 self.cancel_invalid_capture();
@@ -1259,6 +1266,7 @@ impl<T: View> Ui<T> {
             self.needs_evaluation = false;
             let defer_measurements = attempt == 3 && measurement_work && !unrelated_work;
             if !self.needs_prepare(runtime)? || defer_measurements {
+                self.end_focus_request();
                 self.finish_motion(runtime);
                 return Ok(());
             }
@@ -1290,6 +1298,7 @@ impl<T: View> Ui<T> {
         if viewport.iter().any(|v| !v.is_finite() || *v < 0.) {
             return Err(UiError::InvalidGeometry);
         }
+        self.collect_focus_commands(runtime);
         let before_focus = self.focused;
         self.snapshot_overlay_focus();
         let focus_anchor = self.tab_anchor();
@@ -3198,6 +3207,10 @@ impl<T: View> Ui<T> {
     }
     fn change_focus(&mut self, next: Option<ElementId>) {
         if self.focused != next {
+            // Outside preparation, only host input moves focus.
+            if self.geometry_ready {
+                self.focus_cut = self.focus_input;
+            }
             if let Some(old) = self.focused {
                 if let Some(node) = self.nodes.get_mut(&old)
                     && let Some(editor) = node.editor.as_mut()
@@ -4485,6 +4498,7 @@ impl<T: View> Ui<T> {
         action: crate::SemanticAction,
         measure: &mut impl TextMeasure,
     ) -> Result<bool, UiError> {
+        self.begin_focus_input();
         self.sync_edit_views(runtime)?;
         let id = action.target();
         if !self.semantic_visible(id) {

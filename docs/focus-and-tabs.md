@@ -30,14 +30,37 @@ when a component/model is shared. A leaf receives focus directly; a container
 restores its last eligible descendant, falling back to its first eligible child.
 A focusable container itself is the fallback when it has no eligible children.
 
-`handle.focus(cx)` and `handle.blur(cx)` queue requests for the next Ui preparation.
-Blur only clears focus when it is within that handle's subtree. A hidden, inert or
-disabled target does not acquire focus. Successful queueing does not guarantee an
-eligible target will exist when the request is applied. Initial application/model
-updates have no implicit source placement.
+`handle.focus(cx)` and `handle.blur(cx)` make a request for the listener's source
+window. The next Ui preparation looks the element up, so a listener can open a panel
+and focus a field inside it in one step:
+
+```rust,ignore
+.on_click(cx.listener(|s, _, cx| {
+    s.searching = true;           // mounts the input bound to s.search
+    let _ = s.search.focus(cx);
+}))
+```
+
+A focus request ends in one of these ways:
+
+- The element takes focus. This overrides the autofocus of a popover or modal that
+  opens in the same change.
+- The next preparation completes, and the element is missing, hidden, inert or
+  disabled. The request does not wait for a later change. A preparation that fails
+  keeps the request for the retry.
+- The application makes a newer focus request in that window, even one whose element
+  is missing.
+- The user moves focus after the request. A press or key whose own listener made the
+  request does not end it.
+
+Only the source window gets focus, also when the change mounts the element in several
+windows. The component that made the request can close in the same change. `focus` and
+`blur` return `NoPlacement` only when the context has no source window, as in initial
+application and model updates. Blur only clears focus, or an earlier request, inside
+that handle's subtree.
 
 Inside a listener, capture `handle.placement(cx)` for later async/application
-updates. The resulting `FocusPlacement` is weak and checks runtime and exact
+updates. The element must be mounted for this. The resulting `FocusPlacement` is weak and checks runtime and exact
 retained identity. Removed/replaced bindings and closed windows return Disposed;
 foreign runtimes return WrongRuntime. It does not retain an element or window.
 Duplicate bindings in one Ui produce `UiError::DuplicateFocusHandle` during

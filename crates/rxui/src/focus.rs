@@ -30,7 +30,8 @@ pub(crate) struct Properties {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FocusError {
-    /// The context has no source placement containing this handle.
+    /// The context has no source placement, or that placement does not contain
+    /// this handle.
     NoPlacement,
     /// The bound element/window was removed or replaced.
     Disposed,
@@ -51,7 +52,6 @@ struct Binding {
     target: ElementId,
     scopes: Rc<Vec<crate::MountId>>,
     life: Weak<()>,
-    commands: Weak<RefCell<Vec<Command>>>,
 }
 /// Cloneable focus reference bound with [`Element::focus_handle`]. A container
 /// restores its last eligible descendant, falling back to its first focus target.
@@ -87,14 +87,44 @@ impl FocusHandle {
             runtime: scope.runtime,
         })
     }
-    /// Queues focus restoration in the listener's source window. Applied during
-    /// Ui preparation; hidden, inert or disabled targets never acquire focus.
+    /// Requests focus in the listener's source window. The next completed Ui
+    /// preparation looks the element up, so it may appear with the state change
+    /// that the listener is making:
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// struct Page { search: FocusHandle, searching: bool }
+    /// impl View for Page {
+    ///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+    ///         let mut root = column().child(button("Find").on_click(cx.listener(|s, _, cx| {
+    ///             s.searching = true;
+    ///             let _ = s.search.focus(cx);
+    ///         })));
+    ///         if self.searching {
+    ///             root = root.child(text_input("").focus_handle(self.search.clone()));
+    ///         }
+    ///         root
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// The request ends with that preparation, whether or not the element appeared
+    /// and could take focus. Hidden, inert or disabled targets never acquire focus.
+    /// A newer request or a later focus change by the user replaces it. Fails with
+    /// [`FocusError::NoPlacement`] when the context has no source window.
     pub fn focus(&self, cx: &mut crate::AppContext<'_>) -> Result<(), FocusError> {
-        self.placement(cx)?.focus(cx)
+        self.request(cx, false)
     }
-    /// Queues blur only if focus is currently inside this bound element.
+    /// Requests blur in the listener's source window. The next preparation clears
+    /// focus, or an earlier focus request, that is inside the bound element.
     pub fn blur(&self, cx: &mut crate::AppContext<'_>) -> Result<(), FocusError> {
-        self.placement(cx)?.blur(cx)
+        self.request(cx, true)
+    }
+    fn request(&self, cx: &mut crate::AppContext<'_>, blur: bool) -> Result<(), FocusError> {
+        let mount = crate::ReadContext::placement_scope(cx).ok_or(FocusError::NoPlacement)?;
+        cx.runtime
+            .queue_focus(mount, Target::Handle(self.clone()), blur);
+        Ok(())
     }
     /// Queues focus in this handle's only live binding, without a source mount.
     /// Stock controls create a fresh handle per description, so it has one
@@ -108,13 +138,8 @@ impl FocusHandle {
         let (Some(binding), None) = (live.next(), live.next()) else {
             return false;
         };
-        let Some(commands) = binding.commands.upgrade() else {
-            return false;
-        };
-        commands.borrow_mut().push(Command {
-            target: binding.target,
-            blur: false,
-        });
+        cx.runtime
+            .queue_focus(binding.scopes[0], Target::Element(binding.target), false);
         true
     }
 }
@@ -145,21 +170,45 @@ impl FocusPlacement {
             .get(&self.tree)
             .filter(|b| b.target == self.target && b.life.strong_count() != 0)
             .ok_or(FocusError::Disposed)?;
-        binding
-            .commands
-            .upgrade()
-            .ok_or(FocusError::Disposed)?
-            .borrow_mut()
-            .push(Command {
-                target: self.target,
-                blur,
-            });
+        cx.runtime
+            .queue_focus(binding.scopes[0], Target::Element(self.target), blur);
         Ok(())
     }
 }
+enum Target {
+    Element(ElementId),
+    /// Looked up when the command is applied.
+    Handle(FocusHandle),
+}
 struct Command {
-    target: ElementId,
+    /// A mount in the destination Ui.
+    mount: crate::MountId,
+    serial: u64,
+    target: Target,
     blur: bool,
+}
+/// Focus commands of every Ui in a runtime, in request order. A Ui takes its own
+/// during preparation, so a command can name an element that is not mounted yet.
+#[derive(Default)]
+pub(crate) struct Queue {
+    serial: u64,
+    commands: Vec<Command>,
+}
+impl crate::runtime::RuntimeInner {
+    fn queue_focus(&self, mount: crate::MountId, target: Target, blur: bool) {
+        let state = self.state.borrow();
+        let mut queue = self.focus.borrow_mut();
+        // A closed window never takes its commands.
+        queue.commands.retain(|c| state.mounted(c.mount));
+        let serial = queue.serial;
+        queue.serial += 1;
+        queue.commands.push(Command {
+            mount,
+            serial,
+            target,
+            blur,
+        });
+    }
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -169,7 +218,9 @@ pub(super) struct State {
     pub drop_focus: Option<Box<(ElementId, Key)>>,
     pub nodes: IdSet<ElementId>,
     life: Rc<()>,
-    commands: Rc<RefCell<Vec<Command>>>,
+    commands: Vec<Command>,
+    /// The last focus request, while its element is missing or cannot take focus.
+    waiting: Option<Target>,
     handles: HashMap<usize, (FocusHandle, ElementId)>,
     remembered: IdMap<ElementId, ElementId>,
     tree: Option<u64>,
@@ -177,9 +228,7 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn pending(&self) -> bool {
-        !self.commands.borrow().is_empty()
-            || self.drop_focus.is_some()
-            || !self.notifications.is_empty()
+        !self.commands.is_empty() || self.drop_focus.is_some() || !self.notifications.is_empty()
     }
 }
 impl Drop for State {
@@ -388,6 +437,7 @@ impl<T: View> Ui<T> {
         if !self.is_prepared() || !self.enabled(id) {
             return false;
         }
+        self.begin_focus_input();
         let changed = self.focused != Some(id);
         self.change_focus(Some(id));
         changed | self.reveal(id)
@@ -565,7 +615,6 @@ impl<T: View> Ui<T> {
                     target: *target,
                     scopes: scopes.clone(),
                     life: Rc::downgrade(&state.life),
-                    commands: Rc::downgrade(&state.commands),
                 },
             );
         }
@@ -574,28 +623,92 @@ impl<T: View> Ui<T> {
         state.revision = Some(self.stats.component_evaluations);
         Ok(())
     }
-    pub(super) fn apply_focus_commands(&mut self) {
-        let commands = self
-            .focus_state
-            .as_ref()
-            .map(|s| std::mem::take(&mut *s.commands.borrow_mut()))
-            .unwrap_or_default();
+    /// Marks the start of host input. If it moves focus, it ends the requests made
+    /// before it, but not those its own listeners make. `focus_next` belongs to the
+    /// key event that led to it.
+    pub(super) fn begin_focus_input(&mut self) {
+        if let Some(runtime) = self.runtime.upgrade() {
+            self.focus_input = runtime.focus.borrow().serial;
+        }
+    }
+    pub(super) fn focus_commands_queued(&self, runtime: &Runtime) -> bool {
+        let queue = runtime.inner.focus.borrow();
+        queue
+            .commands
+            .iter()
+            .any(|c| self.mount_ids().any(|id| id == c.mount))
+    }
+    /// Takes this placement's commands from the runtime. Runs before evaluation
+    /// too, which can remove the component whose listener made the request.
+    pub(super) fn collect_focus_commands(&mut self, runtime: &Runtime) {
+        if !self.focus_commands_queued(runtime) {
+            return;
+        }
+        let mounts: HashSet<_> = self.mount_ids().collect();
+        let mut queue = runtime.inner.focus.borrow_mut();
+        let (mine, other) = std::mem::take(&mut queue.commands)
+            .into_iter()
+            .partition(|c| mounts.contains(&c.mount));
+        queue.commands = other;
+        let mut mine: Vec<Command> = mine;
+        mine.retain(|c| c.serial >= self.focus_cut);
+        self.focus_state
+            .get_or_insert_with(Default::default)
+            .commands
+            .extend(mine);
+    }
+    pub(super) fn apply_focus_commands(&mut self, runtime: &Runtime) {
+        self.collect_focus_commands(runtime);
+        let Some(state) = &mut self.focus_state else {
+            return;
+        };
+        let commands = std::mem::take(&mut state.commands);
+        let mut waiting = state.waiting.take();
+        // Only the newest focus request counts, even if its element is missing.
         for command in commands {
-            if !self.nodes.contains_key(&command.target) {
+            if !command.blur {
+                waiting = Some(command.target);
                 continue;
             }
-            if command.blur {
-                if self
-                    .focused
-                    .is_some_and(|id| self.within(id, command.target))
-                {
-                    self.change_focus(None);
-                }
-            } else if let Some(next) = self.group_target(command.target, false, false) {
-                self.change_focus(Some(next));
-                self.reveal(next);
+            let Some(root) = self.focus_target(&command.target) else {
+                continue;
+            };
+            waiting = waiting.filter(|target| {
+                self.focus_target(target)
+                    .is_none_or(|id| !self.within(id, root))
+            });
+            if self.focused.is_some_and(|id| self.within(id, root)) {
+                self.change_focus(None);
             }
         }
+        // A later pass of one preparation can still mount or enable the element.
+        if waiting.as_ref().is_some_and(|t| self.apply_focus(t)) {
+            waiting = None;
+        }
+        self.focus_state.as_mut().expect("checked above").waiting = waiting;
+    }
+    /// A completed preparation ends a request whose element did not appear.
+    pub(super) fn end_focus_request(&mut self) {
+        if let Some(state) = &mut self.focus_state {
+            state.waiting = None;
+        }
+    }
+    fn focus_target(&self, target: &Target) -> Option<ElementId> {
+        let id = match target {
+            Target::Element(id) => *id,
+            Target::Handle(handle) => self.focus_state.as_ref()?.handles.get(&handle.id())?.1,
+        };
+        self.nodes.contains_key(&id).then_some(id)
+    }
+    fn apply_focus(&mut self, target: &Target) -> bool {
+        let next = self
+            .focus_target(target)
+            .and_then(|id| self.group_target(id, false, false));
+        if let Some(next) = next {
+            self.change_focus(Some(next));
+            self.reveal(next);
+        }
+        next.is_some()
     }
     pub(super) fn tab_anchor(&self) -> Option<TabAnchor> {
         let mut id = self.focused?;

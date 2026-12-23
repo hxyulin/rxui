@@ -826,3 +826,284 @@ fn close_marks_are_smaller_than_icons_and_muted_until_their_tab_is_selected() {
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Eligibility {
+    Normal,
+    Disabled,
+    Inert,
+    Hidden,
+}
+/// Opens fields from the same listener that requests their focus.
+struct Late {
+    field: FocusHandle,
+    other: FocusHandle,
+    open: bool,
+    opens: bool,
+    other_open: bool,
+    modal: bool,
+    dialog: Option<Entity<LateDialog>>,
+    eligibility: Eligibility,
+    duplicate: bool,
+}
+/// Closes itself while it requests focus outside.
+struct LateDialog {
+    page: WeakEntity<Late>,
+    target: FocusHandle,
+}
+impl View for LateDialog {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        modal(button("Edit").key("edit").on_click(cx.listener(|s, _, cx| {
+            s.target.focus(cx).unwrap();
+            s.page
+                .update(cx, |page, _| {
+                    page.dialog = None;
+                    page.open = true;
+                })
+                .unwrap();
+        })))
+        .key("dialog")
+    }
+}
+impl View for Late {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let mut root = column()
+            .child(button("Outside").key("outside"))
+            .child(button("Open").key("open").on_click(cx.listener(|s, _, cx| {
+                s.open = s.opens;
+                s.field.focus(cx).unwrap();
+            })))
+            .child(
+                button("Press")
+                    .key("press")
+                    .on_pointer_down(cx.listener(|s, _, cx| {
+                        s.open = true;
+                        s.field.focus(cx).unwrap();
+                    })),
+            )
+            .child(
+                button("Other first")
+                    .key("other-first")
+                    .on_click(cx.listener(|s, _, cx| {
+                        s.open = true;
+                        s.other_open = true;
+                        s.other.focus(cx).unwrap();
+                        s.field.focus(cx).unwrap();
+                    })),
+            )
+            .child(
+                button("Field first")
+                    .key("field-first")
+                    .on_click(cx.listener(|s, _, cx| {
+                        s.open = true;
+                        s.field.focus(cx).unwrap();
+                        s.other.focus(cx).unwrap();
+                    })),
+            )
+            .child(button("Blur").key("blur").on_click(cx.listener(|s, _, cx| {
+                s.open = true;
+                s.field.focus(cx).unwrap();
+                s.field.blur(cx).unwrap();
+            })));
+        if self.other_open {
+            root = root.child(text_input("").key("other").focus_handle(self.other.clone()));
+        }
+        if self.open {
+            let mut field = text_input("")
+                .key("field")
+                .disabled(self.eligibility == Eligibility::Disabled)
+                .focus_handle(self.field.clone());
+            if self.eligibility == Eligibility::Hidden {
+                field = field.layout(|s| s.display = taffy::Display::None);
+            }
+            let field = column()
+                .key("fields")
+                .inert(self.eligibility == Eligibility::Inert)
+                .child(button("First").key("first"))
+                .child(field);
+            root = if self.modal {
+                root.child(modal(field).key("modal"))
+            } else {
+                root.child(field)
+            };
+        }
+        if self.duplicate {
+            root = root.child(column().focus_handle(self.field.clone()));
+        }
+        root.children(self.dialog.clone())
+    }
+}
+fn late() -> (Runtime, Entity<Late>, Ui<Late>) {
+    let mut r = Runtime::new();
+    let e = r.update(|cx| {
+        cx.new(|_| Late {
+            field: FocusHandle::new(),
+            other: FocusHandle::new(),
+            open: false,
+            opens: true,
+            other_open: false,
+            modal: false,
+            dialog: None,
+            eligibility: Eligibility::Normal,
+            duplicate: false,
+        })
+    });
+    let mut ui = Ui::new(&mut r, e.clone()).unwrap();
+    prepare(&mut r, &mut ui);
+    (r, e, ui)
+}
+/// Runs a button's listener and leaves its request for the next preparation.
+fn click(r: &mut Runtime, ui: &mut Ui<Late>, key: &str) {
+    let id = keyed(ui, key);
+    ui.semantic_action(r, SemanticAction::Activate(id), &mut Measure)
+        .unwrap();
+    assert!(ui.needs_prepare(r).unwrap());
+}
+#[test]
+fn focus_reaches_an_element_mounted_by_the_same_change_in_the_source_window() {
+    let (mut r, e, mut a) = late();
+    let mut b = Ui::new(&mut r, e.clone()).unwrap();
+    prepare(&mut r, &mut b);
+    click(&mut r, &mut a, "open");
+    // The other window prepares first and leaves the request alone.
+    prepare(&mut r, &mut b);
+    assert_eq!(b.focused_element(), None);
+    prepare(&mut r, &mut a);
+    assert_eq!(a.focused_element(), Some(keyed(&a, "field")));
+    // The handle is bound in both windows now, and still follows the source.
+    b.focus(keyed(&b, "outside"));
+    a.focus(keyed(&a, "outside"));
+    click(&mut r, &mut b, "open");
+    prepare(&mut r, &mut a);
+    prepare(&mut r, &mut b);
+    assert_eq!(a.focused_element(), Some(keyed(&a, "outside")));
+    assert_eq!(b.focused_element(), Some(keyed(&b, "field")));
+}
+#[test]
+fn focus_request_ends_when_its_element_does_not_appear() {
+    let (mut r, e, mut ui) = late();
+    r.update(|cx| e.update(cx, |s, _| s.opens = false));
+    prepare(&mut r, &mut ui);
+    ui.focus(keyed(&ui, "outside"));
+    click(&mut r, &mut ui, "open");
+    prepare(&mut r, &mut ui);
+    assert!(!ui.needs_prepare(&r).unwrap());
+    r.update(|cx| e.update(cx, |s, _| s.open = true));
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "outside")));
+}
+#[test]
+fn focus_request_survives_a_failed_preparation() {
+    let (mut r, e, mut ui) = late();
+    click(&mut r, &mut ui, "open");
+    r.update(|cx| e.update(cx, |s, _| s.duplicate = true));
+    assert!(matches!(
+        ui.prepare(&mut r, [640., 400.], &mut Measure),
+        Err(UiError::DuplicateFocusHandle)
+    ));
+    r.update(|cx| e.update(cx, |s, _| s.duplicate = false));
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "field")));
+}
+#[test]
+fn focus_request_ends_when_its_element_mounts_disabled_inert_or_hidden() {
+    for eligibility in [
+        Eligibility::Disabled,
+        Eligibility::Inert,
+        Eligibility::Hidden,
+    ] {
+        let (mut r, e, mut ui) = late();
+        r.update(|cx| e.update(cx, |s, _| s.eligibility = eligibility));
+        prepare(&mut r, &mut ui);
+        ui.focus(keyed(&ui, "outside"));
+        click(&mut r, &mut ui, "open");
+        prepare(&mut r, &mut ui);
+        r.update(|cx| e.update(cx, |s, _| s.eligibility = Eligibility::Normal));
+        prepare(&mut r, &mut ui);
+        assert_eq!(ui.focused_element(), Some(keyed(&ui, "outside")));
+    }
+}
+#[test]
+fn later_user_focus_ends_a_request_but_the_requesting_press_does_not() {
+    let (mut r, _, mut ui) = late();
+    let center = |ui: &Ui<Late>, key: &str| {
+        let b = ui.element(keyed(ui, key)).unwrap().bounds;
+        [b.x + b.width / 2., b.y + b.height / 2.]
+    };
+    let down = |position| PointerEvent::Down {
+        position,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::default(),
+    };
+    for by_pointer in [false, true] {
+        click(&mut r, &mut ui, "open");
+        let outside = keyed(&ui, "outside");
+        if by_pointer {
+            ui.focus(keyed(&ui, "press"));
+            click(&mut r, &mut ui, "open");
+            let point = center(&ui, "outside");
+            ui.pointer(&mut r, down(point)).unwrap();
+        } else {
+            ui.focus(outside);
+        }
+        prepare(&mut r, &mut ui);
+        assert_eq!(ui.focused_element(), Some(outside));
+    }
+    // The press focuses its button after the listener makes the request.
+    let point = center(&ui, "press");
+    ui.pointer(&mut r, down(point)).unwrap();
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "press")));
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "field")));
+}
+#[test]
+fn newest_focus_request_wins() {
+    let (mut r, _, mut ui) = late();
+    click(&mut r, &mut ui, "other-first");
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "field")));
+    click(&mut r, &mut ui, "field-first");
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "other")));
+    // A newer request whose element is missing also replaces the older one.
+    let (mut r, _, mut ui) = late();
+    ui.focus(keyed(&ui, "outside"));
+    click(&mut r, &mut ui, "field-first");
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "outside")));
+    let (mut r, _, mut ui) = late();
+    ui.focus(keyed(&ui, "outside"));
+    click(&mut r, &mut ui, "blur");
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "outside")));
+}
+#[test]
+fn focus_request_overrides_modal_autofocus_and_outlives_its_closing_source() {
+    let (mut r, e, mut ui) = late();
+    r.update(|cx| e.update(cx, |s, _| s.modal = true));
+    prepare(&mut r, &mut ui);
+    ui.focus(keyed(&ui, "outside"));
+    click(&mut r, &mut ui, "open");
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "field")));
+    r.update(|cx| e.update(cx, |s, _| s.open = false));
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "outside")));
+
+    r.update(|cx| {
+        let target = e.read(cx).field.clone();
+        let dialog = cx.new(|_| LateDialog {
+            page: e.downgrade(),
+            target,
+        });
+        e.update(cx, |s, _| {
+            s.modal = false;
+            s.dialog = Some(dialog);
+        });
+    });
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "edit")));
+    click(&mut r, &mut ui, "edit");
+    prepare(&mut r, &mut ui);
+    assert_eq!(ui.focused_element(), Some(keyed(&ui, "field")));
+}
