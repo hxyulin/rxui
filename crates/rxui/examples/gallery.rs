@@ -199,27 +199,23 @@ impl View for Gallery {
             .command(NewWindow, |s, _, _| {
                 s.status = "New window".into();
             })
-            .label("New window")
-            .shortcut(Shortcut::primary("n"));
+            .label("New window");
         let open = cx
             .command(OpenFile, |s, _, _| {
                 s.status = "Open…".into();
             })
-            .label("Open…")
-            .shortcut(Shortcut::primary("o"));
+            .label("Open…");
         let save = cx
             .command(SaveFile, |s, _, _| {
                 s.status = "Save".into();
             })
             .label("Save")
-            .enabled(false)
-            .shortcut(Shortcut::primary("s"));
+            .enabled(false);
         let close = cx
             .command(CloseWindow, |s, _, _| {
                 s.status = "Close window".into();
             })
-            .label("Close window")
-            .shortcut(Shortcut::primary("w"));
+            .label("Close window");
         let delete = cx
             .command(DeleteFile, |s, _, _| {
                 s.status = "Delete file".into();
@@ -920,6 +916,13 @@ impl View for Gallery {
 
 fn main() -> Result<(), ApplicationError> {
     Application::new().theme(Theme::dark()).run(|cx| {
+        cx.set_keymap(
+            Keymap::new()
+                .bind::<NewWindow>(Shortcut::primary("n"))
+                .bind::<OpenFile>(Shortcut::primary("o"))
+                .bind::<SaveFile>(Shortcut::primary("s"))
+                .bind::<CloseWindow>(Shortcut::primary("w")),
+        );
         let root = cx.new(|_| Gallery {
             palette: Palette::Dark,
             compact: false,

@@ -2318,7 +2318,7 @@ impl<F> Host<F> {
                         ui.command_info(command)
                     } else {
                         self.runtime
-                            .update(|cx| cx.application_command(command).map(|a| a.info()))
+                            .update(|cx| cx.query_application_command(command))
                             .or_else(|| {
                                 crate::commands::standard_info(
                                     command,
@@ -3673,7 +3673,7 @@ fn deletion_input(backward: bool, primary: bool, word: bool) -> TextInputEvent {
 
 fn standard_shortcut(key: &crate::KeyboardKey, modifiers: crate::Modifiers) -> Option<CommandId> {
     use crate::standard_commands::*;
-    let primary = crate::Shortcut::primary("").modifiers;
+    let primary = crate::Shortcut::primary("").chords()[0].modifiers;
     let crate::KeyboardKey::Character(key) = key else {
         return None;
     };
@@ -4360,13 +4360,13 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                standard_shortcut(&shortcut.key, shortcut.modifiers),
+                standard_shortcut(&shortcut.chords()[0].key, shortcut.chords()[0].modifiers),
                 Some(command)
             );
         }
         let y = crate::Shortcut::primary("y");
         assert_eq!(
-            standard_shortcut(&y.key, y.modifiers),
+            standard_shortcut(&y.chords()[0].key, y.chords()[0].modifiers),
             (!cfg!(target_os = "macos")).then_some(CommandId::of::<Redo>())
         );
         assert_eq!(
@@ -4418,12 +4418,14 @@ mod tests {
     fn standard_shortcuts_require_exact_primary_modifiers() {
         let shortcut = crate::Shortcut::primary("C");
         assert_eq!(
-            standard_shortcut(&shortcut.key, shortcut.modifiers),
+            standard_shortcut(&shortcut.chords()[0].key, shortcut.chords()[0].modifiers),
             Some(CommandId::of::<crate::standard_commands::Copy>())
         );
         let shifted = shortcut.clone().shift();
-        assert!(standard_shortcut(&shifted.key, shifted.modifiers).is_none());
-        assert!(standard_shortcut(&shortcut.key, Default::default()).is_none());
+        assert!(
+            standard_shortcut(&shifted.chords()[0].key, shifted.chords()[0].modifiers).is_none()
+        );
+        assert!(standard_shortcut(&shortcut.chords()[0].key, Default::default()).is_none());
     }
 
     fn preferences(scheme: ColorScheme) -> SystemPreferences {

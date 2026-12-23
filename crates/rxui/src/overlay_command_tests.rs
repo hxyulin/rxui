@@ -29,7 +29,7 @@ fn key(key: KeyboardKey) -> KeyEvent {
     }
 }
 fn chord() -> KeyEvent {
-    let s = Shortcut::primary("k");
+    let s = Shortcut::primary("k").chords()[0].clone();
     KeyEvent {
         physical_key: Default::default(),
         key: s.key,
@@ -53,13 +53,11 @@ impl View for Commands {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
         let outer = cx
             .command(Run, |s, _, _| s.trace.push("outer"))
-            .label("Outer")
-            .shortcut(Shortcut::primary("k"));
+            .label("Outer");
         let inner = cx
             .command(Run, |s, _, _| s.trace.push("inner"))
             .label("Inner")
             .enabled(self.enabled)
-            .shortcut(Shortcut::primary("k"))
             .repeat(self.repeat);
         let mut scope = column()
             .key("scope")
@@ -84,6 +82,7 @@ impl View for Commands {
 fn commands() -> (Runtime, Entity<Commands>, Ui<Commands>) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
+        cx.set_keymap(Keymap::new().bind::<Run>(Shortcut::primary("k")));
         cx.new(|_| Commands {
             enabled: true,
             ..Default::default()
@@ -169,9 +168,7 @@ fn application_fallback_registration_is_explicit_replaceable_and_weak() {
     let calls = Rc::new(Cell::new(0));
     let count = calls.clone();
     let (action, registration) = r.update(|cx| {
-        let action = cx
-            .command(Other, move |_, _| count.set(count.get() + 1))
-            .shortcut(Shortcut::primary("o"));
+        let action = cx.command(Other, move |_, _| count.set(count.get() + 1));
         let registration = cx.register_command(&action);
         (action, registration)
     });

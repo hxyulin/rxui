@@ -34,6 +34,7 @@ pub(super) struct State {
     pending: Vec<(crate::Listener<PointerInput>, PointerInput)>,
     pending_scroll: Option<(ElementId, [f32; 2])>,
     pending_resize: Option<(crate::Listener<crate::ResizeEvent>, crate::ResizeEvent)>,
+    pub keys: super::command_dispatch::KeyState,
 }
 impl State {
     pub(super) fn pending(&self) -> bool {
@@ -41,6 +42,7 @@ impl State {
             || !self.pending_hover.is_empty()
             || self.pending_scroll.is_some()
             || self.pending_resize.is_some()
+            || self.keys.pending()
     }
 }
 impl PointerEvent {
@@ -398,6 +400,7 @@ impl<T: View> Ui<T> {
     ) -> Result<bool, UiError> {
         let mut changed = self.flush_text_client(runtime)?;
         changed |= self.flush_focus_notifications(runtime)?;
+        changed |= self.flush_key_sequence(runtime)?;
         for (listener, event) in std::mem::take(&mut self.input.pending_hover) {
             changed |= runtime.update(|cx| listener.dispatch(&event, cx))? == Dispatch::Handled;
         }
@@ -642,6 +645,9 @@ impl<T: View> Ui<T> {
         self.input.position = position.unwrap();
         self.input.modifiers = modifiers;
         let ring_changed = kind == 0 && self.set_keyboard_modality(false);
+        if kind == 0 {
+            self.cancel_key_sequence();
+        }
         if let Some(button) = button {
             self.input.buttons.set(button, kind == 0);
         }
@@ -823,6 +829,8 @@ impl<T: View> Ui<T> {
                 let command = self.command_key(runtime, &event)?;
                 result.changed |= command.changed;
                 result.default_prevented |= command.default_prevented;
+            } else if event.pressed && !crate::keymap::is_modifier(&event.key) {
+                self.cancel_key_sequence();
             }
             if event.pressed && !result.default_prevented {
                 let context = self.dock_context_key(runtime, target, &event)?;
@@ -880,6 +888,7 @@ impl<T: View> Ui<T> {
         let mut result = result?;
         result.changed |= self.run_menu_command(runtime)?;
         result.changed |= self.flush_focus_notifications(runtime)?;
+        result.changed |= self.flush_key_sequence(runtime)?;
         Ok(result)
     }
 }

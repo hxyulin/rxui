@@ -1467,15 +1467,7 @@ impl Element {
                 return Err(UiError::InvalidOverlay);
             }
             for (i, action) in input.commands.iter().enumerate() {
-                if input.commands[..i].iter().any(|a| {
-                    a.kind == action.kind
-                        || a.shortcuts.iter().any(|s| action.shortcuts.contains(s))
-                }) || action
-                    .shortcuts
-                    .iter()
-                    .enumerate()
-                    .any(|(i, s)| action.shortcuts[..i].contains(s))
-                {
+                if input.commands[..i].iter().any(|a| a.kind == action.kind) {
                     return Err(UiError::AmbiguousCommand);
                 }
             }

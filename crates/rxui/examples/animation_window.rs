@@ -32,17 +32,8 @@ impl View for Demo {
         );
         let reduce = cx.reduce_motion();
         // The menu's commands; their shortcuts work while the window has focus.
-        let rename = cx
-            .command(Rename, |_, _, _| {})
-            .label("Rename")
-            .shortcut(Shortcut::new(
-                KeyboardKey::Function(2),
-                Modifiers::default(),
-            ));
-        let duplicate = cx
-            .command(Duplicate, |_, _, _| {})
-            .label("Duplicate")
-            .shortcut(Shortcut::primary("d"));
+        let rename = cx.command(Rename, |_, _, _| {}).label("Rename");
+        let duplicate = cx.command(Duplicate, |_, _, _| {}).label("Duplicate");
         let delete = cx.command(Delete, |_, _, _| {}).label("Delete");
         let controls = column()
             .gap(12.)
@@ -195,6 +186,14 @@ impl View for Demo {
 }
 fn main() -> Result<(), ApplicationError> {
     Application::new().run(|cx| {
+        cx.set_keymap(
+            Keymap::new()
+                .bind::<Rename>(Shortcut::new(
+                    KeyboardKey::Function(2),
+                    Modifiers::default(),
+                ))
+                .bind::<Duplicate>(Shortcut::primary("d")),
+        );
         let root = cx.new(|_| Demo {
             dialog: false,
             drawer: true,

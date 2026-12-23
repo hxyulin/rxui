@@ -91,8 +91,7 @@ impl View for Editor {
             } else {
                 "Save Document (saved)"
             })
-            .enabled(self.dirty())
-            .shortcut(Shortcut::primary("s"));
+            .enabled(self.dirty());
         let bar = cx
             .command(ShowBar, |s, _, _| s.bar = !s.bar)
             .label("Menu Bar in Window")
@@ -222,13 +221,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         })
         .run(|cx| {
+            cx.set_keymap(
+                Keymap::new()
+                    .bind::<Save>(Shortcut::primary("s"))
+                    .bind::<NewWindow>(Shortcut::primary("n"))
+                    .bind::<SaveAll>(Shortcut::primary("s").shift()),
+            );
             let new_editors = editors.clone();
             let new = cx
                 .command(NewWindow, move |_, cx| {
                     open_editor(&new_editors, cx).unwrap();
                 })
-                .label("New Window")
-                .shortcut(Shortcut::primary("n"));
+                .label("New Window");
             registrations.push(cx.register_command(&new));
             let save_editors = editors.clone();
             let save_all = cx
@@ -242,8 +246,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         editor.update(cx, |s, _| s.save());
                     }
                 })
-                .label("Save All Documents")
-                .shortcut(Shortcut::primary("s").shift());
+                .label("Save All Documents");
             registrations.push(cx.register_command(&save_all));
             open_editor(&editors, cx)
         })?;

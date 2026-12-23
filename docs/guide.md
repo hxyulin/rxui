@@ -496,8 +496,8 @@ with placement, dismissal, focus restoration and semantic output. One `Menu`
 description drives `menu_button`, `context_menu`, the in-window `menu_bar` and the
 native bar, with submenus, checked and radio items and full keyboard access. Typed
 `cx.command(value, callback)` actions share captions, availability and callbacks
-across buttons, menu items and scoped shortcuts, with explicit application fallback
-registrations. See [the overlay and command contract](overlays-and-commands.md).
+across buttons, menu items and scoped handlers, with explicit application fallback
+registrations. A `Keymap` binds keys and key sequences to them, per key context. See [the overlay and command contract](overlays-and-commands.md).
 
 ```sh
 cargo run -p rxui --example desktop_window --features native --locked

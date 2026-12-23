@@ -907,7 +907,7 @@ fn text_area_enter_inserts_line_breaks_and_the_submit_shortcut_submits() {
     ui.text_input(&mut r, enter(Modifiers::default(), true), &mut m)
         .unwrap();
     assert_eq!(doc_text(&mut r, &root), "ab\n\n");
-    let primary = crate::Shortcut::primary("").modifiers;
+    let primary = crate::Shortcut::primary("").chords()[0].modifiers;
     // A repeated submit chord does not submit again.
     assert!(!ui.text_input(&mut r, enter(primary, true), &mut m).unwrap());
     ui.text_input(&mut r, enter(primary, false), &mut m)

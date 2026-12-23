@@ -283,6 +283,10 @@ fn native_error(error: muda::Error) -> ApplicationError {
 fn accelerator(shortcut: &Shortcut) -> Option<muda::accelerator::KeyAccelerator> {
     use crate::KeyboardKey as K;
     use muda::accelerator::{Key, KeyAccelerator, Modifiers, NamedKey};
+    // Menus cannot show or match key sequences.
+    let [shortcut] = shortcut.chords() else {
+        return None;
+    };
     let key = match &shortcut.key {
         K::Character(s) if s.chars().count() == 1 => Key::Character(s.to_lowercase()),
         K::Space => Key::Character(" ".into()),

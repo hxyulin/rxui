@@ -629,10 +629,7 @@ fn raw_keyboard_routes_capture_and_release_without_commands_or_escape_defaults()
         fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
             column()
                 .raw_keyboard(self.raw)
-                .on_command(
-                    cx.command(Run, |s, _, _| s.commands += 1)
-                        .shortcut(Shortcut::primary("q")),
-                )
+                .on_command(cx.command(Run, |s, _, _| s.commands += 1))
                 .on_key_down_capture(cx.listener(|s, e: &KeyInput, _| {
                     s.keys.push(e.event.clone());
                     if s.prevent {
@@ -650,6 +647,7 @@ fn raw_keyboard_routes_capture_and_release_without_commands_or_escape_defaults()
     }
     let mut r = Runtime::new();
     let entity = r.update(|cx| {
+        cx.set_keymap(Keymap::new().bind::<Run>(Shortcut::primary("q")));
         cx.new(|_| Raw {
             raw: true,
             keys: Vec::new(),
@@ -676,7 +674,7 @@ fn raw_keyboard_routes_capture_and_release_without_commands_or_escape_defaults()
             physical_key,
             pressed: true,
             repeat: false,
-            modifiers: Shortcut::primary("q").modifiers,
+            modifiers: Shortcut::primary("q").chords()[0].modifiers,
         };
         assert!(ui.key(&mut r, event.clone()).unwrap().default_prevented);
         assert!(

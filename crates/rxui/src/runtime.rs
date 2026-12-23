@@ -78,6 +78,8 @@ pub(crate) struct RuntimeInner {
     /// Chosen command no action handled, for the native host's standard fallback.
     #[cfg(feature = "native")]
     pub(crate) menu_fallback: Cell<Option<crate::CommandId>>,
+    #[cfg(feature = "layout")]
+    pub(crate) keymap: RefCell<Rc<crate::keymap::Installed>>,
     pub(crate) id: u64,
     pub(crate) state: RefCell<Bookkeeping>,
     pub(crate) releases: RefCell<Vec<Release>>,
@@ -94,6 +96,8 @@ pub(crate) struct RuntimeInner {
     pub(crate) motion: Cell<crate::animation::Clock>,
     /// One committed deadline per requesting mount; empty on the idle path.
     pub(crate) wakeups: RefCell<HashMap<MountId, std::time::Duration>>,
+    /// Timeout of each placement's pending key sequence, by its root mount.
+    pub(crate) key_timeouts: RefCell<HashMap<MountId, std::time::Duration>>,
     /// Ui placements with retained motion in flight; each needs further frames.
     pub(crate) animating: Cell<usize>,
     /// Theme of the placement whose view is being evaluated, and whether it was read.
@@ -128,6 +132,8 @@ impl Runtime {
                 menu_command: Cell::new(None),
                 #[cfg(feature = "native")]
                 menu_fallback: Cell::new(None),
+                #[cfg(feature = "layout")]
+                keymap: RefCell::default(),
                 id: next_runtime(),
                 state: RefCell::new(Bookkeeping {
                     slots: Vec::new(),
@@ -151,6 +157,7 @@ impl Runtime {
                 frames: RefCell::new((HashSet::new(), std::time::Duration::ZERO)),
                 motion: Cell::new(Default::default()),
                 wakeups: RefCell::new(HashMap::new()),
+                key_timeouts: RefCell::new(HashMap::new()),
                 animating: Cell::new(0),
                 #[cfg(feature = "layout")]
                 view_theme: RefCell::new(None),
@@ -248,14 +255,16 @@ impl Runtime {
             frames.1 = time;
             std::mem::take(&mut frames.0)
         };
-        self.inner.wakeups.borrow_mut().retain(|id, deadline| {
-            if *deadline <= time {
-                requested.insert(*id);
-                false
-            } else {
-                true
-            }
-        });
+        for wakeups in [&self.inner.wakeups, &self.inner.key_timeouts] {
+            wakeups.borrow_mut().retain(|id, deadline| {
+                if *deadline <= time {
+                    requested.insert(*id);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         let mut state = self.inner.state.borrow_mut();
         let mut invalidated = false;
         for id in requested {
@@ -279,6 +288,7 @@ impl Runtime {
             .wakeups
             .borrow()
             .iter()
+            .chain(self.inner.key_timeouts.borrow().iter())
             .filter(|(id, _)| {
                 state
                     .mounts
@@ -298,7 +308,11 @@ impl Runtime {
             .mounts
             .get(&mount)
             .filter(|r| r.life.strong_count() != 0)
-            .and_then(|_| self.inner.wakeups.borrow().get(&mount).copied())
+            .and_then(|_| {
+                let view = self.inner.wakeups.borrow().get(&mount).copied();
+                let keys = self.inner.key_timeouts.borrow().get(&mount).copied();
+                view.into_iter().chain(keys).min()
+            })
     }
     /// Whether a view asked for another frame since the last [`Self::begin_frame`],
     /// or a `Ui` placement has a transition in flight (`Ui::is_animating`).
@@ -659,6 +673,12 @@ impl RuntimeInner {
             record.dirty = true;
         }
     }
+    #[cfg(feature = "layout")]
+    pub(crate) fn invalidate_mounts(&self) {
+        for record in self.state.borrow_mut().mounts.values_mut() {
+            record.dirty = true;
+        }
+    }
     pub(crate) fn mount_live(&self, id: MountId) -> bool {
         id.runtime == self.id
             && self
@@ -819,6 +839,7 @@ impl RuntimeInner {
                     }
                     Release::Mount(id) => {
                         self.wakeups.borrow_mut().remove(&id);
+                        self.key_timeouts.borrow_mut().remove(&id);
                         if let Some(record) = state.mounts.remove(&id) {
                             local.push(record.local);
                             for source in record.dependencies {

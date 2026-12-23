@@ -53,7 +53,7 @@ impl<T: View> Ui<T> {
     }
     fn menu_command_info(&self, id: CommandId) -> Option<CommandInfo> {
         #[cfg(feature = "native")]
-        return self.native_command_info(id);
+        return self.declared_command_info(id);
         #[cfg(not(feature = "native"))]
         return self.query_command_id(id);
     }

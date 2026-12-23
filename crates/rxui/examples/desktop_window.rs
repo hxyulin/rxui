@@ -1,4 +1,5 @@
-//! Standalone popovers, modal dialogs, dock context menus and typed commands.
+//! Standalone popovers, modal dialogs, dock context menus, typed commands and a keymap.
+//! Primary+K then Primary+R restores the layout; the status bar shows the pending key.
 use rxui::prelude::*;
 use std::collections::HashMap;
 
@@ -22,6 +23,8 @@ struct Desktop {
     confirm: bool,
     status: String,
     help: Option<CommandRegistration>,
+    /// First key of a sequence, until the next one.
+    pending: Option<Shortcut>,
 }
 fn first_group(node: &DockNode) -> DockNodeId {
     match node {
@@ -57,8 +60,7 @@ impl View for Desktop {
                 s.notes.insert(panel, "New document".into());
                 s.status = "Panel created.".into();
             })
-            .label("New panel")
-            .shortcut(Shortcut::primary("n"));
+            .label("New panel");
         let close_target = self
             .menu
             .as_ref()
@@ -80,14 +82,12 @@ impl View for Desktop {
                 }
             })
             .label("Close panel")
-            .enabled(can_close)
-            .shortcut(Shortcut::primary("w"));
+            .enabled(can_close);
         let restore = cx
             .command(RequestRestore, |s, _, _| {
                 s.confirm = true;
             })
-            .label("Restore layout")
-            .shortcut(Shortcut::primary("r").shift());
+            .label("Restore layout");
         let actions = || {
             Menu::new("Actions")
                 .item(MenuItem::from(&new).icon(Icon::PLUS))
@@ -143,11 +143,13 @@ impl View for Desktop {
             s.menu = Some(e.clone());
         }));
         let mut root=column().fill_width().fill_height().on_command(new).on_command(close).on_command(restore)
+            .on_key_sequence(cx.listener(|s, e: &KeySequenceEvent, _| s.pending = e.pending.clone()))
             .child(tools).child(content).children(header_menu)
             .child(row().fill_width().padding_x(12.).padding_y(8.).gap(16.)
                 .border_top(1.).border_color(ThemeColor::Divider)
-                .child(label("Primary+N: new · Primary+W: close · Primary+Shift+R: restore · Primary+Shift+I: app help")
+                .child(label("Primary+N: new · Primary+W: close · Primary+K Primary+R: restore · Primary+Shift+I: app help")
                     .color(ThemeColor::TextMuted).flex_grow(1.))
+                .children(self.pending.clone().map(kbd))
                 .child(label(self.status.clone()).color(ThemeColor::TextMuted)));
         if self.confirm {
             let confirm = cx
@@ -190,6 +192,13 @@ impl View for Desktop {
 }
 fn main() -> Result<(), ApplicationError> {
     Application::new().run(|cx| {
+        cx.set_keymap(
+            Keymap::new()
+                .bind::<NewPanel>(Shortcut::primary("n"))
+                .bind::<ClosePanel>(Shortcut::primary("w"))
+                .bind::<RequestRestore>(Shortcut::primary("k").then(Shortcut::primary("r")))
+                .bind::<ShowHelp>(Shortcut::primary("i").shift()),
+        );
         let desktop = cx.new(|_| Desktop {
             layout: DockTree::from_panels(["editor", "preview"]).unwrap(),
             notes: HashMap::from([
@@ -201,6 +210,7 @@ fn main() -> Result<(), ApplicationError> {
             confirm: false,
             status: "Ready.".into(),
             help: None,
+            pending: None,
         });
         let weak = desktop.downgrade();
         let help = cx
@@ -210,8 +220,7 @@ fn main() -> Result<(), ApplicationError> {
                         "Application fallback command dispatched from the source window.".into()
                 });
             })
-            .label("Help")
-            .shortcut(Shortcut::primary("i").shift());
+            .label("Help");
         let registration = cx.register_command(&help);
         desktop.update(cx, |s, _| s.help = Some(registration));
         cx.open_window(

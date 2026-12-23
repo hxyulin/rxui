@@ -156,6 +156,10 @@ impl<T: View> Ui<T> {
         // A preparation that failed while removing an overlay leaves a partial ghost.
         self.motion.exiting = None;
     }
+    /// Time of the latest frame, and whether this preparation belongs to it.
+    pub(super) fn frame_time(&self) -> (std::time::Duration, bool) {
+        (self.motion.now, self.motion.in_frame)
+    }
     fn active(&mut self) -> &mut Active {
         let runtime = &self.runtime;
         self.motion.active.get_or_insert_with(|| {

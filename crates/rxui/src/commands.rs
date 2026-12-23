@@ -8,13 +8,24 @@
 //! impl View for Editor {
 //!     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
 //!         let save = cx.command(Save, |s, _, _| s.saves += 1)
-//!             .label("Save").enabled(self.can_save).shortcut(Shortcut::primary("s"));
+//!             .label("Save").enabled(self.can_save);
 //!         column().on_command(save.clone()).child(save.button())
 //!     }
 //! }
+//! let mut runtime = Runtime::new();
+//! runtime.update(|cx| {
+//!     cx.set_keymap(Keymap::new().bind::<Save>(Shortcut::primary("s")));
+//! });
 //! ```
+use crate::runtime::RuntimeInner;
 use crate::*;
-use std::{any::TypeId, cell::RefCell, fmt, marker::PhantomData, rc::Rc};
+use std::{
+    any::TypeId,
+    cell::RefCell,
+    fmt,
+    marker::PhantomData,
+    rc::{Rc, Weak},
+};
 
 /// Application-defined command identity/payload. Implement this marker for each
 /// distinct action type. Payloads need not implement Clone or Default.
@@ -37,7 +48,8 @@ pub struct CommandInfo {
     pub label: String,
     /// Whether invocation is currently permitted. Disabled handlers shadow parents.
     pub enabled: bool,
-    /// Exact logical shortcuts in preference order.
+    /// Shortcuts the keymap binds to this command, those of an active key context
+    /// first. See [`Keymap`].
     pub shortcuts: Vec<Shortcut>,
     /// Mark for a menu item that shows an on/off state or a choice.
     pub mark: Option<MenuMark>,
@@ -79,27 +91,50 @@ pub mod standard_commands {
     pub struct Quit;
     impl Command for Quit {}
 }
-/// One exact logical key chord. Primary means Command on macOS and Control elsewhere.
-/// Character spelling matches ASCII case-insensitively; modifiers match exactly.
+/// One exact logical key chord. Character spelling matches ASCII case-insensitively;
+/// modifiers match exactly.
 #[derive(Clone, Debug)]
-pub struct Shortcut {
+pub struct KeyChord {
     /// Logical key, independent of text insertion and IME composition.
     pub key: KeyboardKey,
     /// Required modifier snapshot; additional modifiers do not match.
     pub modifiers: Modifiers,
 }
-impl PartialEq for Shortcut {
+impl PartialEq for KeyChord {
     fn eq(&self, other: &Self) -> bool {
         self.modifiers == other.modifiers && same_key(&self.key, &other.key)
     }
 }
-impl Eq for Shortcut {}
+impl Eq for KeyChord {}
+impl KeyChord {
+    pub(crate) fn matches(&self, event: &KeyEvent) -> bool {
+        self.modifiers == event.modifiers && same_key(&self.key, &event.key)
+    }
+}
+/// A key chord, or a sequence of chords pressed one after another, that a
+/// [`Keymap`] binds to a command.
+///
+/// ```
+/// use rxui::prelude::*;
+/// let save = Shortcut::primary("s");
+/// let save_all = Shortcut::primary("k").then(Shortcut::primary("s"));
+/// assert_eq!(save.chords().len(), 1);
+/// assert_eq!(save_all.chords().len(), 2);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    /// Never empty.
+    chords: Vec<KeyChord>,
+}
 impl Shortcut {
     /// Creates an exact key chord.
     pub fn new(key: KeyboardKey, modifiers: Modifiers) -> Self {
-        Self { key, modifiers }
+        Self {
+            chords: vec![KeyChord { key, modifiers }],
+        }
     }
-    /// Creates a conventional primary-modifier character chord.
+    /// Creates a character chord with the conventional primary modifier: Command on
+    /// macOS and Control elsewhere.
     pub fn primary(character: impl Into<String>) -> Self {
         Self::new(
             KeyboardKey::Character(character.into()),
@@ -110,23 +145,37 @@ impl Shortcut {
             },
         )
     }
-    /// Adds Shift to this chord.
+    /// Adds Shift to the last chord.
     pub fn shift(mut self) -> Self {
-        self.modifiers.shift = true;
+        self.last().modifiers.shift = true;
         self
     }
-    /// Adds Alt/Option to this chord.
+    /// Adds Alt/Option to the last chord.
     pub fn alt(mut self) -> Self {
-        self.modifiers.alt = true;
+        self.last().modifiers.alt = true;
         self
     }
-    pub(crate) fn matches(&self, event: &KeyEvent) -> bool {
-        self.modifiers == event.modifiers && same_key(&self.key, &event.key)
+    /// Requires `next` after this shortcut, making a key sequence.
+    pub fn then(mut self, next: Self) -> Self {
+        self.chords.extend(next.chords);
+        self
+    }
+    /// The chords in the order they are pressed; at least one.
+    pub fn chords(&self) -> &[KeyChord] {
+        &self.chords
+    }
+    fn last(&mut self) -> &mut KeyChord {
+        self.chords.last_mut().expect("a shortcut has a chord")
+    }
+    pub(crate) fn from_chords(chords: Vec<KeyChord>) -> Self {
+        debug_assert!(!chords.is_empty());
+        Self { chords }
     }
     /// The chord as this platform's menus show it: modifier symbols in the order
     /// ⌃⌥⇧⌘ followed by the key on macOS (`⌘⇧P`), and `Ctrl+Alt+Shift+Super+P`
     /// elsewhere. Character keys are uppercase and named keys use their usual
-    /// labels, such as `↩` or `Enter` and `F2`.
+    /// labels, such as `↩` or `Enter` and `F2`. A space separates the chords of a
+    /// sequence, as in `⌘K ⌘S`.
     ///
     /// ```
     /// use rxui::prelude::*;
@@ -139,6 +188,12 @@ impl Shortcut {
     }
     /// [`Self::label`] with macOS conventions or the Windows and Linux ones.
     pub(crate) fn format(&self, mac: bool) -> String {
+        let chords: Vec<_> = self.chords.iter().map(|c| c.format(mac)).collect();
+        chords.join(" ")
+    }
+}
+impl KeyChord {
+    fn format(&self, mac: bool) -> String {
         use KeyboardKey as K;
         let m = self.modifiers;
         let key: std::borrow::Cow<'_, str> = match &self.key {
@@ -226,14 +281,16 @@ pub(crate) struct Action {
     pub label: String,
     pub enabled: bool,
     pub repeat: bool,
-    pub shortcuts: Vec<Shortcut>,
     pub mark: Option<MenuMark>,
     pub callback: Rc<Callback>,
     pub live: Rc<dyn Fn() -> bool>,
+    /// Supplies the live keymap.
+    pub runtime: Weak<RuntimeInner>,
 }
 /// Shared description of one typed action. Clone it into a scope, button or menu
-/// item to share callback, label, enabled state and shortcut definitions. Properties
-/// are immutable description snapshots; reevaluation supplies updated state.
+/// item to share callback, label and enabled state. Properties are immutable
+/// description snapshots; reevaluation supplies updated state. A [`Keymap`] binds
+/// keys to the command type.
 pub struct CommandAction<C: Command> {
     pub(crate) action: Action,
     marker: PhantomData<fn() -> C>,
@@ -251,12 +308,12 @@ impl<C: Command> fmt::Debug for CommandAction<C> {
         f.debug_struct("CommandAction")
             .field("label", &self.action.label)
             .field("enabled", &self.action.enabled)
-            .field("shortcuts", &self.action.shortcuts)
             .finish_non_exhaustive()
     }
 }
 impl<C: Command> CommandAction<C> {
     fn new(
+        runtime: &Rc<RuntimeInner>,
         callback: impl Fn(&mut AppContext<'_>) -> Result<Dispatch, AccessError> + 'static,
     ) -> Self {
         Self {
@@ -266,10 +323,10 @@ impl<C: Command> CommandAction<C> {
                 label: std::any::type_name::<C>().into(),
                 enabled: true,
                 repeat: false,
-                shortcuts: Vec::new(),
                 mark: None,
                 callback: Rc::new(callback),
                 live: Rc::new(|| true),
+                runtime: Rc::downgrade(runtime),
             },
             marker: PhantomData,
         }
@@ -280,7 +337,7 @@ impl<C: Command> CommandAction<C> {
         self
     }
     /// Controlled availability. A disabled scoped action shadows outer actions of
-    /// the same type/chord rather than accidentally invoking a different owner.
+    /// the same type or key rather than accidentally invoking a different owner.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.action.enabled = enabled;
         self
@@ -290,11 +347,6 @@ impl<C: Command> CommandAction<C> {
     /// opt in explicitly for global actions such as application Help or Quit.
     pub fn allow_in_modal(mut self, allow: bool) -> Self {
         self.action.allow_in_modal = allow;
-        self
-    }
-    /// Adds an exact chord. Register this action on a scope to activate shortcuts.
-    pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
-        self.action.shortcuts.push(shortcut);
         self
     }
     /// Shows the command as an on/off item with this state in menus.
@@ -377,7 +429,8 @@ impl<T> ViewContext<'_, T> {
         let listener = self.listener(callback);
         let runtime = Rc::downgrade(self.runtime);
         let mount = self.placement_scope().expect("view placement");
-        let mut action = CommandAction::new(move |cx| listener.dispatch(&command, cx));
+        let mut action =
+            CommandAction::new(self.runtime, move |cx| listener.dispatch(&command, cx));
         action.action.live =
             Rc::new(move || runtime.upgrade().is_some_and(|r| r.mount_live(mount)));
         action
@@ -422,7 +475,7 @@ impl AppContext<'_> {
         callback: impl Fn(&C, &mut AppContext<'_>) + 'static,
     ) -> CommandAction<C> {
         let runtime = self.runtime.id;
-        CommandAction::new(move |cx| {
+        CommandAction::new(self.runtime, move |cx| {
             if cx.runtime.id != runtime {
                 return Err(AccessError::WrongRuntime);
             }
@@ -448,7 +501,7 @@ impl AppContext<'_> {
 }
 impl Element {
     /// Installs one typed action in this element's scope. Focused descendant scopes
-    /// resolve before ancestors; duplicate action types/chords in a scope are errors.
+    /// resolve before ancestors; duplicate action types in a scope are errors.
     pub fn on_command<C: Command>(mut self, action: CommandAction<C>) -> Self {
         self.input
             .get_or_insert_with(Default::default)
@@ -459,20 +512,29 @@ impl Element {
 }
 
 impl Action {
-    pub(crate) fn info(&self) -> CommandInfo {
+    pub(crate) fn info(&self, shortcuts: Vec<Shortcut>) -> CommandInfo {
         CommandInfo {
             label: self.label.clone(),
             enabled: self.enabled,
-            shortcuts: self.shortcuts.clone(),
+            shortcuts,
             mark: self.mark,
         }
+    }
+    /// The shortcut menus show for this command now.
+    pub(crate) fn shortcut(&self) -> Option<Shortcut> {
+        let runtime = self.runtime.upgrade()?;
+        let installed = runtime.keymap.borrow();
+        installed.keymap.shortcut(CommandId(self.kind)).cloned()
     }
 }
 impl AppContext<'_> {
     /// Queries the latest live application fallback without selecting a window.
     pub fn query_command<C: Command>(&self) -> Option<CommandInfo> {
-        self.application_command(CommandId::of::<C>())
-            .map(|a| a.info())
+        self.query_application_command(CommandId::of::<C>())
+    }
+    pub(crate) fn query_application_command(&self, id: CommandId) -> Option<CommandInfo> {
+        let action = self.application_command(id)?;
+        Some(action.info(self.runtime.keymap.borrow().active(id, |_| false)))
     }
     /// Invokes an application registration without selecting a window. View scopes
     /// are resolved by Ui::dispatch_command or the native host instead.

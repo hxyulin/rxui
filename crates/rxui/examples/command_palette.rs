@@ -23,14 +23,16 @@ struct App {
 
 impl View for App {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let shortcut = Shortcut::primary("p").shift();
+        let shortcut = cx
+            .keymap()
+            .shortcut(CommandId::of::<ShowCommands>())
+            .cloned();
         let show = cx
             .command(ShowCommands, |s, _, _| {
                 s.palette = true;
                 s.query.clear();
             })
-            .label("Show all commands")
-            .shortcut(shortcut.clone());
+            .label("Show all commands");
         let mut root = column()
             .fill_width()
             .fill_height()
@@ -42,7 +44,7 @@ impl View for App {
                 row()
                     .gap(8.)
                     .child(label("Show all commands").color(ThemeColor::TextMuted))
-                    .child(kbd(shortcut)),
+                    .children(shortcut.map(kbd)),
             );
         if let Some(name) = self.ran {
             root = root.child(label(name));
@@ -105,6 +107,7 @@ fn main() -> Result<(), ApplicationError> {
         entry("Preferences: Color Theme", None),
     ];
     Application::new().theme(Theme::dark()).run(|cx| {
+        cx.set_keymap(Keymap::new().bind::<ShowCommands>(Shortcut::primary("p").shift()));
         let root = cx.new(|_| App {
             palette: false,
             query: String::new(),

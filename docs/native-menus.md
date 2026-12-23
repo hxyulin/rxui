@@ -51,7 +51,7 @@ Icons are not shown.
 
 A menu entry stores a CommandId and fallback caption, without retaining an entity,
 mount, payload or callback. The nearest live action supplies its caption, enabled
-state and shortcuts. Disabled actions shadow outer actions. Missing handlers are
+state, and the application's keymap its shortcuts. Disabled actions shadow outer actions. Missing handlers are
 disabled; standard native commands additionally have the fallbacks below.
 
 Declare view handlers with cx.command, attach them with Element::on_command, and
@@ -81,7 +81,9 @@ shortcut routing, including stale view actions retained in global registrations.
 
 ## Shortcuts and editing
 
-The first eligible logical chord becomes the native accelerator. It requires
+The first eligible single chord that the [keymap](overlays-and-commands.md#key-bindings)
+binds to the command becomes the native accelerator. Sequences have none, and all
+accelerators are removed while a sequence is pending. It requires
 Control, Command or Alt and a representable character/navigation key. Unmodified
 keys and unsupported keys stay in normal RXUI input. A chord shadowed by another
 focused command is not installed; duplicate menu entries install it once.

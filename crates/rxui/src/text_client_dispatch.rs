@@ -135,6 +135,9 @@ impl<T: View> Ui<T> {
         }
         Ok(changed)
     }
+    pub(super) fn client_composing(&self) -> bool {
+        self.text_client.composition.is_some()
+    }
     /// Ends the active client composition, queueing its cancellation for the next
     /// flush and resetting the host's IME session. Returns whether one was active.
     pub(super) fn cancel_client_composition(&mut self, reason: ImeCancelReason) -> bool {

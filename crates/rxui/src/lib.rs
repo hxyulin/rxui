@@ -156,6 +156,8 @@ mod id;
 mod image;
 #[cfg(feature = "layout")]
 mod input;
+#[cfg(feature = "layout")]
+mod keymap;
 mod listener;
 #[cfg(feature = "layout")]
 mod menus;
@@ -204,8 +206,8 @@ pub use animation::{Animated, Easing, Interpolate, Spring, ThemeMotion, Transiti
 pub use appearance::{ColorScheme, SystemPreferences, ThemeMode, ThemeSet};
 #[cfg(feature = "layout")]
 pub use commands::{
-    Command, CommandAction, CommandId, CommandInfo, CommandRegistration, CommandStatus, MenuMark,
-    Shortcut, standard_commands,
+    Command, CommandAction, CommandId, CommandInfo, CommandRegistration, CommandStatus, KeyChord,
+    MenuMark, Shortcut, standard_commands,
 };
 pub use context::{AppContext, Context, ReadContext, ViewContext};
 #[cfg(feature = "layout")]
@@ -265,6 +267,8 @@ pub use input::{
     KeyEvent, KeyInput, KeyboardKey, Modifiers, PhysicalKey, PointerButton, PointerButtons,
     PointerCancelReason, PointerInput, TextInsertInput, TextInsertSource, WheelInput, WheelSource,
 };
+#[cfg(feature = "layout")]
+pub use keymap::{KeyBinding, KeySequenceEvent, Keymap};
 pub use listener::{Dispatch, Listener};
 #[cfg(feature = "layout")]
 pub use menus::{Menu, MenuBar, MenuItem, NativeMenuRole};
@@ -396,8 +400,8 @@ pub mod prelude {
     };
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,
-        CommandStatus, DismissEvent, DismissReason, Overlay, OverlayAnchor, PopoverPlacement,
-        Shortcut, modal, popover, standard_commands,
+        CommandStatus, DismissEvent, DismissReason, KeyBinding, KeyChord, KeySequenceEvent, Keymap,
+        Overlay, OverlayAnchor, PopoverPlacement, Shortcut, modal, popover, standard_commands,
     };
     pub use crate::{Animated, Easing, Interpolate, Spring, Transition};
     #[cfg(feature = "native")]
@@ -523,6 +527,8 @@ mod layout_tests;
 
 #[cfg(all(test, feature = "layout"))]
 mod input_tests;
+#[cfg(all(test, feature = "layout"))]
+mod keymap_tests;
 #[cfg(all(test, feature = "layout"))]
 mod overlay_command_tests;
 #[cfg(all(test, feature = "layout"))]

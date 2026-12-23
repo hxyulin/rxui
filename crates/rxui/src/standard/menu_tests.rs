@@ -67,8 +67,7 @@ impl View for Page {
         let save = cx
             .command(Save, |s: &mut Self, _, _| s.log.push("save".into()))
             .label("Save")
-            .enabled(!self.locked)
-            .shortcut(Shortcut::primary("s"));
+            .enabled(!self.locked);
         let wrap = cx
             .command(Wrap, |s: &mut Self, _, _| s.wrap = !s.wrap)
             .label("Wrap lines")

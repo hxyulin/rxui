@@ -26,8 +26,7 @@ impl View for Counter {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
         let increment = cx.command(Increment, |s, _, _| s.value += 1)
             .label("Increment")
-            .enabled(self.value < 100)
-            .shortcut(Shortcut::primary("k"));
+            .enabled(self.value < 100);
         column()
             .on_command(increment.clone())
             .child(increment.button())
@@ -36,13 +35,16 @@ impl View for Counter {
 }
 ```
 
+```rust
+cx.set_keymap(Keymap::new().bind::<Increment>(Shortcut::primary("k")));
+```
+
 `Element::on_command(action)` installs the action in that element's scope.
-Shortcut and `Ui::dispatch_command::<C>` resolution walk from the focused element
+`Ui::dispatch_command::<C>` resolution walks from the focused element
 through its logical ancestors, ending with the window root, then application
 registrations. Each matching action uses its bound payload. A missing/disposed
 binding falls through; the nearest disabled binding shadows outer matches.
-Duplicate command types or equivalent chords within one scope produce
-`UiError::AmbiguousCommand`. Separate nested scopes can deliberately override them.
+Duplicate command types within one scope produce `UiError::AmbiguousCommand`. Separate nested scopes can deliberately override them.
 
 `action.button()` and a menu's `.item(&action)` explicitly target that action instance;
 they do not redirect according to incidental focus. Both share its caption,
@@ -51,22 +53,108 @@ action a mark that its menu items show. `action.invoke(cx)` provides explicit in
 inside an update scope and returns Handled, Disabled or Unhandled. It is useful
 for completions/application actions that already have an explicit target.
 
-Description properties are snapshots. Reevaluate a view to change its caption,
-enabled state or chords. Availability is not a substitute for application checks
+Description properties are snapshots. Reevaluate a view to change its caption or
+enabled state. Availability is not a substitute for application checks
 inside callbacks, such as checking that a document still exists.
 
-Routed key listeners run first and may prevent defaults. Commands run before tab, range and host editing/activation defaults. Only key-down invokes commands.
-Chords match modifiers exactly; character keys compare ASCII case-insensitively.
-`Shortcut::new(KeyboardKey, Modifiers)` supports named keys, and
-`Shortcut::primary("k").shift()`/`.alt()` build common character chords. Primary
-means Command on macOS and Control elsewhere. These are logical keys, not physical
-scancodes or IME text insertion. Multi-key sequences and runtime rebinding are
-separate features. Native repeat is suppressed by default; `.repeat(true)` enables
-it. Matching repeat events are consumed without an invocation when repeat is off.
+Routed key listeners run first and may prevent defaults. Commands run before tab,
+range and host editing/activation defaults. Only key-down invokes commands.
+Native repeat is suppressed by default; `.repeat(true)` enables it. Matching
+repeat events are consumed without an invocation when repeat is off.
 
 Inside a modal, background and application bindings are suspended by default.
 `.allow_in_modal(true)` explicitly enables an outer/global action such as Help or
 Quit. Disabled matching actions still shadow outer bindings.
+
+## Key bindings
+
+A `Keymap` binds shortcuts to command types for the whole application. Actions carry
+no keys of their own, so one value describes every binding and replacing it rebinds
+keys at run time:
+
+```rust
+let keymap = Keymap::new()
+    .bind::<Save>(Shortcut::primary("s"))
+    .bind::<SaveAll>(Shortcut::primary("k").then(Shortcut::primary("s")))
+    .bind_in::<Clear>("terminal", Shortcut::primary("k"));
+cx.set_keymap(keymap);
+
+// Later, from a settings view:
+let keymap = cx.keymap().unbind(CommandId::of::<Save>()).bind::<Save>(chosen);
+cx.set_keymap(keymap);
+```
+
+`set_keymap` evaluates every view again, so menus and key caps follow. Use
+`Keymap::with(KeyBinding { shortcut, command, context })` for bindings built from a
+settings file, and `cx.keymap().shortcut(CommandId::of::<Save>())` to show one.
+A shortcut has one command per context. Binding it again replaces that command.
+
+Chords match modifiers exactly; character keys compare ASCII case-insensitively.
+`Shortcut::new(KeyboardKey, Modifiers)` supports named keys, and
+`Shortcut::primary("k").shift()`/`.alt()` build common character chords. Primary
+means Command on macOS and Control elsewhere. These are logical keys, not physical
+scancodes or IME text insertion. `.then(next)` makes a sequence, and `.shift()` and
+`.alt()` change its last chord.
+
+### Contexts and precedence
+
+`Element::key_context("terminal")` names a subtree. `bind_in` bindings apply only
+while focus is inside a context of that name. With no focus, only the root's own
+context applies. A binding also needs a live handler for its command, either in the
+focus route or registered by the application. Bindings without one are skipped.
+
+A binding applies at its context or at its command's handler, whichever is nearer to
+focus. When several bindings match the same keys:
+
+1. The one that applies nearest to focus wins.
+2. At the same element, a context binding wins over one without a context.
+3. If still equal, a longer sequence wins over its own prefix.
+
+A disabled command keeps its place, so its key does nothing instead of running an
+outer command. In the example, Primary+K clears a focused terminal at once and starts
+the sequence elsewhere. Contexts behind an open modal do not apply.
+
+### Pending sequences
+
+A chord that starts a sequence is consumed, and the next key continues it. Bare
+modifier keys and repeats of the held key do not count as the next key.
+
+| Event | Result |
+| --- | --- |
+| The next key matches | The command runs, or the sequence waits for a further chord. |
+| The next key does not match | The sequence ends and the key is consumed, Escape included. |
+| No key for 5 seconds | The sequence ends. |
+| The keys so far are bound too | That command runs after 1 second, or before a next key that does not match. That key then counts on its own. |
+| Focus moves, the pointer is pressed or the window deactivates | The sequence ends and nothing runs. |
+| A key listener calls `prevent_default()` | The sequence ends and nothing runs. |
+
+Timeouts need a frame clock. A host that never calls `Runtime::begin_frame` has none.
+`Runtime::next_wakeup` and `Ui::next_wakeup` include the deadline.
+
+`Element::on_key_sequence` reports the chords pressed so far, to elements around the
+focus, and `None` when the sequence ends:
+
+```rust
+column()
+    .on_key_sequence(cx.listener(|s, e: &KeySequenceEvent, _| s.pending = e.pending.clone()))
+    .children(self.pending.clone().map(kbd))
+```
+
+### Text input and native menus
+
+In an editable text input or text input client, a character or Space without Control,
+Alt or Command types. It starts a binding only when the focused element itself is
+the binding's `key_context`, as a modal editor needs. Later chords of a sequence
+never type. While an input method composes, keys without those modifiers belong to
+it, and starting a composition ends a pending sequence.
+
+Native menu entries take their accelerator from the keymap. An accelerator is
+installed only for a single chord that would run that entry's command from the
+current focus. Sequences have no accelerator but still run from the keyboard. While
+a sequence is pending, all accelerators are removed so the menu cannot take
+its next key. The host's standard Copy, Close and similar keys are fixed; a binding for
+the same keys wins over them, but `Keymap` cannot move the host's own handling to
+other keys.
 
 ## Application registration and source windows
 

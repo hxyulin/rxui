@@ -212,18 +212,15 @@ impl View for Document {
         let open = cx
             .command(Open, |s, _, cx| s.intent(Intent::Open, cx))
             .label("Open…")
-            .enabled(!self.busy())
-            .shortcut(Shortcut::primary("o"));
+            .enabled(!self.busy());
         let save = cx
             .command(Save, |s, _, cx| s.save(false, None, cx))
             .label("Save")
-            .enabled(!self.busy() && self.dirty())
-            .shortcut(Shortcut::primary("s"));
+            .enabled(!self.busy() && self.dirty());
         let save_as = cx
             .command(SaveAs, |s, _, cx| s.save(true, None, cx))
             .label("Save As…")
-            .enabled(!self.busy())
-            .shortcut(Shortcut::primary("s").shift());
+            .enabled(!self.busy());
         column()
             .fill_width()
             .fill_height()
@@ -367,6 +364,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         })
         .run(|cx| {
+            cx.set_keymap(
+                Keymap::new()
+                    .bind::<Open>(Shortcut::primary("o"))
+                    .bind::<Save>(Shortcut::primary("s"))
+                    .bind::<SaveAs>(Shortcut::primary("s").shift()),
+            );
             let root = cx.new(|_| Document {
                 text: String::new(),
                 saved: String::new(),

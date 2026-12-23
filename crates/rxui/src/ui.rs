@@ -1327,6 +1327,7 @@ impl<T: View> Ui<T> {
                 self.clear_invalid_interaction();
                 self.cancel_invalid_capture();
                 self.refresh_dock_drag();
+                self.advance_key_sequence(runtime)?;
                 self.flush_input_cancellations(runtime)?;
                 // Only the publications below may be deferred. Check other work
                 // first, even when it dirties the same mount as a measured list.
@@ -3362,6 +3363,7 @@ impl<T: View> Ui<T> {
             if self.geometry_ready {
                 self.focus_cut = self.focus_input;
             }
+            self.cancel_key_sequence();
             if let Some(old) = self.focused {
                 if let Some(node) = self.nodes.get_mut(&old)
                     && let Some(editor) = node.editor.as_mut()
@@ -3548,6 +3550,7 @@ impl<T: View> Ui<T> {
         self.active = active;
         self.caret_visible = true;
         if !active {
+            self.cancel_key_sequence();
             self.cancel_capture(crate::PointerCancelReason::Host);
             self.input.buttons = crate::PointerButtons::default();
             self.hovered = None;
@@ -3695,6 +3698,10 @@ impl<T: View> Ui<T> {
         measure: &mut impl TextMeasure,
     ) -> Result<bool, UiError> {
         self.sync_edit_views(runtime)?;
+        if matches!(&event, TextInputEvent::Preedit { text, .. } if !text.is_empty()) {
+            // The input method took the key that would have continued the sequence.
+            self.cancel_key_sequence();
+        }
         if let Some(id) = self.focused_text_client() {
             return self.client_text_input(runtime, id, event);
         }

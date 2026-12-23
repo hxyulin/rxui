@@ -225,8 +225,8 @@ impl MenuItem {
         self.icon = Some(icon);
         self
     }
-    /// Shows this shortcut after the caption. This does not register it; a command's
-    /// own shortcut is shown without it.
+    /// Shows this shortcut after the caption. This does not bind it; a command's
+    /// shortcut comes from the [`Keymap`](crate::Keymap).
     pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
         self.shortcut = Some(shortcut);
         self
@@ -273,7 +273,9 @@ impl MenuItem {
     pub(crate) fn info(&self, live: &HashMap<CommandId, CommandInfo>) -> CommandInfo {
         match &self.run {
             Run::Live(id) => self.live_info(live.get(id).cloned()),
-            Run::Action(action) => self.live_info(Some(action.info())),
+            Run::Action(action) => {
+                self.live_info(Some(action.info(action.shortcut().into_iter().collect())))
+            }
             Run::Nothing | Run::Click(_) => self.live_info(Some(CommandInfo {
                 label: self.label.clone(),
                 enabled: true,

@@ -264,6 +264,10 @@ fn shortcuts_format_with_macos_symbols_or_plus_separated_names() {
         assert_eq!(shortcut.format(true), mac);
         assert_eq!(shortcut.format(false), other);
     }
+    let sequence =
+        chord(c("k"), false, false, false, true).then(chord(c("s"), false, false, false, false));
+    assert_eq!(sequence.format(true), "⌘K S");
+    assert_eq!(sequence.format(false), "Super+K S");
     // The primary modifier formats as the platform's own.
     let palette = Shortcut::primary("p").shift();
     let expected = if cfg!(target_os = "macos") {

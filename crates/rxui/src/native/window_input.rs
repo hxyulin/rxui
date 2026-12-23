@@ -900,14 +900,14 @@ mod tests {
             let shortcut = crate::Shortcut::primary(character);
             assert_eq!(
                 input
-                    .shortcut_key(&shortcut.key, shortcut.modifiers)
+                    .shortcut_key(&shortcut.chords()[0].key, shortcut.chords()[0].modifiers)
                     .is_some(),
                 character != "y" || !cfg!(target_os = "macos")
             );
             input.set_standard_shortcuts(false);
             assert!(
                 input
-                    .shortcut_key(&shortcut.key, shortcut.modifiers)
+                    .shortcut_key(&shortcut.chords()[0].key, shortcut.chords()[0].modifiers)
                     .is_none()
             );
             input.set_standard_shortcuts(true);

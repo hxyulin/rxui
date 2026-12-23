@@ -3,7 +3,7 @@ use crate::{Bounds, ElementId, Listener};
 use std::cell::Cell;
 
 /// Modifier snapshot in the source window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     /// Shift is held.
     pub shift: bool,
@@ -704,6 +704,8 @@ pub(crate) struct InputProperties {
     /// Opens or closes a menu bar's menu for F10 and Alt.
     pub menu_bar: Option<Listener<crate::ClickEvent>>,
     pub raw_keyboard: bool,
+    pub key_context: Option<std::sync::Arc<str>>,
+    pub key_sequence: Option<Listener<crate::KeySequenceEvent>>,
     pub commands: Vec<crate::commands::Action>,
     pub dock: Option<Box<crate::dock_view::Metadata>>,
     pub focus: Option<Box<crate::ui::focus::Properties>>,

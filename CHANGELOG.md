@@ -12,6 +12,12 @@ version may contain breaking changes. The independently versioned
   `wasm32`, with pointer, wheel, keyboard and basic text input, resize and
   device-pixel-ratio handling, and frames only on change. See
   [docs/web.md](docs/web.md) for the limits. The `web_canvas` example runs it.
+- `Keymap` binds shortcuts to command types, with key sequences
+  (`Shortcut::then`), `Element::key_context` and rebinding at run time through
+  `AppContext::set_keymap`. `Element::on_key_sequence` reports pending chords.
+- `PointerButton::Back` and `PointerButton::Forward`.
+- Expand and Collapse accessibility actions on every activatable element with an
+  expanded state, including selects, comboboxes and disclosures.
 - `TestUi::with_fonts` tests interaction, layout, focus and accessibility without a
   GPU, shaping text on the CPU with fonts the test supplies. `TestUi::with_measure`
   and `FixedMeasure` do the same with the `layout` feature alone. `TestUi::render`
@@ -39,6 +45,11 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- **Breaking:** `CommandAction::shortcut` is gone; bind keys in a `Keymap`. `Shortcut`
+  is a sequence of `KeyChord`s, so its `key` and `modifiers` fields moved to
+  `Shortcut::chords`.
+- Character keys without Control, Alt or Command no longer trigger shortcuts while a
+  text input has focus, unless the input itself is the binding's key context.
 - `TestUi` has a second type parameter for its text measurement. It defaults to
   `UiPainter` with the `rendering` feature, so `TestUi<T>` keeps its meaning.
 - **Breaking:** `NativeMenuBar` and `NativeMenu` are now `MenuBar` and `Menu`, and need

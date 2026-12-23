@@ -91,7 +91,7 @@ For deployment outside localhost, serve the page over HTTPS.
 | Pointer | Pointer Events for mouse, pen and the primary touch: hover, press, release, drag with pointer capture, double and triple click, cancel. A lifted finger ends hover. |
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
-| Keyboard | Key listeners, then shortcuts registered for application `Commands`, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
+| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
 | Theme | `prefers-color-scheme` picks light or dark once at mount unless `WebCanvas::theme` is set. |
@@ -110,7 +110,7 @@ For deployment outside localhost, serve the page over HTTPS.
   composed text is not inserted and software keyboards on phones do not open.
 - **Native editing commands.** Copy, cut, paste, select all, undo and redo have
   no key bindings on the web, and the host provides no clipboard service. A
-  shortcut that an application registers for its own command does dispatch, as
+  shortcut that an application's keymap binds to its own command does dispatch, as
   on the desktop.
 - **Tasks.** The host installs no executor and no `Promise` adapter. Run futures
   with `wasm_bindgen_futures::spawn_local` and bring results back with
