@@ -863,6 +863,7 @@ impl View for Gallery {
                 column()
                     .fill_width()
                     .flex_grow(1.)
+                    .flex_basis(0.)
                     .min_height(0.)
                     .padding(24.)
                     .gap(16.)

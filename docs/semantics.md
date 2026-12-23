@@ -60,8 +60,9 @@ Custom composites can use `.accessibility_controls(popup_handle)` and
 `.accessibility_active_descendant(option_handle)` while keyboard focus stays on
 the composite. Disabled targets cannot be active descendants. `accessibility_disabled` publishes
 disabled state for custom widgets; their ordinary input listeners must enforce
-the same policy. Changed active
-descendants reveal through scrolling ancestors after layout. Reordering the same
+the same policy. While
+focus is on or inside the composite, a changed active descendant is scrolled into
+view after layout. Reordering the same
 target or resizing its viewport also reveals it. Manual scrolling stays in place
 across unrelated evaluations when the target's layout geometry is unchanged. Keep references aligned with your widget's
 keyboard highlight and clear them when its popup closes.

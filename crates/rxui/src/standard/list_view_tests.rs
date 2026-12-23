@@ -331,3 +331,64 @@ fn assistive_selection_is_controlled() {
     assert_eq!(h.selected(), ["docs"]);
     assert_eq!(h.active(), Some(Key::from("docs")));
 }
+
+/// A list below the fold of a scrolling page.
+struct Page {
+    selection: ListSelection,
+}
+impl View for Page {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column()
+            .key("page")
+            .fill_width()
+            .height(200.)
+            .scroll_y()
+            .child(column().height(600.))
+            .child(
+                list_view(cx)
+                    .key("files")
+                    .height(200.)
+                    .selection(&self.selection)
+                    .items(NAMES.len(), |i| ListItem::new(NAMES[i], NAMES[i]))
+                    .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
+                        s.selection = e.selection.clone();
+                    })),
+            )
+    }
+}
+#[test]
+fn only_a_focused_list_scrolls_the_page_to_its_highlight() {
+    let mut r = Runtime::new();
+    let e = r.update(|cx| {
+        cx.new(|_| Page {
+            selection: ListSelection::new(SelectionMode::Single),
+        })
+    });
+    let mut ui = Ui::new(&mut r, e.clone()).unwrap();
+    let element = |ui: &Ui<Page>, key: &str| {
+        let e = ui.elements().find(|e| e.key == Some(&Key::from(key)));
+        let e = e.unwrap();
+        (e.id, e.scroll_offset[1])
+    };
+    let prepare = |r: &mut Runtime, ui: &mut Ui<Page>, width| {
+        ui.prepare(r, [width, 200.], &mut Measure).unwrap();
+        ui.prepare(r, [width, 200.], &mut Measure).unwrap();
+        element(ui, "page").1
+    };
+    assert_eq!(prepare(&mut r, &mut ui, 300.), 0.);
+    // Neither does a new layout of the page.
+    assert_eq!(prepare(&mut r, &mut ui, 400.), 0.);
+    ui.focus(element(&ui, "files").0);
+    ui.key(
+        &mut r,
+        KeyEvent {
+            key: KeyboardKey::ArrowDown,
+            pressed: true,
+            repeat: false,
+            physical_key: Default::default(),
+            modifiers: Modifiers::default(),
+        },
+    )
+    .unwrap();
+    assert!(prepare(&mut r, &mut ui, 400.) > 400.);
+}

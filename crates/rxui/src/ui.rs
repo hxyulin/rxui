@@ -1476,7 +1476,11 @@ impl<T: View> Ui<T> {
                 })
                 .collect();
             for (&source, geometry) in &active {
-                if self.active_reveals.get(&source) != Some(geometry) {
+                // A highlight elsewhere, such as in a list further down the page, must
+                // not scroll what the user is looking at.
+                if self.active_reveals.get(&source) != Some(geometry)
+                    && self.focused.is_some_and(|id| self.within(id, source))
+                {
                     self.reveal(geometry.target);
                 }
             }

@@ -68,6 +68,8 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- A list, tree or other control scrolls the page to its highlighted row only while it
+  has focus. Pages with a list further down opened scrolled to it.
 - Shift+F10 and the Menu key open a dock header's context menu again. They matched key
   names that hosts no longer send.
 - Focus that a closing popover returns to its owner no longer notifies that owner's
