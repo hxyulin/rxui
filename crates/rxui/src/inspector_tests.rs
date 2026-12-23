@@ -103,6 +103,24 @@ fn panel_texts(test: &mut Test) -> Vec<String> {
     let elements = inspector(test).unwrap().ui.elements();
     elements.filter_map(|e| e.text.map(str::to_owned)).collect()
 }
+fn has(texts: &[String], expected: &[&str]) {
+    for text in expected {
+        assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
+    }
+}
+fn change(test: &mut Test, change: impl FnOnce(&mut Controls)) {
+    let open = test.parts().1.inspector.open.as_mut().unwrap();
+    open.set_controls(change);
+}
+fn controls(test: &Test) -> Controls {
+    inspector(test).unwrap().controls.get()
+}
+fn id(test: &mut Test, key: &str) -> Option<ElementId> {
+    test.element(key).unwrap().map(|e| e.id)
+}
+fn plain(key: KeyboardKey) -> Shortcut {
+    Shortcut::new(key, Modifiers::default())
+}
 fn center(b: Bounds) -> [f32; 2] {
     [b.x + b.width / 2., b.y + b.height / 2.]
 }
@@ -119,6 +137,12 @@ fn panel_at(test: &mut Test, key: &str) -> [f32; 2] {
             .unwrap()
             .bounds,
     )
+}
+/// The middle of the first text in the panel that reads so.
+fn text_at(test: &mut Test, text: &str) -> [f32; 2] {
+    test.settle().unwrap();
+    let mut elements = inspector(test).unwrap().ui.elements();
+    center(elements.find(|e| e.text == Some(text)).unwrap().bounds)
 }
 fn click(test: &mut Test, position: [f32; 2]) {
     let (button, modifiers) = (PointerButton::Primary, Modifiers::default());
@@ -163,7 +187,7 @@ fn the_shortcut_opens_an_inspector_that_leaves_the_content_alone() {
     assert!(result.changed && result.default_prevented);
     test.settle().unwrap();
     assert!(inspector(&test).is_some());
-    let button = panel_at(&mut test, "side");
+    let button = panel_at(&mut test, "left");
     click(&mut test, button);
     test.settle().unwrap();
     assert_eq!(before, observable(&test));
@@ -243,17 +267,13 @@ fn picking_selects_an_element_without_activating_it() {
     let selected = shown(&mut test, |panel| panel.shown.selected);
     assert_eq!(selected, test.element("save").unwrap().map(|e| e.id));
     let texts = panel_texts(&mut test);
-    for text in [
-        "Button #save",
-        "60 × 20",
-        "4, 4",
-        "2 6 2 6",
-        "4",
-        "Row #toolbar",
-        "Column #root",
-    ] {
-        assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
-    }
+    // The outer size, the content inside the edges, the position and the tree.
+    has(
+        &texts,
+        &["Button #save", "60 × 20", "4, 4", "#toolbar", "#root"],
+    );
+    let inside = test.element("save").unwrap().unwrap().bounds;
+    assert_eq!([inside.width, inside.height], [60., 20.]);
     // Later clicks belong to the application again.
     click(&mut test, save);
     assert_eq!(test.read(|app| app.saved), 1);
@@ -267,14 +287,19 @@ fn picking_previews_the_element_under_the_pointer_and_escape_ends_it() {
     let name = at(&mut test, "name");
     test.pointer(PointerEvent::Moved(name)).unwrap();
     let expected = test.element("name").unwrap().map(|e| e.id);
-    let selected = |panel: &Panel| panel.shown.selected;
-    assert_eq!(shown(&mut test, selected), expected);
+    let highlighted = |panel: &Panel| panel.shown.highlighted;
+    assert_eq!(shown(&mut test, highlighted), expected);
     assert_eq!(test.ui().cursor(), crate::Cursor::Crosshair);
-    press(
-        &mut test,
-        Shortcut::new(KeyboardKey::Escape, Modifiers::default()),
-    );
-    assert_eq!(shown(&mut test, selected), None);
+    // The panel makes room, so that what it covered can be picked too.
+    assert!(!panel_texts(&mut test).contains(&"Pick element".into()));
+    let surface = at(&mut test, "surface")[1];
+    test.pointer(PointerEvent::Moved([700., surface])).unwrap();
+    let expected = id(&mut test, "surface");
+    assert_eq!(shown(&mut test, highlighted), expected);
+    press(&mut test, plain(KeyboardKey::Escape));
+    assert_eq!(shown(&mut test, highlighted), None);
+    assert_eq!(controls(&test).selected, None);
+    has(&panel_texts(&mut test), &["Pick element"]);
 }
 
 #[test]
@@ -293,18 +318,130 @@ fn it_shows_what_an_inspection_holds() {
         assert_eq!(shown, test.inspect(Some(point)).unwrap());
     }
     let texts = panel_texts(&mut test);
-    for text in [
-        "TextInput #name",
-        "Button \"Undo\"",
-        "disabled",
-        "Cut off (1)",
-        "28 × 0",
-        "Containers (1)",
-        "Container in App #box",
-        "800 × 20, built 2×",
-    ] {
-        assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
+    // The panel, and the tag on the canvas.
+    let hidden = "right 28 px hidden";
+    assert_eq!(texts.iter().filter(|text| *text == hidden).count(), 2);
+    has(&texts, &["Problems 1", "TextInput", "#name", "\"Undo\""]);
+    let problem = text_at(&mut test, "\"Undo\"");
+    click(&mut test, problem);
+    let texts = panel_texts(&mut test);
+    has(&texts, &["28 of 60 px width is hidden", "Disabled"]);
+    // The element that cuts it off is one press away.
+    let parent = text_at(&mut test, "Row #toolbar");
+    click(&mut test, parent);
+    assert_eq!(controls(&test).selected, id(&mut test, "toolbar"));
+    assert_eq!(controls(&test).tab, Some(Tab::Problems));
+    change(&mut test, |controls| controls.tab = Some(Tab::Frames));
+    has(
+        &panel_texts(&mut test),
+        &["Containers", "Container in App", "#box", "built 2×"],
+    );
+}
+
+#[test]
+fn a_row_under_the_pointer_highlights_its_element() {
+    let mut test = opened();
+    let row = text_at(&mut test, "\"Undo\"");
+    test.pointer(PointerEvent::Moved(row)).unwrap();
+    let undo = test.ui().clipped_controls()[0].id;
+    assert_eq!(
+        shown(&mut test, |panel| panel.shown.highlighted),
+        Some(undo)
+    );
+    assert_eq!(controls(&test).selected, None);
+    test.pointer(PointerEvent::Moved([5., 300.])).unwrap();
+    assert_eq!(shown(&mut test, |panel| panel.shown.highlighted), None);
+}
+
+#[test]
+fn it_moves_and_resizes_without_touching_the_content() {
+    let mut test = opened();
+    let before = observable(&test);
+    let area = |test: &mut Test| {
+        test.settle().unwrap();
+        inspector(test).unwrap().area
+    };
+    assert_eq!(area(&mut test).x, 480.);
+    let (button, modifiers) = (PointerButton::Primary, Modifiers::default());
+    test.pointer(PointerEvent::Moved([482., 200.])).unwrap();
+    test.pointer(PointerEvent::Down {
+        position: [482., 200.],
+        button,
+        modifiers,
+    })
+    .unwrap();
+    test.pointer(PointerEvent::Moved([400., 200.])).unwrap();
+    test.pointer(PointerEvent::Released([400., 200.])).unwrap();
+    assert_eq!(area(&mut test).width, 400.);
+    let button = panel_at(&mut test, "bottom");
+    click(&mut test, button);
+    let bottom = area(&mut test);
+    assert_eq!((bottom.x, bottom.width), (0., 800.));
+    let button = panel_at(&mut test, "left");
+    click(&mut test, button);
+    let left = area(&mut test);
+    assert_eq!((left.x, left.width), (0., 400.));
+    assert_eq!(before.0, observable(&test).0);
+    assert_eq!(before.2, observable(&test).2);
+    // It opens where it was.
+    for _ in 0..2 {
+        press(&mut test, default_shortcut());
+        test.settle().unwrap();
     }
+    assert_eq!(area(&mut test), left);
+}
+
+struct Many;
+impl View for Many {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column().children((0..10_000).map(|index| label("row").key(index)))
+    }
+}
+#[test]
+fn a_large_tree_lays_out_only_the_rows_in_view() {
+    let mut test = TestUi::with_measure([800, 400], Many, FixedMeasure).unwrap();
+    test.parts().1.enable_inspector();
+    test.prepare().unwrap();
+    press(&mut test, default_shortcut());
+    let last = shown(&mut test, |panel| {
+        panel.inspection.elements.last().unwrap().id
+    });
+    // Selecting the last row unfolds its parent and scrolls to it.
+    let open = test.parts().1.inspector.open.as_mut().unwrap();
+    open.set_controls(|controls| controls.pick(Some(last)));
+    test.settle().unwrap();
+    let ui = &inspector(&test).unwrap().ui;
+    assert!(ui.elements().count() < 600, "{}", ui.elements().count());
+    assert!(ui.elements().any(|e| e.text == Some("#9999 \"row\"")));
+}
+
+/// A scroll area that is as large as its content, with a button under the window.
+struct Stuck;
+impl View for Stuck {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column()
+            .size(100., 100.)
+            .child(column().height(390.).flex_shrink(0.))
+            .child(button("Low").height(20.).flex_shrink(0.))
+            .child(
+                column()
+                    .key("list")
+                    .scroll_y()
+                    .flex_shrink(0.)
+                    .height(500.)
+                    .child(column().height(500.).flex_shrink(0.)),
+            )
+    }
+}
+#[test]
+fn problems_that_cause_others_come_first() {
+    let mut test = TestUi::with_measure([800, 400], Stuck, FixedMeasure).unwrap();
+    test.parts().1.enable_inspector();
+    test.prepare().unwrap();
+    press(&mut test, default_shortcut());
+    let problems = shown(&mut test, |panel| panel.problems());
+    assert_eq!(problems.first(), Some(&crate::LayoutProblem::CannotScroll));
+    assert!(problems.len() > 1, "{problems:?}");
 }
 
 #[test]
@@ -358,6 +495,9 @@ fn a_frame_is_recorded_once_and_followed_by_one_that_shows_it() {
     }
     frame(&mut test);
     press(&mut test, default_shortcut());
+    // Only the graph needs a frame that shows the times of the one before.
+    test.settle().unwrap();
+    change(&mut test, |controls| controls.tab = Some(Tab::Frames));
     // Opening the inspector is not a frame of the application.
     assert_eq!(frame(&mut test), (1, false));
     let app = test.entity().clone();
@@ -376,15 +516,33 @@ fn a_frame_is_recorded_once_and_followed_by_one_that_shows_it() {
     assert!(last.evaluation > Duration::ZERO);
     assert!(last.preparation > Duration::ZERO);
     // Input to the panel causes frames that are not recorded.
-    let button = panel_at(&mut test, "side");
+    let button = panel_at(&mut test, "left");
     click(&mut test, button);
     assert_eq!(frame(&mut test), (2, false));
     assert_eq!(frame(&mut test).0, 2);
+    // Neither are those that only show another element under the pointer.
+    for x in [10., 70., 130., 10.] {
+        test.pointer(PointerEvent::Moved([x, 14.])).unwrap();
+        assert_eq!(frame(&mut test).0, 2);
+    }
     for _ in 0..2 * inspection::INSPECTED_FRAMES {
         update(&mut test);
         frame(&mut test);
     }
     assert_eq!(frame(&mut test), (inspection::INSPECTED_FRAMES, false));
+    // The frame under the pointer stands still while others follow.
+    let graph = panel_at(&mut test, "graph");
+    test.pointer(PointerEvent::Moved(graph)).unwrap();
+    test.settle().unwrap();
+    let held = panel_texts(&mut test);
+    assert!(held.iter().any(|t| t.ends_with("frames before the last")));
+    let times = |texts: &[String]| -> Vec<String> {
+        let times = texts.iter().filter(|text| text.ends_with(" ms"));
+        times.cloned().collect()
+    };
+    update(&mut test);
+    frame(&mut test);
+    assert_eq!(times(&held), times(&panel_texts(&mut test)));
 }
 
 #[cfg(feature = "rendering")]
@@ -409,8 +567,9 @@ fn it_paints_over_the_content_and_leaves_nothing_behind() {
     assert_eq!(pixel(&open, 790, 390)[3], 255);
     assert_ne!(pixel(&closed, 790, 390), pixel(&open, 790, 390));
     assert_eq!(pixel(&closed, 30, 14), pixel(&open, 30, 14));
-    // The outline of the button that the toolbar cuts off.
-    assert_eq!(pixel(&open, 110, 0)[0], 255);
+    // The bar where the toolbar cuts a button off, and a tint over its hidden part.
+    assert_eq!(pixel(&open, 98, 10)[0], 255);
+    assert_ne!(pixel(&open, 115, 10), pixel(&closed, 115, 10));
 
     let app = test.entity().clone();
     test.runtime()

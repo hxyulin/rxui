@@ -10,7 +10,7 @@ use super::{
 use crate::{
     CommandAction, CommandId, KeyChord, KeyEvent, KeyboardKey, PointerButton, Shortcut,
     commands::Action,
-    inspector_panel::{Controls, Panel},
+    inspector_panel::{Controls, Panel, Tab},
     standard_commands::ToggleInspector,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +29,8 @@ pub(crate) struct State {
     /// Records frame times, also while the inspector is closed; set once it is enabled.
     pub(super) recorder: Option<Box<Recorder>>,
     open: Option<Box<Inspector>>,
+    /// Where the panel was when it closed.
+    controls: Controls,
     /// Closed, but the painter may still hold resources for it.
     #[cfg(feature = "rendering")]
     closed: std::cell::RefCell<Option<Box<Inspector>>>,
@@ -110,9 +112,9 @@ struct Routed {
     pick: bool,
 }
 impl Inspector {
-    fn new() -> Self {
+    fn new(controls: Controls) -> Self {
         let mut runtime = Runtime::new();
-        let controls = Rc::new(Cell::new(Controls::default()));
+        let controls = Rc::new(Cell::new(controls));
         let panel = runtime.update(|cx| cx.new(|_| Panel::new(controls.clone())));
         let mut ui = Ui::new(&mut runtime, panel).expect("a new entity can be mounted");
         ui.theme = Theme::dark().compact();
@@ -149,8 +151,11 @@ impl Inspector {
             // The pointer left the window, or its capture was cancelled.
             self.pointer = None;
             self.held = None;
+            self.set_controls(|controls| controls.highlighted = None);
+            self.hovered = Owner::Content;
+            let changed = self.panel_pointer(event)?;
             return Ok(Routed {
-                changed: self.panel_pointer(event)?,
+                changed,
                 content: Some(event),
                 pick: false,
             });
@@ -182,6 +187,7 @@ impl Inspector {
             routed.changed = self.panel_pointer(event)?;
         } else if previous == Owner::Panel {
             routed.changed = self.panel_pointer(PointerEvent::Left)?;
+            self.set_controls(|controls| controls.highlighted = None);
         }
         Ok(routed)
     }
@@ -233,11 +239,15 @@ impl<T: View> Ui<T> {
     fn toggle_inspector(&mut self) {
         match self.inspector.open.take() {
             Some(mut open) => {
+                self.inspector.controls = open.controls.get().reopened();
                 open.follow_up = None;
                 #[cfg(feature = "rendering")]
                 self.inspector.closed.get_mut().get_or_insert(open);
             }
-            None => self.inspector.open = Some(Box::new(Inspector::new())),
+            None => {
+                let open = Inspector::new(self.inspector.controls);
+                self.inspector.open = Some(Box::new(open));
+            }
         }
     }
     /// Whether the recorder should hear the refresh rate again. Closed, the first one
@@ -338,6 +348,15 @@ impl<T: View> Ui<T> {
         }
         false
     }
+    /// Closes the inspector if the panel asked for it.
+    fn close_inspector(&mut self) -> bool {
+        let open = self.inspector.open.as_ref();
+        let closed = open.is_some_and(|open| open.controls.get().closed);
+        if closed {
+            self.toggle_inspector();
+        }
+        closed
+    }
     /// Whether a pointer event needs a frame. Frames that show only a change of the
     /// panel, such as another pointer target, are not recorded.
     pub(super) fn inspector_after_pointer(
@@ -375,18 +394,10 @@ impl<T: View> Ui<T> {
             let picked = self.inspector.open.as_ref().map(|open| self.seen(open));
             let picked = picked.and_then(|seen| seen.picked);
             if let Some(open) = &mut self.inspector.open {
-                open.set_controls(|controls| {
-                    controls.selected = picked;
-                    controls.picking = false;
-                });
+                open.set_controls(|controls| controls.pick(picked));
             }
         }
-        if let Some(open) = &self.inspector.open
-            && open.controls.get().closed
-        {
-            self.toggle_inspector();
-            routed.changed = true;
-        }
+        routed.changed |= self.close_inspector();
         routed.changed |= self.inspector_stale()?;
         Ok((routed.content, routed.changed))
     }
@@ -443,7 +454,9 @@ impl<T: View> Ui<T> {
         let Some(mut open) = self.inspector.open.take() else {
             return Ok(());
         };
-        // A recorded frame needs a further one that shows it.
+        let graph = open.controls.get().tab == Some(Tab::Frames);
+        // A recorded frame needs a further one that shows it in the graph.
+        let recorded = recorded && graph;
         recorder.own_next = recorded;
         if recorded != open.follow_up.is_some() {
             open.follow_up = recorded.then(|| animation_dispatch::FrameRequest::new(&self.runtime));
@@ -455,16 +468,12 @@ impl<T: View> Ui<T> {
         open.runtime.update(|cx| {
             panel.update(cx, |panel, cx| {
                 let changed = self.inspect_into(&mut panel.inspection, open.pointer, tree);
-                if !changed && before == Some(seen) {
+                if before == Some(seen) && !(changed && graph) {
                     cx.unchanged();
                 }
-                panel.shown = Controls {
-                    selected: seen.picked.or(seen.controls.selected),
-                    ..seen.controls
-                };
-                if tree {
-                    panel.index();
-                }
+                let mut shown = seen.controls;
+                shown.highlighted = seen.picked.or(shown.highlighted);
+                panel.show(shown, tree);
             })
         });
         let result = open.prepare(viewport, measurer);
