@@ -22,7 +22,8 @@ remainder after siblings". Use flex distribution for that remainder.
 accept fractions (1.0 is 100%), including fractions greater than 1 for intentional
 overflow. Min/max width/height builders constrain ordinary or flex sizing.
 `flex_grow`, `flex_shrink` and `flex_basis` forward Taffy's factors and initial size.
-RXUI defaults to zero grow and zero shrink; opt into shrinking explicitly. A flex
+RXUI defaults to zero grow and zero shrink; opt into shrinking explicitly. Scroll
+containers are the exception, see [scroll areas](#scroll-areas-and-split-panes). A flex
 item's intrinsic minimum can still limit shrinkage; set `min_width(0.)` or
 `min_height(0.)` when appropriate.
 
@@ -266,6 +267,11 @@ The [performance report](performance/layout.md) records workload boundaries and
 CPU measurements. Native validation captures are linked there.
 
 ## Scroll areas and split panes
+
+A `scroll_y` container in a column shrinks to the space its siblings leave, and so
+does a `scroll_x` container in a row. A fixed size along that axis, such as
+`height(240.)`, stays as it is, and an explicit `flex_shrink` always wins. Add
+`flex_grow(1.)` to also fill the space when the content is short.
 
 `scroll_area` wraps a bounded viewport in stable scrollbar gutters. `split_row`/
 `split_column` use constrained flex allocation with a retained divider; positions

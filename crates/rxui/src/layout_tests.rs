@@ -672,3 +672,58 @@ fn clipping_elements_clip_descendants_but_not_their_own_shadow_or_ring() {
     assert_eq!(shadow.intersection(surface.clip_bounds), shadow);
     assert_eq!(keyed(&ui, "child").clip_bounds, surface.content_bounds);
 }
+#[test]
+fn scroll_containers_shrink_along_their_scrolling_axis() {
+    let tall = || column().key("content").size(100., 900.);
+    let page = |scroll: Element| {
+        column()
+            .size(400., 300.)
+            .child(column().key("header").height(50.))
+            .child(scroll.key("scroll"))
+    };
+    let height = |scroll: Element| {
+        let (_, _, ui) = setup(page(scroll));
+        assert_eq!(keyed(&ui, "header").bounds.height, 50.);
+        assert_eq!(keyed(&ui, "content").bounds.height, 900.);
+        let e = keyed(&ui, "scroll");
+        (e.bounds.height, e.scroll_range[1])
+    };
+    let scroll = || column().child(tall()).scroll_y();
+    assert_eq!(height(scroll()), (250., 650.));
+    assert_eq!(height(scroll().flex_grow(1.)), (250., 650.));
+    assert_eq!(height(scroll().fill_height()), (250., 650.));
+    // A stated size or factor stays, in either order of the builders.
+    assert_eq!(height(scroll().height(280.)), (280., 620.));
+    assert_eq!(height(scroll().flex_shrink(0.)), (900., 0.));
+    assert_eq!(
+        height(column().child(tall()).flex_shrink(0.).scroll_y()),
+        (900., 0.)
+    );
+    assert_eq!(
+        height(scroll().layout(|s| s.flex_shrink = 2.)),
+        (250., 650.)
+    );
+}
+#[test]
+fn a_scroll_container_shrinks_only_in_a_parent_of_its_direction() {
+    let page = |parent: Element| {
+        parent
+            .size(400., 300.)
+            .child(column().key("other").size(300., 100.))
+            .child(
+                row()
+                    .key("scroll")
+                    .child(column().size(250., 400.))
+                    .scroll_x(),
+            )
+    };
+    let (mut runtime, root, mut ui) = setup(page(column()));
+    assert_eq!(keyed(&ui, "scroll").bounds.height, 400.);
+    for (parent, size) in [(row(), [100., 300.]), (column(), [400., 400.])] {
+        runtime.update(|cx| root.update(cx, |p, _| p.0 = page(parent)));
+        ui.prepare(&mut runtime, [800., 600.], &mut Measure)
+            .unwrap();
+        let b = keyed(&ui, "scroll").bounds;
+        assert_eq!([b.width, b.height], size);
+    }
+}

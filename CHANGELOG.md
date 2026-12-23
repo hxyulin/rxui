@@ -48,6 +48,9 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- **Breaking:** a scroll container shrinks to the space its flex parent has along the
+  scrolling axis, instead of growing to its content and leaving nothing to scroll.
+  Fixed sizes and an explicit `flex_shrink` stay as they are.
 - **Breaking:** `CommandAction::shortcut` is gone; bind keys in a `Keymap`. `Shortcut`
   is a sequence of `KeyChord`s, so its `key` and `modifiers` fields moved to
   `Shortcut::chords`.

@@ -2278,6 +2278,7 @@ impl<T: View> Ui<T> {
         };
         let list_row = matches!(element.surface, crate::element::Surface::Row { .. });
         let layout = if node.layout_dirty
+            || element.scroll.is_some()
             || ((control || part.is_some() || list_row) && metrics != node.resolved_theme.sizes())
         {
             let mut layout = element.style.clone();
@@ -2335,6 +2336,12 @@ impl<T: View> Ui<T> {
                 {
                     layout.min_size.height = length(metrics.row_height);
                 }
+            }
+            // The parent's direction can change without this element changing.
+            if let Some(parent) = node.parent
+                && element.scroll_shrinks(self.nodes[&parent].element.style.flex_direction)
+            {
+                layout.flex_shrink = 1.;
             }
             Some(layout)
         } else {

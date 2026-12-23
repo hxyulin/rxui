@@ -618,8 +618,10 @@ impl Element {
         self.style.flex_grow = value;
         self
     }
-    /// Shrink factor along a flex parent's main axis. RXUI defaults to zero.
+    /// Shrink factor along a flex parent's main axis. RXUI defaults to zero, and to
+    /// one for a scroll container along its scrolling axis without a fixed size.
     pub fn flex_shrink(mut self, value: f32) -> Self {
+        self.layout_overrides |= 16;
         self.style.flex_shrink = value;
         self
     }
@@ -1044,18 +1046,36 @@ impl Element {
         self.scroll_behavior = behavior;
         self
     }
-    /// Retained vertical scrolling. Give the container a bounded height. Content
-    /// scrolls under the padding, which stays reachable at both ends.
+    /// Retained vertical scrolling. Content scrolls under the padding, which stays
+    /// reachable at both ends. In a column the container shrinks to the space its
+    /// siblings leave, unless it has a fixed height or an explicit
+    /// [`Self::flex_shrink`]. Elsewhere, give it a bounded height.
     pub fn scroll_y(self) -> Self {
         self.scrolling(ScrollAxes::Vertical)
     }
-    /// Retained horizontal scrolling. Give the container a bounded width.
+    /// Retained horizontal scrolling. In a row the container shrinks to the space its
+    /// siblings leave, as [`Self::scroll_y`] does in a column. Elsewhere, give it a
+    /// bounded width.
     pub fn scroll_x(self) -> Self {
         self.scrolling(ScrollAxes::Horizontal)
     }
     /// Retained scrolling on both axes, within a bounded container.
     pub fn scroll(self) -> Self {
         self.scrolling(ScrollAxes::Both)
+    }
+    /// Whether this scroll container shrinks in a flex parent with `direction`. A size
+    /// that follows its content would leave it nothing to scroll.
+    pub(crate) fn scroll_shrinks(&self, direction: FlexDirection) -> bool {
+        let Some([x, y]) = self.scroll.map(ScrollAxes::allowed) else {
+            return false;
+        };
+        let (scrolls, size) = match direction {
+            FlexDirection::Row | FlexDirection::RowReverse => (x, self.style.size.width),
+            FlexDirection::Column | FlexDirection::ColumnReverse => (y, self.style.size.height),
+        };
+        scrolls
+            && self.layout_overrides & 16 == 0
+            && size.into_raw().tag() != taffy::CompactLength::LENGTH_TAG
     }
     fn scrolling(mut self, axes: ScrollAxes) -> Self {
         self.clip = true;
@@ -1094,6 +1114,9 @@ impl Element {
         }
         if before.border != self.style.border {
             self.layout_overrides |= 8;
+        }
+        if before.flex_shrink != self.style.flex_shrink {
+            self.layout_overrides |= 16;
         }
         self
     }
