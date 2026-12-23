@@ -388,6 +388,12 @@ The GPU cache test is opt-in on a machine with a native adapter:
 cargo test -p rxui --features rendering painting::tests --locked -- --ignored
 ```
 
+## Inspector
+
+With the `devtools` feature, `Application::inspector()` adds an overlay that shows the
+layout, clipping, focus and frame times of a running window. Primary+Shift+I opens it.
+See [the inspector](inspector.md).
+
 ## Rendering and embedding
 
 RXUI's drawing and host implementations live in this workspace. Enable `rendering`

@@ -345,7 +345,8 @@ placement and text measurement together for anything else, such as `Ui::focus_ne
 - `focused_key` returns the key of the focused element.
 - `clipped_controls` lists interactive elements that are partly or fully cut off
   where no scrolling can reveal them, with the hidden width and height. It is also
-  available as `Ui::clipped_controls`.
+  available as `Ui::clipped_controls`. The [inspector](inspector.md) marks them in a
+  running window.
 
 Custom elements are measured, laid out, hit tested and described as in a window.
 Their `prepare` and `paint` run only in `render`. See

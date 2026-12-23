@@ -45,6 +45,13 @@ version may contain breaking changes. The independently versioned
 - `ViewContext::container_width` and `container_size` build content from the size of
   its container, without a frame for the wrong size. See
   [containers](docs/layout.md#containers-content-chosen-from-its-own-size).
+- `devtools` feature: an inspector inside the window shows the size, padding, margin
+  and parents of an element you pick, controls that are cut off, scroll areas that
+  cannot scroll, containers without a size, the focus and pointer target, and frame
+  times. `Application::inspector` or `Ui::enable_inspector` enables it, and
+  `ToggleInspector` opens it, by default on Primary+Shift+I. `Ui::inspect` and
+  `TestUi::inspect` return the same data as an `Inspection`. See
+  [docs/inspector.md](docs/inspector.md).
 
 ### Changed
 

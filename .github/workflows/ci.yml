@@ -97,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        features: [layout, accessibility, tasks, image-decoding, rendering]
+        features: [layout, accessibility, tasks, image-decoding, rendering, devtools]
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
