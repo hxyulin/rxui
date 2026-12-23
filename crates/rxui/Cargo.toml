@@ -247,6 +247,11 @@ harness = false
 required-features = ["rendering", "accessibility"]
 
 [[bench]]
+name = "dashboard"
+harness = false
+required-features = ["rendering"]
+
+[[bench]]
 name = "text"
 harness = false
 required-features = ["rendering", "accessibility"]
