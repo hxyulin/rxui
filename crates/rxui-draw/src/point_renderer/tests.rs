@@ -32,7 +32,7 @@ fn read(g: &GraphicsContext, points: &PointBuffer) -> Vec<Option<[f32; 2]>> {
     });
     g.device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(i),
+            submission_index: i,
             timeout: Some(std::time::Duration::from_secs(10)),
         })
         .unwrap();
@@ -575,6 +575,8 @@ fn low_device_limits_and_stencil_policy_fail_before_drawing() {
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits {
                     max_storage_buffers_per_shader_stage: 0,
+                    max_storage_buffers_in_vertex_stage: 0,
+                    max_storage_buffers_in_fragment_stage: 0,
                     ..Default::default()
                 },
                 ..Default::default()

@@ -50,7 +50,7 @@ pub(super) fn read_pixel(
 pub(super) fn pixels(
     graphics: &GraphicsContext,
     buffer: &wgpu::Buffer,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
 ) -> Vec<u8> {
     let (tx, rx) = std::sync::mpsc::channel();
     buffer
@@ -59,7 +59,7 @@ pub(super) fn pixels(
     graphics
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(std::time::Duration::from_secs(10)),
         })
         .unwrap();

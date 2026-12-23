@@ -656,6 +656,8 @@ fn application_limits_reject_unsupported_brushes_and_split_primitive_pages() {
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits {
                     max_storage_buffers_per_shader_stage: 0,
+                    max_storage_buffers_in_vertex_stage: 0,
+                    max_storage_buffers_in_fragment_stage: 0,
                     ..Default::default()
                 },
                 ..Default::default()

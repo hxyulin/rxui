@@ -397,19 +397,6 @@ fn check_frame_gpu_errors<T>(
     })
 }
 
-// A destroyed device can reject a submit before its loss callback runs. Native
-// wgpu checks the index against its last successful submission before polling.
-// A timeout means the submission is still in flight and is sufficient for handoff.
-fn submission_was_rejected(device: &wgpu::Device, submission: &wgpu::SubmissionIndex) -> bool {
-    matches!(
-        device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission.clone()),
-            timeout: Some(Duration::ZERO),
-        }),
-        Err(wgpu::PollError::WrongSubmissionIndex(..))
-    )
-}
-
 // Drive deferred loss callbacks on GPU failures, preserving application errors
 // and fatal out-of-memory diagnostics.
 fn reported_device_loss(graphics: &GraphicsContext, error: &RunError) -> bool {
@@ -666,9 +653,8 @@ impl<H: Handler> Driver<'_, H> {
         let graphics = self.state.windows[&id].context.graphics();
         let unavailable = match &outcome {
             Ok(submission) => {
-                graphics.is_device_lost()
-                    || submission_was_rejected(&device, submission)
-                    || graphics.is_device_lost()
+                // Native wgpu returns no index when the device rejected the submit.
+                submission.is_none() || graphics.is_device_lost()
             }
             Err(error) => reported_device_loss(graphics, error),
         };
@@ -693,6 +679,7 @@ impl<H: Handler> Driver<'_, H> {
         }
         match outcome {
             Ok(submission) => {
+                let submission = submission.expect("rejected submissions return above");
                 if let Some(trace) = self
                     .state
                     .windows
@@ -974,7 +961,7 @@ mod tests {
         });
         graphics.device().destroy();
         let rejected = graphics.queue().submit([]);
-        assert!(submission_was_rejected(graphics.device(), &rejected));
+        assert!(rejected.is_none());
         let acquisition = RunError::Acquisition {
             window: WindowId::dummy(),
             source: FrameError::Validation,

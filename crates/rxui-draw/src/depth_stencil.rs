@@ -75,6 +75,7 @@ pub(crate) fn allocate(
         format,
         usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     Some(DepthStencilAttachment {
         view: texture.create_view(&Default::default()),

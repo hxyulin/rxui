@@ -415,7 +415,8 @@ impl<'target, 'window> Frame<'target, 'window> {
     /// Submits once, committing framebuffer writes and presenting a surface if owned.
     ///
     /// Offscreen frames submit without presenting. The submission index identifies
-    /// queued work, not GPU completion. A suboptimal surface is reconfigured once after
+    /// queued work, not GPU completion. It is `None` when the device rejected the
+    /// submission, and always on the browser WebGPU backend, which has no indices. A suboptimal surface is reconfigured once after
     /// presentation, which may synchronize; it is not reconfigured again until its
     /// size changes or an optimal image is acquired. Empty offscreen recordings are allowed.
     ///
@@ -426,7 +427,7 @@ impl<'target, 'window> Frame<'target, 'window> {
     /// submissions can return color/depth/stencil initialization errors if an intervening
     /// recording discarded that storage. Clearing an additional framebuffer does not
     /// initialize the surface output.
-    pub fn finish(mut self) -> Result<wgpu::SubmissionIndex, Error> {
+    pub fn finish(mut self) -> Result<Option<wgpu::SubmissionIndex>, Error> {
         profiling::scope!("rxui_draw::Frame::finish");
         if matches!(self.target, FrameTarget::Surface { .. })
             && !self.writes.is_initialized(&self.initialized)

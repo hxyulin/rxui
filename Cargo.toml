@@ -12,7 +12,7 @@ authors = ["hxyulin <hxyulin@proton.me>"]
 repository = "https://github.com/hxyulin/rxui"
 
 [workspace.dependencies]
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "vulkan", "dx12", "webgpu"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "webgpu"] }
 winit = "0.30.13"
 rxui-draw = { path = "crates/rxui-draw", version = "=0.2.0-alpha" }
 rxui-host = { path = "crates/rxui-host", version = "=0.2.0-alpha" }

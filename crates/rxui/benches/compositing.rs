@@ -164,7 +164,7 @@ fn main() {
                 graphics
                     .device()
                     .poll(wgpu::PollType::Wait {
-                        submission_index: Some(submission),
+                        submission_index: submission,
                         timeout: Some(std::time::Duration::from_secs(10)),
                     })
                     .unwrap();

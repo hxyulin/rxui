@@ -41,7 +41,7 @@ impl RenderFormat {
     pub fn layer_color(target: wgpu::TextureFormat) -> wgpu::TextureFormat {
         use wgpu::TextureFormat as F;
         match target {
-            f if f.is_srgb() => F::Rgba8UnormSrgb,
+            f if f.has_srgb_suffix() => F::Rgba8UnormSrgb,
             F::Rgba8Unorm | F::Bgra8Unorm => F::Rgba8Unorm,
             F::Rgba32Float | F::Rg32Float | F::R32Float => F::Rgba32Float,
             _ => F::Rgba16Float,

@@ -104,6 +104,7 @@ fn texture(device: &wgpu::Device, size: [u32; 2], usage: wgpu::TextureUsages) ->
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, color: [u8; 4]) {
@@ -213,6 +214,7 @@ fn application_device_custom_pipeline_live_texture_opacity_and_delayed_submissio
                     format: wgpu::TextureFormat::Bgra8Unorm,
                     usage: output.usage(),
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 })
             } else {
                 output
@@ -312,6 +314,7 @@ fn text_msaa_discard_and_renderer_drop_before_submission() {
             format: output.format(),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = msaa.create_view(&Default::default());
         let resolve = output.create_view(&Default::default());

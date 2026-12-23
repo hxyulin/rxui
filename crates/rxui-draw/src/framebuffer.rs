@@ -380,7 +380,7 @@ impl Framebuffer {
         let timeout = std::time::Duration::from_secs(10);
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(timeout),
             })
             .map_err(|_| Error::ReadbackFailed)?;
@@ -502,6 +502,7 @@ fn allocate(graphics: &GraphicsContext, options: FramebufferOptions) -> Option<A
         format: options.format,
         usage: options.usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     Some(Attachments {
         view: texture.create_view(&Default::default()),

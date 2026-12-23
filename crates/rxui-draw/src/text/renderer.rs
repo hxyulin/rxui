@@ -1281,6 +1281,7 @@ impl TextRenderer {
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
         let group = self.bind_page(&texture);
         let page = Arc::new(Page {
@@ -1581,6 +1582,7 @@ impl TextRenderer {
                         },
                         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     });
                 let group = self.bind_page(&texture);
                 let bytes = (size as usize) * (size as usize) * kind.bytes();

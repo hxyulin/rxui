@@ -281,7 +281,7 @@ fn atlas_exhaustion_abandonment_and_completion_release_leases() {
         // Completion callback holds the budget until the application drives device progress.
         g.device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
@@ -649,7 +649,7 @@ fn mtsdf_page_leases_survive_cache_clear_and_release_on_gpu_completion() {
         let submission = frame.finish().unwrap();
         g.device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
@@ -885,7 +885,7 @@ fn geometry_reuse_preserves_clones_recordings_and_submitted_draws() {
         let submission = frame.finish().unwrap();
         g.device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
@@ -1216,7 +1216,7 @@ fn shared_geometry_is_reused_only_after_submitted_work_completes() {
         let submission = frame.finish().unwrap();
         g.device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
@@ -1283,7 +1283,7 @@ fn batching_and_capacity_buckets_respect_application_device_limits() {
         assert_eq!(individual.data.buffer.as_ref().unwrap().buffer.size(), 1000);
         g.device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(g.queue().submit([])),
+                submission_index: g.queue().submit([]),
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();

@@ -111,6 +111,7 @@ impl State {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     }
     fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) -> Result<(), Box<dyn Error>> {

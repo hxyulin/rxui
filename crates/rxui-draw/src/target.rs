@@ -590,6 +590,7 @@ pub(crate) fn create_multisample_view(
         } else {
             std::slice::from_ref(&view_format)
         },
+        texture_binding_view_dimension: None,
     });
     Some(texture.create_view(&wgpu::TextureViewDescriptor {
         format: Some(view_format),
@@ -636,7 +637,7 @@ fn select_formats(
     formats: &[wgpu::TextureFormat],
     view_formats: bool,
 ) -> Option<(wgpu::TextureFormat, wgpu::TextureFormat)> {
-    if let Some(&format) = formats.iter().find(|format| format.is_srgb()) {
+    if let Some(&format) = formats.iter().find(|format| format.has_srgb_suffix()) {
         return Some((format, format));
     }
     formats
