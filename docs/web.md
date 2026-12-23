@@ -67,7 +67,7 @@ under `target/` so you can keep another version on your PATH.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo tree -p rxui --features web --target wasm32-unknown-unknown -i wasm-bindgen --locked
-cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
+cargo install wasm-bindgen-cli --version 0.2.130 --locked --root target/web-tools
 cargo build -p rxui --example web_canvas --features web --locked \
     --target wasm32-unknown-unknown --release
 target/web-tools/bin/wasm-bindgen --target web --out-dir target/web_canvas \
