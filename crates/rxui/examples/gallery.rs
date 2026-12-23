@@ -246,6 +246,7 @@ impl View for Gallery {
                 .child(
                     row()
                         .gap(8.)
+                        .layout(|s| s.flex_wrap = FlexWrap::Wrap)
                         .child(
                             button("Save changes")
                                 .leading_icon(Icon::SAVE)
@@ -342,6 +343,7 @@ impl View for Gallery {
                         .child(
                             text_input(self.filter.clone())
                                 .flex_grow(1.)
+                                .flex_basis(0.)
                                 .min_width(0.)
                                 .accessibility_label("Filter files")
                                 .on_change(cx.listener(|s, e: &TextChangeEvent, _| {
@@ -357,6 +359,7 @@ impl View for Gallery {
                         .child(
                             text_input(env!("CARGO_PKG_VERSION"))
                                 .flex_grow(1.)
+                                .flex_basis(0.)
                                 .min_width(0.)
                                 .read_only(true)
                                 .accessibility_label("Version"),
@@ -364,6 +367,7 @@ impl View for Gallery {
                         .child(
                             text_input("Disabled")
                                 .flex_grow(1.)
+                                .flex_basis(0.)
                                 .min_width(0.)
                                 .disabled(true)
                                 .accessibility_label("Token"),
@@ -441,7 +445,11 @@ impl View for Gallery {
                     ))
                     .child(context_menu(
                         cx,
-                        panel(label("Right-click for a menu")).key("context"),
+                        panel(label("Right-click for a menu"))
+                            .key("context")
+                            // The button beside it leaves less than the full width.
+                            .flex_shrink(1.)
+                            .min_width(0.),
                         view_menu,
                     )),
             );
