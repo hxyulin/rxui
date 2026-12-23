@@ -121,7 +121,9 @@ call `trace.draw(&mut paint, bounds, style)`. `style` is a `PolylineDraw`; give 
 - Preparation fails on devices without storage buffers in vertex shaders, such as
   WebGL2.
 
-Axes, legends, units, cursors and hit testing stay in the application.
+Axes, legends, units, cursors and hit testing stay in the application. The
+[dashboard measurements](performance/dashboard.md#how-to-draw-chart-lines) compare
+`Trace` with line segments and raw points.
 
 ## Testing
 
