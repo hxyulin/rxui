@@ -173,6 +173,11 @@ name = "workspace_window"
 required-features = ["native"]
 
 [[bench]]
+name = "inspector"
+harness = false
+required-features = ["rendering"]
+
+[[bench]]
 name = "interaction"
 harness = false
 required-features = ["layout"]
