@@ -13,6 +13,19 @@ version may contain breaking changes. The independently versioned
   device-pixel-ratio handling, and frames only on change. See
   [docs/web.md](docs/web.md) for the limits. The `web_canvas` example runs it.
 
+- `TestUi::with_fonts` tests interaction, layout, focus and accessibility without a
+  GPU, shaping text on the CPU with fonts the test supplies. `TestUi::with_measure`
+  and `FixedMeasure` do the same with the `layout` feature alone. `TestUi::render`
+  fails with `UiError::NoGraphicsDevice` without a device. See
+  [headless testing](docs/application.md#headless-testing).
+- `TestUi::settle`, `is_visible`, `focused_key` and `clipped_controls`, with
+  `Ui::clipped_controls` and `ElementInfo::visible_bounds` behind them.
+
+### Changed
+
+- `TestUi` has a second type parameter for its text measurement. It defaults to
+  `UiPainter` with the `rendering` feature, so `TestUi<T>` keeps its meaning.
+
 ### Fixed
 
 - `rxui-draw` compiles for `wasm32`: upload buffers are released after submitted

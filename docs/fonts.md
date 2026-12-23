@@ -1,7 +1,9 @@
 # Fonts
 
 Status: implemented with `rendering` (UiPainter) and `native` (Application).
-Headless `TextMeasure` adapters choose their own metrics and ignore fonts.
+Headless `TextMeasure` adapters choose their own metrics and ignore fonts. Tests can
+shape with their own fonts and no GPU; see
+[headless testing](application.md#headless-testing).
 
 ## Registering fonts
 

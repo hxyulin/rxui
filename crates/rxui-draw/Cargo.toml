@@ -28,6 +28,11 @@ lyon_tessellation = "1.0.23"
 unicode-segmentation = "1.13.3"
 wgpu.workspace = true
 
+# The no-op backend lets RXUI's TestUi shape text without a GPU. On wasm32 it would
+# link wgpu-core next to the browser's WebGPU.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { workspace = true, features = ["noop"] }
+
 [dev-dependencies]
 pollster = "1.0.1"
 winit.workspace = true

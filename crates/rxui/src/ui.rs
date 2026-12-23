@@ -67,6 +67,11 @@ pub enum UiError {
     DuplicateScrollHandle,
     /// Metric-dependent view layout did not settle within the preparation budget.
     UnstableControlLayout,
+    /// Effects and views kept changing each other until `TestUi::settle` gave up.
+    Unsettled,
+    /// Rendering was requested from a `TestUi` without a graphics device.
+    #[cfg(feature = "rendering")]
+    NoGraphicsDevice,
     /// Invalid split extent/minima or scrollbar geometry.
     InvalidRangeControl,
     /// Group opacity requires the scoped frame composition API.
@@ -143,6 +148,11 @@ impl fmt::Display for UiError {
             Self::UnstableControlLayout => {
                 f.write_str("metric-dependent control layout did not settle")
             }
+            Self::Unsettled => f.write_str("effects and layout did not settle"),
+            #[cfg(feature = "rendering")]
+            Self::NoGraphicsDevice => f.write_str(
+                "this TestUi has no graphics device; create it with TestUi::new to render",
+            ),
             Self::InvalidOpacity => f.write_str("opacity must be finite and within 0..=1"),
             #[cfg(feature = "rendering")]
             Self::CompositionRequired => f.write_str("group opacity requires UiPainter::compose"),
@@ -4725,6 +4735,9 @@ pub(crate) mod dock_dispatch;
 pub(crate) mod focus;
 #[path = "tab_dispatch.rs"]
 mod tab_dispatch;
+#[path = "visibility.rs"]
+mod visibility;
+pub use visibility::ClippedControl;
 
 impl<T: crate::View> crate::Ui<T> {
     /// Publishes intrinsic content heights after layout. There is no user callback

@@ -178,7 +178,7 @@ mod standard;
 mod tabs;
 #[cfg(feature = "tasks")]
 mod tasks;
-#[cfg(feature = "rendering")]
+#[cfg(feature = "layout")]
 mod testing;
 #[cfg(feature = "layout")]
 mod theme;
@@ -328,8 +328,8 @@ pub use tasks::{
 };
 #[cfg(all(feature = "tasks", not(target_arch = "wasm32")))]
 pub use tasks::{ThreadPoolExecutor, sleep};
-#[cfg(feature = "rendering")]
-pub use testing::TestUi;
+#[cfg(feature = "layout")]
+pub use testing::{FixedMeasure, TestUi};
 #[cfg(feature = "layout")]
 pub use theme::{
     BoxShadow, Elevation, PaintStyle, ResolvedPaint, ResolvedShadow, StyleColor, StyleShadow,
@@ -358,8 +358,8 @@ pub use ui::editing_transfer::{
 pub use ui::focus::{FocusError, FocusHandle, FocusPlacement, FocusScope};
 #[cfg(feature = "layout")]
 pub use ui::{
-    Bounds, ElementId, ElementInfo, ElementType, LinkInfo, PointerEvent, RoundedClip, TextMeasure,
-    TextRequest, TextWidth, Ui, UiError, UiStats,
+    Bounds, ClippedControl, ElementId, ElementInfo, ElementType, LinkInfo, PointerEvent,
+    RoundedClip, TextMeasure, TextRequest, TextWidth, Ui, UiError, UiStats,
 };
 #[cfg(feature = "layout")]
 pub use virtual_list::{VariableList, VirtualList, variable_list, virtual_list};

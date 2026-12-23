@@ -78,6 +78,18 @@ custom(Meter { fraction: 0.4 })
 Custom elements are leaves and reject children. Compose them with containers to
 mix them with labels and images.
 
+## Testing
+
+`TestUi` tests layout, input, focus and semantics of a view with custom elements
+without a GPU; see [headless testing](application.md#headless-testing). `measure`,
+`hit_test`, listeners and accessibility properties work as in a window.
+
+`prepare` and `paint` are skipped, because `prepare` lends a device that would accept
+work and draw nothing. They run only in `TestUi::render`, which needs a GPU. If input
+handling reads geometry that `prepare` publishes, such as an axis range, that geometry
+stays at its default in these tests. Compute it in the view, `measure` or the listener
+to test it without a GPU.
+
 ## Text input clients
 
 A focusable element can take typed text and IME composition, so an application can

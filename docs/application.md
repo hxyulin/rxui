@@ -280,30 +280,73 @@ presentation status through this API. Custom hosts can use
 
 ## Headless testing
 
-`TestUi` (feature `rendering`) mounts one root view without a window, for tests and
-tools. It owns a `Runtime`, the `Ui` and a `UiPainter` on a caller-supplied
-`GraphicsContext`, such as `GraphicsContext::headless()`, and lays out at a fixed
-logical size with raster scale one.
+`TestUi` mounts one root view without a window, for tests and tools. It owns a
+`Runtime`, the `Ui` and the text measurement, and lays out at a fixed logical size.
+Interaction, layout, focus and accessibility tests need no GPU and no installed
+fonts:
+
+```rust
+const FONT: &[u8] = include_bytes!("../assets/Inter-Regular.ttf");
+
+let mut test = TestUi::with_fonts([200, 80], Counter(0), &[FONT])?;
+test.click("increment")?;                     // Center of the element keyed "increment".
+test.settle()?;                               // Run effects and layout until both are done.
+assert_eq!(test.read(|c| c.0), 1);
+let bounds = test.element("increment")?.unwrap().bounds;
+let role = test.semantics("increment")?.unwrap().role;
+assert!(test.is_visible("increment")?);
+assert_eq!(test.focused_key()?, Some(&"increment".into()));
+assert_eq!(test.clipped_controls()?, []);     // No control is out of reach.
+```
+
+| Constructor | Feature | GPU | Text |
+| --- | --- | --- | --- |
+| `TestUi::with_fonts(size, root, fonts)` | `rendering` | no | Shaped on the CPU |
+| `TestUi::with_measure(size, root, FixedMeasure)` | `layout` | no | 8 by 20 units per character |
+| `TestUi::new(&graphics, size, root)` | `rendering` | yes | Shaped on the CPU, drawn by `render` |
+
+Prefer `with_fonts`. It uses the same shaping as a window, so widths, wrapping, hit
+testing and carets are real. It uses only the fonts the test supplies, so results do
+not depend on the machine. `painter_mut()` can load more fonts or map families.
+`with_fonts` is not available on `wasm32`.
+
+`FixedMeasure` is for crates that do not enable `rendering`. It does not wrap text
+and has no caret or hit-test geometry. Any other `TextMeasure` works too. These tests
+have the type `TestUi<T, FixedMeasure>`; the other two constructors return
+`TestUi<T>`, so a helper function can serve both.
+
+Rendering needs a GPU:
 
 ```rust
 let graphics = pollster::block_on(GraphicsContext::headless())?;
 let mut test = TestUi::new(&graphics, [200, 80], Counter(0))?;
-test.painter_mut().fonts_mut().load_font(FONT)?;
-test.click("increment")?;                     // Center of the element keyed "increment".
-assert_eq!(test.read(|c| c.0), 1);
-let bounds = test.element("increment")?.unwrap().bounds;
-let role = test.semantics("increment")?.unwrap().role;
+test.painter_mut().register_font(FONT)?;
 let pixels = test.render()?;                  // 200 x 80 RGBA8 over transparent black.
 ```
 
+`render` uses a raster scale of one and reads back through `Framebuffer::read_rgba8`.
+Without a device it fails with `UiError::NoGraphicsDevice`. A zero size fails with
+`UiError::InvalidGeometry`.
+
 Input methods (`click`, `pointer`, `wheel`, `key`, `text_input`,
 `semantic_action`) prepare stale geometry first and route through the same `Ui`
-entry points as the native host, with the painter as text measurement. Lookups
-by key return the first visible match in paint order; keys are unique among
-siblings only. `parts()` lends the runtime, placement and painter together for
-anything else, such as `Ui::focus_next`. Effects keep their host boundary: call
-`test.runtime().flush()` where a test depends on them. `render` reads back through
-`Framebuffer::read_rgba8`, and a zero size fails with `UiError::InvalidGeometry`.
+entry points as the native host. Lookups by key return the first displayed match in
+paint order; keys are unique among siblings only. `parts()` lends the runtime,
+placement and text measurement together for anything else, such as `Ui::focus_next`.
+
+- `settle` prepares and flushes effects until neither leaves work for the other. It
+  fails with `UiError::Unsettled` after 32 rounds or on an effect cycle. It does not
+  advance time or wait for background tasks.
+- `is_visible` is false for an element that its ancestors or the viewport clip away.
+  `ElementInfo::visible_bounds` returns the part that is left.
+- `focused_key` returns the key of the focused element.
+- `clipped_controls` lists interactive elements that are partly or fully cut off
+  where no scrolling can reveal them, with the hidden width and height. It is also
+  available as `Ui::clipped_controls`.
+
+Custom elements are measured, laid out, hit tested and described as in a window.
+Their `prepare` and `paint` run only in `render`. See
+[custom elements](custom-elements.md#testing).
 
 View deadline wakeups share the animation clock origin. Custom hosts must combine
 `Runtime::next_wakeup()` (or `Ui::next_wakeup` per window) with caret and other

@@ -74,6 +74,13 @@ exhaustive, so a new variant shows up as a compile error where it needs handling
 Review new enums against this distinction before release.
 When you fix a bug, add a test that fails without the fix.
 
+Test interaction, layout, focus and semantics without a GPU, so they run by default.
+Use `FixedMeasure` where text size does not matter and the test should run with the
+`layout` feature alone. Use `TestUi::with_fonts` with the font in
+`crates/rxui/tests/fonts/` where wrapping, carets or text hit testing matter. Use a GPU,
+and `#[ignore]`, only to check pixels or GPU caches. See
+[headless testing](docs/application.md#headless-testing).
+
 GPU cache tests are opt-in because hosted CI has no GPU. The manually dispatched
 `gpu.yml` workflow requires an isolated self-hosted runner labelled `rxui-gpu`,
 a native adapter with working graphics drivers, and any required desktop session.
