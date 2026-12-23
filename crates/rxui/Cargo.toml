@@ -140,6 +140,10 @@ harness = false
 required-features = ["layout"]
 
 [[example]]
+name = "containers_window"
+required-features = ["native"]
+
+[[example]]
 name = "layout_window"
 required-features = ["native"]
 
