@@ -25,6 +25,11 @@ profiling = { version = "1.0.18", default-features = false }
 [profile.test]
 debug = "line-tables-only"
 
+# Builds and tests can then share compiled dependencies, which are also smaller.
+# To step through one, add for example `[profile.dev.package.taffy]` with `debug = true`.
+[profile.dev.package."*"]
+debug = false
+
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
