@@ -541,6 +541,10 @@ struct Batch {
     page: Arc<Page>,
     range: Range<u32>,
 }
+/// Texts up to this size share buffers, so many changed labels upload in one write.
+const SMALL_TEXT_BYTES: u64 = 2 * 1024;
+/// A label that never changes keeps its whole shared buffer alive.
+const SHARED_GEOMETRY_BYTES: u64 = 8 * 1024;
 #[derive(Debug)]
 enum GeometryBuffer {
     Dedicated(Geometry),
@@ -658,6 +662,8 @@ pub struct TextRenderer {
     atlas_full: bool,
     stats: TextRendererStats,
     geometry_pool: Arc<Mutex<GeometryPool>>,
+    /// Receives the glyphs of small texts until it is full.
+    open_geometry: Option<Arc<Geometry>>,
     solid: Option<Arc<Page>>,
 }
 impl std::fmt::Debug for TextRenderer {
@@ -809,6 +815,7 @@ impl TextRenderer {
             cache: HashMap::new(),
             pages: Vec::new(),
             geometry_pool: Arc::default(),
+            open_geometry: None,
             solid: None,
             budget: Arc::new(Budget {
                 pages: AtomicUsize::new(0),
@@ -878,6 +885,7 @@ impl TextRenderer {
         self.generator = GlyphGenerator::new(self.options.page_size);
         self.preparation_epoch = Arc::new(());
         self.geometry_pool = Arc::default();
+        self.open_geometry = None;
     }
     fn pipeline(
         &mut self,
@@ -945,6 +953,16 @@ impl TextRenderer {
         profiling::scope!("rxui_draw::prepare_text");
         let draft = self.prepare_geometry(layout, preparation.into(), None)?;
         let bytes = draft.glyphs.len() as u64 * 48;
+        let shares = self.graphics.device().limits().max_buffer_size >= SHARED_GEOMETRY_BYTES;
+        if shares && (1..=SMALL_TEXT_BYTES).contains(&bytes) {
+            let (geometry, range) = self.append_geometry(&draft.glyphs);
+            return Ok(self.finish_text(
+                draft,
+                Some(GeometryBuffer::Shared(geometry)),
+                range,
+                false,
+            ));
+        }
         let geometry = (!draft.glyphs.is_empty())
             .then(|| GeometryBuffer::Dedicated(self.upload_geometry(&draft.glyphs)));
         Ok(self.finish_text(draft, geometry, 0..bytes, false))
@@ -1320,6 +1338,37 @@ impl TextRenderer {
                 ],
             })
     }
+    /// Adds a small text to the open buffer, which the first draw using it uploads.
+    fn append_geometry(&mut self, glyphs: &[GlyphData]) -> (Arc<Geometry>, Range<u64>) {
+        let bytes = bytemuck::cast_slice(glyphs);
+        self.stats.geometry_bytes += bytes.len() as u64;
+        if let Some(open) = &self.open_geometry
+            && let Some(range) = open.append(bytes)
+        {
+            return (open.clone(), range);
+        }
+        let (geometry, reused) = GeometryPool::open(
+            &self.geometry_pool,
+            &self.graphics,
+            "RXUI drawing prepared small texts",
+            wgpu::BufferUsages::VERTEX,
+            SHARED_GEOMETRY_BYTES,
+        );
+        self.count_geometry(reused);
+        let geometry = Arc::new(geometry);
+        self.open_geometry = Some(geometry.clone());
+        let range = geometry
+            .append(bytes)
+            .expect("small texts fit a new buffer");
+        (geometry, range)
+    }
+    fn count_geometry(&mut self, reused: bool) {
+        if reused {
+            self.stats.geometry_buffer_reuses += 1;
+        } else {
+            self.stats.geometry_buffer_allocations += 1;
+        }
+    }
     fn upload_geometry(&mut self, glyphs: &[GlyphData]) -> Geometry {
         let (geometry, reused) = GeometryPool::upload(
             &self.geometry_pool,
@@ -1328,11 +1377,7 @@ impl TextRenderer {
             wgpu::BufferUsages::VERTEX,
             &[bytemuck::cast_slice(glyphs)],
         );
-        if reused {
-            self.stats.geometry_buffer_reuses += 1;
-        } else {
-            self.stats.geometry_buffer_allocations += 1;
-        }
+        self.count_geometry(reused);
         self.stats.geometry_bytes += glyphs.len() as u64 * 48;
         geometry
     }
@@ -1445,6 +1490,7 @@ impl TextRenderer {
                 pass.retain_resource(batch.page.allocation.clone());
             }
         }
+        buffer.send(self.graphics.queue());
         pass.apply_raster_state();
         // Bind the whole geometry buffer so labels sharing it keep one binding;
         // the text's offset into it moves to the first instance.

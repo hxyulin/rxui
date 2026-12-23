@@ -849,6 +849,8 @@ fn geometry_reuse_preserves_clones_recordings_and_submitted_draws() {
         let g = GraphicsContext::headless().await.unwrap();
         let mut target = target(&g, 1);
         let errors = g.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        // Long enough to have their own buffers.
+        let layout = |text: &str| layout(&text.repeat(50));
         let mut renderer = TextRenderer::new(&g);
         renderer.prepare(&target.render_format()).unwrap();
         let original = renderer
@@ -930,6 +932,53 @@ fn geometry_reuse_preserves_clones_recordings_and_submitted_draws() {
         assert_eq!(actual, expected);
         assert!(errors.pop().await.is_none());
     });
+}
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn small_texts_share_a_buffer_and_upload_with_the_first_draw() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut target = target(&g, 1);
+    let mut renderer = TextRenderer::new(&g);
+    renderer.prepare(&target.render_format()).unwrap();
+    let options = TextRasterOptions::new();
+    let expected = ["M", "😀"].map(|text| {
+        let text = renderer.prepare_text(&layout(text), options).unwrap();
+        pixels(&g, &mut target, |frame| {
+            let mut pass = frame.render_pass().begin().unwrap();
+            renderer
+                .draw(&mut pass, &text, TextDraw::default())
+                .unwrap();
+        })
+    });
+    assert!(expected[0] != expected[1]);
+    // Text prepared after a recorded draw, and drawn by another renderer.
+    let first = renderer.prepare_text(&layout("M"), options).unwrap();
+    let mut frame = target.begin_frame().unwrap();
+    renderer
+        .draw(
+            &mut frame.render_pass().begin().unwrap(),
+            &first,
+            TextDraw::default(),
+        )
+        .unwrap();
+    let second = renderer.prepare_text(&layout("😀"), options).unwrap();
+    assert!(same_geometry(
+        first.data.buffer.as_ref().unwrap(),
+        second.data.buffer.as_ref().unwrap()
+    ));
+    frame.finish().unwrap();
+    assert!(pixels(&g, &mut target, |_| {}) == expected[0]);
+    assert_eq!(renderer.stats().geometry_buffer_allocations, 1);
+    drop(renderer);
+    let mut other = TextRenderer::new(&g);
+    for (text, expected) in [(&second, &expected[1]), (&first, &expected[0])] {
+        let actual = pixels(&g, &mut target, |frame| {
+            let mut pass = frame.render_pass().begin().unwrap();
+            other.draw(&mut pass, text, TextDraw::default()).unwrap();
+        });
+        assert!(&actual == expected);
+    }
 }
 
 #[test]
