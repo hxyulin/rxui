@@ -708,6 +708,7 @@ pub(crate) struct InputProperties {
     pub key_sequence: Option<Listener<crate::KeySequenceEvent>>,
     pub commands: Vec<crate::commands::Action>,
     pub dock: Option<Box<crate::dock_view::Metadata>>,
+    pub drag: Option<Box<crate::drag::Properties>>,
     pub focus: Option<Box<crate::ui::focus::Properties>>,
     pub tabs: Option<Box<crate::tabs::Properties>>,
     pub pointer: [Option<Listener<PointerInput>>; 8],
@@ -727,6 +728,7 @@ impl InputProperties {
     pub fn pointer_target(&self) -> bool {
         self.pointer.iter().any(Option::is_some)
             || self.hover.is_some()
+            || self.drag.is_some()
             || self.cursor.is_some()
             || self.window_drag_region
             || self.focusable == Some(true)

@@ -235,61 +235,96 @@ impl<T: View> Ui<T> {
             let gap = self.overlay_properties(root).unwrap().gap;
             stacked[corner as usize] += height + gap;
         }
+        for root in roots {
+            let offset = offsets.get(&root).copied().unwrap_or_default();
+            self.place_overlay(root, viewport, offset)?;
+        }
+        Ok(())
+    }
+    /// Moves drag previews to the pointer. Returns whether there are any.
+    pub(super) fn place_drag_previews(&mut self) -> Result<bool, UiError> {
+        let Some(viewport) = self.viewport else {
+            return Ok(false);
+        };
+        let mut placed = false;
+        for index in 0..self.overlays.as_ref().map_or(0, |s| s.roots.len()) {
+            let root = self.overlays.as_ref().unwrap().roots[index];
+            if self.overlay_properties(root).is_some_and(|p| p.follow_drag) {
+                self.place_overlay(root, viewport, 0.)?;
+                placed = true;
+            }
+        }
+        Ok(placed)
+    }
+    fn place_overlay(
+        &mut self,
+        root: ElementId,
+        viewport: [f32; 2],
+        corner_offset: f32,
+    ) -> Result<(), UiError> {
         let clip = Bounds {
             x: 0.,
             y: 0.,
             width: viewport[0],
             height: viewport[1],
         };
-        for root in roots {
-            let props = self.overlay_properties(root).unwrap().clone();
-            let mut visible = self.nodes[&root]
-                .parent
-                .is_none_or(|p| self.nodes[&p].visible && !self.nodes[&p].inert);
-            let anchor = match &props.anchor {
-                None => None,
-                Some(anchor) => {
-                    if anchor
-                        .handle()
-                        .and_then(|h| self.anchor_node(h))
-                        .is_some_and(|id| self.within(id, root))
-                    {
-                        return Err(UiError::InvalidOverlay);
-                    }
-                    let bounds = self.anchor_rect(anchor);
-                    visible &= bounds.is_some();
-                    bounds
+        let props = self.overlay_properties(root).unwrap().clone();
+        let mut visible = self.nodes[&root]
+            .parent
+            .is_none_or(|p| self.nodes[&p].visible && !self.nodes[&p].inert);
+        let anchor = match &props.anchor {
+            _ if props.follow_drag => {
+                let pointer = self.drag_position();
+                visible &= pointer.is_some();
+                pointer.map(|[x, y]| Bounds {
+                    x: x + 12.,
+                    y,
+                    width: 0.,
+                    height: 0.,
+                })
+            }
+            None => None,
+            Some(anchor) => {
+                if anchor
+                    .handle()
+                    .and_then(|h| self.anchor_node(h))
+                    .is_some_and(|id| self.within(id, root))
+                {
+                    return Err(UiError::InvalidOverlay);
                 }
-            };
-            self.update_bounds(root, [0., 0.], visible, clip)?;
-            let surface = self.nodes[&root].children[0];
-            let size = self.nodes[&surface].bounds;
-            let position = match props.corner {
-                Some(corner) => corner_place(
-                    corner,
-                    offsets[&root],
-                    [size.width, size.height],
-                    viewport,
-                    props.margin,
-                ),
-                None => place(anchor, [size.width, size.height], viewport, &props),
-            };
-            let layout = self.taffy.layout(self.nodes[&surface].layout)?;
-            self.update_bounds(
-                surface,
-                [
-                    position[0] - layout.location.x,
-                    position[1] - layout.location.y,
-                ],
-                visible,
-                clip,
-            )?;
-            if let Some(placed) = &props.placed {
-                placed.set(self.nodes[&surface].bounds);
+                let bounds = self.anchor_rect(anchor);
+                visible &= bounds.is_some();
+                bounds
             }
-            if let Some((anchor, bounds)) = &props.through {
-                bounds.set(self.anchor_geometry(anchor).unwrap_or_default());
-            }
+        };
+        self.update_bounds(root, [0., 0.], visible, clip)?;
+        let surface = self.nodes[&root].children[0];
+        let size = self.nodes[&surface].bounds;
+        let position = match props.corner {
+            Some(corner) => corner_place(
+                corner,
+                corner_offset,
+                [size.width, size.height],
+                viewport,
+                props.margin,
+            ),
+            None => place(anchor, [size.width, size.height], viewport, &props),
+        };
+        let layout = self.taffy.layout(self.nodes[&surface].layout)?;
+        self.update_bounds(
+            surface,
+            [
+                position[0] - layout.location.x,
+                position[1] - layout.location.y,
+            ],
+            visible,
+            clip,
+        )?;
+        if let Some(placed) = &props.placed {
+            placed.set(self.nodes[&surface].bounds);
+        }
+        if let Some((anchor, bounds)) = &props.through {
+            bounds.set(self.anchor_geometry(anchor).unwrap_or_default());
         }
         Ok(())
     }
@@ -395,9 +430,9 @@ impl<T: View> Ui<T> {
             .find(|id| {
                 self.nodes[id].visible
                     && !self.nodes[id].inert
-                    && self
-                        .overlay_properties(*id)
-                        .is_some_and(|p| p.corner.is_none() && !(pointer && p.passive))
+                    && self.overlay_properties(*id).is_some_and(|p| {
+                        p.corner.is_none() && !p.follow_drag && !(pointer && p.passive)
+                    })
                     && self.modal_allows(*id)
                     && (!pointer || self.pointer_allowed(*id))
             })

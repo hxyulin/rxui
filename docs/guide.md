@@ -453,6 +453,8 @@ cargo run -p rxui --example opacity_window --features native --locked
 provides an explicit weak reference for later app/async work. `split_row` and
 `split_column` expose controlled fraction/pixel sizes through `on_resize`. General
 pointer/key listeners support propagation, cancellation, focus and explicit capture.
+[Typed drag and drop](interaction.md#drag-and-drop-between-elements) carries a value
+between elements.
 Mouse-wheel steps and programmatic scrolls ease smoothly on macOS and Windows by
 default; `.scroll_behavior(ScrollBehavior::Instant)` opts out and trackpads always
 scroll directly ([smooth scrolling](animation.md#smooth-scrolling)).

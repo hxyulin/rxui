@@ -1,6 +1,9 @@
 //! Standalone scrolling and controlled splits. Shared model data has separate
-//! scroll/capture/focus in each window. Resize listeners retain the requested sizes.
+//! scroll/capture/focus in each window. File rows can be dropped on the card. Resize listeners retain the requested sizes.
 use rxui::{Element, prelude::*, taffy::prelude::AlignItems};
+
+/// The payload of a dragged file row.
+struct File(usize);
 
 struct Workspace {
     sidebar: SplitPosition,
@@ -12,6 +15,8 @@ struct Workspace {
     drag: [f32; 2],
     drag_origin: [f32; 2],
     dragging: bool,
+    dragged_file: Option<usize>,
+    over_card: bool,
 }
 impl Workspace {
     fn new() -> Self {
@@ -25,6 +30,8 @@ impl Workspace {
             drag: [24., 24.],
             drag_origin: [24., 24.],
             dragging: false,
+            dragged_file: None,
+            over_card: false,
         }
     }
     fn drag_canvas(&self, cx: &mut ViewContext<'_, Self>) -> Element {
@@ -34,7 +41,7 @@ impl Workspace {
             .clip()
             .background(ThemeColor::Background)
             .child(
-                label("Drag the card beyond this pane; Escape restores its position.")
+                label("Drag the card beyond this pane, or drop a file on it. Escape cancels.")
                     .absolute()
                     .left(16.)
                     .bottom(16.)
@@ -64,6 +71,21 @@ impl Workspace {
                             .text_role(TextRole::Heading),
                     )
                     .child(label("Pointer capture demo").color(ThemeColor::TextMuted))
+                    .border(
+                        1.,
+                        if self.over_card {
+                            ThemeColor::Focus
+                        } else {
+                            ThemeColor::Border
+                        },
+                    )
+                    .on_drag_over(cx.listener(|s, _: &DragEvent<File>, cx| {
+                        if std::mem::replace(&mut s.over_card, true) {
+                            cx.unchanged();
+                        }
+                    }))
+                    .on_drag_leave(cx.listener(|s, _: &DragLeaveEvent, _| s.over_card = false))
+                    .on_drop(cx.listener(|s, e: &DragEvent<File>, _| s.selected = e.payload.0))
                     .on_pointer_down(cx.listener(|s, e: &PointerInput, _| {
                         if e.button == Some(PointerButton::Primary) {
                             s.drag_origin = s.drag;
@@ -121,7 +143,12 @@ impl View for Workspace {
                     button(format!("File {i:03}"))
                         .key(i)
                         .list_row(self.selected == i)
-                        .on_click(cx.listener(move |s, _, _| s.selected = i)),
+                        .on_click(cx.listener(move |s, _, _| s.selected = i))
+                        .on_drag_start(cx.listener(move |s, e: &DragStartEvent, _| {
+                            s.dragged_file = Some(i);
+                            e.start(File(i));
+                        }))
+                        .on_drag_end(cx.listener(|s, _: &DragEndEvent, _| s.dragged_file = None)),
                 )
             }))
             .child(
@@ -221,6 +248,10 @@ impl View for Workspace {
                 .min_first(160.)
                 .min_second(400.)
                 .on_resize(cx.listener(|s, e: &ResizeEvent, _| s.sidebar = e.position)),
+            )
+            .children(
+                self.dragged_file
+                    .map(|i| drag_preview(label(format!("File {i:03}"))).key("dragged file")),
             )
     }
 }

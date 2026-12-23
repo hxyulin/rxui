@@ -15,6 +15,9 @@ version may contain breaking changes. The independently versioned
 - `Keymap` binds shortcuts to command types, with key sequences
   (`Shortcut::then`), `Element::key_context` and rebinding at run time through
   `AppContext::set_keymap`. `Element::on_key_sequence` reports pending chords.
+- Typed drag and drop between elements of a window: `Element::on_drag_start`,
+  `on_drag_over`, `on_drag_leave`, `on_drop` and `on_drag_end`, with `drag_preview`
+  and scrolling near the edge of a scroll area.
 - `PointerButton::Back` and `PointerButton::Forward`.
 - Expand and Collapse accessibility actions on every activatable element with an
   expanded state, including selects, comboboxes and disclosures.

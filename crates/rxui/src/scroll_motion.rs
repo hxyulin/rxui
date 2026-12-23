@@ -107,7 +107,7 @@ impl<T: View> Ui<T> {
             },
         );
     }
-    fn cancel_scroll_motion(&mut self, id: ElementId) {
+    pub(super) fn cancel_scroll_motion(&mut self, id: ElementId) {
         if let Some(motion) = &mut self.scroll_motion {
             motion.moves.remove(&id);
             if motion.moves.is_empty() {

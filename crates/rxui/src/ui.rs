@@ -1297,6 +1297,7 @@ impl<T: View> Ui<T> {
         }
         // Smooth scroll offsets for this frame, before views read scroll metrics.
         self.advance_scroll_motion()?;
+        self.advance_drag(runtime)?;
         self.geometry_ready = false;
         let force_evaluation = self.needs_evaluation;
         // Retain retry intent even if a user view or measurer unwinds.
@@ -4941,6 +4942,8 @@ impl<T: View> Ui<T> {
 mod animation_dispatch;
 #[path = "command_dispatch.rs"]
 mod command_dispatch;
+#[path = "drag_dispatch.rs"]
+mod drag_dispatch;
 #[path = "input_dispatch.rs"]
 mod input_dispatch;
 #[path = "link_dispatch.rs"]

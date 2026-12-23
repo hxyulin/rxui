@@ -12,7 +12,8 @@ cargo run -p rxui --example workspace_window --features native --locked
 ```
 
 It includes a controlled sidebar, a nested vertical split, two fixed-height virtual lists,
-programmatic scrolling, an editable name and a captured draggable card. A second
+programmatic scrolling, an editable name, a captured draggable card and file rows to
+drop on it. A second
 window shares pane sizes, selection and card position, while the framework keeps
 scroll, capture, hover and focus separate. Custom interaction values stored in the
 shared entity still follow ordinary shared-state semantics.
@@ -105,11 +106,80 @@ further buttons. In the browser, back and forward stay with the page's own histo
 and do not reach views.
 
 Capture is per UI and covers one mouse gesture with any of those buttons. It routes events delivered by the host; it is not an OS-wide drag session,
-touch/pen API, drag-and-drop data transfer, or cross-window capture service. Dragging
-within a window is the capture pattern above: capture on press, follow
-`drag_delta()` on motion, and finish on release or cancellation. Native file drops
-arrive through `Application::file_drop`; dragging data between elements or out of
-the window is not provided.
+touch/pen API or cross-window capture service. To move or resize something, use the
+capture pattern above: capture on press, follow `drag_delta()` on motion, and finish
+on release or cancellation. To carry a value from one element to another, use drag
+and drop.
+
+## Drag and drop between elements
+
+A drag carries one typed value from a source element to a target in the same window:
+
+```rust
+struct FileId(usize);
+
+// Source
+button(name)
+    .on_drag_start(cx.listener(move |this, event: &DragStartEvent, _| {
+        this.dragged = Some(id);
+        event.start(FileId(id));
+    }))
+    .on_drag_end(cx.listener(|this, _: &DragEndEvent, _| this.dragged = None))
+
+// Target
+folder
+    .on_drag_over(cx.listener(|this, event: &DragEvent<FileId>, cx| {
+        if this.is_open(event.payload.0) {
+            event.reject();
+        }
+        if std::mem::replace(&mut this.over_folder, true) {
+            cx.unchanged();
+        }
+    }))
+    .on_drag_leave(cx.listener(|this, _: &DragLeaveEvent, _| this.over_folder = false))
+    .on_drop(cx.listener(|this, event: &DragEvent<FileId>, _| {
+        this.move_file(event.payload.0, event.modifiers.alt);
+    }))
+
+// Preview, anywhere in the view
+root.children(self.dragged.map(|id| drag_preview(label(self.name(id))).key("dragged")))
+```
+
+- **Start.** A primary press that moves 6 units asks the innermost source under the
+  press. The drag begins only if its listener calls `start`. A shorter press clicks as
+  usual. Text inputs, selectable text, scrollbars and splitters inside a source keep
+  their own gesture, and so does a press that is captured or whose default is
+  prevented.
+- **Target.** The innermost element under the pointer with a listener for the payload's
+  type is the target. An outer target does not see the drag, even if the inner one
+  rejects it. One element can take several types, with one listener for each.
+- **Accept or reject.** `on_drop` alone accepts its type everywhere on the element.
+  `on_drag_over` can call `reject()` for a value or position. It runs when the drag
+  enters or moves, when a modifier key changes, and when content moves under a still
+  pointer. The cursor is `NoDrop` over a target that rejects and `Grabbing` elsewhere.
+- **End.** On release, `on_drag_over` runs once more at the release position. Then
+  `on_drop`, `on_drag_leave` and `on_drag_end` run, in that order. `DragEndEvent::dropped`
+  says whether a target took the value.
+- **Cancel.** Escape, window deactivation and host cancellation run `on_drag_leave` and
+  `on_drag_end` without a drop. Escape is consumed, so it does not also close a popover.
+- **Preview.** `drag_preview` places its content below the pointer and moves it without
+  evaluating the view. It takes no input or focus and is hidden from assistive
+  technology. It returns an `Overlay`, so `width`, `padding` and `gap` apply.
+- **Scrolling.** A drag held within 32 units of a scroll area's edge scrolls it, faster
+  nearer the edge. It needs a host that calls `Runtime::begin_frame`, as the native and
+  web hosts do.
+
+The source may disappear during the drag, for example when its row scrolls out of a
+virtual list. Hover listeners stay quiet until the drag ends, and pointer listeners do
+not run. Drag listeners make their element a pointer target.
+
+A drag has no keyboard equivalent. Offer the same change through a command or menu
+item, as with any pointer-only gesture.
+
+[Docking](docking.md) keeps its own header drags. Files dragged in from other
+applications arrive through `Application::file_drop`, which has
+[no position](window-state-and-files.md#native-file-notifications). Dragging out to
+other applications is not provided.
 
 ## Scroll references and visible controls
 

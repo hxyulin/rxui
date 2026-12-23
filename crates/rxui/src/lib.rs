@@ -142,6 +142,8 @@ mod dock_view;
 #[cfg(feature = "layout")]
 mod dock_workspace;
 #[cfg(feature = "layout")]
+mod drag;
+#[cfg(feature = "layout")]
 mod editing;
 #[cfg(feature = "layout")]
 mod element;
@@ -236,6 +238,8 @@ pub use dock_transfer::{DockDetachEvent, DockTransferEvent};
 pub use dock_view::{Dock, DockContextEvent, DockPanel, dock, dock_panel, dock_panel_lazy};
 #[cfg(feature = "layout")]
 pub use dock_workspace::{DockSurfaceId, DockTransfer, DockWorkspace, DockWorkspaceError};
+#[cfg(feature = "layout")]
+pub use drag::{DragEndEvent, DragEvent, DragLeaveEvent, DragStartEvent, drag_preview};
 #[cfg(feature = "layout")]
 pub use editing::SubmitShortcut;
 #[cfg(feature = "layout")]
@@ -390,13 +394,14 @@ pub use native::{DesktopError, DesktopResult};
 pub mod prelude {
     pub use crate::{
         AccessibilityHandle, BoxShadow, ButtonVariant, Checked, ClickEvent, Context, Cursor,
-        Elevation, Entity, FocusEvent, FontFamily, FontStyle, FontWeight, HoverEvent, Icon, Image,
-        ImageAlpha, ImageFilter, ImageFit, InputResult, IntoElement, KeyEvent, KeyInput,
-        KeyboardKey, LinearGradient, Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey,
-        PointerButton, PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime,
-        SemanticRole, TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow,
-        TextSubmitEvent, Theme, ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button,
-        column, icon, icon_button, image, label, rgb8, rgba8, row, stack, text_input,
+        DragEndEvent, DragEvent, DragLeaveEvent, DragStartEvent, Elevation, Entity, FocusEvent,
+        FontFamily, FontStyle, FontWeight, HoverEvent, Icon, Image, ImageAlpha, ImageFilter,
+        ImageFit, InputResult, IntoElement, KeyEvent, KeyInput, KeyboardKey, LinearGradient,
+        Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey, PointerButton,
+        PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime, SemanticRole,
+        TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow, TextSubmitEvent, Theme,
+        ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button, column, drag_preview,
+        icon, icon_button, image, label, rgb8, rgba8, row, stack, text_input,
     };
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,
@@ -525,6 +530,8 @@ mod container_tests;
 #[cfg(all(test, feature = "layout"))]
 mod layout_tests;
 
+#[cfg(all(test, feature = "layout"))]
+mod drag_tests;
 #[cfg(all(test, feature = "layout"))]
 mod input_tests;
 #[cfg(all(test, feature = "layout"))]

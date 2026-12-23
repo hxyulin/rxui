@@ -89,7 +89,8 @@ cancellation clears the complete hover preview. A drop may have no prior hover.
 Winit provides neither a reliable position nor a batch-end notification with these
 events, so RXUI exposes a window-level hook and does not infer element targets from
 the last mouse event. The hook is a notification, not native drag acceptance or
-copy/move-effect negotiation. Internal docking/pointer dragging remains separate.
+copy/move-effect negotiation. Internal docking and
+[drags between elements](interaction.md#drag-and-drop-between-elements) are separate.
 
 The native managed window is supplied explicitly. Callbacks run outside entity
 leases; closing windows and an exiting app suppress delivery. Files are not opened,

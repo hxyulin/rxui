@@ -34,6 +34,7 @@ pub(super) struct State {
     pending: Vec<(crate::Listener<PointerInput>, PointerInput)>,
     pending_scroll: Option<(ElementId, [f32; 2])>,
     pending_resize: Option<(crate::Listener<crate::ResizeEvent>, crate::ResizeEvent)>,
+    pub drag: super::drag_dispatch::State,
     pub keys: super::command_dispatch::KeyState,
 }
 impl State {
@@ -42,6 +43,7 @@ impl State {
             || !self.pending_hover.is_empty()
             || self.pending_scroll.is_some()
             || self.pending_resize.is_some()
+            || self.drag.pending()
             || self.keys.pending()
     }
 }
@@ -167,6 +169,7 @@ impl<T: View> Ui<T> {
         }
     }
     pub(super) fn cancel_capture(&mut self, reason: PointerCancelReason) {
+        self.cancel_drag();
         self.dock_drag = None;
         self.dock_release = None;
         let Some(capture) = self.input.capture else {
@@ -387,7 +390,10 @@ impl<T: View> Ui<T> {
             };
         if scrolled {
             result.changed = true;
-            if self.active {
+            if self.drag_active() {
+                self.hovered = None;
+                result.changed |= self.drag_over(runtime)?;
+            } else if self.active {
                 let hit = self.pointer_target(position);
                 result.changed |= self.update_hover(runtime, hit)?;
             }
@@ -401,6 +407,7 @@ impl<T: View> Ui<T> {
         let mut changed = self.flush_text_client(runtime)?;
         changed |= self.flush_focus_notifications(runtime)?;
         changed |= self.flush_key_sequence(runtime)?;
+        changed |= self.flush_drag(runtime)?;
         for (listener, event) in std::mem::take(&mut self.input.pending_hover) {
             changed |= runtime.update(|cx| listener.dispatch(&event, cx))? == Dispatch::Handled;
         }
@@ -442,7 +449,7 @@ impl<T: View> Ui<T> {
     }
     /// Cursor from the capture owner or current pointer target, then its ancestors.
     pub fn cursor(&self) -> Cursor {
-        if let Some(cursor) = self.dock_cursor() {
+        if let Some(cursor) = self.drag_cursor().or_else(|| self.dock_cursor()) {
             return cursor;
         }
         if self.link_cursor() {
@@ -636,7 +643,7 @@ impl<T: View> Ui<T> {
             });
             self.hovered = None;
             self.leave_links();
-            let left = self.update_hover(runtime, None)?;
+            let left = self.update_hover(runtime, None)? | self.leave_drag(runtime)?;
             return Ok(cleared
                 || left
                 || before.0.is_some()
@@ -650,6 +657,10 @@ impl<T: View> Ui<T> {
         }
         if let Some(button) = button {
             self.input.buttons.set(button, kind == 0);
+        }
+        let cancelled = matches!(event, PointerEvent::CancelledUp { .. });
+        if let Some(changed) = self.drag_pointer(runtime, kind, button, cancelled)? {
+            return Ok(changed || ring_changed || before.4 != self.cursor());
         }
         let hit = self.pointer_target(self.input.position);
         self.hovered = hit.filter(|id| self.input_available(*id));
@@ -716,6 +727,7 @@ impl<T: View> Ui<T> {
                         ) || self.nodes[id].editor.is_some()
                             || link.is_some())
                 });
+                self.arm_drag(target);
             } else if kind == 2 && button == Some(PointerButton::Primary) {
                 let pressed = self.pressed.take();
                 if let Some(id) = pressed
@@ -751,7 +763,8 @@ impl<T: View> Ui<T> {
     }
     /// Routes keyboard listeners through focus/root. Custom hosts must honor
     /// default_prevented before their own text/control defaults. Escape cancels
-    /// explicit capture unless prevented. Key-up has no control default here.
+    /// explicit capture unless prevented, and always cancels an element drag. Key-up
+    /// has no control default here.
     pub fn key(&mut self, runtime: &mut Runtime, event: KeyEvent) -> Result<InputResult, UiError> {
         self.dock_release = None;
         profiling::scope!("rxui::dispatch_key");
@@ -763,6 +776,12 @@ impl<T: View> Ui<T> {
         let Some(target) = self.focused.or(self.root) else {
             return Ok(InputResult::default());
         };
+        if let Some(changed) = self.drag_key(runtime, &event)? {
+            return Ok(InputResult {
+                changed,
+                default_prevented: true,
+            });
+        }
         // Typing or navigating shows the focus ring; shortcuts and bare modifiers do not.
         let ring_changed = event.pressed
             && !(event.modifiers.control || event.modifiers.alt || event.modifiers.meta)

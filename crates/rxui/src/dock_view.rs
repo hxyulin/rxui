@@ -170,7 +170,7 @@ pub fn dock(tree: &DockTree, mut resolve: impl FnMut(&Key) -> DockPanel) -> Dock
             drop_policy: None,
             min_pane_size: [96., 96.],
             divider_size: 8.,
-            drag_threshold: 6.,
+            drag_threshold: crate::drag::DRAG_THRESHOLD,
             draggable: true,
             show_preview: true,
             listener: None,

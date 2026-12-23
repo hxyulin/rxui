@@ -132,6 +132,8 @@ pub(crate) struct Properties {
     /// A passive corner overlay, such as a toast: it stacks in its viewport
     /// corner, never takes focus, and leaves outside presses and Escape alone.
     pub corner: Option<crate::ToastPosition>,
+    /// A passive drag preview, placed at the pointer.
+    pub follow_drag: bool,
 }
 /// Owned overlay builder. Attach conditionally while open, with a stable key.
 /// Surface content retains its logical parent for state/theme/event routing while
@@ -188,6 +190,7 @@ impl Overlay {
                 through: None,
                 placed: None,
                 corner: None,
+                follow_drag: false,
             },
             transition: None,
         }
@@ -209,6 +212,7 @@ impl Overlay {
                 through: None,
                 placed: None,
                 corner: Some(position),
+                follow_drag: false,
             },
             transition: None,
         }
@@ -232,6 +236,17 @@ impl Overlay {
     pub(crate) fn surface(mut self, configure: impl FnOnce(Element) -> Element) -> Self {
         self.surface = configure(self.surface);
         self
+    }
+    /// Makes this a drag preview: passive, invisible to pointers and assistive
+    /// technology, and placed at the pointer during a drag.
+    pub(crate) fn follow_drag(&mut self) {
+        self.props.passive = true;
+        self.props.follow_drag = true;
+        let surface = std::mem::replace(&mut self.surface, column());
+        self.surface = surface
+            .focusable(false)
+            .pointer_events(PointerEvents::None)
+            .accessibility_hidden(true);
     }
     /// Receives controlled dismissal proposals. Without a listener outside presses
     /// and Escape still stay within the overlay but do not remove it.
