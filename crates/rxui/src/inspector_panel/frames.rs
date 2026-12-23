@@ -32,12 +32,19 @@ fn pitch(width: f32) -> f32 {
     (width / INSPECTED_FRAMES as f32).floor().max(FRAME)
 }
 /// The time at the top of the graph. A frame that takes the whole interval fills a
-/// quarter to half of it. A very slow one, such as the first, is cut off to keep the
-/// others visible.
+/// quarter to half of it. A slower one, such as the first, only fills the graph, to keep
+/// the others visible.
 fn top(frames: &[FrameTimes], interval: Duration) -> Duration {
     let slowest = frames.iter().map(FrameTimes::total).max();
     let top = slowest.unwrap_or_default();
     top.clamp(interval * 2, interval * 4)
+}
+/// Heights of the phases of a frame in a graph that is `height` high for the time `top`.
+/// A longer frame fills the graph with its phases in proportion.
+#[cfg_attr(not(feature = "rendering"), allow(dead_code))]
+fn bar(frame: &FrameTimes, height: f32, top: Duration) -> [f32; 4] {
+    let scale = height / top.max(frame.total()).as_secs_f32();
+    phases(frame).map(|(_, time, _)| time.as_secs_f32() * scale)
 }
 impl Panel {
     fn frames(&self) -> &[FrameTimes] {
@@ -272,7 +279,7 @@ impl CustomElement for Graph {
     ) -> Result<(), crate::UiError> {
         use rxui_draw::{Rect, ShapeDraw};
         let b = element.content_bounds;
-        let scale = b.height / top(&self.frames, self.interval).as_secs_f32();
+        let top = top(&self.frames, self.interval);
         let pitch = pitch(b.width);
         let (right, bottom) = (b.x + b.width, b.y + b.height);
         let mut shapes = Vec::new();
@@ -289,8 +296,8 @@ impl CustomElement for Graph {
                 ));
             }
             let mut y = bottom;
-            for (_, time, color) in phases(frame) {
-                let height = (time.as_secs_f32() * scale).min(y - b.y);
+            let heights = bar(frame, b.height, top);
+            for ((_, _, color), height) in phases(frame).into_iter().zip(heights) {
                 y -= height;
                 // Below a fraction of a pixel nothing would show.
                 if height > 0.1 {
@@ -305,12 +312,33 @@ impl CustomElement for Graph {
                 ));
             }
         }
-        let y = bottom - self.interval.as_secs_f32() * scale;
+        let y = bottom - self.interval.as_secs_f32() / top.as_secs_f32() * b.height;
         shapes.push(ShapeDraw::rect(
             Rect::new(b.x, y, b.width, 1.),
             [1., 1., 1., 0.4],
         ));
         paint.draw_shapes(&shapes)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bar_taller_than_the_graph_keeps_the_proportions_of_its_phases() {
+        let ms = Duration::from_millis;
+        let mut frame = FrameTimes {
+            evaluation: ms(10),
+            layout: ms(20),
+            preparation: ms(97),
+            painting: ms(3),
+            ..FrameTimes::default()
+        };
+        let bar = |frame: &FrameTimes, height, top| bar(frame, height, top).map(f32::round);
+        assert_eq!(bar(&frame, 130., ms(65)), [10., 20., 97., 3.]);
+        frame.preparation = ms(7);
+        assert_eq!(bar(&frame, 100., ms(50)), [20., 40., 14., 6.]);
     }
 }

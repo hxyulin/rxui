@@ -104,8 +104,8 @@ Tags name up to 24 marks. A tag that would cover another one is left out.
 ### Frames
 
 The graph shows the last frames, up to 240, as far as they fit. The newest is at the
-right. The line marks one display interval, a red cap marks dropped frames, and bars
-longer than four intervals are cut off.
+right. The line marks one display interval, a red cap marks dropped frames, and a
+frame longer than four intervals fills the graph with its phases in proportion.
 
 Below the graph are the phases of the slowest frame. Move the pointer over the graph to
 see another frame: the graph then stands still. Click to keep that frame, and click
