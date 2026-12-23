@@ -140,7 +140,7 @@ pub struct Dock {
 /// Composes an application-owned tree with content supplied by stable panel key.
 /// Default panes have 96-unit minima and 8-unit dividers. Header dragging is enabled
 /// with an event listener and a 6-unit movement threshold. The dock fills its bounded
-/// parent; undersized viewports clip panes at their recursively combined minima.
+/// parent. Below [`Dock::min_size`], panes keep their minima and the dock scrolls.
 pub fn dock(tree: &DockTree, mut resolve: impl FnMut(&Key) -> DockPanel) -> Dock {
     Dock {
         root: stack()
@@ -150,7 +150,7 @@ pub fn dock(tree: &DockTree, mut resolve: impl FnMut(&Key) -> DockPanel) -> Dock
             .flex_basis(0.)
             .min_width(0.)
             .min_height(0.)
-            .clip()
+            .scroll()
             .layout(|s| {
                 s.grid_template_rows = vec![minmax(length(0.), fr(1.))];
                 s.grid_template_columns = vec![minmax(length(0.), fr(1.))];
@@ -192,7 +192,25 @@ enum Composition {
         children: Box<[Composition; 2]>,
     },
 }
+/// Minimum of a split along both axes, from the minima of its two sides.
+fn split_minimum(axis: crate::Axis, a: [f32; 2], b: [f32; 2], divider: f32) -> [f32; 2] {
+    let axis = axis.index();
+    let mut size = [a[0].max(b[0]), a[1].max(b[1])];
+    size[axis] = a[axis] + b[axis] + divider;
+    size
+}
 impl Composition {
+    fn min_size(&self, pane: [f32; 2], divider: f32) -> [f32; 2] {
+        match self {
+            Self::Tabs { .. } => pane,
+            Self::Split { axis, children, .. } => split_minimum(
+                *axis,
+                children[0].min_size(pane, divider),
+                children[1].min_size(pane, divider),
+                divider,
+            ),
+        }
+    }
     fn resolve(node: &DockNode, resolve: &mut impl FnMut(&Key) -> DockPanel) -> Self {
         match node {
             DockNode::Tabs(n) => Self::Tabs {
@@ -274,6 +292,29 @@ impl Dock {
     pub fn min_pane_size(mut self, width: f32, height: f32) -> Self {
         self.props.min_pane_size = [width, height];
         self
+    }
+    /// Smallest size that shows every pane at its minimum: the pane minima and
+    /// dividers of the whole tree combined. A smaller dock scrolls. Read it after
+    /// [`Self::min_pane_size`] and [`Self::divider_size`].
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// # fn main() -> Result<(), DockError> {
+    /// let mut tree = DockTree::from_panels(["editor"])?;
+    /// let editor = tree.root().id();
+    /// tree.split(editor, DockSide::Right, "output", SplitPosition::Fraction(0.5))?;
+    /// let dock = dock(&tree, |_| dock_panel("Panel", label("Content")))
+    ///     .min_pane_size(200., 120.)
+    ///     .divider_size(8.);
+    /// assert_eq!(dock.min_size(), [408., 120.]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn min_size(&self) -> [f32; 2] {
+        self.composition
+            .as_ref()
+            .expect("owned dock snapshot")
+            .min_size(self.props.min_pane_size, self.props.divider_size)
     }
     /// Divider hit thickness. Must be finite and positive; validated during prepare.
     pub fn divider_size(mut self, size: f32) -> Self {
@@ -405,6 +446,7 @@ impl Dock {
                 let [first, second] = *children;
                 let (first, a) = self.describe(first);
                 let (second, b) = self.describe(second);
+                let size = split_minimum(axis, a, b, self.props.divider_size);
                 let axis = axis.index();
                 let mut split = if axis == 0 {
                     split_row(first, second)
@@ -425,8 +467,6 @@ impl Dock {
                         }
                     }));
                 }
-                let mut size = [a[0].max(b[0]), a[1].max(b[1])];
-                size[axis] = a[axis] + b[axis] + self.props.divider_size;
                 (split.key(id.key()), size)
             }
         }
@@ -435,10 +475,11 @@ impl Dock {
 impl IntoElement for Dock {
     fn into_element(mut self) -> Element {
         let composition = self.composition.take().expect("owned dock snapshot");
-        let (content, _) = self.describe(composition);
+        let (content, [width, height]) = self.describe(composition);
         self.props.listener = self.listener;
         self.root.input.get_or_insert_with(Default::default).dock =
             Some(Box::new(Metadata::Root(self.props)));
-        self.root.child(content)
+        // Fills the viewport, or overflows it and scrolls.
+        self.root.child(content.min_width(width).min_height(height))
     }
 }

@@ -105,9 +105,19 @@ controlled active panel unchanged. Header keyboard focus can still move.
 The dock fills a bounded parent. Default leaf minima are 96 by 96 logical units,
 with an 8-unit divider. `min_pane_size(width, height)` and `divider_size(size)`
 customize them. Minima combine bottom-up: sum plus divider along a split's axis,
-maximum across the other axis. Computation is linear in the node count. Below the
-combined minima, panes retain their minima and overflow clips; unavailable dividers
-are read-only. Invalid minima/thickness produce `UiError::InvalidDockConfiguration`
+maximum across the other axis. Computation is linear in the node count.
+`Dock::min_size()` returns the combined minimum, for example to set a minimum window
+size.
+
+A dock smaller than its combined minimum scrolls on the axes that do not fit. Panes
+keep their minima, and dividers without room to move are read-only. The wheel scrolls
+a panel's own content first and then the dock. Keyboard focus and accepted drops
+reveal their target. Dividers, header drags and drop zones use the scrolled positions,
+and a drop zone covers only the visible part of its pane. Scrolling during a header
+drag brings other panes under the pointer; a drag held at the edge does not scroll by
+itself. The dock shows no scrollbars. Its root element is the scroll viewport, so
+`dock.into_element().scroll_handle(handle)` binds a `ScrollHandle` to add a
+`scrollbar` or to scroll from code. Invalid minima/thickness produce `UiError::InvalidDockConfiguration`
 during preparation, including for a single-group tree; the description can be
 corrected and retried. Root sizing and full Taffy customization are available.
 

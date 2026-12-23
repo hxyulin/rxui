@@ -632,3 +632,97 @@ fn drop_policy_suppresses_preview_and_is_checked_again_at_release() {
     assert!(drops(&mut r, &e).is_empty());
     assert!(ui.captured_pointer().is_none());
 }
+#[test]
+fn a_dock_below_its_minimum_scrolls_and_keeps_dividers_focus_and_drops_working() {
+    // Two rows of 100-unit panes and a divider need 208 units of height.
+    const VIEWPORT: [f32; 2] = [400., 150.];
+    let (mut r, e, mut ui, main, _) = setup();
+    let small = |r: &mut Runtime, ui: &mut Ui<Workspace>| {
+        ui.prepare(r, VIEWPORT, &mut Measure).unwrap();
+    };
+    let offset = |ui: &Ui<Workspace>| {
+        let dock = ui.elements().find(|e| e.key == Some(&key("dock"))).unwrap();
+        assert_eq!(dock.scroll_range, [0., 58.]);
+        assert_eq!([dock.bounds.width, dock.bounds.height], VIEWPORT);
+        dock.scroll_offset[1]
+    };
+    let visible = |b: Bounds| b.y >= 0. && b.y + b.height <= VIEWPORT[1];
+    small(&mut r, &mut ui);
+    assert_eq!(offset(&ui), 0.);
+    // The wheel reaches the lower row.
+    let strip = middle(ui.element(header(&ui, "editor")).unwrap().bounds);
+    assert!(ui.scroll(strip, [0., 500.]).unwrap());
+    small(&mut r, &mut ui);
+    assert_eq!(offset(&ui), 58.);
+    assert!(visible(body(&ui, "output")));
+
+    // The divider in the axis with room still follows the pointer.
+    let splitter = |ui: &Ui<Workspace>| {
+        ui.semantics()
+            .find(|n| n.role == SemanticRole::Splitter && n.range.is_some_and(|r| !r.read_only))
+            .map(|n| ui.element(n.id).unwrap().bounds)
+            .unwrap()
+    };
+    let before = splitter(&ui);
+    let from = middle(before);
+    let to = [from[0] + 40., from[1]];
+    ui.pointer(&mut r, PointerEvent::Pressed(from)).unwrap();
+    ui.pointer(&mut r, PointerEvent::Moved(to)).unwrap();
+    small(&mut r, &mut ui);
+    ui.pointer(&mut r, PointerEvent::Released(to)).unwrap();
+    small(&mut r, &mut ui);
+    assert!((splitter(&ui).x - before.x - 40.).abs() < 0.1);
+    assert_eq!(offset(&ui), 58.);
+
+    // Keyboard focus reveals its target in either direction.
+    for name in ["editor", "output"] {
+        let target = header(&ui, name);
+        for _ in 0..40 {
+            if ui.focused_element() == Some(target) {
+                break;
+            }
+            ui.focus_next(false);
+        }
+        assert_eq!(ui.focused_element(), Some(target));
+        assert!(visible(ui.element(target).unwrap().bounds), "{name}");
+    }
+
+    // A header drag can scroll to a pane, and only its visible part is a target.
+    let strip = middle(ui.element(header(&ui, "files")).unwrap().bounds);
+    ui.scroll(strip, [0., 500.]).unwrap();
+    small(&mut r, &mut ui);
+    start(&mut r, &mut ui, "files");
+    let strip = middle(ui.element(header(&ui, "files")).unwrap().bounds);
+    ui.pointer(&mut r, PointerEvent::Moved([strip[0] + 20., strip[1]]))
+        .unwrap();
+    assert!(ui.scroll(strip, [0., -500.]).unwrap());
+    small(&mut r, &mut ui);
+    assert_eq!(offset(&ui), 0.);
+    let below = middle(body(&ui, "output"));
+    assert!(below[1] > VIEWPORT[1]);
+    ui.pointer(&mut r, PointerEvent::Moved(below)).unwrap();
+    assert!(ui.dock_drag().unwrap().preview.is_none());
+    let point = middle(body(&ui, "editor"));
+    let preview = move_to(&mut r, &mut ui, point);
+    assert_eq!(
+        preview.target,
+        DockDropTarget::Tab {
+            group: main,
+            index: 2
+        }
+    );
+    ui.pointer(&mut r, PointerEvent::Released(point)).unwrap();
+    small(&mut r, &mut ui);
+    assert_eq!(
+        r.update(|cx| e.read(cx).tree.group_for(&key("files"))),
+        Some(main)
+    );
+    let moved = header(&ui, "files");
+    assert_eq!(ui.focused_element(), Some(moved));
+    assert!(visible(ui.element(moved).unwrap().bounds));
+
+    // With enough room, the dock fills its viewport and has nothing to scroll.
+    prepare(&mut r, &mut ui);
+    let dock = ui.elements().find(|e| e.key == Some(&key("dock"))).unwrap();
+    assert_eq!(dock.scroll_range, [0., 0.]);
+}
