@@ -41,7 +41,7 @@ pub fn tooltip<T>(
 ) -> Element {
     let mut target = target.into_element();
     let text = text.into();
-    let semantics = target.semantics.get_or_insert_with(Default::default);
+    let semantics = target.0.semantics.get_or_insert_with(Default::default);
     if semantics.description.is_none() {
         semantics.description = Some(text.as_str().into());
     }

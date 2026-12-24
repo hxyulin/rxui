@@ -500,7 +500,9 @@ pub struct UiPainter {
     fonts: TextSystem,
     families: FamilyMap,
     generation: u64,
-    painter: Painter,
+    pub(crate) painter: Painter,
+    /// The format whose pipelines other threads create, or created.
+    background: Option<RenderFormat>,
     texts: IdMap<ElementId, TextResource>,
     /// Texts that custom elements measure, in the order of their calls.
     custom_texts: IdMap<ElementId, Vec<TextResource>>,
@@ -557,6 +559,7 @@ impl UiPainter {
             families: FamilyMap::new(),
             generation: 0,
             painter: Painter::new(graphics),
+            background: None,
             texts: IdMap::default(),
             custom_texts: IdMap::default(),
             letter: TextResource::default(),
@@ -668,6 +671,19 @@ impl UiPainter {
     pub fn painter(&mut self) -> &mut Painter {
         &mut self.painter
     }
+    /// Starts creating the pipelines for `format` on other threads. A frame then waits for
+    /// only those that it draws with; see [`Painter::prepare_in_background`].
+    #[cfg(feature = "native")]
+    pub(crate) fn prepare_in_background(&mut self, format: &RenderFormat) -> Result<(), UiError> {
+        if self.background.as_ref() != Some(format) {
+            if let Some(early) = &self.background {
+                log::debug!("early pipelines are for {early:?}, but the window has {format:?}");
+            }
+            self.painter.prepare_in_background(format)?;
+            self.background = Some(format.clone());
+        }
+        Ok(())
+    }
     /// Whether the placement's last preparation omitted glyphs under atlas pressure.
     /// Partial text remains drawable. Custom hosts should pace another preparation
     /// and redraw while this is true, allowing obsolete texts/GPU leases to retire.
@@ -717,7 +733,9 @@ impl UiPainter {
         }
         {
             profiling::scope!("rxui::prepare_pipelines");
-            self.painter.prepare(format)?;
+            if self.background.as_ref() != Some(format) {
+                self.painter.prepare(format)?;
+            }
         }
         let key = ui.composition_key();
         let previous = (self.passes.remove(&ui.tree_id()))
@@ -1496,6 +1514,10 @@ mod coverage_gpu_tests;
 #[cfg(test)]
 #[path = "retained_text_gpu_tests.rs"]
 mod retained_text_gpu_tests;
+
+#[cfg(all(test, feature = "native"))]
+#[path = "background_pipelines_tests.rs"]
+mod background_pipelines_tests;
 
 #[cfg(test)]
 #[path = "paint_order_tests.rs"]

@@ -129,7 +129,7 @@ impl Disclosure {
     }
     /// Stable identity within the parent's sibling scope.
     pub fn key(mut self, key: impl Into<crate::Key>) -> Self {
-        self.root.key = Some(key.into());
+        self.root.0.key = Some(key.into());
         self
     }
     /// Fixed logical width.

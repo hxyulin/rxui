@@ -1285,20 +1285,16 @@ impl PaintStyle {
         );
     }
     pub(crate) fn validate(&self) -> Result<(), UiError> {
-        if [
-            self.color,
-            self.background.flatten(),
-            self.border_color.flatten(),
-            self.focus_color,
-            self.selection,
-            self.selection_text,
-            self.caret,
-            self.preedit,
-        ]
-        .into_iter()
-        .chain(self.border_colors)
-        .flatten()
-        .any(|c| !c.valid())
+        let valid = |color: &Option<StyleColor>| color.is_none_or(StyleColor::valid);
+        if !valid(&self.color)
+            || !valid(&self.background.flatten())
+            || !valid(&self.border_color.flatten())
+            || !valid(&self.focus_color)
+            || !valid(&self.selection)
+            || !valid(&self.selection_text)
+            || !valid(&self.caret)
+            || !valid(&self.preedit)
+            || !self.border_colors.iter().all(valid)
             || self.shadow.flatten().is_some_and(|s| !s.valid())
             || self
                 .radii

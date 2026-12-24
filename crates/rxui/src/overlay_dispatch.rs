@@ -196,7 +196,7 @@ impl Ui {
                     .is_some_and(|p| p.overlay.is_some() || p.anchor.is_some())
             })
         });
-        let mut anchors = HashSet::new();
+        let mut anchors = IdSet::default();
         let mut roots = Vec::new();
         for id in &self.order {
             if !self.overlays.as_ref().unwrap().nodes.contains(id) {
@@ -245,7 +245,7 @@ impl Ui {
             .unwrap_or_default();
         // Distance already taken from each corner by later corner overlays.
         let mut stacked = [0f32; 4];
-        let mut offsets = HashMap::new();
+        let mut offsets = IdMap::default();
         for &root in roots.iter().rev() {
             let Some(corner) = self.overlay_properties(root).unwrap().corner else {
                 continue;

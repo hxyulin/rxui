@@ -1,6 +1,8 @@
 //! Parts: content of a view that is built again only when a value changes.
 use super::*;
 #[cfg(debug_assertions)]
+use crate::element::ElementData;
+#[cfg(debug_assertions)]
 use crate::runtime::moves;
 use crate::{IntoElement, WeakEntity};
 use std::{any::Any, panic::Location};
@@ -54,7 +56,7 @@ where
             // The view compares the value instead, when it is evaluated.
             cx.forget_owner();
             let content = (self.build)(state, &self.value, cx);
-            content.validate()?;
+            content.0.validate()?;
             Ok(content)
         })
     }
@@ -298,34 +300,36 @@ impl Ui {
     /// Whether `new` surely looks different from the retained element `id`. `again`
     /// describes the same state as `new`; where they differ, nothing is sure.
     fn looks_different(&self, id: ElementId, new: &Element, again: &Element) -> bool {
-        let alike = |a: &Element, b: &Element| compatible(a, b) && b.paints_like(a);
+        let alike = |a: &ElementData, b: &ElementData| {
+            compatible(a, b) && b.paints_like(a, a.style == b.style)
+        };
         let Some(node) = self.nodes.get(&id) else {
             return false;
         };
-        if !alike(again, new) {
+        if !alike(&again.0, &new.0) {
             return false;
         }
-        if !alike(&node.element, new) {
+        if !alike(&node.element, &new.0) {
             return true;
         }
         // The content of a component is compared when it is built.
-        if node.mounted.is_some() || again.children.len() != new.children.len() {
+        if node.mounted.is_some() || again.0.children.len() != new.0.children.len() {
             return false;
         }
-        node.children.len() != new.children.len()
+        node.children.len() != new.0.children.len()
             || (node.children.iter())
-                .zip(new.children.iter().zip(&again.children))
+                .zip(new.0.children.iter().zip(&again.0.children))
                 .any(|(id, (new, again))| self.looks_different(*id, new, again))
     }
 }
 /// Applies to a new description what [`Ui::reconcile`] does to the children of stacks.
 #[cfg(debug_assertions)]
 fn settle_stacks(element: &mut Element) {
-    let stack = matches!(element.kind, ElementKind::Stack);
-    for child in &mut element.children {
-        if stack && child.style.position != taffy::style::Position::Absolute {
-            child.style.grid_row = taffy::prelude::line(1);
-            child.style.grid_column = taffy::prelude::line(1);
+    let stack = matches!(element.0.kind, ElementKind::Stack);
+    for child in &mut element.0.children {
+        if stack && child.0.style.position != taffy::style::Position::Absolute {
+            child.0.style.grid_row = taffy::prelude::line(1);
+            child.0.style.grid_column = taffy::prelude::line(1);
         }
         settle_stacks(child);
     }

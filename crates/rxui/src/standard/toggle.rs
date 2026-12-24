@@ -131,7 +131,7 @@ impl IntoElement for Toggle {
             checked: self.checked != Checked::True,
         };
         let mut root = self.root;
-        root.children = vec![content];
+        root.0.children = vec![content];
         root = root
             .disabled(self.disabled)
             .accessibility_role(match self.kind {

@@ -2199,3 +2199,136 @@ fn repeated_rounded_bindings_restore_after_application_dynamic_offsets() {
         assert!(errors.pop().await.is_none());
     });
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod background {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    fn draw(g: &GraphicsContext, painter: &mut Painter) -> Vec<u8> {
+        let mut t = target(g);
+        let mut path = crate::Path::builder();
+        path.move_to([4., 40.])
+            .line_to([28., 40.])
+            .line_to([16., 60.])
+            .close();
+        let path = painter
+            .prepare_path(&path.build().unwrap(), crate::PathOptions::default())
+            .unwrap();
+        pixels(g, &mut t, |f| {
+            let mut pass = f.render_pass().begin().unwrap();
+            let mut paint = painter.begin(&mut pass).unwrap();
+            let line = LineDraw::new([4., 32.], [60., 32.], GREEN).width(4.);
+            paint.fill_rect(Rect::new(4., 4., 20., 20.), RED).unwrap();
+            paint.draw_line(line).unwrap();
+            paint.draw_path(&path, crate::PathDraw::new(BLUE)).unwrap();
+        })
+    }
+
+    fn cached(painter: &mut Painter, format: &RenderFormat) -> wgpu::RenderPipeline {
+        painter.shapes.prepared_pipeline(format)
+    }
+
+    #[test]
+    #[ignore = "requires a GPU; run with -- --ignored"]
+    fn draws_the_same_picture_at_once() {
+        let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let format = target(&g).render_format();
+        let mut plain = Painter::new(&g);
+        plain.prepare(&format).unwrap();
+        let expected = draw(&g, &mut plain);
+        assert_eq!(pixel(&expected, 10, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&expected, 40, 32), [0, 255, 0, 255]);
+        assert_eq!(pixel(&expected, 16, 46), [0, 0, 255, 255]);
+        let mut painter = Painter::new(&g);
+        painter.prepare_in_background(&format).unwrap();
+        assert_eq!(draw(&g, &mut painter), expected);
+        assert!(g.take_gpu_events().is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires a GPU; run with -- --ignored"]
+    fn waits_only_for_the_pipeline_it_needs_and_creates_none_twice() {
+        let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let format = target(&g).render_format();
+        let mut painter = Painter::new(&g);
+        let create = painter.shapes.defer_pipeline(&format).unwrap().unwrap();
+        // The cache has a place for it now, so nobody starts it again.
+        assert!(painter.shapes.defer_pipeline(&format).unwrap().is_none());
+        let (start, started) = mpsc::channel::<()>();
+        painter
+            .background
+            .run(&g, vec![Box::new(move || started.recv().unwrap()), create]);
+        // The thread has not reached the shapes: other pipelines do not wait for it.
+        painter.paths.prepare(&format).unwrap();
+        painter.text.prepare_kind(&format, false).unwrap();
+        // Whoever comes first creates it, and the thread leaves it alone.
+        painter.shapes.prepare(&format).unwrap();
+        let first = cached(&mut painter, &format);
+        start.send(()).unwrap();
+        painter.background = Default::default(); // Joins the thread.
+        assert_eq!(cached(&mut painter, &format), first);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU; run with -- --ignored"]
+    fn dropping_the_painter_ends_its_threads() {
+        let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let mut painter = Painter::new(&g);
+        let held = Arc::new(AtomicBool::new(false));
+        let (started, start) = mpsc::channel();
+        let (first, second) = (held.clone(), held.clone());
+        painter.background.run(
+            &g,
+            vec![
+                Box::new(move || {
+                    let _first = first;
+                    started.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }),
+                Box::new(move || second.store(true, Ordering::Relaxed)),
+            ],
+        );
+        start.recv().unwrap();
+        drop(painter);
+        // The thread has ended and released everything it held, without the second pipeline.
+        assert_eq!(Arc::strong_count(&held), 1);
+        assert!(!held.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU; run with -- --ignored"]
+    fn a_lost_device_stops_the_threads() {
+        let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let format = target(&g).render_format();
+        let mut painter = Painter::new(&g);
+        painter.prepare_in_background(&format).unwrap();
+        g.device().destroy();
+        let _ = g.device().poll(wgpu::PollType::Poll);
+        assert!(g.is_device_lost());
+        let (ran, seen) = mpsc::channel();
+        painter
+            .background
+            .run(&g, vec![Box::new(move || ran.send(()).unwrap())]);
+        assert!(seen.recv().is_err(), "work ran on a lost device");
+        drop(painter);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU; run with -- --ignored"]
+    fn an_unsupported_format_is_the_same_error() {
+        let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let format = RenderFormat {
+            colors: vec![Some(wgpu::TextureFormat::R32Uint)],
+            depth_stencil: None,
+            sample_count: 1,
+        };
+        let expected = Painter::new(&g).prepare(&format).unwrap_err();
+        let error = Painter::new(&g).prepare_in_background(&format).unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+    }
+}

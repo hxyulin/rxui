@@ -177,7 +177,7 @@ pub(super) struct Hover {
 /// Wraps `target`, giving the wrapper its place in the parent layout.
 #[track_caller]
 pub(super) fn hover<T>(cx: &ViewContext<'_, T>, mut target: Element, kind: Kind) -> Hover {
-    let state: Entity<HoverState> = local(cx, target.key.clone());
+    let state: Entity<HoverState> = local(cx, target.0.key.clone());
     let shown = state.read(cx).advance(kind, cx);
     let anchor = AnchorHandle::new();
     let mut root = wrap(&mut target).anchor_handle(anchor.clone());
@@ -289,7 +289,7 @@ pub struct HoverCard {
 impl HoverCard {
     /// Stable identity within the parent's sibling scope.
     pub fn key(mut self, key: impl Into<Key>) -> Self {
-        self.root.key = Some(key.into());
+        self.root.0.key = Some(key.into());
         self
     }
     /// Preferred alignment, below the target by default. It flips and clamps like a
@@ -362,13 +362,14 @@ pub fn hover_card<T, E: IntoElement>(
 ) -> HoverCard {
     let mut target = target.into_element();
     let handle = target
+        .0
         .semantics
         .get_or_insert_with(Default::default)
         .handle
         .get_or_insert_with(Default::default)
         .clone();
     let controls = AccessibilityHandle::new();
-    let semantics = target.semantics.get_or_insert_with(Default::default);
+    let semantics = target.0.semantics.get_or_insert_with(Default::default);
     if semantics.controls.is_none() {
         semantics.controls = Some(controls.clone());
     }
@@ -515,7 +516,7 @@ pub(super) fn wrap(target: &mut Element) -> Element {
     let mut wrapper = stack()
         .align_items(AlignItems::STRETCH)
         .justify_items(AlignItems::STRETCH);
-    let (w, t) = (&mut wrapper.style, &mut target.style);
+    let (w, t) = (&mut wrapper.0.style, &mut target.0.style);
     w.flex_grow = t.flex_grow;
     w.flex_shrink = t.flex_shrink;
     w.flex_basis = std::mem::replace(&mut t.flex_basis, Dimension::auto());

@@ -1633,6 +1633,7 @@ impl Application {
                 .map_err(|e| ApplicationError::Native(Box::new(e)))?,
         )
         .with_options(self.runner_options);
+        let background_pipelines = self.graphics.is_none();
         if let Some(graphics) = self.graphics {
             runner = runner.with_graphics(graphics);
         }
@@ -1690,6 +1691,8 @@ impl Application {
             initialize: Some(initialize),
             windows: HashMap::new(),
             painter: None,
+            early_painter: None,
+            background_pipelines,
             fonts: self.fonts,
             families: self.families,
             system_fonts: self.system_fonts,
@@ -1948,6 +1951,10 @@ struct Host<'a> {
     initialize: Option<Box<Initialize<'a>>>,
     windows: HashMap<NativeWindowId, HostedWindow>,
     painter: Option<UiPainter>,
+    /// Creates pipelines while the first window opens.
+    early_painter: Option<UiPainter>,
+    /// The runner created the device, not the application.
+    background_pipelines: bool,
     fonts: Vec<Arc<[u8]>>,
     families: Vec<(crate::FontFamily, Arc<str>)>,
     system_fonts: bool,
@@ -2487,6 +2494,7 @@ impl Host<'_> {
                         }
                         let transparent = options.attributes.transparent;
                         let sync_native_theme = options.attributes.preferred_theme.is_none();
+                        self.start_pipelines(cx, options.surface);
                         let native = create_window(cx, options.attributes, options.surface)?;
                         let mut input =
                             WindowInput::with_standard_shortcuts(options.standard_shortcuts);
@@ -2700,6 +2708,40 @@ impl Host<'_> {
     }
 }
 
+impl Host<'_> {
+    /// Uses the time in which the platform creates the first window to create pipelines.
+    fn start_pipelines(&mut self, cx: &mut NativeContext<'_, Wake>, surface: SurfaceSettings) {
+        // Only Metal's surface format is known before the surface.
+        if !cfg!(target_os = "macos")
+            || !self.background_pipelines
+            || self.painter.is_some()
+            || self.early_painter.is_some()
+        {
+            return;
+        }
+        if let Some(graphics) = cx.graphics() {
+            let mut painter = UiPainter::with_graphics(graphics);
+            // Creating the window reports settings that the device does not support.
+            if painter
+                .prepare_in_background(&metal_format(surface))
+                .is_ok()
+            {
+                self.early_painter = Some(painter);
+            }
+        }
+    }
+}
+
+/// The format in which windows with these settings draw on Metal.
+fn metal_format(surface: SurfaceSettings) -> rxui_draw::RenderFormat {
+    let options = surface.surface_options(Default::default());
+    rxui_draw::RenderFormat {
+        colors: vec![Some(wgpu::TextureFormat::Bgra8UnormSrgb)],
+        depth_stencil: options.depth_stencil_format,
+        sample_count: options.sample_count,
+    }
+}
+
 impl Handler for Host<'_> {
     type Message = Wake;
     type Error = ApplicationError;
@@ -2744,7 +2786,17 @@ impl Handler for Host<'_> {
         id: NativeWindowId,
     ) -> Result<(), Self::Error> {
         if self.painter.is_none() {
-            let mut painter = UiPainter::with_graphics(cx.window(id).unwrap().graphics());
+            let window = cx.window(id).unwrap();
+            let mut painter = self
+                .early_painter
+                .take()
+                .filter(|p| p.painter.graphics().same_device(window.graphics()))
+                .unwrap_or_else(|| UiPainter::with_graphics(window.graphics()));
+            if self.background_pipelines
+                && let Some(format) = window.render_format()
+            {
+                painter.prepare_in_background(format)?;
+            }
             if self.system_fonts {
                 match self.installed_fonts.take().and_then(InstalledFonts::finish) {
                     Some(fonts) => painter.set_fonts(fonts),

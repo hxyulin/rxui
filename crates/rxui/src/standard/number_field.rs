@@ -407,8 +407,8 @@ impl IntoElement for NumberField {
             });
         // Naming builders target the root; the input is what users reach.
         let mut root = self.root;
-        if let Some(naming) = root.semantics.take() {
-            let semantics = input.semantics.get_or_insert_with(Default::default);
+        if let Some(naming) = root.0.semantics.take() {
+            let semantics = input.0.semantics.get_or_insert_with(Default::default);
             semantics.label = naming.label;
             semantics.description = naming.description;
             semantics.labelled_by = naming.labelled_by;

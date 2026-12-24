@@ -731,10 +731,14 @@ impl IntoElement for VirtualTree<'_> {
 /// restoration, while preserving pointer and range input, for lists whose root
 /// handles keyboard scrolling.
 pub(crate) fn unfocus_bars(element: &mut Element) {
-    if matches!(element.kind, crate::element::ElementKind::Scrollbar(_)) {
-        element.input.get_or_insert_with(Default::default).focusable = Some(false);
+    if matches!(element.0.kind, crate::element::ElementKind::Scrollbar(_)) {
+        element
+            .0
+            .input
+            .get_or_insert_with(Default::default)
+            .focusable = Some(false);
     }
-    for child in &mut element.children {
+    for child in &mut element.0.children {
         unfocus_bars(child);
     }
 }

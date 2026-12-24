@@ -125,7 +125,7 @@ impl IntoElement for RadioGroup {
             .or_else(|| enabled.iter().position(|e| *e));
         let mut root = self.root;
         if self.axis == Axis::Horizontal {
-            root.style.flex_direction = taffy::FlexDirection::Row;
+            root.0.style.flex_direction = taffy::FlexDirection::Row;
             root = root.gap(12.);
         }
         for (index, option) in self.options.into_iter().enumerate() {

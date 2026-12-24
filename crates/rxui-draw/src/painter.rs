@@ -60,6 +60,8 @@ pub struct Painter {
     line_scratch: Vec<LineDraw>,
     image_scratch: Vec<TextureDraw>,
     path_scratch: Vec<PathDraw>,
+    #[cfg(not(target_arch = "wasm32"))]
+    background: crate::pipelines::Background,
 }
 impl Painter {
     /// Creates independent shape, line, path, polyline, marker, image, and text renderers.
@@ -85,9 +87,13 @@ impl Painter {
             line_scratch: Vec::new(),
             image_scratch: Vec::new(),
             path_scratch: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            background: Default::default(),
         }
     }
     /// Prepares default primitive and text pipelines for this attachment format.
+    /// Text drawn as distance fields creates its pipelines on first use, or in
+    /// [`TextRenderer::prepare`].
     /// Does not shape text, rasterize glyphs, or upload prepared text geometry.
     /// Image variants also depend on a source binding; use [`Self::prepare_image`].
     pub fn prepare(&mut self, format: &RenderFormat) -> Result<(), Error> {
@@ -106,8 +112,44 @@ impl Painter {
         }
         {
             profiling::scope!("rxui_draw::prepare_text_pipelines");
-            self.text.prepare(format)
+            self.text.prepare_kind(format, false)
         }
+    }
+    /// Starts creating the pipelines of [`Self::prepare`] on up to three threads and returns.
+    ///
+    /// Drawing waits for a pipeline it needs, and only for that one. No pipeline is created
+    /// twice. Dropping the painter ends the threads, after the pipelines they are working on.
+    /// GPU errors in these threads reach the device's error callback, not an error scope of
+    /// the caller. On OpenGL this creates the pipelines before it returns, because a context
+    /// serves one thread at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::prepare`] for an unsupported format.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_in_background(&mut self, format: &RenderFormat) -> Result<(), Error> {
+        if self.graphics.gl() {
+            return self.prepare(format);
+        }
+        let Ok(threads) = self.defer_pipelines(format) else {
+            // Reports the error in the words of the renderer that has it.
+            return self.prepare(format);
+        };
+        for work in threads {
+            self.background.run(&self.graphics, work);
+        }
+        Ok(())
+    }
+    /// One thread for each shader: two pipelines that share a shader compile it once.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn defer_pipelines(
+        &mut self,
+        format: &RenderFormat,
+    ) -> Result<[Vec<crate::pipelines::Create>; 3], Error> {
+        let mut shapes = Vec::from_iter(self.shapes.defer_pipeline(format)?);
+        shapes.extend(self.lines.defer_pipeline(format)?);
+        let paths = Vec::from_iter(self.paths.defer_pipeline(format)?);
+        Ok([self.text.defer_pipelines(format)?, shapes, paths])
     }
     /// Context that owns this painter's resources, for creating others on its device.
     pub fn graphics(&self) -> &GraphicsContext {

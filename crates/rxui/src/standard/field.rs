@@ -75,7 +75,7 @@ impl Field {
     }
     /// Stable identity within the parent's sibling scope.
     pub fn key(mut self, key: impl Into<crate::Key>) -> Self {
-        self.root.key = Some(key.into());
+        self.root.0.key = Some(key.into());
         self
     }
     /// Fixed logical width.
@@ -93,15 +93,16 @@ impl Field {
 /// The first text input or button in `element`, depth first, outside overlays.
 fn control_of(element: &mut Element) -> Option<&mut Element> {
     if matches!(
-        element.kind,
+        element.0.kind,
         ElementKind::TextInput { .. } | ElementKind::Button { .. }
     ) {
         return Some(element);
     }
     element
+        .0
         .children
         .iter_mut()
-        .filter(|c| c.input.as_ref().is_none_or(|p| p.overlay.is_none()))
+        .filter(|c| c.0.input.as_ref().is_none_or(|p| p.overlay.is_none()))
         .find_map(control_of)
 }
 
@@ -115,7 +116,7 @@ impl IntoElement for Field {
         let message = self.error.or(self.help);
         let mut control = self.control;
         if let Some(target) = control_of(&mut control) {
-            let semantics = target.semantics.get_or_insert_with(Default::default);
+            let semantics = target.0.semantics.get_or_insert_with(Default::default);
             semantics.labelled_by = Some(handle);
             if let Some(message) = &message {
                 semantics.description = Some(message.as_str().into());

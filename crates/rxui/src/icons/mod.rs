@@ -395,13 +395,13 @@ pub fn icon(icon: Icon) -> Element {
     let mut element = crate::custom(IconMark(icon))
         .accessibility_role(crate::SemanticRole::Image)
         .accessibility_hidden(true);
-    element.surface = crate::element::Surface::Part(Part::Icon);
+    element.0.surface = crate::element::Surface::Part(Part::Icon);
     element
 }
 
 /// The icon an [`icon`] element shows.
 pub(crate) fn shown_icon(element: &Element) -> Option<Icon> {
-    match &element.kind {
+    match &element.0.kind {
         crate::element::ElementKind::Custom(custom) => {
             let mark = custom.as_any().downcast_ref::<IconMark>()?;
             Some(mark.0.clone())
@@ -457,36 +457,40 @@ impl Element {
     fn with_icon(mut self, icon: Icon, leading: bool) -> Self {
         use crate::element::ElementKind;
         let mark = self::icon(icon);
-        if matches!(self.kind, ElementKind::Label(_) | ElementKind::RichText(_)) {
-            let key = self.key.take();
+        if matches!(
+            self.0.kind,
+            ElementKind::Label(_) | ElementKind::RichText(_)
+        ) {
+            let key = self.0.key.take();
             let row = crate::row()
                 .gap(ICON_GAP)
                 .align_items(taffy::AlignItems::CENTER);
-            let row = if leading {
+            let mut row = if leading {
                 row.child(mark).child(self)
             } else {
                 row.child(self).child(mark)
             };
-            return Self { key, ..row };
+            row.0.key = key;
+            return row;
         }
-        if let ElementKind::Button { text, .. } = &mut self.kind
+        if let ElementKind::Button { text, .. } = &mut self.0.kind
             && let Some(text) = text.take()
         {
-            self.children.push(crate::label(text));
+            self.0.children.push(crate::label(text));
         }
         if leading {
-            self.children.insert(0, mark);
+            self.0.children.insert(0, mark);
         } else {
-            self.children.push(mark);
+            self.0.children.push(mark);
         }
-        self.style.flex_direction = taffy::FlexDirection::Row;
+        self.0.style.flex_direction = taffy::FlexDirection::Row;
         self.align_items(taffy::AlignItems::CENTER)
             .justify_content(taffy::JustifyContent::CENTER)
             .gap(ICON_GAP)
     }
     /// Whether this element is an [`icon`] leaf.
     pub(crate) fn is_icon(&self) -> bool {
-        self.surface == crate::element::Surface::Part(Part::Icon)
-            && matches!(self.kind, crate::element::ElementKind::Custom(_))
+        self.0.surface == crate::element::Surface::Part(Part::Icon)
+            && matches!(self.0.kind, crate::element::ElementKind::Custom(_))
     }
 }
