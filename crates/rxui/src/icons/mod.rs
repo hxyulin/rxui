@@ -379,6 +379,17 @@ pub fn icon(icon: Icon) -> Element {
     element
 }
 
+/// The icon an [`icon`] element shows.
+pub(crate) fn shown_icon(element: &Element) -> Option<Icon> {
+    match &element.kind {
+        crate::element::ElementKind::Custom(custom) => {
+            let mark = custom.as_any().downcast_ref::<IconMark>()?;
+            Some(mark.0.clone())
+        }
+        _ => None,
+    }
+}
+
 /// An empty box the size of an icon, reserving an icon's column in aligned rows.
 pub(crate) fn icon_space() -> Element {
     crate::standard::part(crate::row(), Part::Icon)

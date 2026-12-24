@@ -99,6 +99,8 @@ mod small_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod toolbar_overflow_tests;
+#[cfg(test)]
 mod toolbar_tests;
 
 /// Proposed check state from a check box, switch or toggle button. A mixed check box proposes

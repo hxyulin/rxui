@@ -751,6 +751,7 @@ pub(crate) struct InputProperties {
     pub key_sequence: Option<Listener<crate::KeySequenceEvent>>,
     pub commands: Vec<crate::commands::Action>,
     pub dock: Option<Box<crate::dock_view::Metadata>>,
+    pub toolbar: Option<Box<crate::ui::toolbar_dispatch::ToolbarOverflow>>,
     pub drag: Option<Box<crate::drag::Properties>>,
     pub focus: Option<Box<crate::ui::focus::Properties>>,
     pub tabs: Option<Box<crate::tabs::Properties>>,

@@ -741,8 +741,8 @@ pub(crate) struct Node {
     pub(crate) bounds: Bounds,
     pub(crate) content_bounds: Bounds,
     pub(crate) visible: bool,
-    /// Left out of layout as if its style were `Display::None`: a scrollbar whose
-    /// viewport does not overflow.
+    /// Out of flow and hidden as if its style were `Display::None`: a scrollbar whose
+    /// viewport does not overflow, or a toolbar item without room.
     collapsed: bool,
     needs_evaluation: bool,
     ancestors: Vec<crate::EntityId>,
@@ -1144,6 +1144,7 @@ pub struct Ui {
     container_nodes: Vec<ElementId>,
     /// Scrollbars laid out only while their viewport overflows.
     overflow_bars: Vec<ElementId>,
+    toolbars: Vec<toolbar_dispatch::Fit>,
     editor_nodes: Vec<ElementId>,
     editing_restore_nodes: Vec<ElementId>,
     editing_commands: std::rc::Rc<std::cell::RefCell<Vec<editing_transfer::CaptureCommand>>>,
@@ -1230,6 +1231,7 @@ impl Ui {
             component_nodes: Vec::new(),
             container_nodes: Vec::new(),
             overflow_bars: Vec::new(),
+            toolbars: Vec::new(),
             editor_nodes: Vec::new(),
             editing_restore_nodes: Vec::new(),
             editing_commands: Default::default(),
@@ -1465,6 +1467,7 @@ impl Ui {
                 self.geometry_ready = true;
                 self.needs_evaluation = false;
                 self.sync_open_menu(runtime)?;
+                self.publish_toolbars(runtime)?;
                 unrelated_work = self.content_needs_prepare(runtime)?;
                 unrelated_work |= self.publish_scroll_refinement(runtime, &refining_viewports)?;
                 measurement_work = !refining_viewports.is_empty();
@@ -1584,6 +1587,7 @@ impl Ui {
             self.rebuild_order(root);
         }
         self.restore_tab_focus(focus_anchor);
+        self.restore_toolbar_focus();
         self.clear_invalid_interaction();
         self.editor_nodes.retain(|id| self.nodes.contains_key(id));
         for index in 0..self.editor_nodes.len() {
@@ -1628,7 +1632,7 @@ impl Ui {
         Ok(())
     }
     /// Lays out the root and every overlay whose layout is stale, or all of them, with
-    /// the scrollbars that the resulting sizes need.
+    /// the scrollbars and toolbar items that the resulting sizes call for.
     fn layout_roots(
         &mut self,
         root: ElementId,
@@ -1636,10 +1640,11 @@ impl Ui {
         all: bool,
         measurer: &mut impl TextMeasure,
     ) -> Result<LaidOut, UiError> {
+        self.prepare_toolbars()?;
         let mut laid_out = self.layout_stale_roots(root, viewport, all, measurer)?;
         let mut pass = laid_out;
         // Each pass settles at least the outermost of nested viewports.
-        while pass.any() && self.update_overflow_bars()? {
+        while pass.any() && (self.update_overflow_bars()? | self.fit_toolbars()?) {
             pass = self.layout_stale_roots(root, viewport, false, measurer)?;
             laid_out.root |= pass.root;
             laid_out.overlay |= pass.overlay;
@@ -1651,7 +1656,8 @@ impl Ui {
     fn update_overflow_bars(&mut self) -> Result<bool, UiError> {
         self.overflow_bars.retain(|id| self.nodes.contains_key(id));
         let mut changed = false;
-        for &id in &self.overflow_bars {
+        for index in 0..self.overflow_bars.len() {
+            let id = self.overflow_bars[index];
             let node = &self.nodes[&id];
             let (ElementKind::Scrollbar(bar), Some(parent)) = (&node.element.kind, node.parent)
             else {
@@ -1670,14 +1676,7 @@ impl Ui {
             if collapsed == node.collapsed {
                 continue;
             }
-            let mut style = self.taffy.style(node.layout)?.clone();
-            style.display = if collapsed {
-                Display::None
-            } else {
-                node.element.style.display
-            };
-            self.taffy.set_style(node.layout, style)?;
-            self.nodes.get_mut(&id).unwrap().collapsed = collapsed;
+            self.set_collapsed(id, collapsed)?;
             changed = true;
         }
         Ok(changed)
@@ -1989,7 +1988,10 @@ impl Ui {
     }
     fn button_labels(&self, id: ElementId, labels: &mut Vec<String>) {
         let node = &self.nodes[&id];
-        if node.undisplayed() || node.element.semantics.as_ref().is_some_and(|s| s.hidden) {
+        // A collapsed toolbar item keeps its name for when it shows again.
+        if node.element.style.display == Display::None
+            || node.element.semantics.as_ref().is_some_and(|s| s.hidden)
+        {
             return;
         }
         if let ElementKind::Label(text) = &node.element.kind {
@@ -2325,6 +2327,7 @@ impl Ui {
             self.measured_rows.remove(&id);
         }
         self.register_link_node(id);
+        self.register_toolbar(id);
         self.register_overlay_node(id);
         if self.nodes[&id].container.is_some() {
             // The new builder runs once the size it needs is laid out.
@@ -2624,7 +2627,7 @@ impl Ui {
                 layout.flex_shrink = 1.;
             }
             if node.collapsed {
-                layout.display = Display::None;
+                layout.position = taffy::Position::Absolute;
             }
             Some(layout)
         } else {
@@ -5370,6 +5373,8 @@ pub(crate) mod focus;
 mod paint_state;
 #[path = "tab_dispatch.rs"]
 mod tab_dispatch;
+#[path = "toolbar_dispatch.rs"]
+pub(crate) mod toolbar_dispatch;
 #[path = "visibility.rs"]
 mod visibility;
 pub use visibility::ClippedControl;

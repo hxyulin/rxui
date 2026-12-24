@@ -77,5 +77,4 @@ Open items:
 
 ## Later
 
-Data table or grid, color picker, breadcrumbs, date picker, toolbar overflow
-menu.
+Data table or grid, color picker, breadcrumbs, date picker.

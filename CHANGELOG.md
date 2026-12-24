@@ -23,6 +23,8 @@ version may contain breaking changes. The independently versioned
 - A dock smaller than its panes shows a scrollbar on each axis that overflows.
   `Dock::scrollbar_style` chooses the style and `Dock::scroll_handle` binds the
   viewport.
+- `Toolbar::overflow_menu` moves the buttons that do not fit into a menu behind a
+  "More" button. See [docs/controls.md](docs/controls.md#toolbars).
 - `PointerButton::Back` and `PointerButton::Forward`.
 - Expand and Collapse accessibility actions on every activatable element with an
   expanded state, including selects, comboboxes and disclosures.

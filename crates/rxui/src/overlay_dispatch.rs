@@ -405,7 +405,9 @@ impl Ui {
             if !active.contains(&opened[i].id) {
                 let old = opened.remove(i);
                 if old.had_focus || self.focused.is_none() {
-                    fallback = old.previous.filter(|id| self.enabled_unconfined(*id));
+                    fallback = (old.previous)
+                        .map(|id| self.toolbar_stand_in(id).unwrap_or(id))
+                        .filter(|id| self.enabled_unconfined(*id));
                     self.change_focus(fallback.filter(|id| self.enabled(*id)));
                 }
             }

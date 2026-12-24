@@ -164,6 +164,26 @@ select uses Up and Down, and a segmented control moves between its segments
 until it reaches an end. Arrow keys in a text input, or in a popover opened from
 an item, never move toolbar focus.
 
+A toolbar cuts off items that do not fit. `.overflow_menu(cx)`, called after the items
+are added, moves them into a menu behind a "More" button at the end:
+
+```rust
+toolbar().accessibility_label("Editor")
+    .children(items)
+    .overflow_menu(cx)
+```
+
+Buttons, icon buttons and toggle buttons move, last first, also inside a `tooltip`. A
+menu item keeps the name, icon, checked and disabled state of its button and runs the
+same listener. Selects, segmented controls, menu buttons, text inputs and components
+stay in the toolbar. The button shows only while items are in the menu, and it is part
+of the toolbar's Tab stop. If a focused item moves into the menu, focus goes to the
+button.
+
+The toolbar then fills its parent's width, or height when vertical. That size must not
+come from the toolbar itself. The same size and items always give the same result, so
+items do not switch back and forth. Toolbars built in a loop need keys.
+
 ## Sliders
 
 `slider(value)` defaults to a 0..=1 continuous range, 200 logical units wide.
