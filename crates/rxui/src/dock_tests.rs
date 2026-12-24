@@ -246,6 +246,8 @@ impl View for Workspace {
         .content_policy(self.policy)
         .min_pane_size(self.minimum[0], self.minimum[1])
         .divider_size(self.divider)
+        // Classic bars, the default outside macOS, would take space from the panes.
+        .scrollbar_style(ScrollbarStyle::Overlay)
         .drop_policy(move |_| allow_drop)
         .on_event(cx.listener(|s, e: &DockEvent, _| {
             s.events.push(e.clone());
