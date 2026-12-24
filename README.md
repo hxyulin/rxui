@@ -111,19 +111,22 @@ The browser host is experimental.
 
 ## Performance
 
-The same window in five frameworks on macOS, with 120 updates per second. Shorter is better.
+The same window in five frameworks on macOS, with 120 updates per second. Shorter is better,
+and each group of bars has its own scale.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/comparison-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/comparison-light.svg">
-    <img src="docs/images/comparison-light.svg" alt="Two bar charts. CPU work compared with AppKit: when one of 400 labels changes, RXUI needs 1.11 times, GPUI 1.38, Rune 1.08 and SwiftUI 1.86 times as much; when all change, RXUI needs 0.25 times, GPUI 0.36, Rune 0.20 and SwiftUI 1.07 times as much. Memory while idle: 49 MB in RXUI, 45 in GPUI, 44 in Rune, 19 in AppKit, 24 in SwiftUI, and 32 for Metal alone. While all labels change: 167, 162, 167, 70, 53, and 149 for Metal alone." width="840">
+    <img src="docs/images/comparison-light.svg" alt="Bar charts. Millions of CPU instructions per frame when one of 400 labels changes: 4.3 in RXUI, 2.8 in GPUI, 4.2 in Rune, 3.9 in AppKit and 7.9 in SwiftUI. When all change: 28.6, 25.3, 22.7, 270 and 277. When all change and resize: 57.7, 46.4, 48.5, 344 and 261. Memory in MB while idle: 49 in RXUI, 45 in GPUI, 44 in Rune, 19 in AppKit, 24 in SwiftUI, and 32 for Metal alone. While all labels change: 167, 160, 166, 81, 54, and 149 for Metal alone." width="840">
   </picture>
 </p>
 
-An idle window does almost no work in any of them. RXUI, GPUI and Rune draw with Metal
+An idle window does almost no work in any of them. With all labels changing, AppKit and SwiftUI
+draw only 39 to 57 frames per second, and the others 120. RXUI, GPUI and Rune draw with Metal
 themselves, and "Metal alone" only clears its window. The system draws part of an AppKit or
-SwiftUI window in another process, which the chart leaves out.
+SwiftUI window in another process, which the chart leaves out. The frameworks also use different
+text and layout libraries.
 [Performance](docs/performance/README.md) has the method, the limits and more measurements.
 
 ## Embedding in a wgpu application

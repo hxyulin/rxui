@@ -8,10 +8,12 @@ use std::{
 const N: usize = 400;
 
 /// The text of label `i` after change `t`. No label takes over the recent text of another one,
-/// because then a cache of shaped text would do most of the work.
-fn value(t: usize, i: usize) -> String {
+/// because then a cache of shaped text would do most of the work. With `resize`, each text is
+/// longer or shorter than the last one of its label.
+fn value(t: usize, i: usize, resize: bool) -> String {
     let n = (t * 401 + i * 7919) % 100_000;
-    format!("{}.{:02}", n / 100, n % 100)
+    let more = if resize { (t + t / N + i) % 4 } else { 0 };
+    format!("{}.{:02}{}", n / 100, n % 100, &"..."[..more])
 }
 
 struct Counter(i32);
@@ -25,10 +27,18 @@ impl View for Counter {
     }
 }
 
-struct Cell(String);
+struct Cell {
+    text: String,
+    resize: bool,
+}
 impl View for Cell {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        label(self.0.clone()).size(52., 20.)
+        let label = label(self.text.clone());
+        if self.resize {
+            label
+        } else {
+            label.size(52., 20.)
+        }
     }
 }
 
@@ -45,7 +55,10 @@ impl View for Grid {
 
 fn main() -> Result<(), ApplicationError> {
     let mode = std::env::var("MODE").unwrap_or("idle".into());
-    let one = mode == "one";
+    let (one, resize) = (
+        mode.starts_with("one"),
+        mode.ends_with("resize") || mode.ends_with("resizes"),
+    );
     let cells: Rc<RefCell<Vec<Entity<Cell>>>> = Rc::default();
     let changed = cells.clone();
     let (ready, tick) = (Counted::new(false), Counted::new(0usize));
@@ -61,10 +74,10 @@ fn main() -> Result<(), ApplicationError> {
             tick.set(t);
             let cells = changed.borrow();
             if one {
-                cells[t % N].update(cx, |c, _| c.0 = value(t, t % N));
+                cells[t % N].update(cx, |c, _| c.text = value(t, t % N, resize));
             } else {
                 for (i, c) in cells.iter().enumerate() {
-                    c.update(cx, |c, _| c.0 = value(t, i));
+                    c.update(cx, |c, _| c.text = value(t, i, resize));
                 }
             }
         })
@@ -76,7 +89,12 @@ fn main() -> Result<(), ApplicationError> {
                 return Ok(());
             }
             let all: Vec<_> = (0..N)
-                .map(|i| cx.new(|_| Cell(format!("{i}.00"))))
+                .map(|i| {
+                    cx.new(|_| Cell {
+                        text: format!("{i}.00"),
+                        resize,
+                    })
+                })
                 .collect();
             cells.borrow_mut().clone_from(&all);
             let grid = cx.new(|_| Grid(all));

@@ -17,19 +17,21 @@ measured.
 
 ## Compared with other frameworks
 
-Millions of CPU instructions per second for a window with 400 labels, 120 updates per second,
+Millions of CPU instructions per frame for a window with 400 labels, 120 updates per second,
 on an M3 Pro:
 
 | | RXUI | GPUI | Rune | AppKit | SwiftUI |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Idle | 0.3 | 0.2 | 0.3 | 0.2 | 0.2 |
-| One label changes | 520 | 648 | 507 | 469 | 874 |
-| All labels change | 3,317 | 4,760 | 2,658 | 13,399 | 14,346 |
+| One label changes | 4.3 | 2.8 | 4.2 | 3.9 | 7.9 |
+| All labels change | 28.6 | 25.3 | 22.7 | 270 | 277 |
+| One label changes and resizes | 5.2 | 3.0 | 4.6 | 5.9 | 8.8 |
+| All labels change and resize | 57.7 | 46.4 | 48.5 | 344 | 261 |
 
-AppKit does the least work when little changes, and Rune when much does. RXUI, GPUI and Rune
-use about the same memory, most of it in the Metal driver. AppKit and SwiftUI need less,
-because the system draws part of their windows in another process. The
-[comparison](native-comparison.md) has the details, the programs and numbers from Linux.
+GPUI does the least work when little changes. RXUI, GPUI and Rune are close when all labels
+change, and use about the same memory, most of it in the Metal driver. AppKit and SwiftUI need
+less memory, because the system draws part of their windows in another process, but they skip
+frames when all labels change. The [comparison](native-comparison.md) has the details, the
+programs, what each framework is built on, and numbers from Linux.
 
 ## Reports
 

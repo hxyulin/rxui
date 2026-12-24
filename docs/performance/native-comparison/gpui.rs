@@ -7,10 +7,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const N: usize = 400;
 
 /// The text of label `i` after change `t`. No label takes over the recent text of another one,
-/// because then a cache of shaped text would do most of the work.
-fn value(t: usize, i: usize) -> String {
+/// because then a cache of shaped text would do most of the work. With `resize`, each text is
+/// longer or shorter than the last one of its label.
+fn value(t: usize, i: usize, resize: bool) -> String {
     let n = (t * 401 + i * 7919) % 100_000;
-    format!("{}.{:02}", n / 100, n % 100)
+    let more = if resize { (t + t / N + i) % 4 } else { 0 };
+    format!("{}.{:02}{}", n / 100, n % 100, &"..."[..more])
 }
 
 struct Counter(i32);
@@ -42,17 +44,34 @@ impl Render for Counter {
     }
 }
 
-struct Cell(SharedString);
+struct Cell {
+    text: SharedString,
+    resize: bool,
+}
 impl Render for Cell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(52.)).h(px(20.)).child(self.0.clone())
+        let label = div().child(self.text.clone());
+        if self.resize {
+            label
+        } else {
+            label.w(px(52.)).h(px(20.))
+        }
     }
 }
 
-struct Grid(Vec<Entity<Cell>>);
+/// One row of labels. A cached view needs a size, and caching each row takes half the work of
+/// caching each label when one of them changes.
+struct Line(Vec<Entity<Cell>>);
+impl Render for Line {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().flex().gap(px(2.)).children(self.0.iter().cloned())
+    }
+}
+
+struct Grid(Vec<Entity<Line>>);
 impl Render for Grid {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let style = || StyleRefinement::default().w(px(52.)).h(px(20.));
+        let style = || StyleRefinement::default().w_full().h(px(20.));
         div()
             .size_full()
             .bg(rgb(0xffffff))
@@ -61,12 +80,7 @@ impl Render for Grid {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .children(self.0.chunks(20).map(|cells| {
-                div()
-                    .flex()
-                    .gap(px(2.))
-                    .children(cells.iter().map(|cell| cell.clone().cached(style())))
-            }))
+            .children(self.0.iter().map(|line| line.clone().cached(style())))
     }
 }
 
@@ -94,13 +108,22 @@ fn main() {
             .detach_and_log_err(cx);
             return;
         }
+        let resize = mode.ends_with("resize") || mode.ends_with("resizes");
         let cells: Vec<_> = (0..N)
-            .map(|i| cx.new(|_| Cell(format!("{i}.00").into())))
+            .map(|i| {
+                cx.new(|_| Cell {
+                    text: format!("{i}.00").into(),
+                    resize,
+                })
+            })
             .collect();
-        let shown = cells.clone();
+        let lines: Vec<_> = cells
+            .chunks(20)
+            .map(|line| cx.new(|_| Line(line.to_vec())))
+            .collect();
         cx.open_window(options, move |window, cx| {
             ready(window);
-            cx.new(|_| Grid(shown))
+            cx.new(|_| Grid(lines))
         })
         .detach_and_log_err(cx);
         cx.spawn(async move |cx| {
@@ -110,11 +133,11 @@ fn main() {
                 cx.update(|cx| {
                     let mut set = |i: usize| {
                         cells[i].update(cx, |cell, cx| {
-                            cell.0 = value(t, i).into();
+                            cell.text = value(t, i, resize).into();
                             cx.notify();
                         })
                     };
-                    if mode == "one" {
+                    if mode.starts_with("one") {
                         set(t % N);
                     } else {
                         (0..N).for_each(|i| set(i));

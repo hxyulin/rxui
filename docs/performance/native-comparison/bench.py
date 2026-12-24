@@ -1,8 +1,12 @@
-"""Runs each program in each mode and prints what the process used per second.
+"""Runs each program in each mode and prints what the process used per second and per frame.
+
+A frame is a window buffer that the program drew or, for AppKit and SwiftUI, a pass of the main
+loop that drew layers. `shown` counts the buffers that Metal reports as shown, and `layers` how
+many layers AppKit and SwiftUI drew again, both per second.
 
 Usage: python3 bench.py rxui,gpui,rune,appkit,swiftui,metal idle,one,all SECONDS REPEATS
 """
-import ctypes, os, select, statistics, subprocess, sys, time
+import ctypes, os, select, statistics, struct, subprocess, sys, tempfile, time
 
 FIELDS = """user system idle_wakeups interrupt_wakeups pageins wired resident footprint start
 exit child_user child_system child_idle child_interrupt child_pageins child_elapsed read
@@ -20,31 +24,42 @@ def usage(pid):
     return dict(zip(FIELDS, values))
 
 
+def counts(path):
+    with open(path, "rb") as file:
+        return struct.unpack("4Q", file.read(32))
+
+
 def run(app, mode, seconds):
-    env = {**os.environ, "MODE": mode}
+    path = os.path.join(tempfile.mkdtemp(), "frames")
+    env = {**os.environ, "MODE": mode, "FRAMES": path, "DYLD_INSERT_LIBRARIES": "./frames.dylib"}
     process = subprocess.Popen(["./" + app], env=env, stdout=subprocess.PIPE)
     try:
         # A window may never report its first frame while the screen is locked.
         if not select.select([process.stdout], [], [], 5)[0]:
             sys.exit(f"{app} showed no window; unlock the screen")
         time.sleep(3)
-        before, start = usage(process.pid), time.time()
+        before, seen, start = usage(process.pid), counts(path), time.time()
         time.sleep(seconds)
-        after, elapsed = usage(process.pid), time.time() - start
+        after, last, elapsed = usage(process.pid), counts(path), time.time() - start
     finally:
         process.kill()
     instructions = after["instructions"] - before["instructions"]
-    return instructions / 1e6 / elapsed, after["footprint"] / 1e6
+    taken, shown, layers, passes = ((b - a) / elapsed for a, b in zip(seen, last))
+    frames = passes if app in ("appkit", "swiftui") else taken
+    rate = instructions / 1e6 / elapsed
+    # An idle window draws nothing, so it has no work per frame.
+    per_frame = rate / frames if frames > 1 else 0
+    return rate, frames, per_frame, shown, layers, after["footprint"] / 1e6
 
 
 apps, modes = sys.argv[1].split(","), sys.argv[2].split(",")
 seconds, repeats = float(sys.argv[3]), int(sys.argv[4])
-print("mode,app,million_instructions_per_second,footprint_mb")
+print("mode,app,million_instructions_per_second,frames_per_second,million_instructions_per_frame,shown_per_second,layers_per_second,footprint_mb")
 for mode in modes:
     runs = {app: [] for app in apps}
     for _ in range(repeats):
         for app in apps:
             runs[app].append(run(app, mode, seconds))
     for app in apps:
-        rate, memory = (statistics.median(column) for column in zip(*runs[app]))
-        print(f"{mode},{app},{rate:.2f},{memory:.1f}", flush=True)
+        rate, frames, per_frame, shown, layers, memory = (statistics.median(column) for column in zip(*runs[app]))
+        print(f"{mode},{app},{rate:.2f},{frames:.1f},{per_frame:.3f},{shown:.0f},{layers:.0f},{memory:.1f}", flush=True)

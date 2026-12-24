@@ -3,17 +3,18 @@ import csv, pathlib
 
 here = pathlib.Path(__file__).parent
 rows = list(csv.DictReader(open(here / "results.csv")))
-cpu = {(r["mode"], r["app"]): float(r["million_instructions_per_second"]) for r in rows}
+work = {(r["mode"], r["app"]): float(r["million_instructions_per_frame"]) for r in rows}
 memory = {(r["mode"], r["app"]): float(r["footprint_mb"]) for r in rows}
 
 APPS = [("rxui", "RXUI"), ("gpui", "GPUI"), ("rune", "Rune"), ("appkit", "AppKit"), ("swiftui", "SwiftUI")]
 # A program that only clears its window with Metal: the least memory of an app that draws itself.
 MEMORY_APPS = APPS + [("metal", "Metal alone")]
 CHARTS = [
-    ("CPU work, compared with AppKit", [
-        ("One of 400 labels changes", [cpu["one", a] / cpu["one", "appkit"] for a, _ in APPS]),
-        ("All 400 labels change", [cpu["all", a] / cpu["all", "appkit"] for a, _ in APPS]),
-    ], APPS, lambda value: f"{value:.2f}×"),
+    ("Millions of CPU instructions per frame", [
+        ("One of 400 labels changes", [work["one", a] for a, _ in APPS]),
+        ("All 400 labels change", [work["all", a] for a, _ in APPS]),
+        ("All 400 labels change and resize", [work["all-resize", a] for a, _ in APPS]),
+    ], APPS, lambda value: f"{value:.1f}" if value < 100 else f"{value:.0f}"),
     ("Memory in MB", [
         ("Idle", [memory["idle", a] for a, _ in MEMORY_APPS]),
         ("All 400 labels change", [memory["all", a] for a, _ in MEMORY_APPS]),
@@ -25,7 +26,7 @@ THEMES = {
 }
 WIDTH, COLUMN, LABEL, BAR, ROW = 840, 440, 84, 250, 24
 GROUP = 40 + len(MEMORY_APPS) * ROW
-HEIGHT = 32 + 2 * GROUP
+HEIGHT = 32 + 3 * GROUP - ROW
 
 for theme, color in THEMES.items():
     out = [
@@ -37,10 +38,9 @@ for theme, color in THEMES.items():
     )
     for index, (title, groups, apps, show) in enumerate(CHARTS):
         left = index * COLUMN
-        most = max(max(values) for _, values in groups)
         text(left, 16, "text", title, ' font-size="15" font-weight="600"')
         for number, (name, values) in enumerate(groups):
-            top = 32 + number * GROUP
+            top, most = 32 + number * GROUP, max(values)
             text(left, top + 14, "muted", name)
             out.append(f'<path d="M{left + LABEL} {top + 22}v{len(apps) * ROW + 4}" stroke="{color["line"]}"/>')
             for row, ((app, label), value) in enumerate(zip(apps, values)):
