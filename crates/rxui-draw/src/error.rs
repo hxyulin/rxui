@@ -8,7 +8,7 @@ use std::{error, fmt};
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// No compatible adapter matched WGPU_ADAPTER_NAME.
+    /// No compatible adapter matched the `WGPU_ADAPTER_NAME` environment variable.
     RequestedAdapterNotFound(String),
     /// Point capacity must be nonzero.
     InvalidPointCapacity,

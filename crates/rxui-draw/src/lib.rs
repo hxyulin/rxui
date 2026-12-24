@@ -106,7 +106,7 @@ pub use vertex::{Vertex, VertexLayout};
 
 pub use uploads::UploadStats;
 
-/// The exact wgpu version used by RXUI drawing, available for GPU interoperability.
+/// The wgpu version this crate uses, for GPU code that shares its device.
 pub use wgpu;
 
 #[cfg(test)]

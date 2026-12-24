@@ -2,7 +2,26 @@
 use crate::{Error, Framebuffer, GraphicsContext, RenderPass, RenderPassDescriptor};
 use crate::{frame::AttachmentWrites, uploads::DrawUploads};
 
-/// Borrowed recording scope. Does not acquire a surface, submit, or present.
+/// Records RXUI passes into a command encoder of the application.
+///
+/// It never acquires a surface, submits or presents. After [`Self::finish`], keep the
+/// returned [`RecordingResources`] until the encoder is submitted.
+///
+/// ```no_run
+/// use rxui_draw::{Error, GraphicsContext, Recording, RenderPassDescriptor, wgpu};
+/// fn record(
+///     graphics: &GraphicsContext,
+///     descriptor: &RenderPassDescriptor<'_>,
+/// ) -> Result<(), Error> {
+///     let mut encoder = graphics.device().create_command_encoder(&Default::default());
+///     let mut recording = Recording::new(graphics, &mut encoder);
+///     drop(recording.begin_render_pass(descriptor)?);
+///     let resources = recording.finish()?;
+///     graphics.queue().submit([encoder.finish()]);
+///     resources.after_submit(graphics.queue());
+///     Ok(())
+/// }
+/// ```
 pub struct Recording<'a> {
     encoder: &'a mut wgpu::CommandEncoder,
     graphics: &'a GraphicsContext,

@@ -6,8 +6,9 @@ use std::sync::{
 
 static NEXT_SYSTEM: AtomicU64 = AtomicU64::new(1);
 
-/// Opaque face identity, scoped to its originating [`TextSystem`].
-/// Equal backend face numbers in different systems are different RXUI drawing IDs.
+/// Identity of a font face within its [`TextSystem`].
+///
+/// IDs from different systems are never equal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontId {
     pub(crate) system: u64,

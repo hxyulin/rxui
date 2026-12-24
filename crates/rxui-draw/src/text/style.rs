@@ -69,7 +69,7 @@ impl FontSlant {
 /// Requested width class from the backend's font matching types.
 pub use cosmic::Stretch as FontStretch;
 
-/// CPU shaping strategy. Advanced shaping remains the default.
+/// How characters become glyphs; advanced shaping by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextShaping {
     /// OpenType shaping and font fallback for general Unicode text.
@@ -89,8 +89,9 @@ impl TextShaping {
     }
 }
 
-/// Minimum vertical metrics for each laid-out line. Useful when a horizontal
-/// slice must preserve the baseline of a larger logical line.
+/// Minimum height and baseline metrics of each line.
+///
+/// Use them when a part of a line must keep the baseline of the whole line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLineMetrics {
     /// Minimum ascent above the baseline, in local units.
@@ -116,7 +117,7 @@ impl TextLineMetrics {
     }
 }
 
-/// Wrapping policy. Breaks are calculated by the shaping/layout backend.
+/// Where lines may wrap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextWrap {
     /// Respect explicit line breaks only.
@@ -139,7 +140,9 @@ impl TextWrap {
         }
     }
 }
-/// Line alignment within the width constraint. Direction is detected per paragraph.
+/// Line alignment within the width constraint.
+///
+/// Direction is detected per paragraph.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextAlign {
     /// Left for LTR paragraphs, right for RTL paragraphs.
@@ -190,7 +193,9 @@ pub(crate) fn backend_features(features: &[([u8; 4], u32)]) -> cosmic::FontFeatu
     result
 }
 
-/// Font selection and paragraph metrics. Colors and DPI are not shaping properties.
+/// Font selection and paragraph metrics.
+///
+/// Colors and DPI are not shaping properties.
 ///
 /// Setters on [`super::TextBuffer`] validate this value before changing retained
 /// state. Metrics use application-selected local units. Defaults are 16-unit font

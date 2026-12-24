@@ -114,9 +114,10 @@ pub enum MarkerShape {
     /// Screen diamond with vertices on the radius axes.
     Diamond,
 }
-/// Per-series placement and screen-pixel markers over retained samples.
-/// Markers overlap/blend in logical order. Gaps are skipped. There is no CPU
-/// expansion, sample scan, or automatic culling/reduction during drawing.
+/// Style and placement of markers drawn at the points of a [`crate::PointBuffer`].
+///
+/// Markers blend in the order of the points, and gaps are skipped. The marker size is in
+/// screen pixels. Drawing neither scans nor reduces the points on the CPU.
 #[derive(Clone, Debug)]
 pub struct MarkerDraw {
     /// Linear straight RGBA.
@@ -634,10 +635,12 @@ impl<'f> PolylineDrawSession<'_, 'f> {
         self.inner.pass
     }
 }
-/// GPU-expanded screen-space markers over the same retained point buffers as polylines.
-/// Drawing uploads 80 bytes per series, skips gaps, preserves overlap order, and
-/// performs no CPU scan or geometry expansion. Vertex storage support is checked
-/// during preparation/drawing. Bind group zero belongs to this renderer.
+/// Draws markers at the points of a [`crate::PointBuffer`].
+///
+/// The GPU expands the points, so drawing uploads 80 bytes per series whatever its
+/// length. Gaps are skipped, and markers overlap in the order of the points. Requires
+/// vertex shaders that read storage buffers, checked when preparing or drawing. Bind
+/// group zero belongs to this renderer.
 #[derive(Debug)]
 pub struct MarkerRenderer {
     inner: Renderer,

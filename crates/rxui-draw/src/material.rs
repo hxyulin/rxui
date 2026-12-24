@@ -2,19 +2,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::GraphicsContext;
 
-/// Shader and render-state choices for an indexed mesh material.
+/// Shader and render state of a [`Material`].
 ///
-/// Start with [`Self::new`] and a shader created on the context's device. The
-/// shader uses [`crate::Vertex`]: location 0 is `vec3<f32>` position and location 1
-/// is `vec4<f32>` color. Vertex output positions are clip-space homogeneous
-/// coordinates. The fragment output at location 0 must match the target format.
-/// Shaders can transform positions and use application-owned uniform buffers,
-/// textures, and storage resources through explicit bind-group layouts.
+/// Start with [`Self::new`] and a shader created on the context's device. By default
+/// the shader reads a `vec3<f32>` position at location 0 and a `vec4<f32>` color at
+/// location 1. Vertex output positions are homogeneous clip-space coordinates. The
+/// fragment output at location 0 must match the target format. Shaders can use uniform
+/// buffers, textures and storage through explicit bind-group layouts.
 ///
-/// Defaults use `vertex_main` / `fragment_main`, premultiplied alpha blending,
-/// all color channels, counterclockwise front faces, and no face culling.
-/// Premultiplied blending requires the shader to output premultiplied colors.
-/// Depth/stencil settings are optional. Declare matching custom vertex layouts and topology when using custom geometry.
+/// Defaults are the entry points `vertex_main` and `fragment_main`, premultiplied alpha
+/// blending, all color channels, counterclockwise front faces, no face culling and no
+/// depth/stencil test. With premultiplied blending the shader must output premultiplied
+/// colors. For custom geometry, declare matching vertex layouts and a topology.
 #[derive(Clone, Debug)]
 #[must_use = "pass these options to GraphicsContext::create_material"]
 pub struct MaterialOptions<'a> {
@@ -131,21 +130,17 @@ impl<'a> MaterialOptions<'a> {
     }
 }
 
-/// An immutable, device-bound shading configuration for indexed triangle meshes.
+/// An immutable shader and its render state, bound to one device.
 ///
-/// Create through [`GraphicsContext::create_material`] and draw with
-/// the drawing renderer. A material retains its shader and
-/// pipeline layout, independently of windows, targets, or a particular renderer.
-/// Clones share GPU handles and the identity used by each renderer's pipeline cache.
-/// Create a new material to change shader or render state. After the last clone is
-/// dropped, the drawing renderer can reclaim its cached variants.
+/// Create it with [`GraphicsContext::create_material`]. The renderers in this crate do
+/// not draw materials. Create a wgpu pipeline from [`Self::shader`],
+/// [`Self::pipeline_layout`] and [`Self::depth_stencil`], then draw with it through
+/// [`crate::RenderPass::as_wgpu`].
 ///
-/// Buffers, textures, bind groups, and their updates remain application-owned.
-/// Bind the groups required by this material with
-/// [`crate::RenderPass::set_bind_group`]
-/// before each draw that changes bindings. Dynamic offsets work the same as wgpu.
-/// The renderer establishes the material's pipeline and mesh geometry, without
-/// replacing application resource bindings or pass clipping settings.
+/// A material keeps its shader and pipeline layout, independently of windows and
+/// targets. Clones share GPU handles. Create a new material to change the shader or
+/// render state. Buffers, textures, bind groups and their updates stay with the
+/// application.
 #[derive(Clone, Debug)]
 pub struct Material {
     pub(crate) id: u64,

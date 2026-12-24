@@ -38,7 +38,9 @@ impl TextPosition {
         self
     }
 }
-/// A caret in untransformed layout units. Drawing thickness belongs to the caller.
+/// A caret in untransformed layout units.
+///
+/// Drawing thickness belongs to the caller.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TextCaret {
@@ -293,15 +295,15 @@ impl TextLayout {
             .map(Box::as_ref)
             .map_err(Clone::clone)
     }
-    /// Builds the optional CPU interaction index ahead of input handling.
-    /// Ordinary layout/rendering never builds it. No shaping, rasterization or GPU
-    /// upload occurs. Construction sorts clusters and per-line visual stops, with
-    /// O(text + glyphs) retained storage. The index belongs to this immutable
-    /// snapshot; initialization is safe to call concurrently. Viewport snapshots
-    /// still segment the full source for boundary validation, but build cells only
-    /// for retained lines.
-    /// Ligature interiors divide the advance evenly between extended graphemes;
-    /// font-specific GDEF ligature caret positions are not used in this milestone.
+    /// Builds the index that caret and selection queries use, ahead of input.
+    ///
+    /// Queries build it on first use otherwise. Layout and drawing never build it. It takes
+    /// memory proportional to the text and glyphs, and belongs to this snapshot. Building it
+    /// from several threads at once is safe. A viewport snapshot checks text boundaries in
+    /// the whole document but indexes only its retained lines.
+    ///
+    /// Carets inside a ligature divide its width evenly. The caret positions of the font's
+    /// `GDEF` table are not used.
     pub fn prepare_interaction(&self) -> Result<(), TextError> {
         self.interaction().map(|_| ())
     }

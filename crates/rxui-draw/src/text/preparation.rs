@@ -2,8 +2,11 @@
 use super::*;
 use std::collections::VecDeque;
 
-/// Hard limits on unique generated keys and retained pixel bytes per request.
-/// Generator scratch for one glyph and retained layout/font storage are additional.
+/// Limits of one [`GlyphPreparationRequest`].
+///
+/// A request that needs more fails with [`TextRenderError::PreparationLimit`]. The
+/// defaults are 16,384 glyphs and 64 MiB of images. Working memory for one glyph and the
+/// retained layout and fonts come on top.
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphPreparationLimits {
     /// Counts images, blank entries, fallback classifications and phase variants.
@@ -19,9 +22,11 @@ impl Default for GlyphPreparationLimits {
         }
     }
 }
-/// Maximum work in one atlas commit call. Zero keys permits no work; zero bytes
-/// still permits cache hits, blank entries and fallback classifications.
-/// These are work limits, not a wall-clock deadline; page allocation can have driver cost.
+/// The most work one [`TextRenderer::commit_glyphs`] call may do.
+///
+/// Zero glyphs permits no work. Zero bytes still permits glyphs that need no upload:
+/// cached and blank ones. These limits bound work, not time, and allocating an atlas
+/// page can take the driver a while.
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphUploadBudget {
     /// Maximum keys processed, including cache hits, blanks and fallback classifications.
@@ -40,10 +45,12 @@ pub struct GlyphUploadProgress {
     /// Keys still waiting. A too-small byte budget may make no progress.
     pub remaining: usize,
 }
-/// Device-free owned work. Move to an application worker and call [`Self::generate`].
-/// Keeps immutable layout/font sources alive after the text system is dropped.
-/// Requests deliberately generate independently of the GPU cache; overlapping jobs
-/// deduplicate at commit. Drop the request/result to cancel work you no longer need.
+/// Glyph generation that can run on a worker thread.
+///
+/// Create one with [`TextRenderer::request_glyphs`], move it to a worker and call
+/// [`Self::generate`]. It owns its layout and fonts and needs no GPU device. It generates
+/// glyphs that may already be cached; duplicates are dropped when they are committed.
+/// Drop the request or its result to cancel.
 #[derive(Debug)]
 pub struct GlyphPreparationRequest {
     layout: Arc<TextLayout>,
@@ -52,7 +59,9 @@ pub struct GlyphPreparationRequest {
     epoch: Arc<()>,
     limits: GlyphPreparationLimits,
 }
-/// CPU-only generated images. Contains no GPU resources, atlas reservations or leases.
+/// Glyph images generated on the CPU, ready for [`TextRenderer::begin_glyph_upload`].
+///
+/// They hold no GPU resources or atlas space.
 #[derive(Debug)]
 pub struct GeneratedGlyphs {
     layout: Arc<TextLayout>,
@@ -71,8 +80,10 @@ impl GeneratedGlyphs {
         self.image_bytes
     }
 }
-/// Renderer-bound incremental upload. Committed images hold atlas leases even if
-/// the lookup cache evicts them. Drop to cancel and release those leases.
+/// An upload of generated glyphs, committed in steps to one renderer.
+///
+/// Committed images keep their atlas space even if the glyph cache evicts them. Drop the
+/// upload to cancel it and release that space.
 #[derive(Debug)]
 pub struct TextUpload {
     generated: GeneratedGlyphs,

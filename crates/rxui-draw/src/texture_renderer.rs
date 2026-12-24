@@ -25,7 +25,9 @@ pub enum TextureAlpha {
     /// RGB already contains alpha, as in built-in framebuffer rendering.
     Premultiplied,
 }
-/// Convenience sampling filter. Custom samplers can be supplied separately.
+/// Convenience sampling filter.
+///
+/// Custom samplers can be supplied separately.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextureFilter {
     /// Nearest texel; supports unfilterable float formats.
@@ -78,8 +80,10 @@ impl UvRect {
         [self.u, self.v, self.width, self.height]
     }
 }
-/// Per-draw CPU data. Changing these values allocates no binding, sampler, or uniform buffer.
-/// Parameters are copied into recording-owned instance storage and uploaded at finish.
+/// Placement, source rectangle and tint of one image draw.
+///
+/// Changing these values creates no GPU resources. They are uploaded when the recording
+/// finishes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextureDraw {
     destination: Rect,
@@ -377,8 +381,11 @@ impl TextureBindingOptions {
         self
     }
 }
-/// Live framebuffer output reference. Clones follow replacement of its storage.
-/// Snapshot texture bindings remain available for explicit generation ownership.
+/// A live reference to a framebuffer's color output.
+///
+/// It follows the framebuffer when a resize replaces its texture. Clones do too. To keep
+/// one particular texture instead, bind its view with
+/// [`TextureRenderer::create_binding`].
 #[derive(Clone, Debug)]
 pub struct SampledColor {
     view: Arc<RwLock<Option<wgpu::TextureView>>>,
@@ -403,10 +410,10 @@ impl SampledColor {
             .ok_or(Error::TargetSuspended)
     }
 }
-/// Immutable texture instance data uploaded once, independently of image bindings.
-/// Use for static content; changing draws use [`TextureDraw`] and recording-owned uploads.
-/// Pixel-coordinate data is prepared against a viewport size and rejects a different
-/// viewport size at draw time. Normalized data adapts to any viewport without reupload.
+/// Image placements uploaded once, for content that does not change.
+///
+/// Use [`TextureDraw`] for placements that change. Placements in pixels can be drawn only
+/// at the viewport size they were prepared for. Normalized placements fit any viewport.
 #[derive(Clone, Debug)]
 pub struct PreparedTextureDraw {
     graphics: GraphicsContext,
@@ -421,8 +428,10 @@ type LiveBinding = (
     Arc<Mutex<(wgpu::TextureView, wgpu::BindGroup)>>,
 );
 
-/// A reusable image/sampler binding. Draw placement, UVs, tint, and transforms
-/// are supplied separately. Clones share handles; recorded draws retain their groups.
+/// An image and its sampler, bound for drawing.
+///
+/// Placement, source rectangle, tint and transform belong to each draw. Clones share GPU
+/// handles.
 #[derive(Clone, Debug)]
 pub struct TextureBinding {
     graphics: GraphicsContext,
@@ -456,14 +465,25 @@ pub struct TextureMaterialOptions<'a> {
     pub cull_mode: Option<wgpu::Face>,
     /// Optional explicit depth/stencil tests and writes.
     pub depth_stencil: Option<wgpu::DepthStencilState>,
-    /// Optional custom shader. Uses the four vec4 instance attributes documented
-    /// by [`TextureDraw`], and image/sampler at group zero bindings zero/one.
-    /// Locations seven to nine carry only the innermost [`crate::RoundedClip`].
-    /// For nested intersections, prepend [`GraphicsContext::rounded_clip_shader`], declare
-    /// the context's rounded clip layout at group one, multiply premultiplied output
-    /// by `rounded_clip_coverage(fragment_position.xy)`, and call
-    /// [`RenderPass::bind_rounded_clips`] before drawing. Without explicit shader
-    /// integration only the scissor clips custom output.
+    /// Optional custom shader.
+    ///
+    /// It reads four `vec4<f32>` instance attributes, in viewport fractions
+    /// where (1, 1) is the bottom-right:
+    ///
+    /// - location 0: top-left corner, then the vector along the top edge
+    /// - location 1: the vector along the left edge, then a flag that is 1 for a normalized
+    ///   draw, then 0
+    /// - location 2: source rectangle `u, v, width, height`
+    /// - location 3: linear RGB tint and opacity
+    ///
+    /// The image is at group zero, binding zero, and its sampler at binding one.
+    ///
+    /// Locations 7 to 9 carry only the innermost [`crate::RoundedClip`]. For nested clips,
+    /// prepend [`GraphicsContext::rounded_clip_shader`], declare the context's rounded clip
+    /// layout at group one, multiply the premultiplied output by
+    /// `rounded_clip_coverage(fragment_position.xy)` and call
+    /// [`RenderPass::bind_rounded_clips`] before drawing. A shader that does none of this is
+    /// clipped only by the scissor.
     pub shader: Option<&'a wgpu::ShaderModule>,
     /// Vertex entry point for a custom shader.
     pub vertex_entry: &'a str,
@@ -503,9 +523,10 @@ impl<'a> TextureMaterialOptions<'a> {
         self
     }
 }
-/// Reusable texture shading settings, independent of targets and image bindings.
-/// Clones share a cache identity and lifetime. After the last clone is dropped,
-/// [`TextureRenderer::prune_pipeline_cache`] can reclaim its cached variants.
+/// Shader and render state for drawing images.
+///
+/// It is independent of targets and images. Clones share cached pipelines. After the last
+/// clone is dropped, [`TextureRenderer::prune_pipeline_cache`] can release them.
 #[derive(Clone, Debug)]
 pub struct TextureMaterial {
     id: u64,
@@ -550,11 +571,14 @@ struct PipelineKey {
     alpha: TextureAlpha,
     transformed: bool,
 }
-/// Independent textured-rectangle renderer. Records explicit draw order into
-/// application-owned passes. Instance pages are leased per recording and uploaded
-/// once per page at finish; image bindings are reusable across changing draws.
-/// Use [`Self::prune_pipeline_cache`] after material churn, or
-/// [`Self::clear_pipeline_cache`] to release all variants. Draws never scan for
+/// Draws images as rectangles.
+///
+/// Draws appear in the order of the calls. Consecutive calls with the same image can
+/// become one GPU draw. Bindings are reusable, so changing a placement creates no GPU
+/// resources.
+///
+/// Call [`Self::prune_pipeline_cache`] after dropping many materials, or
+/// [`Self::clear_pipeline_cache`] to release every pipeline. Drawing never looks for
 /// dropped materials.
 #[derive(Debug)]
 pub struct TextureRenderer {

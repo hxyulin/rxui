@@ -124,9 +124,11 @@ pub(crate) fn layouts<'a>(
     }
 }
 
-/// Upper bound on simultaneous analytic rounded clips. The enabled device limits
-/// may lower [`crate::GraphicsContext::rounded_clip_capacity`]. Exceeding that
-/// capacity returns [`Error::ClipStackFull`] without changing pass state.
+/// Most rounded clips that can be active at once on any device.
+///
+/// The enabled device limits can lower
+/// [`crate::GraphicsContext::rounded_clip_capacity`]. Exceeding that capacity returns
+/// [`Error::ClipStackFull`] and leaves the pass unchanged.
 pub const MAX_ROUNDED_CLIPS: usize = 64;
 
 pub(crate) fn stack_size(capacity: usize) -> u64 {

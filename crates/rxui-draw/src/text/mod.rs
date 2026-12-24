@@ -52,7 +52,7 @@
 //! local layout units, so the host first undoes its draw translation/transform/DPI.
 //! Positions are whole-buffer UTF-8 byte offsets at extended-grapheme boundaries,
 //! with [`TextAffinity`] distinguishing soft-wrap/bidi edges. Ligature interior
-//! carets divide the advance evenly; font GDEF caret positions are not yet used.
+//! carets divide the advance evenly; the font's `GDEF` caret positions are not used.
 //! Applications retain anchor/focus, remap offsets after edits, and draw selection
 //! rectangles/carets independently of immutable prepared glyph geometry.
 //!
@@ -93,7 +93,7 @@
 //! Select [`MtsdfOptions`] for scalable outline fill; coverage remains the default.
 //! [`TextRenderer::request_glyphs`] captures CPU-only work for application workers.
 //! [`TextRenderer::commit_glyphs`] uploads under explicit key/byte limits while
-//! existing prepared text remains drawable; no runtime-owned executor is introduced.
+//! existing prepared text remains drawable. This crate starts no threads.
 //!
 //! ```no_run
 //! use rxui_draw::{GraphicsContext, FramebufferOptions, TextSystem, TextBuffer,
@@ -152,7 +152,9 @@ pub use style::{
 };
 pub use system::{FontId, FontInfo, TextSystem};
 
-/// Font loading, paragraph layout, or text interaction failure. Rejected setters leave the buffer unchanged.
+/// A font loading, text layout or text interaction failure.
+///
+/// A setter that fails leaves the buffer unchanged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextError {

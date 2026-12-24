@@ -25,7 +25,9 @@ use swash::scale::{
     image::{Content, Image},
 };
 
-/// GPU text resource preparation failure. Drawing uses [`crate::Error`].
+/// A failure to prepare text for the GPU.
+///
+/// Drawing returns [`crate::Error`] instead.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum TextRenderError {
@@ -35,10 +37,11 @@ pub enum TextRenderError {
     InvalidOptions,
     /// A padded glyph image exceeds the configured atlas page size.
     GlyphTooLarge,
-    /// Internal atlas allocation exhausted its safe page budget.
-    /// Preparation handles this by omitting affected glyphs, reporting their indices
-    /// through [`PreparedText::skipped_glyphs`], and retrying on later preparation.
-    /// Retained for source compatibility; ordinary preparation no longer returns it.
+    /// Every atlas page is in use and the page limit is reached.
+    ///
+    /// [`TextRenderer::commit_glyphs`] returns this. [`TextRenderer::prepare_text`] does not:
+    /// it leaves the affected glyphs out, lists them in [`PreparedText::skipped_glyphs`] and
+    /// tries again the next time the text is prepared.
     AtlasFull,
     /// The backend could not parse a retained font or returned inconsistent image data.
     InvalidRaster,
@@ -166,12 +169,14 @@ impl TextRasterOptions {
         self
     }
 }
-/// Outline distance-field preparation, independent of font size and drawing transforms.
+/// Settings for glyphs stored as distance fields, sharp at any size.
 ///
-/// Generates an unhinted MTSDF: RGB encodes sharp-corner signed distance and alpha
-/// encodes true signed distance. Fill rendering uses RGB; effects are not implemented.
-/// Color/bitmap glyphs retain their intrinsic artwork, rasterized at the physical
-/// font size with hinting. Keep coverage preparation for small text that needs hinting.
+/// One generated image serves every font size and transform. It is an unhinted
+/// multi-channel signed distance field with a true distance in alpha (MTSDF). Only the
+/// glyph's fill is drawn; outlines and glows are not available.
+///
+/// Color and bitmap glyphs keep their artwork, rasterized at the physical font size with
+/// hinting. Use [`TextRasterOptions`] for small text that needs hinting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MtsdfOptions {
     /// Generation density in texels per EM, default 64. Valid range is `16..=256`.
@@ -605,9 +610,11 @@ struct TextLease {
     _geometry: Arc<()>,
     _pages: Vec<Arc<Allocation>>,
 }
-/// Immutable glyph geometry and atlas leases, independent of later preparation/cache clearing.
-/// Clones share storage. A draw uploads a 48-byte placement/color record. Texts of up to 42
-/// glyphs upload their glyphs too, so that neighboring ones become one GPU draw.
+/// Text ready to draw: glyph geometry and the atlas space it uses.
+///
+/// It stays valid through later preparation and cache clearing. Clones share storage.
+/// Each draw uploads 48 bytes of placement and color. A text of up to 42 glyphs uploads
+/// its glyphs too, so that neighboring short texts become one GPU draw.
 #[derive(Clone, Debug)]
 pub struct PreparedText {
     graphics: GraphicsContext,
@@ -655,25 +662,26 @@ impl PreparedText {
         self.preparation.raster_scale()
     }
 }
-/// Independent coverage/color and outline-distance-field renderer. Preparation generates and uploads before drawing.
+/// Prepares and draws text from a glyph atlas.
 ///
-/// Uses R8 coverage, linear premultiplied RGBA8 color, and linear RGBA8 MTSDF pages.
-/// One-texel gutters separate images; fields include additional distance-range padding.
-/// Coverage/color draws use a separate fragment shader without field reconstruction.
-/// Default placement filters fractional movement; explicit physical origins select phased coverage.
-/// Only consecutive glyphs on the same page are instanced together, preserving layout order.
-/// Leased pages are never evicted or overwritten. A full cache evicts its least recently used
-/// quarter at once, and a full page budget reclaims the least recently used unleased page, so
-/// neither scans the cache per glyph. When every page is leased, preparation omits
-/// glyphs that need new space and records them in [`PreparedText::skipped_glyphs`].
-/// Later preparation retries them without invalidating earlier text or waiting.
-/// Callers control dropping resources, device polling, [`Self::trim`] and
-/// [`Self::set_max_pages`]. Font-size/raster limits bound
-/// image work, while Swash keeps a fixed eight-entry scaler cache and no CPU glyph-image cache.
-/// Changed text can reuse released geometry buffers. Recycling is bounded to 64
-/// buffers / 1 MiB (each at most 64 KiB), including buffers awaiting completion.
-/// Prepared texts, clones, recordings and GPU work prevent their storage being overwritten.
-/// Larger geometry remains exact-sized and is released rather than recycled.
+/// Prepare a layout with [`Self::prepare_text`], keep the result, and draw it with
+/// [`Self::draw`]. Glyphs are rasterized and uploaded during preparation, never while
+/// drawing.
+///
+/// The atlas has separate pages for coverage (one byte per texel), color and distance
+/// fields (four bytes per texel). Glyphs are drawn in layout order; consecutive glyphs on
+/// one page share a GPU draw. By default glyphs that move by a fraction of a pixel are
+/// filtered. [`TextRasterOptions::physical_origin`] aligns them to pixels instead.
+///
+/// A page in use by a prepared text, a recording or the GPU is never overwritten. A full
+/// cache evicts its least recently used quarter, and a full atlas reuses its least
+/// recently used free page. When no page is free, preparation leaves out the glyphs that
+/// do not fit and lists them in [`PreparedText::skipped_glyphs`]. Preparing the text again
+/// retries them. To make room, drop old texts, poll the device, call [`Self::trim`] or
+/// raise [`Self::set_max_pages`].
+///
+/// Geometry of dropped texts is reused: up to 64 buffers and 1 MiB in total, each at most
+/// 64 KiB. Larger geometry is released.
 pub struct TextRenderer {
     graphics: GraphicsContext,
     options: TextRendererOptions,

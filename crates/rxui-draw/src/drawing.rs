@@ -266,7 +266,9 @@ pub enum EdgeAntialiasing {
     None,
 }
 
-/// Primitive geometry for fills and outlines. Paths remain a separate capability.
+/// The geometry of a filled or outlined shape.
+///
+/// For other outlines, build a [`crate::Path`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
     /// Axis-aligned rectangle before transformation.
@@ -522,7 +524,7 @@ impl ShapeDraw {
     }
 }
 
-/// End caps for an independent line segment; no connected-path joins are implied.
+/// How the open ends of a line, polyline or path stroke are drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineCap {
     /// Ends exactly at the endpoints.
@@ -534,13 +536,15 @@ pub enum LineCap {
     Round,
 }
 
-/// One solid line segment expanded to triangles by the built-in renderer.
+/// One straight line segment.
 ///
-/// Endpoints and width use the same selected units before transformation. The
-/// default is one physical pixel and butt caps. Zero width draws nothing. A
-/// zero-length round/square segment is a disk/square; a zero-length butt segment
-/// draws nothing. Color and blending follow [`ShapeDraw`]. This type represents
-/// independent segments; connected polylines and stroke joins are not supported.
+/// The endpoints and the width use the same units, before the transform. The default
+/// is one physical pixel wide with butt caps. A zero width draws nothing. A zero-length
+/// segment draws a disk with round caps, a square with square caps and nothing with
+/// butt caps. Color and blending follow [`ShapeDraw`].
+///
+/// Segments are not joined to each other. For a connected line with joins, use
+/// [`crate::PolylineRenderer`] or stroke a [`crate::Path`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LineDraw {
     /// Start point.

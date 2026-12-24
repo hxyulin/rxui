@@ -428,13 +428,15 @@ impl<'frame> RenderPassBuilder<'frame> {
     }
 }
 
-/// A scoped color render pass that accepts drawing from multiple renderers.
+/// A render pass that several renderers can draw into.
 ///
-/// Created by [`RenderPassBuilder::begin`]. Dropping the pass ends command recording
-/// for that pass; submission and presentation remain the frame's responsibility.
-/// The pass borrows the frame, preventing another pass or encoder access until it ends.
-/// Viewport, scissor, and dynamic stencil reference belong to this pass and
-/// persist across mesh draws. Depth/stencil tests and writes belong to materials.
+/// Created by [`RenderPassBuilder::begin`]. Dropping the pass ends its command
+/// recording. The frame still submits and presents. The pass borrows the frame, so no
+/// other pass or encoder access is possible until it ends.
+///
+/// Viewport, scissor and the dynamic stencil reference belong to the pass and persist
+/// across draws. Depth/stencil tests and writes belong to each renderer's
+/// [`crate::PipelineOptions`].
 #[derive(Debug)]
 #[must_use = "keep the pass in scope while recording draws"]
 pub struct RenderPass<'frame> {
@@ -1137,8 +1139,8 @@ impl<'frame> RenderPass<'frame> {
 
     /// Returns the color attachment sample count required by compatible pipelines.
     ///
-    /// Custom renderers must use this count in [`wgpu::MultisampleState`]. The
-    /// built-in the drawing renderer selects it automatically.
+    /// Custom renderers must use this count in [`wgpu::MultisampleState`]. The renderers in
+    /// this crate select it automatically.
     pub fn sample_count(&self) -> u32 {
         self.sample_count
     }
@@ -1167,15 +1169,13 @@ impl<'frame> RenderPass<'frame> {
 
     /// Borrows the underlying wgpu pass for application-defined rendering.
     ///
-    /// Use pipelines matching [`Self::format`], [`Self::sample_count`],
-    /// [`Self::depth_stencil_format`], and aspect read-only flags, and
-    /// resources from [`Self::device`]. Raw changes
-    /// persist in wgpu's state but do not update this wrapper's viewport, scissor,
-    /// or stencil reference.
-    /// the drawing renderer reapplies the wrapper's chosen viewport and scissor
-    /// and stencil reference when raw access invalidates tracked state. Use wrapped setters to control
-    /// mesh rasterization and stencil comparisons.
-    /// Custom renderers are responsible for the GPU state their draws need.
+    /// Use pipelines that match [`Self::format`], [`Self::sample_count`],
+    /// [`Self::depth_stencil_format`] and the read-only flags, and resources from
+    /// [`Self::device`]. Custom code must set all GPU state its draws need.
+    ///
+    /// Raw changes to the viewport, scissor or stencil reference do not update the values
+    /// this type tracks. The renderers in this crate restore the tracked values before they
+    /// draw. Use the setters of this type to change them for later draws.
     pub fn as_wgpu(&mut self) -> &mut wgpu::RenderPass<'frame> {
         self.flush();
         self.raster_dirty = true;

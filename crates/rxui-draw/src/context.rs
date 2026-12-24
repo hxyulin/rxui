@@ -145,14 +145,15 @@ impl GraphicsContext {
 
     /// Initializes wgpu and a first surface, selecting a compatible adapter.
     ///
-    /// Options select physical dimensions and the initial sample count. A zero
-    /// dimension creates a suspended target. Window creation and event handling
-    /// remain application-owned. Target creation validates MSAA and caches usable
-    /// counts before returning; unsupported requests do not fall back implicitly.
-    /// RXUI drawing-created instances honour wgpu environment options. Native GLES
-    /// presentation requires [`Self::with_surface_instance`] with a display handle.
-    /// Passing an owned handle such as `Arc<Window>` allows a `'static` target;
-    /// passing a borrowed window ties the target's lifetime to that borrow.
+    /// `options` selects physical dimensions and the initial sample count. A zero
+    /// dimension creates a suspended target. Creating the window and handling its events
+    /// stay with the application. An unsupported sample count is an error; no other count
+    /// is chosen.
+    ///
+    /// The wgpu instance follows wgpu's environment options, such as `WGPU_BACKEND`.
+    /// Presenting with native GLES requires [`Self::with_surface_instance`] with a display
+    /// handle. Passing an owned handle such as `Arc<Window>` allows a `'static` target.
+    /// Passing a borrowed window ties the target's lifetime to that borrow.
     ///
     /// # Errors
     ///
@@ -277,15 +278,14 @@ impl GraphicsContext {
 
     /// Creates an immutable mesh material from an application-created shader.
     ///
-    /// The shader and binding layouts must belong to this device. The material
-    /// retains their GPU handles and owns its entry-point names and render state.
-    /// Uniform buffers, textures, bind groups, and their updates remain owned by
-    /// the application. Shader inputs follow the declared vertex layouts, defaulting to [`crate::Vertex`].
+    /// The shader and binding layouts must belong to this device. The material keeps
+    /// their GPU handles, its entry-point names and its render state. Uniform buffers,
+    /// textures, bind groups and their updates stay with the application. Shader inputs
+    /// follow the declared vertex layouts, by default a position and a color.
     ///
-    /// As with raw wgpu resource creation, invalid layouts use wgpu's error
-    /// reporting. Shader interfaces are validated when a renderer first creates
-    /// a pipeline; use the drawing renderer to do that before
-    /// rendering. This factory does not record, submit, or wait for GPU work.
+    /// Invalid layouts use wgpu's error reporting. wgpu checks the shader interface when
+    /// a pipeline is created from the material. This call records, submits and waits for
+    /// no GPU work.
     pub fn create_material(&self, options: MaterialOptions<'_>) -> Material {
         Material::create(self, options)
     }
@@ -300,12 +300,13 @@ impl GraphicsContext {
 
     /// Requests a device from an application-created wgpu instance.
     ///
-    /// The context retains a clone of the instance for later surface creation.
-    /// Pass `Some(&surface)` to select an adapter compatible with an existing
-    /// surface created by this instance; `None` selects without presentation
-    /// constraints. This is the initialization path for custom instance settings.
-    /// Uses WGPU_POWER_PREF and, on native platforms, WGPU_ADAPTER_NAME.
-    /// An unmatched explicit adapter name returns an error without a fallback.
+    /// The context retains a clone of the instance for later surface creation. Pass
+    /// `Some(&surface)` to select an adapter compatible with an existing surface created
+    /// by this instance; `None` selects without presentation constraints. Use this when
+    /// the instance needs custom settings.
+    ///
+    /// Reads the `WGPU_POWER_PREF` environment variable and, on native platforms,
+    /// `WGPU_ADAPTER_NAME`. If no adapter matches that name, the call fails.
     ///
     /// # Errors
     ///
@@ -467,23 +468,25 @@ impl GraphicsContext {
         }
     }
 
-    /// Installs an application-owned notification bridge for device loss.
+    /// Calls `callback` when the device is lost, instead of queueing the event.
     ///
-    /// Marks this context and its clones lost before invoking `callback`. Forward
-    /// the notification to your event loop (for example with a winit proxy), then
-    /// request a replacement device and rebuild your resources there. The callback
-    /// must not capture this context or its device: that creates an ownership cycle.
-    /// It may run on a backend thread; do not perform window operations in it.
+    /// This context and its clones are marked lost before `callback` runs. Forward the
+    /// notification to your event loop, for example with a winit proxy. Then request a
+    /// new device and rebuild your resources there.
     ///
-    /// Replaces default device-loss queue delivery with this application bridge, so
-    /// the runner leaves recovery to your callback instead of exiting on that event.
-    /// Uncaptured-error diagnostics (including fatal out-of-memory) remain enabled.
-    /// On native backends this replaces wgpu's single device-loss callback. Replacing
-    /// it through the raw device bypasses this tracking. Install once before GPU work;
-    /// independently imported contexts do not share the tracking flag. No polling,
-    /// redraw scheduling, device replacement, or resource rebuilding is performed.
-    /// Native callbacks may be deferred until device polling; custom loops should
-    /// use a nonblocking raw `device().poll(wgpu::PollType::Poll)` on GPU failures.
+    /// The callback can run on a backend thread, so do not call window functions in it.
+    /// It must not capture this context or its device, because that creates an ownership
+    /// cycle. It can be delayed until the device is polled: a custom loop should call
+    /// `device().poll(wgpu::PollType::Poll)` after GPU failures.
+    ///
+    /// The loss no longer appears in [`Self::take_gpu_events`], so the RXUI runner leaves
+    /// recovery to the callback instead of exiting. Other uncaptured errors, including out
+    /// of memory, still do.
+    ///
+    /// Install one callback, before GPU work. On native backends it takes wgpu's single
+    /// device-loss slot. A context imported separately from the same device does not share
+    /// the lost flag. This method does not poll, redraw, replace the device or rebuild
+    /// resources.
     pub fn set_device_lost_callback(
         &self,
         callback: impl Fn(wgpu::DeviceLostReason, String) + Send + 'static,

@@ -82,7 +82,7 @@ pub struct BrushOptions<'a> {
     pub spread: GradientSpread,
 }
 impl<'a> BrushOptions<'a> {
-    /// Creates constant shading. The ordinary draw color-only API remains the cheaper route.
+    /// Creates a constant color. Drawing without a brush is cheaper for plain colors.
     pub const fn solid(color: [f32; 4]) -> Self {
         Self::new(BrushKind::Solid(color))
     }

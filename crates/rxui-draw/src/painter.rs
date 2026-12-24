@@ -5,30 +5,32 @@ use crate::{
     TextureBindingOptions, TextureDraw, TextureRenderer, Transform2D,
 };
 
-/// Reusable 2D drawing resources composed from independent primitive/path/image/text renderers.
-/// Optional polyline and marker renderers share application-owned point buffers;
-/// [`Self::prepare_points`] checks and warms their vertex-storage pipelines separately.
+/// Draws shapes, lines, paths, images and text into a render pass.
 ///
-/// Create once per device and retain across frames. [`Self::begin`] borrows an
-/// application-owned pass; it never acquires a frame, clears attachments, submits,
-/// or presents. Calls record immediately in caller order. There is no pending
-/// command list and no implicit sorting/batching. Use explicit batch methods when
-/// consecutive compatible draws can be instanced. The underlying renderers remain
-/// independently usable, and custom GPU work fits through [`PaintSession::pass`].
+/// Create one per device and keep it across frames. [`Self::begin`] borrows a pass of
+/// the application and returns a [`PaintSession`] to draw with. A painter never acquires
+/// a frame, clears attachments, submits or presents.
 ///
-/// Colors, coordinates, transforms, caps, coverage, and errors follow [`ShapeDraw`],
-/// [`LineDraw`], [`PathDraw`], [`TextureDraw`], and [`TextDraw`]. Text shaping and rasterization
-/// are explicit: prepare a [`TextLayout`] before [`Self::prepare_text`], retain the
-/// returned [`PreparedText`], and reuse it across sessions. Prepare variants before
-/// first use to avoid pipeline creation while recording. Paths are tessellated explicitly
-/// through [`Self::prepare_path`], retaining geometry independently of draw color/transform.
-/// After warm-up, a fixed batch workload reuses
-/// GPU pages and CPU scratch; transformed batches retain capacity up to their peak.
+/// Draws appear in the order of the calls and are never sorted. Consecutive draws that
+/// use the same pipeline and geometry can become one GPU draw. To upload many compatible
+/// draws at once, use the methods that take a slice. The renderers a painter owns can
+/// also be used on their own, and custom GPU work goes through [`PaintSession::pass`].
+///
+/// Colors, coordinates, transforms, caps, coverage and errors follow [`ShapeDraw`],
+/// [`LineDraw`], [`PathDraw`], [`TextureDraw`] and [`TextDraw`].
+///
+/// Text and paths are prepared before painting and reused across sessions.
+/// [`Self::prepare_text`] turns a [`TextLayout`] into a [`PreparedText`], and
+/// [`Self::prepare_path`] tessellates a path. Call [`Self::prepare`] ahead of the first
+/// frame to avoid creating pipelines while recording. Polylines and markers need vertex
+/// shaders that read storage buffers; [`Self::prepare_points`] checks for that.
+///
+/// Once warm, drawing the same content reuses GPU pages and CPU memory.
 ///
 /// ```no_run
 /// use rxui_draw::{Painter, PreparedText, RenderPass, TextDraw, TextLayout,
 ///     TextRasterOptions, TextRenderError, Transform2D};
-/// // Call when layout/content/DPI changes, before entering a painting session.
+/// // Call when layout, content or DPI changes, before a painting session.
 /// fn prepare(painter: &mut Painter, layout: &TextLayout, dpi: f32)
 ///     -> Result<PreparedText, TextRenderError>
 /// {
@@ -38,7 +40,7 @@ use crate::{
 ///     -> Result<(), Box<dyn std::error::Error>>
 /// {
 ///     let mut paint = painter.begin(pass)?;
-///     // A shared geometry transform applies DPI once to every 2D renderer.
+///     // One transform applies DPI to everything drawn in this session.
 ///     let mut logical = paint.transformed(Transform2D::scale(dpi, dpi))?;
 ///     let mut local = logical.transformed(Transform2D::translation(20., 30.))?;
 ///     local.draw_text(text, TextDraw::default().color([0.8, 0.9, 1., 1.]))?;
@@ -482,9 +484,10 @@ impl<'frame> PaintSession<'_, 'frame> {
             .draw_many_with_brush(self.pass, path, brush, &self.painter.path_scratch)
     }
     /// Borrows the raw wgpu pass for application-provided pipelines and draws.
-    /// Flushes pending UI draws. Subsequent UI drawing restores its tracked state.
-    /// Custom shaders must implement rounded clipping themselves; the active
-    /// rectangular scissor is already configured. Coordinates are physical pixels.
+    ///
+    /// Records earlier draws first. Later draws restore the state they need. Custom shaders
+    /// must apply rounded clipping themselves; the current scissor rectangle is already set.
+    /// Coordinates are physical pixels.
     pub fn wgpu(&mut self) -> &mut wgpu::RenderPass<'frame> {
         self.pass.as_wgpu()
     }

@@ -2,6 +2,7 @@ use crate::{GraphicsContext, depth_stencil::DepthStencilAttachment};
 use std::sync::{Arc, atomic::AtomicBool};
 
 /// Pipeline-compatible attachment formats and sample count, independent of a window.
+///
 /// Use this value to prepare pipelines before acquiring a frame.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenderFormat {
@@ -59,10 +60,12 @@ impl RenderFormat {
     }
 }
 
-/// A snapshot of a color attachment and its operations for a custom pass.
-/// Managed snapshots retain initialization tracking and the storage generation.
-/// Imported views use wgpu initialization/validation; declare the view's format and
-/// mip dimensions, which can differ from the underlying texture's metadata.
+/// A color attachment and its load/store operations, for a custom pass.
+///
+/// A snapshot of an RXUI target tracks whether the target has been initialized, and
+/// keeps the texture it was taken from after a resize. For an imported view, declare
+/// the format and size of the view itself. They can differ from the texture's. wgpu
+/// validates imported views.
 #[derive(Clone, Debug)]
 pub struct RenderColorAttachment {
     /// Render view, including selected mip and layer.
@@ -220,10 +223,12 @@ impl RenderDepthStencilAttachment {
     }
 }
 
-/// Explicit attachments for a custom pass. Supports depth-only passes and multiple
-/// color outputs. Default viewport/scissor cover the first available attachment.
-/// Imported views may select arbitrary mips/layers. wgpu validates raw handles,
-/// usages, resolve compatibility, and optional query features.
+/// Explicit attachments for a custom pass.
+///
+/// Supports depth-only passes and several color outputs. The default viewport and
+/// scissor cover the first attachment that is present. Imported views may select any
+/// mip level or array layer. wgpu validates raw handles, usages, resolve compatibility
+/// and optional query features.
 #[derive(Debug, Default)]
 pub struct RenderPassDescriptor<'a> {
     /// Debug label.

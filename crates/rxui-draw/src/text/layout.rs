@@ -4,9 +4,11 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-/// Retained selected font instance. Its source bytes survive dropping [`super::TextSystem`].
-/// Instance weight matters for variable fonts; the source face and requested weight
-/// together identify rasterization data. Generic variation-axis controls are not exposed yet.
+/// A font face selected by a layout.
+///
+/// It keeps the font's bytes alive after the [`super::TextSystem`] is dropped. The face
+/// and the requested weight together identify how glyphs are rasterized. Variable fonts
+/// are controlled by weight only; other variation axes cannot be set.
 #[derive(Clone, Debug)]
 pub struct TextFont {
     pub(crate) id: FontId,
@@ -37,7 +39,9 @@ impl TextFont {
     }
 }
 
-/// One positioned glyph in a visual layout line. A glyph is not a character or caret.
+/// One positioned glyph in a visual layout line.
+///
+/// A glyph is not a character or caret.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TextGlyph {

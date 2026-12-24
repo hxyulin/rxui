@@ -22,7 +22,9 @@ impl<'a> VertexStream<'a> {
     }
 }
 
-/// Optional index data. Both widths are supported without converting to Uint32.
+/// Optional index data.
+///
+/// Both widths are supported without converting to Uint32.
 #[derive(Clone, Copy, Debug)]
 pub enum MeshIndices<'a> {
     /// Sixteen-bit indices.
@@ -89,6 +91,7 @@ pub struct MeshIndexBuffer<'a> {
     pub format: wgpu::IndexFormat,
 }
 /// Draw range for either indexed or nonindexed geometry.
+///
 /// Indexed ranges select indices; nonindexed ranges select vertices.
 #[derive(Clone, Debug)]
 pub struct MeshDraw {
@@ -530,7 +533,7 @@ impl Mesh {
         self.vertex_count
     }
 
-    /// Returns the number of uploaded Uint32 indices.
+    /// Returns the number of uploaded indices, or zero for nonindexed geometry.
     pub const fn index_count(&self) -> u32 {
         self.index_count
     }

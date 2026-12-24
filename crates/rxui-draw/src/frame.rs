@@ -411,21 +411,23 @@ impl<'target, 'window> Frame<'target, 'window> {
         }
     }
 
-    /// Submits once, committing framebuffer writes and presenting a surface if owned.
+    /// Submits the commands once, and presents a surface frame.
     ///
-    /// Offscreen frames submit without presenting. The submission index identifies
-    /// queued work, not GPU completion. It is `None` when the device rejected the
-    /// submission, and always on the browser WebGPU backend, which has no indices. A suboptimal surface is reconfigured once after
-    /// presentation, which may synchronize; it is not reconfigured again until its
-    /// size changes or an optimal image is acquired. Empty offscreen recordings are allowed.
+    /// Offscreen frames submit without presenting. An offscreen recording may be empty.
+    /// The returned index identifies queued work, not finished work. It is `None` when the
+    /// device rejected the submission. It is always `None` on the browser's WebGPU backend,
+    /// which has no indices.
+    ///
+    /// A suboptimal surface is reconfigured once after it is presented, which can wait for
+    /// the GPU. It is not reconfigured again until its size changes or an optimal image is
+    /// acquired.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::UninitializedFrame`] without submitting when a surface output
-    /// is uninitialized (including a missing MSAA resolve). Loads depending on earlier
-    /// submissions can return color/depth/stencil initialization errors if an intervening
-    /// recording discarded that storage. Clearing an additional framebuffer does not
-    /// initialize the surface output.
+    /// Returns [`Error::UninitializedFrame`] without submitting when nothing cleared the
+    /// surface or resolved MSAA into it. Clearing another framebuffer does not count. A pass
+    /// that loads earlier contents can return a color, depth or stencil initialization error
+    /// if another recording discarded them in the meantime.
     pub fn finish(mut self) -> Result<Option<wgpu::SubmissionIndex>, Error> {
         profiling::scope!("rxui_draw::Frame::finish");
         if matches!(self.target, FrameTarget::Surface { .. })

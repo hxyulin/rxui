@@ -560,14 +560,15 @@ fn record<T: Pod>(pass: &mut RenderPass<'_>, parameters: &[T], capacity: usize) 
     }
 }
 
-/// Independent renderer for filled/outlined rectangles, rounded rectangles, and ellipses.
+/// Draws filled and outlined rectangles, rounded rectangles, ellipses and shadows.
 ///
-/// Owns shaders, pipeline variants, and reusable CPU scratch, but no windows or
-/// frames. Colors are linear straight RGBA; output uses premultiplied source-over.
-/// Default shading ignores depth/stencil. [`Self::with_options`] configures explicit
-/// tests/writes, including stencil masks controlled by the pass reference.
-/// Shader edge coverage works without MSAA. No draw sorting or implicit batching
-/// occurs. Prepare pipelines before rendering to avoid first-use pipeline creation.
+/// Owns shaders, pipelines and reusable CPU memory, but no windows or frames. Colors are
+/// linear straight RGBA, blended with premultiplied source-over. Edges are smooth without
+/// MSAA. Depth and stencil are ignored by default; [`Self::with_options`] selects tests
+/// and writes, including stencil masks controlled by the pass's reference.
+///
+/// Shapes are never sorted. Consecutive calls can become one GPU draw. Prepare pipelines
+/// before rendering to avoid creating them at the first draw.
 #[derive(Debug)]
 pub struct ShapeRenderer {
     inner: PrimitiveRenderer,
@@ -679,8 +680,9 @@ impl ShapeRenderer {
         })
     }
 }
-/// A scoped shape pipeline with validated dynamic data and explicit pass access.
-/// Created with [`ShapeRenderer::bind`]. Borrows renderer scratch and the pass.
+/// Draws shapes repeatedly with one pipeline selected.
+///
+/// Created with [`ShapeRenderer::bind`]. Borrows the pass; reach it with [`Self::pass`].
 #[derive(Debug)]
 pub struct ShapeDrawSession<'draw, 'frame> {
     inner: Session<'draw, 'frame>,
@@ -701,14 +703,15 @@ impl<'frame> ShapeDrawSession<'_, 'frame> {
     }
 }
 
-/// Independent renderer for independent width-aware line segments.
+/// Draws separate straight line segments of any width.
 ///
-/// Owns shaders, pipeline variants, and reusable CPU scratch, but no windows or
-/// frames. Colors are linear straight RGBA; output uses premultiplied source-over.
-/// Default shading ignores depth/stencil. [`Self::with_options`] configures explicit
-/// tests/writes, including stencil masks controlled by the pass reference.
-/// Shader edge coverage works without MSAA. No draw sorting or implicit batching
-/// occurs. Prepare pipelines before rendering to avoid first-use pipeline creation.
+/// Owns shaders, pipelines and reusable CPU memory, but no windows or frames. Colors are
+/// linear straight RGBA, blended with premultiplied source-over. Edges are smooth without
+/// MSAA. Depth and stencil are ignored by default; [`Self::with_options`] selects tests
+/// and writes, including stencil masks controlled by the pass's reference.
+///
+/// Lines are never sorted. Consecutive calls can become one GPU draw. Prepare pipelines
+/// before rendering to avoid creating them at the first draw.
 #[derive(Debug)]
 pub struct LineRenderer {
     inner: PrimitiveRenderer,
@@ -810,8 +813,9 @@ impl LineRenderer {
         })
     }
 }
-/// A scoped line pipeline with validated dynamic data and explicit pass access.
-/// Created with [`LineRenderer::bind`]. Borrows renderer scratch and the pass.
+/// Draws line segments repeatedly with one pipeline selected.
+///
+/// Created with [`LineRenderer::bind`]. Borrows the pass; reach it with [`Self::pass`].
 #[derive(Debug)]
 pub struct LineDrawSession<'draw, 'frame> {
     inner: Session<'draw, 'frame>,
