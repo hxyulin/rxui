@@ -1522,15 +1522,12 @@ impl Ui {
                 return Ok(true);
             }
         }
-        for id in &self.component_nodes {
-            if let Some(node) = self.nodes.get(id)
-                && let Some(mounted) = &node.mounted
-                && (node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id()))
-            {
+        for &id in &self.component_nodes {
+            if self.component_stale(runtime, id) && !self.waits_for_container(runtime, id) {
                 return Ok(true);
             }
         }
-        self.containers_pending(runtime)
+        Ok(self.containers_pending(runtime))
     }
     /// Invalidates geometry after a viewport/DPI lifecycle change. State and retained
     /// identities survive, but geometry-based input waits for successful preparation.
@@ -2210,12 +2207,26 @@ impl Ui {
         }
         self.component_nodes
             .retain(|id| self.nodes.contains_key(id));
-        let mut index = 0;
-        while index < self.component_nodes.len() {
-            self.refresh_component(runtime, self.component_nodes[index])?;
-            index += 1;
+        // From the outside in, which is the order of creation: what describes a component
+        // comes first, and can give it a new description or remove it.
+        let (mut component, mut container) = (0, 0);
+        loop {
+            let next = self.component_nodes.get(component).copied();
+            let build = builds.get(container, &self.container_nodes);
+            if let Some(id) = build
+                && next.is_none_or(|next| id.serial < next.serial)
+            {
+                container += 1;
+                self.build_container(runtime, id)?;
+            } else if let Some(id) = next {
+                component += 1;
+                if self.component_stale(runtime, id) && !self.waits_for_container(runtime, id) {
+                    self.refresh_component(runtime, id)?;
+                }
+            } else {
+                break;
+            }
         }
-        self.build_containers(runtime, builds)?;
         if before != self.stats.component_evaluations {
             self.composed_buttons.retain(|id| {
                 self.nodes.get(id).is_some_and(|n| {
@@ -2692,6 +2703,12 @@ impl Ui {
         }
         node.children = next;
         Ok(())
+    }
+    fn component_stale(&self, runtime: &Runtime, id: ElementId) -> bool {
+        self.nodes.get(&id).is_some_and(|node| {
+            let mounted = node.mounted.as_ref().unwrap();
+            node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id())
+        })
     }
     fn refresh_component(&mut self, runtime: &mut Runtime, id: ElementId) -> Result<(), UiError> {
         // An earlier component's new description can remove a later one.

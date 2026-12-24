@@ -364,6 +364,170 @@ fn another_part_in_the_same_place_is_new() {
 }
 
 #[test]
+fn a_part_belongs_to_its_call_also_after_a_hot_reload_moves_it() {
+    let _release = Release::new();
+    fn counter(_: &State, (): &(), cx: &mut Cx<'_>) -> Element {
+        let count = cx.use_state(|_| 0);
+        let text = count.read(cx).to_string();
+        button(text)
+            .key("text")
+            .on_click(cx.listener(move |_, _, cx| {
+                count.update(cx, |count, _| *count += 1);
+            }))
+    }
+    type Build = fn(&State, &(), &mut Cx<'_>) -> Element;
+    let mut h = Harness::new(|state, cx| {
+        let first = (state.value == 0).then(|| cx.memo((), counter as Build));
+        first.unwrap_or_else(|| cx.memo((), counter as Build))
+    });
+    h.click("text");
+    h.settle();
+    assert_eq!(h.text("text"), "1");
+    h.update(|s| s.value = 1);
+    assert_eq!(h.text("text"), "0");
+    h.click("text");
+    h.settle();
+    // The call is at another line in the new code.
+    let id = h.id("text");
+    h.runtime.inner.invalidate_mounts();
+    h.update(|s| s.value = 0);
+    assert_eq!((h.text("text"), h.id("text")), ("1", id));
+}
+
+/// Shows the last of `order` in a part that a container describes.
+fn last_in_container(state: &State, cx: &mut Cx<'_>) -> Element {
+    let container = cx.container_width(
+        |_| (),
+        |this, (), cx| {
+            let last = this.order.len() - 1;
+            cx.memo(last, |this, last, cx| {
+                this.built("part");
+                let other = *this.other.read(cx);
+                label(format!("{} {other}", this.order[*last])).key("text")
+            })
+        },
+    );
+    let hidden = state.hidden > 0;
+    column().fill_width().child(container.layout(|s| {
+        if hidden {
+            s.display = taffy::Display::None;
+        }
+    }))
+}
+#[test]
+fn a_part_waits_for_the_container_that_describes_it() {
+    for release in [true, false] {
+        let _release = release.then(Release::new);
+        let mut h = Harness::new(last_in_container);
+        let change = |h: &mut Harness, other: u32, f: fn(&mut State)| {
+            let entity = h.runtime.update(|cx| h.root.read(cx).other.clone());
+            h.runtime
+                .update(|cx| entity.update(cx, |value, _| *value = other));
+            h.update(f)
+        };
+        assert_eq!(change(&mut h, 1, |s| s.order.truncate(2)), ["part"]);
+        assert_eq!(h.text("text"), "1 1");
+        // Below a hidden container it waits too, and does not ask for more passes.
+        h.update(|s| s.hidden = 1);
+        assert_eq!(change(&mut h, 2, |s| s.order.truncate(1)), [""; 0]);
+        assert!(!h.ui.needs_prepare(&h.runtime).unwrap());
+        assert_eq!(h.set_other(3), [""; 0]);
+        assert_eq!(h.update(|s| s.hidden = 0), ["part"]);
+        assert_eq!(h.text("text"), "0 3");
+    }
+}
+
+#[test]
+fn a_child_view_waits_for_the_container_that_places_it() {
+    struct List(Vec<u32>, Vec<Entity<Item>>);
+    struct Item(WeakEntity<List>, usize);
+    impl View for List {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            cx.container_width(
+                |_| (),
+                |this, (), _| {
+                    let items = this.1.iter().take(this.0.len()).cloned();
+                    column().children(items.map(IntoElement::into_element))
+                },
+            )
+        }
+    }
+    impl View for Item {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let list = self.0.upgrade().unwrap();
+            label(list.read(cx).0[self.1].to_string())
+        }
+    }
+    let mut runtime = Runtime::new();
+    let list = runtime.update(|cx| {
+        cx.new(|cx| {
+            let this = cx.entity();
+            let items = (0..3).map(|index| cx.new(|_| Item(this.clone(), index)));
+            List(vec![5, 6, 7], items.collect())
+        })
+    });
+    let mut ui = Ui::new(&mut runtime, list.clone()).unwrap();
+    for rows in [vec![5, 6, 7], vec![8], vec![1, 2, 3]] {
+        runtime.update(|cx| list.update(cx, |list, _| list.0.clone_from(&rows)));
+        ui.prepare(&mut runtime, [100., 100.], &mut FixedMeasure)
+            .unwrap();
+        let texts: Vec<_> = ui.elements().filter_map(|e| e.text).collect();
+        assert_eq!(texts, rows.iter().map(u32::to_string).collect::<Vec<_>>());
+        assert!(!ui.needs_prepare(&runtime).unwrap());
+    }
+}
+
+/// A container whose content follows every width.
+fn width<T: 'static>(cx: &ViewContext<'_, T>) -> Element {
+    cx.container_width(
+        |width| width as u32,
+        |_, width, _| label(width.to_string()).key("width"),
+    )
+}
+#[test]
+fn a_container_in_something_that_stays_follows_its_width() {
+    struct Child;
+    impl View for Child {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            width(cx)
+        }
+    }
+    struct Root(Entity<Child>, bool);
+    impl View for Root {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            cx.container_width(
+                |width| width < 300.,
+                |this, _, cx| {
+                    let content = if this.1 {
+                        cx.memo((), |_, (), cx| width(cx))
+                    } else {
+                        this.0.clone().into_element()
+                    };
+                    content.fill_width()
+                },
+            )
+        }
+    }
+    for part in [false, true] {
+        let _release = Release::new();
+        let mut runtime = Runtime::new();
+        let child = runtime.update(|cx| cx.new(|_| Child));
+        let root = runtime.update(|cx| cx.new(|_| Root(child, part)));
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        for size in [400_u32, 350, 280, 250, 310] {
+            // Alone, and together with a change of the view.
+            for size in [size, size + 5] {
+                ui.prepare(&mut runtime, [size as f32, 100.], &mut FixedMeasure)
+                    .unwrap();
+                let texts: Vec<_> = ui.elements().filter_map(|e| e.text).collect();
+                assert_eq!(texts, [size.to_string()], "part: {part}");
+                runtime.update(|cx| root.update(cx, |_, _| {}));
+            }
+        }
+    }
+}
+
+#[test]
 fn parts_nest() {
     let _release = Release::new();
     let mut h = Harness::new(|state, cx| {
@@ -647,10 +811,10 @@ fn changes_that_affect_every_view_build_parts_again() {
         h.ui.set_theme(Theme::light()).unwrap();
         assert_eq!(h.settle(), ["part"]);
         assert_eq!(h.text("text"), "false");
-        // A hot reload and a new keymap. Other code can be behind an equal closure. The
-        // container comes after its part, whose first build still has the old code.
+        // A hot reload and a new keymap. Other code can be behind an equal closure, so the
+        // part waits for the container around it, and is built once.
         h.runtime.inner.invalidate_mounts();
-        assert_eq!(count(&h.settle(), "part"), 1 + value as usize);
+        assert_eq!(count(&h.settle(), "part"), 1);
         assert_eq!(h.update(|_| {}), [""; 0]);
     }
 }
@@ -726,7 +890,9 @@ mod checks {
 
     #[test]
     fn every_visible_difference_counts() {
-        let views: [Describe; 7] = [
+        struct Save;
+        impl Command for Save {}
+        let views: [Describe; 16] = [
             |_, cx| cx.memo((), |this, (), _| column().width(this.hidden as f32)),
             |_, cx| cx.memo((), |this, (), _| button("a").disabled(this.hidden > 0)),
             |_, cx| {
@@ -763,6 +929,54 @@ mod checks {
                     column().width(width)
                 })
             },
+            // Plain data that does not paint.
+            |_, cx| {
+                cx.memo((), |this, (), _| {
+                    column().child(popover([this.hidden as f32, 5.], label("a")))
+                })
+            },
+            |_, cx| {
+                cx.memo((), |this, (), _| {
+                    let gap = this.hidden as f32;
+                    column().child(popover([5., 5.], label("a")).gap(gap))
+                })
+            },
+            |_, cx| {
+                cx.memo((), |this, (), _| {
+                    let cursors = [Cursor::Default, Cursor::Text, Cursor::Move];
+                    column().cursor(cursors[this.hidden as usize])
+                })
+            },
+            |_, cx| {
+                cx.memo((), |this, (), _| {
+                    let events = [PointerEvents::Auto, PointerEvents::None];
+                    column().pointer_events(events[this.hidden.min(1) as usize])
+                })
+            },
+            |_, cx| cx.memo((), |this, (), _| label("a").key(this.hidden)),
+            |_, cx| {
+                cx.memo((), |this, (), _| {
+                    column().accessibility_label(this.hidden.to_string())
+                })
+            },
+            |_, cx| {
+                cx.memo((), |this, (), cx| {
+                    let save = cx.command(Save, |_, _, _| {});
+                    column().on_command(save.enabled(this.hidden == 0))
+                })
+            },
+            |_, cx| {
+                cx.memo((), |this, (), cx| {
+                    let save = cx.command(Save, |_, _, _| {});
+                    column().on_command(save.label(this.hidden.to_string()))
+                })
+            },
+            // The text of a tooltip that is not open.
+            |_, cx| {
+                cx.memo((), |this, (), cx| {
+                    tooltip(cx, label("a"), this.hidden.to_string())
+                })
+            },
         ];
         for (index, view) in views.into_iter().enumerate() {
             assert_eq!(after_hidden(view)[0], 1, "view {index}");
@@ -783,9 +997,13 @@ mod checks {
     impl CustomElement for Samples {
         type State = ();
     }
+    thread_local! {
+        /// Kept, so that every address is new.
+        static NEW: RefCell<Vec<Rc<usize>>> = const { RefCell::new(Vec::new()) };
+    }
     #[test]
     fn what_cannot_be_judged_does_not_warn() {
-        let views: [Describe; 9] = [
+        let views: [Describe; 11] = [
             // Listeners.
             |state, cx| {
                 let captured = state.hidden;
@@ -825,6 +1043,30 @@ mod checks {
             |_, cx| {
                 cx.memo((), |this, (), cx| {
                     cx.memo(this.hidden, |_, _, _| label("same"))
+                })
+            },
+            // Handles that each build creates, with everything else of a popover.
+            |_, cx| {
+                cx.memo((), |_, (), cx| {
+                    let anchor = AnchorHandle::new();
+                    column()
+                        .child(tooltip(cx, label("a"), "tip").anchor_handle(anchor.clone()))
+                        .child(popover(anchor, label("b")))
+                        .accessibility_label("c")
+                        .cursor(Cursor::Text)
+                })
+            },
+            // A key that each build creates.
+            |_, cx| {
+                cx.memo((), |_, (), _| {
+                    label("a").key(format!(
+                        "{:p}",
+                        Rc::as_ptr(&NEW.with(|new| {
+                            let next = Rc::new(new.borrow().len());
+                            new.borrow_mut().push(next.clone());
+                            next
+                        }))
+                    ))
                 })
             },
             // Children of stacks, whose retained style has a cell.
@@ -918,10 +1160,18 @@ struct Model {
     open: bool,
     scroll: ScrollHandle,
     shared: Option<Entity<u32>>,
+    child: Option<Entity<Measured>>,
+}
+/// A view of its own that follows its width.
+struct Measured;
+impl View for Measured {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        width(cx)
+    }
 }
 impl Model {
-    /// A part, or the same content in the same box.
-    fn part<K: PartialEq + Clone + 'static>(
+    /// A part, or the same content in an ordinary box that is laid out like one.
+    fn part<K: PartialEq + 'static>(
         &self,
         cx: &mut ViewContext<'_, Self>,
         value: K,
@@ -930,15 +1180,27 @@ impl Model {
         if self.parts {
             cx.memo(value, build)
         } else {
-            cx.memo(Always, move |this, _, cx| build(this, &value, cx))
+            column().child(build(self, &value, cx))
         }
     }
-}
-/// Never equal, so that the part is always built.
-struct Always;
-impl PartialEq for Always {
-    fn eq(&self, _: &Self) -> bool {
-        false
+    /// Containers and parts in each other.
+    fn mixed(&self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let last = self.rows.len().checked_sub(1);
+        let value = (last, last.map(|last| self.rows[last]));
+        let row = self.part(cx, value, |this, (last, _), cx| {
+            let shared = *this.shared.as_ref().unwrap().read(cx);
+            // Out of bounds if an old value meets the new rows.
+            let row = last.map(|last| this.rows[last]);
+            column()
+                .fill_width()
+                .child(label(format!("{row:?} {shared}")))
+                .child(width(cx))
+        });
+        let child = self.child.clone().unwrap().into_element();
+        column()
+            .fill_width()
+            .child(row.fill_width())
+            .child(child.fill_width())
     }
 }
 impl View for Model {
@@ -992,6 +1254,14 @@ impl View for Model {
                     .child(inner.fill_width())
             },
         );
+        // Hidden at times, also while what it shows changes.
+        let hidden = self.count % 4 == 3;
+        let mixed = cx.container_width(|width| width < 300., |this, _, cx| this.mixed(cx));
+        let mixed = mixed.layout(|s| {
+            if hidden {
+                s.display = taffy::Display::None;
+            }
+        });
         let before = self.open.then(|| label("open"));
         column()
             .fill_width()
@@ -1000,6 +1270,7 @@ impl View for Model {
             .child(rows)
             .child(list.fill_width())
             .child(nested.fill_width())
+            .child(mixed)
     }
 }
 
@@ -1015,9 +1286,14 @@ impl Random {
 /// What a painter gets, apart from identities.
 fn snapshot(ui: &Ui) -> Vec<String> {
     let line = |e: ElementInfo<'_>| {
+        // A part is a component, and its box without parts is a column.
+        let kind = match e.kind {
+            ElementType::Component => ElementType::Column,
+            kind => kind,
+        };
         format!(
             "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-            e.kind,
+            kind,
             e.key,
             e.bounds,
             e.clip_bounds,
@@ -1043,12 +1319,14 @@ fn a_view_with_parts_shows_the_same_as_one_without() {
         let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut runtime = Runtime::new();
         let shared = runtime.update(|cx| cx.new(|_| 0));
+        let child = runtime.update(|cx| cx.new(|_| Measured));
         let mut size = [400., 500.];
         let mut views = [false, true].map(|parts| {
             let model = Model {
                 parts,
                 rows: vec![0, 1, 2],
                 shared: Some(shared.clone()),
+                child: Some(child.clone()),
                 // Each has its own offset.
                 scroll: ScrollHandle::new(),
                 ..Model::default()
@@ -1103,10 +1381,21 @@ fn a_view_with_parts_shows_the_same_as_one_without() {
                 snapshot(ui)
             });
             assert_eq!(without, with, "seed {seed}, step {step}");
+            // The same view in a new tree, which has nothing old to keep.
+            let (root, ui) = &views[1];
+            let mut new = Ui::new(&mut runtime, root.clone()).unwrap();
+            new.set_theme(ui.theme().clone()).unwrap();
+            new.prepare(&mut runtime, size, &mut FixedMeasure).unwrap();
+            let list = ui.elements().find(|e| e.scroll_range[1] > 0.);
+            if let Some((bounds, offset)) = list.map(|e| (e.bounds, e.scroll_offset)) {
+                new.scroll([bounds.x + 5., bounds.y + 5.], offset).unwrap();
+                new.prepare(&mut runtime, size, &mut FixedMeasure).unwrap();
+            }
+            assert_eq!(with, snapshot(&new), "new tree, seed {seed}, step {step}");
         }
         #[cfg(debug_assertions)]
         assert!(super::WARNED.with_borrow(|warned| warned.is_empty()));
-        let builds = [0, 1].map(|index| views[index].1.stats().component_evaluations);
-        assert!(checked || builds[1] < builds[0], "{builds:?}");
+        let compared = [0, 1].map(|index| views[index].1.stats().reused_nodes);
+        assert!(checked || compared[1] < compared[0], "{compared:?}");
     }
 }

@@ -188,6 +188,10 @@ Between frames, text events update the content for the last laid-out size, as th
 for other views. Containers below a `Display::None` element, such as the hidden tabs
 of `TabContentPolicy::KeepMounted`, are built when they are shown.
 
+A child view or part inside a container that has to be built waits for it, because the
+container can remove it or describe it anew. Below a hidden container, it waits until the
+container is shown.
+
 ### State and identity
 
 The content is a separate placement of the same view. Listeners reach the view as

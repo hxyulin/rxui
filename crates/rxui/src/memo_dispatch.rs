@@ -25,7 +25,7 @@ struct Part<T: 'static, K, B> {
     /// from them, and after a hot reload it is other code.
     theme: Option<Theme>,
     generation: u64,
-    /// One closure type can come from several places if it is a function pointer.
+    /// A function pointer has the same type at every call.
     location: &'static Location<'static>,
     build: B,
 }
@@ -71,14 +71,14 @@ where
     B: 'static,
 {
     fn same_part(&self, old: &dyn Memo) -> bool {
-        (old as &dyn Any).is::<Self>()
+        // A hot reload can move a call to another line, and its part keeps its state.
+        (old as &dyn Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|old| self.location == old.location || self.generation != old.generation)
     }
     fn unchanged(&self, old: &dyn Memo) -> bool {
         (old as &dyn Any).downcast_ref::<Self>().is_some_and(|old| {
-            self.generation == old.generation
-                && self.location == old.location
-                && self.theme == old.theme
-                && self.value == old.value
+            self.generation == old.generation && self.theme == old.theme && self.value == old.value
         })
     }
     #[cfg(debug_assertions)]
@@ -106,19 +106,32 @@ impl<T: 'static> ViewContext<'_, T> {
     ///
     /// # What belongs in the value
     ///
-    /// Everything that `build` reads from the view, and everything that it captures. If
-    /// something is missing, the part keeps showing the old content. For large data, use
-    /// a number that the view increases with each change. The theme is taken care of.
-    ///
-    /// Debug builds look for such mistakes: they build the part whenever the view is
-    /// evaluated, show the result, and log one warning per call of `memo` if it looks
-    /// different although the value is equal. So only release builds are faster. A
-    /// warning needs a visible difference that RXUI can judge. It says nothing about
-    /// listeners, content that follows [`Self::frame_time`], or a custom element that is
-    /// not equal to one built from the same state.
+    /// Everything that `build` reads from the view, and everything that it or a listener
+    /// in it captures. RXUI also cannot see reads of globals, the locale or the contents
+    /// of a `Cell`. If something is missing, the part keeps the old content. For large
+    /// data, use a number that the view increases with each change. The theme is taken
+    /// care of.
     ///
     /// Listeners from `cx.listener` receive the current state of the view, so the value
-    /// does not need what only they use, unless they capture it.
+    /// does not need the fields that only they read.
+    ///
+    /// # The check in debug builds
+    ///
+    /// Debug builds build the part whenever the view is evaluated, show the result, and
+    /// log one warning per call of `memo` if it is different although the value is equal.
+    /// So only release builds are faster. To tell whether a difference comes from the
+    /// state, a debug build can run `build` a second time for one change.
+    ///
+    /// The check compares what is painted, the layout, element keys, accessibility, the
+    /// cursor, pointer events, the placement of overlays, and the label and state of
+    /// commands. It does not see:
+    ///
+    /// - listeners and what they capture, handles, scroll settings, the order of focus,
+    ///   drag and drop, docking options, and settings of text input and editing,
+    /// - parts that read [`Self::frame_time`], ask for a frame or wakeup, or show a
+    ///   running animation,
+    /// - an element that is different in every build, such as a new image or a custom
+    ///   element that is not equal to one built from the same state, and what is in it.
     ///
     /// Reading the view through its own `Entity` handle in `build` counts as reading
     /// another entity: the part is then built after every change of the view.
@@ -247,7 +260,7 @@ impl Ui {
     pub(super) fn end_check(&mut self, outer: Option<&'static Location<'static>>) {
         self.memo.check = outer;
     }
-    /// Warns if a part that a release build would skip now looks different.
+    /// Warns if a part that a release build would skip is now different.
     pub(super) fn check_memo(
         &self,
         runtime: &mut Runtime,
@@ -271,7 +284,7 @@ impl Ui {
         };
         settle_stacks(new);
         if reads.moves & moves::TARGET == 0 {
-            if !self.looks_different(old, new, new) {
+            if !self.is_different(old, new, new) {
                 return;
             }
             // What differs between two builds of the same state says nothing, such as an
@@ -285,23 +298,23 @@ impl Ui {
                 return;
             };
             settle_stacks(&mut again);
-            if !self.looks_different(old, new, &again) {
+            if !self.is_different(old, new, &again) {
                 return;
             }
         }
         WARNED.with_borrow_mut(|warned| warned.insert(location));
         log::warn!(
-            "the part of {} at {location} looks different although its value is equal, so a \
-             release build would show old content; the value given to `memo` must contain \
+            "the part of {} at {location} is different although its value is equal, so a \
+             release build would keep the old content; the value given to `memo` must contain \
              everything that its content depends on",
             component.view_name(),
         );
     }
-    /// Whether `new` surely looks different from the retained element `id`. `again`
+    /// Whether `new` surely differs from the retained element `id`. `again`
     /// describes the same state as `new`; where they differ, nothing is sure.
-    fn looks_different(&self, id: ElementId, new: &Element, again: &Element) -> bool {
+    fn is_different(&self, id: ElementId, new: &Element, again: &Element) -> bool {
         let alike = |a: &ElementData, b: &ElementData| {
-            compatible(a, b) && b.paints_like(a, a.style == b.style)
+            compatible(a, b) && b.paints_like(a, a.style == b.style) && same_data(a, b)
         };
         let Some(node) = self.nodes.get(&id) else {
             return false;
@@ -319,8 +332,84 @@ impl Ui {
         node.children.len() != new.0.children.len()
             || (node.children.iter())
                 .zip(new.0.children.iter().zip(&again.0.children))
-                .any(|(id, (new, again))| self.looks_different(*id, new, again))
+                .any(|(id, (new, again))| self.is_different(*id, new, again))
     }
+}
+/// Whether two elements have the same plain data that does not paint. Handles and
+/// listeners say nothing: every build can create new ones.
+#[cfg(debug_assertions)]
+fn same_data(a: &ElementData, b: &ElementData) -> bool {
+    use crate::{OverlayAnchor, input::InputProperties, overlay, semantics};
+    fn or_default<T: Default + Clone>(value: &Option<Box<T>>) -> T {
+        value.as_deref().cloned().unwrap_or_default()
+    }
+    fn overlay(p: &overlay::Properties) -> impl PartialEq + use<> {
+        let anchor = p.anchor.as_ref().map(|anchor| match anchor {
+            OverlayAnchor::Element(_) => (0, None, None),
+            OverlayAnchor::Area(_, area) => (1, Some(*area), None),
+            OverlayAnchor::Point(point) => (2, None, Some(*point)),
+        });
+        let place = (p.placement, p.gap, p.margin, p.corner, p.follow_drag);
+        (anchor, place, p.modal, p.autofocus, p.passive)
+    }
+    fn input(p: &InputProperties) -> impl PartialEq + use<> {
+        let commands = p.commands.iter().map(|c| {
+            let marks = (c.mark, c.repeat, c.allow_in_modal);
+            (c.kind, c.label.clone(), c.enabled, marks)
+        });
+        (
+            p.overlay.as_deref().map(overlay),
+            commands.collect::<Vec<_>>(),
+            (p.cursor, p.focusable, p.window_drag_region),
+            (p.key_context.clone(), p.raw_keyboard),
+        )
+    }
+    // Everything but handles, listeners and the text of a document is compared.
+    fn semantics(p: semantics::Properties) -> impl PartialEq {
+        let semantics::Properties {
+            text: _,
+            handle: _,
+            labelled_by: _,
+            active_descendant: _,
+            controls: _,
+            action: _,
+            live,
+            label,
+            description,
+            shortcut,
+            value,
+            role,
+            hidden,
+            disabled,
+            invalid,
+            selected,
+            multiselectable,
+            checked,
+            expanded,
+            level,
+            numeric,
+            set_size,
+            position_in_set,
+            orientation,
+            row_index,
+            column_index,
+            row_count,
+            column_count,
+            sort_direction,
+        } = p;
+        (
+            [label, description, shortcut, value],
+            (role, live, orientation, sort_direction, numeric),
+            (selected, checked, expanded),
+            [hidden, disabled, invalid, multiselectable],
+            [level, set_size, position_in_set],
+            [row_index, column_index, row_count, column_count],
+        )
+    }
+    a.key == b.key
+        && a.pointer_events == b.pointer_events
+        && input(&or_default(&a.input)) == input(&or_default(&b.input))
+        && semantics(or_default(&a.semantics)) == semantics(or_default(&b.semantics))
 }
 /// Applies to a new description what [`Ui::reconcile`] does to the children of stacks.
 #[cfg(debug_assertions)]

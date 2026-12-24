@@ -133,6 +133,8 @@ impl<T: 'static> ViewContext<'_, T> {
     /// the content depends on, such as whether a breakpoint is passed. `build`
     /// describes the content for that value and runs again only when the value
     /// changes, when this view is evaluated, or when something `build` read changes.
+    /// Inside a [part](Self::memo), a change of this view runs it only if it also builds
+    /// the part.
     /// It runs during preparation, after the width is laid out and before anything is
     /// painted, so every frame shows content built for its width.
     ///
@@ -218,45 +220,42 @@ pub(super) enum Builds {
     LaidOut,
 }
 
-impl Ui {
-    fn container_stale(&self, runtime: &Runtime, id: ElementId) -> Result<bool, AccessError> {
-        let node = &self.nodes[&id];
-        Ok(node.needs_evaluation || node.mounted.as_ref().unwrap().dirty(runtime)?)
-    }
-    /// Whether a container with a box has to be built.
-    pub(super) fn containers_pending(&self, runtime: &Runtime) -> Result<bool, AccessError> {
-        for id in &self.container_nodes {
-            if let Some(node) = self.nodes.get(id)
-                && node.container.as_ref().is_some_and(|state| !state.hidden)
-                && self.container_stale(runtime, *id)?
-            {
-                return Ok(true);
-            }
+impl Builds {
+    /// The container at `index` of those to build, of `all` in the order of creation.
+    pub(super) fn get(&self, index: usize, all: &[ElementId]) -> Option<ElementId> {
+        match self {
+            Self::None => None,
+            Self::Listed(ids) => ids.get(index).copied(),
+            Self::LaidOut => all.get(index).copied(),
         }
-        Ok(false)
     }
-    pub(super) fn build_containers(
+}
+
+impl Ui {
+    /// Whether a container with a box has to be built.
+    pub(super) fn containers_pending(&self, runtime: &Runtime) -> bool {
+        self.container_nodes.iter().any(|&id| {
+            let state = self.nodes.get(&id).and_then(|node| node.container.as_ref());
+            state.is_some_and(|state| !state.hidden) && self.component_stale(runtime, id)
+        })
+    }
+    /// Whether a container around a component has to be built first. It can hold what the
+    /// component is described with, such as the value of a part, and that is out of date.
+    /// A hidden container is built when it is shown.
+    pub(super) fn waits_for_container(&self, runtime: &Runtime, id: ElementId) -> bool {
+        let parent = |id: ElementId| self.nodes.get(&id)?.parent;
+        std::iter::successors(parent(id), |id| parent(*id))
+            .any(|id| self.nodes[&id].container.is_some() && self.component_stale(runtime, id))
+    }
+    /// Builds a stale container that has a size.
+    pub(super) fn build_container(
         &mut self,
         runtime: &mut Runtime,
-        builds: Builds,
+        id: ElementId,
     ) -> Result<(), UiError> {
-        match builds {
-            Builds::None => {}
-            Builds::Listed(ids) => {
-                for id in ids {
-                    self.refresh_component(runtime, id)?;
-                }
-            }
-            Builds::LaidOut => {
-                let mut index = 0;
-                while let Some(&id) = self.container_nodes.get(index) {
-                    index += 1;
-                    let state = self.nodes.get(&id).and_then(|n| n.container.as_ref());
-                    if state.is_some_and(|state| state.selected.is_some()) {
-                        self.refresh_component(runtime, id)?;
-                    }
-                }
-            }
+        let state = self.nodes.get(&id).and_then(|n| n.container.as_ref());
+        if state.is_some_and(|state| state.selected.is_some()) {
+            self.refresh_component(runtime, id)?;
         }
         Ok(())
     }
@@ -277,7 +276,7 @@ impl Ui {
         let mut builds = IdMap::default();
         let mut resized = laid_out.any();
         loop {
-            let due = self.select_containers(runtime, resized, &mut builds)?;
+            let (due, passed_over) = self.select_containers(runtime, resized, &mut builds);
             if due.is_empty() {
                 return Ok(laid_out);
             }
@@ -289,24 +288,27 @@ impl Ui {
             }
             self.collect_overlays(before_focus, viewport)?;
             let pass = self.layout_roots(root, viewport, false, measurer)?;
-            resized = pass.any();
+            // The next round ends the loop if it builds nothing, whatever this says.
+            resized = pass.any() || passed_over;
             laid_out.root |= pass.root;
             laid_out.overlay |= pass.overlay;
         }
     }
-    /// The outermost containers to build now, with their new selections stored.
+    /// The outermost containers to build now, with their new selections stored, and whether
+    /// the size of one inside them still has to be looked at.
     fn select_containers(
         &mut self,
         runtime: &Runtime,
         resized: bool,
         builds: &mut IdMap<ElementId, u8>,
-    ) -> Result<Vec<ElementId>, UiError> {
+    ) -> (Vec<ElementId>, bool) {
         self.container_nodes
             .retain(|id| self.nodes.contains_key(id));
         let mut due = Vec::new();
         let mut listed = IdSet::default();
+        let mut passed_over = false;
         for &id in &self.container_nodes {
-            let stale = self.container_stale(runtime, id)?;
+            let stale = self.component_stale(runtime, id);
             if !stale && !resized {
                 continue;
             }
@@ -321,8 +323,10 @@ impl Ui {
             let node = self.nodes.get_mut(&id).unwrap();
             let state = node.container.as_mut().unwrap();
             state.hidden = hidden;
-            // Building the container around it replaces this builder or removes it.
+            // Building the container around it can replace this builder or remove it. If a
+            // part or view between them stays as it is, this one is not built with it.
             if hidden || covered {
+                passed_over |= !hidden;
                 continue;
             }
             let layout = self.taffy.layout(node.layout);
@@ -349,7 +353,7 @@ impl Ui {
             listed.insert(id);
             due.push(id);
         }
-        Ok(due)
+        (due, passed_over)
     }
     /// Warns once about each shown container that has content but no size to show it in.
     /// The inspector lists these on request, with fewer exceptions.
