@@ -1,5 +1,9 @@
 pub(crate) mod local;
 pub use local::{LocalFuture, LocalTask, LocalTaskExecutor};
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(crate) mod web;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub use web::sleep;
 
 use crate::{AppContext, EntityId, Runtime, runtime::RuntimeInner};
 use futures_lite::FutureExt;
@@ -545,7 +549,10 @@ impl Drop for Scheduling<'_> {
     }
 }
 
-/// Asynchronous desktop delay driven by a shared timer thread, without UI polling.
+/// Waits for `duration` without blocking a thread or the UI.
+///
+/// It works on the desktop and in the browser host, and the future is `Send` in both. A
+/// shared timer thread drives it on the desktop, and `setTimeout` in a browser.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn sleep(duration: Duration) {
     futures_timer::Delay::new(duration).await;

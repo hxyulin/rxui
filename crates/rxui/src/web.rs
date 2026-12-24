@@ -27,13 +27,24 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 #[cfg(target_arch = "wasm32")]
+mod field;
+#[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]
+mod services;
+mod theme;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use host::apple;
+#[cfg(target_arch = "wasm32")]
 pub use host::{WebApp, WebCanvas, WebError, log_panics};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use services::Services;
+#[cfg(target_arch = "wasm32")]
+pub use services::read_clipboard_text;
 
 use crate::{
-    Cursor, KeyEvent, KeyboardKey, PhysicalKey, PointerButton, TextInputEvent, TextMovement,
-    WheelSource,
+    CommandId, Cursor, KeyEvent, KeyboardKey, Modifiers, PhysicalKey, PointerButton,
+    TextInputEvent, TextMovement, WheelSource,
 };
 
 /// Logical pixels scrolled by one `DOM_DELTA_LINE` step, as the native host uses.
@@ -278,6 +289,66 @@ fn css_cursor(cursor: Cursor) -> &'static str {
     }
 }
 
+/// The standard editing command of a key press. Copy, cut and paste are not here: the
+/// browser turns their shortcuts into events of their own. Close and quit belong to it.
+fn standard_shortcut(event: &KeyEvent, mac: bool) -> Option<CommandId> {
+    use crate::standard_commands::{Redo, SelectAll, Undo};
+    let KeyboardKey::Character(key) = &event.key else {
+        return None;
+    };
+    let primary = Modifiers {
+        meta: mac,
+        control: !mac,
+        ..Modifiers::default()
+    };
+    let shifted = Modifiers {
+        shift: true,
+        ..primary
+    };
+    let plain = event.modifiers == primary;
+    match key.to_ascii_lowercase().as_str() {
+        "z" if event.modifiers == shifted => Some(CommandId::of::<Redo>()),
+        "z" if plain => Some(CommandId::of::<Undo>()),
+        "y" if plain && !mac => Some(CommandId::of::<Redo>()),
+        "a" if plain => Some(CommandId::of::<SelectAll>()),
+        _ => None,
+    }
+}
+
+/// The edit that a cancelable `beforeinput` event asks for. Physical keyboards reach
+/// [`text_edit`] first; this serves software keyboards and the system's own editing keys.
+fn input_edit(kind: &str, data: Option<String>) -> Option<TextInputEvent> {
+    use TextInputEvent as E;
+    Some(match kind {
+        "insertText" => E::Insert(data.filter(|text| !text.is_empty())?),
+        "insertLineBreak" | "insertParagraph" => E::Enter {
+            modifiers: Modifiers::default(),
+            repeat: false,
+        },
+        "deleteContentBackward" => E::Backspace,
+        "deleteContentForward" => E::Delete,
+        "deleteWordBackward" => E::BackspaceWord,
+        "deleteWordForward" => E::DeleteWord,
+        "deleteSoftLineBackward" | "deleteHardLineBackward" => E::BackspaceToStart,
+        "deleteSoftLineForward" | "deleteHardLineForward" => E::DeleteToEnd,
+        "historyUndo" => E::Undo,
+        "historyRedo" => E::Redo,
+        _ => return None,
+    })
+}
+
+/// Byte offset of a position in UTF-16 units, which is how the DOM counts.
+fn byte_offset(text: &str, utf16: u32) -> usize {
+    let mut units = 0;
+    text.char_indices()
+        .find(|(_, c)| {
+            let here = units;
+            units += c.len_utf16();
+            here >= utf16 as usize
+        })
+        .map_or(text.len(), |(at, _)| at)
+}
+
 /// Text a key press inserts, when no command modifier is held. `mac` selects
 /// Apple's modifier conventions, which the browser reports at run time.
 fn inserted_text(event: &KeyEvent, mac: bool) -> Option<String> {
@@ -358,7 +429,6 @@ fn text_edit(event: &KeyEvent, mac: bool) -> Option<TextInputEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Modifiers;
 
     fn press(key: &str, modifiers: Modifiers) -> KeyEvent {
         KeyEvent {
@@ -407,6 +477,74 @@ mod tests {
             "keyup",
         ] {
             assert!(needs_geometry(event), "{event}");
+        }
+    }
+
+    #[test]
+    fn editing_shortcuts_follow_the_platform() {
+        use crate::standard_commands::{Redo, SelectAll, Undo};
+        let command = Modifiers {
+            meta: true,
+            ..Modifiers::default()
+        };
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let shift = |modifiers| Modifiers {
+            shift: true,
+            ..modifiers
+        };
+        let find = |key, modifiers, mac| standard_shortcut(&press(key, modifiers), mac);
+        for (primary, other, mac) in [(command, control, true), (control, command, false)] {
+            assert_eq!(find("z", primary, mac), Some(CommandId::of::<Undo>()));
+            assert_eq!(
+                find("Z", shift(primary), mac),
+                Some(CommandId::of::<Redo>())
+            );
+            assert_eq!(find("a", primary, mac), Some(CommandId::of::<SelectAll>()));
+            assert_eq!(find("y", primary, mac).is_some(), !mac);
+            for key in ["z", "a", "y"] {
+                assert_eq!(find(key, other, mac), None);
+                assert_eq!(find(key, Modifiers::default(), mac), None);
+            }
+            // The browser sends events for these, or closes the page.
+            for key in ["c", "x", "v", "w", "q"] {
+                assert_eq!(find(key, primary, mac), None);
+            }
+        }
+    }
+
+    #[test]
+    fn dom_offsets_become_byte_offsets() {
+        let text = "aか😀b";
+        for (utf16, bytes) in [(0, 0), (1, 1), (2, 4), (4, 8), (5, 9), (9, 9)] {
+            assert_eq!(byte_offset(text, utf16), bytes, "{utf16}");
+        }
+        // Inside a surrogate pair, the next boundary.
+        assert_eq!(byte_offset(text, 3), 8);
+        assert_eq!(byte_offset("", 1), 0);
+    }
+
+    #[test]
+    fn software_keyboards_edit_through_beforeinput() {
+        use TextInputEvent as E;
+        let edit = |kind| input_edit(kind, None);
+        assert_eq!(
+            input_edit("insertText", Some("hi".into())),
+            Some(E::Insert("hi".into()))
+        );
+        assert_eq!(edit("insertText"), None);
+        assert_eq!(edit("deleteContentBackward"), Some(E::Backspace));
+        assert_eq!(edit("deleteWordBackward"), Some(E::BackspaceWord));
+        assert_eq!(edit("deleteHardLineForward"), Some(E::DeleteToEnd));
+        assert!(matches!(
+            edit("insertLineBreak"),
+            Some(E::Enter { repeat: false, .. })
+        ));
+        // Composition and paste have events of their own.
+        for kind in ["insertCompositionText", "insertFromPaste", "formatBold"] {
+            assert_eq!(edit(kind), None, "{kind}");
         }
     }
 

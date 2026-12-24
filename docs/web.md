@@ -50,10 +50,95 @@ inline `touch-action` and `cursor`, unless the page changed them in the
 meantime. Add `outline: none` to the canvas rule, because RXUI draws its own
 focus ring.
 
+## Tasks
+
+The `web` feature includes `tasks`, and the host runs [tasks](async.md) that views
+start. A page has one thread, so everything runs on it between browser events. A
+result wakes the page and draws a frame if it changed something.
+
+- `cx.spawn` takes a `Send` future, as on the desktop. Shared application code can use it
+  unchanged.
+- `cx.spawn_local` takes any future. Use it for one that holds a JavaScript value, such as
+  a `fetch` through `wasm_bindgen_futures::JsFuture`, because those are not `Send`. The
+  desktop `Application` does not install an executor for it.
+- `cx.spawn_blocking` runs the job in a later turn of the event loop. The page cannot draw
+  or take input until the job ends, so split long work or make it a future. A job that
+  waits for another thread never ends, and `std::fs` and `std::net` return errors.
+
+[`rxui::sleep`](async.md) works on both platforms, and its future is `Send`. Browsers add
+up to 4 ms to repeated short timers, and run the timers of a hidden page about once a second.
+
+Results are delivered for at most 4 ms at a time, so a burst of them does not hold back
+input or frames.
+
+## Input methods and software keyboards
+
+Browsers offer these only to an element that edits text. The host therefore adds a hidden
+`<input>` after the canvas and gives it the page's focus while text in the view has the
+view's focus. Otherwise the canvas has the focus. Consequences for the page:
+
+- `document.activeElement` can be that `<input>`, and `:focus` then does not match the
+  canvas. Key events come from the element with focus and bubble from there.
+- The host moves focus between the two only while one of them has it, so it never takes focus
+  from the rest of the page. Unmounting removes the `<input>`.
+- A press on the canvas cancels the browser's `mousedown` default, which would move the
+  focus back.
+
+A composition shows its preedit in the view, with the candidate window at the caret, and
+follows the [rules of the desktop](text-input.md#ime-lifecycle). Its keys, including the
+Enter or Escape that ends it, reach no key listener or shortcut. One rule differs: when the
+page or window loses focus, the browser commits the text so far instead of dropping it.
+
+A tap on a text input opens the software keyboard, and a second tap opens it again after the
+user closed it. Edits of software keyboards arrive as edits, not as keys, so key listeners
+may not see them. Selectable labels and read-only inputs open no keyboard. For a password
+input the element has `type="password"`, and the browser may remark on that in its console.
+
+## Clipboard
+
+Copy, cut, paste, undo, redo and select all work in text inputs, text areas and selectable
+labels, with Command on Apple systems and Control elsewhere. Their
+[`standard_commands`](text-input.md) handlers run first, as on the desktop, so a custom text
+client provides its own copy and receives pasted text through `on_text_insert`. The host
+reads the platform from `navigator.platform` at run time, and `Shortcut::primary` and
+`Modifiers::primary` follow it.
+
+Shortcuts and the browser's Edit menu send `copy`, `cut` and `paste` events, which carry the
+text. These need no permission.
+
+| Call | When it can fail |
+| --- | --- |
+| `cx.write_clipboard_text` in a `Copy` or `Cut` handler started by the shortcut | Never |
+| `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text |
+| `cx.write_clipboard_text` elsewhere, and Copy or Cut in one of the view's own menus | Without a click or key press just before it, or outside HTTPS and localhost |
+| `cx.read_clipboard_text` elsewhere | Always, because a browser makes the page wait |
+| `web::read_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, and when the user refuses. Browsers may ask first. |
+
+A browser reports a refused write only later. `cx.write_clipboard_text` returns `Ok` then,
+and the host writes the refusal to `console.error`. Start `read_clipboard_text` with
+`cx.spawn_local`, because its future is not `Send`.
+
+A keymap that binds the platform's paste shortcut to `Paste` itself runs the handler before
+the browser sends the event, so the text is not there yet. Leave copy, cut and paste out of
+the keymap. The browser keeps the close and quit shortcuts.
+
+## Theme
+
+The view starts in `ThemeMode::System`: it follows `prefers-color-scheme`,
+`prefers-contrast` and `forced-colors`, also when they change later.
+`prefers-reduced-motion` sets the runtime's reduce-motion preference.
+`WebCanvas::theme` fixes a theme instead.
+
+Views change it as on the desktop, with `cx.set_theme`, `cx.set_theme_mode` and
+`cx.set_theme_set`, and read it with `cx.theme`, `cx.theme_mode` and
+`cx.system_preferences`. A theme from `cx.set_theme` stays until `cx.set_theme_mode`. These
+methods return `WebError` here and `ApplicationError` on the desktop.
+
 ## Running the example
 
-[`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, a check
-box, a slider driving an animated meter, a text field and a scrolling list.
+[`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, check
+boxes, a task, a theme change, a slider driving an animated meter, a text field and a
+scrolling list.
 
 Run these commands from the RXUI workspace root. The `wasm-bindgen` CLI
 must match the crate in `Cargo.lock`. This installs the matching version
@@ -75,9 +160,10 @@ Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled. Build with
 `--features webgl` instead of `--features web` for browsers without it.
 For deployment outside localhost, serve the page over HTTPS.
 
-The example is 5.2 MB, or 1.7 MB with gzip. For a smaller download, set `lto = "fat"`,
+The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,
 `codegen-units = 1` and `opt-level = "s"` in the release profile and run `wasm-opt -Os`
-on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
+on the output of `wasm-bindgen`. That gave 3.1 MB, or
+1.3 MB with gzip, when the example was 5.2 MB. Avoid
 `strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm features. See
 [build time and binary size](performance/build.md#browser).
 
@@ -98,8 +184,8 @@ In MB for `web_canvas` in the default release profile, after `wasm-bindgen`:
 
 | Features | Size | gzip |
 | --- | --- | --- |
-| `web` | 5.30 | 1.72 |
-| `webgl` | 9.32 | 2.88 |
+| `web` | 5.53 | 1.79 |
+| `webgl` | 9.55 | 2.95 |
 
 A page with text, boxes, shadows, scrolling under rounded clips, images, paths, gradients,
 a `Trace`, markers, a group with opacity and a framebuffer with MSAA looks the same both
@@ -120,6 +206,7 @@ These limits remain with WebGL2:
 | --- | --- |
 | Rendering | WebGPU, or WebGL2 with the `webgl` feature, through `rxui-draw`'s managed surface. Colors are sRGB in both. The clear color is the theme background. |
 | Size and scale | The CSS size and `devicePixelRatio` are read each frame. A `ResizeObserver` and the window `resize` event request that frame. The buffer is clamped to the device's texture limit. |
+| Device loss | The host requests a new device, builds its surface and painter again and draws. The view keeps its state and takes input meanwhile. While the browser has no device, the host tries again after 0.5 s, then waits twice as long each time, up to 30 s. The first failure goes to `console.error`. Custom painters start with a new state, as `UiPainter` owns it. The canvas stays with WebGPU or WebGL2 as chosen at mount. With WebGL2 the host waits until the browser restores the context; it then deletes the old objects, for which browsers log warnings once. |
 | Redraw on demand | One `requestAnimationFrame` per change. An idle page requests none. Animations request frames until they settle. |
 | Collapsed canvas | A drawing buffer with a zero side draws nothing and routes no pointer, wheel or key input. That includes a nonzero CSS size that rounds to zero device pixels. Blur and pointer cancellation still apply, and a pointer release cancels the gesture without activating anything. The caret blink stops and restarts with the caret shown when the canvas has pixels again. |
 | Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and, while the canvas has pixels, the 500 ms caret blink. |
@@ -129,8 +216,10 @@ These limits remain with WebGL2:
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
 | Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
+| Input methods | Composition with preedit, and software keyboards. See [input methods](#input-methods-and-software-keyboards). |
+| Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
-| Theme | `prefers-color-scheme` picks light or dark once at mount unless `WebCanvas::theme` is set. |
+| Theme | The view follows the browser's preferences until the application chooses a theme. See [theme](#theme). |
 
 ## What is missing
 
@@ -139,25 +228,10 @@ These limits remain with WebGL2:
   `web_canvas` example does.
 - **Accessibility.** No DOM mirror or AccessKit web adapter exists, so screen
   readers see an empty canvas.
-- **Input methods.** Composition events are not handled. Keys pressed during a
-  composition go to the browser, including the Enter or Escape that ends it. They
-  run no key listener, shortcut, overlay dismissal or control default, and the
-  host does not cancel their browser default. There is no hidden text field, so
-  composed text is not inserted and software keyboards on phones do not open.
-- **Native editing commands.** Copy, cut, paste, select all, undo and redo have
-  no key bindings on the web, and the host provides no clipboard service. A
-  shortcut that an application's keymap binds to its own command does dispatch, as
-  on the desktop.
-- **Tasks.** The host installs no executor and no `Promise` adapter. Run futures
-  with `wasm_bindgen_futures::spawn_local` and bring results back with
-  `WebApp::update`.
-- **Windows and native services.** `cx.open_window`, `cx.set_theme`, native menus,
+- **Windows and native services.** `cx.open_window`, `cx.set_window_theme`, native menus,
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.
-- **Theme following.** The theme does not track later `prefers-color-scheme`,
-  contrast or accent changes.
-- **Device loss.** A lost device or surface is reported to `console.error` and
-  drawing stops until the page reloads.
+- **Accent color.** Browsers do not report the system accent, so the theme keeps its own.
 - **Focus leaving the canvas.** Tab wraps inside the view and never moves to the
   next page element.
 - **Key state on blur.** Keys held while the canvas loses focus get no release.
@@ -165,9 +239,25 @@ These limits remain with WebGL2:
   measured from the padding edge. Give the canvas no border or padding.
 - **Secondary touches** and gestures on a touch screen, such as pinch, are ignored.
 
+## Frame time
+
+Measured once on 24 December 2026 with the release build of the example in headless Chromium
+156, on an M5 Max that was also running other builds, at 1280 × 820 and a pixel ratio of 2.
+The numbers are the time inside the animation frame callback, so they leave out the browser's
+own work and the GPU.
+
+| Case | Frames | Median | 95th percentile | Longest |
+| --- | ---: | ---: | ---: | ---: |
+| Meter animation after a slider change | 508 | 0.41 ms | 0.59 ms | 0.91 ms |
+| Scrolling the list | 823 | 0.27 ms | 0.32 ms | 0.85 ms |
+
+Headless Chromium runs at 60 Hz, and no animation frame came late. An idle page drew none in
+1.5 s.
+
 ## Tested browsers
 
 The example has been tried in headless Chromium 156 and in the WebKit 27.2 build of
 Playwright. WebGL2 has been tried on macOS in headless Chromium 159 and Firefox 157.
-Firefox logs hints about upload speed there. Safari, phones, and browsers on Windows and
-Linux are untested.
+Firefox logs hints about upload speed there. Composition was tested in Chromium with
+synthetic events only, and touch with emulated taps. Real input methods, Safari, phones, and
+browsers on Windows and Linux are untested.

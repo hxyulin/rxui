@@ -12,6 +12,20 @@ version may contain breaking changes. The independently versioned
   adapter. The download grows by 1.2 MB with gzip. See
   [docs/web.md](docs/web.md#browsers-without-webgpu).
 - Gradients, polylines, markers and `Trace` work on devices without storage buffers.
+- The browser host runs tasks: `cx.spawn`, `cx.spawn_local` and `cx.spawn_blocking` work in
+  a view on a canvas, and their results draw a frame. The `web` feature now includes `tasks`.
+- `rxui::sleep` works in the browser host too.
+- The browser host copies, cuts, pastes, selects all, undoes and redoes in text, through the
+  shortcuts and the view's own menus. Views can call `cx.write_clipboard_text`, and
+  `cx.read_clipboard_text` during a paste. `web::read_clipboard_text` reads at other times.
+- Input methods and software keyboards work in the browser host, through a hidden `<input>`
+  that has the page's focus while text in the view is focused.
+- The browser host replaces a lost graphics device and draws again. Before, drawing stopped
+  until the page was loaded again.
+- `cx.set_theme`, `cx.set_theme_mode`, `cx.set_theme_set` and the matching getters work in the
+  browser host. Without a chosen theme, the view follows later changes of the browser's color
+  scheme and contrast, and of its reduced motion preference.
+- `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
 
 ### Changed
 

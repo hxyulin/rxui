@@ -17,12 +17,15 @@ pub struct Modifiers {
 impl Modifiers {
     /// Conventional command modifier: Command on macOS, Control elsewhere.
     pub fn primary(self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.meta
-        } else {
-            self.control
-        }
+        if apple() { self.meta } else { self.control }
     }
+}
+/// Whether shortcuts follow Apple's conventions. A browser knows this only at run time.
+pub(crate) fn apple() -> bool {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    return crate::web::apple();
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    cfg!(target_os = "macos")
 }
 /// Mouse buttons RXUI routes.
 ///

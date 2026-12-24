@@ -377,13 +377,15 @@ pub use standard::{Table, TableColumn, TableResizeEvent, TableSort, table, table
 pub use tabs::{
     Tab, TabActivation, TabChangeEvent, TabCloseEvent, TabContentPolicy, Tabs, tab, tabs,
 };
+#[cfg(all(feature = "tasks", not(target_arch = "wasm32")))]
+pub use tasks::ThreadPoolExecutor;
+#[cfg(all(feature = "tasks", any(feature = "web", not(target_arch = "wasm32"))))]
+pub use tasks::sleep;
 #[cfg(feature = "tasks")]
 pub use tasks::{
     BackgroundFuture, BlockingJob, LocalFuture, LocalTask, LocalTaskExecutor, SpawnError, Task,
     TaskError, TaskExecutor, TaskResult, TaskScope,
 };
-#[cfg(all(feature = "tasks", not(target_arch = "wasm32")))]
-pub use tasks::{ThreadPoolExecutor, sleep};
 #[cfg(feature = "layout")]
 pub use testing::{FixedMeasure, TestUi};
 #[cfg(feature = "layout")]
