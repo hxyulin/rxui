@@ -40,13 +40,15 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
 
 mod geometry;
+mod local_executor;
 pub use geometry::WindowGeometry;
+use local_executor::LocalExecutor;
 mod pointer;
 mod preferences;
 pub use pointer::{PointerLock, PointerLockState};
@@ -1642,9 +1644,23 @@ impl Application {
             proxy: proxy.clone(),
             state: wake_state.clone(),
         };
-        runtime.configure_tasks(executor, move || {
-            let _ = proxy.send_event(Wake::Tasks);
+        runtime.configure_tasks(executor, {
+            let proxy = proxy.clone();
+            move || {
+                let _ = proxy.send_event(Wake::Tasks);
+            }
         })?;
+        let local_queued = Arc::new(AtomicBool::new(false));
+        let wake_local = {
+            let queued = local_queued.clone();
+            move || {
+                if !queued.swap(true, Ordering::AcqRel) {
+                    let _ = proxy.send_event(Wake::LocalTasks);
+                }
+            }
+        };
+        let local_executor = Rc::new(LocalExecutor::new(wake_local.clone()));
+        runtime.configure_local_tasks(local_executor.clone(), wake_local)?;
         let commands = Rc::new(Commands::new(runtime.inner.id));
         *commands.wake.borrow_mut() = Some(wake);
         *commands.theme.borrow_mut() = self.theme;
@@ -1672,6 +1688,8 @@ impl Application {
             system_fonts: self.system_fonts,
             installed_fonts,
             wake_state,
+            local_executor,
+            local_queued,
             tasks_behind: false,
             active: false,
             error: self.error,
@@ -1765,7 +1783,7 @@ const WAKE_IDLE: u8 = 0;
 /// Sent, and the callback has not started.
 const WAKE_QUEUED: u8 = 1;
 const WAKE_EXITED: u8 = 2;
-/// UI-thread time for one batch of task results, under half a 120 Hz frame.
+/// UI-thread time for one batch of local futures or of task results, under half a 120 Hz frame.
 const TASK_BUDGET: Duration = Duration::from_millis(4);
 enum Wake {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
@@ -1789,7 +1807,10 @@ enum Wake {
         any(target_os = "macos", target_os = "windows")
     ))]
     Menu(muda::MenuEvent),
+    /// Results of tasks are ready.
     Tasks,
+    /// Futures of `cx.spawn_local` can continue, or have results.
+    LocalTasks,
     Accessibility(accesskit_winit::Event),
 }
 impl From<accesskit_winit::Event> for Wake {
@@ -1926,6 +1947,9 @@ struct Host<'a> {
     installed_fonts: Option<InstalledFonts>,
     /// Shared with every `ApplicationWakeHandle`.
     wake_state: Arc<AtomicU8>,
+    local_executor: Rc<LocalExecutor>,
+    /// A `Wake::LocalTasks` is on its way.
+    local_queued: Arc<AtomicBool>,
     /// The last batch of task results ran out of time; its wake is queued.
     tasks_behind: bool,
     active: bool,
@@ -2952,6 +2976,14 @@ impl Handler for Host<'_> {
                 self.tasks_behind = false;
                 self.progress(cx, None)
             }
+            Wake::LocalTasks => {
+                // Cleared first: a wake from here on sends another event.
+                self.local_queued.swap(false, Ordering::AcqRel);
+                if !self.commands.exited.get() {
+                    self.local_executor.run(TASK_BUDGET);
+                }
+                self.progress(cx, None)
+            }
             Wake::Preferences(preferences) => {
                 let preferences = SystemPreferences {
                     // Keep winit's appearance where the portal has none.
@@ -3288,6 +3320,7 @@ impl Handler for Host<'_> {
             self.runtime.update(hook);
             self.runtime.flush()?;
         }
+        self.local_executor.close();
         self.runtime.synchronize();
         Ok(())
     }

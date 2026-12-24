@@ -3,8 +3,8 @@
 Tasks need the `tasks` feature, which `native` and `web` include. The native `Application`
 and the [browser canvas host](web.md#tasks) supply an executor and wake the event loop.
 Without a host, the runtime creates no workers until a host
-configures execution. A custom host can also run futures and results that are not `Send`; see
-[thread-local tasks](#portable-thread-local-tasks).
+configures execution. Futures and results that are not `Send` run on the UI thread; see
+[thread-local tasks](#thread-local-tasks).
 
 ## Work and completion
 
@@ -189,16 +189,24 @@ explicitly. Wake messages carry no data and each successful call schedules a
 send one batch per wake. The service owns its timer, cancellation and shutdown;
 RXUI supplies UI-thread delivery and event-loop wakeup, without installing Tokio.
 
-## Portable thread-local tasks
+## Thread-local tasks
 
-The `tasks` feature also provides an explicit local executor boundary with the same signatures
-on native and wasm. `LocalFuture` is a boxed `'static` future without `Send`. Implement
-`LocalTaskExecutor::spawn_local(LocalFuture)` and install it once with
+`cx.spawn_local` runs a future that is not `Send` on the UI thread, with the same signature
+on the desktop and in a browser. Both hosts install an executor for it. The future shares
+the thread with input and frames, so it must not block or compute for long. Use `cx.spawn`
+or `cx.spawn_blocking` for that.
+
+The native `Application` polls a future only after something wakes it, from any thread. The
+wake goes through the event loop, so an idle application stays asleep. Each turn of the event
+loop polls a woken future at most once and starts no further one after 4 ms. When the
+application ends, it drops the unfinished futures on the UI thread, after the `exiting` hook.
+The [browser canvas host](web.md#tasks) uses the page's own event loop.
+
+A custom host supplies the executor. `LocalFuture` is a boxed `'static` future without
+`Send`. Implement `LocalTaskExecutor::spawn_local(LocalFuture)` and install it once with
 `Runtime::configure_local_tasks(Rc<dyn LocalTaskExecutor>, wake)`. The wake closure may
 capture `Rc` and must schedule a later host turn, never call `poll_tasks` inline. Local-only
-runtimes need no background executor. The native `Application` configures only background
-execution; local configuration and executor driving are the custom host's responsibility. The
-[browser canvas host](web.md#tasks) installs both, on the page's one thread.
+runtimes need no background executor.
 
 `AppContext::spawn_local` / `try_spawn_local` and the corresponding `Context<T>`
 methods accept non-Send futures **and** non-Send results. They mirror the

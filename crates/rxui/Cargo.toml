@@ -372,6 +372,11 @@ harness = false
 required-features = ["native"]
 
 [[test]]
+name = "native_local_tasks"
+harness = false
+required-features = ["native"]
+
+[[test]]
 name = "native_window_actions"
 harness = false
 required-features = ["native"]

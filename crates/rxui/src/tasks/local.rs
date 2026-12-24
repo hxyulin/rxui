@@ -169,7 +169,7 @@ impl Runtime {
     /// Installs a local executor and non-Send completion notification once,
     /// independently of background configuration. The wake callback must schedule
     /// a later host turn, never run poll_tasks inline. This does not drive the
-    /// executor. Application does not automatically configure local execution.
+    /// executor. `Application` and the browser host configure local execution themselves.
     pub fn configure_local_tasks(
         &mut self,
         executor: Rc<dyn LocalTaskExecutor>,
