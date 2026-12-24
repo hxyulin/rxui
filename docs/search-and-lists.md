@@ -179,7 +179,8 @@ where it moved.
 
 The items closure runs for every item on each description, to collect the keys
 and labels that keyboard input needs. Use [`virtual_list`](virtual-lists.md)
-directly for very large sets.
+directly for very large sets, or a [`table`](tables.md), which asks for the visible
+rows only.
 
 [`virtual_tree`](virtual-trees.md) shares the selection model: `SelectionMode`,
 the anchor, Shift ranges, Primary toggles and type-ahead behave the same in both.

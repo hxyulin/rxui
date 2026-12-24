@@ -1024,6 +1024,18 @@ fn describe(node: &mut Node, semantic: &SemanticNode<'_>) {
     if let Some(index) = semantic.column_index {
         node.set_column_index(index);
     }
+    if let Some(count) = semantic.row_count {
+        node.set_row_count(count);
+    }
+    if let Some(count) = semantic.column_count {
+        node.set_column_count(count);
+    }
+    if let Some(direction) = semantic.sort_direction {
+        node.set_sort_direction(match direction {
+            crate::SortDirection::Ascending => accesskit::SortDirection::Ascending,
+            crate::SortDirection::Descending => accesskit::SortDirection::Descending,
+        });
+    }
     if let Some(size) = semantic.set_size {
         node.set_size_of_set(size);
     }

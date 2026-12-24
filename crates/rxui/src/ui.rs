@@ -4872,6 +4872,9 @@ impl Ui {
         Some(crate::SemanticNode {
             row_index: properties.and_then(|p| p.row_index),
             column_index: properties.and_then(|p| p.column_index),
+            row_count: properties.and_then(|p| p.row_count),
+            column_count: properties.and_then(|p| p.column_count),
+            sort_direction: properties.and_then(|p| p.sort_direction),
             set_size: properties.and_then(|p| p.set_size),
             position_in_set: properties.and_then(|p| p.position_in_set),
             viewport_overlay: self.is_overlay(id),

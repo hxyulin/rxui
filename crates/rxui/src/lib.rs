@@ -310,7 +310,7 @@ pub use selection::{OpenEvent, SelectionMode};
 #[cfg(feature = "layout")]
 pub use semantics::{
     AccessibilityHandle, AccessibleText, Checked, LineGeometry, LinePosition, LivePoliteness,
-    NumericValue, SemanticAction, SemanticLink, SemanticNode, SemanticRole,
+    NumericValue, SemanticAction, SemanticLink, SemanticNode, SemanticRole, SortDirection,
 };
 #[cfg(feature = "layout")]
 pub use standard::{
@@ -340,6 +340,8 @@ pub use standard::{
 };
 #[cfg(feature = "layout")]
 pub use standard::{MenuPopover, context_menu, menu_bar, menu_button, menu_popover};
+#[cfg(feature = "layout")]
+pub use standard::{Table, TableColumn, TableResizeEvent, TableSort, table, table_keyed};
 #[cfg(feature = "layout")]
 pub use tabs::{
     Tab, TabActivation, TabChangeEvent, TabCloseEvent, TabContentPolicy, Tabs, tab, tabs,
@@ -484,6 +486,9 @@ pub mod prelude {
     pub use crate::{
         Menu, MenuBar, MenuItem, MenuPopover, NativeMenuRole, context_menu, menu_bar, menu_button,
         menu_popover,
+    };
+    pub use crate::{
+        SortDirection, Table, TableColumn, TableResizeEvent, TableSort, table, table_keyed,
     };
     pub use crate::{
         TextEditingCapture, TextEditingError, TextEditingHandle, TextEditingIdentity,

@@ -179,7 +179,8 @@ cargo run -p rxui --example gallery --features native --locked
 
 `combobox` filters and ranks items as the user types, for quick open and command
 palettes, and `list_view` is a selectable, virtualized list; see
-[search and lists](search-and-lists.md).
+[search and lists](search-and-lists.md). `table` shows rows under a header, with columns
+that can be sorted and resized; see [tables](tables.md).
 
 `field` labels a control and shows help or error text, `number_field` edits a
 number with a stepper, and `disclosure` reveals a group of settings. `callout`

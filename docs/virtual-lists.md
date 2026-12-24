@@ -80,9 +80,9 @@ resources. Rows leaving overscan unmount; removed focus/capture is released and
 stale semantic identities are rejected. Scrolling back creates a new placement for
 that row. Persistent row state, selection and data belong in application entities.
 Offscreen editors are not pinned and pending capture is not kept indefinitely.
-Virtual tables and automatic keyboard navigation to unmounted rows are not
-implemented: keep the selection in application state and call a reveal method when
-it moves.
+Keyboard navigation to unmounted rows is not automatic: keep the selection in
+application state and call a reveal method when it moves.
+[`list_view`](search-and-lists.md#list-views) and [`table`](tables.md) do both.
 
 ## Variable heights
 

@@ -89,7 +89,7 @@ themselves with roles and state builders:
 | ComboBox | `accessibility_expanded(open)`, `accessibility_value(current choice)` |
 | ListBox, ListBoxOption | `accessibility_multiselectable(bool)` on the list; `accessibility_selected(selected)`, `accessibility_position_in_set(index)` and `accessibility_set_size(count)` on options |
 | Tree, TreeItem | `accessibility_level(depth)`, `accessibility_expanded(open)` on items |
-| Table, TableRow, TableCell, ColumnHeader | none |
+| Table, TableRow, TableCell, ColumnHeader | `accessibility_row_index(index)` on rows and cells, `accessibility_column_index(index)` on cells and headers |
 
 `accessibility_invalid(true)` publishes an invalid value on any control, and draws
 a text input's or button's border in `Danger`; [fields](forms-and-feedback.md#fields)
@@ -203,6 +203,9 @@ describe a table. Set `accessibility_row_index` on rows and cells, and
 `accessibility_column_index` on cells. Both indices start at zero and describe
 logical positions, including rows and columns outside a virtualized viewport.
 The semantic snapshot and AccessKit publication preserve these indices.
+[`table`](tables.md) sets the roles and indices, and publishes the number of all rows and
+columns and the sort direction of its headers, as `SemanticNode::row_count`,
+`column_count` and `sort_direction`.
 
 `AccessKitTree` owns one placement's translation/publication cache and no window or
 GPU. Construct a separate cache for each Ui. `update(&ui, title, scale)` requires

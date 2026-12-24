@@ -251,6 +251,11 @@ name = "animation_window"
 required-features = ["native"]
 
 [[bench]]
+name = "table"
+harness = false
+required-features = ["layout"]
+
+[[bench]]
 name = "virtual_list"
 harness = false
 required-features = ["layout"]

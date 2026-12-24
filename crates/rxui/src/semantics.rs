@@ -138,6 +138,14 @@ impl From<bool> for Checked {
         if value { Self::True } else { Self::False }
     }
 }
+/// Order of a table's rows by one column, ascending or descending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortDirection {
+    /// Smallest value first.
+    Ascending,
+    /// Largest value first.
+    Descending,
+}
 /// Numeric value of a slider, progress indicator or other adjustable element.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NumericValue {
@@ -248,6 +256,9 @@ pub(crate) struct Properties {
     pub orientation: Option<crate::Axis>,
     pub row_index: Option<usize>,
     pub column_index: Option<usize>,
+    pub row_count: Option<usize>,
+    pub column_count: Option<usize>,
+    pub sort_direction: Option<SortDirection>,
 }
 /// Borrowed semantic snapshot for one retained element. It includes offscreen
 /// scroll children, but excludes display:none and accessibility-hidden subtrees.
@@ -259,6 +270,13 @@ pub struct SemanticNode<'a> {
     pub row_index: Option<usize>,
     /// Zero-based column index within a semantic table.
     pub column_index: Option<usize>,
+    /// Number of data rows of a [`crate::table`], including unmounted ones.
+    pub row_count: Option<usize>,
+    /// Number of columns of a [`crate::table`].
+    pub column_count: Option<usize>,
+    /// Order of the rows by this column header's column, absent if they are not sorted
+    /// by it.
+    pub sort_direction: Option<SortDirection>,
     /// Total number of items, including unmounted virtual rows, on a list container.
     pub set_size: Option<usize>,
     /// Zero-based logical index of a mounted list item within the total set.

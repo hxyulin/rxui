@@ -48,6 +48,7 @@ mod segmented;
 mod select;
 mod slider;
 mod small;
+mod table;
 mod toggle;
 mod toolbar;
 mod tooltip;
@@ -74,6 +75,7 @@ pub use segmented::{Segmented, segmented};
 pub use select::{Select, select, select_keyed};
 pub use slider::{Slider, SliderEvent, SliderPhase, slider};
 pub use small::{Badge, Separator, Tone, badge, kbd, separator};
+pub use table::{Table, TableColumn, TableResizeEvent, TableSort, table, table_keyed};
 pub use toggle::{Toggle, checkbox, switch};
 pub use toolbar::{ToggleButton, ToggleContent, Toolbar, toggle_button, toolbar};
 pub use tooltip::tooltip;
@@ -96,6 +98,8 @@ mod matcher_tests;
 mod menu_tests;
 #[cfg(test)]
 mod small_tests;
+#[cfg(test)]
+mod table_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

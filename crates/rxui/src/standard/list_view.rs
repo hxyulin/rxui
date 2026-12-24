@@ -20,7 +20,7 @@ use web_time::Instant;
 /// row's key and the range anchor. [`ListView`] proposes changes as
 /// [`ListSelectionEvent`]s; store the proposed selection to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ListSelection(Selection);
+pub struct ListSelection(pub(super) Selection);
 impl ListSelection {
     /// An empty selection. The first row is active until a row is chosen.
     pub fn new(mode: SelectionMode) -> Self {

@@ -135,6 +135,12 @@ version may contain breaking changes. The independently versioned
 - Standard controls such as `Slider`, `Select` and `Badge` have `width_percent`,
   `max_width`, `flex_shrink`, `align_self` and the margin builders.
 - `AlignItems`, `AlignSelf` and `JustifyContent` at the crate root and in the prelude.
+- `table`: rows under a header that stays in place, for logs, parameters, files and other
+  long lists. Columns have fixed or filling widths and can be sorted and resized. Rows can
+  be selected and opened as in a list view. Only visible rows are described. See
+  [docs/tables.md](docs/tables.md).
+- `SemanticNode::row_count`, `column_count` and `sort_direction`, published through
+  AccessKit.
 
 ### Changed
 
