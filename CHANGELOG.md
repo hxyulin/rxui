@@ -24,6 +24,8 @@ version may contain breaking changes. The independently versioned
   that has the page's focus while text in the view is focused.
 - The browser host replaces a lost graphics device and draws again. Before, drawing stopped
   until the page was loaded again.
+- `TextRenderer::prepare_together` generates the glyphs that several texts lack together, and
+  `prepare_cached_text` prepares a text only if it needs no new glyph.
 - `cx.set_theme`, `cx.set_theme_mode`, `cx.set_theme_set` and the matching getters work in the
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
@@ -72,6 +74,11 @@ version may contain breaking changes. The independently versioned
 - Texts and boxes with clips of their own share GPU draws where the clips cut nothing, as
   in the cells of a table. Stroked icons no longer separate the texts around them. The
   dashboard example needs 31 GPU draws instead of 70, and the gallery 15% to 36% fewer.
+- Frames with many new glyphs are shorter, such as the first frame, a change of scale or the
+  first Chinese text. RXUI generates the new glyphs of a frame on up to six threads when there
+  are enough of them, and uploads them together. The text is complete in the same frame. On
+  an M5 Max, a new scale of the gallery prepares in 1.4 ms instead of 5.7 ms, and 500 Chinese
+  characters in 4.3 ms instead of 14 ms. The browser host stays on one thread.
 - The browser host keeps a key from the browser only if the key did something in the view or
   a listener called `prevent_default`. Before, any key listener that ran stopped the
   browser's own shortcuts and dead keys. Call `prevent_default` for keys that would scroll
@@ -96,6 +103,7 @@ version may contain breaking changes. The independently versioned
   paints its border.
 - Text that does not wrap no longer loses its first word when that word runs against the
   direction of the paragraph, such as a number before Hebrew or Arabic.
+- On macOS, new glyphs could rarely appear with a damaged square of up to 16 by 16 pixels.
 - `Icon::ELLIPSIS`, `Icon::ELLIPSIS_VERTICAL` and other dots that are stroked as wide as
   they are no longer fail to prepare at large sizes, such as 40 points at a scale of 2.
 
