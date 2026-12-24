@@ -461,33 +461,19 @@ impl AccessKitTree {
         if !same_elements {
             self.track(ui, &order);
         }
-        let same_scale = self.scale == scale;
         let modal = ui.semantic_modal();
-        let same_modal = self.modal == modal;
-        let mut changed = Vec::new();
-        let mut focused_link = None;
-        let root_id = NodeId(0);
-        let mut root = Node::new(Role::Window);
-        root.set_label(title);
-        let size = key.viewport.unwrap_or([0.; 2]);
-        root.set_bounds(rect(
-            crate::Bounds {
-                x: 0.,
-                y: 0.,
-                width: size[0],
-                height: size[1],
-            },
+        let mut pass = Pass {
+            ui,
             scale,
-        ));
-        root.set_children(
-            order
-                .iter()
-                .filter(|id| ui.semantic_root(**id))
-                .map(|id| self.ids[id])
-                .collect::<Vec<_>>(),
-        );
-        root.set_clips_children();
-        publish(&mut self.nodes, &mut changed, root_id, root);
+            same_scale: self.scale == scale,
+            same_modal: self.modal == modal,
+            same_elements,
+            link_geometry: [key.geometry, key.layouts],
+            changed: Vec::new(),
+            focused_link: None,
+        };
+        let root = self.window_node(&pass, title, key.viewport, &order);
+        publish(&mut self.nodes, &mut pass.changed, ROOT, root);
         for &element in &order {
             let base = match ui.semantic_base(element) {
                 Ok(base) => base,
@@ -497,347 +483,28 @@ impl AccessKitTree {
                     return Err(error);
                 }
             };
-            if same_scale
-                && same_modal
-                && base.plain
-                && self.versions.get(&element).is_some_and(|v| v.base == base)
-                && (same_elements || self.children_current(ui, element))
-            {
+            if self.base_current(&pass, element, &base) {
                 continue;
             }
             let semantic = ui.semantic_node(element).expect("visible element");
-            let id = self.ids[&element];
-            let origin = base.origin;
-            let clipped = base.clipped;
-            let relationships = [
-                semantic.labelled_by,
-                semantic.controls,
-                semantic.active_descendant,
-            ]
-            .map(|target| target.filter(|id| self.published(*id).is_some()));
-            let version = NodeVersion {
-                base,
-                text_scroll_x: semantic.text_scroll_x,
-                selection: semantic.selection,
-                range: semantic.range,
-                flags: [
-                    semantic.disabled,
-                    semantic.read_only,
-                    semantic.focusable,
-                    semantic.activatable,
-                    semantic.editable,
-                    semantic.adjustable,
-                    semantic.modal,
-                    semantic.invalid,
-                ],
-                relationships,
-                link_geometry: if semantic.links > 0 {
-                    [key.geometry, key.layouts]
-                } else {
-                    [0; 2]
-                },
-                text: ui.text_version(element),
-            };
-            if same_scale
-                && self.versions.get(&element) == Some(&version)
-                && self
-                    .nodes
-                    .get(&id)
-                    .is_some_and(|old| old.label() == semantic.label)
-                && (same_elements || self.children_current(ui, element))
-            {
+            let version = self.version(&pass, base, &semantic);
+            if self.version_current(&pass, &version, &semantic) {
                 continue;
             }
-            self.versions.insert(semantic.id, version);
             self.stats.built_nodes += 1;
-            let mut node = Node::new(role(semantic.role));
-            if let Some(index) = semantic.row_index {
-                node.set_row_index(index);
-            }
-            if let Some(index) = semantic.column_index {
-                node.set_column_index(index);
-            }
-            if let Some(size) = semantic.set_size {
-                node.set_size_of_set(size);
-            }
-            if let Some(index) = semantic.position_in_set {
-                node.set_position_in_set(index);
-            }
-            node.set_bounds(rect(
-                crate::Bounds {
-                    x: 0.,
-                    y: 0.,
-                    ..semantic.bounds
-                },
-                scale,
-            ));
-            node.set_transform(accesskit::Affine::translate((
-                origin[0] * f64::from(scale),
-                origin[1] * f64::from(scale),
-            )));
-            if let Some(label) = semantic.label {
-                node.set_label(label);
-            }
-            if semantic.modal {
-                node.set_modal();
-            }
-            if let Some(selected) = semantic.selected {
-                node.set_selected(selected);
-            }
-            let [labelled_by, controls, active_descendant] =
-                relationships.map(|target| target.map(|id| self.ids[&id]));
-            if let Some(label) = labelled_by {
-                node.set_labelled_by(vec![label]);
-            }
-            if let Some(target) = controls {
-                node.set_controls(vec![target]);
-            }
-            if let Some(target) = active_descendant {
-                node.set_active_descendant(target);
-            }
-            if let Some(priority) = semantic.live {
-                node.set_live(match priority {
-                    crate::LivePoliteness::Polite => accesskit::Live::Polite,
-                    crate::LivePoliteness::Assertive => accesskit::Live::Assertive,
-                });
-                node.set_live_atomic();
-            }
-            if let Some(axis) = semantic.orientation {
-                node.set_orientation(if axis == crate::Axis::Horizontal {
-                    accesskit::Orientation::Horizontal
-                } else {
-                    accesskit::Orientation::Vertical
-                });
-            }
-            if let Some(description) = semantic.description {
-                node.set_description(description);
-            }
-            if let Some(shortcut) = semantic.keyboard_shortcut {
-                node.set_keyboard_shortcut(shortcut);
-            }
-            if let Some(level) = semantic.level {
-                node.set_level(level);
-            } else if semantic.role == SemanticRole::Heading {
-                node.set_level(1);
-            }
-            if let Some(checked) = semantic.checked {
-                node.set_toggled(match checked {
-                    crate::Checked::False => accesskit::Toggled::False,
-                    crate::Checked::True => accesskit::Toggled::True,
-                    crate::Checked::Mixed => accesskit::Toggled::Mixed,
-                });
-            }
-            if let Some(expanded) = semantic.expanded {
-                node.set_expanded(expanded);
-            }
-            if let Some(numeric) = semantic.numeric_value {
-                node.set_numeric_value(f64::from(numeric.value));
-                node.set_min_numeric_value(f64::from(numeric.min));
-                node.set_max_numeric_value(f64::from(numeric.max));
-                if let Some(step) = numeric.step {
-                    node.set_numeric_value_step(f64::from(step));
-                }
-                if semantic.adjustable {
-                    node.add_action(Action::SetValue);
-                    node.add_action(Action::Increment);
-                    node.add_action(Action::Decrement);
-                }
-            }
-            node.set_children(
-                ui.semantic_children(element)
-                    .filter_map(|id| self.published(id))
-                    .collect::<Vec<_>>(),
-            );
-            if semantic.disabled {
-                node.set_disabled();
-            }
-            if semantic.read_only {
-                node.set_read_only();
-            }
-            if semantic.invalid {
-                node.set_invalid(accesskit::Invalid::True);
-            }
-            if semantic.clips_children {
-                node.set_clips_children();
-            }
-            if semantic.multiselectable {
-                node.set_multiselectable();
-            }
-            if semantic.focusable {
-                node.add_action(Action::Focus);
-            }
-            if semantic.activatable {
-                match semantic.expanded {
-                    Some(true) => node.add_action(Action::Collapse),
-                    Some(false) => node.add_action(Action::Expand),
-                    None => {}
-                }
-            }
-            if semantic.activatable {
-                node.add_action(Action::Click);
-            }
-            if let Some(range) = semantic.range {
-                node.set_numeric_value(f64::from(range.value));
-                node.set_min_numeric_value(f64::from(range.min));
-                node.set_max_numeric_value(f64::from(range.max));
-                node.set_numeric_value_step(f64::from(range.step));
-                let horizontal = if semantic.role == SemanticRole::Splitter {
-                    range.axis == crate::Axis::Vertical
-                } else {
-                    range.axis == crate::Axis::Horizontal
-                };
-                node.set_orientation(if horizontal {
-                    accesskit::Orientation::Horizontal
-                } else {
-                    accesskit::Orientation::Vertical
-                });
-                if range.read_only {
-                    node.set_read_only();
-                } else {
-                    node.add_action(Action::SetValue);
-                    node.add_action(Action::Increment);
-                    node.add_action(Action::Decrement);
-                }
-            }
-            if semantic.editable {
-                node.add_action(Action::SetValue);
-            }
-            if clipped {
-                node.add_action(Action::ScrollIntoView);
-            }
-            for axis in 0..2 {
-                if semantic.scroll_range[axis] > 0. {
-                    node.add_action(Action::SetScrollOffset);
-                    let offset = f64::from(semantic.scroll_offset[axis]) * f64::from(scale);
-                    let max = f64::from(semantic.scroll_range[axis]) * f64::from(scale);
-                    if axis == 0 {
-                        node.set_scroll_x(offset);
-                        node.set_scroll_x_min(0.);
-                        node.set_scroll_x_max(max);
-                        node.add_action(Action::ScrollLeft);
-                        node.add_action(Action::ScrollRight);
-                    } else {
-                        node.set_scroll_y(offset);
-                        node.set_scroll_y_min(0.);
-                        node.set_scroll_y_max(max);
-                        node.add_action(Action::ScrollUp);
-                        node.add_action(Action::ScrollDown);
-                    }
-                }
-            }
-            if let Some(placeholder) = semantic.placeholder {
-                node.set_placeholder(placeholder);
-            }
-            if !has_runs(&semantic) {
-                self.runs.remove(&element);
-            }
-            let old_lines = self.line_runs.remove(&element);
-            if let Some(text) = ui.accessible_text(element)
-                && let Some(version) = self.versions[&element].text.clone()
-            {
-                let mut lines = self.encode_lines(old_lines, text, &version);
-                for (run, line) in lines.runs.iter_mut().zip(lines.lines.clone()) {
-                    place_run(run, text.line_geometry(line), scale);
-                }
-                let mut children: Vec<_> = lines.runs.iter().map(|r| r.id).collect();
-                children.extend_from_slice(node.children());
-                node.set_children(children);
-                publish_runs(&mut self.nodes, &mut changed, &lines.runs);
-                if let Some(selection) = version.selection.and_then(|s| lines.selection(s)) {
-                    node.set_text_selection(selection);
-                }
-                if semantic.activatable {
-                    node.add_action(Action::SetTextSelection);
-                }
-                self.line_runs.insert(element, lines);
-            }
-            if let Some(value) = semantic.value {
-                if has_runs(&semantic) {
-                    let stale = self
-                        .runs
-                        .get(&semantic.id)
-                        .is_none_or(|run| run.revision != semantic.text_revision)
-                        && self.value_only_revisions.get(&semantic.id)
-                            != Some(&semantic.text_revision);
-                    if stale {
-                        let old = self.runs.remove(&semantic.id);
-                        self.value_only_revisions.remove(&semantic.id);
-                        match self.encode(old, value, semantic.text_revision) {
-                            Some(run) => {
-                                self.runs.insert(semantic.id, run);
-                                self.stats.prepared_text_runs += 1;
-                            }
-                            None => {
-                                self.value_only_revisions
-                                    .insert(semantic.id, semantic.text_revision);
-                            }
-                        }
-                    }
-                    if let Some(run) = self.runs.get(&semantic.id) {
-                        node.set_children(run.runs.iter().map(|r| r.id).collect::<Vec<_>>());
-                        publish_runs(&mut self.nodes, &mut changed, &run.runs);
-                        if !semantic.disabled
-                            && let Some(selection) = semantic.selection
-                            && let (Some(anchor), Some(focus)) = (
-                                run.position(selection.anchor.byte_offset),
-                                run.position(selection.focus.byte_offset),
-                            )
-                        {
-                            node.set_text_selection(accesskit::TextSelection { anchor, focus });
-                            node.add_action(Action::SetTextSelection);
-                        }
-                    } else {
-                        node.set_value(value);
-                    }
-                } else {
-                    node.set_value(value);
-                }
-            }
-            if semantic.links > 0 {
-                // Link children follow any text runs; their bounds are relative to
-                // this node, whose transform positions them.
-                let mut children = node.children().to_vec();
-                for link in ui.semantic_links(semantic.id) {
-                    let known = self.link_ids.get(&semantic.id).map_or(0, Vec::len);
-                    for _ in known..=link.index {
-                        let id = self.allocate();
-                        self.link_ids.entry(semantic.id).or_default().push(id);
-                    }
-                    let link_id = self.link_ids[&semantic.id][link.index];
-                    self.link_reverse.insert(link_id, (semantic.id, link.index));
-                    let mut link_node = Node::new(Role::Link);
-                    link_node.set_label(link.name);
-                    link_node.set_bounds(rect(
-                        crate::Bounds {
-                            x: link.bounds.x - semantic.bounds.x,
-                            y: link.bounds.y - semantic.bounds.y,
-                            ..link.bounds
-                        },
-                        scale,
-                    ));
-                    if let Some(url) = link.url {
-                        link_node.set_url(url);
-                    }
-                    if let Some(description) = link.description {
-                        link_node.set_description(description);
-                    }
-                    if link.available {
-                        link_node.add_action(Action::Focus);
-                        link_node.add_action(Action::Click);
-                    }
-                    if link.focused {
-                        focused_link = Some(link_id);
-                    }
-                    publish(&mut self.nodes, &mut changed, link_id, link_node);
-                    children.push(link_id);
-                }
-                node.set_children(children);
-            }
+            let node = self.build_node(&mut pass, &semantic, &version);
+            self.versions.insert(element, version);
+            let id = self.ids[&element];
             if let Some(old) = self.nodes.get(&id).cloned() {
                 self.drop_children(old.children(), node.children());
             }
-            publish(&mut self.nodes, &mut changed, id, node);
+            publish(&mut self.nodes, &mut pass.changed, id, node);
         }
+        let Pass {
+            mut changed,
+            focused_link,
+            ..
+        } = pass;
         let focused_link = focused_link.or_else(|| {
             key.focus
                 .zip(key.link_focus)
@@ -846,7 +513,7 @@ impl AccessKitTree {
         let focus = focused_link.unwrap_or_else(|| {
             ui.semantic_focus()
                 .and_then(|id| self.published(id))
-                .unwrap_or(root_id)
+                .unwrap_or(ROOT)
         });
         changed.sort_by_key(|(id, _)| id.0);
         let publish = full || !changed.is_empty() || focus != self.focus;
@@ -866,7 +533,7 @@ impl AccessKitTree {
             self.stats.delta_updates += 1;
         }
         let tree = full.then(|| {
-            let mut info = TreeInfo::new(root_id);
+            let mut info = TreeInfo::new(ROOT);
             info.toolkit_name = Some("RXUI".into());
             info.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
             info
@@ -877,6 +544,277 @@ impl AccessKitTree {
             tree_id: TreeId::ROOT,
             focus,
         }))
+    }
+    /// The root node, which stands for the window.
+    fn window_node(
+        &self,
+        pass: &Pass<'_>,
+        title: &str,
+        viewport: Option<[f32; 2]>,
+        order: &[ElementId],
+    ) -> Node {
+        let mut root = Node::new(Role::Window);
+        root.set_label(title);
+        let size = viewport.unwrap_or([0.; 2]);
+        root.set_bounds(rect(
+            crate::Bounds {
+                x: 0.,
+                y: 0.,
+                width: size[0],
+                height: size[1],
+            },
+            pass.scale,
+        ));
+        root.set_children(
+            order
+                .iter()
+                .filter(|id| pass.ui.semantic_root(**id))
+                .map(|id| self.ids[id])
+                .collect::<Vec<_>>(),
+        );
+        root.set_clips_children();
+        root
+    }
+    /// Whether the last node of a plain element is still right, judged without
+    /// collecting its semantics.
+    #[inline]
+    fn base_current(&self, pass: &Pass<'_>, element: ElementId, base: &Base) -> bool {
+        pass.same_scale
+            && pass.same_modal
+            && base.plain
+            && self.versions.get(&element).is_some_and(|v| v.base == *base)
+            && (pass.same_elements || self.children_current(pass.ui, element))
+    }
+    /// Everything besides children and label that the element's node depends on.
+    fn version(&self, pass: &Pass<'_>, base: Base, semantic: &SemanticNode<'_>) -> NodeVersion {
+        NodeVersion {
+            base,
+            text_scroll_x: semantic.text_scroll_x,
+            selection: semantic.selection,
+            range: semantic.range,
+            flags: [
+                semantic.disabled,
+                semantic.read_only,
+                semantic.focusable,
+                semantic.activatable,
+                semantic.editable,
+                semantic.adjustable,
+                semantic.modal,
+                semantic.invalid,
+            ],
+            relationships: [
+                semantic.labelled_by,
+                semantic.controls,
+                semantic.active_descendant,
+            ]
+            .map(|target| target.filter(|id| self.published(*id).is_some())),
+            link_geometry: if semantic.links > 0 {
+                pass.link_geometry
+            } else {
+                [0; 2]
+            },
+            text: pass.ui.text_version(semantic.id),
+        }
+    }
+    fn version_current(
+        &self,
+        pass: &Pass<'_>,
+        version: &NodeVersion,
+        semantic: &SemanticNode<'_>,
+    ) -> bool {
+        let element = semantic.id;
+        pass.same_scale
+            && self.versions.get(&element) == Some(version)
+            && self
+                .nodes
+                .get(&self.ids[&element])
+                .is_some_and(|old| old.label() == semantic.label)
+            && (pass.same_elements || self.children_current(pass.ui, element))
+    }
+    /// Builds an element's node, and publishes the text runs and links below it.
+    fn build_node(
+        &mut self,
+        pass: &mut Pass<'_>,
+        semantic: &SemanticNode<'_>,
+        version: &NodeVersion,
+    ) -> Node {
+        let mut node = Node::new(role(semantic.role));
+        let scale = pass.scale;
+        node.set_bounds(rect(
+            crate::Bounds {
+                x: 0.,
+                y: 0.,
+                ..semantic.bounds
+            },
+            scale,
+        ));
+        let origin = version.base.origin;
+        node.set_transform(accesskit::Affine::translate((
+            origin[0] * f64::from(scale),
+            origin[1] * f64::from(scale),
+        )));
+        describe(&mut node, semantic);
+        let [labelled_by, controls, active_descendant] = version
+            .relationships
+            .map(|target| target.map(|id| self.ids[&id]));
+        if let Some(label) = labelled_by {
+            node.set_labelled_by(vec![label]);
+        }
+        if let Some(target) = controls {
+            node.set_controls(vec![target]);
+        }
+        if let Some(target) = active_descendant {
+            node.set_active_descendant(target);
+        }
+        node.set_children(
+            pass.ui
+                .semantic_children(semantic.id)
+                .filter_map(|id| self.published(id))
+                .collect::<Vec<_>>(),
+        );
+        set_state_and_actions(&mut node, semantic);
+        set_numeric_range(&mut node, semantic);
+        if version.base.clipped {
+            node.add_action(Action::ScrollIntoView);
+        }
+        set_scrolling(&mut node, semantic, scale);
+        self.publish_lines(pass, &mut node, semantic, version.text.as_ref());
+        if let Some(value) = semantic.value {
+            self.publish_value(pass, &mut node, semantic, value);
+        }
+        if semantic.links > 0 {
+            self.publish_links(pass, &mut node, semantic);
+        }
+        node
+    }
+    /// Publishes the lines of an [`AccessibleText`] as the node's first children, and
+    /// forgets the text runs that the element no longer has.
+    fn publish_lines(
+        &mut self,
+        pass: &mut Pass<'_>,
+        node: &mut Node,
+        semantic: &SemanticNode<'_>,
+        version: Option<&TextVersion>,
+    ) {
+        let element = semantic.id;
+        if !has_runs(semantic) {
+            self.runs.remove(&element);
+        }
+        let old_lines = self.line_runs.remove(&element);
+        if let Some(text) = pass.ui.accessible_text(element)
+            && let Some(version) = version
+        {
+            let mut lines = self.encode_lines(old_lines, text, version);
+            for (run, line) in lines.runs.iter_mut().zip(lines.lines.clone()) {
+                place_run(run, text.line_geometry(line), pass.scale);
+            }
+            let mut children: Vec<_> = lines.runs.iter().map(|r| r.id).collect();
+            children.extend_from_slice(node.children());
+            node.set_children(children);
+            publish_runs(&mut self.nodes, &mut pass.changed, &lines.runs);
+            if let Some(selection) = version.selection.and_then(|s| lines.selection(s)) {
+                node.set_text_selection(selection);
+            }
+            if semantic.activatable {
+                node.add_action(Action::SetTextSelection);
+            }
+            self.line_runs.insert(element, lines);
+        }
+    }
+    /// Publishes a value as text runs where native selection needs them, and otherwise
+    /// on the node.
+    fn publish_value(
+        &mut self,
+        pass: &mut Pass<'_>,
+        node: &mut Node,
+        semantic: &SemanticNode<'_>,
+        value: &str,
+    ) {
+        if !has_runs(semantic) {
+            node.set_value(value);
+            return;
+        }
+        self.refresh_runs(semantic, value);
+        let Some(run) = self.runs.get(&semantic.id) else {
+            node.set_value(value);
+            return;
+        };
+        node.set_children(run.runs.iter().map(|r| r.id).collect::<Vec<_>>());
+        publish_runs(&mut self.nodes, &mut pass.changed, &run.runs);
+        if !semantic.disabled
+            && let Some(selection) = semantic.selection
+            && let (Some(anchor), Some(focus)) = (
+                run.position(selection.anchor.byte_offset),
+                run.position(selection.focus.byte_offset),
+            )
+        {
+            node.set_text_selection(accesskit::TextSelection { anchor, focus });
+            node.add_action(Action::SetTextSelection);
+        }
+    }
+    /// Encodes the value's runs if its text changed. A value that runs cannot express
+    /// is remembered by its revision and gets none.
+    fn refresh_runs(&mut self, semantic: &SemanticNode<'_>, value: &str) {
+        let stale = self
+            .runs
+            .get(&semantic.id)
+            .is_none_or(|run| run.revision != semantic.text_revision)
+            && self.value_only_revisions.get(&semantic.id) != Some(&semantic.text_revision);
+        if !stale {
+            return;
+        }
+        let old = self.runs.remove(&semantic.id);
+        self.value_only_revisions.remove(&semantic.id);
+        match self.encode(old, value, semantic.text_revision) {
+            Some(run) => {
+                self.runs.insert(semantic.id, run);
+                self.stats.prepared_text_runs += 1;
+            }
+            None => {
+                self.value_only_revisions
+                    .insert(semantic.id, semantic.text_revision);
+            }
+        }
+    }
+    /// Publishes a node per link. Link children follow any text runs; their bounds are
+    /// relative to the element's node, whose transform positions them.
+    fn publish_links(&mut self, pass: &mut Pass<'_>, node: &mut Node, semantic: &SemanticNode<'_>) {
+        let mut children = node.children().to_vec();
+        for link in pass.ui.semantic_links(semantic.id) {
+            let known = self.link_ids.get(&semantic.id).map_or(0, Vec::len);
+            for _ in known..=link.index {
+                let id = self.allocate();
+                self.link_ids.entry(semantic.id).or_default().push(id);
+            }
+            let link_id = self.link_ids[&semantic.id][link.index];
+            self.link_reverse.insert(link_id, (semantic.id, link.index));
+            let mut link_node = Node::new(Role::Link);
+            link_node.set_label(link.name);
+            link_node.set_bounds(rect(
+                crate::Bounds {
+                    x: link.bounds.x - semantic.bounds.x,
+                    y: link.bounds.y - semantic.bounds.y,
+                    ..link.bounds
+                },
+                pass.scale,
+            ));
+            if let Some(url) = link.url {
+                link_node.set_url(url);
+            }
+            if let Some(description) = link.description {
+                link_node.set_description(description);
+            }
+            if link.available {
+                link_node.add_action(Action::Focus);
+                link_node.add_action(Action::Click);
+            }
+            if link.focused {
+                pass.focused_link = Some(link_id);
+            }
+            publish(&mut self.nodes, &mut pass.changed, link_id, link_node);
+            children.push(link_id);
+        }
+        node.set_children(children);
     }
     /// Assigns identities to the elements to publish and forgets the others.
     fn track(&mut self, ui: &Ui, order: &[ElementId]) {
@@ -1060,6 +998,179 @@ impl AccessKitTree {
             }
             _ => return None,
         })
+    }
+}
+/// Identity of the window's node.
+const ROOT: NodeId = NodeId(0);
+/// What one update compares nodes against, and what it has to publish.
+struct Pass<'a> {
+    ui: &'a Ui,
+    scale: f32,
+    /// Whether these are the same as in the last update.
+    same_scale: bool,
+    same_modal: bool,
+    same_elements: bool,
+    /// Revisions that link bounds depend on.
+    link_geometry: [u64; 2],
+    changed: Vec<(NodeId, Node)>,
+    focused_link: Option<NodeId>,
+}
+/// Copies the properties an element describes itself with.
+fn describe(node: &mut Node, semantic: &SemanticNode<'_>) {
+    if let Some(index) = semantic.row_index {
+        node.set_row_index(index);
+    }
+    if let Some(index) = semantic.column_index {
+        node.set_column_index(index);
+    }
+    if let Some(size) = semantic.set_size {
+        node.set_size_of_set(size);
+    }
+    if let Some(index) = semantic.position_in_set {
+        node.set_position_in_set(index);
+    }
+    if let Some(label) = semantic.label {
+        node.set_label(label);
+    }
+    if let Some(description) = semantic.description {
+        node.set_description(description);
+    }
+    if let Some(shortcut) = semantic.keyboard_shortcut {
+        node.set_keyboard_shortcut(shortcut);
+    }
+    if let Some(placeholder) = semantic.placeholder {
+        node.set_placeholder(placeholder);
+    }
+    if let Some(priority) = semantic.live {
+        node.set_live(match priority {
+            crate::LivePoliteness::Polite => accesskit::Live::Polite,
+            crate::LivePoliteness::Assertive => accesskit::Live::Assertive,
+        });
+        node.set_live_atomic();
+    }
+    if let Some(axis) = semantic.orientation {
+        node.set_orientation(orientation(axis));
+    }
+    if let Some(level) = semantic.level {
+        node.set_level(level);
+    } else if semantic.role == SemanticRole::Heading {
+        node.set_level(1);
+    }
+}
+/// Sets the interaction state, and the actions that need no other property.
+fn set_state_and_actions(node: &mut Node, semantic: &SemanticNode<'_>) {
+    if semantic.modal {
+        node.set_modal();
+    }
+    if let Some(selected) = semantic.selected {
+        node.set_selected(selected);
+    }
+    if let Some(checked) = semantic.checked {
+        node.set_toggled(match checked {
+            crate::Checked::False => accesskit::Toggled::False,
+            crate::Checked::True => accesskit::Toggled::True,
+            crate::Checked::Mixed => accesskit::Toggled::Mixed,
+        });
+    }
+    if let Some(expanded) = semantic.expanded {
+        node.set_expanded(expanded);
+    }
+    if semantic.disabled {
+        node.set_disabled();
+    }
+    if semantic.read_only {
+        node.set_read_only();
+    }
+    if semantic.invalid {
+        node.set_invalid(accesskit::Invalid::True);
+    }
+    if semantic.clips_children {
+        node.set_clips_children();
+    }
+    if semantic.multiselectable {
+        node.set_multiselectable();
+    }
+    if semantic.focusable {
+        node.add_action(Action::Focus);
+    }
+    if semantic.activatable {
+        match semantic.expanded {
+            Some(true) => node.add_action(Action::Collapse),
+            Some(false) => node.add_action(Action::Expand),
+            None => {}
+        }
+        node.add_action(Action::Click);
+    }
+    if semantic.editable {
+        node.add_action(Action::SetValue);
+    }
+}
+/// Sets a described numeric value, then the range of a slider, scrollbar or splitter,
+/// which takes precedence.
+fn set_numeric_range(node: &mut Node, semantic: &SemanticNode<'_>) {
+    let mut adjustable = false;
+    if let Some(numeric) = semantic.numeric_value {
+        node.set_numeric_value(f64::from(numeric.value));
+        node.set_min_numeric_value(f64::from(numeric.min));
+        node.set_max_numeric_value(f64::from(numeric.max));
+        if let Some(step) = numeric.step {
+            node.set_numeric_value_step(f64::from(step));
+        }
+        adjustable = semantic.adjustable;
+    }
+    if let Some(range) = semantic.range {
+        node.set_numeric_value(f64::from(range.value));
+        node.set_min_numeric_value(f64::from(range.min));
+        node.set_max_numeric_value(f64::from(range.max));
+        node.set_numeric_value_step(f64::from(range.step));
+        // A splitter's range runs across its line.
+        node.set_orientation(orientation(match (semantic.role, range.axis) {
+            (SemanticRole::Splitter, crate::Axis::Horizontal) => crate::Axis::Vertical,
+            (SemanticRole::Splitter, crate::Axis::Vertical) => crate::Axis::Horizontal,
+            (_, axis) => axis,
+        }));
+        if range.read_only {
+            node.set_read_only();
+        } else {
+            adjustable = true;
+        }
+    }
+    if adjustable {
+        node.add_action(Action::SetValue);
+        node.add_action(Action::Increment);
+        node.add_action(Action::Decrement);
+    }
+}
+fn orientation(axis: crate::Axis) -> accesskit::Orientation {
+    match axis {
+        crate::Axis::Horizontal => accesskit::Orientation::Horizontal,
+        crate::Axis::Vertical => accesskit::Orientation::Vertical,
+    }
+}
+/// Sets the offset, limits and actions of each axis that can scroll.
+fn set_scrolling(node: &mut Node, semantic: &SemanticNode<'_>, scale: f32) {
+    let limits = |axis: usize| {
+        (semantic.scroll_range[axis] > 0.).then(|| {
+            let offset = f64::from(semantic.scroll_offset[axis]) * f64::from(scale);
+            let max = f64::from(semantic.scroll_range[axis]) * f64::from(scale);
+            (offset, max)
+        })
+    };
+    if let Some((offset, max)) = limits(0) {
+        node.add_action(Action::SetScrollOffset);
+        node.set_scroll_x(offset);
+        node.set_scroll_x_min(0.);
+        node.set_scroll_x_max(max);
+        node.add_action(Action::ScrollLeft);
+        node.add_action(Action::ScrollRight);
+    }
+    if let Some((offset, max)) = limits(1) {
+        node.add_action(Action::SetScrollOffset);
+        node.set_scroll_y(offset);
+        node.set_scroll_y_min(0.);
+        node.set_scroll_y_max(max);
+        node.add_action(Action::ScrollUp);
+        node.add_action(Action::ScrollDown);
     }
 }
 /// Whether the value is published as text runs, which support native selection.
