@@ -176,8 +176,8 @@ rxui = { version = "0.2", features = ["webgl"] }
 
 The `webgl` feature includes `web` and adds WebGL2. At mount the host asks the browser for
 a WebGPU device. It uses WebGL2 only if there is none, which also covers browsers that
-have `navigator.gpu` but no adapter. The canvas is opaque with both. If neither works, `mount` returns
-`WebError::WebGpuUnavailable` and leaves the canvas without a context.
+have `navigator.gpu` but no adapter. The canvas is opaque with both. If neither works,
+`mount` returns `WebError::WebGpuUnavailable` and leaves the canvas without a context.
 
 The download grows, because wgpu then brings its own validation and shader translation.
 In MB for `web_canvas` in the default release profile, after `wasm-bindgen`:
@@ -185,7 +185,7 @@ In MB for `web_canvas` in the default release profile, after `wasm-bindgen`:
 | Features | Size | gzip |
 | --- | --- | --- |
 | `web` | 5.53 | 1.79 |
-| `webgl` | 9.55 | 2.95 |
+| `webgl` | 9.56 | 2.95 |
 
 A page with text, boxes, shadows, scrolling under rounded clips, images, paths, gradients,
 a `Trace`, markers, a group with opacity and a framebuffer with MSAA looks the same both
