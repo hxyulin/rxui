@@ -1,9 +1,8 @@
 # Semantics and accessibility
 
-Status: portable semantic snapshots/actions are implemented with `layout`.
-The optional `accessibility` feature adds AccessKit translation. `native` includes
-that feature and manages desktop adapters through Application. State-only builds
-remain independent of layout, AccessKit, windows and graphics.
+Semantic snapshots and actions are part of `layout`. The optional `accessibility` feature adds
+AccessKit translation. `native` includes that feature and manages desktop adapters through
+Application. State-only builds remain independent of layout, AccessKit, windows and graphics.
 
 ## Application API
 
@@ -40,8 +39,8 @@ from its name and value.
 as the AccessKit keyboard shortcut rather than part of the name. The Separator
 role, used by `separator()`, publishes as AccessKit's Splitter role without a
 value or actions.
-Containers can be marked Group, Form, List or ListItem. Heading is initially
-published at level one. A role override describes an element; it does not add
+Containers can be marked Group, Form, List or ListItem. A Heading is
+published at level one unless `accessibility_level` sets another. A role override describes an element; it does not add
 button handlers, editing or focus behavior to an ordinary container.
 
 ## Labels, composite highlights and announcements
@@ -183,6 +182,10 @@ remain independent. Removed IDs are never reassigned to new elements.
 | SetValue | Propose a complete value through the existing on_change listener, normalized as typed input. |
 | SetSelection | Apply directional byte/grapheme endpoints to the expected text revision. |
 | SetLineSelection | Send directional line/byte endpoints of an [accessible text](#text-that-an-element-paints-itself) to `on_semantic_action`. |
+| Expand, Collapse | Open or close an element with an expanded state; see [below](#text-scope-and-performance-boundary). |
+| Select | Propose the selection of a tree item or another item of a collection. |
+| SetNumericValue | Set a scrollbar, or propose a value for a slider, number field or divider. |
+| FocusLink, ActivateLink | Focus or activate one [link](rich-text.md#semantics) in rich text. |
 | Scroll | Clamp absolute logical offsets to reachable container ranges. |
 | ScrollIntoView | Reveal a retained element even when it is outside the current clip. |
 
@@ -207,23 +210,20 @@ The semantic snapshot and AccessKit publication preserve these indices.
 columns and the sort direction of its headers, as `SemanticNode::row_count`,
 `column_count` and `sort_direction`.
 
-`AccessKitTree` owns one placement's translation/publication cache and no window or
-GPU. Construct a separate cache for each Ui. `update(&ui, title, scale)` requires
-prepared geometry and a finite positive DPI scale. It returns a complete initial
-TreeUpdate, a changed-node update, or None when semantics are unchanged. Nodes
-are encoded again only when their description revision, retained interaction
-state or local geometry changes. Unchanged nodes and their text runs reuse the
-previous encoding. Showing or hiding an element also rebuilds the nodes that list
-or refer to it.
-Snapshot discovery still walks the retained tree; it does not yet maintain a
-queue of changed subtrees. Its bounds
-and parent-relative transforms compose into physical window coordinates; scroll
-properties use physical units. Local positions come from layout coordinates, so
-fractional scrolling changes a content container's transform without republishing
-all descendant positions. Offscreen nodes remain available to assistive navigation.
-Input values use TextRun
-children when representable; the consumer derives the value from those children.
-This avoids duplicating whole input values in selection-only parent updates.
+`AccessKitTree` owns one placement's translation/publication cache and no window or GPU.
+Construct a separate cache for each Ui. `update(&ui, title, scale)` requires prepared geometry
+and a finite positive DPI scale. It returns a complete initial TreeUpdate, a changed-node
+update, or None when semantics are unchanged. Nodes are encoded again only when their
+description revision, retained interaction state or local geometry changes. Unchanged nodes
+and their text runs reuse the previous encoding. Showing or hiding an element also rebuilds
+the nodes that list or refer to it. Snapshot discovery still walks the retained tree; it does
+not maintain a queue of changed subtrees. Its bounds and parent-relative transforms compose
+into physical window coordinates; scroll properties use physical units. Local positions come
+from layout coordinates, so fractional scrolling changes a content container's transform
+without republishing all descendant positions. Offscreen nodes remain available to assistive
+navigation. Input values use TextRun children when representable; the consumer derives the
+value from those children. This avoids duplicating whole input values in selection-only parent
+updates.
 
 A custom host should:
 
@@ -250,11 +250,12 @@ selection indices map through cached grapheme boundaries; SetScrollOffset conver
 physical offsets back to logical units. Scroll Item moves 40 logical units;
 Scroll Page, or a directional scroll with no unit, uses the viewport dimension.
 
-The integration follows the versioned
-[AccessKit TreeUpdate contract](https://docs.rs/accesskit/0.25.1/accesskit/struct.TreeUpdate.html)
-and [accesskit_winit adapter lifecycle](https://docs.rs/accesskit_winit/0.34.1/accesskit_winit/struct.Adapter.html).
-Application uses asynchronous initial-tree requests; the platform adapter can
-supply its own temporary placeholder until the event loop publishes the real tree.
+The integration follows the versioned [AccessKit TreeUpdate
+contract](https://docs.rs/accesskit/0.25.2/accesskit/struct.TreeUpdate.html) and
+[accesskit_winit adapter
+lifecycle](https://docs.rs/accesskit_winit/0.34.3/accesskit_winit/struct.Adapter.html).
+Application uses asynchronous initial-tree requests; the platform adapter can supply its own
+temporary placeholder until the event loop publishes the real tree.
 
 Application installs one adapter per window by default, before its hidden
 window_created hook. `.accessibility(false)` disables this integration when a
@@ -294,46 +295,21 @@ so arrow keys reach the open list. An inline combobox has no actions because its
 list cannot close.
 
 For the built-in controls, per-character bounds/advances, text-range geometry, rich text
-attributes and runs per soft-wrapped visual line are not implemented yet. Shaped pointer/caret/selection geometry used
-for rendering remains available through UiPainter, but it is not yet exported as
-AccessKit character geometry. Exporting it requires revision-aligned shaped runs,
-visual-line mapping, coordinate transforms and range hit-testing contracts.
-Native value/selection support does not establish
-full screen-reader, magnifier or every text-range interaction behavior.
+attributes and runs per soft-wrapped visual line are not available. Shaped
+pointer/caret/selection geometry used for rendering is available through UiPainter, but it is
+not exported as AccessKit character geometry.
 
-Explicit metadata is allocated only when an accessibility builder is used. Native
-publication is inactive until requested. An unchanged cache update checks a small
-retained revision key; hover/capture and caret blinking cause no node/text work.
-Selection-only updates reuse the existing text encoding and publish the field
-parent without copying the text run. A meaningful semantic change currently
-examines the retained semantic tree before diffing nodes, so publication of one
-changed node is not a claim of constant-time changed-tree construction. Scroll
-geometry and initial trees also scale with retained content. See the
-[measurement report](performance/accessibility.md) for timings and scope.
+Explicit metadata is allocated only when an accessibility builder is used. Native publication
+is inactive until requested. An unchanged cache update checks a small retained revision key;
+hover/capture and caret blinking cause no node/text work. Selection-only updates reuse the
+existing text encoding and publish the field parent without copying the text run. A meaningful
+semantic change examines the retained semantic tree before diffing nodes, so publication of
+one changed node is not a claim of constant-time changed-tree construction. Scroll geometry
+and initial trees also scale with retained content. See the [measurement
+report](performance/accessibility.md) for timings and scope.
 
-## Verification
-
-Portable tests cover inferred roles/names, offscreen children, hidden subtrees,
-focus/reveal, shared listener activation, controlled normalization, revision and
-Unicode validation, removal, foreign identities, disabled/read-only state and
-scroll clamping without text/layout work. AccessKit consumer tests validate full
-and delta trees, reorder/removal/reactivation, separate placements, text-derived
-values, preedit, empty text, oversized graphemes and stale native text-run IDs.
-They also assert unchanged publication counters on hover/blink and reuse of text
-runs during selection updates.
-
-A separate macOS native probe was queried through System Events accessibility.
-Its named AXTextField and AXButtons were visible. AXPress incremented the model;
-AXValue passed through the controlled uppercase handler and returned NATIVE EDIT.
-AXPress on its close button exited cleanly. This verifies those native actions and
-adapter teardown on macOS; it is not a full VoiceOver or Windows/Linux acceptance
-pass. Existing user windows were not focused or edited during the probe.
-
-```sh
-cargo test -p rxui --all-features semantic_tests --locked
-cargo bench -p rxui --bench elements --features accessibility --locked
-cargo run -p rxui --example text_input_window --features native --locked
-```
+RXUI has not been tested in full with VoiceOver, Narrator or Orca. Test your application with
+the screen readers that you support.
 
 ## Image and composed-control names
 
@@ -355,11 +331,10 @@ is local to each placement. See [the layout contract](layout.md).
 ## Numeric range controls
 
 Scrollbars and split dividers publish a `RangeInfo` snapshot with logical values,
-min/max/step, axis and read-only state. `SemanticAction::SetNumericValue` updates
-scroll geometry or dispatches a controlled resize proposal. AccessKit adds numeric
-SetValue/Increment/Decrement actions and physical control orientation. Read-only
-ranges omit those actions. [The interaction contract](interaction.md) records the
-CPU, GPU and native action checks and the remaining screen-reader usability scope.
+min/max/step, axis and read-only state. `SemanticAction::SetNumericValue` updates scroll
+geometry or dispatches a controlled resize proposal. AccessKit adds numeric
+SetValue/Increment/Decrement actions and physical control orientation. Read-only ranges omit
+those actions. See [controlled splits](interaction.md#controlled-splits).
 
 ## Controlled tab groups
 
@@ -368,8 +343,7 @@ and live header-to-panel `controls` and panel-to-header `labelled_by` references
 Hidden panels have no semantic nodes or references. AccessKit maps these properties
 to its tab roles and relationships. Activation still uses source-window listeners,
 and `.tab_stop(false)` preserves assistive focus and activation. See
-[focus groups and controlled tabs](focus-and-tabs.md) for keyboard and lifetime
-contracts and the native/automated checks.
+[focus groups and controlled tabs](focus-and-tabs.md) for keyboard and lifetime rules.
 
 ## Virtual lists
 
@@ -382,8 +356,4 @@ assistive actions. Ordinary retained scroll containers still publish all childre
 An unmounted row has no Focus or ScrollIntoView target. Scroll actions on the
 viewport/scrollbar mount another range; applications can use `reveal_row` for a
 known data index. Indexed assistive navigation to unmounted rows and focus pinning
-are not implemented. An offscreen provider needs stable logical row identities,
-an indexed action/materialization protocol, focus lifetime rules and a bounded
-publication policy; mounted-row metadata alone does not supply those contracts.
-Metadata/consumer validation does not establish complete
-screen-reader usability for arbitrarily large lists.
+are not available.

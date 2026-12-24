@@ -35,7 +35,7 @@ windows, choose one with `--window` and its number.
 | `windows` | Running applications and their windows |
 | `tree [element]` | Roles, names, keys, bounds and state. `--all` adds plain containers |
 | `inspect <element>` | One element with its padding, border, margin, parents and problems |
-| `problems` | The [layout problems and cut off controls](inspector.md#what-it-shows) |
+| `problems` | The [layout problems and cut off controls](inspector.md#problems) |
 | `screenshot [element] -o <file.png>` | The window as the application draws it, with overlays |
 | `click <element>` | `--right`, `--middle` and `--double` change the click |
 | `type <text>` | `--into <element>` clicks it first, `--clear` replaces the value |

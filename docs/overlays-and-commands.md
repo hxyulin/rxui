@@ -445,20 +445,6 @@ menu bar, menu and menu item roles, marks and modal state are published. Custom 
 `Ui::key`'s default_prevented before text/control defaults and apply queued focus
 commands during preparation.
 
-Headless tests cover routing/availability, registration disposal/runtime checks,
-modifier/repeat/prevention, placement/focus/cancellation, nested dialogs, anchor
-scrolling and context requests. Menu tests cover lazy building, marks, shortcuts
-and captions, keys through submenus and type-ahead, the bar with keys, F10, Alt and
-the pointer, live command state and dispatch for the former focus, context menu
-placement and scope, dismissal reasons, the diagonal path into a submenu, window
-edges, assistive actions, roles and idle frames. An AccessKit consumer validates lifted coordinates
-and modal trees. A native GPU readback checks clipping/z/opacity escape, backdrop
-pixels, 4x MSAA, 2x DPI and caller viewport/scissor preservation. Native macOS
-computer-use checks exercise menus, keyboard activation, context-targeted closing,
-window/application shortcuts and modal input/focus. Temporary probe windows use
-normal attributes with background creation and are closed afterward. These are
-functional checks, not frame-pacing measurements or full screen-reader certification.
-
 Native menu bars use the same [menu description](#menus), typed actions and scopes. See
 [native menus and desktop requests](native-menus.md) for the optional Muda adapter,
 command queries, standard editing and vetoable Close/Quit.

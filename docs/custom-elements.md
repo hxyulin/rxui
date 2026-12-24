@@ -1,6 +1,6 @@
 # Custom elements
 
-Status: implemented. Measurement and hit testing need the default `layout` feature;
+Measurement and hit testing need the default `layout` feature;
 preparation and painting need `rendering`.
 
 A custom element is an application-defined leaf. It takes part in layout like a
@@ -412,16 +412,10 @@ A custom host feeds a client through the same entry point as the built-in inputs
 
 ```sh
 cargo run -p rxui --example custom_text_client_window --features native --locked
-cargo test -p rxui text_client_tests --locked
 ```
 
 The [example](../crates/rxui/examples/custom_text_client_window.rs) is a small
-editor with insert and normal modes, Tab indentation and IME composition. Headless
-tests cover routing to a focused client and its ancestors, key precedence, preedit
-and commit, every cancellation reason, Tab capture, the candidate area and that
-non-clients and built-in inputs are unaffected. A GPU test drives the native
-`WindowInput` with winit IME events. Native composition with each platform's input
-methods is not covered by these tests.
+editor with insert and normal modes, Tab indentation and IME composition.
 
 ### Crisp coverage text
 

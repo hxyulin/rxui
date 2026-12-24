@@ -168,16 +168,14 @@ The application removes the toast to accept a dismissal.
 A polite live region, which is not drawn, announces each new toast's title and
 description once. Removing toasts does not repeat an earlier announcement.
 
-## Verification
+## Limits
 
-The tests in `crates/rxui/src/standard/forms_tests.rs` and
-`crates/rxui/src/standard/feedback_tests.rs` cover label wiring, descriptions,
-the invalid state and border for every control type, number parsing, clamping,
-precision, keys, commit and revert, stepper repeats, disabled and read-only
-fields, the AccessKit SpinButton mapping, disclosure toggling, motion and
-inertness, callout paint and roles, toast expiry, pausing, stacking, input
-pass-through and the live region. The gallery's Forms and Feedback sections show
-them all:
+- The error of a field is published as the description of the control. RXUI does not
+  publish AccessKit's `error_message` relation.
+- A toast card is 360 units wide, even in a narrower window.
+
+The Forms and Feedback sections of the [gallery](../crates/rxui/examples/gallery.rs) show
+these controls:
 
 ```sh
 cargo run -p rxui --example gallery --features native

@@ -2,20 +2,14 @@
 
 The `web` feature adds `rxui::web`, a host that mounts one view on an existing
 `<canvas>` and draws it with WebGPU. The host accepts pointer and keyboard input
-and draws frames on demand. The desktop `Application` host is unchanged.
-
-The feature compiles on every target. `WebCanvas`, `WebApp` and `WebError` exist
-only on `wasm32`. Native tests also cover the DOM input translation functions.
+and draws frames on demand. The feature compiles on every target, but `WebCanvas`, `WebApp` and
+`WebError` exist only on `wasm32`.
 
 ## Mounting a view
 
-The `web` feature is unreleased. For an application beside an RXUI checkout,
-use a path dependency. Adjust the path to reach the `rxui` crate from the
-application manifest.
-
 ```toml
 [dependencies]
-rxui = { path = "../rxui/crates/rxui", features = ["web"] }
+rxui = { version = "0.2", features = ["web"] }
 ```
 
 ```rust,ignore
@@ -136,18 +130,7 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
   measured from the padding edge. Give the canvas no border or padding.
 - **Secondary touches** and gestures on a touch screen, such as pinch, are ignored.
 
-## Checks
+## Tested browsers
 
-Native tests cover the key, button, wheel, pinch, cursor and text-key translation in
-`rxui::web`. They also cover the decisions the host takes from that module: the
-drawing buffer size, the wakeup deadline without a caret, which events skip
-geometry and which keys belong to a composition. CI builds the release example
-for `wasm32-unknown-unknown` and runs Clippy on that target. The host itself
-runs only in a browser, and no automated test drives it there.
-
-The example was loaded in
-headless Chromium 156 (Metal adapter) and driven with real input events: first
-paint, mouse clicks, Enter and Space on a focused button, a slider drag, wheel
-scrolling, typing, Tab, viewport resizes, a device pixel ratio of 2 and touch taps.
-It also painted in Playwright's WebKit 27.2 build. Firefox, Safari itself, phones
-and Windows or Linux browsers are untested.
+The example has been tried in headless Chromium 156 and in the WebKit 27.2 build of
+Playwright. Firefox, Safari, phones, and browsers on Windows and Linux are untested.

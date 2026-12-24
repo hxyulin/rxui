@@ -353,17 +353,10 @@ text measurement or Taffy layout unless a view explicitly reads metrics. Split
 resizing changes layout and may reflow/measure text; retaining a pane description
 does not remove that work.
 
-All rows remain retained and scrolling refreshes tree geometry. There is no
-virtualization or constant-cost large-list guarantee. See the
-[CPU measurements](performance/interaction.md) for reproducible workloads and limits.
-The later [scrolling diagnosis](performance/scrolling.md) exercises real text,
-recording, queue submission and native accessibility publication; geometry-only
-timings do not establish a native frame budget.
-[Focus groups and controlled tabs](focus-and-tabs.md) now supply remembered
-placement-local focus, keyboard cycling, selection/close proposals and retained
-or selected-only panels. The [controlled docking tree](docking.md) composes those
-controls and adds pointer header drops with previews. Cross-native-window detach
-remains separate work.
+An ordinary scroll container keeps all of its rows, and scrolling updates their geometry. Use a
+[virtual list](virtual-lists.md) for many rows. See the
+[CPU measurements](performance/interaction.md) and the
+[scrolling measurements](performance/scrolling.md).
 
 ## Raw keyboard input and deactivation
 
@@ -406,9 +399,8 @@ variants, function keys use `Function(number)`, and other identified positions u
 `Code(String)` with winit KeyCode spelling. `Native(String)` preserves native
 unidentified codes; `Unidentified` is available to custom hosts without physical
 information. Logical Shift, Control, Alt, Super, lock keys, Insert, Pause,
-PrintScreen, ContextMenu and function keys now have typed `KeyboardKey` variants
-instead of `Other` strings. Existing `KeyEvent` literals must supply `physical_key`;
-use `Default::default()` when the host has no physical identity.
+PrintScreen, ContextMenu and function keys have typed `KeyboardKey` variants.
+A custom host without physical key information sets `physical_key` to `Default::default()`.
 
 `WindowInput` tracks physical keys and the buttons in `PointerButton::ALL`. Native deactivation drains the held state, sends key-up
 and `PointerEvent::CancelledUp` for held buttons, cancels pointer gestures and then

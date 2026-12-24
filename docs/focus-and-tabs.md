@@ -1,6 +1,5 @@
 # Focus groups and controlled tabs
 
-This stage supplies window-local focus and panel lifecycle before a docking model.
 Selection, tab order, titles and document lifetime are application data. RXUI owns
 retained placement state, keyboard routing and weak focus destinations.
 
@@ -182,14 +181,14 @@ are clamped against fresh content dimensions when shown again.
 releases the old placement/widget state and cancels mount-scoped work. Returning
 creates fresh placement identity while strong application entities retain data.
 
-Both policies use stable keys. Reordering headers/panels preserves compatible
-placement identity. Moving a panel to a different structural parent/window is not
-an identity transfer; docking reparenting and native detach remain later work.
-Shared entities share selection only when selection is stored in the shared entity.
-To keep selection per window, use separate workspace/view entities referencing
-shared document entities. Focus, caret and scroll remain placement-local.
+Both policies use stable keys. Reordering headers/panels preserves compatible placement
+identity. Moving a panel to another parent or window creates a new placement.
+[Docking](docking.md#retained-placement-boundaries) follows the same rule. Shared entities
+share selection only when selection is stored in the shared entity. To keep selection per
+window, use separate workspace/view entities referencing shared document entities. Focus,
+caret and scroll remain placement-local.
 
-## Semantics, example and checks
+## Semantics and example
 
 Portable semantics add TabList, Tab and TabPanel roles, explicit selected state,
 orientation and live header/panel associations. AccessKit publishes these roles,
@@ -202,30 +201,8 @@ Run the standalone [tabs_window example](../crates/rxui/examples/tabs_window.rs)
 cargo run -p rxui --example tabs_window --features native --locked
 ```
 
-It demonstrates editable document entities, close/new requests, retained or
-selected-only mounts, focus restoration, cycling with Escape release and shared
-windows. It has no support module or test mode. Native checks use a temporary copy
-with normal window attributes and computer use; no always-on-top setting.
-
-The macOS computer-use check exercised accessibility selection, note editing,
-switching away and back under both mounting policies, new documents, closing a
-background and selected document, and recreating a document after closing the last
-tab. The native window's panel viewport and scrollbar were inspected visually,
-then the temporary window was closed. Keyboard traversal and retained scroll
-offsets are covered by the automated placement tests. The real-font GPU test also
-checks intrinsic grid measurement and finite entity-backed scrolling viewports.
-
-Tests cover source-window focus resolution, scope cycling/restoration, weak
-placement/runtime errors, duplicate bindings, retained editing/scroll, mount
-policy, keyboard activation/close/disabled behavior, prevention/orientation,
-validation/retry, key reordering, empty groups and AccessKit associations. These
-are functional contracts, not performance results or a full VoiceOver usability
-certification. A later optimization pass can address scans/allocation and dormant
-component scheduling separately.
-
-The [controlled docking tree](docking.md) now composes these groups with splits and
-checked programmatic edits. Header drag previews and reorder/move/split gestures follow that model; native
-cross-window detach remains separate work.
+It has editable documents, close and new requests, both mounting policies, focus restoration
+and shared windows. The [docking tree](docking.md) combines tab groups with splits.
 
 ## Focus notifications
 

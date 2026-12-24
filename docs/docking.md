@@ -153,8 +153,7 @@ and panels and stores an ordered composition snapshot, plus the resolver's own w
 It does not clone a second `DockTree` or build an all-panel hash map. This happens when
 the owning view evaluates, not as an independent per-frame dock update. Drawing
 uses existing retained UI preparation and rendering; no extra framebuffer or
-composition pass is introduced by the docking tree. Large panel collections and
-description allocation remain candidates for the later optimization pass.
+composition pass is introduced by the docking tree.
 
 ## Header dragging and drop feedback
 
@@ -244,12 +243,12 @@ retain application data. Store document edits in entities; treat caret/scroll as
 placement state, or explicitly model them if application behavior requires transfer.
 Weak focus/scroll placements do not follow reparented replacements.
 
-A shared workspace entity shares its docking layout, selections and requested
-split sizes between windows. Each window has independent caret, scroll, capture
-and focus. Separate workspace entities referencing shared documents provide
-independent layouts. Native detach will need an explicit lifecycle/placement policy.
+A shared workspace entity shares its docking layout, selections and requested split sizes
+between windows. Each window has independent caret, scroll, capture and focus. Separate
+workspace entities referencing shared documents provide independent layouts. See [several
+surfaces](#multiple-surfaces-regions-and-independent-windows) for detached windows.
 
-## Example and verification
+## Example
 
 Run the standalone [docking_window example](../crates/rxui/examples/docking_window.rs):
 
@@ -261,38 +260,6 @@ It demonstrates nested splits, editable panel entities, controlled resizing,
 same-group reordering, moving/splitting preview, closing, adding tabs, mounting
 policy, pointer header drops and a shared window. Restore layout reopens retained
 document models.
-It contains no support module or smoke-test mode.
-
-Tests cover all split sides, recursive collapse, IDs, insertion/reorder/move,
-selection, failed edits, stale events, repeated topology edits, bounded nested
-layout, read-only constrained dividers, controlled acceptance/rejection, retained
-same-group editing and capture cancellation/remount boundaries. A real-font GPU
-test samples each visible panel's background after splitting, moving and collapsing,
-including closing the final panel, and checks GPU validation errors.
-
-Header gesture tests cover thresholds, all drop zones, controlled rejection,
-release-time hit testing, blockers, nested ordinary tabs, cancellation, stale
-sources, callback errors and placement-local focus restoration. Repeated stock
-motion leaves the owning entity revision and component evaluation count unchanged.
-A second real-font GPU test verifies the preview with 4x MSAA, 2x DPI, a custom
-theme, isolated content, caller viewport/scissor, disabled stock feedback and
-cancellation; it also checks GPU validation errors.
-
-macOS computer-use checks exercised note editing, numeric scrollbar/divider actions,
-tab switching and same-group reorder with a retained 200-unit scroll offset,
-cross-group moves, splitting Preview, recursive close/collapse through an empty dock,
-adding a new panel, restoring document models, mounting-policy changes and opening
-a shared window. Editing and resizing in the shared window propagated to the
-original. The temporary copies used normal window attributes with background
-creation, and both windows were closed afterward. These are functional checks,
-not frame-pacing measurements or full VoiceOver usability certification.
-
-Additional macOS computer-use checks dragged headers to reorder, merge into another
-group and split at an edge. A document edit survived a cross-group move, and focus
-followed the selected header after a drop. These checks used a temporary copy of
-the standalone example in a normal background-created window, which was closed
-afterward. Held-drag preview pixels and cancellation are covered by the automated
-tests above.
 
 ## Lazy content and application drop policy
 
@@ -428,29 +395,8 @@ capture acquisition, native release/loss, source release routing and transfer-to
 availability. The example logs accepted workspace transfers separately. A preview
 alone does not establish that a release reached the application transaction.
 
-### macOS validation (2026-10-23)
-
-On macOS 27.0.1, one 1512×982 logical display at 2×, real native windows rendered
-through RXUI and received CoreGraphics-posted mouse/key events. Checked forward
-and reverse cross-window transfers, live clipped destination preview, an edge
-split, movement immediately after native up, Escape cancellation, and fresh
-windows created by the detach button. A separate process placed a floating native
-window over the destination: the release was blocked, with no transfer or detach.
-Moving the final panel out of a detached source closed that window after acceptance.
-Edited document text survived detach and a native drag back to the main window.
-Screenshots and the native event driver/logs are in the local evidence directory
-`/tmp/rxui-native-docking-validation-20261023`.
-
-A follow-up reproduced a queued native release cancellation when dragging the
-second tab: the global button mask changed before AppKit delivered its up event.
-The same 60 ms stalled-event sequence now commits exactly one transfer with the
-adapter ordering fix; the user also confirmed that their physical mouse retry now
-docks correctly. Before/after traces and the native replay script are in
-`/tmp/rxui-native-release-race-20261023`.
-
-This does not validate monitor transitions/mixed DPI, Windows runtime behavior,
-touch/pen, every capture interruption, or a complete accessibility/platform event
-matrix. Keep the feature opt-in and experimental.
+Native cross-window dragging has been tried on macOS with one display. Displays with
+different scales, Windows, touch and pen have not been tested, so keep the feature opt-in.
 
 ## Cross-window coordination for custom hosts
 
@@ -482,24 +428,15 @@ macOS window origins from winit must be normalized for each window's scale befor
 mixed-DPI mapping; Wayland does not expose general global window coordinates.
 Pointer locking/confinement is not a substitute for cross-window drag routing.
 
-## CPU measurements
+## Costs and limits
 
-`cargo bench -p rxui --bench docking` emits CSV batches for description, selection,
-resize and preparation using deterministic CPU text measurement. Description
-timing includes construction, conversion and destruction. Local medians for 256
-tabs in one group changed from 541.54 to 371.82 microseconds with `KeepMounted`
-(31% lower), and from 358.87 to 189.49 with `MountSelected` (47% lower). An added
-32-label-per-panel case measured 873.47 microseconds eager versus 174.83 lazy with
-`MountSelected`; this compares two content construction APIs after the refactor.
+A description costs time for every panel, also for hidden ones. With 256 tabs in one group,
+building it took 0.37 ms with `KeepMounted` and 0.19 ms with `MountSelected` on a local
+machine. `dock_panel_lazy` with `MountSelected` avoids building the content of hidden panels.
+`cargo bench -p rxui --bench docking` measures these paths.
 
-These are illustrative local measurements, not portable thresholds. Concurrent
-build activity and repeated runs varied timings. Resize/preparation showed no
-clear gain (about 3% slower in the sampled 16-group cases); no GPU frame-pacing
-claim follows from these CPU measurements. The benchmark separates these paths
-so later indexing or invalidation work can be justified by evidence.
-
-Undo/persistence, generic retained placement transfer, additional native backends,
-per-group sizing and custom header composition remain separate work.
+RXUI does not save layouts, undo layout changes or move a mounted placement to another
+parent. Groups have no sizing of their own, and headers cannot be replaced.
 
 Applications that need committed built-in field selection and bounded undo/redo to
 follow a deliberate structural move can opt into

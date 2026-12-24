@@ -1,11 +1,10 @@
 # Controlled virtual trees
 
-`virtual_tree` is a reusable fixed-height, single-column tree. `TreeData` stores
-stable `Key` identities, parent keys, names and explicit leaf/branch flags. Build
-it once from parent-before-child data; sibling order follows input order. It
-validates duplicate keys across **all** domain nodes, including collapsed ones,
-and rejects missing/later/leaf parents and cycles. Empty branches remain branches;
-this slice has no lazy loading state, requests or I/O.
+`virtual_tree` is a reusable fixed-height, single-column tree. `TreeData` stores stable `Key`
+identities, parent keys, names and explicit leaf/branch flags. Build it once from
+parent-before-child data; sibling order follows input order. It validates duplicate keys
+across **all** domain nodes, including collapsed ones, and rejects missing/later/leaf parents
+and cycles. Empty branches remain branches. The tree does not load children on demand.
 
 `TreeState` owns accepted expansion, selection, logical activity and range anchor.
 The application owns this value; `TreeProposal` is a controlled suggestion. Accept
@@ -112,7 +111,6 @@ TreeItem Click to collection Select. This is **not** a full virtual accessibilit
 provider: unmounted rows have no semantic identity/actions. Native screen-reader
 navigation of the full unmounted hierarchy is not claimed.
 
-Run the standalone hierarchical example with
-`cargo run -p rxui --features native --example tree_panel_window`.
-It contains 100 folders and 100,000 leaves. Measured heights, tables, grids,
-2D virtualization and async lazy children are outside this slice.
+Run the standalone hierarchical example with `cargo run -p rxui --features native --example
+tree_panel_window`. It contains 100 folders and 100,000 leaves. All rows have one height. For
+columns, see [tables](tables.md).

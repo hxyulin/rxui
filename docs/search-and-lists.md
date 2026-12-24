@@ -184,17 +184,3 @@ rows only.
 
 [`virtual_tree`](virtual-trees.md) shares the selection model: `SelectionMode`,
 the anchor, Shift ranges, Primary toggles and type-ahead behave the same in both.
-
-## Verification
-
-Matcher tests cover ranking on realistic paths, word-start and camelCase bonuses,
-the best alignment over the leftmost one, case handling, byte ranges on Unicode
-char boundaries, empty queries and misses. Combobox tests cover semantics,
-ranked results and choosing by item index, wrapping, page and Primary+Home/End
-movement with reveal, Escape in both modes, highlight reset and preservation,
-hover and click without moving focus, the empty state, inline mode, matched-text
-spans, and 50,000 items mounting only visible rows and scoring once per query.
-List view tests cover single and multiple selection, Shift ranges, Primary
-toggles, select-all, type-ahead, focused and unfocused selection paint,
-semantics, one Tab stop, assistive selection, and opening with Enter and a double click,
-including modifiers, key repeat and a list that the first click reorders.

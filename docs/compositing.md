@@ -123,10 +123,10 @@ per pixel; multisample storage is additional. `LayerStats` reports cumulative
 allocations/recorded passes/composites and current resolved layer counts/pixels;
 it reports recordings, not necessarily submitted work or exact GPU memory bytes.
 
-This implementation reuses **storage, pipelines and text/image resources**, but
-repaints layer contents every composition. It deliberately does not cache content:
-external framebuffer writes, cursor/selection/blink changes and discarded frames
-must remain correct without a damage protocol. Prefer fading one panel/subtree over
-thousands of independent groups when the intended appearance permits it. See the
-[measured costs](performance/compositing.md). Rounded descendant masks, arbitrary
-subtree transforms, blur/backdrop filters and general blend modes remain future work.
+This implementation reuses **storage, pipelines and text/image resources**, but repaints layer
+contents every composition. It deliberately does not cache content: external framebuffer
+writes, cursor/selection/blink changes and discarded frames must remain correct without a
+damage protocol. Prefer fading one panel/subtree over thousands of independent groups when the
+intended appearance permits it. See the [measured costs](performance/compositing.md). To cut
+descendants off at rounded corners, use `.radius(r).clip()`, which needs no layer. There are
+no subtree transforms, blur or backdrop filters, or other blend modes.

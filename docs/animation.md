@@ -1,8 +1,7 @@
 # Animation
 
-Status: implemented with the default layout feature. Implicit paint transitions,
-overlay enter/exit motion, smooth scrolling and `cx.animate` need a host that
-drives the frame clock; the native `Application` does. The primitives (`Easing`,
+Implicit paint transitions, overlay enter/exit motion, smooth scrolling and `cx.animate` need
+a host that drives the frame clock; the native `Application` does. The primitives (`Easing`,
 `Spring`, `Transition`, `Interpolate`, `Animated`) are available in every build.
 
 Motion is a function of the host's frame time, never of a clock RXUI reads. The
@@ -281,7 +280,7 @@ stays in effect until the operating system setting itself changes again. Custom
 hosts call `runtime.set_reduce_motion(value)` themselves; the runtime never queries
 the operating system.
 
-## Costs and verification
+## Costs
 
 While idle, `Ui::prepare` compares four interaction targets with the previous
 frame and, when overlays exist, their root list; no motion state is allocated and
@@ -292,28 +291,14 @@ per on-screen element whose paint changes. Overlay motion rebuilds the compositi
 plan each frame and adds one layer pass for the moving overlay, as group opacity
 does. Paint transitions never touch text preparation, layout or semantics.
 
-[Animation measurements](performance/animation.md) compare the per-frame cost
-before and after this feature. Idle frames cost about 10 ns more for the state check.
-
-Headless tests cover easing and spring math, value retargeting and spring
-velocity, hover/pressed/disabled/focus/theme transitions, retargeting without jumps,
-settling and stopping frame requests, idle frames without work, reduce motion and
-unclocked hosts, `cx.animate` re-evaluation, and overlay enter/exit, including
-immediate focus restoration, semantic removal, hit testing through a fading modal
-and reopening. Smooth scrolling tests step frame times through programmatic
-scrolls, accumulating wheel steps, trackpad deltas that stay direct, reduce motion,
-`jump_to`, caret reveal ending a scroll, anchoring during a scroll and virtual list
-rows mounting along the way. An opt-in GPU test reads back an overlay's pixels
-while it fades in and while its visual lingers after closing:
+The [animation measurements](performance/animation.md) have the cost per frame. The check in
+an idle frame takes about 10 ns.
 
 ```sh
-cargo test -p rxui --all-features animation
-cargo test -p rxui --all-features scroll_motion
-cargo test -p rxui --features rendering animation_gpu -- --ignored
 cargo run -p rxui --example animation_window --features native --locked
 ```
 
-## Limitations and follow-ups
+## Limitations
 
 - Smooth scrolling uses a fixed duration whatever the distance, so long reveals
   move fast. Scrollbar range keys (arrows, PageUp/PageDown, Home/End) and text

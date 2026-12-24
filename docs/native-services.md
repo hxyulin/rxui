@@ -1,10 +1,9 @@
 # Native dialogs and desktop services
 
-Status: implemented as optional desktop features. `native-dialogs` adds RFD file
-and message dialogs; `desktop-services` adds default-application launch and
-file-manager reveal through Opener. Both imply `native`. Clipboard text access is
-available with `native` alone. `rxui-draw` provides graphics and `rxui-host` supplies
-window hosting; these application services belong to RXUI.
+`native-dialogs` adds RFD file and message dialogs; `desktop-services` adds
+default-application launch and file-manager reveal through Opener. Both imply `native`.
+Clipboard text access is available with `native` alone. `rxui-draw` provides graphics and
+`rxui-host` supplies window hosting; these application services belong to RXUI.
 
 ## Requests and completions
 
@@ -108,49 +107,22 @@ security-scoped bookmark persistence, document associations or recent-file stora
 cargo run -p rxui --example document_window --features native-menus,native-dialogs,desktop-services --locked
 ```
 
-[document_window.rs](../crates/rxui/examples/document_window.rs) contains its own
-view, window, command/menu setup and lifecycle hooks. It demonstrates Open, Save,
-Save As, clipboard access, Reveal File and unsaved Close/Quit confirmation. Choose
-Yes to save and continue, No to discard and continue, or Cancel to retain the window.
-Cancelling a save picker or failing file I/O also stops the pending close/quit.
-The current input control is single-line; the example rejects multiline files
-rather than silently changing their contents. It is a workflow example, not a
-production document store with atomic replacement and recovery.
+[document_window.rs](../crates/rxui/examples/document_window.rs) contains its own view,
+window, command/menu setup and lifecycle hooks. It demonstrates Open, Save, Save As, clipboard
+access, Reveal File and unsaved Close/Quit confirmation. Choose Yes to save and continue, No
+to discard and continue, or Cancel to retain the window. Cancelling a save picker or failing
+file I/O also stops the pending close/quit. The example uses a single-line input, so it
+rejects files with several lines. It is a workflow example, not a production document store
+with atomic replacement and recovery.
 
-## Validation
+## What is not provided
 
-On macOS, a separate inactive, normal-level probe exercised native Open/Save As
-with real file I/O, cancelled unsaved Close, save-before-Quit, clipboard access
-inside a text-change callback, and decided parent close during an open picker.
-The last case exited cleanly with zero stale callbacks after cancelling the picker.
-Automated Paste into native picker fields was inconclusive; those fields were
-entered through accessibility for the file workflow checks. Native Edit selector
-replacement was observed, but that alone does not establish keyboard Paste behavior.
-Windows has compilation/Clippy coverage; its native dialogs were not interactively
-tested here. Linux portal behavior likewise still needs native runtime validation.
+- **Native menus on Linux.** Muda needs a GTK window there, and the winit host has none. Use
+  [`menu_bar`](overlays-and-commands.md#menus) to show the same menus in the window.
+- **Tray icons, notifications, and recent documents, dock or taskbar menus.**
+- **Single instance and deep links.** RXUI does not forward a second launch to the running
+  application, register URL schemes or deliver URLs that macOS opens.
+- **Window backdrops.** See [native feel](native-feel.md#limits).
 
-## Platform integration roadmap
-
-System appearance, cursors, focus-visible rings, window chrome and custom title
-bars are implemented; see [native feel](native-feel.md). These desktop services
-remain open:
-
-- **Linux native menus.** Muda's Linux backend needs a GTK window, which the winit
-  host does not create. Options are a GTK-hosted window, a D-Bus `com.canonical.dbusmenu`
-  global menu where the desktop offers one. Until then,
-  [`menu_bar`](overlays-and-commands.md#menus) shows the same description in the
-  window.
-- **Tray/status icons.** A `tray-icon`-style integration with the same command
-  resolution as native menus, plus StatusNotifierItem on Linux.
-- **Notifications.** `UNUserNotificationCenter` on macOS (requires a bundled app),
-  toast notifications on Windows and the XDG notification portal on Linux, with
-  activation routed back through the event-loop proxy.
-- **Single instance and deep links.** A per-user instance lock that forwards the
-  second launch's arguments and URLs to the running instance, URL scheme
-  registration, and macOS `application:openURLs:` / Apple Events delivery, which
-  winit does not currently surface.
-- **Window effects.** macOS vibrancy and Windows Mica/Acrylic backdrops visible
-  through the UI, which need composited surfaces; see
-  [native feel follow-ups](native-feel.md#follow-ups).
-- **Recent documents and dock/taskbar menus.** `NSDocumentController` recents,
-  Windows jump lists and dock menus.
+The native dialogs have been tried on macOS. They compile on Windows and Linux, but nobody has
+tested them there.

@@ -19,13 +19,12 @@ premultiplied RGB for custom sources. GPU framebuffer output defaults to
 premultiplied alpha, matching RXUI drawing blending into a transparent destination.
 Shaders that write straight RGB should select Straight explicitly.
 
-The optional `image-decoding` feature adds `Image::decode(&encoded_bytes)` for PNG
-and JPEG. It uses ImageReader's default allocation limits, decodes on the calling
-thread and converts to RGBA8. It performs no file/network I/O. Load/decode large
-assets with `cx.spawn_blocking`, store the resulting handle in the completion,
-and let normal model invalidation request drawing. This initial decoder does not
-apply EXIF orientation or ICC color-profile conversion. Other formats remain an
-application concern; they can supply RGBA pixels directly.
+The optional `image-decoding` feature adds `Image::decode(&encoded_bytes)` for PNG and JPEG.
+It uses ImageReader's default allocation limits, decodes on the calling thread and converts to
+RGBA8. It performs no file/network I/O. Load/decode large assets with `cx.spawn_blocking`,
+store the resulting handle in the completion, and let normal model invalidation request
+drawing. The decoder does not apply EXIF orientation or ICC color-profile conversion. Other
+formats remain an application concern; they can supply RGBA pixels directly.
 
 ## Placement and layout
 
@@ -47,8 +46,8 @@ inherit text color. Fit, tint and sampling changes do not remeasure text or run
 layout. Crop/aspect changes can reflow auto-sized images.
 
 Images are clipped to the element content box, ancestor clips and the caller's
-scissor. A radius rounds the element's painted background/border; texture clipping
-currently stays rectangular. Rounded image masks require a later clipping feature.
+scissor. The radius of an image element rounds its background and border, but not
+the image. For an image with rounded corners, put it in a container with `.radius(r).clip()`.
 Name meaningful images with `accessibility_label`; decorative icons should use
 `accessibility_hidden(true)`. Image roles do not create pointer or keyboard actions.
 
@@ -57,7 +56,7 @@ Name meaningful images with `accessibility_label`; decorative icons should use
 With `rendering`, sources also include:
 
 ```rust
-let a = Image::from_texture(texture.clone());
+let a = Image::from_texture(&texture);
 let b = Image::from_view(custom_view, [width, height])?;
 let c = Image::from_framebuffer(&framebuffer);
 // Or retain only its live color source:
@@ -114,7 +113,7 @@ WindowHandles to prune closed-window resources. Hooks receive no automatic
 per-window resource container. Request redraw on external GPU writes with
 `cx.request_redraw(&window)`; use the runner's continuous policy for animation.
 
-## Caching and evidence
+## Caching
 
 Each UiPainter caches uploaded RGBA storage by ImageId and bindings by source,
 filter and alpha encoding. Repeated placements/clones share uploads. Fit, tint,
@@ -125,11 +124,10 @@ one UI while preserving resources referenced by other prepared UIs. Counters fro
 `painter.image_stats()` report cumulative uploads, bytes and binding creations;
 reintroducing an evicted source may upload it again.
 
-Immutable images introduce no idle dimension scan. Live framebuffer placements
-are checked for dimension changes; bindings/storage are checked during GPU
-preparation. GPU preparation and drawing remain O(retained elements), and each
-image placement is currently an individual draw. There is no automatic atlas,
-virtualization, encoded-byte content hashing or cross-device cache.
+Immutable images introduce no idle dimension scan. Live framebuffer placements are checked for
+dimension changes; bindings/storage are checked during GPU preparation. GPU preparation and
+drawing remain O(retained elements), and each image placement is currently an individual draw.
+There is no automatic atlas, hashing of encoded bytes or cache across devices.
 
 Run the standalone examples:
 
@@ -143,16 +141,7 @@ buttons and a shared second window. The second owns a 4,096-point offscreen char
 updates only changed point data, follows window DPI and toggles supported MSAA.
 Its preparation and render hooks keep UI code independent of GPU resource mutation.
 
-GPU readback tests check shared-upload counts, alpha blending, caller clipping,
-cache ownership across two UIs, resize/MSAA/suspension/recovery, same-submission
-rendering, feedback rejection and managed source device mismatch. Native macOS
-probes exercise the chart buttons and composable controls through AXPress and
-inspect their image/button semantics. See [the measured workloads](performance/images.md)
-for CPU preparation/reconciliation costs and their limits.
+See [the measurements](performance/images.md) for CPU costs.
 
-Native validation captures: [dark image gallery](images/images-dark-validation.png),
-[shared light placement](images/images-light-validation.png), and
-[offscreen chart](images/framebuffer-validation.png). The shared placements have
-active accessibility adapters and share tint, filter and click state. The host queues
-redraws before semantic preparation consumes component dirtiness, preserving
-shared-window visual updates while publishing semantics.
+![Image gallery in the dark theme](images/images-dark-validation.png)
+![Offscreen chart](images/framebuffer-validation.png)

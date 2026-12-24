@@ -202,6 +202,10 @@ every step. `build` reads the owner and may capture data, so RXUI cannot tell th
 content would stay the same. Put the panes or rows in their own entities to avoid that.
 The [performance report](performance/containers.md) has the cost of both.
 
+```sh
+cargo run -p rxui --example containers_window --features native --locked
+```
+
 ## Stacked and positioned content
 
 ```rust
@@ -287,20 +291,18 @@ through scroll ancestors of the selected subtree.
 
 ## Compositing boundary
 
-Stack, z order and inertness add no offscreen storage. `.opacity(alpha)` now
-provides true subtree opacity through reusable isolated layers when alpha is
-between zero and one. Native hosting records the extra passes automatically;
-custom hosts use `UiPainter::compose` with their own frame and destination pass.
-See [the composition contract](compositing.md) for alpha, bounds, caching and cost.
-Images and application framebuffers retain their explicit preparation/rendering
-contract. A clipping container clips its descendants to its content box. A
-scrolling container follows the CSS scrollport model instead: it clips at its padding
-box, so content scrolls under the padding rather than vanishing at the content edge,
-and its end padding is part of the scroll range. With corner radii either clip is
-rounded; hit testing stays rectangular. General
-subtree transforms and filters are separate future work.
+Stack, z order and inertness add no offscreen storage. `.opacity(alpha)` fades a whole subtree
+through an isolated layer when alpha is between zero and one. Native hosting records the extra
+passes automatically; custom hosts use `UiPainter::compose` with their own frame and
+destination pass. See [the composition contract](compositing.md) for alpha, bounds, caching
+and cost. Images and application framebuffers retain their explicit preparation/rendering
+contract. A clipping container clips its descendants to its content box. A scrolling container
+follows the CSS scrollport model instead: it clips at its padding box, so content scrolls
+under the padding rather than vanishing at the content edge, and its end padding is part of
+the scroll range. With corner radii either clip is rounded, for painting and for hit testing.
+There are no subtree transforms or filters.
 
-## Examples and verification
+## Example
 
 ```sh
 cargo run -p rxui --example layout_window --features native --locked
@@ -310,13 +312,7 @@ cargo run -p rxui --example layout_window --features native --locked
 sidebar, a flexible/scrollable body, natural stacks, anchored cards, z changes and
 a blocking overlay with an inert background. It owns its application/window code.
 
-Behavior tests cover sizing, min/max/percent/flex helpers, natural sizing across
-component boundaries, alignment, positioning, stable identity/geometry across z
-changes, separate focus/semantic order, clipped blockers, pointer transparency,
-disabled-control coverage, inertness, preedit cancellation and invalid values/retry.
-A GPU readback test verifies scoped paint ordering and ancestor/caller clipping.
-The [performance report](performance/layout.md) records workload boundaries and
-CPU measurements. Native validation captures are linked there.
+The [performance report](performance/layout.md) has CPU measurements.
 
 ## Scroll areas and split panes
 

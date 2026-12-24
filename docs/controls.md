@@ -1,12 +1,10 @@
 # Standard form controls
 
-Status: check boxes, switches, radio groups, segmented controls, toggle buttons,
-toolbars, sliders, progress bars, spinners, selects, hover/keyboard-focus
-tooltips, hover cards, separators, badges and key caps are implemented with the default
-layout feature.
-`rendering` paints their vector marks; `accessibility` publishes them through
-AccessKit. Every control is composed from existing primitives, so focus, input
-routing, theming and semantics follow the same contracts as buttons and popovers.
+This page covers check boxes, switches, radio groups, segmented controls, toggle buttons,
+toolbars, sliders, progress bars, spinners, selects, tooltips, hover cards, separators, badges
+and key caps. They need only the default `layout` feature. `rendering` paints their marks and
+`accessibility` publishes them through AccessKit. They are composed from buttons and popovers,
+so focus, input, theming and semantics work the same way.
 
 ## Application API
 
@@ -363,7 +361,7 @@ row().gap(6.)
 7 units of horizontal padding. It is not focusable. `.tone(Tone)` picks its
 colors; the default is `Tone::Neutral`.
 
-`Tone` is shared with the later callouts, toasts and field errors:
+`Tone` is shared with [callouts and toasts](forms-and-feedback.md):
 
 | Tone | Foreground | Background |
 | --- | --- | --- |
@@ -418,15 +416,13 @@ the button foreground, including the disabled text color.
 | Segmented track | Input fill, InputBorder outline; TextMuted segments | Control fill, Border outline, control shadow, Text | TextDisabled segments |
 | Toggle button | Quiet: no fill, TextMuted | RowSelected fill, Text | TextDisabled, keeping the pressed fill |
 
-Rails and tracks are outlined rather than filled with the border color so the
-accent fill stays distinct in high contrast, where Border is white and the accent
-is yellow. Input borders are soft boundaries below 3:1 in light and dark, so
-unchecked indicators, rails and tracks outline themselves with TextMuted. Tests
-verify for every preset that the accent has at least 3:1 contrast against
-Background, Surface and the Input fill, that the unchecked outline and switch knob
-have at least 3:1 against Input and Surface, and AccentText at least 4.5:1 on the
-accent. Dark's accent on the Raised popover fill is 2.96:1, recorded rather than
-hidden.
+Rails and tracks are outlined rather than filled with the border color so the accent fill
+stays distinct in high contrast, where Border is white and the accent is yellow. Input borders
+are soft boundaries below 3:1 in light and dark, so unchecked indicators, rails and tracks
+outline themselves with TextMuted. In every preset the accent has at least 3:1 contrast
+against Background, Surface and the Input fill, the unchecked outline and switch knob have at
+least 3:1 against Input and Surface, and AccentText has at least 4.5:1 on the accent. The
+accent of the dark theme on the Raised popover fill has 2.96:1.
 
 Indicators follow the theme's metrics: `indicator_size` sizes check boxes and
 radios (14 units balanced, 12 compact), and `switch_width` × `switch_height`
@@ -442,21 +438,7 @@ compact thumb stops just short of them. See
 ![Standard controls in the light theme, with the select list open](images/controls-light-validation.png)
 ![Standard controls in the high-contrast theme, with the select list open](images/controls-high-contrast-validation.png)
 
-## Shared files and internals
-
-Controls live in `crates/rxui/src/standard/`. Their internal listeners run outside
-any component scope. Two core additions support them.
-`FocusHandle::focus_bound` queues focus for a handle's single live binding, so
-radio and segment arrow keys can move focus without a source mount.
-`Element::roving_focus`, set on a toolbar's root, builds on
-`FocusScope::Group` memory: Tab traversal skips the group's other Tab stops while
-focus is inside it, and `Ui::key` moves focus between them as a default after
-listeners, like tab headers. The check box tick,
-mixed dash and spinner are a crate-private `CustomElement` painted with rxui-draw
-lines in the element's resolved text color, so they need no font coverage. The
-select chevron and the selected option's check are [icons](icons.md).
-
-## Limitations and follow-ups
+## Limitations
 
 - Select type-ahead uses a one-second case-insensitive prefix, without locale-aware
   collation or an editable search field. Native screen-reader acceptance of popup
@@ -465,49 +447,12 @@ select chevron and the selected option's check are [icons](icons.md).
   orientation. Cancel does not restore the value from before the press.
 - Spinners and animated indeterminate bars re-evaluate their owning view every
   frame unless reduced motion is enabled.
-- Indicators and paddings do not follow compact metrics.
+
 - Tooltip and hover card delays, tooltip placement and the select list's maximum height are fixed.
 - No tooltip "warm-up" (an immediate tooltip when moving between targets).
 
-## Verification
-
-Headless tests cover pointer, keyboard (with the host's Enter/Space activation
-default) and assistive activation of check boxes and switches; mixed and disabled
-state and Tab exclusion; radio roving Tab stops, arrow focus movement that wraps
-and skips disabled options, and group semantics; slider capture, step snapping,
-every key, assistive SetNumericValue, Escape cancellation and invalid ranges;
-progress values, indeterminate frame requests, spinner semantics and preference
-toggling in both directions; select opening without moving focus, viewport reveal
-for long lists, highlight identity through reorder/removal, active-descendant and
-controls relationships, timed multi-character type-ahead in both states,
-Enter/Escape/Tab, hover and click choice, disabled options and consumed outside
-presses; tooltip delay by frame clock, focus preservation, pointer transparency,
-press/Escape/leave hiding and description publication; tooltip layout adoption;
-hover card delays, entering, scrolling, selection, links, area anchors, keyboard
-entry and dismissal, and frame requests;
-and preset contrast. Toolbar tests cover arrow keys, Home and End, wrapping,
-skipped separators and disabled items, the hand-off from a segmented control,
-Tab entering once and remembering the last item from keys and clicks, the
-vertical orientation, layout and semantics. Toggle button tests cover the
-pressed and unpressed paint in light and dark, the pressed state, proposals and
-the name requirement for icon toggles. Segmented tests cover the track and
-segment paint, arrow keys that select and stop at the ends, disabled segments,
-semantics, equal and content widths, icon segments and compact sizing. Separator tests cover orientation in rows and columns at
-both densities, the fixed orientations with margins, the role and Tab exclusion.
-Badge tests cover each tone's tokens in every preset, the caption pill and the
-parent name. Shortcut tests cover modifier order, named keys, function keys and
-both platform styles; key cap tests cover the paint. A theme test checks each
-tone's contrast in every preset and generated theme. An AccessKit test checks roles, toggled state, numeric step
-and actions, expanded state, and Increment/Click round trips. An opt-in GPU test
-reads back indicator, tick, switch knob, slider and progress pixels in all three
-presets; another reads back the segmented track, the raised segment and a pressed
-toggle's fill.
+The [gallery](../crates/rxui/examples/gallery.rs) shows every control:
 
 ```sh
-cargo test -p rxui --all-features standard:: --locked
-cargo test -p rxui --features rendering standard::gpu_tests --locked -- --ignored
 cargo run -p rxui --example gallery --features native --locked
 ```
-
-The screenshots above were rendered headlessly through `TestUi` at raster scale one
-with the system UI font, and inspected visually. They are not native window captures.

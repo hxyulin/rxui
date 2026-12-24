@@ -1,6 +1,6 @@
 # Native feel: system appearance, cursors and window chrome
 
-Status: implemented with `native`; the portable pieces (`ThemeSet`, `ThemeMode`,
+This page needs `native`. The portable pieces (`ThemeSet`, `ThemeMode`,
 `SystemPreferences`, focus rings, scrollbar styles, dialog order, drag-region
 hit testing) are part of `layout` and work headlessly. Detection uses safe
 bindings only: winit, AppKit through `objc2-app-kit`, the Windows registry through
@@ -64,7 +64,7 @@ Read it with `cx.system_preferences()`, for example during initialization, and
 react to changes with a hook:
 
 ```rust
-Application::new().system_preferences_changed(|preferences, cx| {
+Application::new().system_preferences_changed(move |preferences, cx| {
     // Runs after mode themes have updated, outside entity leases, with no source window.
     settings.update(cx, |s, _| s.reduce_motion = preferences.reduce_motion);
 });
@@ -118,6 +118,12 @@ defaults and System mode is dark. The initial portal read waits at most 300 ms.
 `Hidden` calls winit's `set_cursor_visible(false)`, and the next visible cursor
 shows the pointer again. Platforms draw their own variants; where one has no
 exact cursor (for example `ContextMenu` on Windows), winit substitutes the closest.
+
+Window-level hidden cursors and pointer grabs take precedence over hovered cursor
+icons. Use `WindowHandle::set_cursor_hidden` or `set_pointer_lock` for a control
+mode; direct winit visibility changes are not retained RXUI policy. Focus loss
+releases locking. See [pointer locking](application.md#pointer-locking-and-visibility)
+for failure handling and platform differences.
 
 ## Platform conventions
 
@@ -217,19 +223,9 @@ then postmultiplied, alpha mode. Backends without one (DirectX 12 window surface
 on Windows, some GL drivers) fall back to an opaque surface, so the window is
 then opaque. Paint opaque backgrounds where the content needs them.
 
-## Testing
-
-Headless tests cover theme resolution and accent contrast for the eight macOS
-accents, white and black in both schemes (`appearance`), preference delivery through an injected source including
-the change hook, explicit-theme precedence and title-bar scheme selection
-(`native`), cursor mapping, window option validation, interface-font selection,
-dialog ordering (`conventions`), and focus-visible modality, drag-region routing
-and overlay scrollbar geometry (`platform_tests`). An ignored test checks that a
-platform interface font is installed:
+## Example
 
 ```sh
-cargo test -p rxui --all-features
-cargo test -p rxui --all-features a_platform_interface_font -- --ignored --nocapture
 cargo run -p rxui --example native_feel_window --features native
 ```
 
@@ -237,33 +233,14 @@ The standalone [native feel example](../crates/rxui/examples/native_feel_window.
 shows the detected preferences, mode switching, a custom title bar with a drag
 region, window state buttons, the cursor set, platform dialog order and overlay scrollbars on macOS.
 
-## Validation
+## Limits
 
-On macOS the interface-font check found `.SF NS`, and a headless render confirmed
-that regular, semibold and bold weights shape from it. The example launched and
-ran without errors. Screen capture was unavailable in the sandbox, so the custom
-title bar, drag region, transparency and live appearance switching were not
-inspected visually. Windows and Linux code paths compile only where those targets
-are installed; neither was run here.
-
-## Follow-ups
-
-- Window vibrancy (macOS `NSVisualEffectView`) needs AppKit view manipulation that
-  winit does not expose; a safe implementation needs an objc2 view-hierarchy
-  binding. Windows Mica/Acrylic is reachable through winit's
-  `WindowAttributesExtWindows::with_system_backdrop` via `native_attributes`, but
-  wgpu's DirectX 12 window surfaces are opaque, so the backdrop stays hidden under
-  the UI until surfaces support composition.
-- Overlay scrollbars that fade while idle.
-- Reading the macOS double-click title-bar action and the Windows "Show animations"
-  value exactly.
-- Live notification of macOS accent/contrast changes while the app is active
-  (`NSSystemColorsDidChangeNotification`), instead of on activation.
-- See the [platform integration roadmap](native-services.md#platform-integration-roadmap)
-  for native menus on Linux, tray icons, notifications and single-instance apps.
-
-Window-level hidden cursors and pointer grabs take precedence over hovered cursor
-icons. Use `WindowHandle::set_cursor_hidden` or `set_pointer_lock` for a control
-mode; direct winit visibility changes are not retained RXUI policy. Focus loss
-releases locking. See [pointer locking](application.md#pointer-locking-and-visibility)
-for failure handling and platform differences.
+- RXUI has no window vibrancy on macOS. On Windows,
+  `WindowAttributesExtWindows::with_system_backdrop` through `native_attributes` selects Mica
+  or Acrylic, but the DirectX 12 window surfaces of wgpu are opaque and hide it.
+- Overlay scrollbars do not fade while idle.
+- RXUI does not read the macOS setting for a double-click on the title bar, and only
+  approximates the Windows "Show animations" setting.
+- A change of the macOS accent color or contrast arrives when the application is activated.
+- See [native services](native-services.md#what-is-not-provided) for menus on Linux, tray
+  icons, notifications and single-instance applications.

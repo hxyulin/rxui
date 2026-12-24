@@ -103,10 +103,10 @@ items the app does not support; application validation and worker jobs decide wh
 to accept. Keep UI callbacks short. This is path delivery, not a URI/document-object,
 sandbox bookmark or arbitrary native drag-payload abstraction.
 
-Support follows the pinned winit 0.30 backend. macOS, Windows and X11 implement
-file notifications; the Wayland backend currently does not. Windows custom native
-attributes can explicitly disable winit's drag-and-drop support. Applications still
-need an Open/picker path where native drops are unavailable.
+Support follows the pinned winit 0.30 backend. macOS, Windows and X11 implement file
+notifications; the Wayland backend currently does not. Windows custom native attributes can
+explicitly disable winit's drag-and-drop support. Applications still need an Open command
+where native drops are unavailable. Drops from a real file manager have not been verified.
 
 ## Standalone example
 
@@ -121,19 +121,3 @@ path it uses a temporary file, which the OS may remove. Malformed state falls ba
 to defaults. The simple versioned text format illustrates application storage;
 production preferences may need atomic replacement, version migration and recovery.
 The example also displays hovering state and accepted paths without reading them.
-
-## Validation
-
-A separate inactive, normal-level macOS probe exercised offscreen restoration,
-native programmatic resize/move, zoom/unzoom, saving and repeated reopening in
-normal and maximized states. Its 780 × 480 logical normal bounds and physical
-outer origin `[120, 140]` survived reopening exactly. Native testing caught and
-fixed zoom notification ordering and the content/outer-origin mismatch described
-above. The example itself has no smoke/test mode or probe controls.
-
-Synthetic native-event tests cover hover/cancel/drop mapping, per-file order,
-unmodified Unicode paths, distinct managed window identity, fresh model updates,
-and closing/exiting delivery suppression without requiring layout or GPU work.
-The automated Finder drag did not produce an OS drop in the probe, so real
-file-manager drag behavior remains unverified here. Windows has compilation and
-Clippy coverage; native Windows/X11 runtime checks remain outstanding.

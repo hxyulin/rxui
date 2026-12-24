@@ -198,8 +198,8 @@ cargo run -p rxui --example measured_rows_window --features native --locked
 
 The mounted List container publishes the complete set size; each ListItem has a
 zero-based position. Unmounted rows have no assistive Focus/ScrollIntoView target.
-Viewport/scrollbar actions can expose another range. A complete indexed screen-
-reader navigation provider remains future work; see [semantics](semantics.md).
+Viewport/scrollbar actions can expose another range. A screen reader cannot navigate
+to unmounted rows by index; see [semantics](semantics.md#virtual-lists).
 
 Scroll metric changes reevaluate the subscribed view. Only the visible range is
 described, but unrelated siblings in that same view also rebuild. Place a large
@@ -214,8 +214,7 @@ mock-layout CPU costs from native rendering latency.
 cargo run -p rxui --example virtual_list_window --features native --locked
 cargo run -p rxui --example variable_list_window --features native --locked
 cargo run -p rxui --example workspace_window --features native --locked
-cargo test -p rxui --all-features virtual --locked
-cargo bench -p rxui --bench virtual_list --locked
+
 ```
 
 For a controlled keyed hierarchy with expansion, selection, keyboard navigation

@@ -93,7 +93,8 @@ listeners; express interception through command scopes or availability. Native
 accelerator repetition follows the platform menu system; CommandAction::repeat
 controls the ordinary RXUI key route.
 
-Standard exact primary shortcuts are C, X, V, A, W and Q. Declared commands take
+The standard shortcuts are the primary modifier with C, X, V, A, Z, W and Q. Redo is Shift
+with the primary modifier and Z, and also Control+Y outside macOS. Declared commands take
 precedence over host fallbacks. Copy requires a selection, Cut an editable
 selection, Paste an editable input, and Select All a selectable input. Read-only
 inputs support Copy and Select All. Clipboard failures are reported without
@@ -135,12 +136,5 @@ Muda's event handler is process-wide and installed once. RXUI forwards through a
 replaceable event-loop proxy and releases its proxy/attachments when the host
 drops. Do not independently install another Muda event handler with this adapter.
 
-Three Win32 operations need unsafe APIs: attachment, detachment and accelerator
-translation. They are isolated in native/menu_backend/windows.rs, with owned
-window/menu lifetimes and borrowed MSG lifetimes documented. The package denies
-unsafe elsewhere; the workspace default remains forbid for crates without native bindings. The
-menu model and public API contain no unsafe code.
-
-Replacing the structure of a native bar while the application runs and a GTK host
-remain separate extensions. Live captions, availability, marks and shortcuts do not
-rebuild the structure.
+The structure of a native bar cannot be replaced while the application runs. Live captions,
+availability, marks and shortcuts do not rebuild the structure.

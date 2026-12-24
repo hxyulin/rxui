@@ -1,14 +1,12 @@
 # Controlled text input and text areas
 
-Status: implemented with the default layout feature, rxui-draw geometry through
-`rendering`, and native keyboard/clipboard/IME wiring through `native`. This covers
-single-line inputs, multiline text areas, placeholders, password masking and
-selectable labels. [Fonts](fonts.md) covers font registration and fallback, and
-[rich text](rich-text.md) covers styled spans within one paragraph and the design
-for links. Applications that own their editor, such as a code editor with its own
-document model, make a custom element a
-[text input client](custom-elements.md#text-input-clients) instead: it receives the
-same committed text and IME composition through listeners.
+Text input needs the default `layout` feature. `rendering` supplies the geometry of the text,
+and `native` connects the keyboard, clipboard and IME. This page covers single-line inputs,
+multiline text areas, placeholders, password masking and selectable labels. [Fonts](fonts.md)
+covers font registration and fallback, and [rich text](rich-text.md) covers styled spans and
+links. Applications that own their editor, such as a code editor with its own document model,
+make a custom element a [text input client](custom-elements.md#text-input-clients) instead: it
+receives the same committed text and IME composition through listeners.
 
 ## Application API
 
@@ -56,12 +54,12 @@ value instead, or leave the property unchanged to reject it. The listener event
 annotation is explicit because Rust cannot infer a generic event from field access
 inside `cx.listener`; method handlers with typed event arguments work as well.
 
-RXUI reconciles dirty descriptions before a text event and after each committed
-proposal, without requiring a layout computation or presented frame. Thus successive
-inputs use the application's current accepted answer. A rejected proposal restores
-the previous selection. Accepted proposals keep the proposed selection. A normalized
-or externally replaced value clamps offsets to valid grapheme boundaries; this
-first policy does not remap selections through an arbitrary edit diff.
+RXUI reconciles dirty descriptions before a text event and after each committed proposal,
+without requiring a layout computation or presented frame. Thus successive inputs use the
+application's current accepted answer. A rejected proposal restores the previous selection.
+Accepted proposals keep the proposed selection. A normalized or externally replaced value
+clamps offsets to valid grapheme boundaries; RXUI does not remap selections through an
+arbitrary edit diff.
 
 This synchronous reconciliation is specific to ordered controlled editing. It can
 rebuild the affected component's description on every committed edit. Component
@@ -70,13 +68,12 @@ deferred effects still wait for the host's normal flush after updates have ended
 Acceptance belongs in the synchronous on_change handler, rather than an eventual
 observer; an asynchronously supplied value is an external replacement.
 
-`text_input` takes the theme's input width and height (240×36 in the default theme)
-with padding and a background, and supports the existing size/color/font builders.
-`.read_only(true)` permits focus, selection and copy while preventing edits/IME. A
+`text_input` takes the theme's input width and height (220×28 in the default theme, 200×24 in
+a compact one) with padding and a background, and supports the existing size/color/font
+builders. `.read_only(true)` permits focus, selection and copy while preventing edits/IME. A
 missing on_change behaves as read-only. `.disabled(true)` removes the input from hit
-testing/focus traversal. Single-line values cannot contain control characters.
-User-inserted CRLF, line breaks and tabs normalize to spaces; other control
-characters are discarded.
+testing/focus traversal. Single-line values cannot contain control characters. User-inserted
+CRLF, line breaks and tabs normalize to spaces; other control characters are discarded.
 
 ## Placeholders
 
@@ -148,7 +145,7 @@ preedit caret, which may be on a later visual line than the composition start.
 
 Assistive technology sees a MultilineTextInput with one text run per paragraph,
 each ending with its line break. Runs are per paragraph rather than per visual
-line and carry no character geometry yet.
+line and carry no character geometry.
 
 ### Large documents
 
@@ -171,7 +168,7 @@ Limits:
 - With accessibility active, each edit republishes the list of paragraph runs; a
   5,000-line selection change costs about 45 µs.
 - There is no find/replace, line numbering, code folding or syntax highlighting;
-  these are application or future-widget concerns.
+  these belong to the application.
 
 ## Selectable labels
 
@@ -281,13 +278,14 @@ caret geometry as painting. A focused
 composition follows the same cancellation rules and is delivered to its listeners,
 with the candidate area it reports.
 
-The native wiring follows [winit's KeyEvent text/repeat contract](https://docs.rs/winit/0.30.13/winit/event/struct.KeyEvent.html)
-and [IME/candidate-area contract](https://docs.rs/winit/0.30.13/winit/window/struct.Window.html).
-Headless editing uses [Unicode extended grapheme segmentation](https://docs.rs/unicode-segmentation/1.13.3/unicode_segmentation/trait.UnicodeSegmentation.html).
-Native IME event streams differ by platform/input method; synthetic event tests
-and GPU tests do not establish every platform's native composition behavior.
+The native wiring follows [winit's KeyEvent text/repeat
+contract](https://docs.rs/winit/0.30.13/winit/event/struct.KeyEvent.html) and
+[IME/candidate-area contract](https://docs.rs/winit/0.30.13/winit/window/struct.Window.html).
+Headless editing uses [Unicode extended grapheme
+segmentation](https://docs.rs/unicode-segmentation/1.14.0/unicode_segmentation/trait.UnicodeSegmentation.html).
+IME events differ between platforms and input methods. Pinyin input has been tested on macOS.
 
-## Custom hosting and verification
+## Custom hosting
 
 Custom hosts call Ui::text_input with TextInputEvent and a TextMeasure adapter;
 geometry queries are optional in a headless adapter. Without them, Left/Right use
@@ -311,8 +309,7 @@ events; see [custom hosts](custom-elements.md#custom-hosts).
 ```sh
 cargo run -p rxui --example text_input_window --features native --locked
 cargo run -p rxui --example text_area_window --features native --locked
-cargo test -p rxui --all-features editing_tests --locked
-cargo test -p rxui --features rendering painting::tests --locked -- --ignored
+
 ```
 
 The single-line example demonstrates shared windows, ordinary acceptance, uppercase
@@ -321,22 +318,8 @@ placeholders, a password field and selectable text. The text area example shows 
 long scrolling document, a composer that submits on Enter, selectable messages and
 runtime font registration.
 
-Headless tests cover successive edits without a frame/flush, Unicode deletion,
-drag/Shift selection, identity/reorder/removal, composition-clear/commit ordering,
-external shared changes, disabled/read-only behavior, line breaks and submit
-shortcuts, vertical/line/page movement with and without geometry, caret reveal in a
-scrolling ancestor, paragraph clicks, deep history in a 200 KB document, password
-masking and clipboard availability, placeholders and selectable labels. GPU tests
-exercise mixed bidi text and combining preedit with stable shaped-layout identity
-and unchanged glyph uploads, wrapped vertical movement and line ends at soft
-wraps, painted placeholders, and chunked long-text geometry against a single
-buffer through edits.
-
-Accessible labels and the AccessKit tree are implemented: assistive SetValue follows
-the same controlled proposal path, while selection requests validate the published
-text revision and grapheme boundaries. See [the semantics contract](semantics.md).
-Per-character accessibility geometry, find/replace and other document-editing
-commands remain future work.
+Assistive SetValue follows the same proposal path. A selection request must match the
+published text revision and grapheme boundaries. See [semantics](semantics.md).
 
 ## Explicit committed editing transfer
 
@@ -410,27 +393,4 @@ trusted app memory. They have no serialization or cross-process persistence API.
 
 Run `cargo run -p rxui --example text_editing_transfer_window --features native --locked`
 for an ordinary app-handler example that splits/merges a dock editor and separately
-opts into focus. Automated tests exercise remounts and separate Uis in both orders.
-
-Restore readiness examines only fields carrying restore tickets. The index is
-refreshed with descriptions after reconciliation; pending captures and explicit
-retries remain observable without scanning ordinary inputs on every
-`Ui::needs_prepare` call. Binding publication still scans editors during refresh.
-
-The deterministic CPU benchmark `cargo bench -p rxui --bench editing_idle --locked`
-measures `needs_prepare` and a complete idle `prepare` separately on 16/256/1,000
-ordinary inputs, without editing handles, identities or tickets. On Apple M5 Max,
-macOS 27.0.1, Rust 1.99.1, optimized default-feature builds, the first run's batch
-medians for readiness were 0.035/0.342/1.493 µs before and
-0.017/0.015/0.016 µs after indexing. Idle preparation was
-0.356/3.718/16.597 µs before and 0.344/3.717/14.996 µs after; it retains other
-per-editor work and still scales with field count. These are local CPU timings,
-not shaping, GPU or native event-loop measurements. Interactive load and test
-compilation affected the repeat pair; the readiness scaling change persisted,
-but full-prepare speedups should not be generalized. Each case warms 10,000
-operations and records 20 batches of 10,000; setup is excluded and retained stats
-are checked unchanged. See [exact metadata](performance/text/editing-idle/metadata.json),
-[before CSV](performance/text/editing-idle/before.csv),
-[after CSV](performance/text/editing-idle/after.csv), and the
-[before](performance/text/editing-idle/before-repeat.csv)/[after](performance/text/editing-idle/after-repeat.csv)
-repeat pair.
+opts into focus.

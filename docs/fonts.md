@@ -1,9 +1,8 @@
 # Fonts
 
-Status: implemented with `rendering` (UiPainter) and `native` (Application).
-Headless `TextMeasure` adapters choose their own metrics and ignore fonts. Tests can
-shape with their own fonts and no GPU; see
-[headless testing](application.md#headless-testing).
+Fonts need `rendering` (`UiPainter`) or `native` (`Application`). Headless `TextMeasure`
+adapters choose their own metrics and ignore fonts. Tests can shape with their own fonts and
+no GPU; see [headless testing](application.md#headless-testing).
 
 ## Registering fonts
 
@@ -83,10 +82,12 @@ line height. Shaping chooses fonts per run of text:
    slanted synthetically; bold requests use the nearest available weight, with no
    synthetic emboldening. Variable fonts with a weight axis follow the requested
    weight.
-3. Unmapped generic families are Arial (sans-serif) and Times New Roman (serif).
-   Monospace is Menlo on macOS, Consolas on Windows and Courier New on Linux. Linux
-   often lacks these three fonts; monospace then uses the closest installed fixed-pitch
-   face. Map generic families when an application bundles its fonts.
+3. `Application` maps the generic sans-serif to the interface font of the platform. Other
+   unmapped generic families have fixed names: Arial (sans-serif), Times New Roman (serif)
+   and, for monospace, Menlo on macOS, Consolas on Windows and Courier New on Linux. Linux
+   often lacks these fonts, so map generic families when an application bundles its own. If
+   the monospace font is missing or lacks the requested weight, RXUI uses the nearest
+   loaded fixed-pitch font instead.
 4. Characters the chosen face cannot draw fall back, for each run, to the platform's
    script-specific families for the run's Unicode script and locale (for example
    Noto or Hiragino families for CJK), then the platform's common fallback list
@@ -102,8 +103,9 @@ from the pinned cosmic-text version through rxui-draw, and the locale is `en-US`
 
 ## Limits
 
-- Font loading is synchronous on the UI thread. System discovery can take tens of
-  milliseconds on machines with many fonts.
+- Registering a font is synchronous on the UI thread. `Application` discovers the
+  installed fonts on another thread at startup, which can take tens of milliseconds on
+  machines with many fonts.
 - Fonts cannot be unloaded. `unmap_family` removes a mapping only.
 - Variable fonts expose only their weight axis; other axes keep their defaults.
 - Emoji and other color glyphs render when a color font is loaded.

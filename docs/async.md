@@ -1,9 +1,9 @@
 # Scoped tasks
 
-Status: implemented behind the optional `tasks` feature; the native Application
-host supplies an executor and event-loop wakeup. The state/layout runtime creates
-no workers until a host configures execution. An explicit local executor boundary
-also supports non-Send futures and outputs; see Portable thread-local tasks below.
+Tasks need the `tasks` feature, which `native` includes. The native `Application` supplies an
+executor and wakes the event loop. Without it, the runtime creates no workers until a host
+configures execution. A custom host can also run futures and results that are not `Send`; see
+[thread-local tasks](#portable-thread-local-tasks).
 
 ## Work and completion
 
@@ -131,14 +131,6 @@ and close/exit commands can run while presentation is suspended; new native
 window creation waits for resume. Frame preparation processes pending work before
 acquisition, and queued closes prevent that window from acquiring another frame.
 
-Tests cover live-state completion, disposal, queued-result cancellation,
-superseded tasks, panic/setup failures, callback unwind, coalesced wakeups and
-bounded draining. A real worker-pool test checks that a timer progresses while a
-blocking worker is occupied. The native example exercises shared-window jobs.
-
-Executor implementation references: [async-executor](https://docs.rs/async-executor/latest/async_executor/struct.Executor.html)
-and [async-channel](https://docs.rs/async-channel/latest/async_channel/).
-
 ## Streaming updates from external runtimes
 
 A long-lived service does not need one RXUI task per sample. Send owned values over
@@ -197,14 +189,13 @@ RXUI supplies UI-thread delivery and event-loop wakeup, without installing Tokio
 
 ## Portable thread-local tasks
 
-The `tasks` feature also provides an explicit local executor boundary with the
-same signatures on native and wasm. `LocalFuture` is a boxed `'static` future
-without `Send`. Implement `LocalTaskExecutor::spawn_local(LocalFuture)` and install
-it once with `Runtime::configure_local_tasks(Rc<dyn LocalTaskExecutor>, wake)`.
-The wake closure may capture `Rc` and must schedule a later host turn, never call
-`poll_tasks` inline. Local-only runtimes need no background executor. Native
-`Application` currently configures only background execution; local configuration
-and executor driving are the custom host's responsibility. The
+The `tasks` feature also provides an explicit local executor boundary with the same signatures
+on native and wasm. `LocalFuture` is a boxed `'static` future without `Send`. Implement
+`LocalTaskExecutor::spawn_local(LocalFuture)` and install it once with
+`Runtime::configure_local_tasks(Rc<dyn LocalTaskExecutor>, wake)`. The wake closure may
+capture `Rc` and must schedule a later host turn, never call `poll_tasks` inline. Local-only
+runtimes need no background executor. The native `Application` configures only background
+execution; local configuration and executor driving are the custom host's responsibility. The
 [browser canvas host](web.md) installs no executor or browser Promise adapter.
 
 `AppContext::spawn_local` / `try_spawn_local` and the corresponding `Context<T>`

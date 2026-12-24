@@ -1,8 +1,7 @@
 # Icons
 
-Status: vector icons, icon placement in buttons and labels, and icon buttons are
-implemented with the default layout feature. `rendering` paints them through
-rxui-draw paths.
+Vector icons, icons in buttons and labels, and icon buttons need the default `layout` feature.
+`rendering` paints them.
 
 ## Application API
 
@@ -128,14 +127,3 @@ Edit the `ICONS` list in the script to add an icon.
 The tree disclosure chevrons, the tab close button (an `icon_button`), the select
 chevron and the select list's check mark are icons. The check box tick, mixed
 dash and spinner stay as tuned crate-private marks.
-
-## Verification
-
-Unit tests cover every path command in both forms, implicit repetition, compact
-numbers and exponents, smooth-curve reflection, arcs (sweep, large-arc, scaled-up
-radii, rotation, zero radii), malformed data offsets, and view box validation.
-Every built-in icon parses with non-empty bounds inside its view box. Headless UI
-tests cover equality and shared clones, density-following and explicit sizes,
-hidden and named semantics, the missing-name error, and centered icon rows. An
-opt-in GPU test checks that an icon button paints its icon in the resting,
-hovered and disabled text colors.

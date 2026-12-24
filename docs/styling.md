@@ -1,8 +1,8 @@
 # Themes and retained styling
 
-Status: implemented with the default layout feature. `rendering` paints the
-resolved styles; `native` adds application/window theme selection and live updates.
-Themes are placement state, independent of shared entity fields and native surfaces.
+Styling needs the default `layout` feature. `rendering` paints the resolved styles; `native`
+adds application/window theme selection and live updates. Themes are placement state,
+independent of shared entity fields and native surfaces.
 
 ## Application and element API
 
@@ -376,23 +376,21 @@ let theme = Theme::dark().colors(|c| {
 | Accent subtle | The accent at 14% CSS alpha | The accent at 8% CSS alpha | #403500 |
 | Danger, warning and success subtle | #E5484D / #F5A524 / #30A46C at 14% CSS alpha | #D93036 / #C27C0E / #218358 at 8% CSS alpha | #400000 / #402600 / #003818 |
 
-The status colors and Focus are text colors: badges, and later callouts and
-field errors, draw text in them. Their tints keep the deeper (dark) or brighter
+The status colors and Focus are text colors: badges, callouts and field errors draw
+text in them. Their tints keep the deeper (dark) or brighter
 (light) fill hues, so the text reads on its own tint. Danger buttons, danger
 menu items and status icons use the same text colors.
 
-Tests verify, for every preset and for generated themes, main text at least 4.5:1
-against background, surface, raised, control, hover, pressed and row fills;
-secondary text at least 4.5:1 against background and surface; focus at least 4.5:1
-against background, surface, control and input fills; accent text at least 4.5:1
-on the accent, its hover and pressed states; selected text at least 4.5:1; and
-status colors at least 4.5:1 against the background and surface. Every
-[tone](controls.md#badges) foreground reaches 4.5:1 on the background, surface
-and raised fills, bare and under its subtle fill. Button and input borders,
-dividers and disabled text are deliberately softer in light and dark, so
-check boxes, radios, switches and rails outline themselves with Secondary text
-instead; use `Theme::high_contrast()` when every boundary must stand out.
-Arbitrary custom colors and inherited/local combinations are not automatically
+The presets and generated themes have main text at least 4.5:1 against background, surface,
+raised, control, hover, pressed and row fills; secondary text at least 4.5:1 against
+background and surface; focus at least 4.5:1 against background, surface, control and input
+fills; accent text at least 4.5:1 on the accent, its hover and pressed states; selected text
+at least 4.5:1; and status colors at least 4.5:1 against the background and surface. Every
+[tone](controls.md#badges) foreground reaches 4.5:1 on the background, surface and raised
+fills, bare and under its subtle fill. Button and input borders, dividers and disabled text
+are deliberately softer in light and dark, so check boxes, radios, switches and rails outline
+themselves with Secondary text instead; use `Theme::high_contrast()` when every boundary must
+stand out. Arbitrary custom colors and inherited/local combinations are not automatically
 contrast-corrected.
 
 ### Following the system accent
@@ -426,17 +424,17 @@ for rows) until that reads at 4.5:1. `accent_subtle` takes the new accent at
 the theme's own CSS-equivalent alpha over the surface. An accent equal to the theme's reproduces
 its tokens. Other tokens, including status colors, keep their theme values.
 
-These are design targets informed by [W3C text contrast guidance](https://www.w3.org/WAI/WCAG21/Understanding/contrast-minimum),
-[enhanced contrast](https://www.w3.org/WAI/WCAG21/Understanding/contrast-enhanced)
-and [non-text contrast](https://www.w3.org/WAI/WCAG21/Understanding/non-text-contrast).
-They do not establish complete application accessibility. Theme state changes do
-not change AccessKit roles/actions. Native applications follow the system
-light/dark appearance, high-contrast setting and accent color by default through
-`ThemeMode::System`, and match native title bars to explicit themes; see
-[native feel](native-feel.md#following-the-system-appearance). Windows forced-color
-palettes and theme persistence remain outside this slice.
+These are design targets informed by [W3C text contrast
+guidance](https://www.w3.org/WAI/WCAG21/Understanding/contrast-minimum), [enhanced
+contrast](https://www.w3.org/WAI/WCAG21/Understanding/contrast-enhanced) and [non-text
+contrast](https://www.w3.org/WAI/WCAG21/Understanding/non-text-contrast). They do not
+establish complete application accessibility. Theme state changes do not change AccessKit
+roles/actions. Native applications follow the system light/dark appearance, high-contrast
+setting and accent color by default through `ThemeMode::System`, and match native title bars
+to explicit themes; see [native feel](native-feel.md#following-the-system-appearance). RXUI
+does not apply the palettes of Windows contrast themes or save the selected theme.
 
-## Performance and verification
+## Costs
 
 Retained nodes store resolved base/state paint values. Local style changes resolve
 the affected subtree, and a root theme switch resolves the retained tree. Palette
@@ -453,34 +451,14 @@ text. That adds draw/geometry processing for selections, but no reshaping, new g
 geometry or uploads. Cost scales with visual fragments and prepared text geometry;
 it is not a constant-cost large-document selection implementation.
 
-Headless tests cover token/literal inheritance across component/theme scopes,
-explicit zero overrides, palette cache reuse, metric reflow, state precedence,
-partial patch merging, invalid values, and selection/composition preservation.
-Native command tests cover pending creation, inheritance/reset, invalid themes,
-foreign handles and closure. GPU tests assert stable shaped layouts and glyph
-uploads across palette changes and validate rounded border/fill pixels in both
-presets while restoring caller scissor state.
-
-A separate macOS probe copied the gallery into a one-off binary, added a close
-button and opened its windows without activation. Accessibility actions changed
-application/window themes, opened an explicit light window and updated shared text.
-The inheriting window became dark while the explicit window stayed light; toggling
-that window changed its own appearance. Shared text survived each switch, and its
-button updated the shared counter. The probe exited through AXPress. Existing user
-windows were untouched. The current captures show the unmodified gallery with
-system fonts and the macOS blue accent: [dark window](images/theme-dark-validation.png)
-and [explicit light window](images/theme-light-validation.png). Each shows the
-dark, light and high-contrast presets at balanced and compact density.
-
 ```sh
 cargo run -p rxui --example theme_gallery --features native --locked
-cargo test -p rxui --all-features theme_tests --locked
-cargo test -p rxui --features rendering painting::tests --locked -- --ignored
-cargo bench -p rxui --bench elements --features accessibility --locked
 ```
 
-The standalone gallery has no smoke-test flags or shared support module. The
-[performance report](performance/themes.md) records timings, sources and limits.
+The gallery shows the dark, light and high-contrast presets at balanced and compact density:
+[dark window](images/theme-dark-validation.png), [light
+window](images/theme-light-validation.png). The [performance report](performance/themes.md)
+has the measurements.
 
 ## Composable buttons and variants
 
@@ -501,16 +479,15 @@ excluded. Icon-only buttons need an explicit label. Nested buttons and text inpu
 are rejected even through component boundaries. A caption button remains a leaf;
 pass a container as its content to add children.
 
-Content text inherits the button's resolved normal/hover/pressed/disabled foreground.
-An explicit `.color(...)` on a descendant overrides that inheritance. Image tint is
-independent; bind `.tint(ThemeColor::Text)` or provide an application tint when needed.
-Pointer/focus state changes select cached paint without layout or new descriptions.
-Default is the neutral bordered control, Primary inverts the foreground/background,
-Quiet removes resting fill/border while keeping hover/pressed/focus feedback, and
-Danger marks destructive actions with danger-colored text and border.
-All use the same box metrics, retaining a stable border inset even for Quiet.
-`.list_row(selected)` instead paints a button, or any pointer-target element, as a
-list row with the denser row metrics.
-Explicit paint/state builders override variant defaults, following normal precedence.
-Composition adds retained nodes and accessible-name work; the caption fast path
-remains useful for large simple lists. See [measurements](performance/images.md).
+Content text inherits the button's resolved normal/hover/pressed/disabled foreground. An
+explicit `.color(...)` on a descendant overrides that inheritance. Image tint is independent;
+bind `.tint(ThemeColor::Text)` or provide an application tint when needed. Pointer/focus state
+changes select cached paint without layout or new descriptions. Default is the neutral
+bordered control, Primary uses the accent fill, Quiet removes resting fill/border while
+keeping hover/pressed/focus feedback, and Danger marks destructive actions with danger-colored
+text and border. All use the same box metrics, retaining a stable border inset even for Quiet.
+`.list_row(selected)` instead paints a button, or any pointer-target element, as a list row
+with the denser row metrics. Explicit paint/state builders override variant defaults,
+following normal precedence. Composition adds retained nodes and accessible-name work; the
+caption fast path remains useful for large simple lists. See
+[measurements](performance/images.md).

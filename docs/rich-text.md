@@ -1,8 +1,7 @@
 # Rich text
 
-Status: styled spans and links are implemented with `layout` and drawn with
-`rendering`. Inline elements and editable rich text are designed below but not
-implemented.
+`rich_text` shows styled spans and links in one wrapped paragraph. It needs `layout`, and
+`rendering` to draw.
 
 ## Styled spans
 
@@ -196,32 +195,10 @@ whose locations and error codes are links:
 cargo run -p rxui --example rich_text_links --features native --locked
 ```
 
-Headless contracts live in `crates/rxui/tests/rich_text_links.rs`: pointer routing,
-activation, focus traversal, Enter, selection drags, inert subtrees, semantics and
-AccessKit nodes. The test binary is separate from the library's unit tests to keep
-the unit-test object within macOS linker limits. The ignored GPU test there shapes
-a link with the bundled font and checks the hover recolor and focus ring in pixels:
+## Limits
 
-```sh
-cargo test -p rxui --features rendering --test rich_text_links -- --ignored
-```
-
-## Design: inline elements
-
-Icons or badges inside a paragraph need rxui-draw support for inline boxes
-(reserved advances with a baseline) in `TextBuffer`. RXUI would then measure the
-inline child, pass its size as a placeholder span, and position the child from the
-reserved box after layout. Until rxui-draw supports inline boxes, compose rows of
-labels and images; they do not wrap together.
-
-## Design: editable rich text
-
-Rich text in `text_area` needs an attributed value type (text plus span ranges) in
-`TextChangeEvent`, span remapping through edits (inserted text inherits the span on
-its upstream side, deletions clip spans), formatting commands (toggle bold over the
-selection) that propose new spans through the same controlled path, and history
-steps that record span changes with text changes. The chunked layout and paragraph
-diffing already support it. Clipboard exchange of rich formats (HTML/RTF) is a
-separate native-services task. This is deferred until a document model is chosen;
-applications needing it today render a preview with `rich_text` beside a plain
-`text_area`.
+- A paragraph cannot contain icons, badges or other elements. Put labels and images in a
+  row; they do not wrap together.
+- Rich text cannot be edited. `text_area` edits plain text. To edit formatted text, show a
+  `rich_text` preview beside a `text_area`, or write a
+  [text input client](custom-elements.md#text-input-clients).
