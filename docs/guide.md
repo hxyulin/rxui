@@ -383,8 +383,8 @@ This needs no GPU and no fonts. `TestUi::with_fonts` shapes text with your own f
 `TestUi::render` returns pixels.
 
 To look into a running application, use the [inspector](inspector.md) or the
-[`rxui` command](devtools-cli.md). On macOS, `rxui dev` applies your edits while the
-application [runs](hot-reload.md).
+[`rxui` command](devtools-cli.md). On macOS and Linux, `rxui dev` applies your edits
+while the application [runs](hot-reload.md).
 
 More: [headless testing](application.md#headless-testing).
 

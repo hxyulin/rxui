@@ -1,9 +1,9 @@
 # Third-party notices
 
 `rxui dev` follows the approach of the [Dioxus](https://github.com/DioxusLabs/dioxus)
-CLI and its `subsecond` engine. `src/dev/wrapper.rs` and `src/dev/objects.rs` are written
-after its `rustcwrapper.rs`, `build/link.rs` and `build/patch.rs`. Dioxus is available
-under the MIT license or the Apache License 2.0. This is its MIT license:
+CLI and its `subsecond` engine. In `src/dev`, `wrapper.rs`, `objects.rs`, `macho.rs` and
+`elf.rs` are written after its `rustcwrapper.rs`, `build/link.rs` and `build/patch.rs`.
+Dioxus is available under the MIT license or the Apache License 2.0. This is its MIT license:
 
 > Permission is hereby granted, free of charge, to any
 > person obtaining a copy of this software and associated

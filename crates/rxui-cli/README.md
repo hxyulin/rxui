@@ -15,7 +15,8 @@ rxui dev
 
 This builds the application in the current directory, runs it, and applies your edits when
 you save. Windows stay open and entities keep their values. An edit that cannot apply
-leads to a restart, with the reason. It works on macOS on Apple silicon.
+leads to a restart, with the reason. It works on macOS on Apple silicon, and on x86-64
+Linux with glibc.
 [Hot reload](https://github.com/hxyulin/rxui/blob/main/docs/hot-reload.md) lists what
 each kind of edit does.
 

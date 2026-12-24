@@ -4,7 +4,8 @@
 when you save a file. Windows stay open and entities keep their values. If an edit cannot
 apply, it builds and starts the application again and says why.
 
-It works on macOS on Apple silicon. On other systems, the command ends with a message.
+It works on macOS on Apple silicon, and on x86-64 Linux with glibc. On other systems, the
+command ends with a message.
 
 ## Running an application
 
@@ -36,6 +37,10 @@ rxui: restarting: the fields of `my_app::Item` changed
 On an Apple silicon Mac, an edit took 0.5 to 0.8 s from saving to the evaluated view in a
 small application of two crates, and 0.8 to 0.9 s in the gallery example. These are
 medians of 12 saves. The slowest save took 1.9 s.
+
+On a Linux workstation with 32 threads, the medians of 12 saves were 0.4 s in a small
+application of two crates and 0.7 s in the gallery example. The slowest of these saves
+took 0.7 s. The first save after the start is slower, up to 2 s in the gallery.
 
 ## What an edit changes
 
@@ -72,6 +77,16 @@ After a restart, everything starts again.
 - Types are compared by their debug information: size, fields, offsets and variants. A
   change of meaning without a change of shape, such as a number that now counts seconds
   instead of minutes, is not visible there.
+- A `static mut` starts again with each patch, and a message names it. With an
+  `opt-level` above 0, so do most other statics that the changed crates define. Such code
+  reads the static directly, which only works inside of one library.
+- On Linux, a thread-local can also start again if optimized code finds it together with
+  one that is new. The message names it.
+- On Linux, `rxui dev` needs a C compiler as the linker, which is the default. It works
+  with rust-lld, LLD, GNU ld, mold and wild. An application with a static libc cannot
+  load code.
+- On Linux, the build of `rxui dev` always puts debug information into the executable,
+  whatever `split-debuginfo` says. The executable of a small application has 600 MB.
 - Only the debug profile reloads. `subsecond`, which redirects the calls, does nothing
   without `debug_assertions`.
 - Each patch stays in memory until the application ends.
@@ -90,6 +105,14 @@ that use them. It compares the types in the old and the new debug information, l
 new object files into a library, and tells the application to load it. The
 [`subsecond`](https://docs.rs/subsecond) crate then leads the calls of views to the new
 code, and RXUI evaluates every view again.
+
+A patch does not contain the addresses of the running process when rustc compiles it. So
+`rxui dev` changes the references in the object files before it links them. On macOS, the
+linker makes a table of the addresses. On Linux, `rxui dev` makes the table itself, and
+small functions that find thread-locals: those of the executable have a fixed distance
+from the thread pointer, and those of an earlier patch have an entry that the loader
+filled in. If it finds a kind of reference that it does not know, the application
+restarts.
 
 The application takes code only from the `rxui dev` that started it. The two share a
 socket without a name, which no other process can open. When `rxui dev` ends, the

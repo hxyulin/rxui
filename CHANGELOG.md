@@ -83,8 +83,8 @@ version may contain breaking changes. The independently versioned
   [docs/devtools-cli.md](docs/devtools-cli.md#coding-agents).
 - `rxui dev` builds and runs an application and applies edits to it while it runs.
   Entities and statics keep their values. It builds and restarts by itself when an edit
-  cannot apply, such as a changed field of a type, and says why. macOS on Apple silicon
-  only. It uses the new `hot-reload` feature of `rxui`. See
+  cannot apply, such as a changed field of a type, and says why. It works on macOS on
+  Apple silicon and on x86-64 Linux with glibc, with the new `hot-reload` feature. See
   [docs/hot-reload.md](docs/hot-reload.md).
 - `dashboard_window` example: charts, a table and side panels with live values.
 - `TextOverflow::Lines` wraps text to a number of lines and ends the last one with an

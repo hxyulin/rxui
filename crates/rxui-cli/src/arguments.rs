@@ -43,7 +43,7 @@ Usage: rxui [--json] [--app <name or pid>] [--window <number>] <command>
       --for <seconds>          Measure the frames of the coming seconds instead
       --all                    List every frame
   dev [-- <arguments>]         Build and run an application, and apply edits to its code
-                               while it runs (macOS on Apple silicon)
+                               while it runs (macOS on Apple silicon, x86-64 Linux)
       -p, --package <name>     Package to run, if there are several
       --bin <name>, --example <name>
       --features <names>       Turn on features; `--no-default-features` works too
