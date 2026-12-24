@@ -1767,3 +1767,79 @@ fn retained_text_reuses_preparation_and_rejects_stale_resources_before_draws() {
         assert!(errors.pop().await.is_none());
     });
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn texts_that_wait_for_new_glyphs_equal_those_of_a_fresh_painter() {
+    use crate::*;
+    struct Page {
+        text: &'static str,
+        value: &'static str,
+        size: f32,
+    }
+    impl View for Page {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .font_family("Source Sans 3")
+                .child(label("settled"))
+                .child(label(self.text))
+                .child(label("settled").font_size(self.size))
+                .child(text_input(self.value).placeholder(format!("hint {}", self.text)))
+                .child(label(format!("{}\n", self.text).repeat(20)))
+                .child(label(format!("after {}", self.text)))
+        }
+    }
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut target = graphics
+        .create_framebuffer(
+            rxui_draw::FramebufferOptions::new(400, 900)
+                .usage(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+        )
+        .unwrap();
+    let new = |page: Page| {
+        let mut test = TestUi::new(&graphics, [400, 900], page).unwrap();
+        let font = include_bytes!("../tests/fonts/SourceSans3-Regular.otf");
+        test.painter_mut().register_font(font.to_vec()).unwrap();
+        test
+    };
+    let mut draw = |test: &mut TestUi<Page>| -> Result<Vec<u8>, UiError> {
+        test.prepare()?;
+        let (_, ui, painter) = test.parts();
+        let result = painter.prepare(ui, &target.render_format(), 1.);
+        assert!(painter.waiting.is_empty());
+        result?;
+        let mut frame = target.begin_frame().unwrap();
+        {
+            let mut pass = frame.render_pass().begin().unwrap();
+            painter.paint(ui, &mut pass, 1.).unwrap();
+        }
+        frame.finish().unwrap();
+        Ok(target.read_rgba8().unwrap())
+    };
+    let mut kept = new(Page {
+        text: "ab",
+        value: "ab",
+        size: 14.,
+    });
+    draw(&mut kept).unwrap();
+    // The third page fails, because its large text exceeds the rasterizer's limit.
+    for (text, value, size) in [
+        ("xyz", "", 14.),
+        ("MNOP", "value", 20.),
+        ("QRST", "", 600.),
+        ("QRST", "", 30.),
+        ("ab", "xyz", 14.),
+    ] {
+        let page = kept.entity().clone();
+        kept.runtime().update(|cx| {
+            page.update(cx, |page, _| *page = Page { text, value, size });
+        });
+        let actual = draw(&mut kept);
+        let expected = draw(&mut new(Page { text, value, size }));
+        if size == 600. {
+            assert!(actual.is_err() && expected.is_err());
+        } else {
+            assert!(actual.unwrap() == expected.unwrap(), "{text}");
+        }
+    }
+}

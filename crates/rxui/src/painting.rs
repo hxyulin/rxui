@@ -6,7 +6,7 @@ use crate::{
 use rxui_draw::{
     CornerRadii, FontFamily, FontSlant, GraphicsContext, PaintSession, Painter, PreparedText, Rect,
     RenderFormat, RenderPass, ShapeDraw, Stroke, TextAlign, TextBuffer, TextDraw, TextLayout,
-    TextRasterOptions, TextStyle, TextSystem, TextWrap, Transform2D,
+    TextPreparation, TextRasterOptions, TextStyle, TextSystem, TextWrap, Transform2D,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -519,12 +519,47 @@ pub struct UiPainter {
     placeholders: IdMap<ElementId, PlaceholderResource>,
     /// Last text pass per placement, by tree, including atlas pressure.
     passes: HashMap<u64, TextPass>,
+    /// Texts of the running pass from the first that needs new glyphs on, in order.
+    waiting: Vec<(WaitingText, (Arc<TextLayout>, TextPreparation))>,
     /// How often painting changed from drawing boxes to drawing texts.
     #[cfg(test)]
     text_runs: usize,
     /// Draws every text right after its box, for comparison.
     #[cfg(test)]
     in_order: bool,
+}
+/// Owner of a laid out text that waits until the new glyphs of the frame are generated
+/// together.
+struct WaitingText {
+    id: ElementId,
+    placeholder: bool,
+    /// Glyphs of later elements, which keep their space in the atlas until this text has
+    /// taken its own.
+    later: Vec<PreparedText>,
+}
+/// Replaces the glyphs of `resource`, or lets the text wait if one is missing. Later texts
+/// then wait too, so that all take their space in the atlas in the order of the tree.
+fn prepare_or_wait(
+    painter: &mut Painter,
+    waiting: &mut Vec<(WaitingText, (Arc<TextLayout>, TextPreparation))>,
+    resource: &mut TextResource,
+    (id, placeholder): (ElementId, bool),
+    layout: &Arc<TextLayout>,
+    options: TextRasterOptions,
+) -> Result<(), UiError> {
+    resource.prepared = None;
+    if waiting.is_empty() {
+        resource.prepared = painter.text().prepare_cached_text(layout, options)?;
+    }
+    if resource.prepared.is_none() {
+        let owner = WaitingText {
+            id,
+            placeholder,
+            later: Vec::new(),
+        };
+        waiting.push((owner, (layout.clone(), options.into())));
+    }
+    Ok(())
 }
 /// What a text pass over one placement saw. While the placement's composition key
 /// and the raster scale are unchanged, its visible text is unchanged too, and the
@@ -572,6 +607,7 @@ impl UiPainter {
             customs: IdMap::default(),
             placeholders: IdMap::default(),
             passes: HashMap::new(),
+            waiting: Vec::new(),
             #[cfg(test)]
             text_runs: 0,
             #[cfg(test)]
@@ -727,9 +763,7 @@ impl UiPainter {
             // The images and custom elements stay: only a new tree adds or removes them.
             Some((changed, mut pass)) => {
                 let mut update = TextPass::default();
-                for &id in changed {
-                    self.prepare_content(ui, id, raster_scale, &mut update)?;
-                }
+                self.prepare_contents(ui, changed, raster_scale, &mut update)?;
                 pass.key = key;
                 pass.has_gradients |= update.has_gradients;
                 pass.atlas_full |= update.atlas_full;
@@ -763,10 +797,69 @@ impl UiPainter {
             raster_scale,
             ..TextPass::default()
         };
-        for &id in ui.painting_ids() {
-            self.prepare_content(ui, id, raster_scale, &mut pass)?;
-        }
+        self.prepare_contents(ui, ui.painting_ids(), raster_scale, &mut pass)?;
         Ok(pass)
+    }
+    fn prepare_contents(
+        &mut self,
+        ui: &Ui,
+        ids: &[ElementId],
+        raster_scale: f32,
+        pass: &mut TextPass,
+    ) -> Result<(), UiError> {
+        let result =
+            (ids.iter()).try_for_each(|&id| self.prepare_content(ui, id, raster_scale, pass));
+        // Texts before a failed one are prepared.
+        self.prepare_waiting(pass).and(result)
+    }
+    /// Generates the glyphs of all waiting texts and prepares them.
+    fn prepare_waiting(&mut self, pass: &mut TextPass) -> Result<(), UiError> {
+        if self.waiting.is_empty() {
+            return Ok(());
+        }
+        let (owners, texts): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.waiting).into_iter().unzip();
+        self.painter.text().prepare_together(&texts, |renderer| {
+            for (owner, (layout, preparation)) in owners.into_iter().zip(&texts) {
+                let prepared = renderer.prepare_text(layout, *preparation)?;
+                pass.atlas_full |= prepared.atlas_full();
+                let resource = if owner.placeholder {
+                    self.placeholders
+                        .get_mut(&owner.id)
+                        .map(|p| &mut p.resource)
+                } else {
+                    self.texts.get_mut(&owner.id)
+                };
+                if let Some(resource) = resource {
+                    resource.prepared = Some(prepared);
+                }
+            }
+            Ok(())
+        })
+    }
+    /// Holds the glyphs that preparing this element can release until the waiting texts
+    /// have their space. The atlas is then used as if no text waited.
+    fn hold_glyphs(
+        &mut self,
+        id: ElementId,
+        placeholder: bool,
+        pass: &mut TextPass,
+    ) -> Result<(), UiError> {
+        let Some((last, _)) = self.waiting.last_mut() else {
+            return Ok(());
+        };
+        let resource = if placeholder {
+            self.placeholders.get(&id).map(|p| &p.resource)
+        } else {
+            self.texts.get(&id)
+        };
+        if let Some(resource) = resource {
+            last.later.extend(resource.prepared.clone());
+            if resource.chunks.is_some() {
+                return self.prepare_waiting(pass);
+            }
+        }
+        Ok(())
     }
     /// Prepares one element's gradient and text, and notes in `pass` what else it needs.
     fn prepare_content(
@@ -810,6 +903,7 @@ impl UiPainter {
                     VisibleContent::Custom => pass.customs.push(id),
                     _ => {}
                 }
+                self.hold_glyphs(id, false, pass)?;
                 self.texts.remove(&id);
                 return Ok(());
             }
@@ -820,6 +914,7 @@ impl UiPainter {
         let placeholder = (request.text.is_empty())
             .then(|| ui.placeholder_request(id))
             .flatten();
+        self.hold_glyphs(id, true, pass)?;
         if let Some(placeholder) = placeholder {
             let entry = self.placeholders.entry(id).or_default();
             let placeholder_origin = ui.text_origin(id, true).ok_or(UiError::InvalidGeometry)?;
@@ -832,11 +927,14 @@ impl UiPainter {
                 let layout = entry
                     .resource
                     .layout(&mut self.fonts, &self.families, placeholder)?;
-                entry.resource.prepared = None;
-                entry.resource.prepared = Some(
-                    self.painter
-                        .prepare_text(&layout, raster_options(placeholder_origin, raster_scale))?,
-                );
+                prepare_or_wait(
+                    &mut self.painter,
+                    &mut self.waiting,
+                    &mut entry.resource,
+                    (id, true),
+                    &layout,
+                    raster_options(placeholder_origin, raster_scale),
+                )?;
                 entry.resource.prepared_layout = Some(layout);
                 entry.resource.raster_scale = raster_scale;
                 entry.resource.raster_phase = Some(placeholder_phase);
@@ -850,6 +948,7 @@ impl UiPainter {
         } else {
             self.placeholders.remove(&id);
         }
+        self.hold_glyphs(id, false, pass)?;
         let resource = self.texts.entry(id).or_default();
         if resource.deferred
             && resource.prepared_revision == request.revision
@@ -873,6 +972,9 @@ impl UiPainter {
         }
         if resource.chunked(&request) {
             resource.deferred = false;
+            // Its chunks generate their own glyphs, after those of the texts before it.
+            self.prepare_waiting(pass)?;
+            let resource = self.texts.get_mut(&id).unwrap();
             let chunks = resource.chunks.as_mut().unwrap();
             chunks.layout(&mut self.fonts, &self.families, request, self.generation)?;
             chunks.prepare(
@@ -918,7 +1020,6 @@ impl UiPainter {
             || !phase_current
             || resource.prepared.as_ref().is_none_or(|p| p.atlas_full())
         {
-            resource.prepared = None;
             resource.prepared_layout = None;
             resource.prepared_width = width;
             if text_out_of_reach(layout.size()[1], &request, origin, clip, shadow) {
@@ -927,11 +1028,15 @@ impl UiPainter {
                 resource.font_generation = self.generation;
                 return Ok(());
             }
-            let prepared = self
-                .painter
-                .prepare_text(&layout, raster_options(origin, raster_scale))?;
+            prepare_or_wait(
+                &mut self.painter,
+                &mut self.waiting,
+                resource,
+                (id, false),
+                &layout,
+                raster_options(origin, raster_scale),
+            )?;
             resource.deferred = false;
-            resource.prepared = Some(prepared);
             resource.prepared_layout = Some(layout);
             resource.raster_scale = raster_scale;
             resource.raster_phase = Some(phase);
