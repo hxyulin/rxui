@@ -323,8 +323,9 @@ impl Ui {
 fn settle_stacks(element: &mut Element) {
     let stack = matches!(element.kind, ElementKind::Stack);
     for child in &mut element.children {
-        if stack {
-            place_in_stack(child);
+        if stack && child.style.position != taffy::style::Position::Absolute {
+            child.style.grid_row = taffy::prelude::line(1);
+            child.style.grid_column = taffy::prelude::line(1);
         }
         settle_stacks(child);
     }

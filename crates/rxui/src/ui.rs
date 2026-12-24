@@ -808,13 +808,6 @@ fn compatible(old: &Element, new: &Element) -> bool {
         _ => kind(old) == kind(new),
     }
 }
-/// Puts a child of a stack into its only cell.
-fn place_in_stack(element: &mut Element) {
-    if element.style.position != taffy::style::Position::Absolute {
-        element.style.grid_row = taffy::prelude::line(1);
-        element.style.grid_column = taffy::prelude::line(1);
-    }
-}
 /// Painting extent of one visible node; see [`Ui::ink_extent`]. Apart from a box
 /// shadow and text glyphs (positioned relative to `content`), its own ink stays
 /// within `bounds`, and all of it is clipped to `clip`.
@@ -2268,8 +2261,11 @@ impl Ui {
         mut element: Element,
         parent: Option<ElementId>,
     ) -> Result<ElementId, UiError> {
-        if parent.is_some_and(|id| matches!(self.nodes[&id].element.kind, ElementKind::Stack)) {
-            place_in_stack(&mut element);
+        if parent.is_some_and(|id| matches!(self.nodes[&id].element.kind, ElementKind::Stack))
+            && element.style.position != taffy::style::Position::Absolute
+        {
+            element.style.grid_row = taffy::prelude::line(1);
+            element.style.grid_column = taffy::prelude::line(1);
         }
         if matches!(
             element.kind,
