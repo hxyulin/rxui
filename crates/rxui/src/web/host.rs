@@ -607,6 +607,10 @@ impl Host {
         if let Some(callbacks) = self.callbacks.borrow().as_ref() {
             callbacks.observer.observe(&self.canvas);
         }
+        // A canvas that already has the focus gets no event for it.
+        if self.canvas.matches(":focus")? {
+            self.field.holder.set(Holder::Canvas);
+        }
         Ok(())
     }
     /// Adds a listener that `Drop` removes.
