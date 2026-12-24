@@ -2,6 +2,7 @@
 use super::{
     app::App,
     code::{self, Code},
+    format,
     layout::Layouts,
     objects::{self, Contents, Failure, Object, Prepared, Running, readable},
     units::{Unit, Units},
@@ -212,7 +213,9 @@ impl Patcher {
         };
         let prepared = objects::prepare(&objects, &base.running, slide, keep)?;
         self.count += 1;
-        let library = self.directory.join(format!("patch-{}.dylib", self.count));
+        let library = self
+            .directory
+            .join(format!("patch-{}.{}", self.count, format::EXTENSION));
         link_library(main.record.linker(), &link, &prepared, &library)?;
         let path = library.to_string_lossy();
         let bytes = read(&library)?;
@@ -345,18 +348,13 @@ fn link_library(
     let paths = in_parallel(&files, |(at, object)| {
         let path = directory.join(format!("{at}.o"));
         fs::write(&path, &object.bytes)?;
-        Ok(path)
+        Ok(path.to_string_lossy().into_owned())
     })?;
     let mut command = Command::new(linker);
     command
-        .args(target(arguments))
-        .args(["-dynamiclib", "-nodefaultlibs", "-lSystem"])
-        // The application has loaded every system library that it uses.
-        .args(["-Wl,-undefined,dynamic_lookup", "-Wl,-exported_symbol,_main"])
-        // The debug information stays in the object files.
-        .args(["-Wl,-S", "-o"])
-        .arg(library)
-        .args(paths);
+        .args(format::library(arguments, paths, &directory)?)
+        .arg("-o")
+        .arg(library);
     let output = command.output()?;
     let _ = fs::remove_dir_all(&directory);
     if !output.status.success() {
@@ -364,20 +362,6 @@ fn link_library(
         return Err(format!("the changed code does not link:\n{}", text.trim()).into());
     }
     Ok(())
-}
-/// The arguments that say which system the code is for.
-fn target(arguments: &str) -> Vec<&str> {
-    let mut chosen = Vec::new();
-    let mut arguments = arguments.lines();
-    while let Some(argument) = arguments.next() {
-        if matches!(argument, "-arch" | "-target" | "-isysroot") {
-            chosen.push(argument);
-            chosen.extend(arguments.next());
-        } else if argument.starts_with("-mmacosx-version-min") {
-            chosen.push(argument);
-        }
-    }
-    chosen
 }
 
 #[cfg(test)]
@@ -401,14 +385,6 @@ mod tests {
         assert_eq!(
             diagnostic("thread panicked", false).unwrap(),
             "thread panicked\n"
-        );
-    }
-    #[test]
-    fn only_the_target_is_taken_from_the_first_link() {
-        let arguments = "a.o\n-framework\nAppKit\n-arch\narm64\n-mmacosx-version-min=11.0.0\n-lc";
-        assert_eq!(
-            target(arguments),
-            ["-arch", "arm64", "-mmacosx-version-min=11.0.0"]
         );
     }
 }

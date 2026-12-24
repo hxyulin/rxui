@@ -4,13 +4,14 @@
 //! with their offsets and types, and variants. A patch may only load if no type that the
 //! running code knows has another description now.
 use super::{
-    objects::{Contents, readable},
+    format::source_name,
+    objects::{Contents, Failure, readable},
     wrapper::hash,
 };
 use gimli::{
     AttributeValue, DW_AT_byte_size, DW_AT_const_value, DW_AT_count, DW_AT_data_member_location,
     DW_AT_discr_value, DW_AT_linkage_name, DW_AT_location, DW_AT_name, DW_AT_type,
-    DW_AT_upper_bound, DwAt, EndianSlice, LittleEndian, UnitOffset,
+    DW_AT_upper_bound, DwAt, DwarfSections, EndianSlice, LittleEndian, UnitOffset,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -47,7 +48,7 @@ impl Layouts {
     /// Forgets the types of statics that start again.
     pub(super) fn forget_statics(&mut self, symbols: &[String]) {
         for symbol in symbols {
-            self.statics.remove(static_name(symbol));
+            self.statics.remove(source_name(symbol));
         }
     }
     /// Why values from the code of `self` do not fit the code of `new`.
@@ -76,18 +77,14 @@ impl Layouts {
     }
     /// Whether a static has the type that the running code gave it.
     pub(super) fn same_static(&self, new: &Self, symbol: &str) -> bool {
-        let old = self.statics.get(static_name(symbol));
-        old.is_some() && old == new.statics.get(static_name(symbol))
+        let old = self.statics.get(source_name(symbol));
+        old.is_some() && old == new.statics.get(source_name(symbol))
     }
 
     /// Describes the types in one object file.
-    pub(super) fn read(contents: &Contents<'_>) -> gimli::Result<Self> {
-        let dwarf = Dwarf::load(|section| {
-            Ok::<_, gimli::Error>(EndianSlice::new(
-                contents.debug_section(section.name()),
-                LittleEndian,
-            ))
-        })?;
+    pub(super) fn read(contents: &Contents<'_>) -> Result<Self, Failure> {
+        let sections = DwarfSections::load(|section| contents.debug_section(section.name()))?;
+        let dwarf: Dwarf<'_> = sections.borrow(|section| EndianSlice::new(section, LittleEndian));
         let mut layouts = Self::default();
         let mut units = dwarf.units();
         while let Some(header) = units.next()? {
@@ -150,10 +147,6 @@ impl Layouts {
         }
         Ok(())
     }
-}
-/// Debug information has the names without the first underscore.
-fn static_name(symbol: &str) -> &str {
-    symbol.strip_prefix('_').unwrap_or(symbol)
 }
 /// Before the names of trait objects among the types.
 const TRAIT_OBJECT: &str = "dyn ";
@@ -354,6 +347,7 @@ fn join(path: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dev::format::tests::symbol_of;
 
     fn layouts(types: &[(&str, u64)], methods: &[(&str, u64)], called: &[&str]) -> Layouts {
         let map = |entries: &[(&str, u64)]| {
@@ -396,11 +390,11 @@ mod tests {
             statics: HashMap::from([("_RNvC3app5COUNT".into(), HashSet::from([kind]))]),
             ..Layouts::default()
         };
-        let symbol = "__RNvC3app5COUNT";
+        let symbol = &symbol_of("_RNvC3app5COUNT");
         let mut old = with(1);
         assert!(old.same_static(&with(1), symbol));
         assert!(!old.same_static(&with(2), symbol));
-        old.forget_statics(&[symbol.into()]);
+        old.forget_statics(std::slice::from_ref(symbol));
         assert!(!old.same_static(&with(1), symbol));
     }
 }

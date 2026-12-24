@@ -1,5 +1,6 @@
 //! Finds changed functions, and those that the running application never calls again.
 use super::{
+    format,
     objects::{Contents, Failure, Object, Place, Running, is_entry, readable},
     wrapper::hash,
 };
@@ -13,7 +14,7 @@ impl Code {
         let links = Links::read(contents);
         let mut code = Self::default();
         for (at, symbol) in contents.symbols.iter().enumerate() {
-            if symbol.place == Place::Code && symbol.name.starts_with('_') {
+            if symbol.place == Place::Code && format::is_named(symbol.name) {
                 let hashes = code.0.entry(readable(symbol.name)).or_default();
                 hashes.insert(links.content(contents, at, 0));
             }
@@ -34,8 +35,8 @@ impl Code {
     }
 }
 
-/// Offset, kind and symbol.
-type Link = (u64, u8, usize);
+/// Offset, kind, symbol, and what is added to its address.
+type Link = (u64, u8, usize, i64);
 /// What each symbol refers to, by section and address.
 struct Links(HashMap<(usize, u64), Vec<Link>>);
 impl Links {
@@ -49,13 +50,14 @@ impl Links {
         starts.sort_unstable();
         starts.dedup();
         let mut links: HashMap<_, Vec<_>> = HashMap::new();
-        for (section, address, kind, target) in contents.links() {
+        for (section, target, info) in contents.links() {
+            let address = info.address;
             let at = starts.partition_point(|start| *start <= (section, address));
             if let Some(start) = at.checked_sub(1).map(|at| starts[at])
                 && start.0 == section
             {
                 let links = links.entry(start).or_default();
-                links.push((address - start.1, kind, target));
+                links.push((address - start.1, info.kind, target, info.addend));
             }
         }
         links.values_mut().for_each(|links| links.sort_unstable());
@@ -71,7 +73,7 @@ impl Links {
         let bytes = contents.bytes_of(&contents.symbols[symbol]);
         let links = self.of(contents, symbol);
         // A `Location` for panics changes with each line that is added above it.
-        if let ([(0, _, file)], 24) = (links, bytes.len()) {
+        if let ([(0, _, file, _)], 24) = (links, bytes.len()) {
             let file = contents.bytes_of(&contents.symbols[*file]);
             if file.strip_suffix(b"\0").unwrap_or(file).ends_with(b".rs") {
                 return 0;
@@ -79,9 +81,9 @@ impl Links {
         }
         let targets: Vec<_> = links
             .iter()
-            .map(|(offset, kind, target)| {
+            .map(|(offset, kind, target, addend)| {
                 let symbol = &contents.symbols[*target];
-                let target = if symbol.name.starts_with('_') {
+                let target = if format::is_named(symbol.name) {
                     hash(&readable(symbol.name))
                 } else if depth < 8 && symbol.section != 0 {
                     // Constants have names without meaning.
@@ -89,7 +91,7 @@ impl Links {
                 } else {
                     0
                 };
-                (*offset, *kind, target)
+                (*offset, *kind, target, *addend)
             })
             .collect();
         hash(&(bytes, targets))
@@ -125,7 +127,7 @@ pub(super) fn only_at_start(
         }
         let mut seen: HashSet<_> = next.iter().copied().collect();
         while let Some((object, at)) = next.pop() {
-            for (_, _, target) in links[object].of(&parsed[object], at) {
+            for (_, _, target, _) in links[object].of(&parsed[object], at) {
                 let symbol = &parsed[object].symbols[*target];
                 let here = [(object, *target)];
                 let targets = if symbol.place == Place::Undefined {
@@ -144,7 +146,7 @@ pub(super) fn only_at_start(
             .collect::<HashSet<_>>()
     };
     let again = reach(&|name| is_entry(name) && running.has(name));
-    let mut once: Vec<_> = reach(&|name| name == "_main")
+    let mut once: Vec<_> = reach(&|name| name == format::MAIN)
         .into_iter()
         .filter(|name| changed.contains(&**name) && !again.contains(name))
         .collect();
@@ -155,7 +157,7 @@ pub(super) fn only_at_start(
 
 #[cfg(test)]
 mod tests {
-    use super::super::objects::tests::{CALL, make};
+    use super::super::{format::tests::make, objects::tests::CALL};
     use super::*;
 
     const NEW: &str = "_RNvC3app3new";

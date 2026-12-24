@@ -4,6 +4,7 @@
 //! The idea to record rustc's arguments, and to link an executable that keeps every
 //! symbol, comes from the Dioxus CLI (`rustcwrapper.rs` and `build/link.rs`,
 //! <https://github.com/DioxusLabs/dioxus>, MIT OR Apache-2.0).
+use super::format;
 use object::read::archive::ArchiveFile;
 use serde_json::{Value, json};
 use std::{
@@ -161,8 +162,7 @@ fn rustc(records: &Path, mut command: Vec<String>) -> io::Result<ExitCode> {
         if is("bin") && !name.starts_with("build_script") {
             linker = Some(codegen(&command, "linker").unwrap_or("cc").to_owned());
         }
-        // Types are compared by their debug information, which must be in the objects.
-        command.extend(["-Cdebuginfo=2", "-Csplit-debuginfo=unpacked"].map(String::from));
+        command.extend(format::RUSTC.iter().map(|&option| option.to_owned()));
         if linker.is_some() {
             let this = env::current_exe()?;
             command.push("-Cstrip=none".into());
@@ -229,17 +229,12 @@ fn linker(link: &str, arguments: Vec<String>) -> io::Result<ExitCode> {
     let extracted = PathBuf::from(format!("{output}.objects"));
     keep(&all, &link_file(Path::new(output)))?;
     let mut whole = Vec::new();
-    for argument in all {
-        if argument == "-Wl,-dead_strip" {
-            continue;
-        }
+    for argument in format::executable(all).map_err(io::Error::other)? {
         if argument.ends_with(".rlib") {
             whole.extend(whole_library(&argument, &extracted)?);
         }
         whole.push(argument);
     }
-    // `subsecond` finds out where the executable is by this symbol.
-    whole.push("-Wl,-exported_symbol,_main".into());
     let linker = env::var_os(LINKER).unwrap_or_else(|| "cc".into());
     Err(Command::new(linker).args(whole).env_remove(LINK).exec())
 }
@@ -300,8 +295,7 @@ fn whole_library(library: &str, extracted: &Path) -> io::Result<Vec<String>> {
         }
     }
     if !foreign {
-        let force = ["-Xlinker", "-force_load", "-Xlinker", library];
-        return Ok(force.map(String::from).to_vec());
+        return Ok(format::whole_library(library));
     }
     let mut objects = Vec::new();
     let stem = Path::new(library).file_stem().unwrap_or_default();

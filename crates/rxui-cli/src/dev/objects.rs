@@ -5,26 +5,16 @@
 //! defines what the changed crates need from the running process by its address there, and
 //! a table leads from old functions to new ones. Unlike it, a patch uses the statics and
 //! thread-locals of the running process instead of copies of its own.
-use super::wrapper::hash;
-use object::{
-    LittleEndian, Object as _, ObjectSection as _, ObjectSymbol as _, SymbolFlags, SymbolKind,
-    SymbolScope,
-    macho::{
-        self, ARM64_RELOC_ADDEND, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
-        ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT,
-        ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
-        Nlist64, PLATFORM_MACOS, RelocationInfo, Section64,
-    },
-    read::macho::MachOFile64,
-    write,
-};
+//!
+//! `format` is the module for the object files and the linker of this system.
+use super::{format, wrapper::hash};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     ops::Range,
 };
 
 pub(super) type Failure = Box<dyn std::error::Error + Send + Sync>;
-type File<'a> = MachOFile64<'a, LittleEndian>;
 
 /// One object file of rustc.
 #[derive(Clone)]
@@ -34,10 +24,10 @@ pub(super) struct Object {
 }
 /// An object file, parsed.
 pub(super) struct Contents<'a> {
-    bytes: &'a [u8],
-    file: File<'a>,
+    pub(super) bytes: &'a [u8],
+    pub(super) file: format::File<'a>,
     pub(super) symbols: Vec<Symbol<'a>>,
-    sections: Vec<Section<'a>>,
+    pub(super) sections: Vec<Section<'a>>,
 }
 pub(super) struct Symbol<'a> {
     pub(super) name: &'a str,
@@ -46,7 +36,7 @@ pub(super) struct Symbol<'a> {
     pub(super) shared: bool,
     pub(super) address: u64,
     /// Where the next symbol starts, for one that is defined here.
-    end: u64,
+    pub(super) end: u64,
     /// Index into the sections, from 1.
     pub(super) section: usize,
 }
@@ -57,156 +47,115 @@ pub(super) enum Place {
     Code,
     /// A static that the program can change.
     Static,
-    /// The descriptor of a thread-local.
+    /// A thread-local, or its descriptor on macOS.
     Thread,
     Other,
 }
-struct Section<'a> {
-    raw: &'a Section64<LittleEndian>,
-    data: &'a [u8],
-    relocations: Vec<(RelocationInfo, usize)>,
+pub(super) struct Section<'a> {
+    pub(super) address: u64,
+    pub(super) size: u64,
+    /// Empty if the file has no bytes for it.
+    pub(super) data: &'a [u8],
+    /// Where the bytes are in the file.
+    pub(super) offset: usize,
+    pub(super) relocations: Vec<Relocation>,
 }
+/// A reference that the linker fills in.
+pub(super) struct Relocation {
+    pub(super) address: u64,
+    pub(super) kind: u8,
+    /// Index into the symbols.
+    pub(super) symbol: Option<usize>,
+    /// What the linker adds to the address of the symbol.
+    pub(super) addend: i64,
+    /// Where the relocation itself is in the file.
+    pub(super) at: usize,
+}
+/// Something in the executable or in a loaded patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Target {
+    pub(super) place: Place,
+    /// In the file of the executable, or in memory once it has [moved](Self::moved).
+    pub(super) address: u64,
+    /// Only for a thread-local on Linux, where each library has a block of them: its place
+    /// in the block. The address is that of the entry that leads to the block, or 0 for
+    /// the executable, whose variables have a place that is relative to the thread itself.
+    pub(super) offset: u64,
+}
+impl Target {
+    pub(super) fn new(place: Place, address: u64) -> Self {
+        Self {
+            place,
+            address,
+            offset: 0,
+        }
+    }
+    fn moved(self, distance: u64) -> Self {
+        if self.place == Place::Thread && self.address == 0 {
+            return self;
+        }
+        Self {
+            address: self.address.wrapping_add(distance),
+            ..self
+        }
+    }
+}
+/// What changed crates use from the running process, by symbol.
+pub(super) type Outside<'a> = HashMap<&'a str, Target>;
+
 impl<'a> Contents<'a> {
     pub(super) fn parse(bytes: &'a [u8]) -> Result<Self, Failure> {
-        let file = File::parse(bytes)?;
-        // References point into the bytes, which tells where to change them.
-        let place = |reference: *const u8| reference.addr() - bytes.as_ptr().addr();
-        let mut sections = Vec::new();
-        for section in file.sections() {
-            let raw = section.macho_section();
-            let relocations = section.macho_relocations()?.iter();
-            sections.push(Section {
-                raw,
-                data: section.data()?,
-                relocations: relocations
-                    .map(|raw| {
-                        (
-                            raw.info(LittleEndian),
-                            place(std::ptr::from_ref(raw).cast()),
-                        )
-                    })
-                    .collect(),
-            });
-        }
-        let mut symbols: Vec<_> = file
-            .symbols()
-            .map(|symbol| Symbol {
-                name: symbol.name().unwrap_or_default(),
-                place: place_of(&file, &symbol),
-                shared: symbol.is_global(),
-                address: symbol.address(),
-                end: 0,
-                section: symbol.section_index().map_or(0, |section| section.0),
-            })
-            .collect();
-        // Relocations refer to symbols by their place in the table.
-        if file
-            .symbols()
-            .enumerate()
-            .any(|(at, symbol)| at != symbol.index().0)
-        {
-            return Err("an object file has an unexpected symbol table".into());
-        }
-        let mut starts: HashMap<usize, Vec<u64>> = HashMap::new();
-        for symbol in &symbols {
-            starts
-                .entry(symbol.section)
-                .or_default()
-                .push(symbol.address);
-        }
-        starts
-            .values_mut()
-            .for_each(|starts| starts.sort_unstable());
-        for symbol in &mut symbols {
-            let Some(section) = symbol
-                .section
-                .checked_sub(1)
-                .and_then(|at| sections.get(at))
-            else {
-                continue;
-            };
-            let starts = &starts[&symbol.section];
-            let next = starts.partition_point(|start| *start <= symbol.address);
-            let raw = section.raw;
-            let last = raw.addr.get(LittleEndian) + raw.size.get(LittleEndian);
-            symbol.end = starts.get(next).copied().unwrap_or(last);
-        }
-        Ok(Self {
-            bytes,
-            file,
-            symbols,
-            sections,
-        })
+        format::parse(bytes)
     }
-    pub(super) fn debug_section(&self, name: &str) -> &'a [u8] {
-        let section = self.file.section_by_name(name);
-        section
-            .and_then(|section| section.data().ok())
-            .unwrap_or_default()
+    pub(super) fn debug_section(&self, name: &str) -> Result<Cow<'a, [u8]>, Failure> {
+        format::debug_section(self, name)
     }
     /// Names that the pointers in a range of addresses lead to.
     pub(super) fn targets(&self, range: Range<u64>) -> Vec<&'a str> {
-        let mut targets: Vec<_> = self.relocations(&range).collect();
+        let mut targets: Vec<_> = self
+            .relocations(&range)
+            .map(|(offset, info)| (offset, info.kind, self.target(info)))
+            .collect();
         targets.sort_unstable();
         targets.into_iter().map(|(_, _, name)| name).collect()
     }
-    /// Offset in the range, kind and target.
-    fn relocations(&self, range: &Range<u64>) -> impl Iterator<Item = (u64, u8, &'a str)> {
+    fn target(&self, relocation: &Relocation) -> &'a str {
+        let symbol = relocation.symbol.and_then(|at| self.symbols.get(at));
+        symbol.map_or("", |symbol| symbol.name)
+    }
+    /// The relocations in a range of addresses, with their offsets in it.
+    fn relocations(&self, range: &Range<u64>) -> impl Iterator<Item = (u64, &Relocation)> {
         let start = range.start;
-        let section = self.sections.iter().find(|section| {
-            let from = section.raw.addr.get(LittleEndian);
-            (from..from + section.raw.size.get(LittleEndian)).contains(&start)
-        });
+        let section = self
+            .sections
+            .iter()
+            .find(|section| (section.address..section.address + section.size).contains(&start));
         let range = range.clone();
-        section.into_iter().flat_map(move |section| {
-            let from = section.raw.addr.get(LittleEndian);
-            let range = range.clone();
-            section.relocations.iter().filter_map(move |(info, _)| {
-                let address = from + u64::from(info.r_address);
-                let offset = address
-                    .checked_sub(range.start)
-                    .filter(|_| address < range.end)?;
-                let target = info
-                    .r_extern
-                    .then(|| self.symbols.get(info.r_symbolnum as usize));
-                Some((
-                    offset,
-                    info.r_type.0,
-                    target.flatten().map_or("", |symbol| symbol.name),
-                ))
-            })
+        let relocations = section.into_iter().flat_map(|section| &section.relocations);
+        relocations.filter_map(move |info| {
+            let offset = info.address.checked_sub(range.start);
+            Some((offset.filter(|_| info.address < range.end)?, info))
         })
     }
-    /// Each reference to a symbol: section, address, kind and symbol.
-    pub(super) fn links(&self) -> impl Iterator<Item = (usize, u64, u8, usize)> {
+    /// Each reference to a symbol, with its section.
+    pub(super) fn links(&self) -> impl Iterator<Item = (usize, usize, &Relocation)> {
         let count = self.symbols.len();
         let sections = self.sections.iter().enumerate();
         sections.flat_map(move |(at, section)| {
-            let from = section.raw.addr.get(LittleEndian);
-            let relocations = section.relocations.iter();
-            relocations.filter_map(move |(info, _)| {
-                let symbol = info.r_symbolnum as usize;
-                let address = from + u64::from(info.r_address);
-                (info.r_extern && symbol < count).then_some((
-                    at + 1,
-                    address,
-                    info.r_type.0,
-                    symbol,
-                ))
+            section.relocations.iter().filter_map(move |info| {
+                let symbol = info.symbol.filter(|symbol| *symbol < count)?;
+                Some((at + 1, symbol, info))
             })
         })
     }
     /// Hashes of the first values of statics, by symbol.
     pub(super) fn initial_values(&self) -> impl Iterator<Item = (&'a str, u64)> {
-        self.symbols.iter().filter_map(|symbol| {
-            // The value of a thread-local has a symbol of its own.
-            let name = symbol.name.strip_suffix(THREAD_VALUE);
-            (name.is_some() || symbol.place == Place::Static)
-                .then(|| (name.unwrap_or(symbol.name), self.content(symbol)))
-        })
+        self.symbols
+            .iter()
+            .filter_map(|symbol| Some((format::value_of(symbol)?, self.content(symbol, 0))))
     }
     /// A hash of the bytes of a symbol and of what they point to.
-    fn content(&self, symbol: &Symbol<'_>) -> u64 {
+    fn content(&self, symbol: &Symbol<'_>, depth: u32) -> u64 {
         let range = symbol.address..symbol.end;
         // Zeros may come after a value to align the next one.
         let bytes = self.bytes_of(symbol);
@@ -214,7 +163,17 @@ impl<'a> Contents<'a> {
             .iter()
             .rposition(|byte| *byte != 0)
             .map_or(0, |last| last + 1);
-        let mut targets: Vec<_> = self.relocations(&range).collect();
+        let mut targets: Vec<_> = self
+            .relocations(&range)
+            .map(|(offset, info)| {
+                let target = info.symbol.and_then(|at| self.symbols.get(at));
+                // A constant has no name on Linux.
+                let content = target
+                    .filter(|target| target.name.is_empty() && depth < 8)
+                    .map(|target| self.content(target, depth + 1));
+                (offset, info.kind, info.addend, self.target(info), content)
+            })
+            .collect();
         targets.sort_unstable();
         hash(&(&bytes[..used], targets))
     }
@@ -224,64 +183,43 @@ impl<'a> Contents<'a> {
         let Some(section) = section.and_then(|at| self.sections.get(at)) else {
             return &[];
         };
-        let from = section.raw.addr.get(LittleEndian);
+        let from = section.address;
         let range = (symbol.address - from) as usize..(symbol.end - from) as usize;
         section.data.get(range).unwrap_or_default()
-    }
-}
-const THREAD_VALUE: &str = "$tlv$init";
-
-fn place_of<'a>(file: &File<'a>, symbol: &impl object::ObjectSymbol<'a>) -> Place {
-    if symbol.is_undefined() {
-        return Place::Undefined;
-    }
-    let section = symbol
-        .section_index()
-        .and_then(|index| file.section_by_index(index).ok());
-    let name = section.as_ref().and_then(|section| section.name().ok());
-    match name {
-        Some("__thread_vars") => Place::Thread,
-        Some("__data" | "__bss" | "__common") => Place::Static,
-        _ if symbol.kind() == SymbolKind::Text => Place::Code,
-        _ => Place::Other,
     }
 }
 
 /// The symbols of the running executable.
 pub(super) struct Running {
-    symbols: HashMap<String, (u64, Place)>,
+    symbols: HashMap<String, Target>,
     /// Functions that `subsecond` can replace.
     entries: Vec<(String, u64)>,
     main: u64,
 }
 impl Running {
     pub(super) fn read(executable: &[u8]) -> Result<Self, Failure> {
-        let file = File::parse(executable)?;
-        let mut symbols = HashMap::new();
+        let mut symbols: HashMap<String, Target> = HashMap::new();
         let mut twice = HashSet::new();
         let mut entries = Vec::new();
-        for symbol in file.symbols() {
-            let (name, place) = (symbol.name()?, place_of(&file, &symbol));
-            if name.starts_with("GCC_except_table") || name.starts_with("l_") {
-                continue;
-            }
+        for (name, target) in format::linked(executable)? {
             if is_entry(name) {
-                entries.push((name.to_owned(), symbol.address()));
+                entries.push((name.to_owned(), target.address));
             }
-            let value = (symbol.address(), place);
-            if place != Place::Code && symbols.get(name).is_some_and(|known| *known != value) {
+            if target.place != Place::Code
+                && symbols.get(name).is_some_and(|known| *known != target)
+            {
                 twice.insert(name);
             }
-            symbols.insert(name.to_owned(), value);
+            symbols.insert(name.to_owned(), target);
         }
         // Which one a patch means is not known.
         for name in twice {
             symbols.remove(name);
         }
         let main = symbols
-            .get("_main")
+            .get(format::MAIN)
             .ok_or("the executable has no `main`")?
-            .0;
+            .address;
         Ok(Self {
             symbols,
             entries,
@@ -301,21 +239,19 @@ impl Running {
         restarted: &[String],
         first: u64,
     ) -> Result<(), Failure> {
-        let file = File::parse(patch)?;
+        let symbols = format::linked(patch)?;
         let known: HashSet<_> = self.entries.iter().map(|(name, _)| &**name).collect();
-        let entries = file.symbols();
-        let entries = entries.filter(|symbol| symbol.name().is_ok_and(|name| known.contains(name)));
-        let Some(start) = entries.map(|symbol| symbol.address()).min() else {
+        let entries = symbols.iter().filter(|(name, _)| known.contains(name));
+        let Some(start) = entries.map(|(_, target)| target.address).min() else {
             return Ok(());
         };
-        for symbol in file.symbols() {
-            let (name, place) = (symbol.name()?, place_of(&file, &symbol));
+        for (name, target) in symbols {
             if is_from_rust(name)
-                && matches!(place, Place::Static | Place::Thread)
+                && matches!(target.place, Place::Static | Place::Thread)
                 && (!self.symbols.contains_key(name) || restarted.iter().any(|new| new == name))
             {
-                let address = symbol.address().wrapping_sub(start).wrapping_add(first);
-                self.symbols.insert(name.to_owned(), (address, place));
+                let target = target.moved(first.wrapping_sub(start));
+                self.symbols.insert(name.to_owned(), target);
             }
         }
         Ok(())
@@ -329,12 +265,10 @@ impl Running {
         path: &str,
         patch: &[u8],
     ) -> Result<serde_json::Value, Failure> {
-        let file = File::parse(patch)?;
         let mut new = HashMap::new();
-        for symbol in file.symbols() {
-            let name = symbol.name()?;
-            if is_entry(name) || name == "_main" {
-                new.insert(name, symbol.address());
+        for (name, target) in format::linked(patch)? {
+            if is_entry(name) || name == format::MAIN {
+                new.insert(name, target.address);
             }
         }
         let old = self.entries.iter();
@@ -344,7 +278,7 @@ impl Running {
             "lib": path,
             "map": map.collect::<serde_json::Map<_, _>>(),
             "aslr_reference": self.main,
-            "new_base_address": new.get("_main").ok_or("the patch has no `main`")?,
+            "new_base_address": new.get(format::MAIN).ok_or("the patch has no `main`")?,
             "ifunc_count": 0,
         }))
     }
@@ -383,7 +317,7 @@ pub(super) fn prepare(
     let mut outside = HashMap::new();
     let mut restarted = Vec::new();
     for symbol in symbols() {
-        let Some((address, place)) = running.symbols.get(symbol.name).copied() else {
+        let Some(target) = running.symbols.get(symbol.name) else {
             if symbol.place == Place::Undefined
                 && !shared.contains(symbol.name)
                 && is_from_rust(symbol.name)
@@ -395,47 +329,55 @@ pub(super) fn prepare(
             continue;
         };
         match symbol.place {
-            Place::Undefined if shared.contains(symbol.name) || place == Place::Undefined => {}
+            Place::Undefined
+                if shared.contains(symbol.name) || target.place == Place::Undefined => {}
             Place::Undefined => {
-                outside.insert(symbol.name, (address.wrapping_add(slide), place));
+                outside.insert(symbol.name, target.moved(slide));
             }
-            Place::Static | Place::Thread if place == symbol.place => {
+            Place::Static | Place::Thread if target.place == symbol.place => {
                 if keep(symbol.name) {
-                    outside.insert(symbol.name, (address.wrapping_add(slide), place));
+                    outside.insert(symbol.name, target.moved(slide));
                 } else {
                     restarted.push(symbol.name);
                 }
             }
             // Memory from the old allocator is freed by new code.
             Place::Code if symbol.name.contains("7___rustc") => {
-                outside.insert(symbol.name, (address.wrapping_add(slide), place));
+                outside.insert(symbol.name, target.moved(slide));
             }
             _ => {}
         }
     }
     // Optimized code may use a static in a way that only works inside of one library.
-    for contents in &parsed {
-        for name in contents.unreachable(&outside) {
-            if !defined.contains(name) {
-                return Err(
-                    format!("new code cannot reach the static `{}`", readable(name)).into(),
-                );
-            }
-            if outside.remove(name).is_some() {
-                restarted.push(name);
+    let mut complete = false;
+    while !complete {
+        complete = true;
+        for contents in &parsed {
+            for name in format::unreachable(contents, &outside)? {
+                if !defined.contains(name) {
+                    return Err(
+                        format!("new code cannot reach the static `{}`", readable(name)).into(),
+                    );
+                }
+                if outside.remove(name).is_some() {
+                    restarted.push(name);
+                    // Others can depend on it.
+                    complete = false;
+                }
             }
         }
     }
-    let mut ready = Vec::new();
-    for (object, contents) in objects.iter().zip(&parsed) {
-        ready.push(Object {
+    let (changed, addresses) = format::redirect(&parsed, &outside)?;
+    let objects = objects.iter().zip(changed);
+    let mut ready: Vec<_> = objects
+        .map(|(object, bytes)| Object {
             name: object.name.clone(),
-            bytes: contents.redirect(&outside),
-        });
-    }
+            bytes,
+        })
+        .collect();
     ready.push(Object {
         name: "running.o".into(),
-        bytes: addresses(&outside)?,
+        bytes: addresses,
     });
     restarted.sort_unstable();
     restarted.dedup();
@@ -446,309 +388,26 @@ pub(super) fn prepare(
 }
 /// A symbol as Rust code has it.
 pub(super) fn readable(symbol: &str) -> String {
-    // The system adds an underscore.
-    let symbol = symbol.strip_prefix("__").map_or(symbol, |_| &symbol[1..]);
+    let name = format::source_name(symbol);
+    let symbol = if name.starts_with('_') { name } else { symbol };
     format!("{:#}", rustc_demangle::demangle(symbol))
 }
 fn is_from_rust(symbol: &str) -> bool {
-    symbol.starts_with("__R") || symbol.starts_with("__ZN")
-}
-
-type Outside<'a> = HashMap<&'a str, (u64, Place)>;
-/// `add xD, xN, #0`, without the registers.
-const ADD: u32 = 0x9100_0000;
-/// `ldr xD, [xN]`, without the registers.
-const LOAD: u32 = 0xf940_0000;
-const REGISTERS: u32 = 0x3ff;
-
-impl<'a> Contents<'a> {
-    /// The relocations that lead to data of the running process: the section, the
-    /// relocation before it, itself, and its place in the file.
-    fn outside_data<'s>(
-        &'s self,
-        outside: &'s Outside<'_>,
-    ) -> impl Iterator<Item = (&'s Section<'a>, Option<u8>, RelocationInfo, usize)> {
-        self.sections.iter().flat_map(move |section| {
-            let before = section
-                .relocations
-                .iter()
-                .map(|(info, _)| Some(info.r_type.0));
-            let relocations = section
-                .relocations
-                .iter()
-                .zip([None].into_iter().chain(before));
-            relocations.filter_map(move |((info, at), before)| {
-                let symbol = self.symbols.get(info.r_symbolnum as usize)?;
-                let (_, place) = outside.get(symbol.name)?;
-                (info.r_extern && *place != Place::Code).then_some((section, before, *info, *at))
-            })
-        })
-    }
-    fn instruction(section: &Section<'_>, info: RelocationInfo) -> Option<u32> {
-        let at = info.r_address as usize;
-        let bytes = section.data.get(at..at + 4)?;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?))
-    }
-    /// Statics whose address cannot come from a table of pointers everywhere.
-    fn unreachable(&self, outside: &Outside<'_>) -> Vec<&'a str> {
-        let relocations = self.outside_data(outside);
-        let bad = relocations.filter(|(section, before, info, _)| {
-            let is_add =
-                || Self::instruction(section, *info).is_some_and(|code| code & !REGISTERS == ADD);
-            let kind = info.r_type;
-            *before == Some(ARM64_RELOC_ADDEND.0)
-                || !(kind == ARM64_RELOC_PAGE21
-                    || kind == ARM64_RELOC_PAGEOFF12 && is_add()
-                    || kind == ARM64_RELOC_GOT_LOAD_PAGE21
-                    || kind == ARM64_RELOC_GOT_LOAD_PAGEOFF12
-                    || kind == ARM64_RELOC_POINTER_TO_GOT
-                    || kind == ARM64_RELOC_TLVP_LOAD_PAGE21
-                    || kind == ARM64_RELOC_TLVP_LOAD_PAGEOFF12
-                    || kind == ARM64_RELOC_UNSIGNED)
-        });
-        bad.map(|(_, _, info, _)| self.symbols[info.r_symbolnum as usize].name)
-            .collect()
-    }
-    /// The bytes of this file, which now uses these symbols of the running process under
-    /// their [`alias`], and reaches data through a table of pointers. Direct access only
-    /// spans 4 GiB, and a patch does not know its distance from the executable when it is
-    /// linked. Definitions of the symbols stay in the file, without a use.
-    fn redirect(&self, outside: &Outside<'_>) -> Vec<u8> {
-        let mut bytes = self.bytes.to_vec();
-        for (section, _, info, at) in self.outside_data(outside) {
-            let kind = match info.r_type {
-                ARM64_RELOC_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGE21 => ARM64_RELOC_GOT_LOAD_PAGE21,
-                ARM64_RELOC_PAGEOFF12 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => {
-                    ARM64_RELOC_GOT_LOAD_PAGEOFF12
-                }
-                kind => kind,
-            };
-            // The kind is in the last four bits.
-            bytes[at + 7] = bytes[at + 7] & 0x0f | kind.0 << 4;
-            if info.r_type == ARM64_RELOC_PAGEOFF12
-                && let Some(code) = Self::instruction(section, info)
-            {
-                let at = section.raw.offset.get(LittleEndian) as usize + info.r_address as usize;
-                let load = LOAD | code & REGISTERS;
-                bytes[at..at + 4].copy_from_slice(&load.to_le_bytes());
-            }
-        }
-        self.use_aliases(outside, &mut bytes);
-        // Code that runs when a library loads has already run for this process.
-        for section in &self.sections {
-            if section.raw.sectname.starts_with(b"__mod_init_func") {
-                let at = std::ptr::from_ref(section.raw).addr() - self.bytes.as_ptr().addr();
-                bytes[at..at + 16].copy_from_slice(b"__rxui_init\0\0\0\0\0");
-                // The kind of section is in the first byte of the flags.
-                bytes[at + 64] = 0;
-            }
-        }
-        bytes
-    }
-    /// Renames undefined symbols. For the defined ones, adds undefined symbols and makes the
-    /// relocations lead to them. They go to the end of the symbol table, where undefined
-    /// symbols belong.
-    fn use_aliases(&self, outside: &Outside<'_>, bytes: &mut Vec<u8>) {
-        let mut renamed = Vec::new();
-        let mut added = Vec::new();
-        let mut numbers = HashMap::new();
-        for (number, symbol) in self.symbols.iter().enumerate() {
-            if !outside.contains_key(symbol.name) {
-                continue;
-            }
-            if symbol.place == Place::Undefined {
-                renamed.push((number, alias(symbol.name)));
-            } else {
-                numbers.insert(number as u32, (self.symbols.len() + added.len()) as u32);
-                added.push(alias(symbol.name));
-            }
-        }
-        for (info, at) in self
-            .sections
-            .iter()
-            .flat_map(|section| &section.relocations)
-        {
-            if let Some(number) = numbers.get(&info.r_symbolnum).filter(|_| info.r_extern) {
-                // Three bytes, before the one with the kind.
-                bytes[at + 4..at + 7].copy_from_slice(&number.to_le_bytes()[..3]);
-            }
-        }
-        let field = |bytes: &[u8], at: usize| -> u32 {
-            u32::from_le_bytes(std::array::from_fn(|byte| bytes[at + byte]))
-        };
-        let set = |bytes: &mut [u8], at: usize, value: usize| {
-            bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
-        };
-        // The load commands follow the header of 32 bytes, which has their number.
-        let mut at = 32;
-        for _ in 0..field(bytes, 16) {
-            let (command, size) = (field(bytes, at), field(bytes, at + 4) as usize);
-            if command == macho::LC_SYMTAB.0 {
-                let [symbols, count, strings, length] =
-                    [8, 12, 16, 20].map(|offset| field(bytes, at + offset) as usize);
-                let entry = size_of::<Nlist64<LittleEndian>>();
-                let mut table = bytes[symbols..symbols + count * entry].to_vec();
-                let mut names = bytes[strings..strings + length].to_vec();
-                let mut add_name = |name: &str| {
-                    let start = names.len();
-                    names.extend(name.as_bytes());
-                    names.push(0);
-                    start
-                };
-                for (number, name) in &renamed {
-                    set(&mut table, number * entry, add_name(name));
-                }
-                for name in &added {
-                    table.extend((add_name(name) as u32).to_le_bytes());
-                    // Undefined and external, without a section, flags and a value.
-                    table.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-                }
-                bytes.resize(bytes.len().next_multiple_of(8), 0);
-                let start = bytes.len();
-                set(bytes, at + 8, start);
-                set(bytes, at + 12, count + added.len());
-                set(bytes, at + 16, start + table.len());
-                set(bytes, at + 20, names.len());
-                bytes.extend(table);
-                bytes.extend(names);
-            } else if command == macho::LC_DYSYMTAB.0 {
-                // The number of undefined symbols.
-                let count = field(bytes, at + 28) as usize;
-                set(bytes, at + 28, count + added.len());
-            }
-            at += size;
-        }
-    }
-}
-/// The name of something in the running process, for which a changed crate can have a
-/// definition of its own.
-fn alias(symbol: &str) -> String {
-    format!("{symbol}$running")
-}
-
-/// An object file that defines each symbol by its address in the running process.
-fn addresses(outside: &Outside<'_>) -> Result<Vec<u8>, Failure> {
-    let mut file = write::Object::new(
-        object::BinaryFormat::MachO,
-        object::Architecture::Aarch64,
-        object::Endianness::Little,
-    );
-    file.set_mangling(write::Mangling::None);
-    let mut version = write::MachOBuildVersion::default();
-    version.platform = PLATFORM_MACOS;
-    version.minos = macho::Version(11 << 16);
-    version.sdk = macho::Version(11 << 16);
-    file.set_macho_build_version(version);
-    let text = file.section_id(write::StandardSection::Text);
-    let mut outside: Vec<_> = outside.iter().collect();
-    outside.sort_unstable_by_key(|(name, _)| **name);
-    for (name, (address, place)) in outside {
-        let (value, kind, section) = if *place == Place::Code {
-            let offset = file.append_section_data(text, &jump(*address), 4);
-            (
-                offset,
-                SymbolKind::Text,
-                write::SymbolSection::Section(text),
-            )
-        } else {
-            (*address, SymbolKind::Data, write::SymbolSection::Absolute)
-        };
-        file.add_symbol(write::Symbol {
-            name: alias(name).into_bytes(),
-            value,
-            size: 0,
-            kind,
-            scope: SymbolScope::Linkage,
-            weak: false,
-            section,
-            flags: SymbolFlags::None,
-        });
-    }
-    Ok(file.write()?)
-}
-/// Code that jumps to an address, by way of a register that calls may overwrite.
-fn jump(address: u64) -> Vec<u8> {
-    let part = |shift: u32| (address >> shift) as u32 & 0xffff;
-    let code = [
-        0xd280_0010 | part(0) << 5,  // movz x16, #part
-        0xf2a0_0010 | part(16) << 5, // movk x16, #part, lsl #16
-        0xf2c0_0010 | part(32) << 5, // movk x16, #part, lsl #32
-        0xf2e0_0010 | part(48) << 5, // movk x16, #part, lsl #48
-        0xd61f_0200,                 // br x16
-    ];
-    code.into_iter().flat_map(u32::to_le_bytes).collect()
+    let name = format::source_name(symbol);
+    name.starts_with("_R") || name.starts_with("_ZN")
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use object::{
-        Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind,
-        write::{Object as File, Relocation, StandardSection, Symbol, SymbolSection},
-    };
+    use crate::dev::format::tests::{make, symbol_of};
 
     /// Symbols as rustc names them, without the underscore of the system.
     pub(in crate::dev) const CALL: &str = "_RNvYNCNvC3app4view0C9subsecond7call_it";
-    const COUNT: &str = "_RNvC3app5COUNT";
+    pub(in crate::dev) const COUNT: &str = "_RNvC3app5COUNT";
 
-    /// An object file with functions that call others, and a static with a value.
-    pub(in crate::dev) fn make(functions: &[(&str, u32, &[&str])], count: Option<u64>) -> Object {
-        let mut file = File::new(
-            BinaryFormat::MachO,
-            Architecture::Aarch64,
-            Endianness::Little,
-        );
-        file.set_subsections_via_symbols();
-        let mut symbols = HashMap::new();
-        let mut symbol = |file: &mut File<'_>, name: &str, kind, section| {
-            *symbols.entry(name.to_owned()).or_insert_with(|| {
-                file.add_symbol(Symbol {
-                    name: name.into(),
-                    value: 0,
-                    size: 0,
-                    kind,
-                    scope: SymbolScope::Dynamic,
-                    weak: false,
-                    section,
-                    flags: SymbolFlags::None,
-                })
-            })
-        };
-        let undefined = SymbolSection::Undefined;
-        let text = file.section_id(StandardSection::Text);
-        for (name, code, calls) in functions {
-            let id = symbol(&mut file, name, SymbolKind::Text, undefined);
-            // A branch for each call, then the rest.
-            let mut bytes = 0x9400_0000_u32.to_le_bytes().repeat(calls.len());
-            bytes.extend(code.to_le_bytes());
-            let start = file.add_symbol_data(id, text, &bytes, 4);
-            for (at, call) in calls.iter().enumerate() {
-                let to = symbol(&mut file, call, SymbolKind::Text, undefined);
-                let relocation = Relocation {
-                    offset: start + at as u64 * 4,
-                    symbol: to,
-                    addend: 0,
-                    flags: RelocationFlags::MachO {
-                        r_type: macho::ARM64_RELOC_BRANCH26,
-                        r_pcrel: true,
-                        r_length: 2,
-                    },
-                };
-                file.add_relocation(text, relocation).unwrap();
-            }
-        }
-        if let Some(count) = count {
-            let id = symbol(&mut file, COUNT, SymbolKind::Data, undefined);
-            let data = file.add_section(b"__DATA".into(), b"__data".into(), SectionKind::Data);
-            file.add_symbol_data(id, data, &count.to_le_bytes(), 8);
-        }
-        Object {
-            name: "app.o".into(),
-            bytes: file.write().unwrap(),
-        }
-    }
     /// Names in an object file, and whether it has them itself.
-    fn names(object: &Object) -> HashMap<String, bool> {
+    pub(in crate::dev) fn names(object: &Object) -> HashMap<String, bool> {
         let contents = Contents::parse(&object.bytes).unwrap();
         let symbols = contents.symbols.iter();
         symbols
@@ -796,20 +455,20 @@ pub(super) mod tests {
         let new = [make(&[("main", 2, &[other, "malloc"])], Some(1))];
         let kept = prepare(&new, &running, 0, |_| true).unwrap();
         assert!(kept.restarted.is_empty());
-        let [app, aliases] = &*kept.objects else {
+        let [app, running_code] = &*kept.objects else {
             panic!("expected the crate and the names of the running process");
         };
         let app = names(app);
-        assert_eq!(app.get("__RNvC5other3run$running"), Some(&false));
         // The system has this one.
-        assert_eq!(app.get("_malloc"), Some(&false));
-        let aliases = names(aliases);
-        for name in [other, COUNT] {
-            assert_eq!(aliases.get(&format!("_{name}$running")), Some(&true));
-        }
+        assert_eq!(app.get(&symbol_of("malloc")), Some(&false));
+        // The other names that the crate needs lead to the running process.
+        let running_code = names(running_code);
+        let mut used = running_code.keys().filter(|name| !name.is_empty());
+        assert!(used.clone().count() > 0);
+        assert!(used.all(|name| app.get(name) == Some(&false)));
 
         let again = prepare(&new, &running, 0, |_| false).unwrap();
-        assert_eq!(again.restarted, [format!("_{COUNT}")]);
+        assert_eq!(again.restarted, [symbol_of(COUNT)]);
         let missing = [make(&[("main", 2, &["_RNvC5other4gone"])], None)];
         let error = prepare(&missing, &running, 0, |_| true).err().unwrap();
         assert_eq!(
@@ -822,16 +481,19 @@ pub(super) mod tests {
         let old = make(&[("main", 1, &[]), (CALL, 1, &[])], None);
         let patch = make(&[("main", 1, &[]), (CALL, 2, &[])], Some(5));
         let mut running = Running::read(&old.bytes).unwrap();
-        let name = format!("_{COUNT}");
+        let name = symbol_of(COUNT);
         assert!(!running.has(&name));
-        // The entry is at 4 in the patch, and the static at 8.
+        // The entry is at 4 in the patch.
+        let linked = format::linked(&patch.bytes).unwrap();
+        let (_, count) = linked.iter().find(|(symbol, _)| *symbol == name).unwrap();
+        let first = count.address + 1000;
         running.add_statics(&patch.bytes, &[], 1004).unwrap();
-        assert_eq!(running.symbols[&name], (1008, Place::Static));
+        assert_eq!(running.symbols[&name], Target::new(Place::Static, first));
         running.add_statics(&patch.bytes, &[], 2004).unwrap();
-        assert_eq!(running.symbols[&name].0, 1008);
+        assert_eq!(running.symbols[&name].address, first);
         running
             .add_statics(&patch.bytes, std::slice::from_ref(&name), 2004)
             .unwrap();
-        assert_eq!(running.symbols[&name].0, 2008);
+        assert_eq!(running.symbols[&name].address, first + 1000);
     }
 }

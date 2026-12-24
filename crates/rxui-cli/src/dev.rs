@@ -10,11 +10,14 @@ mod app;
 mod build;
 mod code;
 mod layout;
+mod macho;
 mod objects;
 mod patch;
 mod units;
 mod watch;
 pub(crate) mod wrapper;
+
+use macho as format;
 
 use crate::arguments::Dev;
 use app::App;
