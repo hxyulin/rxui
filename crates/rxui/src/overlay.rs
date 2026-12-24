@@ -333,7 +333,7 @@ impl Overlay {
     }
     /// Stable overlay identity in its logical sibling scope.
     pub fn key(mut self, key: impl Into<Key>) -> Self {
-        self.surface.key = Some(key.into());
+        self.surface.0.key = Some(key.into());
         self
     }
     /// Requested surface width, constrained to the viewport during layout.
@@ -368,7 +368,7 @@ impl Overlay {
 }
 impl IntoElement for Overlay {
     fn into_element(mut self) -> Element {
-        let key = self.surface.key.take();
+        let key = self.surface.0.key.take();
         let mut root = stack().fill_width().fill_height();
         if !self.props.passive {
             root = root.pointer_events(PointerEvents::Block);
@@ -376,11 +376,11 @@ impl IntoElement for Overlay {
         if self.props.modal {
             root = root.background(ThemeColor::Scrim);
         }
-        root.key = key;
+        root.0.key = key;
         if let Some(transition) = self.transition {
             root = root.transition(transition);
         }
-        root.input.get_or_insert_with(Default::default).overlay = Some(Box::new(self.props));
+        root.0.input.get_or_insert_with(Default::default).overlay = Some(Box::new(self.props));
         root.child(self.surface)
     }
 }
@@ -388,7 +388,7 @@ impl Element {
     /// Binds geometry used by an anchored popover. Does not make the element
     /// focusable or change its input/paint behavior.
     pub fn anchor_handle(mut self, handle: AnchorHandle) -> Self {
-        self.input.get_or_insert_with(Default::default).anchor = Some(handle);
+        self.0.input.get_or_insert_with(Default::default).anchor = Some(handle);
         self
     }
 }

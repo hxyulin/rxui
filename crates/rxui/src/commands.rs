@@ -545,7 +545,8 @@ impl Element {
     /// Installs one typed action in this element's scope. Focused descendant scopes
     /// resolve before ancestors; duplicate action types in a scope are errors.
     pub fn on_command<C: Command>(mut self, action: CommandAction<C>) -> Self {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .commands
             .push(action.action);

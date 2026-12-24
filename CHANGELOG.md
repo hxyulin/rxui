@@ -30,11 +30,20 @@ version may contain breaking changes. The independently versioned
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
 - `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
+- `cx.memo(value, build)` makes a part of a view that is built again only when `value` or
+  something else that it read changes. Debug builds build it anyway and log a warning if
+  it is different although the value is equal. See
+  [parts](docs/declarative-core.md#parts-content-that-follows-a-value).
+- The inspector and `rxui inspect` show how often a part was built.
 - `CustomElement::paint_bounds` states the area that a custom element paints in, so that
   the texts around it can share GPU draws.
 - The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only
   custom hosts could, and the call panicked in an `Application`.
 - The `portable` example is one view that runs on the desktop and in a browser.
+- `Painter::prepare_in_background` creates the pipelines of `Painter::prepare` on up to
+  three threads.
+- `AppContext::graphics` in `rxui-host` returns the device of new windows, on macOS
+  usually before the first window.
 
 ### Changed
 
@@ -46,6 +55,13 @@ version may contain breaking changes. The independently versioned
   innermost rounded clip at locations 7 to 9. Use `GraphicsContext::rounded_clip_shader`,
   which covers nested clips too. No built-in shader read this record, so drawing now binds
   one vertex buffer less.
+- The first frame of the first launch on a machine is ready sooner. The desktop
+  `Application` creates its GPU pipelines on three threads, on macOS while the window
+  opens. Offscreen on an M5 Max, the first frame of one label takes 132 ms instead of
+  374 ms when macOS has not compiled the shaders yet. A real window was not measured. See
+  [docs/performance/startup.md](docs/performance/startup.md#pipelines-at-the-first-launch).
+- `Painter::prepare` no longer creates the pipelines of text drawn as distance fields.
+  They are created on first use, or by `painter.text().prepare(...)`.
 - Frames where little changes cost less. Painting reads boxes and labels without
   interaction state directly from the retained tree. When only descriptions change,
   `UiPainter::prepare` visits only those elements. With 400 labels of which one
@@ -68,6 +84,10 @@ version may contain breaking changes. The independently versioned
   offscreen takes 53% fewer instructions with a fixed size and 47% fewer without. With five
   words in each label it takes 63% fewer. See
   [docs/fonts.md](docs/fonts.md#text-without-the-shaper) for what needs the shaper.
+- Evaluating a view again costs about half as much. An `Element` is one pointer, so builder
+  calls no longer copy it, and RXUI reuses the memory of the descriptions it replaces. When
+  one value changes, `Ui::prepare` takes 51% fewer instructions for the gallery with 631
+  elements and 53% fewer for the dashboard with 215.
 - RXUI draws the backgrounds of several labels and buttons before their texts, as long as
   no box touches an earlier text. The pixels stay the same. Drawing a frame with 400
   labels with backgrounds offscreen takes 73% fewer instructions when none changes.
@@ -94,6 +114,12 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- A `container_width` or `container_size` element inside a child view inside another container
+  follows its size again. It could keep the content for its old size when both had to be
+  built and the outer one gave the child view no change.
+- A child view inside a container that has to be built now waits for it. Before, the child
+  view was evaluated first, also if the container was about to remove it, and could panic
+  when it read state that had changed. Below a hidden container it waits until that is shown.
 - In the browser host, a held Tab no longer moves the focus out of the canvas, a held Space on
   a button no longer scrolls the page, and Tab stays in a view with one control. Text that
   cannot change leaves the page the keys that do nothing in it, such as Space and Page Down.

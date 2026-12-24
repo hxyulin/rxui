@@ -11,6 +11,13 @@ use std::{
     rc::{Rc, Weak},
 };
 
+/// What an evaluation read or did that makes its result move by itself.
+pub(crate) mod moves {
+    /// It read the frame time, asked for a frame or wakeup, or shows a running animation.
+    pub(crate) const TIME: u8 = 1;
+    /// It gave an animation a new target.
+    pub(crate) const TARGET: u8 = 2;
+}
 type EffectFn = dyn FnOnce(&mut AppContext<'_>);
 pub(crate) type LifecycleHook = Box<EffectFn>;
 type ObserverFn = dyn Fn(&mut AppContext<'_>);
@@ -112,6 +119,12 @@ pub(crate) struct RuntimeInner {
     /// Window size of the placement whose view is being evaluated, and whether it was read.
     #[cfg(feature = "layout")]
     pub(crate) view_window: Cell<Option<([f32; 2], bool)>>,
+    /// Counts the changes that can affect every view, such as a hot reload.
+    #[cfg(feature = "layout")]
+    pub(crate) generation: Cell<u64>,
+    /// Which [`moves`] the evaluation noted.
+    #[cfg(all(feature = "layout", debug_assertions))]
+    pub(crate) view_moves: Cell<u8>,
 }
 
 /// The state of an application: its entities, effects and tasks.
@@ -175,6 +188,10 @@ impl Runtime {
                 view_theme: RefCell::new(None),
                 #[cfg(feature = "layout")]
                 view_window: Cell::new(None),
+                #[cfg(feature = "layout")]
+                generation: Cell::new(0),
+                #[cfg(all(feature = "layout", debug_assertions))]
+                view_moves: Cell::new(0),
             }),
         }
     }
@@ -685,9 +702,20 @@ impl RuntimeInner {
     }
     #[cfg(feature = "layout")]
     pub(crate) fn invalidate_mounts(&self) {
+        self.generation.set(self.generation.get() + 1);
         let mut state = self.state.borrow_mut();
         let Bookkeeping { mounts, dirty, .. } = &mut *state;
         dirty.extend(mounts.keys());
+    }
+    /// Notes one of [`moves`] for the check of `ViewContext::memo` in debug builds.
+    #[cfg_attr(
+        not(all(feature = "layout", debug_assertions)),
+        expect(unused_variables)
+    )]
+    #[inline]
+    pub(crate) fn note_move(&self, kind: u8) {
+        #[cfg(all(feature = "layout", debug_assertions))]
+        self.view_moves.set(self.view_moves.get() | kind);
     }
     /// [`Runtime::is_dirty`] for a mount that its caller keeps alive in this runtime.
     #[cfg(feature = "layout")]

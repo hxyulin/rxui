@@ -122,8 +122,10 @@ after a frame that asked for another at once, whichever is more. A gap of a seco
 longer counts as a pause. The native host uses the refresh rate of the monitor. Other
 hosts use 60 Hz.
 
-**Containers** lists the elements from `container_width` and `container_size` with how
-often their content was built. The most built come first.
+**Containers and parts** lists the elements from `container_width`, `container_size` and
+`cx.memo` with how often their content was built. The most built come first. Debug builds
+build a [part](declarative-core.md#parts-content-that-follows-a-value) each time its view
+is evaluated, so only a release build shows how often it skips one.
 
 The inspector leaves out its own work and the frames that only it asked for. While the
 graph is open, it asks for one more frame after each frame, to show the finished times.

@@ -306,6 +306,14 @@ impl PathRenderer {
         self.tessellators.recycle(geometry);
         Ok(prepared)
     }
+    /// See [`crate::pipelines::deferred`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn defer_pipeline(
+        &mut self,
+        format: &RenderFormat,
+    ) -> Result<Option<crate::pipelines::Create>, Error> {
+        crate::pipelines::deferred(&self.graphics, &mut self.pipelines, &self.material, format)
+    }
     fn pipeline(&mut self, format: &RenderFormat) -> Result<wgpu::RenderPipeline, Error> {
         self.pipeline_for(
             format.single_color()?,

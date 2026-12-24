@@ -497,8 +497,8 @@ impl IntoElement for Combobox<'_> {
 
         // Naming builders target the root; the input is what users reach.
         let mut root = self.root;
-        let naming = root.semantics.take();
-        let width = root.style.size.width.into_raw();
+        let naming = root.0.semantics.take();
+        let width = root.0.style.size.width.into_raw();
         let list_width =
             self.list_width
                 .unwrap_or(if width.tag() == taffy::CompactLength::LENGTH_TAG {
@@ -522,7 +522,7 @@ impl IntoElement for Combobox<'_> {
         let labelled_by = naming.as_ref().and_then(|n| n.labelled_by.clone());
         let name = naming.as_ref().and_then(|n| n.label.clone());
         if let Some(naming) = naming {
-            let semantics = input.semantics.get_or_insert_with(Default::default);
+            let semantics = input.0.semantics.get_or_insert_with(Default::default);
             semantics.label = naming.label;
             semantics.description = naming.description;
             semantics.labelled_by = naming.labelled_by;

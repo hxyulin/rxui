@@ -1,11 +1,9 @@
 //! Element geometry for views, through [`AnchorHandle`].
-use crate::{Bounds, MountId, ReadContext, Runtime, Ui};
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    fmt,
-    rc::Rc,
+use crate::{
+    Bounds, MountId, ReadContext, Runtime, Ui,
+    id::{IdMap, IdSet},
 };
+use std::{cell::RefCell, fmt, rc::Rc};
 
 /// Gives overlays the position of an element.
 ///
@@ -16,12 +14,12 @@ pub struct AnchorHandle(Rc<RefCell<Data>>);
 #[derive(Default)]
 struct Data {
     /// Per UI tree.
-    bindings: HashMap<u64, Binding>,
+    bindings: IdMap<u64, Binding>,
     /// Views that read the bounds, with what they saw.
-    readers: HashMap<MountId, Option<AnchorBounds>>,
+    readers: IdMap<MountId, Option<AnchorBounds>>,
 }
 struct Binding {
-    scopes: Rc<HashSet<MountId>>,
+    scopes: Rc<IdSet<MountId>>,
     bounds: Option<AnchorBounds>,
 }
 /// Where an anchor is, in logical window coordinates.
@@ -98,8 +96,8 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct Anchors {
     tree: u64,
-    bound: HashMap<usize, AnchorHandle>,
-    scopes: Rc<HashSet<MountId>>,
+    bound: IdMap<usize, AnchorHandle>,
+    scopes: Rc<IdSet<MountId>>,
     mounts: Option<u64>,
 }
 impl Drop for Anchors {
@@ -112,7 +110,7 @@ impl Drop for Anchors {
 impl Ui {
     /// Passes the current bounds to the handles, and marks the views that saw others.
     pub(crate) fn publish_anchors(&mut self, runtime: &Runtime) {
-        let current: HashMap<_, _> = self.anchor_nodes().collect();
+        let current: IdMap<_, _> = self.anchor_nodes().collect();
         if current.is_empty() && self.anchors.is_none() {
             return;
         }

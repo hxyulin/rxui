@@ -194,6 +194,9 @@ fn inspect(out: &mut String, element: &Value) -> Written {
     if let Some(builds) = element["container_builds"].as_u64() {
         writeln!(out, "built     {builds} times from its size")?;
     }
+    if let Some(builds) = element["part_builds"].as_u64() {
+        writeln!(out, "built     {builds} times as a part")?;
+    }
     for problem in items(&element["problems"]) {
         writeln!(out, "problem   {}", problem.as_str().unwrap_or("?"))?;
     }

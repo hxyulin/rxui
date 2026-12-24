@@ -266,7 +266,7 @@ impl Properties {
     }
 }
 fn metadata(mut element: Element, properties: Properties) -> Element {
-    element.input.get_or_insert_with(Default::default).tabs = Some(Box::new(properties));
+    element.0.input.get_or_insert_with(Default::default).tabs = Some(Box::new(properties));
     element
 }
 impl IntoElement for Tabs {
@@ -399,8 +399,8 @@ impl IntoElement for Tabs {
                 // reads lighter than the title. The quiet button mutes it at rest;
                 // the selected tab's close mark keeps the title's text color.
                 let mut close = crate::icon_button(crate::Icon::X);
-                if let Some(mark) = close.children.pop() {
-                    close.children.push(mark.padding(2.));
+                if let Some(mark) = close.0.children.pop() {
+                    close.0.children.push(mark.padding(2.));
                 }
                 if selected {
                     close = close.color(ThemeColor::Text);

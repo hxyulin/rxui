@@ -131,7 +131,7 @@ impl Ghost {
     }
 }
 /// The element's explicit transition, kept with its state styles.
-fn transition(element: &Element) -> Option<Transition> {
+fn transition(element: &crate::element::ElementData) -> Option<Transition> {
     element.states.as_ref().and_then(|s| s.transition)
 }
 impl Ui {

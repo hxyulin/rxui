@@ -241,7 +241,7 @@ impl IntoElement for Slider {
                 ),
         );
         let mut root = self.root;
-        root.children = vec![content.accessibility_hidden(true)];
+        root.0.children = vec![content.accessibility_hidden(true)];
         root = root
             .disabled(self.disabled)
             .accessibility_role(SemanticRole::Slider)

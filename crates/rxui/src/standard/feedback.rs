@@ -128,7 +128,7 @@ impl Callout {
     }
     /// Stable identity within the parent's sibling scope.
     pub fn key(mut self, key: impl Into<crate::Key>) -> Self {
-        self.root.key = Some(key.into());
+        self.root.0.key = Some(key.into());
         self
     }
     /// Fixed logical width, instead of the parent's width.
@@ -337,7 +337,8 @@ pub fn toasts<T>(cx: &ViewContext<'_, T>, list: &[Toast]) -> Toasts {
         .iter()
         .chain(&read.focused)
         .any(|id| ids.contains(id));
-    let now = cx.frame_time();
+    // Not `cx.frame_time()`: only a timeout moves by itself, and it asks for a wakeup.
+    let now = cx.runtime.frames.borrow().1;
     let mut expired = Vec::new();
     {
         let mut clocks = read.clocks.borrow_mut();

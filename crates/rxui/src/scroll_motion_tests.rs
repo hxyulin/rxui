@@ -468,5 +468,5 @@ fn platform_behavior_follows_desktop_conventions() {
     };
     assert_eq!(ScrollBehavior::platform(), expected);
     assert_eq!(ScrollBehavior::default(), expected);
-    assert_eq!(column().scroll_behavior, expected);
+    assert_eq!(column().0.scroll_behavior, expected);
 }

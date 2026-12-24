@@ -8,7 +8,7 @@ use crate::{
         boundary, logical_column, logical_vertical, multi_line, next, paragraph_selection,
         previous, single_line, word_left, word_right, word_selection,
     },
-    element::{ClickEvent, Color, Element, ElementKind, IntoElement, Key, View},
+    element::{ClickEvent, Color, Element, ElementData, ElementKind, IntoElement, Key, View},
     id::{IdMap, IdSet, next_runtime},
 };
 use std::{
@@ -581,6 +581,10 @@ pub(crate) trait Component {
     fn container(&self) -> Option<&dyn container_dispatch::Container> {
         None
     }
+    /// Set for a part of a view, which is built again only when its value changes.
+    fn memo(&self) -> Option<&dyn memo_dispatch::Memo> {
+        None
+    }
 }
 pub(crate) struct ViewEntity<T: View>(pub Entity<T>);
 impl<T: View> Component for ViewEntity<T> {
@@ -620,6 +624,9 @@ fn mount_of<T: 'static>(mounted: &dyn MountedView) -> &Mount<T> {
 struct PlacementReads {
     theme: Option<Theme>,
     window: bool,
+    /// See [`crate::runtime::moves`].
+    #[cfg(debug_assertions)]
+    moves: u8,
 }
 /// Runs a view evaluation with `theme` and `window` available through
 /// `ViewContext::theme` and `ViewContext::window_size`, returning what the view read.
@@ -639,12 +646,16 @@ fn placed<R>(
     let inner = runtime.inner.clone();
     *inner.view_theme.borrow_mut() = Some((theme, false));
     inner.view_window.set(Some((window, false)));
+    #[cfg(debug_assertions)]
+    inner.view_moves.set(0);
     let _clear = Clear(&inner);
     let result = evaluate(runtime);
     let theme = inner.view_theme.borrow_mut().take();
     let reads = PlacementReads {
         theme: theme.and_then(|(theme, read)| read.then_some(theme)),
         window: inner.view_window.take().is_some_and(|(_, read)| read),
+        #[cfg(debug_assertions)]
+        moves: inner.view_moves.get(),
     };
     (result, reads)
 }
@@ -653,7 +664,7 @@ fn describe<T: View>(value: &T, cx: &mut ViewContext<'_, T>) -> Result<Element, 
     let element = subsecond::call(|| value.view(cx).into_element());
     #[cfg(not(all(feature = "hot-reload", unix)))]
     let element = value.view(cx).into_element();
-    element.validate()?;
+    element.0.validate()?;
     Ok(element)
 }
 impl<T: 'static> MountedView for Mount<T> {
@@ -667,7 +678,7 @@ impl<T: 'static> MountedView for Mount<T> {
         self
     }
 }
-fn kind(element: &Element) -> ElementType {
+fn kind(element: &ElementData) -> ElementType {
     match element.kind {
         ElementKind::Row => ElementType::Row,
         ElementKind::Column => ElementType::Column,
@@ -682,7 +693,7 @@ fn kind(element: &Element) -> ElementType {
         ElementKind::Custom(_) => ElementType::Custom,
     }
 }
-fn text(element: &Element) -> Option<&str> {
+fn text(element: &ElementData) -> Option<&str> {
     match &element.kind {
         ElementKind::Label(text) | ElementKind::TextInput { value: text, .. } => Some(text),
         ElementKind::RichText(rich) => Some(&rich.text),
@@ -738,7 +749,7 @@ impl Measured {
         }
     }
 }
-fn is_label(element: &Element) -> bool {
+fn is_label(element: &ElementData) -> bool {
     matches!(
         element.kind,
         ElementKind::Label(_) | ElementKind::RichText(_)
@@ -764,30 +775,32 @@ fn fixed_axes(taffy: &LayoutTree, node: &Node) -> [Option<f32>; 2] {
     .map(|(set, content)| (fixed && set.into_option().is_some()).then_some(content))
 }
 fn rich_spans(
-    element: &Element,
+    element: &ElementData,
 ) -> Option<&[(std::ops::Range<usize>, crate::typography::SpanStyle)]> {
     match &element.kind {
         ElementKind::RichText(rich) => Some(&rich.spans),
         _ => None,
     }
 }
-fn image_properties(element: &Element) -> Option<&crate::image::Properties> {
+fn image_properties(element: &ElementData) -> Option<&crate::image::Properties> {
     if let ElementKind::Image(props) = &element.kind {
         Some(props)
     } else {
         None
     }
 }
-fn disabled_kind(element: &Element) -> bool {
+fn disabled_kind(element: &ElementData) -> bool {
     matches!(
         element.kind,
         ElementKind::Button { disabled: true, .. } | ElementKind::TextInput { disabled: true, .. }
     )
 }
-fn compatible(old: &Element, new: &Element) -> bool {
+fn compatible(old: &ElementData, new: &ElementData) -> bool {
     match (&old.kind, &new.kind) {
         (ElementKind::Component(a), ElementKind::Component(b)) => {
-            a.entity_id() == b.entity_id() && a.container().is_some() == b.container().is_some()
+            a.entity_id() == b.entity_id()
+                && a.container().is_some() == b.container().is_some()
+                && memo_dispatch::same_part(a.as_ref(), b.as_ref())
         }
         (ElementKind::Custom(a), ElementKind::Custom(b)) => {
             std::any::Any::type_id(a.as_any()) == std::any::Any::type_id(b.as_any())
@@ -841,7 +854,7 @@ pub(crate) enum VisibleContent<'a> {
     Other,
 }
 pub(crate) struct Node {
-    pub(crate) element: Element,
+    pub(crate) element: Box<ElementData>,
     layout: NodeId,
     children: Vec<ElementId>,
     mounted: Option<Box<dyn MountedView>>,
@@ -853,6 +866,9 @@ pub(crate) struct Node {
     /// viewport does not overflow, or a toolbar item without room.
     collapsed: bool,
     needs_evaluation: bool,
+    /// Times a component was evaluated, for the inspector.
+    #[cfg(feature = "devtools")]
+    builds: u32,
     ancestors: Vec<crate::EntityId>,
     text_revision: u64,
     measured: RefCell<Measured>,
@@ -1017,8 +1033,11 @@ impl Node {
             })
     }
     fn text_request(&self) -> TextRequest<'_> {
+        self.request_for(self.displayed_text().unwrap_or(""))
+    }
+    fn request_for<'a>(&'a self, text: &'a str) -> TextRequest<'a> {
         TextRequest {
-            text: self.displayed_text().unwrap_or(""),
+            text,
             font_size: self.font_size,
             width: TextWidth::Available(self.content_bounds.width),
             single_line: self.single_line(),
@@ -1031,7 +1050,7 @@ impl Node {
 /// Theme defaults of an element's paint and, for controls and rows, of its hover,
 /// pressed and disabled states, before explicit paint and state patches.
 fn default_paint(
-    element: &Element,
+    element: &ElementData,
     theme: &Theme,
     color: crate::Color,
 ) -> (ResolvedPaint, Option<[ResolvedPaint; 3]>) {
@@ -1147,12 +1166,12 @@ fn default_paint(
     (paint, Some(states))
 }
 /// Whether a control is marked invalid, which its default border shows.
-fn invalid(element: &Element) -> bool {
+fn invalid(element: &ElementData) -> bool {
     element.semantics.as_ref().is_some_and(|s| s.invalid)
 }
 /// Whether an element retains editing state: every text input, and labels marked
 /// selectable.
-fn has_editor(element: &Element) -> bool {
+fn has_editor(element: &ElementData) -> bool {
     match element.kind {
         ElementKind::TextInput { .. } => true,
         ElementKind::Label(_) | ElementKind::RichText(_) => {
@@ -1161,7 +1180,7 @@ fn has_editor(element: &Element) -> bool {
         _ => false,
     }
 }
-fn masked(element: &Element) -> bool {
+fn masked(element: &ElementData) -> bool {
     matches!(&element.kind, ElementKind::TextInput { options: Some(o), .. } if o.password)
 }
 
@@ -1257,7 +1276,7 @@ pub struct Ui {
     measured_rows: IdSet<ElementId>,
     active_reveals: IdMap<ElementId, ActiveReveal>,
     active_reveal_evaluations: u64,
-    accessibility_handles: HashMap<usize, Vec<ElementId>>,
+    accessibility_handles: IdMap<usize, Vec<ElementId>>,
     accessibility_handle_evaluations: u64,
     /// Elements with an [`crate::AccessibleText`].
     accessible_texts: Vec<ElementId>,
@@ -1279,6 +1298,8 @@ pub struct Ui {
     window_size: [f32; 2],
     style_roots: IdSet<ElementId>,
     motion: animation_dispatch::Motion,
+    #[cfg(debug_assertions)]
+    memo: memo_dispatch::Checks,
     scroll_motion: Option<Box<scroll_motion::ScrollMotion>>,
     #[cfg(feature = "devtools")]
     pub(crate) inspector: inspector::State,
@@ -1348,7 +1369,7 @@ impl Ui {
             active_reveals: IdMap::default(),
             measured_rows: Default::default(),
             active_reveal_evaluations: 0,
-            accessibility_handles: HashMap::new(),
+            accessibility_handles: IdMap::default(),
             accessibility_handle_evaluations: 0,
             accessible_texts: Vec::new(),
             active_sources: Vec::new(),
@@ -1365,6 +1386,8 @@ impl Ui {
             window_size: [0.; 2],
             style_roots: IdSet::default(),
             motion: Default::default(),
+            #[cfg(debug_assertions)]
+            memo: Default::default(),
             scroll_motion: None,
             #[cfg(feature = "devtools")]
             inspector: inspector::State::default(),
@@ -1499,15 +1522,12 @@ impl Ui {
                 return Ok(true);
             }
         }
-        for id in &self.component_nodes {
-            if let Some(node) = self.nodes.get(id)
-                && let Some(mounted) = &node.mounted
-                && (node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id()))
-            {
+        for &id in &self.component_nodes {
+            if self.component_stale(runtime, id) && !self.waits_for_container(runtime, id) {
                 return Ok(true);
             }
         }
-        self.containers_pending(runtime)
+        Ok(self.containers_pending(runtime))
     }
     /// Invalidates geometry after a viewport/DPI lifecycle change. State and retained
     /// identities survive, but geometry-based input waits for successful preparation.
@@ -1620,7 +1640,7 @@ impl Ui {
         self.accessibility_handle_evaluations = 0;
         self.active_reveals.clear();
         self.partial_tree = false;
-        let ids: HashSet<_> = self.nodes.keys().copied().collect();
+        let ids: IdSet<_> = self.nodes.keys().copied().collect();
         for node in self.nodes.values_mut() {
             node.children.retain(|id| ids.contains(id));
         }
@@ -1639,6 +1659,10 @@ impl Ui {
             return Err(UiError::InvalidGeometry);
         }
         self.collect_focus_commands(runtime);
+        #[cfg(debug_assertions)]
+        {
+            self.memo = Default::default();
+        }
         let resized = self.window_size != viewport;
         if resized {
             self.window_size = viewport;
@@ -2183,12 +2207,26 @@ impl Ui {
         }
         self.component_nodes
             .retain(|id| self.nodes.contains_key(id));
-        let mut index = 0;
-        while index < self.component_nodes.len() {
-            self.refresh_component(runtime, self.component_nodes[index])?;
-            index += 1;
+        // From the outside in, which is the order of creation: what describes a component
+        // comes first, and can give it a new description or remove it.
+        let (mut component, mut container) = (0, 0);
+        loop {
+            let next = self.component_nodes.get(component).copied();
+            let build = builds.get(container, &self.container_nodes);
+            if let Some(id) = build
+                && next.is_none_or(|next| id.serial < next.serial)
+            {
+                container += 1;
+                self.build_container(runtime, id)?;
+            } else if let Some(id) = next {
+                component += 1;
+                if self.component_stale(runtime, id) && !self.waits_for_container(runtime, id) {
+                    self.refresh_component(runtime, id)?;
+                }
+            } else {
+                break;
+            }
         }
-        self.build_containers(runtime, builds)?;
         if before != self.stats.component_evaluations {
             self.composed_buttons.retain(|id| {
                 self.nodes.get(id).is_some_and(|n| {
@@ -2234,9 +2272,10 @@ impl Ui {
         &mut self,
         runtime: &mut Runtime,
         old: Option<ElementId>,
-        mut element: Element,
+        element: Element,
         parent: Option<ElementId>,
     ) -> Result<ElementId, UiError> {
+        let mut element = element.0;
         if parent.is_some_and(|id| matches!(self.nodes[&id].element.kind, ElementKind::Stack))
             && element.style.position != taffy::style::Position::Absolute
         {
@@ -2261,6 +2300,7 @@ impl Ui {
         }
         if let ElementKind::Component(component) = &element.kind
             && component.container().is_none()
+            && component.memo().is_none()
             && self.active_views.contains(&component.entity_id())
         {
             return Err(UiError::RecursiveComponent(component.entity_id()));
@@ -2272,9 +2312,14 @@ impl Ui {
             if disabled_kind(&self.nodes[&id].element) != disabled_kind(&element) {
                 self.capture_paint(id, None);
             }
+            if let ElementKind::Component(component) = &element.kind {
+                self.compare_memo(runtime, id, component.as_ref());
+            }
             let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
-            if !element.paints_like(&node.element) {
+            let same_style = node.element.style == element.style;
+            let same_paint = element.paints_like(&node.element, same_style);
+            if !same_paint {
                 self.paint.element_changed(id, elements);
             }
             self.order_dirty |= node.element.z_index != element.z_index
@@ -2289,22 +2334,24 @@ impl Ui {
                         .as_ref()
                         .and_then(|p| p.overlay.as_ref())
                         .map(|p| p.modal);
-            node.layout_dirty |= node.element.style != element.style
+            node.layout_dirty |= !same_style
                 || node.element.layout_overrides != element.layout_overrides
                 || node.element.surface != element.surface;
-            if node.element.style != element.style
-                || node.element.paint != element.paint
-                || node.element.font_size != element.font_size
-                || node.element.text_style != element.text_style
-                || node.element.theme != element.theme
-                || node.element.inert != element.inert
-                || node.element.pointer_events != element.pointer_events
-                || node.element.button_variant != element.button_variant
-                || node.element.surface != element.surface
-                || node.element.states != element.states
-                || image_properties(&node.element) != image_properties(&element)
-                || node.element.layout_overrides != element.layout_overrides
+            // Elements that paint alike differ in none of the fields in parentheses.
+            if node.element.pointer_events != element.pointer_events
                 || invalid(&node.element) != invalid(&element)
+                || !same_paint
+                    && (!same_style
+                        || node.element.paint != element.paint
+                        || node.element.font_size != element.font_size
+                        || node.element.text_style != element.text_style
+                        || node.element.theme != element.theme
+                        || node.element.inert != element.inert
+                        || node.element.button_variant != element.button_variant
+                        || node.element.surface != element.surface
+                        || node.element.states != element.states
+                        || image_properties(&node.element) != image_properties(&element)
+                        || node.element.layout_overrides != element.layout_overrides)
             {
                 self.style_roots.insert(id);
             }
@@ -2428,7 +2475,7 @@ impl Ui {
             if node.element.clip != element.clip || node.element.scroll != element.scroll {
                 self.taffy.mark_moved(node.layout);
             }
-            node.element = element;
+            std::mem::replace(&mut node.element, element).recycle();
             self.stats.reused_nodes += 1;
             id
         } else {
@@ -2508,6 +2555,8 @@ impl Ui {
                     visible: false,
                     collapsed,
                     needs_evaluation: true,
+                    #[cfg(feature = "devtools")]
+                    builds: 0,
                     ancestors,
                     text_revision: 1,
                     measured: RefCell::default(),
@@ -2553,26 +2602,33 @@ impl Ui {
         if parent.is_none() {
             self.root = Some(id);
         }
-        self.register_focus_node(id);
-        if self.nodes[&id]
+        let node = self.nodes.get_mut(&id).unwrap();
+        let (contains, mounted) = (node.container.is_some(), node.mounted.is_some());
+        // The new builder of a container runs once the size it needs is laid out.
+        node.needs_evaluation |= contains;
+        let rich = matches!(node.element.kind, ElementKind::RichText(_));
+        let measured_row = node
             .element
             .input
             .as_ref()
-            .is_some_and(|p| p.measured_row.is_some())
-        {
+            .map(|p| p.measured_row.is_some());
+        if measured_row == Some(true) {
             self.measured_rows.insert(id);
         } else {
             self.measured_rows.remove(&id);
         }
-        self.register_link_node(id);
-        self.register_toolbar(id);
-        self.register_overlay_node(id);
-        if self.nodes[&id].container.is_some() {
-            // The new builder runs once the size it needs is laid out.
-            self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
-        } else if self.nodes[&id].mounted.is_some() {
+        // Most elements have no input properties, which these look at.
+        if measured_row.is_some() {
+            self.register_focus_node(id);
+            self.register_toolbar(id);
+            self.register_overlay_node(id);
+        }
+        if rich {
+            self.register_link_node(id);
+        }
+        if mounted && !contains {
             self.refresh_component(runtime, id)?;
-        } else {
+        } else if !contains {
             self.reconcile_children(runtime, id, descriptions)?;
         }
         Ok(id)
@@ -2583,48 +2639,60 @@ impl Ui {
         parent: ElementId,
         descriptions: Vec<Element>,
     ) -> Result<(), UiError> {
-        let old = self.nodes[&parent].children.clone();
-        let keyed: HashMap<_, _> = old
+        let old = &self.nodes[&parent].children;
+        if old.is_empty() && descriptions.is_empty() {
+            return Ok(());
+        }
+        let key = |id: &ElementId| self.nodes[id].element.key.as_ref();
+        // Most lists keep their order, so only children after the first difference need a
+        // search. Keys are unique, so those before it cannot match anything else.
+        let same = old
             .iter()
-            .filter_map(|id| {
-                self.nodes[id]
-                    .element
-                    .key
-                    .as_ref()
-                    .map(|key| (key.clone(), *id))
-            })
+            .zip(&descriptions)
+            .take_while(|(id, description)| key(id) == description.0.key.as_ref())
+            .count();
+        let moved = old[same..].to_vec();
+        let keyed: HashMap<_, _> = moved
+            .iter()
+            .filter_map(|id| Some((key(id)?.clone(), *id)))
             .collect();
         // Unkeyed children match by position among unkeyed siblings only, so inserting or
         // removing a keyed sibling does not shift them onto the wrong node.
-        let mut unkeyed = old
+        let unkeyed: Vec<_> = moved
             .iter()
             .copied()
-            .filter(|id| self.nodes[id].element.key.is_none())
-            .collect::<Vec<_>>()
-            .into_iter();
+            .filter(|id| key(id).is_none())
+            .collect();
+        let mut unkeyed = unkeyed.into_iter();
         let mut next = Vec::with_capacity(descriptions.len());
-        let mut retained = HashSet::with_capacity(descriptions.len());
-        for description in descriptions {
-            let candidate = match &description.key {
+        for (index, description) in descriptions.into_iter().enumerate() {
+            let candidate = match &description.0.key {
+                // Created children are added behind the old ones.
+                _ if index < same => Some(self.nodes[&parent].children[index]),
                 Some(key) => keyed.get(key).copied(),
                 None => unkeyed.next(),
             };
-            let node = self.reconcile(runtime, candidate, description, Some(parent))?;
-            next.push(node);
-            retained.insert(node);
+            next.push(self.reconcile(runtime, candidate, description, Some(parent))?);
         }
-        for id in &old {
-            if !retained.contains(id) && self.nodes.contains_key(id) {
-                self.remove(*id)?;
+        if !moved.is_empty() {
+            let retained: IdSet<_> = next.iter().copied().collect();
+            for id in moved {
+                if !retained.contains(&id) && self.nodes.contains_key(&id) {
+                    self.remove(id)?;
+                }
             }
         }
         let layout = self.nodes[&parent].layout;
-        let children: Vec<_> = next
+        let children = next
             .iter()
-            .filter(|id| !self.is_overlay(**id))
-            .map(|id| self.nodes[id].layout)
-            .collect();
-        if self.taffy.children(layout) != children {
+            .map(|id| &self.nodes[id])
+            .filter(|node| !node.is_overlay())
+            .map(|node| node.layout);
+        if !children
+            .clone()
+            .eq(self.taffy.children(layout).iter().copied())
+        {
+            let children: Vec<_> = children.collect();
             self.taffy.set_children(layout, &children);
             self.order_dirty = true;
         }
@@ -2635,6 +2703,12 @@ impl Ui {
         }
         node.children = next;
         Ok(())
+    }
+    fn component_stale(&self, runtime: &Runtime, id: ElementId) -> bool {
+        self.nodes.get(&id).is_some_and(|node| {
+            let mounted = node.mounted.as_ref().unwrap();
+            node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id())
+        })
     }
     fn refresh_component(&mut self, runtime: &mut Runtime, id: ElementId) -> Result<(), UiError> {
         // An earlier component's new description can remove a later one.
@@ -2652,23 +2726,30 @@ impl Ui {
             self.active_views.push(entity_id);
             self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
             let theme = self.evaluation_theme(id);
+            #[cfg(debug_assertions)]
+            let outer_check = self.begin_check(runtime, id);
             let result = (|| {
                 let (description, reads) = placed(runtime, theme, self.window_size, |runtime| {
                     let node = &self.nodes[&id];
                     let mounted = node.mounted.as_deref().unwrap();
                     component.evaluate(mounted, node.container.as_deref(), runtime)
                 });
-                let description = description?;
+                #[cfg_attr(not(debug_assertions), expect(unused_mut))]
+                let mut description = description?;
+                #[cfg(debug_assertions)]
+                self.check_memo(runtime, id, component.as_ref(), &mut description, &reads);
                 let node = self.nodes.get_mut(&id).unwrap();
                 node.reads = reads;
                 #[cfg(feature = "devtools")]
-                if let Some(state) = &mut node.container {
-                    state.builds += 1;
+                {
+                    node.builds += 1;
                 }
                 self.stats.component_evaluations += 1;
                 self.reconcile_children(runtime, id, vec![description])
             })();
             self.active_views = previous;
+            #[cfg(debug_assertions)]
+            self.end_check(outer_check);
             result?;
             self.nodes.get_mut(&id).unwrap().needs_evaluation = false;
         }
@@ -3294,14 +3375,16 @@ impl Ui {
         Some(match &node.element.kind {
             ElementKind::Image(_) => VisibleContent::Image,
             ElementKind::Custom(_) => VisibleContent::Custom,
-            _ if node.displayed_text().is_some() => VisibleContent::Text(VisibleText {
-                request: node.text_request(),
-                origin: Self::node_text_origin(node, false),
-                clip: node.clip_bounds,
-                shadow: node.element.text_shadow,
-                editor: node.editor.is_some(),
-            }),
-            _ => VisibleContent::Other,
+            _ => match node.displayed_text() {
+                Some(text) => VisibleContent::Text(VisibleText {
+                    request: node.request_for(text),
+                    origin: Self::node_text_origin(node, false),
+                    clip: node.clip_bounds,
+                    shadow: node.element.text_shadow,
+                    editor: node.editor.is_some(),
+                }),
+                None => VisibleContent::Other,
+            },
         })
     }
     /// Final logical text origin, including an input's horizontal scroll.
@@ -3336,13 +3419,14 @@ impl Ui {
     #[cfg(feature = "rendering")]
     #[inline]
     fn node_text_shadow(node: &Node) -> Option<(crate::TextShadow, Color)> {
+        // Few elements have one, so this decides without looking at the kind.
+        let shadow = node.element.text_shadow?;
         if !matches!(
             node.element.kind,
             ElementKind::Label(_) | ElementKind::RichText(_)
         ) {
             return None;
         }
-        let shadow = node.element.text_shadow?;
         let color = shadow.color(&node.resolved_theme);
         (color[3] > 0.).then_some((shadow, color))
     }
@@ -3394,7 +3478,8 @@ impl Ui {
             border: node.border,
             paint: &node.paint,
             gradient: node.element.background_gradient.is_some(),
-            text: has_text.then(|| Self::node_text_origin(node, false)),
+            // Neither an editor, which scrolls its text, nor a button, which centers it.
+            text: has_text.then_some([node.content_bounds.x, node.content_bounds.y]),
             text_shadow: Self::node_text_shadow(node),
         })
     }
@@ -5706,6 +5791,8 @@ mod text_client_dispatch;
 #[path = "container_dispatch.rs"]
 mod container_dispatch;
 use container_dispatch::Builds;
+#[path = "memo_dispatch.rs"]
+mod memo_dispatch;
 
 #[path = "range_dispatch.rs"]
 mod range_dispatch;
@@ -5808,3 +5895,7 @@ pub(crate) mod editing_transfer;
 #[cfg(test)]
 #[path = "placement_tests.rs"]
 mod placement_tests;
+
+#[cfg(test)]
+#[path = "matching_tests.rs"]
+mod matching_tests;

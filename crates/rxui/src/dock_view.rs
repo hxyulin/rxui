@@ -458,7 +458,7 @@ impl Dock {
                 let mut element = group
                     .into_element()
                     .pointer_events(crate::PointerEvents::Block);
-                element.input.get_or_insert_with(Default::default).dock =
+                element.0.input.get_or_insert_with(Default::default).dock =
                     Some(Box::new(Metadata::Group(id)));
                 (element, self.props.min_pane_size)
             }
@@ -502,7 +502,7 @@ impl IntoElement for Dock {
         let composition = self.composition.take().expect("owned dock snapshot");
         let (content, [width, height]) = self.describe(composition);
         self.props.listener = self.listener;
-        self.root.input.get_or_insert_with(Default::default).dock =
+        self.root.0.input.get_or_insert_with(Default::default).dock =
             Some(Box::new(Metadata::Root(self.props)));
         // The content fills the viewport, or overflows it and scrolls.
         let viewport = stack()
@@ -536,7 +536,7 @@ impl IntoElement for Dock {
                 Axis::Horizontal => bar.key("horizontal").height(thickness),
                 Axis::Vertical => bar.key("vertical").width(thickness),
             };
-            if let ElementKind::Scrollbar(props) = &mut bar.kind {
+            if let ElementKind::Scrollbar(props) = &mut bar.0.kind {
                 props.overflow = Some(overflow);
             }
             self.bars.place(bar, axis)

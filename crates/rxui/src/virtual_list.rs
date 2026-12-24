@@ -181,7 +181,7 @@ where
         let total = extent(self.count, self.row_height);
         let mut content = list_content(total, self.count);
         if self.plain {
-            content.semantics = None;
+            content.0.semantics = None;
         }
         if let Some(total) = total {
             for index in range(
@@ -192,13 +192,13 @@ where
                 self.overscan,
             ) {
                 let mut row = (self.render)(index).into_element();
-                let key = row.key.take().unwrap_or_else(|| index.into());
+                let key = row.0.key.take().unwrap_or_else(|| index.into());
                 let top = (index as f64 * f64::from(self.row_height)) as f32;
                 let mut placed = slot(row, key, index, top, self.row_height);
                 if self.plain {
-                    placed.semantics = None;
+                    placed.0.semantics = None;
                 }
-                content.children.push(placed);
+                content.0.children.push(placed);
             }
         }
         self.area.with_content(content).into_element()
@@ -404,23 +404,25 @@ where
             for index in start..end.min(rows.len()) {
                 let height = rows.height(index).unwrap_or_default();
                 let row = (self.render)(index).into_element();
-                let intrinsic_height = row.style.size.height;
-                let minimum_height = row.style.min_size.height;
+                let intrinsic_height = row.0.style.size.height;
+                let minimum_height = row.0.style.min_size.height;
                 let key = rows.key(index).cloned().unwrap_or_else(|| index.into());
                 let mut slot = slot(row, key, index, top as f32, height);
                 if let Some(cache) = &cache {
                     // Keep a fixed clipped slot while measuring unconstrained content.
                     // This leaves coherent geometry even when refinement spans frames.
-                    slot.children[0].style.size.height = intrinsic_height;
-                    slot.children[0].style.min_size.height = minimum_height;
-                    slot.children[0].style.flex_shrink = 0.;
-                    slot.input.get_or_insert_with(Default::default).measured_row =
-                        Some(crate::virtual_rows::MeasuredRow {
-                            cache: cache.clone(),
-                            index,
-                        });
+                    slot.0.children[0].0.style.size.height = intrinsic_height;
+                    slot.0.children[0].0.style.min_size.height = minimum_height;
+                    slot.0.children[0].0.style.flex_shrink = 0.;
+                    slot.0
+                        .input
+                        .get_or_insert_with(Default::default)
+                        .measured_row = Some(crate::virtual_rows::MeasuredRow {
+                        cache: cache.clone(),
+                        index,
+                    });
                 }
-                content.children.push(slot);
+                content.0.children.push(slot);
                 top += f64::from(height);
             }
         }

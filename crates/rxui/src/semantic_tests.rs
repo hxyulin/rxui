@@ -1729,7 +1729,7 @@ fn relationship_index_checks_live_visibility_and_recovers_after_partial_preparat
                         .accessibility_handle(self.handle.clone()),
                 );
             if self.mode == 3 {
-                binding.style.display = taffy::Display::None;
+                binding.0.style.display = taffy::Display::None;
             }
             let mut root = column().child(binding).child(
                 column().inert(true).child(

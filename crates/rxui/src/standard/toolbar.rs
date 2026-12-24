@@ -65,7 +65,7 @@ impl Toolbar {
     /// Stacks the items in a column, horizontally centered, at least
     /// `input_height` wide. Up and Down move focus instead of Left and Right.
     pub fn vertical(mut self) -> Self {
-        self.root.style.flex_direction = taffy::FlexDirection::Column;
+        self.root.0.style.flex_direction = taffy::FlexDirection::Column;
         self.root = part(self.root, Part::Toolbar { vertical: true }).roving_focus(Axis::Vertical);
         self
     }
@@ -97,27 +97,27 @@ impl Toolbar {
     /// ```
     #[track_caller]
     pub fn overflow_menu<T>(self, cx: &ViewContext<'_, T>) -> Element {
-        let vertical = self.root.surface == Surface::Part(Part::Toolbar { vertical: true });
+        let vertical = self.root.0.surface == Surface::Part(Part::Toolbar { vertical: true });
         let mut entries: Vec<(ToolbarItem, Option<MenuItem>)> = Vec::new();
-        for child in &self.root.children {
+        for child in &self.root.0.children {
             let item = menu_item(child);
             entries.push(match item {
                 Some(_) => (ToolbarItem::Moves, item),
-                None if child.surface == Surface::Part(Part::Separator) => {
+                None if child.0.surface == Surface::Part(Part::Separator) => {
                     (ToolbarItem::Separator, None)
                 }
                 None => (ToolbarItem::Stays, None),
             });
         }
         let items = entries.iter().map(|(item, _)| *item).collect();
-        let shown: Entity<Option<usize>> = local(cx, self.root.key.clone());
+        let shown: Entity<Option<usize>> = local(cx, self.root.0.key.clone());
         let publish = shown.clone();
         let more = crate::icon_button(if vertical {
             Icon::ELLIPSIS_VERTICAL
         } else {
             Icon::ELLIPSIS
         })
-        .key(self.root.key.clone().unwrap_or_else(|| "more".into()))
+        .key(self.root.0.key.clone().unwrap_or_else(|| "more".into()))
         .accessibility_label("More");
         let more = menu_button(cx, more, || {
             let shown = shown.read(cx).unwrap_or(usize::MAX);
@@ -143,21 +143,22 @@ impl Toolbar {
         } else {
             root.fill_width().min_width(0.)
         };
-        root.input.get_or_insert_with(Default::default).toolbar = Some(Box::new(ToolbarOverflow {
-            axis: if vertical {
-                Axis::Vertical
-            } else {
-                Axis::Horizontal
-            },
-            items,
-            shown: callback(move |count: &usize, cx| {
-                let count = *count;
-                publish.try_update(cx, |shown, _| {
-                    *shown = Some(count);
-                    Dispatch::Handled
-                })
-            }),
-        }));
+        root.0.input.get_or_insert_with(Default::default).toolbar =
+            Some(Box::new(ToolbarOverflow {
+                axis: if vertical {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                },
+                items,
+                shown: callback(move |count: &usize, cx| {
+                    let count = *count;
+                    publish.try_update(cx, |shown, _| {
+                        *shown = Some(count);
+                        Dispatch::Handled
+                    })
+                }),
+            }));
         root
     }
 }
@@ -172,15 +173,16 @@ struct Found<'a> {
 }
 impl<'a> Found<'a> {
     fn collect(&mut self, element: &'a Element) {
-        let input = element.input.as_ref();
+        let input = element.0.input.as_ref();
         if input.is_some_and(|p| p.overlay.is_some()) {
             return;
         }
         // Menu buttons, whose closed menu is not described.
         self.other |= input.is_some_and(|p| p.menu_keys.is_some());
-        match &element.kind {
+        match &element.0.kind {
             ElementKind::Button { text, .. } => {
                 let expands = element
+                    .0
                     .semantics
                     .as_ref()
                     .is_some_and(|s| s.expanded.is_some());
@@ -198,7 +200,7 @@ impl<'a> Found<'a> {
             | ElementKind::Component(_) => self.other = true,
             _ => {}
         }
-        for child in &element.children {
+        for child in &element.0.children {
             self.collect(child);
         }
     }
@@ -216,11 +218,11 @@ fn menu_item(element: &Element) -> Option<MenuItem> {
     let button = found.button.filter(|_| !found.other)?;
     let ElementKind::Button {
         listener, disabled, ..
-    } = &button.kind
+    } = &button.0.kind
     else {
         return None;
     };
-    let semantics = button.semantics.as_ref();
+    let semantics = button.0.semantics.as_ref();
     let label = semantics.and_then(|s| s.label.as_deref());
     let label = label.unwrap_or(&found.text);
     if label.is_empty() {
@@ -234,7 +236,7 @@ fn menu_item(element: &Element) -> Option<MenuItem> {
     if let Some(checked) = semantics.and_then(|s| s.checked) {
         item = item.checked(checked == Checked::True);
     }
-    if button.button_variant == ButtonVariant::Danger {
+    if button.0.button_variant == ButtonVariant::Danger {
         item = item.danger();
     }
     if let Some(listener) = listener {
