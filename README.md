@@ -118,7 +118,7 @@ and each group of bars has its own scale.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/comparison-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/comparison-light.svg">
-    <img src="docs/images/comparison-light.svg" alt="Bar charts. Millions of CPU instructions per frame when one of 400 labels changes: 4.3 in RXUI, 2.8 in GPUI, 4.2 in Rune, 3.9 in AppKit and 7.9 in SwiftUI. When all change: 28.6, 25.3, 22.7, 270 and 277. When all change and resize: 57.7, 46.4, 48.5, 344 and 261. Memory in MB while idle: 49 in RXUI, 45 in GPUI, 44 in Rune, 19 in AppKit, 24 in SwiftUI, and 32 for Metal alone. While all labels change: 167, 160, 166, 81, 54, and 149 for Metal alone." width="840">
+    <img src="docs/images/comparison-light.svg" alt="Bar charts. Millions of CPU instructions per frame when one of 400 labels changes: 2.8 in RXUI, 2.8 in GPUI, 4.2 in Rune, 3.9 in AppKit and 7.9 in SwiftUI. When all change: 27.4, 40.7, 22.7, 270 and 277. When all change and resize: 56.4, 46.4, 48.5, 344 and 261. Memory in MB while idle: 49 in RXUI, 45 in GPUI, 44 in Rune, 19 in AppKit, 24 in SwiftUI, and 32 for Metal alone. While all labels change: 167, 160, 166, 81, 54, and 149 for Metal alone." width="840">
   </picture>
 </p>
 

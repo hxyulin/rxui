@@ -3,11 +3,11 @@
 <text x="0" y="46" fill="#9198a1">One of 400 labels changes</text>
 <path d="M84 54v124" stroke="#3d444d"/>
 <text x="0" y="72" fill="#f0f6fc" font-weight="600">RXUI</text>
-<path d="M84 60h132.4a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-132.4z" fill="#4493f8"/>
-<text x="228.4" y="72" fill="#f0f6fc" font-weight="600">4.3</text>
+<path d="M84 60h83.3a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-83.3z" fill="#4493f8"/>
+<text x="179.3" y="72" fill="#f0f6fc" font-weight="600">2.8</text>
 <text x="0" y="96" fill="#f0f6fc">GPUI</text>
-<path d="M84 84h83.6a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-83.6z" fill="#656c76"/>
-<text x="179.6" y="96" fill="#f0f6fc">2.8</text>
+<path d="M84 84h84.0a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-84.0z" fill="#656c76"/>
+<text x="180.0" y="96" fill="#f0f6fc">2.8</text>
 <text x="0" y="120" fill="#f0f6fc">Rune</text>
 <path d="M84 108h128.4a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-128.4z" fill="#656c76"/>
 <text x="224.4" y="120" fill="#f0f6fc">4.2</text>
@@ -20,11 +20,11 @@
 <text x="0" y="230" fill="#9198a1">All 400 labels change</text>
 <path d="M84 238v124" stroke="#3d444d"/>
 <text x="0" y="256" fill="#f0f6fc" font-weight="600">RXUI</text>
-<path d="M84 244h21.8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-21.8z" fill="#4493f8"/>
-<text x="117.8" y="256" fill="#f0f6fc" font-weight="600">28.6</text>
+<path d="M84 244h20.7a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-20.7z" fill="#4493f8"/>
+<text x="116.7" y="256" fill="#f0f6fc" font-weight="600">27.4</text>
 <text x="0" y="280" fill="#f0f6fc">GPUI</text>
-<path d="M84 268h18.8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-18.8z" fill="#656c76"/>
-<text x="114.8" y="280" fill="#f0f6fc">25.3</text>
+<path d="M84 268h32.7a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-32.7z" fill="#656c76"/>
+<text x="128.7" y="280" fill="#f0f6fc">40.7</text>
 <text x="0" y="304" fill="#f0f6fc">Rune</text>
 <path d="M84 292h16.5a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-16.5z" fill="#656c76"/>
 <text x="112.5" y="304" fill="#f0f6fc">22.7</text>
@@ -37,8 +37,8 @@
 <text x="0" y="414" fill="#9198a1">All 400 labels change and resize</text>
 <path d="M84 422v124" stroke="#3d444d"/>
 <text x="0" y="440" fill="#f0f6fc" font-weight="600">RXUI</text>
-<path d="M84 428h37.9a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-37.9z" fill="#4493f8"/>
-<text x="133.9" y="440" fill="#f0f6fc" font-weight="600">57.7</text>
+<path d="M84 428h37.0a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-37.0z" fill="#4493f8"/>
+<text x="133.0" y="440" fill="#f0f6fc" font-weight="600">56.4</text>
 <text x="0" y="464" fill="#f0f6fc">GPUI</text>
 <path d="M84 452h29.7a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-29.7z" fill="#656c76"/>
 <text x="125.7" y="464" fill="#f0f6fc">46.4</text>
@@ -58,38 +58,38 @@
 <path d="M524 60h246.0a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-246.0z" fill="#4493f8"/>
 <text x="782.0" y="72" fill="#f0f6fc" font-weight="600">49</text>
 <text x="440" y="96" fill="#f0f6fc">GPUI</text>
-<path d="M524 84h226.1a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-226.1z" fill="#656c76"/>
-<text x="762.1" y="96" fill="#f0f6fc">45</text>
+<path d="M524 84h224.6a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-224.6z" fill="#656c76"/>
+<text x="760.6" y="96" fill="#f0f6fc">45</text>
 <text x="440" y="120" fill="#f0f6fc">Rune</text>
-<path d="M524 108h217.9a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-217.9z" fill="#656c76"/>
-<text x="753.9" y="120" fill="#f0f6fc">44</text>
+<path d="M524 108h217.5a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-217.5z" fill="#656c76"/>
+<text x="753.5" y="120" fill="#f0f6fc">44</text>
 <text x="440" y="144" fill="#f0f6fc">AppKit</text>
-<path d="M524 132h94.0a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-94.0z" fill="#656c76"/>
-<text x="630.0" y="144" fill="#f0f6fc">19</text>
+<path d="M524 132h93.8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-93.8z" fill="#656c76"/>
+<text x="629.8" y="144" fill="#f0f6fc">19</text>
 <text x="440" y="168" fill="#f0f6fc">SwiftUI</text>
-<path d="M524 156h119.5a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-119.5z" fill="#656c76"/>
-<text x="655.5" y="168" fill="#f0f6fc">24</text>
+<path d="M524 156h119.2a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-119.2z" fill="#656c76"/>
+<text x="655.2" y="168" fill="#f0f6fc">24</text>
 <text x="440" y="192" fill="#f0f6fc">Metal alone</text>
-<path d="M524 180h158.2a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-158.2z" fill="#656c76"/>
-<text x="694.2" y="192" fill="#f0f6fc">32</text>
+<path d="M524 180h157.9a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-157.9z" fill="#656c76"/>
+<text x="693.9" y="192" fill="#f0f6fc">32</text>
 <text x="440" y="230" fill="#9198a1">All 400 labels change</text>
 <path d="M524 238v148" stroke="#3d444d"/>
 <text x="440" y="256" fill="#f0f6fc" font-weight="600">RXUI</text>
 <path d="M524 244h246.0a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-246.0z" fill="#4493f8"/>
 <text x="782.0" y="256" fill="#f0f6fc" font-weight="600">167</text>
 <text x="440" y="280" fill="#f0f6fc">GPUI</text>
-<path d="M524 268h235.1a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-235.1z" fill="#656c76"/>
-<text x="771.1" y="280" fill="#f0f6fc">160</text>
+<path d="M524 268h234.6a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-234.6z" fill="#656c76"/>
+<text x="770.6" y="280" fill="#f0f6fc">160</text>
 <text x="440" y="304" fill="#f0f6fc">Rune</text>
-<path d="M524 292h245.4a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-245.4z" fill="#656c76"/>
-<text x="781.4" y="304" fill="#f0f6fc">166</text>
+<path d="M524 292h245.0a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-245.0z" fill="#656c76"/>
+<text x="781.0" y="304" fill="#f0f6fc">166</text>
 <text x="440" y="328" fill="#f0f6fc">AppKit</text>
-<path d="M524 316h117.3a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-117.3z" fill="#656c76"/>
-<text x="653.3" y="328" fill="#f0f6fc">81</text>
+<path d="M524 316h117.1a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-117.1z" fill="#656c76"/>
+<text x="653.1" y="328" fill="#f0f6fc">81</text>
 <text x="440" y="352" fill="#f0f6fc">SwiftUI</text>
-<path d="M524 340h77.5a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-77.5z" fill="#656c76"/>
-<text x="613.5" y="352" fill="#f0f6fc">54</text>
+<path d="M524 340h77.3a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-77.3z" fill="#656c76"/>
+<text x="613.3" y="352" fill="#f0f6fc">54</text>
 <text x="440" y="376" fill="#f0f6fc">Metal alone</text>
-<path d="M524 364h218.6a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-218.6z" fill="#656c76"/>
-<text x="754.6" y="376" fill="#f0f6fc">149</text>
+<path d="M524 364h218.2a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-218.2z" fill="#656c76"/>
+<text x="754.2" y="376" fill="#f0f6fc">149</text>
 </svg>

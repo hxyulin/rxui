@@ -22,13 +22,14 @@ on an M3 Pro:
 
 | | RXUI | GPUI | Rune | AppKit | SwiftUI |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| One label changes | 4.3 | 2.8 | 4.2 | 3.9 | 7.9 |
-| All labels change | 28.6 | 25.3 | 22.7 | 270 | 277 |
-| One label changes and resizes | 5.2 | 3.0 | 4.6 | 5.9 | 8.8 |
-| All labels change and resize | 57.7 | 46.4 | 48.5 | 344 | 261 |
+| One label changes | 2.8 | 2.8 | 4.2 | 3.9 | 7.9 |
+| All labels change | 27.4 | 40.7 | 22.7 | 270 | 277 |
+| One label changes and resizes | 3.9 | 3.0 | 4.6 | 5.9 | 8.8 |
+| All labels change and resize | 56.4 | 46.4 | 48.5 | 344 | 261 |
 
-GPUI does the least work when little changes. RXUI, GPUI and Rune are close when all labels
-change, and use about the same memory, most of it in the Metal driver. AppKit and SwiftUI need
+RXUI and GPUI do the least work when one label changes. Rune does the least when all labels
+change, and GPUI when labels resize. The three use about the same memory, most of it in the Metal
+driver. AppKit and SwiftUI need
 less memory, because the system draws part of their windows in another process, but they skip
 frames when all labels change. The [comparison](native-comparison.md) has the details, the
 programs, what each framework is built on, and numbers from Linux.

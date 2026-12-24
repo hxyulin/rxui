@@ -36,19 +36,22 @@ the frameworks themselves. Each program uses the default font of its framework.
 
 ## CPU work
 
-Recorded on 2026-12-24 on an Apple M3 Pro with macOS 27.2, on battery power, with RXUI 0.2.0,
-GPUI 0.3.0 at `c267f38` and Rune at `fe9b5cf`. Each number is the median of three runs of four
-seconds.
+Recorded on 2026-12-24 on an Apple M3 Pro with macOS 27.2, on battery power, with RXUI at commit
+`1a91477`, GPUI 0.3.0 at `c267f38` and Rune at `fe9b5cf`. Each number is the median of three runs
+of four seconds. RXUI and GPUI ran again after the others. RXUI 0.2.0 ran both times, and its
+numbers differed by at most 1%.
 
 Millions of instructions per frame in the process. Instructions depend much less on other load
 and on the CPU speed than time does.
 
 | Mode | RXUI | GPUI | Rune | AppKit | SwiftUI | Metal alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `one` | 4.3 | 2.8 | 4.2 | 3.9 | 7.9 | 0.8 |
-| `all` | 28.6 | 25.3 | 22.7 | 270 | 277 | 0.8 |
-| `one-resizes` | 5.2 | 3.0 | 4.6 | 5.9 | 8.8 | 0.8 |
-| `all-resize` | 57.7 | 46.4 | 48.5 | 344 | 261 | 0.8 |
+| `one` | 2.8 | 2.8 | 4.2 | 3.9 | 7.9 | 0.8 |
+| `all` | 27.4 | 40.7 | 22.7 | 270 | 277 | 0.8 |
+| `one-resizes` | 3.9 | 3.0 | 4.6 | 5.9 | 8.8 | 0.8 |
+| `all-resize` | 56.4 | 46.4 | 48.5 | 344 | 261 | 0.8 |
+
+RXUI 0.2.0 needs 4.3, 28.6, 5.2 and 57.9.
 
 Frames per second:
 
@@ -60,14 +63,16 @@ Frames per second:
 
 - An idle window does almost nothing in any of them: at most 0.3 million instructions per
   second.
-- For one small change GPUI does the least. RXUI needs 1.6 times its work, and 1.8 times if the
-  label resizes.
-- When everything changes, Rune does the least, and RXUI needs 1.3 times its work. If the labels
-  also resize, GPUI does the least, and RXUI needs 1.2 times its work.
+- For one small change RXUI and GPUI do the least. If the label resizes, GPUI does the least, and
+  RXUI needs 1.3 times its work.
+- When everything changes, Rune does the least. RXUI needs 1.2 times its work and GPUI 1.8 times.
+  If the labels also resize, GPUI does the least, and RXUI needs 1.2 times its work.
 - AppKit and SwiftUI cannot redraw 400 labels 120 times per second here. They skip changes, and
-  each frame takes them 4.5 to 10 times the work of RXUI.
-- Metal reported only 72 of GPUI's 120 frames per second as shown in three of its six runs with
-  all labels changing. GPUI did the work for all of them, so they count here.
+  each frame takes them 4.6 to 10 times the work of RXUI.
+- In three of twelve runs where all labels change, only 72 of GPUI's 120 frames per second
+  reached the screen. An earlier version of this page counted 120 frames in such runs of `all`
+  and gave GPUI 25.3, although it did 38% less work per second. The numbers above come from runs
+  that showed all frames.
 
 A frame of RXUI, GPUI, Rune or Metal alone is a window buffer that the program drew. A frame of
 AppKit or SwiftUI is a pass of the main loop that drew layers. These two draw text into layers,
@@ -99,9 +104,8 @@ driver also takes about 120 MB for some seconds after the first copy to the GPU.
 
 The three portable programs on a Ryzen 9 9950X3D with a GeForce RTX 5090, in a KDE session
 without a screen. All of them draw 60 frames per second. Each number is the median of three runs
-of three seconds. GPUI and Rune have the same versions as above. RXUI also ran at commit
-`1a91477`, which prepares and paints less when little changes. The macOS numbers above do not
-include that commit.
+of three seconds. GPUI and Rune have the same versions as above. RXUI ran as version
+0.2.0 and at `1a91477`, which prepares and paints less when little changes.
 
 | Millions of instructions per frame | RXUI `1a91477` | RXUI 0.2.0 | GPUI | Rune |
 | --- | ---: | ---: | ---: | ---: |

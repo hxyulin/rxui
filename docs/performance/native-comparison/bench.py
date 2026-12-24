@@ -46,6 +46,8 @@ def run(app, mode, seconds):
     instructions = after["instructions"] - before["instructions"]
     taken, shown, layers, passes = ((b - a) / elapsed for a, b in zip(seen, last))
     frames = passes if app in ("appkit", "swiftui") else taken
+    if frames == taken and shown < 0.95 * taken:
+        print(f"{app} {mode}: only {shown:.0f} of {taken:.0f} frames were shown; repeat this run", file=sys.stderr)
     rate = instructions / 1e6 / elapsed
     # An idle window draws nothing, so it has no work per frame.
     per_frame = rate / frames if frames > 1 else 0
