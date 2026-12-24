@@ -79,6 +79,10 @@ version may contain breaking changes. The independently versioned
   its events, so a crate can build controls from functions.
 - `Overlay::passive` leaves the window behind a popover interactive, and
   `Overlay::surface` changes the element that holds its content.
+- `Element::roving_focus` makes a container one Tab stop with arrow keys between its
+  items. `FocusHandle::focus_bound` moves focus from a listener without a component.
+- `Element::accessibility_position_in_set`, `accessibility_set_size`,
+  `accessibility_multiselectable` and `accessibility_orientation`.
 
 ### Changed
 

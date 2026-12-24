@@ -155,9 +155,9 @@ impl IntoElement for RadioGroup {
             if option.label.is_empty() {
                 radio = radio.accessibility_label(option.key_label());
             }
-            let semantics = radio.semantics.get_or_insert_with(Default::default);
-            semantics.set_size = Some(count);
-            semantics.position_in_set = Some(index);
+            radio = radio
+                .accessibility_set_size(count)
+                .accessibility_position_in_set(index);
             if let Some(listener) = &self.change {
                 let key = option.key.clone();
                 radio = radio

@@ -174,9 +174,9 @@ impl IntoElement for Segmented {
                 };
                 segment = segment.accessibility_label(name);
             }
-            let semantics = segment.semantics.get_or_insert_with(Default::default);
-            semantics.set_size = Some(count);
-            semantics.position_in_set = Some(index);
+            segment = segment
+                .accessibility_set_size(count)
+                .accessibility_position_in_set(index);
             if let Some(listener) = &self.change {
                 let key = option.key.clone();
                 segment = segment

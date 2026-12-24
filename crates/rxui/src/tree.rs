@@ -607,10 +607,8 @@ where
         if state.active() == Some(&node.key) {
             row = row.accessibility_handle(active_handle.clone());
         }
-        let properties = row.semantics.get_or_insert_with(Default::default);
-        properties.position_in_set = Some(info.position_in_set);
-        properties.set_size = Some(info.set_size);
-        row
+        row.accessibility_set_size(info.set_size)
+            .accessibility_position_in_set(info.position_in_set)
     })
     .plain()
     .fill_width()
@@ -623,18 +621,15 @@ where
         focus.focus_bound(cx);
         Ok(crate::Dispatch::Unchanged)
     });
-    let mut root = column()
+    column()
         .focusable(true)
         .focus_handle(root_focus)
         .accessibility_role(SemanticRole::Tree)
         .accessibility_active_descendant(active_handle)
         .on_key_down(key_listener)
         .on_pointer_down(root_pointer)
-        .child(rows);
-    root.semantics
-        .get_or_insert_with(Default::default)
-        .multiselectable = state.0.selection.mode == SelectionMode::Multiple;
-    root
+        .accessibility_multiselectable(state.0.selection.mode == SelectionMode::Multiple)
+        .child(rows)
 }
 /// Keeps a list's built-in scrollbars out of Tab traversal and group focus
 /// restoration, while preserving pointer and range input, for lists whose root

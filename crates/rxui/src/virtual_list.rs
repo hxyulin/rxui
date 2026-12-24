@@ -205,19 +205,15 @@ where
 }
 /// The list container: the full extent, or NaN to reject invalid geometry.
 fn list_content(total: Option<f32>, count: usize) -> Element {
-    let mut content = column()
+    column()
         .fill_width()
         .height(total.unwrap_or(f32::NAN))
-        .accessibility_role(SemanticRole::List);
-    content
-        .semantics
-        .get_or_insert_with(Default::default)
-        .set_size = Some(count);
-    content
+        .accessibility_role(SemanticRole::List)
+        .accessibility_set_size(count)
 }
 /// A clipped, absolutely placed row slot.
 fn slot(row: Element, key: Key, index: usize, top: f32, height: f32) -> Element {
-    let mut slot = column()
+    column()
         .key(key)
         .absolute()
         .left(0.)
@@ -226,11 +222,8 @@ fn slot(row: Element, key: Key, index: usize, top: f32, height: f32) -> Element 
         .height(height)
         .clip()
         .accessibility_role(SemanticRole::ListItem)
-        .child(row.fill_width().fill_height().min_width(0.).min_height(0.));
-    slot.semantics
-        .get_or_insert_with(Default::default)
-        .position_in_set = Some(index);
-    slot
+        .accessibility_position_in_set(index)
+        .child(row.fill_width().fill_height().min_width(0.).min_height(0.))
 }
 
 /// A vertical scroll area over rows of differing heights, describing only the

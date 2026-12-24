@@ -1464,3 +1464,44 @@ fn relationship_index_checks_live_visibility_and_recovers_after_partial_preparat
         );
     }
 }
+#[test]
+fn set_selection_and_orientation_builders_reach_the_semantic_node() {
+    struct Lists;
+    impl View for Lists {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .child(
+                    column()
+                        .key("list")
+                        .accessibility_role(SemanticRole::ListBox)
+                        .accessibility_multiselectable(true)
+                        .accessibility_orientation(Axis::Vertical)
+                        .child(
+                            label("Last")
+                                .key("last")
+                                .accessibility_role(SemanticRole::ListBoxOption)
+                                .accessibility_position_in_set(8)
+                                .accessibility_set_size(9),
+                        ),
+                )
+                .child(row().key("tools").roving_focus(Axis::Horizontal))
+                .child(
+                    row()
+                        .key("explicit")
+                        .roving_focus(Axis::Horizontal)
+                        .accessibility_orientation(Axis::Vertical),
+                )
+        }
+    }
+    let mut test = TestUi::with_measure([300, 200], Lists, Measure).unwrap();
+    let list = test.semantics("list").unwrap().unwrap();
+    assert!(list.multiselectable);
+    assert_eq!(list.orientation, Some(Axis::Vertical));
+    let last = test.semantics("last").unwrap().unwrap();
+    assert!(!last.multiselectable);
+    assert_eq!((last.position_in_set, last.set_size), (Some(8), Some(9)));
+    for (key, axis) in [("tools", Axis::Horizontal), ("explicit", Axis::Vertical)] {
+        let node = test.semantics(key).unwrap().unwrap();
+        assert_eq!(node.orientation, Some(axis));
+    }
+}

@@ -439,9 +439,9 @@ impl IntoElement for Select {
                     .accessibility_label(option.label.clone())
                     .child(mark)
                     .child(label(option.label.clone()));
-                let semantics = item.semantics.get_or_insert_with(Default::default);
-                semantics.set_size = Some(self.options.len());
-                semantics.position_in_set = Some(index);
+                item = item
+                    .accessibility_set_size(self.options.len())
+                    .accessibility_position_in_set(index);
                 if lit {
                     item = item.accessibility_handle(active.clone());
                 }

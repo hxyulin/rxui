@@ -174,6 +174,7 @@ pub(crate) struct Properties {
     pub action: Option<crate::Listener<SemanticAction>>,
     pub set_size: Option<usize>,
     pub position_in_set: Option<usize>,
+    pub orientation: Option<crate::Axis>,
     pub row_index: Option<usize>,
     pub column_index: Option<usize>,
 }

@@ -340,10 +340,24 @@ impl Element {
             .scope = Some(scope);
         self
     }
-    /// Makes this container a roving focus group: one Tab stop that remembers
-    /// its last focused item, with arrow keys along `axis`, Home and End moving
-    /// between the Tab stops inside it.
-    pub(crate) fn roving_focus(mut self, axis: crate::Axis) -> Self {
+    /// Makes this container a roving focus group, such as a toolbar: one Tab stop
+    /// that remembers its last focused item, with arrow keys along `axis`, Home and
+    /// End moving between the Tab stops inside it. The arrow keys wrap. They are a
+    /// default action, so an item's key listener can prevent them, and a text input
+    /// keeps them for its caret.
+    ///
+    /// This includes [`Self::focus_scope`] with [`crate::FocusScope::Group`] and
+    /// publishes `axis` as the group's orientation.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// let tools = row()
+    ///     .roving_focus(Axis::Horizontal)
+    ///     .accessibility_role(SemanticRole::Toolbar)
+    ///     .accessibility_label("Alignment")
+    ///     .children(["Left", "Center", "Right"].map(button));
+    /// ```
+    pub fn roving_focus(mut self, axis: crate::Axis) -> Self {
         self.input
             .get_or_insert_with(Default::default)
             .focus
@@ -1437,6 +1451,36 @@ impl Element {
     /// Hierarchy level starting at 1, such as a tree item's depth or a heading level.
     pub fn accessibility_level(mut self, level: usize) -> Self {
         self.semantics.get_or_insert_with(Default::default).level = Some(level);
+        self
+    }
+    /// Zero-based position of an option, tree item or other item within its set,
+    /// including unmounted items. Give the set's size with
+    /// [`Self::accessibility_set_size`].
+    pub fn accessibility_position_in_set(mut self, index: usize) -> Self {
+        self.semantics
+            .get_or_insert_with(Default::default)
+            .position_in_set = Some(index);
+        self
+    }
+    /// Number of items in a set, including unmounted ones. Set it on each item, or on
+    /// a list container.
+    pub fn accessibility_set_size(mut self, size: usize) -> Self {
+        self.semantics.get_or_insert_with(Default::default).set_size = Some(size);
+        self
+    }
+    /// Whether a list box, tree or other collection accepts several selected items.
+    pub fn accessibility_multiselectable(mut self, multiselectable: bool) -> Self {
+        self.semantics
+            .get_or_insert_with(Default::default)
+            .multiselectable = multiselectable;
+        self
+    }
+    /// Direction of a list box, slider or other composite control. Tab lists and
+    /// [`Self::roving_focus`] groups publish their own.
+    pub fn accessibility_orientation(mut self, axis: crate::Axis) -> Self {
+        self.semantics
+            .get_or_insert_with(Default::default)
+            .orientation = Some(axis);
         self
     }
     /// Zero-based row index of a table row or cell, including virtualized rows.

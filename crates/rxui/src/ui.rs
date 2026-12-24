@@ -4667,7 +4667,9 @@ impl Ui {
                 .or_else(|| self.tab_relations(id).1),
             orientation: match self.tab_properties(id) {
                 Some(crate::tabs::Properties::List { axis, .. }) => Some(*axis),
-                _ => self.roving_axis(id),
+                _ => properties
+                    .and_then(|p| p.orientation)
+                    .or_else(|| self.roving_axis(id)),
             },
             range: self.range_info(id),
             links: self.semantic_link_count(id),

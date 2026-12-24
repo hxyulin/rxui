@@ -424,10 +424,10 @@ compact thumb stops just short of them. See
 ## Shared files and internals
 
 Controls live in `crates/rxui/src/standard/`. Their internal listeners run outside
-any component scope. Two core additions support them. A crate-private
+any component scope. Two core additions support them.
 `FocusHandle::focus_bound` queues focus for a handle's single live binding, so
-radio and segment arrow keys can move focus without a source mount. A
-crate-private roving focus group, set on a toolbar's root, builds on
+radio and segment arrow keys can move focus without a source mount.
+`Element::roving_focus`, set on a toolbar's root, builds on
 `FocusScope::Group` memory: Tab traversal skips the group's other Tab stops while
 focus is inside it, and `Ui::key` moves focus between them as a default after
 listeners, like tab headers. The check box tick,
