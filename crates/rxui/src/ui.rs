@@ -922,6 +922,16 @@ impl Node {
     fn undisplayed(&self) -> bool {
         self.collapsed || self.element.style.display == Display::None
     }
+    /// Scrolls to `offset`, which positions follow with the next visit. Returns whether it
+    /// differs from the current offset.
+    pub(crate) fn set_scroll_offset(&mut self, offset: [f32; 2], layout: &mut LayoutTree) -> bool {
+        let changed = self.scroll_offset != offset;
+        if changed {
+            self.scroll_offset = offset;
+            layout.mark_moved(self.layout);
+        }
+        changed
+    }
     fn is_overlay(&self) -> bool {
         (self.element.input.as_ref()).is_some_and(|input| input.overlay.is_some())
     }
@@ -1196,7 +1206,7 @@ pub struct Ui {
     order: Vec<ElementId>,
     paint_order: Option<Vec<ElementId>>,
     opacity_count: usize,
-    taffy: LayoutTree,
+    pub(crate) taffy: LayoutTree,
     viewport: Option<[f32; 2]>,
     measurement_generation: u64,
     geometry_ready: bool,
@@ -2414,6 +2424,9 @@ impl Ui {
                 self.scroll_handle_nodes.push(id);
             }
             node.semantic_revision += 1;
+            if node.element.clip != element.clip || node.element.scroll != element.scroll {
+                self.taffy.mark_moved(node.layout);
+            }
             node.element = element;
             self.stats.reused_nodes += 1;
             id
@@ -2971,6 +2984,10 @@ impl Ui {
         } else {
             [1.; 4]
         };
+        if node.paint.radii != paint.radii {
+            // Descendants are clipped to them.
+            self.taffy.mark_moved(layout_id);
+        }
         node.paint = paint;
         node.state_paints = states;
         self.stats.style_resolutions += 1;
@@ -3059,7 +3076,10 @@ impl Ui {
         };
         self.update_node_bounds(id, true, origin, visible, clip, &rounded_clips)
     }
-    /// Visits every node after a layout, so it looks each one up as rarely as it can.
+    /// Writes the positions that follow from the layout, and skips a subtree where nothing
+    /// can differ from the last visit. [`LayoutTree::moved`] tells about changes inside it,
+    /// and the comparison here about those that come from outside. It can visit every node,
+    /// so it looks each one up as rarely as it can.
     /// An overlay below the `root` has its own position and is left out.
     fn update_node_bounds(
         &mut self,
@@ -3075,11 +3095,13 @@ impl Ui {
         if !root && node.is_overlay() {
             return Ok(());
         }
-        if !std::sync::Arc::ptr_eq(&node.rounded_clips, rounded_clips) {
+        let clips_differ = !std::sync::Arc::ptr_eq(&node.rounded_clips, rounded_clips)
+            && node.rounded_clips != *rounded_clips;
+        if clips_differ {
             node.rounded_clip = rounded_clips.last().copied();
             node.rounded_clips = rounded_clips.clone();
         }
-        let layout = self.taffy.layout(node.layout);
+        let layout = *self.taffy.layout(node.layout);
         let visible = visible && !node.undisplayed();
         let bounds = Bounds {
             x: origin[0] + layout.location.x,
@@ -3093,6 +3115,16 @@ impl Ui {
         {
             return Err(UiError::InvalidGeometry);
         }
+        if !clips_differ
+            && node.bounds == bounds
+            && node.clip_bounds == clip
+            && node.visible == visible
+            && !self.taffy.moved(node.layout)
+        {
+            return Ok(());
+        }
+        // An error leaves it marked, so the next visit starts over.
+        self.taffy.mark_moved(node.layout);
         let border = [
             layout.border.left,
             layout.border.right,
@@ -3175,6 +3207,7 @@ impl Ui {
             bounds.y - node.scroll_offset[1],
         ];
         if node.children.is_empty() {
+            self.taffy.set_placed(node.layout);
             return Ok(());
         }
         let own_rounded_clips = node.descendant_rounded_clips();
@@ -3190,7 +3223,11 @@ impl Ui {
                 child_rounded_clips,
             )
         });
-        self.nodes.get_mut(&id).unwrap().children = children;
+        let node = self.nodes.get_mut(&id).unwrap();
+        node.children = children;
+        if result.is_ok() {
+            self.taffy.set_placed(node.layout);
+        }
         result
     }
     fn collect_order(&mut self, id: ElementId) {
@@ -3768,13 +3805,13 @@ impl Ui {
         while let Some(id) = current {
             let node = self.nodes.get_mut(&id).unwrap();
             if node.element.scroll.is_some() {
+                let mut offset = node.scroll_offset;
                 for (axis, motion) in delta.iter_mut().enumerate() {
-                    let old = node.scroll_offset[axis];
-                    let next = (old + *motion).clamp(0., node.scroll_range[axis]);
-                    node.scroll_offset[axis] = next;
-                    *motion -= next - old;
-                    changed |= next != old;
+                    let old = offset[axis];
+                    offset[axis] = (old + *motion).clamp(0., node.scroll_range[axis]);
+                    *motion -= offset[axis] - old;
                 }
+                changed |= node.set_scroll_offset(offset, &mut self.taffy);
             }
             current = node.parent;
             if self.is_overlay(id) {
@@ -3857,7 +3894,7 @@ impl Ui {
                 let ends = [target.x + target.width, target.y + target.height];
                 let near = [content.x, content.y];
                 let far = [content.x + content.width, content.y + content.height];
-                let mut moved = false;
+                let mut offset = node.scroll_offset;
                 for axis in 0..2 {
                     if allowed[axis] {
                         let delta = if starts[axis] < near[axis] && ends[axis] > far[axis] {
@@ -3870,12 +3907,10 @@ impl Ui {
                         } else {
                             (ends[axis] - far[axis]).max(0.)
                         };
-                        let old = node.scroll_offset[axis];
-                        node.scroll_offset[axis] = (old + delta).clamp(0., node.scroll_range[axis]);
-                        moved |= old != node.scroll_offset[axis];
+                        offset[axis] = (offset[axis] + delta).clamp(0., node.scroll_range[axis]);
                     }
                 }
-                if moved {
+                if node.set_scroll_offset(offset, &mut self.taffy) {
                     changed = true;
                     self.refresh_geometry()
                         .expect("prepared layout remains valid");
@@ -5597,10 +5632,9 @@ impl Ui {
                     offset[0].clamp(0., node.scroll_range[0]),
                     offset[1].clamp(0., node.scroll_range[1]),
                 ];
-                if node.scroll_offset == next {
+                if !node.set_scroll_offset(next, &mut self.taffy) {
                     return Ok(false);
                 }
-                node.scroll_offset = next;
                 self.refresh_geometry()?;
                 Ok(true)
             }
@@ -5753,3 +5787,7 @@ impl crate::Ui {
 
 #[path = "editing_transfer.rs"]
 pub(crate) mod editing_transfer;
+
+#[cfg(test)]
+#[path = "placement_tests.rs"]
+mod placement_tests;

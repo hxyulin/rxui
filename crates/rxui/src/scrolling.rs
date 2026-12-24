@@ -691,10 +691,9 @@ impl Ui {
             offset[0].clamp(0., n.scroll_range[0]),
             offset[1].clamp(0., n.scroll_range[1]),
         ];
-        if next == n.scroll_offset {
+        if !n.set_scroll_offset(next, &mut self.taffy) {
             return Ok(false);
         }
-        n.scroll_offset = next;
         self.refresh_geometry()?;
         Ok(true)
     }

@@ -75,3 +75,24 @@ glyph uploads, records actual UI draws, and rejects stale text resources before
 recording. The window example was checked for keyboard activation, resize and
 background completion. These checks establish the boundaries needed for later
 end-to-end UI performance measurements.
+
+## Positions after a layout
+
+Recorded on 2026-12-24 on macOS, Rust 1.98.1, optimized build with thin LTO, in
+thousands of instructions for a whole offscreen frame. 400 labels without a fixed size
+sit in 20 rows, or in rows of small nested boxes. A changed label can change its width.
+
+After a layout, RXUI writes the bounds, clip and visibility of elements. It skips a
+subtree if no box in it got another layout or scroll offset, and if its own position,
+clip and visibility stayed the same. One changed label then moves only its own row.
+
+| Labels that change | Boxes | Every element visited | Unchanged subtrees skipped |
+| --- | --- | ---: | ---: |
+| None | Rows | 1,412 | 1,407 |
+| One | Rows | 2,202 | 1,957 |
+| All | Rows | 36,247 | 36,357 |
+| None | Nested | 1,468 | 1,469 |
+| One | Nested | 2,320 | 1,957 |
+| All | Nested | 39,935 | 39,979 |
+
+If all labels change, the comparison finds nothing to skip and costs a little.

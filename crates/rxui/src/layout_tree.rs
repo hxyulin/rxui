@@ -11,6 +11,9 @@ struct Item {
     element: ElementId,
     cache: Cache,
     layout: Layout,
+    /// Whether something that positions depend on changed in this box or in one inside it
+    /// since [`LayoutTree::set_placed`]. The boxes around a moved box are moved too.
+    moved: bool,
     parent: Option<NodeId>,
     children: Vec<NodeId>,
     /// Descendants out of flow that Taffy places in this box.
@@ -48,6 +51,7 @@ impl LayoutTree {
             element,
             cache: Cache::new(),
             layout: Layout::new(),
+            moved: true,
             parent: None,
             children: Vec::new(),
             hoisted: Vec::new(),
@@ -84,9 +88,40 @@ impl LayoutTree {
     pub fn set_style(&mut self, id: NodeId, style: Style) {
         self.item_mut(id).style = style;
         self.mark_dirty(id);
+        self.mark_moved(id);
     }
     pub fn layout(&self, id: NodeId) -> &Layout {
         &self.item(id).layout
+    }
+    fn set_layout(&mut self, id: NodeId, layout: Layout) {
+        let item = self.item_mut(id);
+        if item.moved {
+            item.layout = layout;
+        } else if item.layout != layout {
+            item.layout = layout;
+            self.mark_moved(id);
+        }
+    }
+    /// Whether positions in this box may differ from those at [`Self::set_placed`], even
+    /// if the box itself did not move.
+    pub fn moved(&self, id: NodeId) -> bool {
+        self.item(id).moved
+    }
+    /// Records that positions in this box follow its layout. Those inside it come first.
+    pub fn set_placed(&mut self, id: NodeId) {
+        self.item_mut(id).moved = false;
+    }
+    /// Asks for new positions in a box, which its layout does not call for by itself.
+    pub fn mark_moved(&mut self, id: NodeId) {
+        let mut next = Some(id);
+        while let Some(id) = next {
+            let item = self.item_mut(id);
+            if item.moved {
+                break;
+            }
+            item.moved = true;
+            next = item.parent;
+        }
     }
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.item(id).parent
@@ -109,6 +144,7 @@ impl LayoutTree {
         }
         self.item_mut(id).children = children.to_vec();
         self.mark_dirty(id);
+        self.mark_moved(id);
     }
     /// Whether the next [`Self::compute`] must visit this box.
     pub fn dirty(&self, id: NodeId) -> bool {
@@ -211,11 +247,11 @@ impl LayoutPartialTree for View<'_, '_> {
         self.tree.style(id)
     }
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &Layout) {
-        self.tree.item_mut(id).layout = *layout;
+        self.tree.set_layout(id, *layout);
     }
     fn compute_child_layout(&mut self, id: NodeId, input: LayoutInput) -> LayoutOutput {
         if input.run_mode == RunMode::PerformHiddenLayout {
-            self.tree.item_mut(id).layout = Layout::with_order(0);
+            self.tree.set_layout(id, Layout::with_order(0));
             return compute_hidden_layout(self, id);
         }
         compute_cached_layout(self, id, input, |view, id, input| {
