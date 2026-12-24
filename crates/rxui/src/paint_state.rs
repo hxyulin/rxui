@@ -12,8 +12,8 @@ pub(super) struct State {
     revision: u64,
     /// Changes of descriptions and of the tree.
     content: u64,
-    /// The elements whose descriptions made the latest changes, one for each. A change of
-    /// the tree clears it.
+    /// The elements whose description or geometry made the latest changes, one for each. A
+    /// change of the tree or of what is visible clears it.
     changed: Vec<ElementId>,
     interaction: Interaction,
     editors: Vec<EditorLook>,
@@ -29,9 +29,10 @@ impl State {
         self.revision += 1;
         self.changed.clear();
     }
-    /// Records that `id` got a description which paints something else. `elements` limits
-    /// the record: preparing all of them is as good as following a longer one.
-    pub(super) fn description_changed(&mut self, id: ElementId, elements: usize) {
+    /// Records that `id` got a description or geometry which paints something else.
+    /// `elements` limits the record: preparing all of them is as good as following a longer
+    /// one.
+    pub(super) fn element_changed(&mut self, id: ElementId, elements: usize) {
         if self.changed.len() >= elements {
             self.changed.clear();
         }
@@ -43,7 +44,7 @@ impl State {
     pub(super) fn content(&self) -> u64 {
         self.content
     }
-    /// The elements whose descriptions changed after `content`, possibly repeated, or
+    /// The elements that changed after `content`, possibly repeated, or
     /// `None` if the tree changed too or the record does not reach back that far.
     #[cfg(feature = "rendering")]
     pub(super) fn changed_since(&self, content: u64) -> Option<&[ElementId]> {

@@ -312,6 +312,117 @@ fn changed_descriptions_paint_like_a_new_painter() {
     }
     assert!(test.ui().stats().layout_passes < passes + 40);
 }
+/// Content that moves, resizes or hides because of another element's text.
+struct Reflow(usize);
+impl View for Reflow {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let line = |width: usize| row().gap(4.).child(label("w".repeat(width)));
+        let gradient = LinearGradient::new(
+            [0., 0.],
+            [1., 0.],
+            [(0., [1., 0., 0., 1.]), (1., [0., 0., 1., 1.])],
+        );
+        let mut hidden = row().child(label("hidden")).child(button("hidden button"));
+        if self.0 % 4 == 1 {
+            hidden = hidden.layout(|s| s.display = taffy::Display::None);
+        }
+        column()
+            .padding(4.)
+            .gap(4.)
+            .color([1.; 4])
+            .font_size(12.)
+            .child(
+                line(1 + self.0 % 5)
+                    .child(label("beside"))
+                    .child(button("button"))
+                    .child(row().size(20., 16.).background_gradient(gradient)),
+            )
+            .child(hidden)
+            .child(
+                line(1 + self.0 % 3)
+                    .child(label("clipped by its row"))
+                    .width(80.)
+                    .clip()
+                    .radius(6.)
+                    .background([0.2, 0.2, 0.2, 1.]),
+            )
+            .child(
+                label("wraps when long ".repeat(1 + self.0 % 2))
+                    .width(90.)
+                    .text_shadow(TextShadow::new([1., 0., 0., 1.]).offset(1., 1.)),
+            )
+            .child(text_input("below").key("input").size(80., 24.))
+    }
+}
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn moved_elements_paint_like_a_new_painter() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let reflow = |step| {
+        let mut test = TestUi::new(&graphics, [200, 200], Reflow(step)).unwrap();
+        test.painter_mut()
+            .register_font(&include_bytes!("../tests/fonts/SourceSans3-Regular.otf")[..])
+            .unwrap();
+        test
+    };
+    let mut test = reflow(0);
+    let mut previous = test.render().unwrap();
+    let entity = test.entity().clone();
+    for step in 1..40 {
+        // Several layouts can happen before the painter prepares.
+        for step in [step + 41, step].into_iter().skip(step % 2) {
+            test.runtime()
+                .update(|cx| entity.update(cx, |reflow, _| reflow.0 = step));
+            test.prepare().unwrap();
+        }
+        let retained = test.render().unwrap();
+        assert!(retained != previous, "step {step} painted nothing new");
+        assert!(
+            retained == reflow(step).render().unwrap(),
+            "step {step} differs"
+        );
+        previous = retained;
+    }
+}
+/// An input whose document changes without another value.
+struct Composing(&'static str);
+impl View for Composing {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        text_input("ab")
+            .key("input")
+            .font_size(12.)
+            .size(80., 24.)
+            .on_change(cx.listener(|_, _: &TextChangeEvent, _| {}))
+            .text_editing_identity(TextEditingIdentity::new(self.0, 0))
+    }
+}
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn composed_text_paints_in_an_input_that_keeps_its_size() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut test = TestUi::new(&graphics, [100, 30], Composing("first")).unwrap();
+    test.painter_mut()
+        .register_font(&include_bytes!("../tests/fonts/SourceSans3-Regular.otf")[..])
+        .unwrap();
+    test.click("input").unwrap();
+    let mut previous = Vec::new();
+    for text in ["ii", "WW", "xyz", "", "WW", "second"] {
+        if text == "second" {
+            let entity = test.entity().clone();
+            test.runtime()
+                .update(|cx| entity.update(cx, |composing, _| composing.0 = text));
+        } else {
+            let (text, cursor) = (text.into(), None);
+            test.text_input(TextInputEvent::Preedit { text, cursor })
+                .unwrap();
+        }
+        let retained = test.render().unwrap();
+        assert!(retained != previous, "{text:?} painted nothing new");
+        test.painter_mut().passes.clear();
+        assert!(retained == test.render().unwrap(), "{text:?} is stale");
+        previous = retained;
+    }
+}
 #[test]
 #[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
 fn still_elements_agree_with_their_full_information() {

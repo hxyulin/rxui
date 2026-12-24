@@ -713,8 +713,9 @@ struct Answer {
     size: [f32; 2],
     /// Whether layout used the width and the height; a stretched label has a given width.
     used: [bool; 2],
-    /// The outer option is `None` if layout did not ask.
-    baseline: Option<Option<f32>>,
+    baseline: Option<f32>,
+    /// Whether layout asked for the baseline.
+    baseline_used: bool,
 }
 impl Measured {
     /// One layout asks for a few widths; a window that is being resized adds more.
@@ -738,10 +739,7 @@ impl Measured {
         self.answers.iter_mut().find(|a| a.width == width)
     }
     fn add(&mut self, answer: Answer) {
-        if let Some(old) = self.find(answer.width) {
-            old.used = [0, 1].map(|axis| old.used[axis] || answer.used[axis]);
-            old.baseline = old.baseline.or(answer.baseline);
-        } else if self.answers.len() < Self::KEPT {
+        if self.answers.len() < Self::KEPT {
             self.answers.push(answer);
         } else {
             self.incomplete = true;
@@ -907,11 +905,11 @@ pub(crate) struct Node {
 }
 
 impl Node {
-    /// The rounded clips of its children: its own, and when it clips with corner radii,
-    /// its content box with the inset radii.
-    fn descendant_rounded_clips(&self) -> std::sync::Arc<[RoundedClip]> {
+    /// The rounded clips of its children if they differ from its own: when it clips with
+    /// corner radii, its content box with the inset radii comes on top.
+    fn descendant_rounded_clips(&self) -> Option<std::sync::Arc<[RoundedClip]>> {
         if !self.element.clip || self.paint.radii.iter().all(|r| *r <= 0.) {
-            return self.rounded_clips.clone();
+            return None;
         }
         let (b, c) = (self.bounds, self.descendant_clip_box());
         let [left, top] = [c.x - b.x, c.y - b.y];
@@ -929,7 +927,7 @@ impl Node {
                 (bl - left.max(bottom)).max(0.),
             ],
         };
-        self.rounded_clips.iter().copied().chain([clip]).collect()
+        Some(self.rounded_clips.iter().copied().chain([clip]).collect())
     }
     /// Whether the node itself has no box.
     fn undisplayed(&self) -> bool {
@@ -1433,10 +1431,9 @@ impl Ui {
         self.tree
     }
     #[cfg(feature = "rendering")]
-    pub(crate) fn composition_key(&self) -> [u64; 5] {
+    pub(crate) fn composition_key(&self) -> [u64; 4] {
         [
             self.paint.content(),
-            self.stats.layout_passes,
             self.stats.style_resolutions,
             self.geometry_revision,
             self.measurement_generation,
@@ -1445,17 +1442,17 @@ impl Ui {
     /// The only elements whose content can differ since `key`, possibly repeated. `None`
     /// if anything else changed, which can affect every element.
     #[cfg(feature = "rendering")]
-    pub(crate) fn changed_since(&self, key: [u64; 5]) -> Option<&[ElementId]> {
+    pub(crate) fn changed_since(&self, key: [u64; 4]) -> Option<&[ElementId]> {
         (self.composition_key()[1..] == key[1..])
             .then(|| self.paint.changed_since(key[0]))
             .flatten()
     }
-    /// [`Self::composition_key`] plus the overlay motion revision, which changes
-    /// layer opacity and offsets without other preparation work.
+    /// [`Self::composition_key`] plus the layout passes, and the overlay motion revision,
+    /// which changes layer opacity and offsets without other preparation work.
     #[cfg(feature = "rendering")]
     pub(crate) fn layer_key(&self) -> [u64; 6] {
-        let [a, b, c, d, e] = self.composition_key();
-        [a, b, c, d, e, self.motion_revision()]
+        let [a, b, c, d] = self.composition_key();
+        [a, b, c, d, self.stats.layout_passes, self.motion_revision()]
     }
     /// Current component placement identities, including the root. Native hosts use
     /// these to resolve the source window for a bound listener's update context.
@@ -1807,6 +1804,7 @@ impl Ui {
             let mut measured = std::mem::replace(node.measured.get_mut(), unknown);
             let mut same = !measured.incomplete
                 && (measured.answers.is_empty() || measured.source.1 == generation);
+            let mut renewed = 0;
             for old in &mut measured.answers {
                 if !same {
                     break;
@@ -1816,28 +1814,37 @@ impl Ui {
                     ..node.text_request()
                 };
                 self.stats.measurements += 1;
-                // After an error, layout measures again and reports it.
-                same = measurer.measure(id, request).is_ok_and(|size| {
-                    let before = std::mem::replace(&mut old.size, size);
-                    // Layout reports invalid sizes.
-                    let valid = size.iter().all(|v| v.is_finite() && *v >= 0.);
-                    valid
-                        && (0..2).all(|i| {
-                            !old.used[i]
-                                || size[i] == before[i]
-                                || fixed[i].is_some_and(|content| size[i].max(before[i]) <= content)
-                        })
-                }) && old.baseline.is_none_or(|old| {
-                    measurer
-                        .text_baseline(id, request)
-                        .is_ok_and(|new| new == old)
-                });
+                let answer = measurer
+                    .measure(id, request)
+                    .and_then(|size| Ok((size, measurer.text_baseline(id, request)?)));
+                // After an error or an invalid size, layout measures again and reports it.
+                let Some((size, baseline)) = answer
+                    .ok()
+                    .filter(|(size, _)| size.iter().all(|v| v.is_finite() && *v >= 0.))
+                else {
+                    same = false;
+                    break;
+                };
+                let before = std::mem::replace(&mut old.size, size);
+                let first = std::mem::replace(&mut old.baseline, baseline);
+                renewed += 1;
+                same = (0..2).all(|i| {
+                    !old.used[i]
+                        || size[i] == before[i]
+                        || fixed[i].is_some_and(|content| size[i].max(before[i]) <= content)
+                }) && (!old.baseline_used || first == baseline);
             }
-            if same {
-                measured.source = (node.text_revision, generation);
-            } else {
+            if !same {
                 self.taffy.mark_dirty(node.layout)?;
+                // Layout asks again, and can use what the new text already answered.
+                measured.answers.truncate(renewed);
+                for answer in &mut measured.answers {
+                    answer.used = [false; 2];
+                    answer.baseline_used = false;
+                }
+                measured.incomplete = false;
             }
+            measured.source = (node.text_revision, generation);
             *node.measured.get_mut() = measured;
         }
         self.changed_labels.clear();
@@ -2048,14 +2055,12 @@ impl Ui {
                             is_label(&node.element).then(|| node.measured.borrow_mut());
                         if let Some(measured) = &mut measured {
                             measured.renew((node.text_revision, generation));
-                            if let Some(answer) = measured.find(width)
-                                && (answer.baseline.is_some() || !wants_baseline)
-                            {
+                            if let Some(answer) = measured.find(width) {
                                 answer.used = [0, 1].map(|axis| answer.used[axis] || used[axis]);
                                 let size = answer.size;
                                 if wants_baseline {
-                                    let first = answer.baseline.flatten();
-                                    baseline = first.map(|first| (first, size[1]));
+                                    answer.baseline_used = true;
+                                    baseline = answer.baseline.map(|first| (first, size[1]));
                                 }
                                 return Size {
                                     width: known.width.unwrap_or(size[0]),
@@ -2073,14 +2078,12 @@ impl Ui {
                             if size.iter().any(|v| !v.is_finite() || *v < 0.) {
                                 return Err(UiError::InvalidGeometry);
                             }
-                            let first = wants_baseline
-                                .then(|| measurer.text_baseline(*id, request))
-                                .transpose()?;
                             Ok(Answer {
                                 width,
                                 size,
                                 used,
-                                baseline: first,
+                                baseline: measurer.text_baseline(*id, request)?,
+                                baseline_used: wants_baseline,
                             })
                         });
                         let answer = match answer {
@@ -2094,7 +2097,9 @@ impl Ui {
                             }
                         };
                         let size = answer.size;
-                        baseline = answer.baseline.flatten().map(|first| (first, size[1]));
+                        if wants_baseline {
+                            baseline = answer.baseline.map(|first| (first, size[1]));
+                        }
                         if caption {
                             captions.push((*id, size[1]));
                         }
@@ -2156,8 +2161,12 @@ impl Ui {
             },
         )?;
         for (id, height) in captions {
-            if let Some(node) = self.nodes.get_mut(&id) {
+            let elements = self.nodes.len();
+            if let Some(node) = self.nodes.get_mut(&id)
+                && node.caption_height != height
+            {
                 node.caption_height = height;
+                self.paint.element_changed(id, elements);
             }
         }
         self.stats.layout_passes += 1;
@@ -2297,7 +2306,7 @@ impl Ui {
             let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
             if !element.paints_like(&node.element) {
-                self.paint.description_changed(id, elements);
+                self.paint.element_changed(id, elements);
             }
             self.order_dirty |= node.element.z_index != element.z_index
                 || node
@@ -2423,6 +2432,7 @@ impl Ui {
                             .checked_add(1)
                             .expect("RXUI text revision exhausted");
                         self.taffy.mark_dirty(node.layout)?;
+                        self.paint.element_changed(id, elements);
                     }
                     let ime_reset_revision = editor.ime_reset_revision;
                     **editor = Editor::new(new, mask);
@@ -3081,31 +3091,32 @@ impl Ui {
     ) -> Result<(), UiError> {
         let node = &self.nodes[&id];
         let rounded_clips = match node.parent {
-            Some(parent) if !node.is_overlay() => self.nodes[&parent].descendant_rounded_clips(),
+            Some(parent) if !node.is_overlay() => {
+                let parent = &self.nodes[&parent];
+                (parent.descendant_rounded_clips()).unwrap_or_else(|| parent.rounded_clips.clone())
+            }
             _ => Default::default(),
         };
-        self.update_node_bounds(id, origin, visible, clip, &rounded_clips)
+        self.update_node_bounds(id, true, origin, visible, clip, &rounded_clips)
     }
+    /// Visits every node after a layout, so it looks each one up as rarely as it can.
+    /// An overlay below the `root` has its own position and is left out.
     fn update_node_bounds(
         &mut self,
         id: ElementId,
+        root: bool,
         origin: [f32; 2],
         visible: bool,
         clip: Bounds,
         rounded_clips: &std::sync::Arc<[RoundedClip]>,
     ) -> Result<(), UiError> {
+        let elements = self.nodes.len();
         let node = self.nodes.get_mut(&id).unwrap();
-        let geometry = |node: &Node| {
-            (
-                [node.bounds, node.content_bounds, node.clip_bounds],
-                [node.scroll_offset, node.scroll_range],
-                node.border,
-                node.visible,
-            )
-        };
-        let before = geometry(node);
-        node.rounded_clip = rounded_clips.last().copied();
+        if !root && node.is_overlay() {
+            return Ok(());
+        }
         if !std::sync::Arc::ptr_eq(&node.rounded_clips, rounded_clips) {
+            node.rounded_clip = rounded_clips.last().copied();
             node.rounded_clips = rounded_clips.clone();
         }
         let layout = self.taffy.layout(node.layout)?;
@@ -3122,15 +3133,13 @@ impl Ui {
         {
             return Err(UiError::InvalidGeometry);
         }
-        node.border = [
+        let border = [
             layout.border.left,
             layout.border.right,
             layout.border.top,
             layout.border.bottom,
         ];
-        node.bounds = bounds;
-        node.visible = visible;
-        node.content_bounds = Bounds {
+        let content_bounds = Bounds {
             x: bounds.x + layout.border.left + layout.padding.left,
             y: bounds.y + layout.border.top + layout.padding.top,
             width: (bounds.width
@@ -3146,14 +3155,26 @@ impl Ui {
                 - layout.border.bottom)
                 .max(0.),
         };
-        let allowed = node
-            .element
-            .scroll
-            .map_or([false; 2], |axes| axes.allowed());
+        // A clipping element clips its descendants, not its own painting: its
+        // shadow and outside focus ring extend beyond its box.
+        let mut changed = node.bounds != bounds
+            || node.content_bounds != content_bounds
+            || node.clip_bounds != clip
+            || node.border != border;
+        let shown = node.visible != visible;
+        node.bounds = bounds;
+        node.content_bounds = content_bounds;
+        node.clip_bounds = clip;
+        node.border = border;
+        node.visible = visible;
         // Display:none panels retain their last valid scroll state. Hidden Taffy
         // layouts have zero extents; clamp against fresh content when shown again.
-        if visible {
-            node.scroll_range = [
+        if visible && (node.element.scroll.is_some() || node.scroll_range != [0.; 2]) {
+            let allowed = node
+                .element
+                .scroll
+                .map_or([false; 2], |axes| axes.allowed());
+            let range = [
                 if allowed[0] {
                     layout.scroll_width()
                 } else {
@@ -3165,21 +3186,24 @@ impl Ui {
                     0.
                 },
             ];
-            if node.scroll_range.iter().any(|v| !v.is_finite()) {
+            if range.iter().any(|v| !v.is_finite()) {
+                self.paint.tree_changed();
                 return Err(UiError::InvalidGeometry);
             }
+            changed |= node.scroll_range != range;
+            node.scroll_range = range;
             for axis in 0..2 {
                 node.scroll_offset[axis] =
                     node.scroll_offset[axis].clamp(0., node.scroll_range[axis]);
             }
         }
-        // A clipping element clips its descendants, not its own painting: its
-        // shadow and outside focus ring extend beyond its box.
-        node.clip_bounds = clip;
         // The offset can already differ from the painted one: scrolling writes it first.
-        if before != geometry(node) || node.painted_offset != node.scroll_offset {
-            node.painted_offset = node.scroll_offset;
-            self.paint.changed();
+        changed |= node.painted_offset != node.scroll_offset;
+        node.painted_offset = node.scroll_offset;
+        if shown {
+            self.paint.tree_changed();
+        } else if changed {
+            self.paint.element_changed(id, elements);
         }
         let child_clip = if node.element.clip {
             clip.intersection(node.descendant_clip_box())
@@ -3193,18 +3217,17 @@ impl Ui {
         if node.children.is_empty() {
             return Ok(());
         }
-        let child_rounded_clips = node.descendant_rounded_clips();
+        let own_rounded_clips = node.descendant_rounded_clips();
+        let child_rounded_clips = own_rounded_clips.as_ref().unwrap_or(rounded_clips);
         let children = std::mem::take(&mut node.children);
         let result = children.iter().try_for_each(|&child| {
-            if self.is_overlay(child) {
-                return Ok(());
-            }
             self.update_node_bounds(
                 child,
+                false,
                 child_origin,
                 visible,
                 child_clip,
-                &child_rounded_clips,
+                child_rounded_clips,
             )
         });
         self.nodes.get_mut(&id).unwrap().children = children;
@@ -4010,6 +4033,7 @@ impl Ui {
         }
     }
     fn rebuild_editor(&mut self, id: ElementId) {
+        let elements = self.nodes.len();
         let Some(node) = self.nodes.get_mut(&id) else {
             return;
         };
@@ -4029,6 +4053,7 @@ impl Ui {
             self.taffy
                 .mark_dirty(node.layout)
                 .expect("retained layout node");
+            self.paint.element_changed(id, elements);
             self.geometry_ready = false;
         }
     }

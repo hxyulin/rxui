@@ -976,3 +976,40 @@ fn generic_monospace_uses_the_nearest_fixed_pitch_weight() {
     let mixed = layout(&mut system, "12 مرحبا", mono(500));
     assert!(mixed.glyphs().iter().all(|glyph| glyph.glyph_id != 0));
 }
+
+#[test]
+fn a_width_that_holds_the_text_gives_its_unlimited_size() {
+    let mut system = system();
+    let words = [
+        "a", "Wave", "To", "123.45", "...", "  ", "office", "\n", "x-y",
+    ];
+    for seed in 0..400usize {
+        let text: String = (0..1 + seed % 7)
+            .map(|i| words[(seed * 31 + i * i * 17 + i) % words.len()].to_owned() + " ")
+            .collect();
+        let size = 8. + (seed * 37 % 300) as f32 / 10.;
+        let buffer = || {
+            let mut buffer = TextBuffer::new();
+            let base = style().font_size(size).line_height(size * 1.4);
+            let spans = vec![TextSpan::new(0..1).font_size(size * 1.3)];
+            buffer.set_rich_text(&text, base, spans).unwrap();
+            buffer.set_wrap([TextWrap::Word, TextWrap::WordOrGlyph][seed % 2]);
+            buffer.set_align([TextAlign::Start, TextAlign::Center, TextAlign::End][seed % 3]);
+            buffer
+        };
+        let mut cached = buffer();
+        let unlimited = cached.measure(&mut system, None).unwrap();
+        for width in [unlimited[0], unlimited[0] + 0.01, unlimited[0] * 2.] {
+            let mut laid_out = buffer();
+            laid_out.set_width(Some(width)).unwrap();
+            let size = laid_out.layout(&mut system).unwrap().size();
+            assert_eq!(size, unlimited, "{text:?} at {width}");
+            assert_eq!(cached.measure(&mut system, Some(width)).unwrap(), size);
+        }
+        let narrow = Some(unlimited[0] * 0.6);
+        assert_eq!(
+            cached.measure(&mut system, narrow).unwrap(),
+            buffer().measure(&mut system, narrow).unwrap()
+        );
+    }
+}

@@ -12,6 +12,10 @@ version may contain breaking changes. The independently versioned
   interaction state directly from the retained tree. When only descriptions change,
   `UiPainter::prepare` visits only those elements. With 400 labels of which one
   changes, preparing and drawing a frame offscreen takes half as many instructions.
+- Labels without a fixed size cost less when their text changes. Layout measures such
+  a label three times instead of five, and `UiPainter::prepare` visits only the
+  elements that moved or resized. With 400 such labels, preparing and drawing a frame
+  offscreen takes 12% fewer instructions when one label changes and 5% fewer when all do.
 
 ### Fixed
 

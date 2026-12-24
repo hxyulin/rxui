@@ -459,6 +459,15 @@ impl TextBuffer {
             self.measured.push(entry);
             return Ok(entry.1);
         }
+        // Lines that fit without a limit stay the same at any width that holds them.
+        // Justified lines can differ from their natural width by a rounding error.
+        if let Some(width) = width
+            && self.align != TextAlign::Justified
+            && let Some((_, unlimited)) = self.measured.iter().find(|(k, _)| k.is_none())
+            && unlimited.0[0] <= width
+        {
+            return Ok(*unlimited);
+        }
         profiling::scope!("rxui_draw::TextBuffer::measure");
         let tab_width = self.backend.tab_width();
         for line in &mut self.backend.lines {

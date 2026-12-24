@@ -513,7 +513,7 @@ pub struct UiPainter {
 /// pass is skipped; image and custom elements are still prepared every time.
 #[derive(Default)]
 struct TextPass {
-    key: [u64; 5],
+    key: [u64; 4],
     raster_scale: f32,
     images: Vec<ElementId>,
     customs: Vec<ElementId>,
