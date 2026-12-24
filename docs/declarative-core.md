@@ -104,19 +104,31 @@ also built when:
 - a frame or wakeup that `build` asked for is due.
 
 Listeners from `cx.listener` reach the current state of the view, also in a part that was
-not built again.
+not built again. What a listener captures stays as it was when the part was built, so a
+captured value belongs in the value of the part.
 
-**The value must contain everything that `build` reads from the view or captures.** RXUI
-cannot see a read of a single field. If something is missing, a release build keeps showing
-the old content until the part is built for another reason. For a long list or a history, use
-a number that the view increases with each change.
+**The value must contain everything that `build` reads from the view, and everything that it
+or a listener in it captures.** RXUI cannot see a read of a single field. It also cannot see
+reads of globals, the locale or the contents of a `Cell`, so these belong in the value too.
+If something is missing, a release build keeps the old content until the part is built for
+another reason. For a long list or a history, use a number that the view increases with each
+change.
 
 Debug builds find most of these mistakes. They build a part each time its view is evaluated,
-so they always show the current content and gain no speed. If the result looks different
+so they always show the current content and gain no speed. If the result is different
 although the value is equal, they log one warning through the `log` facade, with the file and
-line of the `memo` call. They cannot compare listeners. They also do not warn about a part
-that reads the frame time or has an animation running, or about a custom element or image
-that differs in every build. In those parts, check the value yourself.
+line of the `memo` call. To tell whether a difference comes from the state, a debug build can
+run `build` twice for one change.
+
+The check compares what is painted, the layout, element keys, accessibility, the cursor,
+pointer events, the placement of overlays, and the label and state of commands. Check the
+value yourself for what it does not see:
+
+- listeners and what they capture, handles, scroll settings, the order of focus, drag and
+  drop, docking options, and settings of text input and editing,
+- a part that reads the frame time, asks for a frame or wakeup, or shows a running animation,
+- an element that is different in every build, such as a new image or a custom element that
+  is not equal to one built from the same state, and what is in it.
 
 If `build` reads the view through its own `Entity` handle, the part follows every change of
 the view, as it would follow another entity.
