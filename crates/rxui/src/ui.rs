@@ -1257,7 +1257,7 @@ pub struct Ui {
     measured_rows: IdSet<ElementId>,
     active_reveals: IdMap<ElementId, ActiveReveal>,
     active_reveal_evaluations: u64,
-    accessibility_handles: HashMap<usize, Vec<ElementId>>,
+    accessibility_handles: IdMap<usize, Vec<ElementId>>,
     accessibility_handle_evaluations: u64,
     /// Elements with an [`crate::AccessibleText`].
     accessible_texts: Vec<ElementId>,
@@ -1348,7 +1348,7 @@ impl Ui {
             active_reveals: IdMap::default(),
             measured_rows: Default::default(),
             active_reveal_evaluations: 0,
-            accessibility_handles: HashMap::new(),
+            accessibility_handles: IdMap::default(),
             accessibility_handle_evaluations: 0,
             accessible_texts: Vec::new(),
             active_sources: Vec::new(),
@@ -1620,7 +1620,7 @@ impl Ui {
         self.accessibility_handle_evaluations = 0;
         self.active_reveals.clear();
         self.partial_tree = false;
-        let ids: HashSet<_> = self.nodes.keys().copied().collect();
+        let ids: IdSet<_> = self.nodes.keys().copied().collect();
         for node in self.nodes.values_mut() {
             node.children.retain(|id| ids.contains(id));
         }

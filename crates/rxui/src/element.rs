@@ -1996,14 +1996,18 @@ impl ElementData {
         let finite = |v: CompactLength| v.is_auto() || v.value().is_finite();
         let nonnegative = |v: CompactLength| finite(v) && (v.is_auto() || v.value() >= 0.);
         let s = &self.style;
-        let sizes = [
-            s.size.width.into_raw(),
-            s.size.height.into_raw(),
-            s.min_size.width.into_raw(),
-            s.min_size.height.into_raw(),
-            s.max_size.width.into_raw(),
-            s.max_size.height.into_raw(),
-        ];
+        let edges = |r: &taffy::Rect<LengthPercentage>| {
+            nonnegative(r.left.into_raw())
+                && nonnegative(r.right.into_raw())
+                && nonnegative(r.top.into_raw())
+                && nonnegative(r.bottom.into_raw())
+        };
+        let offsets = |r: &taffy::Rect<LengthPercentageAuto>| {
+            finite(r.left.into_raw())
+                && finite(r.right.into_raw())
+                && finite(r.top.into_raw())
+                && finite(r.bottom.into_raw())
+        };
         if matches!(&self.kind, ElementKind::Splitter(p) if !p.valid())
             || matches!(&self.kind, ElementKind::Scrollbar(p) if !p.min_thumb.is_finite() || p.min_thumb <= 0.)
         {
@@ -2029,25 +2033,23 @@ impl ElementData {
                 .background_gradient
                 .as_ref()
                 .is_some_and(|gradient| !gradient.valid())
-            || sizes.iter().any(|v| !nonnegative(*v))
+            || !nonnegative(s.size.width.into_raw())
+            || !nonnegative(s.size.height.into_raw())
+            || !nonnegative(s.min_size.width.into_raw())
+            || !nonnegative(s.min_size.height.into_raw())
+            || !nonnegative(s.max_size.width.into_raw())
+            || !nonnegative(s.max_size.height.into_raw())
             || !nonnegative(s.flex_basis.into_raw())
             || [s.flex_grow, s.flex_shrink, s.scrollbar_width]
                 .iter()
                 .any(|v| !v.is_finite() || *v < 0.)
             || s.aspect_ratio.is_some_and(|v| !v.is_finite() || v <= 0.)
-            || [s.padding, s.border].iter().any(|r| {
-                [r.left, r.right, r.top, r.bottom]
-                    .iter()
-                    .any(|v| !nonnegative(v.into_raw()))
-            })
-            || [s.margin, s.inset].iter().any(|r| {
-                [r.left, r.right, r.top, r.bottom]
-                    .iter()
-                    .any(|v| !finite(v.into_raw()))
-            })
-            || [s.gap.width, s.gap.height]
-                .iter()
-                .any(|v| !nonnegative(v.into_raw()))
+            || !edges(&s.padding)
+            || !edges(&s.border)
+            || !offsets(&s.margin)
+            || !offsets(&s.inset)
+            || !nonnegative(s.gap.width.into_raw())
+            || !nonnegative(s.gap.height.into_raw())
         {
             return Err(UiError::InvalidStyle);
         }
@@ -2135,10 +2137,14 @@ impl ElementData {
         {
             return Err(UiError::NestedControl);
         }
-        let mut keys = HashSet::new();
-        for child in &self.children {
+        // Comparing a few keys is cheaper than hashing them.
+        let mut keys = (self.children.len() > 16).then(HashSet::new);
+        for (index, child) in self.children.iter().enumerate() {
             if let Some(key) = &child.0.key
-                && !keys.insert(key)
+                && match &mut keys {
+                    Some(keys) => !keys.insert(key),
+                    None => (self.children[..index].iter()).any(|c| c.0.key.as_ref() == Some(key)),
+                }
             {
                 return Err(UiError::DuplicateKey(key.clone()));
             }
