@@ -160,8 +160,8 @@ impl Shortcut {
         Self::new(
             KeyboardKey::Character(character.into()),
             Modifiers {
-                meta: cfg!(target_os = "macos"),
-                control: !cfg!(target_os = "macos"),
+                meta: crate::input::apple(),
+                control: !crate::input::apple(),
                 ..Default::default()
             },
         )
@@ -205,7 +205,7 @@ impl Shortcut {
     /// assert_eq!(palette.label(), expected);
     /// ```
     pub fn label(&self) -> String {
-        self.format(cfg!(target_os = "macos"))
+        self.format(crate::input::apple())
     }
     /// [`Self::label`] with macOS conventions or the Windows and Linux ones.
     pub(crate) fn format(&self, mac: bool) -> String {
@@ -606,7 +606,7 @@ impl AppContext<'_> {
     }
 }
 
-#[cfg(feature = "native")]
+#[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
 #[derive(Default)]
 pub(crate) struct StandardEditing {
     pub text: bool,
@@ -616,7 +616,7 @@ pub(crate) struct StandardEditing {
     pub redo: bool,
 }
 
-#[cfg(feature = "native")]
+#[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
 pub(crate) fn standard_info(
     id: CommandId,
     window: bool,
@@ -655,7 +655,7 @@ pub(crate) fn standard_info(
         enabled,
         mark: None,
         shortcuts: if id == CommandId::of::<Redo>() {
-            if cfg!(target_os = "macos") {
+            if crate::input::apple() {
                 vec![Shortcut::primary("z").shift()]
             } else {
                 vec![Shortcut::primary("y"), Shortcut::primary("z").shift()]

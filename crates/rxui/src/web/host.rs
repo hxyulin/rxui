@@ -1,13 +1,15 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
 use super::{
     buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
-    pinch_delta, pointer_button, text_edit, wheel_delta,
+    pinch_delta, pointer_button,
+    services::{Services, read_clipboard_text},
+    standard_shortcut, text_edit, wheel_delta,
 };
 use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
-    AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PinchPhase,
-    PointerButton, PointerButtons, PointerEvent, Runtime, SpawnError, TextInputEvent, TextMeasure,
-    Theme, ThemeColor, Ui, UiError, UiPainter, View,
+    AppContext, CommandId, CommandStatus, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey,
+    Modifiers, PinchPhase, PointerButton, PointerButtons, PointerEvent, Runtime, SpawnError,
+    TextInputEvent, TextMeasure, Theme, ThemeColor, Ui, UiError, UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -19,9 +21,9 @@ use std::{
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
-    AddEventListenerOptions, CssStyleDeclaration, Event, EventTarget, HtmlCanvasElement,
-    KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent, Window, console,
-    js_sys,
+    AddEventListenerOptions, ClipboardEvent, CssStyleDeclaration, Event, EventTarget,
+    HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent,
+    Window, console, js_sys,
 };
 
 /// Longest run of task results before frames and input get their turn, as natively.
@@ -31,7 +33,7 @@ const BLINK_MS: f64 = 500.;
 /// Presses this close in time and distance on one element count as a multi-click.
 const MULTI_CLICK_MS: f64 = 500.;
 const MULTI_CLICK_DISTANCE: f32 = 4.;
-const EVENTS: [&str; 11] = [
+const EVENTS: [&str; 17] = [
     "pointermove",
     "pointerdown",
     "pointerup",
@@ -43,6 +45,12 @@ const EVENTS: [&str; 11] = [
     "focus",
     "blur",
     "contextmenu",
+    "copy",
+    "cut",
+    "paste",
+    "beforecopy",
+    "beforecut",
+    "beforepaste",
 ];
 
 /// Why a canvas could not be mounted, updated or drawn.
@@ -67,6 +75,10 @@ pub enum WebError {
     Tasks(SpawnError),
     /// The host is already running a listener, an update or a frame.
     Busy,
+    /// No canvas host runs this application.
+    NoHost,
+    /// The clipboard is missing, empty or refused by the browser.
+    Clipboard(String),
     /// A DOM call failed.
     Dom(String),
 }
@@ -82,6 +94,8 @@ impl fmt::Display for WebError {
             Self::Effects(error) => write!(f, "{error}"),
             Self::Tasks(error) => write!(f, "{error}"),
             Self::Busy => f.write_str("the canvas host is already running a callback"),
+            Self::NoHost => f.write_str("no canvas host runs this application"),
+            Self::Clipboard(message) => write!(f, "clipboard: {message}"),
             Self::Dom(message) => write!(f, "DOM call failed: {message}"),
         }
     }
@@ -116,6 +130,18 @@ pub fn log_panics() {
     std::panic::set_hook(Box::new(|info| {
         console::error_1(&info.to_string().into());
     }));
+}
+
+/// Whether the browser runs on an Apple system, where Command is the shortcut modifier.
+pub(crate) fn apple() -> bool {
+    thread_local! {
+        static APPLE: bool = web_sys::window()
+            .and_then(|window| window.navigator().platform().ok())
+            .is_some_and(|platform| {
+                ["Mac", "iPhone", "iPad"].iter().any(|p| platform.contains(p))
+            });
+    }
+    APPLE.with(|apple| *apple)
 }
 
 /// Mounts one view on an existing `<canvas>`.
@@ -195,6 +221,8 @@ impl WebCanvas {
         };
         runtime.configure_tasks(Arc::new(PageExecutor), wake.clone())?;
         runtime.configure_local_tasks(Rc::new(PageExecutor), wake)?;
+        let services = Rc::new(Services::default());
+        *runtime.inner.web.borrow_mut() = Some(services.clone());
         let root = runtime.update(root);
         let mut ui = Ui::new(&mut runtime, root.clone())?;
         let theme = self.theme.unwrap_or_else(|| {
@@ -206,17 +234,16 @@ impl WebCanvas {
             if dark { Theme::dark() } else { Theme::light() }
         });
         ui.set_theme(theme)?;
-        let platform = window.navigator().platform().unwrap_or_default();
-        let host = Rc::new(Host {
-            mac: ["Mac", "iPhone", "iPad"]
-                .iter()
-                .any(|p| platform.contains(p)),
+        let host = Rc::new_cyclic(|this| Host {
+            this: this.clone(),
+            mac: apple(),
             started: now(&window),
             redraw: Cell::new(false),
             window,
             canvas,
             state: RefCell::new(State {
                 runtime,
+                services,
                 ui,
                 painter,
                 target,
@@ -360,6 +387,7 @@ fn restore(style: &CssStyleDeclaration, name: &str, ours: &str, prior: &(String,
 }
 
 struct Host {
+    this: Weak<Host>,
     window: Window,
     canvas: HtmlCanvasElement,
     state: RefCell<State>,
@@ -382,6 +410,7 @@ struct Host {
 
 struct State {
     runtime: Runtime,
+    services: Rc<Services>,
     ui: Ui,
     painter: UiPainter,
     target: RenderTarget<'static>,
@@ -418,7 +447,7 @@ struct Schedule {
 fn now(window: &Window) -> f64 {
     window.performance().map_or(0., |p| p.now())
 }
-fn report(error: &WebError) {
+pub(super) fn report(error: &WebError) {
     console::error_1(&format!("rxui: {error}").into());
 }
 fn modifiers(shift: bool, control: bool, alt: bool, meta: bool) -> Modifiers {
@@ -651,6 +680,12 @@ impl Host {
             event.prevent_default();
             return Ok(());
         }
+        if name.starts_with("before") {
+            // Chromium and WebKit then allow the Edit menu and `execCommand` to copy and
+            // paste although the canvas holds no DOM text.
+            event.prevent_default();
+            return Ok(());
+        }
         let Ok(mut state) = self.state.try_borrow_mut() else {
             return Err(WebError::Busy);
         };
@@ -665,6 +700,7 @@ impl Host {
                 }
                 _ if !ready => Ok(false),
                 "wheel" => state.wheel(event.unchecked_ref()),
+                "copy" | "cut" | "paste" => state.transfer(name, event.unchecked_ref(), time),
                 "keydown" | "keyup" => {
                     state.key(event.unchecked_ref(), name == "keydown", self.mac, time)
                 }
@@ -701,12 +737,52 @@ impl Host {
         };
         let changed = matches!(handled, Ok(true));
         let schedule = handled.and_then(|handled| {
-            // Keys and wheel steps the view used must not also scroll the page.
-            if handled && matches!(name, "wheel" | "keydown" | "keyup") {
+            // What the view used must not also scroll the page or replace the clipboard.
+            if handled
+                && matches!(
+                    name,
+                    "wheel" | "keydown" | "keyup" | "copy" | "cut" | "paste"
+                )
+            {
                 event.prevent_default();
             }
             state.finish_input(changed)
         });
+        drop(state);
+        self.after_input(schedule)?;
+        self.menu_fallback()
+    }
+    /// Applies a standard command chosen in one of the view's own menus, such as Copy, when
+    /// no action handled it.
+    fn menu_fallback(&self) -> Result<(), WebError> {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            return Ok(());
+        };
+        let Some(id) = state.runtime.inner.menu_fallback.take() else {
+            return Ok(());
+        };
+        let time = self.elapsed_ms();
+        if id == CommandId::of::<crate::standard_commands::Paste>() {
+            // The browser gives a menu no paste event, so this waits for the clipboard.
+            let host = self.this.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let text = read_clipboard_text().await;
+                let Some(host) = host.upgrade() else { return };
+                let pasted = text.and_then(|text| {
+                    let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+                    state.command_default(id, Some(text), time)?;
+                    let schedule = state.finish_input(true);
+                    drop(state);
+                    host.after_input(schedule)
+                });
+                if let Err(error) = pasted {
+                    report(&error);
+                }
+            });
+            return Ok(());
+        }
+        let changed = state.command_default(id, None, time)?;
+        let schedule = state.finish_input(changed);
         drop(state);
         self.after_input(schedule)
     }
@@ -868,6 +944,89 @@ impl State {
                 .needs_prepare(&self.runtime)
                 .map_err(UiError::from)?;
         Ok(self.schedule(again))
+    }
+    /// Runs the view's handler of a standard command, or what the command does to the
+    /// focused text. Returns whether the browser should leave the shortcut alone.
+    fn command(&mut self, id: CommandId, time: f64) -> Result<bool, WebError> {
+        match self.ui.dispatch_command_id(&mut self.runtime, id)? {
+            CommandStatus::Unhandled => self.command_default(id, None, time)?,
+            _ => return Ok(true),
+        };
+        Ok(self.ui.has_text_focus() || self.ui.focused_text_client().is_some())
+    }
+    /// What a standard command does to the focused text, as in the native host. `pasted` is
+    /// the clipboard text for Paste. Returns whether it did something.
+    fn command_default(
+        &mut self,
+        id: CommandId,
+        pasted: Option<String>,
+        time: f64,
+    ) -> Result<bool, WebError> {
+        use crate::standard_commands::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+        if !self.ui.native_command_info(id).is_some_and(|i| i.enabled) {
+            return Ok(false);
+        }
+        let input = if id == CommandId::of::<Copy>() || id == CommandId::of::<Cut>() {
+            let Some(text) = self.ui.selected_text().map(str::to_owned) else {
+                return Ok(false);
+            };
+            self.services.write_text(text)?;
+            if id == CommandId::of::<Copy>() {
+                return Ok(true);
+            }
+            TextInputEvent::Insert(String::new())
+        } else if id == CommandId::of::<Paste>() {
+            let Some(text) = pasted else {
+                return Ok(false);
+            };
+            TextInputEvent::Paste(text)
+        } else if id == CommandId::of::<Undo>() {
+            TextInputEvent::Undo
+        } else if id == CommandId::of::<Redo>() {
+            TextInputEvent::Redo
+        } else if id == CommandId::of::<SelectAll>() {
+            TextInputEvent::SelectAll
+        } else {
+            return Ok(false);
+        };
+        self.ui
+            .native_text_input(&mut self.runtime, input, &mut self.painter)?;
+        self.show_caret(time);
+        Ok(true)
+    }
+    /// A `copy`, `cut` or `paste` event.
+    fn transfer(
+        &mut self,
+        name: &str,
+        event: &ClipboardEvent,
+        time: f64,
+    ) -> Result<bool, WebError> {
+        use crate::standard_commands::{Copy, Cut, Paste};
+        let data = event.clipboard_data();
+        let mut pasted = None;
+        let id = match name {
+            "copy" => CommandId::of::<Copy>(),
+            "cut" => CommandId::of::<Cut>(),
+            _ => {
+                let text = data.as_ref().and_then(|d| d.get_data("text/plain").ok());
+                pasted = Some(text.unwrap_or_default());
+                CommandId::of::<Paste>()
+            }
+        };
+        match &pasted {
+            Some(text) => self.services.begin_paste(text.clone()),
+            None => self.services.begin_copy(),
+        }
+        let handled = match self.ui.dispatch_command_id(&mut self.runtime, id) {
+            Ok(CommandStatus::Unhandled) => self.command_default(id, pasted, time),
+            Ok(_) => Ok(true),
+            Err(error) => Err(error.into()),
+        };
+        let copied = self.services.end_transfer();
+        if let (Some(data), Some(text)) = (data, copied) {
+            data.set_data("text/plain", &text)?;
+        }
+        handled
     }
     fn show_caret(&mut self, time: f64) -> bool {
         self.blink_at = time + BLINK_MS;
@@ -1071,6 +1230,8 @@ impl State {
             if !key.repeat {
                 handled |= self.ui.focus_next(key.modifiers.shift);
             }
+        } else if let Some(id) = standard_shortcut(&key, mac) {
+            handled |= self.command(id, time)?;
         } else if self.ui.has_text_focus() {
             if let Some(input) = text_edit(&key, mac) {
                 self.ui

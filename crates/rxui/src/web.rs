@@ -29,11 +29,19 @@
 #[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]
+mod services;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use host::apple;
+#[cfg(target_arch = "wasm32")]
 pub use host::{WebApp, WebCanvas, WebError, log_panics};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use services::Services;
+#[cfg(target_arch = "wasm32")]
+pub use services::read_clipboard_text;
 
 use crate::{
-    Cursor, KeyEvent, KeyboardKey, PhysicalKey, PointerButton, TextInputEvent, TextMovement,
-    WheelSource,
+    CommandId, Cursor, KeyEvent, KeyboardKey, Modifiers, PhysicalKey, PointerButton,
+    TextInputEvent, TextMovement, WheelSource,
 };
 
 /// Logical pixels scrolled by one `DOM_DELTA_LINE` step, as the native host uses.
@@ -278,6 +286,32 @@ fn css_cursor(cursor: Cursor) -> &'static str {
     }
 }
 
+/// The standard editing command of a key press. Copy, cut and paste are not here: the
+/// browser turns their shortcuts into events of their own. Close and quit belong to it.
+fn standard_shortcut(event: &KeyEvent, mac: bool) -> Option<CommandId> {
+    use crate::standard_commands::{Redo, SelectAll, Undo};
+    let KeyboardKey::Character(key) = &event.key else {
+        return None;
+    };
+    let primary = Modifiers {
+        meta: mac,
+        control: !mac,
+        ..Modifiers::default()
+    };
+    let shifted = Modifiers {
+        shift: true,
+        ..primary
+    };
+    let plain = event.modifiers == primary;
+    match key.to_ascii_lowercase().as_str() {
+        "z" if event.modifiers == shifted => Some(CommandId::of::<Redo>()),
+        "z" if plain => Some(CommandId::of::<Undo>()),
+        "y" if plain && !mac => Some(CommandId::of::<Redo>()),
+        "a" if plain => Some(CommandId::of::<SelectAll>()),
+        _ => None,
+    }
+}
+
 /// Text a key press inserts, when no command modifier is held. `mac` selects
 /// Apple's modifier conventions, which the browser reports at run time.
 fn inserted_text(event: &KeyEvent, mac: bool) -> Option<String> {
@@ -358,7 +392,6 @@ fn text_edit(event: &KeyEvent, mac: bool) -> Option<TextInputEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Modifiers;
 
     fn press(key: &str, modifiers: Modifiers) -> KeyEvent {
         KeyEvent {
@@ -407,6 +440,41 @@ mod tests {
             "keyup",
         ] {
             assert!(needs_geometry(event), "{event}");
+        }
+    }
+
+    #[test]
+    fn editing_shortcuts_follow_the_platform() {
+        use crate::standard_commands::{Redo, SelectAll, Undo};
+        let command = Modifiers {
+            meta: true,
+            ..Modifiers::default()
+        };
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let shift = |modifiers| Modifiers {
+            shift: true,
+            ..modifiers
+        };
+        let find = |key, modifiers, mac| standard_shortcut(&press(key, modifiers), mac);
+        for (primary, other, mac) in [(command, control, true), (control, command, false)] {
+            assert_eq!(find("z", primary, mac), Some(CommandId::of::<Undo>()));
+            assert_eq!(
+                find("Z", shift(primary), mac),
+                Some(CommandId::of::<Redo>())
+            );
+            assert_eq!(find("a", primary, mac), Some(CommandId::of::<SelectAll>()));
+            assert_eq!(find("y", primary, mac).is_some(), !mac);
+            for key in ["z", "a", "y"] {
+                assert_eq!(find(key, other, mac), None);
+                assert_eq!(find(key, Modifiers::default(), mac), None);
+            }
+            // The browser sends events for these, or closes the page.
+            for key in ["c", "x", "v", "w", "q"] {
+                assert_eq!(find(key, primary, mac), None);
+            }
         }
     }
 

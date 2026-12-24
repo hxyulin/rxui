@@ -1,7 +1,7 @@
 # Controlled text input and text areas
 
 Text input needs the default `layout` feature. `rendering` supplies the geometry of the text,
-and `native` connects the keyboard, clipboard and IME. This page covers single-line inputs,
+and `native` or [`web`](web.md) connects the keyboard and clipboard. This page covers single-line inputs,
 multiline text areas, placeholders, password masking and selectable labels. [Fonts](fonts.md)
 covers font registration and fallback, and [rich text](rich-text.md) covers styled spans and
 links. Applications that own their editor, such as a code editor with its own document model,
@@ -243,11 +243,13 @@ document. History retains at most 128 steps and 1 MiB of restoring UTF-8 across
 both stacks. Old/oversized steps are discarded without rejecting edits; the current
 application value is not restricted by that history budget.
 
-Native shortcuts use Command-Z / Command-Shift-Z on macOS and Control-Z /
+Shortcuts use Command-Z / Command-Shift-Z on macOS and Control-Z /
 Control-Y (also Control-Shift-Z) on Windows/Linux. Option-backspace/delete uses
 word deletion on macOS; Control-backspace/delete does so elsewhere. Command-
 backspace/delete deletes to the start/end on macOS. Undo/Redo native menu entries
-publish current availability and support scoped application overrides.
+publish current availability and support scoped application overrides. The browser host
+uses the same shortcuts and picks Command or Control from the platform it runs on; see
+[its clipboard rules](web.md#clipboard).
 
 `Ui::text_input_info(id)` exposes selection/composition and `can_undo`/`can_redo`
 without prepared geometry. It reflects the last reconciled controlled state.

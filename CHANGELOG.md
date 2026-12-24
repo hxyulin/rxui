@@ -11,6 +11,10 @@ version may contain breaking changes. The independently versioned
 - The browser host runs tasks: `cx.spawn`, `cx.spawn_local` and `cx.spawn_blocking` work in
   a view on a canvas, and their results draw a frame. The `web` feature now includes `tasks`.
 - `rxui::sleep` works in the browser host too.
+- The browser host copies, cuts, pastes, selects all, undoes and redoes in text, through the
+  shortcuts and the view's own menus. Views can call `cx.write_clipboard_text`, and
+  `cx.read_clipboard_text` during a paste. `web::read_clipboard_text` reads at other times.
+- `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
 
 ### Changed
 

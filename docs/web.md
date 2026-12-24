@@ -70,6 +70,34 @@ up to 4 ms to repeated short timers, and run the timers of a hidden page about o
 Results are delivered for at most 4 ms at a time, so a burst of them does not hold back
 input or frames.
 
+## Clipboard
+
+Copy, cut, paste, undo, redo and select all work in text inputs, text areas and selectable
+labels, with Command on Apple systems and Control elsewhere. Their
+[`standard_commands`](text-input.md) handlers run first, as on the desktop, so a custom text
+client provides its own copy and receives pasted text through `on_text_insert`. The host
+reads the platform from `navigator.platform` at run time, and `Shortcut::primary` and
+`Modifiers::primary` follow it.
+
+Shortcuts and the browser's Edit menu send `copy`, `cut` and `paste` events, which carry the
+text. These need no permission.
+
+| Call | When it can fail |
+| --- | --- |
+| `cx.write_clipboard_text` in a `Copy` or `Cut` handler started by the shortcut | Never |
+| `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text |
+| `cx.write_clipboard_text` elsewhere, and Copy or Cut in one of the view's own menus | Without a click or key press just before it, or outside HTTPS and localhost |
+| `cx.read_clipboard_text` elsewhere | Always, because a browser makes the page wait |
+| `web::read_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, and when the user refuses. Browsers may ask first. |
+
+A browser reports a refused write only later. `cx.write_clipboard_text` returns `Ok` then,
+and the host writes the refusal to `console.error`. Start `read_clipboard_text` with
+`cx.spawn_local`, because its future is not `Send`.
+
+A keymap that binds the platform's paste shortcut to `Paste` itself runs the handler before
+the browser sends the event, so the text is not there yet. Leave copy, cut and paste out of
+the keymap. The browser keeps the close and quit shortcuts.
+
 ## Running the example
 
 [`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, a check
@@ -115,6 +143,7 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
 | Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
+| Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
 | Theme | `prefers-color-scheme` picks light or dark once at mount unless `WebCanvas::theme` is set. |
 
@@ -130,10 +159,6 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
   run no key listener, shortcut, overlay dismissal or control default, and the
   host does not cancel their browser default. There is no hidden text field, so
   composed text is not inserted and software keyboards on phones do not open.
-- **Native editing commands.** Copy, cut, paste, select all, undo and redo have
-  no key bindings on the web, and the host provides no clipboard service. A
-  shortcut that an application's keymap binds to its own command does dispatch, as
-  on the desktop.
 - **Windows and native services.** `cx.open_window`, `cx.set_theme`, native menus,
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.

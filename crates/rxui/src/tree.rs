@@ -262,7 +262,7 @@ impl TreeState {
     ) -> Option<TreeProposal> {
         if matches!(&command, TreeCommand::Key(_))
             && (modifiers.alt
-                || if cfg!(target_os = "macos") {
+                || if crate::input::apple() {
                     modifiers.control
                 } else {
                     modifiers.meta
