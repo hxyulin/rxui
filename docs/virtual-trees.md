@@ -12,7 +12,8 @@ The application owns this value; `TreeProposal` is a controlled suggestion. Acce
 with `proposal.accept(&mut state, &scroll, row_height, cx)` inside the listener to
 apply and reveal the active key in the source placement. Explicit disclosure
 commands reveal only if collapse repairs hidden activity; expanding a different
-branch does not scroll back to an unrelated active row. Ignore proposals to
+branch does not scroll back to an unrelated active row, and neither does a click
+scroll the row that it selects. Ignore proposals to
 reject them. `state.apply(proposal)` accepts without scrolling; `state.reveal(key,
 &scroll, height, cx)` independently reveals a visible key, returning false for
 hidden/deleted keys. Stale proposals compare exact accepted snapshot identities,
@@ -29,10 +30,19 @@ impl View for Files {
         });
         virtual_tree(&self.state, 24., &self.scroll, cx, change, |_, node, _| {
             label(node.label.clone())
-        }).accessibility_label("Files").fill_width().height(320.)
+        })
+        .on_open(cx.listener(|s, e: &OpenEvent, _| s.open(&e.key)))
+        .accessibility_label("Files").fill_width().height(320.)
     }
 }
 ```
+
+`virtual_tree` returns a `VirtualTree`. Call `.into_element()` for element builders it
+does not have. `.on_open(...)` receives `OpenEvent { key }` for Enter on the active node
+and for a double click on a row, under the same rules as in a
+[list view](search-and-lists.md#opening-items). Branches are reported too, and neither
+input expands them. A double click on a disclosure only expands and collapses. Space
+selects.
 
 `set_data`, `set_expanded`, and `set_selection` support application updates. A data
 or expansion change rebuilds the visible preorder in O(visible) time, with hash

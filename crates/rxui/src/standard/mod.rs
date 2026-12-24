@@ -103,11 +103,11 @@ mod toolbar_overflow_tests;
 #[cfg(test)]
 mod toolbar_tests;
 
-/// Proposed check state from a check box, switch or toggle button. A mixed check box proposes
-/// `true`, matching the platform convention; store the value to accept it.
+/// Proposed state from a check box, switch, toggle button or disclosure. A mixed check
+/// box proposes `true`, matching the platform convention; store the value to accept it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToggleEvent {
-    /// Proposed state.
+    /// Proposed state: checked, on, pressed or expanded.
     pub checked: bool,
 }
 

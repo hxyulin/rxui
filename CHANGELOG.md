@@ -113,9 +113,20 @@ version may contain breaking changes. The independently versioned
   [docs/interaction.md](docs/interaction.md).
 - `rxui::drawing` has every type that its functions mention, such as `TextStyle`,
   `TextSpan`, `TextWrap`, `TextError` and `GradientStop`.
+- `ListView::on_open` and `VirtualTree::on_open` ask the application to open an item, such
+  as a file, for Enter or a double click. Both send `OpenEvent { key }`. See
+  [opening items](docs/search-and-lists.md#opening-items).
 
 ### Changed
 
+- **Breaking:** `on_change` always proposes a new value, and `on_open` asks the application
+  to open an item. See [the rule](docs/widgets-design.md#principles).
+  - `Tabs::on_select` is `Tabs::on_change`, and `TabSelectEvent` is `TabChangeEvent`.
+  - `Disclosure::on_toggle` is `Disclosure::on_change`.
+- A click on a row of a list view or tree no longer scrolls a row that the edge cuts off
+  into view, so the second click of a double click reaches the same row.
+- **Breaking:** `virtual_tree` returns a `VirtualTree` instead of an `Element`. Call
+  `.into_element()` for element builders that it does not have.
 - Dragging a dock divider resizes only the panes next to it, and pushes the next pane
   along the axis once one has its minimum. One motion can send a `DockEvent::Resize`
   for several splits. The `RangeInfo` of a dock divider covers the row of panes it can
@@ -205,6 +216,8 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- `PointerInput::click_count` starts again at 1 when another element is under the second
+  press. Quick clicks on two list rows, or on a row that moved, counted as a double click.
 - `AlignItems::BASELINE` aligns the first lines of labels, rich text, button captions
   and text inputs. It aligned the bottom edges of their boxes.
 - A link that an ellipsis shortened or hid no longer makes `Ui::prepare` fail.

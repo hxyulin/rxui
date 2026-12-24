@@ -627,7 +627,7 @@ fn real_font_tab_panels_handle_intrinsic_grid_probes_and_constrain_entity_scroll
                         .enumerate()
                         .map(|(i, doc)| tab(i, format!("Document {i}"), doc.clone())),
                 )
-                .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = e.key.clone()))
+                .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = e.key.clone()))
         }
     }
     pollster::block_on(async {

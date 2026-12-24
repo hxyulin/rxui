@@ -1,7 +1,7 @@
 //! Dock tree composition using existing controlled tabs and split controls.
 use crate::{
     Axis, DockEvent, DockNode, DockTree, Element, IntoElement, Key, Listener, ResizeEvent,
-    ScrollHandle, ScrollbarStyle, TabActivation, TabCloseEvent, TabContentPolicy, TabSelectEvent,
+    ScrollHandle, ScrollbarStyle, TabActivation, TabChangeEvent, TabCloseEvent, TabContentPolicy,
     column, controls::Overflow, dock::DockNodeId, element::ElementKind, scrollbar, split_column,
     split_row, stack, tab, tabs,
 };
@@ -436,7 +436,7 @@ impl Dock {
                 }
                 if let Some(listener) = &self.listener {
                     group = group
-                        .on_select(listener.map(move |e: &TabSelectEvent| DockEvent::Select {
+                        .on_change(listener.map(move |e: &TabChangeEvent| DockEvent::Select {
                             group: id,
                             panel: e.key.clone(),
                         }))

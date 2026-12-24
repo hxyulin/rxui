@@ -306,7 +306,7 @@ pub use rxui_host::CloseResponse;
 #[cfg(feature = "layout")]
 pub use scrolling::{ScrollBehavior, ScrollError, ScrollHandle, ScrollPlacement, ScrollState};
 #[cfg(feature = "layout")]
-pub use selection::SelectionMode;
+pub use selection::{OpenEvent, SelectionMode};
 #[cfg(feature = "layout")]
 pub use semantics::{
     AccessibilityHandle, AccessibleText, Checked, LineGeometry, LinePosition, LivePoliteness,
@@ -342,7 +342,7 @@ pub use standard::{
 pub use standard::{MenuPopover, context_menu, menu_bar, menu_button, menu_popover};
 #[cfg(feature = "layout")]
 pub use tabs::{
-    Tab, TabActivation, TabCloseEvent, TabContentPolicy, TabSelectEvent, Tabs, tab, tabs,
+    Tab, TabActivation, TabChangeEvent, TabCloseEvent, TabContentPolicy, Tabs, tab, tabs,
 };
 #[cfg(feature = "tasks")]
 pub use tasks::{
@@ -362,7 +362,8 @@ pub use theme::{
 pub use theme_seed::ThemeSeed;
 #[cfg(feature = "layout")]
 pub use tree::{
-    TreeCommand, TreeData, TreeDataError, TreeNode, TreeProposal, TreeRow, TreeState, virtual_tree,
+    TreeCommand, TreeData, TreeDataError, TreeNode, TreeProposal, TreeRow, TreeState, VirtualTree,
+    virtual_tree,
 };
 #[cfg(feature = "layout")]
 pub use typography::{FontFace, LinkEvent, ResolvedSpan, TextSpan, link, span};
@@ -417,7 +418,8 @@ pub mod prelude {
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,
         CommandStatus, DismissEvent, DismissReason, KeyBinding, KeyChord, KeySequenceEvent, Keymap,
-        Overlay, OverlayAnchor, PopoverPlacement, Shortcut, modal, popover, standard_commands,
+        OpenEvent, Overlay, OverlayAnchor, PopoverPlacement, Shortcut, modal, popover,
+        standard_commands,
     };
     pub use crate::{Animated, Easing, Interpolate, Spring, Transition};
     #[cfg(feature = "native")]
@@ -429,8 +431,8 @@ pub mod prelude {
         Axis, RangeInfo, ResizeEvent, ResizePhase, ScrollArea, ScrollAxes, ScrollBehavior,
         ScrollError, ScrollHandle, ScrollPlacement, ScrollState, SelectionMode, Split,
         SplitPosition, TreeCommand, TreeData, TreeDataError, TreeNode, TreeProposal, TreeRow,
-        TreeState, VariableList, VirtualList, VirtualRows, scroll_area, scrollbar, split_column,
-        split_row, variable_list, virtual_list, virtual_tree,
+        TreeState, VariableList, VirtualList, VirtualRows, VirtualTree, scroll_area, scrollbar,
+        split_column, split_row, variable_list, virtual_list, virtual_tree,
     };
     pub use crate::{
         Badge, Choice, ChoiceEvent, ProgressBar, RadioGroup, Segmented, Select, Separator, Slider,
@@ -466,7 +468,7 @@ pub mod prelude {
     };
     pub use crate::{
         FocusError, FocusHandle, FocusPlacement, FocusScope, Key, Tab, TabActivation,
-        TabCloseEvent, TabContentPolicy, TabSelectEvent, Tabs, tab, tabs,
+        TabChangeEvent, TabCloseEvent, TabContentPolicy, Tabs, tab, tabs,
     };
     pub use crate::{
         FontFace, LinkEvent, SubmitShortcut, TextSpan, link, rich_text, span, text_area,

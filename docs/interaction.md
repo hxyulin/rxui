@@ -94,7 +94,8 @@ prepared tree is exposed. A removed component's expired listener remains inert.
 of a double-click, 3 for a triple-click) on the down event, and 1 on every other
 event. The native host counts clicks within 500 ms and 4 logical units on the same
 target; custom hosts pass their count to `Ui::pointer_with_text_clicks`, while
-`Ui::pointer` always reports 1.
+`Ui::pointer` always reports 1. A press on another element than the press before it
+reports 1, whatever the host counted.
 
 `on_hover` delivers a `HoverEvent` with `hovered: true` when the pointer's hit
 target moves into the element's subtree and `hovered: false` when it moves out.

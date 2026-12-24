@@ -1,6 +1,8 @@
 //! Selectable, virtualized list views with controlled keyed selection.
 use super::{callback, in_placement, local, propose, root_builders};
-use crate::selection::{Selection, SelectionMode, SelectionRows, TypeAhead};
+use crate::selection::{
+    OpenEvent, Selection, SelectionMode, SelectionRows, TypeAhead, open_with_key, open_with_pointer,
+};
 use crate::{
     AccessibilityHandle, Dispatch, Element, Entity, FocusHandle, Icon, IntoElement, Key, KeyInput,
     KeyboardKey, Listener, Modifiers, PointerButton, PointerInput, ScrollHandle, ScrollState,
@@ -127,6 +129,7 @@ impl Default for ListViewState {
 /// Shift with a move or a click selects the range from the anchor,
 /// Primary+Space or Primary-click toggles a row, and Primary+A selects every
 /// row. Typing selects the next row whose label starts with the typed text.
+/// Enter or a double click opens a row through [`ListView::on_open`].
 /// Selected rows paint `RowSelected` while focus is in the list and
 /// `RowSelectedInactive` otherwise.
 ///
@@ -165,6 +168,7 @@ pub struct ListView<'a> {
     count: usize,
     item: Box<dyn Fn(usize) -> ListItem<'a> + 'a>,
     change: Option<Listener<ListSelectionEvent>>,
+    open: Option<Listener<OpenEvent>>,
 }
 
 /// Creates a list view whose scrolling and type-ahead belong to this call site
@@ -191,6 +195,7 @@ pub fn list_view_keyed<'a, T>(cx: &ViewContext<'_, T>, key: impl std::hash::Hash
         count: 0,
         item: Box::new(|i| ListItem::new(i, "")),
         change: None,
+        open: None,
     }
 }
 
@@ -210,6 +215,14 @@ impl<'a> ListView<'a> {
     /// Receives selection proposals.
     pub fn on_change(mut self, listener: Listener<ListSelectionEvent>) -> Self {
         Listener::append(&mut self.change, listener);
+        self
+    }
+    /// Asks the application to open an item, such as a file: Enter opens the active
+    /// row, and a double click the row under it. A single click only selects, and
+    /// neither opens with a modifier held or repeats while Enter is held. Without a
+    /// listener the list leaves Enter to its ancestors.
+    pub fn on_open(mut self, listener: Listener<OpenEvent>) -> Self {
+        Listener::append(&mut self.open, listener);
         self
     }
     /// Fixed logical height.
@@ -256,18 +269,20 @@ struct Shared {
     mount: Option<crate::MountId>,
     row_height: f32,
     change: Option<Listener<ListSelectionEvent>>,
+    open: Option<Listener<OpenEvent>>,
 }
 impl Shared {
-    /// Proposes `next` if it differs and reveals its active row.
+    /// Proposes `next` if it differs, and reveals its active row if `reveal`.
     fn propose(
         &self,
         next: Selection,
+        reveal: bool,
         cx: &mut crate::AppContext<'_>,
     ) -> Result<Dispatch, crate::AccessError> {
         if next == self.selection.0 {
             return Ok(Dispatch::Unchanged);
         }
-        if let Some(index) = next.active.as_ref().and_then(|k| self.rows.index(k)) {
+        if reveal && let Some(index) = next.active.as_ref().and_then(|k| self.rows.index(k)) {
             let _ = in_placement(cx, self.mount, |cx| {
                 self.scroll.reveal_row(cx, index, self.row_height)
             });
@@ -280,14 +295,8 @@ impl Shared {
             cx,
         )
     }
-    /// Moves to row `to` from the active row.
-    fn move_to(
-        &self,
-        to: usize,
-        modifiers: Modifiers,
-        toggle: bool,
-        cx: &mut crate::AppContext<'_>,
-    ) -> Result<Dispatch, crate::AccessError> {
+    /// The selection after moving to row `to` from the active row.
+    fn moved(&self, to: usize, modifiers: Modifiers, toggle: bool) -> Selection {
         let mut next = self.selection.0.clone();
         next.move_to(
             &self.rows,
@@ -297,7 +306,7 @@ impl Shared {
             toggle,
             true,
         );
-        self.propose(next, cx)
+        next
     }
 }
 
@@ -333,6 +342,7 @@ impl IntoElement for ListView<'_> {
             mount: self.mount,
             row_height,
             change: self.change,
+            open: self.open,
         });
         let active_handle = AccessibilityHandle::new();
 
@@ -377,12 +387,18 @@ impl IntoElement for ListView<'_> {
                     event.prevent_default();
                     event.stop_propagation();
                     focus.focus_bound(cx);
-                    press.move_to(index, event.modifiers, true, cx)
+                    // Scrolling would move the pressed row from under a double click.
+                    let next = press.moved(index, event.modifiers, true);
+                    let selected = press.propose(next, false, cx)?;
+                    let key = &press.rows.keys[index];
+                    let opened = open_with_pointer(event, key, press.open.as_ref(), cx)?;
+                    Ok(selected.merge(opened))
                 }));
                 let assist = shared.clone();
                 row.on_semantic_action(callback(move |event: &SemanticAction, cx| match event {
                     SemanticAction::Activate(_) | SemanticAction::Select(_) => {
-                        assist.move_to(index, Modifiers::default(), true, cx)
+                        let next = assist.moved(index, Modifiers::default(), true);
+                        assist.propose(next, true, cx)
                     }
                     _ => Ok(Dispatch::Unchanged),
                 }))
@@ -397,6 +413,10 @@ impl IntoElement for ListView<'_> {
         let keys = shared.clone();
         let on_key = callback(move |input: &KeyInput, cx| {
             let shared = &keys;
+            let active = shared.active.map(|index| &shared.rows.keys[index]);
+            if let Some(opened) = open_with_key(input, active, shared.open.as_ref(), cx) {
+                return opened;
+            }
             let m = input.event.modifiers;
             let (Some(from), Some(last)) = (shared.active, len.checked_sub(1)) else {
                 return Ok(Dispatch::Unchanged);
@@ -413,7 +433,7 @@ impl IntoElement for ListView<'_> {
                 KeyboardKey::PageUp => from.saturating_sub(page),
                 KeyboardKey::Space => {
                     input.prevent_default();
-                    return shared.move_to(from, m, true, cx);
+                    return shared.propose(shared.moved(from, m, true), true, cx);
                 }
                 KeyboardKey::Character(c) if m.primary() && c.eq_ignore_ascii_case("a") => {
                     if !multiple {
@@ -422,7 +442,7 @@ impl IntoElement for ListView<'_> {
                     input.prevent_default();
                     let mut next = shared.selection.0.clone();
                     next.select_all(&shared.rows);
-                    return shared.propose(next, cx);
+                    return shared.propose(next, true, cx);
                 }
                 KeyboardKey::Character(text)
                     if !m.control
@@ -440,13 +460,13 @@ impl IntoElement for ListView<'_> {
                     };
                     let mut next = shared.selection.0.clone();
                     next.move_to(&shared.rows, from, to, m, false, false);
-                    return shared.propose(next, cx);
+                    return shared.propose(next, true, cx);
                 }
                 _ => return Ok(Dispatch::Unchanged),
             };
             input.prevent_default();
             shared.state.try_update(cx, |s, _| s.typeahead.clear())?;
-            shared.move_to(to, m, false, cx)
+            shared.propose(shared.moved(to, m, false), true, cx)
         });
         let focus = self.focus.clone();
         self.root

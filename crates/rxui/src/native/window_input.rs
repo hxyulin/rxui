@@ -452,7 +452,7 @@ impl WindowInput {
                 let pressed = *state == ElementState::Pressed;
                 let count = if pressed && button == PointerButton::Primary {
                     self.clicks
-                        .press(Instant::now(), position, ui.hit_test(position))
+                        .press(Instant::now(), position, ui.click_target(position))
                 } else {
                     1
                 };

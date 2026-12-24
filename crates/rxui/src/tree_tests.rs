@@ -241,6 +241,7 @@ struct Demo {
     scroll: ScrollHandle,
     builds: Rc<Cell<usize>>,
     reject: bool,
+    opened: Option<Vec<Key>>,
 }
 impl View for Demo {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
@@ -249,12 +250,18 @@ impl View for Demo {
                 p.accept(&mut s.state, &s.scroll, 20., cx).unwrap();
             }
         });
-        virtual_tree(&self.state, 20., &self.scroll, cx, change, |_, n, r| {
+        let mut tree = virtual_tree(&self.state, 20., &self.scroll, cx, change, |_, n, r| {
             self.builds.set(self.builds.get() + 1);
             label(n.label.clone()).padding_left((r.level - 1) as f32 * 12.)
         })
         .fill_width()
-        .fill_height()
+        .fill_height();
+        if self.opened.is_some() {
+            tree = tree.on_open(cx.listener(|s, e: &OpenEvent, _| {
+                s.opened.as_mut().unwrap().push(e.key.clone());
+            }));
+        }
+        tree
     }
 }
 fn setup(count: usize) -> (Runtime, Entity<Demo>, Ui) {
@@ -271,6 +278,7 @@ fn setup(count: usize) -> (Runtime, Entity<Demo>, Ui) {
                 scroll: ScrollHandle::new(),
                 builds: Rc::new(Cell::new(0)),
                 reject: false,
+                opened: None,
             }
         })
     });
@@ -592,19 +600,32 @@ fn passive_row_pointer_focus_and_semantic_capability_guards() {
     );
 }
 fn press(r: &mut Runtime, ui: &mut Ui, name: &str, x: f32, modifiers: Modifiers) {
+    press_counted(r, ui, name, x, modifiers, 1);
+}
+fn press_counted(
+    r: &mut Runtime,
+    ui: &mut Ui,
+    name: &str,
+    x: f32,
+    modifiers: Modifiers,
+    count: u8,
+) {
     let bounds = ui
         .elements()
         .find(|n| n.id == item(ui, name))
         .unwrap()
         .bounds;
     let position = [bounds.x + x, bounds.y + 5.];
-    ui.pointer(
+    ui.pointer_with_text_clicks(
         r,
         PointerEvent::Down {
             position,
             button: PointerButton::Primary,
             modifiers,
         },
+        &mut Measure,
+        false,
+        count,
     )
     .unwrap();
     ui.pointer(
@@ -826,4 +847,81 @@ fn unsupported_modified_tree_keys_leave_application_shortcuts_unprevented() {
             &std::collections::HashSet::from([0.into(), 1.into()])
         )
     });
+}
+
+#[test]
+fn enter_and_double_clicks_open_nodes_as_in_a_list() {
+    let (mut r, root, mut ui) = setup(12);
+    let none = Modifiers::default();
+    let shift = Modifiers {
+        shift: true,
+        ..none
+    };
+    let enter = |r: &mut Runtime, ui: &mut Ui, repeat, modifiers| {
+        let event = KeyEvent {
+            key: KeyboardKey::Enter,
+            physical_key: PhysicalKey::Unidentified,
+            pressed: true,
+            repeat,
+            modifiers,
+        };
+        let result = ui.key(r, event).unwrap();
+        ui.prepare(r, [200., 100.], &mut Measure).unwrap();
+        result.default_prevented
+    };
+    let opened = |r: &mut Runtime| r.update(|cx| root.read(cx).opened.clone().unwrap_or_default());
+
+    press(&mut r, &mut ui, "Node 1", 40., none);
+    assert!(!enter(&mut r, &mut ui, false, none));
+    r.update(|cx| root.update(cx, |s, _| s.opened = Some(Vec::new())));
+    ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
+    assert!(enter(&mut r, &mut ui, false, none));
+    assert!(enter(&mut r, &mut ui, true, none));
+    assert!(!enter(&mut r, &mut ui, false, shift));
+    assert!(!enter(&mut r, &mut ui, false, primary()));
+    key(&mut r, &mut ui, KeyboardKey::Space);
+    assert_eq!(opened(&mut r), [1.into()]);
+
+    for (modifiers, expected) in [(none, 2), (shift, 2), (primary(), 2)] {
+        for count in [1, 2, 3] {
+            press_counted(&mut r, &mut ui, "Node 2", 40., modifiers, count);
+        }
+        assert_eq!(opened(&mut r).len(), expected);
+    }
+    assert_eq!(opened(&mut r)[1], 2.into());
+
+    // A branch opens from its row without expanding or collapsing.
+    for count in [1, 2] {
+        press_counted(&mut r, &mut ui, "Node 0", 40., none, count);
+    }
+    assert_eq!(opened(&mut r)[2], 0.into());
+    r.update(|cx| assert!(root.read(cx).state.expanded(&0.into())));
+    // Its disclosure never opens, nor does a click that follows one on it.
+    let disclosure = ThemeMetrics::balanced().row_padding_x + 5.;
+    for (x, count) in [(disclosure, 1), (disclosure, 2), (40., 2)] {
+        press_counted(&mut r, &mut ui, "Node 0", x, none, count);
+    }
+    assert_eq!(opened(&mut r).len(), 3);
+
+    // Assistive activation selects.
+    let target = item(&ui, "Node 1");
+    ui.semantic_action(&mut r, SemanticAction::Select(target), &mut Measure)
+        .unwrap();
+    assert_eq!(opened(&mut r).len(), 3);
+    r.update(|cx| assert!(root.read(cx).state.selected().contains(&1.into())));
+}
+
+#[test]
+fn a_double_click_opens_a_node_that_the_edge_cuts_off() {
+    let (mut r, root, mut ui) = setup(12);
+    r.update(|cx| root.update(cx, |s, _| s.opened = Some(Vec::new())));
+    scroll(&mut r, &mut ui, 23.);
+    let top = |ui: &Ui| ui.element(item(ui, "Node 1")).unwrap().bounds.y;
+    let before = top(&ui);
+    assert!(before < ui.element(tree(&ui).id).unwrap().bounds.y);
+    for count in [1, 2] {
+        press_counted(&mut r, &mut ui, "Node 1", 40., Modifiers::default(), count);
+        assert_eq!(top(&ui), before);
+    }
+    r.update(|cx| assert_eq!(root.read(cx).opened, Some(vec![1.into()])));
 }

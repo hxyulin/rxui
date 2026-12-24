@@ -92,8 +92,8 @@ disclosure(cx, "Advanced", column().gap(8.)
 The header is a quiet button with a chevron, right when collapsed and down when
 expanded, and the title. A click, Enter or Space toggles it. Without
 `.expanded(bool)` the disclosure keeps its own state in the placement and
-`.on_toggle(listener)` only reports changes. With it, the application owns the
-state and `on_toggle` proposes `ToggleEvent { checked }`.
+`.on_change(listener)` only reports changes. With it, the application owns the
+state and `on_change` proposes `ToggleEvent { checked }`.
 
 Expanding reveals the content. Its height grows from zero to its natural height
 and it fades in, over the theme's `overlay_enter` duration. Collapsing reverses

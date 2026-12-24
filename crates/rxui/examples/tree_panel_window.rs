@@ -1,10 +1,11 @@
 //! A real controlled hierarchy: 100 folders, each containing 1,000 leaf records.
 //! Arrow keys navigate; Right/Left expand/collapse; Shift extends selection;
-//! Command/Control-click toggles selection. All rows keep focus on the tree root.
+//! Command/Control-click toggles selection; Enter or a double click opens. All rows keep focus on the tree root.
 use rxui::prelude::*;
 struct Tree {
     scroll: ScrollHandle,
     state: TreeState,
+    opened: Option<Key>,
 }
 impl View for Tree {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
@@ -16,6 +17,7 @@ impl View for Tree {
                 .accept(&mut s.state, &s.scroll, height, cx)
                 .unwrap();
         });
+        let opened = self.opened.as_ref().and_then(|k| self.state.data().node(k));
         column()
             .fill_width()
             .fill_height()
@@ -30,6 +32,7 @@ impl View for Tree {
                 ))
                 .color(ThemeColor::TextMuted),
             )
+            .children(opened.map(|node| label(format!("Opened {}", node.label))))
             .child(
                 virtual_tree(
                     &self.state,
@@ -43,6 +46,7 @@ impl View for Tree {
                         label(node.label.clone()).text_overflow(rxui::TextOverflow::Ellipsis)
                     },
                 )
+                .on_open(cx.listener(|s, e: &OpenEvent, _| s.opened = Some(e.key.clone())))
                 .accessibility_label("Files")
                 .fill_width()
                 .fill_height(),
@@ -74,6 +78,7 @@ fn main() -> Result<(), ApplicationError> {
         let root = cx.new(|_| Tree {
             scroll: ScrollHandle::new(),
             state,
+            opened: None,
         });
         cx.open_window(
             WindowOptions::new()

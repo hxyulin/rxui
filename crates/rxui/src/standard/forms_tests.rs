@@ -568,7 +568,7 @@ impl View for Sections {
             column().child(button("Inside").key("inside")).height(60.),
         )
         .key("advanced")
-        .on_toggle(cx.listener(|s, e: &ToggleEvent, _| {
+        .on_change(cx.listener(|s, e: &ToggleEvent, _| {
             s.toggles.push(e.checked);
             if s.controlled {
                 s.expanded = e.checked;

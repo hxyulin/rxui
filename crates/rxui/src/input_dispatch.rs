@@ -25,6 +25,8 @@ pub(super) struct State {
     pub modifiers: Modifiers,
     pub prevented: bool,
     pub click_count: u8,
+    /// Element under the last primary press, which a click sequence stays on.
+    click_target: Option<ElementId>,
     /// Alt is held and nothing else happened since, so its release is a tap.
     pub alt_tap: bool,
     /// Elements with hover listeners whose subtree holds the hit target, outermost first.
@@ -90,6 +92,13 @@ impl PointerEvent {
     }
 }
 impl Ui {
+    /// The element a host counts clicks on: whatever takes the press, focusable or not.
+    #[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
+    pub(crate) fn click_target(&self, point: [f32; 2]) -> Option<ElementId> {
+        self.geometry_ready
+            .then(|| self.pointer_target(point))
+            .flatten()
+    }
     pub(super) fn input_available(&self, id: ElementId) -> bool {
         if !self.modal_allows(id) {
             return false;
@@ -747,6 +756,13 @@ impl Ui {
             return Ok(changed || ring_changed || before.4 != self.cursor());
         }
         let hit = self.pointer_target(self.input.position);
+        if kind == 0 && button == Some(PointerButton::Primary) {
+            // The first click can move another element under the pointer.
+            if self.input.click_target != hit {
+                self.input.click_count = 1;
+            }
+            self.input.click_target = hit;
+        }
         self.hovered = hit.filter(|id| self.input_available(*id));
         self.update_link_hover(hit, self.input.position);
         let hover_changed = self.update_hover(runtime, hit)?;

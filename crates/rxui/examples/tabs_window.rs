@@ -96,7 +96,7 @@ impl View for Workspace {
                 let state = doc.read(cx);
                 tab(state.id, state.name.clone(), doc.clone()).closable(true)
             }))
-            .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = Some(e.key.clone())))
+            .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = Some(e.key.clone())))
             .on_close(cx.listener(|s, e: &TabCloseEvent, cx| {
                 s.documents
                     .retain(|doc| Key::from(doc.read(cx).id) != e.key);

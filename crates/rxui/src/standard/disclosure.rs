@@ -42,7 +42,7 @@ pub struct Disclosure {
     state: Entity<DisclosureState>,
     local: bool,
     expanded: Option<bool>,
-    toggle: Option<Listener<ToggleEvent>>,
+    change: Option<Listener<ToggleEvent>>,
     scroll: ScrollHandle,
     scroll_state: Option<ScrollState>,
     motion: Rc<Motion>,
@@ -55,7 +55,7 @@ pub struct Disclosure {
 /// The header is a quiet button with a chevron, right when collapsed and down
 /// when expanded. Enter, Space or a click toggles it. Without
 /// [`Disclosure::expanded`] the disclosure keeps its own state at this call site
-/// in the current placement, and [`Disclosure::on_toggle`] only reports changes;
+/// in the current placement, and [`Disclosure::on_change`] only reports changes;
 /// disclosures built in a loop need [`disclosure_keyed`]. With it, the
 /// application owns the state and accepts the proposals.
 ///
@@ -106,7 +106,7 @@ pub fn disclosure_keyed<T>(
         local: read.expanded,
         state: state.clone(),
         expanded: None,
-        toggle: None,
+        change: None,
         scroll: read.scroll.clone(),
         scroll_state,
         motion: read.motion.clone(),
@@ -117,14 +117,14 @@ pub fn disclosure_keyed<T>(
 
 impl Disclosure {
     /// Makes the disclosure controlled: it shows `expanded` and proposes
-    /// changes through [`Self::on_toggle`].
+    /// changes through [`Self::on_change`].
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
         self
     }
     /// Receives the proposed expanded state as [`ToggleEvent::checked`].
-    pub fn on_toggle(mut self, listener: Listener<ToggleEvent>) -> Self {
-        Listener::append(&mut self.toggle, listener);
+    pub fn on_change(mut self, listener: Listener<ToggleEvent>) -> Self {
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Stable identity within the parent's sibling scope.
@@ -179,12 +179,12 @@ impl IntoElement for Disclosure {
         if expanded {
             header = header.accessibility_controls(region.clone());
         }
-        let (local, toggle) = (self.state.clone(), self.toggle);
+        let (local, change) = (self.state.clone(), self.change);
         header = header.on_click(callback(move |_: &ClickEvent, cx| {
             if !controlled {
                 local.try_update(cx, |s, _| s.expanded = !expanded)?;
             }
-            propose(toggle.as_ref(), &ToggleEvent { checked: !expanded }, cx)?;
+            propose(change.as_ref(), &ToggleEvent { checked: !expanded }, cx)?;
             Ok(Dispatch::Handled)
         }));
         let mut root = self.root.child(header);

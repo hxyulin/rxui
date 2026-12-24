@@ -910,7 +910,7 @@ impl State {
         }
     }
     fn click_count(&mut self, time: f64, position: [f32; 2]) -> u8 {
-        let target = self.ui.hit_test(position);
+        let target = self.ui.click_target(position);
         let count = self
             .clicks
             .filter(|(at, last, id, count)| {

@@ -24,27 +24,46 @@ struct Files {
     proposals: usize,
     /// Visible rows.
     rows: f32,
+    /// Keys from `on_open`, which is bound while this is `Some`.
+    opened: Option<Vec<Key>>,
+    /// Selecting a row moves it to the front.
+    recent_first: bool,
+    inert: bool,
+    /// Enter presses that reached the parent.
+    enters: usize,
 }
 impl View for Files {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let mut list = list_view(cx)
+            .key("files")
+            .accessibility_label("Files")
+            .height(self.rows * ThemeMetrics::balanced().row_height)
+            .selection(&self.selection)
+            .items(self.names.len(), |i| {
+                ListItem::new(self.names[i].as_str(), &self.names[i]).icon(Icon::FILE)
+            })
+            .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
+                s.selection = e.selection.clone();
+                s.proposals += 1;
+                if s.recent_first {
+                    let selection = &s.selection;
+                    s.names
+                        .sort_by_key(|n| !selection.is_selected(&n.as_str().into()));
+                }
+            }));
+        if self.opened.is_some() {
+            list = list.on_open(cx.listener(|s, e: &OpenEvent, _| {
+                s.opened.as_mut().unwrap().push(e.key.clone());
+            }));
+        }
         column()
             .padding(10.)
             .gap(10.)
+            .on_key_down(cx.listener(|s, e: &KeyInput, _| {
+                s.enters += usize::from(e.event.key == KeyboardKey::Enter);
+            }))
             .child(button("Before").key("before"))
-            .child(
-                list_view(cx)
-                    .key("files")
-                    .accessibility_label("Files")
-                    .height(self.rows * ThemeMetrics::balanced().row_height)
-                    .selection(&self.selection)
-                    .items(self.names.len(), |i| {
-                        ListItem::new(self.names[i].as_str(), &self.names[i]).icon(Icon::FILE)
-                    })
-                    .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
-                        s.selection = e.selection.clone();
-                        s.proposals += 1;
-                    })),
-            )
+            .child(list.into_element().inert(self.inert))
     }
 }
 
@@ -65,6 +84,10 @@ impl Harness {
                 selection: ListSelection::new(mode),
                 proposals: 0,
                 rows,
+                opened: None,
+                recent_first: false,
+                inert: false,
+                enters: 0,
             })
         });
         let ui = Ui::new(&mut r, e.clone()).unwrap();
@@ -140,6 +163,38 @@ impl Harness {
             self.ui.pointer(&mut self.r, event).unwrap();
             self.prepare();
         }
+    }
+    fn update(&mut self, f: impl FnOnce(&mut Files)) {
+        let e = self.e.clone();
+        self.r.update(|cx| e.update(cx, |s, _| f(s)));
+        self.prepare();
+    }
+    fn center(&self, key: &str) -> [f32; 2] {
+        let b = self.ui.element(self.row(key)).unwrap().bounds;
+        [b.x + 4., b.y + b.height / 2.]
+    }
+    /// One press and release, with the click count a host reports.
+    fn press(&mut self, position: [f32; 2], modifiers: Modifiers, count: u8) {
+        let button = PointerButton::Primary;
+        let down = PointerEvent::Down {
+            position,
+            button,
+            modifiers,
+        };
+        let up = PointerEvent::Up {
+            position,
+            button,
+            modifiers,
+        };
+        for (event, count) in [(down, count), (up, 1)] {
+            self.ui
+                .pointer_with_text_clicks(&mut self.r, event, &mut Measure, false, count)
+                .unwrap();
+            self.prepare();
+        }
+    }
+    fn opened(&mut self) -> Vec<Key> {
+        self.read(|s| s.opened.clone().unwrap_or_default())
     }
     fn selected(&mut self) -> Vec<String> {
         let mut keys: Vec<String> = self.read(|s| {
@@ -391,4 +446,132 @@ fn only_a_focused_list_scrolls_the_page_to_its_highlight() {
     )
     .unwrap();
     assert!(prepare(&mut r, &mut ui, 400.) > 400.);
+}
+
+fn with_control() -> Modifiers {
+    Modifiers {
+        control: true,
+        ..Modifiers::default()
+    }
+}
+fn with_meta() -> Modifiers {
+    Modifiers {
+        meta: true,
+        ..Modifiers::default()
+    }
+}
+#[test]
+fn enter_opens_the_active_row_once_and_without_selecting_it() {
+    let mut h = Harness::new(SelectionMode::Multiple);
+    // Without a listener, Enter belongs to the ancestors.
+    assert!(!h.key(KeyboardKey::Enter));
+    assert_eq!(h.read(|s| s.enters), 1);
+
+    h.update(|s| s.opened = Some(Vec::new()));
+    h.click("README.md", Modifiers::default());
+    h.key_with(KeyboardKey::ArrowDown, primary());
+    let before = h.read(|s| (s.selection.clone(), s.proposals));
+    assert!(h.key(KeyboardKey::Enter));
+    assert_eq!(h.opened(), ["build.rs".into()]);
+    assert_eq!(h.read(|s| (s.selection.clone(), s.proposals)), before);
+    assert_eq!(h.read(|s| s.enters), 1);
+
+    // A held Enter is consumed without opening again.
+    let repeat = KeyEvent {
+        physical_key: Default::default(),
+        key: KeyboardKey::Enter,
+        pressed: true,
+        repeat: true,
+        modifiers: Modifiers::default(),
+    };
+    assert!(h.ui.key(&mut h.r, repeat).unwrap().default_prevented);
+    for modifiers in [shift(), with_control(), with_meta()] {
+        assert!(!h.key_with(KeyboardKey::Enter, modifiers));
+    }
+    assert_eq!(h.opened().len(), 1);
+    assert_eq!(h.read(|s| s.enters), 4);
+    h.key(KeyboardKey::Space);
+    assert_eq!(h.opened().len(), 1);
+
+    // An empty list has nothing to open.
+    h.update(|s| s.names.clear());
+    assert!(!h.key(KeyboardKey::Enter));
+    assert_eq!(h.opened().len(), 1);
+}
+#[test]
+fn a_double_click_opens_once_and_a_click_only_selects() {
+    let mut h = Harness::new(SelectionMode::Multiple);
+    h.update(|s| s.opened = Some(Vec::new()));
+    let at = h.center("docs");
+    h.press(at, Modifiers::default(), 1);
+    assert_eq!(h.selected(), ["docs"]);
+    assert!(h.opened().is_empty());
+    h.press(at, Modifiers::default(), 2);
+    h.press(at, Modifiers::default(), 3);
+    assert_eq!(h.opened(), ["docs".into()]);
+    assert_eq!(h.selected(), ["docs"]);
+    for modifiers in [shift(), with_control(), with_meta()] {
+        h.press(at, modifiers, 1);
+        h.press(at, modifiers, 2);
+    }
+    assert_eq!(h.opened().len(), 1);
+
+    h.update(|s| s.inert = true);
+    h.press(at, Modifiers::default(), 1);
+    h.press(at, Modifiers::default(), 2);
+    h.key(KeyboardKey::Enter);
+    assert_eq!(h.opened().len(), 1);
+}
+#[test]
+fn a_double_click_opens_only_the_row_under_both_clicks() {
+    let mut h = Harness::new(SelectionMode::Single);
+    h.update(|s| {
+        s.opened = Some(Vec::new());
+        s.recent_first = true;
+    });
+    // The first click moves "docs" away, and "benches" under the pointer.
+    let at = h.center("docs");
+    h.press(at, Modifiers::default(), 1);
+    assert_ne!(h.center("docs"), at);
+    h.press(at, Modifiers::default(), 2);
+    assert!(h.opened().is_empty());
+    assert_eq!(h.selected(), ["benches"]);
+
+    // A rebuilt list that keeps the row in place opens it.
+    let at = h.center("benches");
+    h.press(at, Modifiers::default(), 1);
+    h.update(|s| s.names.push("zebra".into()));
+    h.press(at, Modifiers::default(), 2);
+    assert_eq!(h.opened(), ["benches".into()]);
+}
+#[test]
+fn a_double_click_opens_a_row_that_the_edge_cuts_off() {
+    let mut h = Harness::with_rows(SelectionMode::Single, 3.5);
+    h.update(|s| s.opened = Some(Vec::new()));
+    let at = h.center("benches");
+    let at = [at[0], at[1] - ThemeMetrics::balanced().row_height / 4.];
+    h.press(at, Modifiers::default(), 1);
+    assert_eq!(h.selected(), ["benches"]);
+    h.press(at, Modifiers::default(), 2);
+    assert_eq!(h.opened(), ["benches".into()]);
+    // The keyboard still scrolls to the active row.
+    let top = h.center("benches")[1];
+    h.key(KeyboardKey::ArrowDown);
+    assert!(h.center("benches")[1] < top);
+}
+#[test]
+fn assistive_activation_selects_without_opening() {
+    let mut h = Harness::new(SelectionMode::Single);
+    h.update(|s| s.opened = Some(Vec::new()));
+    for (key, action) in [
+        ("docs", SemanticAction::Activate as fn(ElementId) -> _),
+        ("src", SemanticAction::Select),
+    ] {
+        let action = action(h.row(key));
+        h.ui.semantic_action(&mut h.r, action, &mut Measure)
+            .unwrap();
+        h.prepare();
+        assert_eq!(h.selected(), [key]);
+    }
+    assert!(h.opened().is_empty());
 }

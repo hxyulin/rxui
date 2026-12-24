@@ -1,8 +1,12 @@
 //! Controlled, fixed-height trees. Domain data and accepted state belong to the app.
-use crate::selection::{Selection, SelectionMode, SelectionRows, TypeAhead};
+use crate::selection::{
+    OpenEvent, Selection, SelectionMode, SelectionRows, TypeAhead, open_with_key, open_with_pointer,
+};
+use crate::standard::root_builders;
 use crate::{
     AccessibilityHandle, AppContext, Element, IntoElement, Key, KeyboardKey, Listener, Modifiers,
-    ReadContext, ScrollError, ScrollHandle, SemanticAction, SemanticRole, column, virtual_list,
+    ReadContext, ScrollError, ScrollHandle, ScrollState, SemanticAction, SemanticRole, column,
+    virtual_list::virtual_list_in,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -457,120 +461,194 @@ impl TreeProposal {
     }
 }
 
-/// Fixed-height single-column tree builder. Rendered content must be passive:
+type RenderRow<'a> = Box<dyn FnMut(usize, &TreeNode, &TreeRow) -> Element + 'a>;
+
+/// Fixed-height single-column tree builder. Create it with [`virtual_tree`].
+///
+/// Rendered content must be passive:
 /// labels and decoration only, with no focusable descendants, controls or input
 /// listeners. The tree owns row input and keeps focus on its persistent root.
 /// Only mounted TreeItems exist in semantics; this is not a virtual accessibility
 /// provider. Unmounted keys cannot receive assistive actions.
 /// Type-ahead uses elapsed monotonic input time from a stable state-owned origin
 /// (`web_time` on wasm), so expiration works while the host's frame loop is idle.
-/// Accept proposals with [`TreeProposal::accept`] in `on_change` to reveal offscreen
-/// keyboard destinations synchronously. Use a bounded height or `fill_height()`.
 /// The renderer runs only for viewport rows plus two overscan rows on each side.
 /// It receives the visible index, domain node and projection metadata. The tree
 /// supplies 16px indentation per level and a 20px disclosure region before content.
 /// A branch disclosure press proposes expansion without selecting the row; the
-/// remainder selects. Built-in scrollbars support pointer scrolling, but the tree
+/// remainder selects. Enter or a double click opens a row through [`Self::on_open`].
+/// Built-in scrollbars support pointer scrolling, but the tree
 /// root owns keyboard focus and scrolling. Rows paint as [`Element::list_row`]s:
 /// hovered rows and selected rows use the theme's row colors, and selection dims
 /// to RowSelectedInactive while focus is outside the tree.
-pub fn virtual_tree<F, E>(
+#[must_use = "attach the tree to a parent or return it from View::view"]
+pub struct VirtualTree<'a> {
+    root: Element,
+    state: TreeState,
+    row_height: f32,
+    scroll: ScrollHandle,
+    metrics: Option<ScrollState>,
+    change: Listener<TreeProposal>,
+    open: Option<Listener<OpenEvent>>,
+    render: RenderRow<'a>,
+}
+
+/// Creates a tree over accepted `state`, rendering each mounted row with `render`.
+/// Accept proposals with [`TreeProposal::accept`] in `on_change` to reveal offscreen
+/// keyboard destinations synchronously. Use a bounded height or `fill_height()`.
+pub fn virtual_tree<'a, F, E>(
     state: &TreeState,
     row_height: f32,
     scroll: &ScrollHandle,
     cx: &impl ReadContext,
     on_change: Listener<TreeProposal>,
     mut render: F,
-) -> Element
+) -> VirtualTree<'a>
 where
-    F: FnMut(usize, &TreeNode, &TreeRow) -> E,
+    F: FnMut(usize, &TreeNode, &TreeRow) -> E + 'a,
     E: IntoElement,
 {
-    let metrics = scroll.window_state(cx);
-    let page = metrics.map_or(1, |m| (m.viewport[1] / row_height).floor().max(1.) as usize);
-    let root_focus = crate::FocusHandle::new();
-    let active_handle = AccessibilityHandle::new();
-    let key_state = state.clone();
-    let key_change = on_change.clone();
-    let key_listener = Listener::new(move |event: &crate::KeyInput, cx| {
-        let time = key_state.input_time();
-        if let Some(proposal) = key_state.propose(
-            TreeCommand::Key(event.event.key.clone()),
-            event.event.modifiers,
-            page,
-            time,
-        ) {
-            event.prevent_default();
-            event.stop_propagation();
-            key_change.dispatch(&proposal, cx)
-        } else {
-            Ok(crate::Dispatch::Unchanged)
-        }
-    });
-    let mut rows = virtual_list(state.rows().len(), row_height, scroll, cx, |index| {
-        let node = state.node(index);
-        let info = &state.rows()[index];
-        let branch = node.branch;
-        let expanded = state.expanded(&node.key);
-        let indent = (info.level - 1) as f32 * 16.;
-        // The row selects; a branch's disclosure, which stops propagation, toggles.
-        let pointer = |disclosure: bool| {
-            let pointer_state = state.clone();
-            let pointer_key = node.key.clone();
-            let pointer_change = on_change.clone();
-            let focus = root_focus.clone();
-            Listener::new(move |event: &crate::PointerInput, cx| {
-                if event.button != Some(crate::PointerButton::Primary) {
-                    return Ok(crate::Dispatch::Unchanged);
-                }
+    VirtualTree {
+        root: column(),
+        state: state.clone(),
+        row_height,
+        scroll: scroll.clone(),
+        metrics: scroll.window_state(cx),
+        change: on_change,
+        open: None,
+        render: Box::new(move |index, node, row| render(index, node, row).into_element()),
+    }
+}
+
+impl VirtualTree<'_> {
+    /// Asks the application to open a node, such as a file: Enter opens the active
+    /// row, and a double click the row under it, outside its disclosure. Branches are
+    /// reported too; [`TreeState::data`] tells them apart. A single click only selects,
+    /// and neither opens with a modifier held or repeats while Enter is held. Without
+    /// a listener the tree leaves Enter to its ancestors.
+    pub fn on_open(mut self, listener: Listener<OpenEvent>) -> Self {
+        Listener::append(&mut self.open, listener);
+        self
+    }
+    /// Fixed logical height.
+    pub fn height(mut self, height: f32) -> Self {
+        self.root = self.root.height(height);
+        self
+    }
+    /// Fills the parent's content height.
+    pub fn fill_height(mut self) -> Self {
+        self.root = self.root.fill_height();
+        self
+    }
+}
+root_builders!(VirtualTree<'_>);
+
+impl IntoElement for VirtualTree<'_> {
+    fn into_element(self) -> Element {
+        let Self {
+            root,
+            state,
+            row_height,
+            scroll,
+            metrics,
+            change: on_change,
+            open: on_open,
+            mut render,
+        } = self;
+        let page = metrics.map_or(1, |m| (m.viewport[1] / row_height).floor().max(1.) as usize);
+        let root_focus = crate::FocusHandle::new();
+        let active_handle = AccessibilityHandle::new();
+        let key_state = state.clone();
+        let key_change = on_change.clone();
+        let key_open = on_open.clone();
+        let key_listener = Listener::new(move |event: &crate::KeyInput, cx| {
+            if let Some(opened) = open_with_key(event, key_state.active(), key_open.as_ref(), cx) {
+                return opened;
+            }
+            let time = key_state.input_time();
+            if let Some(proposal) = key_state.propose(
+                TreeCommand::Key(event.event.key.clone()),
+                event.event.modifiers,
+                page,
+                time,
+            ) {
                 event.prevent_default();
                 event.stop_propagation();
-                focus.focus_bound(cx);
-                let command = if disclosure {
-                    TreeCommand::Expand(pointer_key.clone(), !expanded)
-                } else {
-                    TreeCommand::Select(pointer_key.clone())
-                };
-                if let Some(proposal) =
-                    pointer_state.propose(command, event.modifiers, page, Duration::ZERO)
-                {
-                    pointer_change.dispatch(&proposal, cx)
-                } else {
-                    Ok(crate::Dispatch::Unchanged)
-                }
-            })
-        };
-        let semantic_state = state.clone();
-        let semantic_key = node.key.clone();
-        let semantic_change = on_change.clone();
-        let semantic = Listener::new(move |event: &SemanticAction, cx| {
-            let command = match event {
-                SemanticAction::Activate(_) | SemanticAction::Select(_) => {
-                    TreeCommand::Select(semantic_key.clone())
-                }
-                SemanticAction::Expand(_) => TreeCommand::Expand(semantic_key.clone(), true),
-                SemanticAction::Collapse(_) => TreeCommand::Expand(semantic_key.clone(), false),
-                _ => return Ok(crate::Dispatch::Unchanged),
-            };
-            if let Some(proposal) =
-                semantic_state.propose(command, Modifiers::default(), page, Duration::ZERO)
-            {
-                semantic_change.dispatch(&proposal, cx)
+                key_change.dispatch(&proposal, cx)
             } else {
                 Ok(crate::Dispatch::Unchanged)
             }
         });
-        let mut row = column()
-            .key(node.key.clone())
-            .accessibility_role(SemanticRole::TreeItem)
-            .accessibility_label(node.label.clone())
-            .accessibility_level(info.level)
-            .accessibility_selected(state.selected().contains(&node.key))
-            .list_row(state.selected().contains(&node.key))
-            .on_pointer_down(pointer(false))
-            .on_semantic_action(semantic)
-            .child(
-                crate::row()
+        let mut rows = virtual_list_in(state.rows().len(), row_height, &scroll, metrics, |index| {
+            let node = state.node(index);
+            let info = &state.rows()[index];
+            let branch = node.branch;
+            let expanded = state.expanded(&node.key);
+            let indent = (info.level - 1) as f32 * 16.;
+            // The row selects; a branch's disclosure, which stops propagation, toggles.
+            let pointer = |disclosure: bool| {
+                let pointer_state = state.clone();
+                let pointer_key = node.key.clone();
+                let pointer_change = on_change.clone();
+                let pointer_open = on_open.clone().filter(|_| !disclosure);
+                let focus = root_focus.clone();
+                Listener::new(move |event: &crate::PointerInput, cx| {
+                    if event.button != Some(crate::PointerButton::Primary) {
+                        return Ok(crate::Dispatch::Unchanged);
+                    }
+                    event.prevent_default();
+                    event.stop_propagation();
+                    focus.focus_bound(cx);
+                    let command = if disclosure {
+                        TreeCommand::Expand(pointer_key.clone(), !expanded)
+                    } else {
+                        TreeCommand::Select(pointer_key.clone())
+                    };
+                    let proposal =
+                        pointer_state.propose(command, event.modifiers, page, Duration::ZERO);
+                    let changed = match proposal {
+                        Some(mut proposal) => {
+                            // Scrolling would move a pressed row from under a double click.
+                            proposal.reveal &= disclosure;
+                            pointer_change.dispatch(&proposal, cx)?
+                        }
+                        None => crate::Dispatch::Unchanged,
+                    };
+                    let opened = open_with_pointer(event, &pointer_key, pointer_open.as_ref(), cx)?;
+                    Ok(changed.merge(opened))
+                })
+            };
+            let semantic_state = state.clone();
+            let semantic_key = node.key.clone();
+            let semantic_change = on_change.clone();
+            let semantic = Listener::new(move |event: &SemanticAction, cx| {
+                let command = match event {
+                    SemanticAction::Activate(_) | SemanticAction::Select(_) => {
+                        TreeCommand::Select(semantic_key.clone())
+                    }
+                    SemanticAction::Expand(_) => TreeCommand::Expand(semantic_key.clone(), true),
+                    SemanticAction::Collapse(_) => TreeCommand::Expand(semantic_key.clone(), false),
+                    _ => return Ok(crate::Dispatch::Unchanged),
+                };
+                if let Some(proposal) =
+                    semantic_state.propose(command, Modifiers::default(), page, Duration::ZERO)
+                {
+                    semantic_change.dispatch(&proposal, cx)
+                } else {
+                    Ok(crate::Dispatch::Unchanged)
+                }
+            });
+            let mut row = column()
+                .key(node.key.clone())
+                .accessibility_role(SemanticRole::TreeItem)
+                .accessibility_label(node.label.clone())
+                .accessibility_level(info.level)
+                .accessibility_selected(state.selected().contains(&node.key))
+                .list_row(state.selected().contains(&node.key))
+                .on_pointer_down(pointer(false))
+                .on_semantic_action(semantic)
+                .child(
+                    crate::row()
                     .fill_width()
                     .fill_height()
                     .padding_left(indent)
@@ -596,40 +674,39 @@ where
                     })
                     .child(
                         render(index, node, info)
-                            .into_element()
                             .flex_grow(1.)
                             .min_width(0.),
                     ),
-            );
-        if node.branch {
-            row = row.accessibility_expanded(state.expanded(&node.key));
-        }
-        if state.active() == Some(&node.key) {
-            row = row.accessibility_handle(active_handle.clone());
-        }
-        row.accessibility_set_size(info.set_size)
-            .accessibility_position_in_set(info.position_in_set)
-    })
-    .plain()
-    .fill_width()
-    .fill_height()
-    .into_element();
-    // The tree handles keyboard scrolling.
-    unfocus_bars(&mut rows);
-    let focus = root_focus.clone();
-    let root_pointer = Listener::new(move |_: &crate::PointerInput, cx| {
-        focus.focus_bound(cx);
-        Ok(crate::Dispatch::Unchanged)
-    });
-    column()
-        .focusable(true)
-        .focus_handle(root_focus)
-        .accessibility_role(SemanticRole::Tree)
-        .accessibility_active_descendant(active_handle)
-        .on_key_down(key_listener)
-        .on_pointer_down(root_pointer)
-        .accessibility_multiselectable(state.0.selection.mode == SelectionMode::Multiple)
-        .child(rows)
+                );
+            if node.branch {
+                row = row.accessibility_expanded(state.expanded(&node.key));
+            }
+            if state.active() == Some(&node.key) {
+                row = row.accessibility_handle(active_handle.clone());
+            }
+            row.accessibility_set_size(info.set_size)
+                .accessibility_position_in_set(info.position_in_set)
+        })
+        .plain()
+        .fill_width()
+        .fill_height()
+        .into_element();
+        // The tree handles keyboard scrolling.
+        unfocus_bars(&mut rows);
+        let focus = root_focus.clone();
+        let root_pointer = Listener::new(move |_: &crate::PointerInput, cx| {
+            focus.focus_bound(cx);
+            Ok(crate::Dispatch::Unchanged)
+        });
+        root.focusable(true)
+            .focus_handle(root_focus)
+            .accessibility_role(SemanticRole::Tree)
+            .accessibility_active_descendant(active_handle)
+            .on_key_down(key_listener)
+            .on_pointer_down(root_pointer)
+            .accessibility_multiselectable(state.0.selection.mode == SelectionMode::Multiple)
+            .child(rows)
+    }
 }
 /// Keeps a list's built-in scrollbars out of Tab traversal and group focus
 /// restoration, while preserving pointer and range input, for lists whose root

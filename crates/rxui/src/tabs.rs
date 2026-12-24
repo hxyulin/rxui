@@ -7,7 +7,7 @@ use taffy::prelude::{AlignItems, JustifyItems, TaffyAuto, fr, length, minmax};
 
 /// Selection proposal; the application updates its selected key in a listener.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TabSelectEvent {
+pub struct TabChangeEvent {
     /// Stable application-owned tab key.
     pub key: Key,
 }
@@ -84,7 +84,7 @@ impl Tab {
 ///         tabs().selected(self.selected.clone())
 ///             .tab(tab("editor", "Editor", text_input("Document")))
 ///             .tab(tab("output", "Output", label("Build output")))
-///             .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = e.key.clone()))
+///             .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = e.key.clone()))
 ///     }
 /// }
 /// ```
@@ -93,7 +93,7 @@ pub struct Tabs {
     root: Element,
     selected: Option<Key>,
     entries: Vec<Tab>,
-    select: Option<Listener<TabSelectEvent>>,
+    change: Option<Listener<TabChangeEvent>>,
     close: Option<Listener<TabCloseEvent>>,
     policy: TabContentPolicy,
     activation: TabActivation,
@@ -110,7 +110,7 @@ pub fn tabs() -> Tabs {
             .min_height(0.),
         selected: None,
         entries: Vec::new(),
-        select: None,
+        change: None,
         close: None,
         policy: TabContentPolicy::default(),
         activation: TabActivation::default(),
@@ -118,7 +118,7 @@ pub fn tabs() -> Tabs {
     }
 }
 impl Tabs {
-    /// Current controlled selection; update it in response to TabSelectEvent.
+    /// Current controlled selection; update it in response to TabChangeEvent.
     pub fn selected(mut self, key: impl Into<Key>) -> Self {
         self.selected = Some(key.into());
         self
@@ -134,8 +134,8 @@ impl Tabs {
         self
     }
     /// Binds selection proposals to current owner state through cx.listener.
-    pub fn on_select(mut self, listener: Listener<TabSelectEvent>) -> Self {
-        Listener::append(&mut self.select, listener);
+    pub fn on_change(mut self, listener: Listener<TabChangeEvent>) -> Self {
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Binds close proposals; the callback must update the collection/selection.
@@ -225,7 +225,7 @@ pub(crate) enum Properties {
     },
     Header {
         key: Key,
-        select: Option<Listener<TabSelectEvent>>,
+        change: Option<Listener<TabChangeEvent>>,
         close: Option<Listener<TabCloseEvent>>,
         close_event: TabCloseEvent,
     },
@@ -367,17 +367,17 @@ impl IntoElement for Tabs {
                 )
                 .accessibility_role(SemanticRole::Tab)
                 .accessibility_selected(selected);
-            if let Some(listener) = &self.select {
+            if let Some(listener) = &self.change {
                 let key = entry.key.clone();
                 header = header.on_click(
-                    listener.map(move |_: &ClickEvent| TabSelectEvent { key: key.clone() }),
+                    listener.map(move |_: &ClickEvent| TabChangeEvent { key: key.clone() }),
                 );
             }
             header = metadata(
                 header,
                 Properties::Header {
                     key: entry.key.clone(),
-                    select: self.select.clone(),
+                    change: self.change.clone(),
                     close: close.clone(),
                     close_event: close_event.clone(),
                 },

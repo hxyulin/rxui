@@ -1,5 +1,5 @@
 use super::*;
-use crate::{TabActivation, TabSelectEvent};
+use crate::{TabActivation, TabChangeEvent};
 
 impl Ui {
     pub(super) fn tab_properties(&self, id: ElementId) -> Option<&crate::tabs::Properties> {
@@ -113,17 +113,17 @@ impl Ui {
             2 => (index + 1) % headers.len(),
             _ => headers.len() - 1,
         }];
-        let Some(crate::tabs::Properties::Header { key, select, .. }) = self.tab_properties(next)
+        let Some(crate::tabs::Properties::Header { key, change, .. }) = self.tab_properties(next)
         else {
             unreachable!()
         };
-        let event = TabSelectEvent { key: key.clone() };
-        let select = select.clone();
+        let event = TabChangeEvent { key: key.clone() };
+        let change = change.clone();
         let mut changed = self.focused != Some(next);
         self.change_focus(Some(next));
         changed |= self.reveal(next);
         if activation == TabActivation::Automatic
-            && let Some(listener) = select
+            && let Some(listener) = change
         {
             changed |= runtime.update(|cx| listener.dispatch(&event, cx))? == Dispatch::Handled;
         }

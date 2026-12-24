@@ -15,6 +15,12 @@ and the widgets planned for later.
   interaction state that is not application data (open, highlight, timers)
   belongs to the placement through `ViewContext::use_keyed_state`, so those
   builders take `cx` and have a `_keyed` variant for loops.
+- **One rule for event names.** `on_change` proposes a new value for state the
+  application owns, such as the selected tab, a list's selection or whether a
+  disclosure is expanded. `on_open` asks the application to open an item, such as
+  a file, and proposes no value. Any other verb names a
+  different thing that happens, or the part of a control that it happens to:
+  `on_query`, `on_choose`, `on_resize`, `on_close`, `on_dismiss`, `on_submit`, `on_action`.
 - **Composed from existing primitives.** Buttons supply focus, Tab stops,
   activation and hover/pressed/disabled paint. Popovers supply placement and
   dismissal. `list_row`, theme tokens, text roles, elevation and density supply

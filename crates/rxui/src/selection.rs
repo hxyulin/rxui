@@ -1,7 +1,11 @@
 //! Keyed selection shared by [`crate::virtual_tree`] and [`crate::list_view`]:
 //! selected keys, the active key and a range anchor, moved by keyboard, pointer
-//! and type-ahead commands over rows in visible order.
-use crate::{Key, Modifiers};
+//! and type-ahead commands over rows in visible order. Both also open an item the
+//! same way, with Enter or a double click.
+use crate::{
+    AccessError, AppContext, Dispatch, Key, KeyInput, KeyboardKey, Listener, Modifiers,
+    PointerInput,
+};
 use std::{collections::HashSet, time::Duration};
 
 /// Selection policy. Logical activity is independent of selection in both modes.
@@ -11,6 +15,52 @@ pub enum SelectionMode {
     Single,
     /// Primary-click toggles; Shift selects the inclusive visible range.
     Multiple,
+}
+
+/// A request to open an item of a [`crate::ListView`] or [`crate::VirtualTree`], such
+/// as a file, from Enter or a double click. It changes no selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenEvent {
+    /// The item's key.
+    pub key: Key,
+}
+
+/// Opens the active item for Enter without modifiers. Returns `None` for input that
+/// does not open, which keeps its other effects. Key repeat is consumed, so that a
+/// held Enter neither opens again nor reaches an ancestor.
+pub(crate) fn open_with_key(
+    input: &KeyInput,
+    active: Option<&Key>,
+    open: Option<&Listener<OpenEvent>>,
+    cx: &mut AppContext<'_>,
+) -> Option<Result<Dispatch, AccessError>> {
+    let (key, open) = (active?, open?);
+    if input.event.key != KeyboardKey::Enter || input.event.modifiers != Modifiers::default() {
+        return None;
+    }
+    input.prevent_default();
+    input.stop_propagation();
+    if input.event.repeat {
+        return Some(Ok(Dispatch::Unchanged));
+    }
+    Some(open.dispatch(&OpenEvent { key: key.clone() }, cx))
+}
+
+/// Opens the pressed item on the second press of a double click without modifiers.
+/// The count restarts when another element is under the pointer, so both presses
+/// were on this item.
+pub(crate) fn open_with_pointer(
+    input: &PointerInput,
+    key: &Key,
+    open: Option<&Listener<OpenEvent>>,
+    cx: &mut AppContext<'_>,
+) -> Result<Dispatch, AccessError> {
+    match open {
+        Some(open) if input.click_count == 2 && input.modifiers == Modifiers::default() => {
+            open.dispatch(&OpenEvent { key: key.clone() }, cx)
+        }
+        _ => Ok(Dispatch::Unchanged),
+    }
 }
 
 /// Rows a selection moves over, in visible order.

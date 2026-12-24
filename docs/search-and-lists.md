@@ -127,6 +127,7 @@ list_view(cx)
     .selection(&self.selection)
     .items(self.names.len(), |i| ListItem::new(i, &self.names[i]).icon(Icon::FILE))
     .on_change(cx.listener(|s, e: &ListSelectionEvent, _| s.selection = e.selection.clone()))
+    .on_open(cx.listener(|s, e: &OpenEvent, _| s.open(&e.key)))
 ```
 
 `ListSelection::new(SelectionMode::Single | SelectionMode::Multiple)` holds the
@@ -146,7 +147,28 @@ row as the ListBox's active descendant.
 | Shift with a move or click | In multiple mode, selects the range from the anchor. Primary+Shift adds the range to the selection. |
 | Primary+A | Selects every row in multiple mode. |
 | Click | Selects the row and focuses the list. Primary-click toggles it in multiple mode. |
+| Enter | Opens the active row, with `on_open`. |
+| Double click | Selects the row with the first click and opens it with the second press. |
 | Typing | Selects the next row whose label starts with the typed text. Input within 700 ms extends the prefix, and a repeated letter cycles. |
+
+### Opening items
+
+`on_open` receives `OpenEvent { key }`. It changes no selection, and the active row
+need not be selected: after Primary+Down, Enter opens the row that Primary+Down
+reached. Enter and a double click with Shift, Control, Alt or Command held do not open.
+A held Enter opens once. Without `on_open` the list leaves Enter to its ancestors.
+
+Both presses of a double click must be on the same row, and the event has that row's
+key, also when the first click reorders the list. If another row is under the second
+press, that row is only selected. A click does not scroll the list, so a row cut off by
+its edge stays under the pointer.
+
+Assistive Activate and Select actions select and do not open, since a press is how
+assistive technology selects a row. Enter opens the active row there too.
+
+[`virtual_tree`](virtual-trees.md) opens its nodes in the same way.
+
+### Appearance and semantics
 
 Selected rows paint `RowSelected` while focus is in the list and
 `RowSelectedInactive` otherwise. Rows publish ListBoxOption with selected state,
@@ -173,4 +195,5 @@ hover and click without moving focus, the empty state, inline mode, matched-text
 spans, and 50,000 items mounting only visible rows and scoring once per query.
 List view tests cover single and multiple selection, Shift ranges, Primary
 toggles, select-all, type-ahead, focused and unfocused selection paint,
-semantics, one Tab stop and assistive selection.
+semantics, one Tab stop, assistive selection, and opening with Enter and a double click,
+including modifiers, key repeat and a list that the first click reorders.

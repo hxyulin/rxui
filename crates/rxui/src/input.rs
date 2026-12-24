@@ -130,7 +130,7 @@ pub struct PointerInput {
     pub press_parent_bounds: Option<Bounds>,
     /// Present for a cancelled gesture.
     pub cancel_reason: Option<PointerCancelReason>,
-    /// Consecutive primary presses at one spot, as counted by the host: 2 for a
+    /// Consecutive primary presses at one spot of one element, as counted by the host: 2 for a
     /// double-click press, 3 for a triple-click. 1 for every other event, and for
     /// hosts that route through `Ui::pointer` without click tracking.
     pub click_count: u8,

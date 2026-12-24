@@ -103,7 +103,7 @@ impl View for Page {
         tabs().key("documents").selected(self.selected.clone())
             .tab(tab("editor", "Editor", text_input("Document name")))
             .tab(tab("output", "Output", label("Build output")))
-            .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = e.key.clone()))
+            .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = e.key.clone()))
     }
 }
 ```
@@ -112,14 +112,14 @@ impl View for Page {
 header focus; `.closable(true)` enables close proposals when the group has an
 `on_close` listener. Content accepts any IntoElement, including an Entity<View>.
 The group accepts `.tab(...)` or `.tabs(iterator)`, a controlled `.selected(key)`,
-`.on_select(...)`, `.on_close(...)`, `.activation(...)`, `.content_policy(...)`
+`.on_change(...)`, `.on_close(...)`, `.activation(...)`, `.content_policy(...)`
 and `.axis(...)`, plus root sizing/layout builders.
 
 Omitting selected means no active panel, including an empty group. A selected key
 must exist and be enabled; duplicate keys and invalid selection are diagnosed by
 Ui preparation. The framework does not silently replace application selection.
 
-`TabSelectEvent { key }` is a proposal. The listener updates selection in current
+`TabChangeEvent { key }` is a proposal. The listener updates selection in current
 owner state. Pointer activation uses the ordinary button path. Keyboard focus
 moves independently from selection, allowing the listener to ignore a proposal.
 

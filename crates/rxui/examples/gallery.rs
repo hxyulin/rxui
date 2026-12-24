@@ -424,7 +424,7 @@ impl View for Gallery {
             .selected(self.tab.clone())
             .height(170.)
             .fill_width()
-            .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.tab = e.key.clone()))
+            .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.tab = e.key.clone()))
             .on_close(cx.listener(|s, e: &TabCloseEvent, _| {
                 s.tabs_open.retain(|t| Key::from(*t) != e.key);
                 if let Some(next) = &e.next_selection {
@@ -539,6 +539,11 @@ impl View for Gallery {
                         })
                         .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
                             s.rows = e.selection.clone();
+                        }))
+                        .on_open(cx.listener(|s, e: &OpenEvent, _| {
+                            if let Key::Integer(i) = e.key {
+                                s.status = format!("Opened file_{i:04}.rs");
+                            }
                         })),
                 ),
         );

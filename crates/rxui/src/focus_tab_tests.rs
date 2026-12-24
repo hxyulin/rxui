@@ -183,7 +183,7 @@ impl View for Page {
                     .closable(true)
                     .disabled(self.disabled && *i == 1)
             }))
-            .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = Some(e.key.clone())))
+            .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = Some(e.key.clone())))
             .on_close(cx.listener(|s, e: &TabCloseEvent, _| {
                 s.entries.retain(|i| Key::from(*i) != e.key);
                 s.selected = e.next_selection.clone();
@@ -531,7 +531,7 @@ fn vertical_tabs_respect_key_prevention_and_do_not_claim_horizontal_arrows() {
                 .selected(self.selected.clone())
                 .tab(tab(0, "First", label("First content")))
                 .tab(tab(1, "Second", label("Second content")))
-                .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = e.key.clone()))
+                .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = e.key.clone()))
                 .into_element();
             if self.prevent {
                 element = element
@@ -599,7 +599,7 @@ fn entity_panels_constrain_filling_scroll_areas_and_long_headers_reveal_on_navig
                 .size(300., 200.)
                 .selected(self.selected.clone())
                 .tabs((0..12).map(|i| tab(i, format!("Document {i}"), self.doc.clone())))
-                .on_select(cx.listener(|s, e: &TabSelectEvent, _| s.selected = e.key.clone()))
+                .on_change(cx.listener(|s, e: &TabChangeEvent, _| s.selected = e.key.clone()))
         }
     }
     let mut r = Runtime::new();
