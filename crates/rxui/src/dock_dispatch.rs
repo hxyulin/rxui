@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     DockDetachEvent, DockDropQuery, DockDropTarget, DockEvent, DockNodeId, DockSide, DockSurfaceId,
-    DockTransferEvent, SplitPosition,
+    DockTransferEvent, Listener, SplitPosition,
     dock_view::{Metadata, Properties},
     input::{Cursor, InputResult, PointerButton, PointerCancelReason},
 };
@@ -45,10 +45,73 @@ pub(super) struct Drag {
     pub(super) inside: bool,
     pub(super) preview: Option<DockDropPreview>,
 }
+/// A header that can begin a drag, with the settings of its dock.
+struct Source<'a> {
+    root: ElementId,
+    group: DockNodeId,
+    panel: Key,
+    config: &'a Properties,
+}
 /// Where a drop would go now, with the root of the dock that takes it.
-struct Destination {
+struct Destination<'a> {
     root: ElementId,
     preview: DockDropPreview,
+    route: Route<'a>,
+}
+/// Who learns of a drop. Building one checks that the drop is allowed to go there.
+#[derive(Clone, Copy)]
+enum Route<'a> {
+    /// The dock that the panel comes from also takes it.
+    Same(&'a Listener<DockEvent>),
+    /// Another dock takes it.
+    Transfer {
+        listener: &'a Listener<DockTransferEvent>,
+        source: DockSurfaceId,
+        target: DockSurfaceId,
+    },
+}
+impl<'a> Route<'a> {
+    fn transfer(source: &'a Properties, target: &Properties) -> Option<Self> {
+        let route = Self::Transfer {
+            listener: source.transfer.as_ref()?,
+            source: source.surface?,
+            target: target.surface?,
+        };
+        let scope = source.transfer_scope.as_ref()?;
+        (source.surface != target.surface && target.transfer_scope.as_ref() == Some(scope))
+            .then_some(route)
+    }
+}
+impl Destination<'_> {
+    /// Proposes the drop to the application.
+    fn dispatch(&self, runtime: &mut Runtime, drag: &Drag) -> Result<Dispatch, UiError> {
+        let panel = drag.panel.clone();
+        let target = self.preview.target;
+        Ok(match self.route {
+            Route::Same(listener) => {
+                let event = DockEvent::Drop {
+                    source: drag.group,
+                    panel,
+                    target,
+                };
+                runtime.update(|cx| listener.dispatch(&event, cx))?
+            }
+            Route::Transfer {
+                listener,
+                source: source_surface,
+                target: target_surface,
+            } => {
+                let event = DockTransferEvent {
+                    source_surface,
+                    source_group: drag.group,
+                    panel,
+                    target_surface,
+                    target,
+                };
+                runtime.update(|cx| listener.dispatch(&event, cx))?
+            }
+        })
+    }
 }
 /// Owned source description for a custom host coordinating separate `Ui`s.
 /// Obtain a preview snapshot with [`Ui::dock_drag_session`], then take the
@@ -58,12 +121,24 @@ struct Destination {
 pub struct DockDragSession {
     drag: Drag,
     source: Properties,
+    surface: DockSurfaceId,
+    scope: Key,
     released: bool,
 }
 impl DockDragSession {
+    /// None unless the source dock is bound to a surface and a transfer scope.
+    fn new(drag: Drag, source: &Properties, released: bool) -> Option<Self> {
+        Some(Self {
+            surface: source.surface?,
+            scope: source.transfer_scope.clone()?,
+            source: source.clone(),
+            drag,
+            released,
+        })
+    }
     /// Explicit source workspace surface.
     pub fn source_surface(&self) -> DockSurfaceId {
-        self.source.surface.unwrap()
+        self.surface
     }
     /// Original source group, revalidated by application transfer acceptance.
     pub fn source_group(&self) -> DockNodeId {
@@ -75,7 +150,7 @@ impl DockDragSession {
     }
     /// Explicit transfer scope shared by participating surfaces.
     pub fn transfer_scope(&self) -> &Key {
-        self.source.transfer_scope.as_ref().unwrap()
+        &self.scope
     }
 }
 impl Ui {
@@ -127,8 +202,8 @@ impl Ui {
         }
         Some((root, group, key.clone()))
     }
-    fn dock_source(&self, header: ElementId) -> Option<(ElementId, DockNodeId, Key)> {
-        let (root, group, key) = self.dock_header(header)?;
+    fn dock_source(&self, header: ElementId) -> Option<Source<'_>> {
+        let (root, group, panel) = self.dock_header(header)?;
         let config = self.dock_config(root)?;
         (config.draggable
             && (config.listener.is_some()
@@ -137,7 +212,12 @@ impl Ui {
                         || (config.transfer_scope.is_some() && config.transfer.is_some()))))
             && self.input_available(header)
             && self.input_available(root))
-        .then_some((root, group, key))
+        .then_some(Source {
+            root,
+            group,
+            panel,
+            config,
+        })
     }
     fn dock_context(
         &mut self,
@@ -240,14 +320,8 @@ impl Ui {
             .as_ref()
             .filter(|d| d.active && self.is_prepared())?;
         let source = self.dock_config(drag.root)?;
-        source.surface?;
-        source.transfer_scope.as_ref()?;
         source.transfer.as_ref()?;
-        Some(DockDragSession {
-            drag: (**drag).clone(),
-            source: source.clone(),
-            released: false,
-        })
+        DockDragSession::new((**drag).clone(), source, false)
     }
     /// Arms an active gesture for a host-selected external destination. Call just
     /// before routing the native primary release through normal source input.
@@ -258,7 +332,7 @@ impl Ui {
         if self.dock_drag_session().is_none() {
             return false;
         }
-        self.dock_drag.as_mut().unwrap().external_release = true;
+        self.active_dock_drag().external_release = true;
         true
     }
     /// Takes the token produced by a normally routed, unprevented primary release
@@ -280,11 +354,11 @@ impl Ui {
     ) -> Option<DockDropPreview> {
         Some(self.external_dock_destination(session, position)?.preview)
     }
-    fn external_dock_destination(
-        &self,
-        session: &DockDragSession,
+    fn external_dock_destination<'a>(
+        &'a self,
+        session: &'a DockDragSession,
         position: [f32; 2],
-    ) -> Option<Destination> {
+    ) -> Option<Destination<'a>> {
         if !self.is_prepared() || position.iter().any(|v| !v.is_finite()) {
             return None;
         }
@@ -303,23 +377,12 @@ impl Ui {
         if !session.released {
             return Ok(InputResult::default());
         }
-        let Some(Destination { root, preview }) =
-            self.external_dock_destination(&session, position)
-        else {
+        let Some(destination) = self.external_dock_destination(&session, position) else {
             return Ok(InputResult::default());
         };
-        let event = DockTransferEvent {
-            source_surface: session.source_surface(),
-            source_group: session.source_group(),
-            panel: session.drag.panel.clone(),
-            target_surface: self.dock_config(root).unwrap().surface.unwrap(),
-            target: preview.target,
-        };
-        let listener = session.source.transfer.unwrap();
-        if runtime.update(|cx| listener.dispatch(&event, cx))? != Dispatch::TargetGone {
-            self.focus_state
-                .get_or_insert_with(Default::default)
-                .drop_focus = Some(Box::new((root, event.panel)));
+        let root = destination.root;
+        if destination.dispatch(runtime, &session.drag)? != Dispatch::TargetGone {
+            self.focus_dropped_panel(root, session.drag.panel);
         }
         Ok(InputResult {
             changed: true,
@@ -348,7 +411,7 @@ impl Ui {
             .and_then(|id| self.dock_source(id))
             .map(|_| Cursor::Grab)
     }
-    fn dock_destination(&self, drag: &Drag) -> Option<Destination> {
+    fn dock_destination(&self, drag: &Drag) -> Option<Destination<'_>> {
         self.dock_destination_at(
             drag,
             self.dock_config(drag.root)?,
@@ -393,13 +456,13 @@ impl Ui {
             hit = node.parent?;
         }
     }
-    fn dock_destination_at(
-        &self,
+    fn dock_destination_at<'a>(
+        &'a self,
         drag: &Drag,
-        source: &Properties,
+        source: &'a Properties,
         source_root: Option<ElementId>,
         point: [f32; 2],
-    ) -> Option<Destination> {
+    ) -> Option<Destination<'a>> {
         if source_root.is_some() && !drag.inside {
             return None;
         }
@@ -410,19 +473,11 @@ impl Ui {
         if !self.input_available(root) || !self.input_available(group) {
             return None;
         }
-        if !cross && source.listener.is_none() {
-            return None;
-        }
-        if cross
-            && !(source.surface.is_some()
-                && config.surface.is_some()
-                && source.surface != config.surface
-                && source.transfer.is_some()
-                && source.transfer_scope.is_some()
-                && source.transfer_scope == config.transfer_scope)
-        {
-            return None;
-        }
+        let route = if cross {
+            Route::transfer(source, config)?
+        } else {
+            Route::Same(source.listener.as_ref()?)
+        };
         let n = &self.nodes[&group];
         let pane = n.bounds;
         let visible = pane
@@ -459,6 +514,7 @@ impl Ui {
                     bounds,
                     insertion,
                 },
+                route,
             })
         };
         if list.bounds.contains(point) && list.clip_bounds.contains(point) {
@@ -596,27 +652,34 @@ impl Ui {
             return;
         };
         let valid = self.captured_pointer() == Some(drag.header)
-            && self
-                .dock_source(drag.header)
-                .is_some_and(|(root, group, panel)| {
-                    root == drag.root
-                        && group == drag.group
-                        && panel == drag.panel
-                        && self.dock_config(root).is_some_and(|p| {
-                            p.surface == drag.surface && p.transfer_scope == drag.scope
-                        })
-                });
+            && self.dock_source(drag.header).is_some_and(|source| {
+                source.root == drag.root
+                    && source.group == drag.group
+                    && source.panel == drag.panel
+                    && source.config.surface == drag.surface
+                    && source.config.transfer_scope == drag.scope
+            });
         if !valid {
             self.cancel_capture(PointerCancelReason::TargetUnavailable);
             self.end_dock_drag();
             return;
         }
-        let destination = drag.active.then(|| self.dock_destination(drag)).flatten();
+        let preview = drag
+            .active
+            .then(|| self.dock_destination(drag))
+            .flatten()
+            .map(|d| d.preview);
         let scroll = (drag.active && drag.inside)
             .then(|| self.edge_velocity(self.input.position, |id| self.dock_scrolls(drag, id)))
             .flatten();
-        self.dock_drag.as_mut().unwrap().preview = destination.map(|d| d.preview);
+        self.active_dock_drag().preview = preview;
         self.set_edge_scroll(scroll);
+    }
+    /// The drag in progress, for callers that have just checked that there is one.
+    fn active_dock_drag(&mut self) -> &mut Drag {
+        self.dock_drag
+            .as_deref_mut()
+            .expect("a dock drag is in progress")
     }
     /// Ends the gesture and the scrolling it caused.
     pub(super) fn end_dock_drag(&mut self) -> Option<Box<Drag>> {
@@ -671,45 +734,18 @@ impl Ui {
             && self.dock_drag.is_none()
             && self.input.capture.is_none()
             && let Some(header) = target
-            && let Some((root, group, panel)) = self.dock_source(header)
+            && self.begin_dock_drag(header)
         {
-            let bounds = self.nodes[&header].bounds;
-            let parent = self.nodes[&header]
-                .parent
-                .map(|id| self.nodes[&id].content_bounds);
-            self.input.capture = Some(input_dispatch::Capture {
-                id: header,
-                button: PointerButton::Primary,
-                position: self.input.position,
-                bounds,
-                parent,
-                range: None,
-                restore: None,
-                axis: None,
-            });
-            self.dock_drag = Some(Box::new(Drag {
-                root,
-                header,
-                group,
-                panel,
-                surface: self.dock_config(root).unwrap().surface,
-                scope: self.dock_config(root).unwrap().transfer_scope.clone(),
-                press: self.input.position,
-                active: false,
-                external_release: false,
-                inside: true,
-                preview: None,
-            }));
             return Ok(InputResult {
                 changed: true,
                 default_prevented: false,
             });
         }
-        if self.dock_drag.is_none() {
+        let Some(drag) = self.dock_drag.as_mut() else {
             return Ok(InputResult::default());
-        }
+        };
         if kind == 2 {
-            self.dock_drag.as_mut().unwrap().inside = true;
+            drag.inside = true;
         }
         self.refresh_dock_drag();
         let Some(drag) = self.dock_drag.as_ref() else {
@@ -718,100 +754,125 @@ impl Ui {
                 default_prevented: false,
             });
         };
+        let active = drag.active;
         if kind == 1 {
-            let threshold = self.dock_config(drag.root).unwrap().drag_threshold;
-            let delta = [
-                self.input.position[0] - drag.press[0],
-                self.input.position[1] - drag.press[1],
-            ];
-            let active = drag.active || delta[0].hypot(delta[1]) >= threshold;
-            let drag = self.dock_drag.as_mut().unwrap();
-            drag.active = active;
-            drag.inside = true;
-            if active {
-                self.pressed = None;
-            }
-            self.refresh_dock_drag();
+            let active = self.move_dock_drag();
             return Ok(InputResult {
                 changed: active,
                 default_prevented: active,
             });
         }
         if kind == 2 && button == Some(PointerButton::Primary) {
-            // Hit-test again at release; motion can be coalesced by the platform.
-            let destination = drag.active.then(|| self.dock_destination(drag)).flatten();
-            let drag = self.end_dock_drag().unwrap();
-            // Normal release ends our capture before any application callback,
-            // including callbacks that return an access error.
-            self.input.capture = None;
-            if !drag.active {
-                return Ok(InputResult {
-                    changed: true,
-                    default_prevented: false,
-                });
-            }
-            self.pressed = None;
-            if drag.external_release {
-                let source = self.dock_config(drag.root).unwrap().clone();
-                self.dock_release = Some(Box::new(DockDragSession {
-                    drag: *drag,
-                    source,
-                    released: true,
-                }));
-                return Ok(InputResult {
-                    changed: true,
-                    default_prevented: true,
-                });
-            }
-            if let Some(Destination { root, preview }) = destination {
-                let completion = (root, drag.panel.clone());
-                let config = self.dock_config(drag.root).unwrap();
-                let dispatched = if root != drag.root {
-                    let listener = config.transfer.clone().unwrap();
-                    let event = DockTransferEvent {
-                        source_surface: config.surface.unwrap(),
-                        source_group: drag.group,
-                        panel: drag.panel,
-                        target_surface: self.dock_config(root).unwrap().surface.unwrap(),
-                        target: preview.target,
-                    };
-                    runtime.update(|cx| listener.dispatch(&event, cx))?
-                } else if let Some(listener) = config.listener.clone() {
-                    let event = DockEvent::Drop {
-                        source: drag.group,
-                        panel: drag.panel,
-                        target: preview.target,
-                    };
-                    runtime.update(|cx| listener.dispatch(&event, cx))?
-                } else {
-                    Dispatch::TargetGone
-                };
-                if dispatched != Dispatch::TargetGone {
-                    self.focus_state
-                        .get_or_insert_with(Default::default)
-                        .drop_focus = Some(Box::new(completion));
-                }
-            } else if self.dock_detach_allowed(self.input.position)
-                && let Some(config) = self.dock_config(drag.root)
-                && let (Some(surface), Some(listener)) = (config.surface, config.detach.clone())
-            {
-                let event = DockDetachEvent {
-                    source_surface: surface,
-                    source_group: drag.group,
-                    panel: drag.panel,
-                    position: self.input.position,
-                };
-                runtime.update(|cx| listener.dispatch(&event, cx))?;
-            }
+            self.release_dock_drag(runtime)?;
             return Ok(InputResult {
                 changed: true,
-                default_prevented: true,
+                default_prevented: active,
             });
         }
         Ok(InputResult {
             changed: false,
-            default_prevented: drag.active,
+            default_prevented: active,
         })
+    }
+    /// Captures the pointer for a header that can be dragged. Returns whether it can.
+    fn begin_dock_drag(&mut self, header: ElementId) -> bool {
+        let Some(source) = self.dock_source(header) else {
+            return false;
+        };
+        let drag = Drag {
+            root: source.root,
+            header,
+            group: source.group,
+            panel: source.panel,
+            surface: source.config.surface,
+            scope: source.config.transfer_scope.clone(),
+            press: self.input.position,
+            active: false,
+            external_release: false,
+            inside: true,
+            preview: None,
+        };
+        let node = &self.nodes[&header];
+        self.input.capture = Some(input_dispatch::Capture {
+            id: header,
+            button: PointerButton::Primary,
+            position: self.input.position,
+            bounds: node.bounds,
+            parent: node.parent.map(|id| self.nodes[&id].content_bounds),
+            range: None,
+            restore: None,
+            axis: None,
+        });
+        self.dock_drag = Some(Box::new(drag));
+        true
+    }
+    /// Follows the pointer with a refreshed drag. Returns whether it has crossed the
+    /// movement threshold.
+    fn move_dock_drag(&mut self) -> bool {
+        let position = self.input.position;
+        let drag = self.active_dock_drag();
+        let (root, press) = (drag.root, drag.press);
+        let mut active = drag.active;
+        drag.inside = true;
+        if !active {
+            let threshold = self.dragged_dock(root).drag_threshold;
+            active = (position[0] - press[0]).hypot(position[1] - press[1]) >= threshold;
+            self.active_dock_drag().active = active;
+        }
+        if active {
+            self.pressed = None;
+        }
+        self.refresh_dock_drag();
+        active
+    }
+    /// Settings of the dock that a drag comes from. Refreshing the drag ends it when
+    /// that dock is gone.
+    fn dragged_dock(&self, root: ElementId) -> &Properties {
+        self.dock_config(root)
+            .expect("a refreshed drag has its source dock")
+    }
+    /// Ends a refreshed drag and proposes what the release means: a drop here, a drop
+    /// that the host completes elsewhere, or a detached panel.
+    fn release_dock_drag(&mut self, runtime: &mut Runtime) -> Result<(), UiError> {
+        let drag = self.end_dock_drag().expect("a dock drag is in progress");
+        // Normal release ends our capture before any application callback,
+        // including callbacks that return an access error.
+        self.input.capture = None;
+        if !drag.active {
+            return Ok(());
+        }
+        self.pressed = None;
+        let config = self.dragged_dock(drag.root);
+        if drag.external_release {
+            let session = DockDragSession::new(*drag, config, true)
+                .expect("a changed surface or transfer scope ends the drag");
+            self.dock_release = Some(Box::new(session));
+            return Ok(());
+        }
+        // Hit-test again at release; motion can be coalesced by the platform.
+        if let Some(destination) = self.dock_destination(&drag) {
+            let root = destination.root;
+            if destination.dispatch(runtime, &drag)? != Dispatch::TargetGone {
+                self.focus_dropped_panel(root, drag.panel);
+            }
+        } else if self.dock_detach_allowed(self.input.position)
+            && let (Some(surface), Some(listener)) = (config.surface, &config.detach)
+        {
+            let event = DockDetachEvent {
+                source_surface: surface,
+                source_group: drag.group,
+                panel: drag.panel,
+                position: self.input.position,
+            };
+            runtime.update(|cx| listener.dispatch(&event, cx))?;
+        }
+        Ok(())
+    }
+    /// Moves focus to a dropped panel's header once the view shows it in `root`.
+    fn focus_dropped_panel(&mut self, root: ElementId, panel: Key) {
+        self.focus_state
+            .get_or_insert_with(Default::default)
+            .drop_focus = Some(Box::new((root, panel)));
     }
     pub(crate) fn dock_preview_paint(&self) -> Option<(DockDropPreview, Bounds, Color)> {
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
