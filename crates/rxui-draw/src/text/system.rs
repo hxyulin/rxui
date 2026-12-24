@@ -140,24 +140,22 @@ impl TextSystem {
         let mut backend =
             cosmic::FontSystem::new_with_locale_and_db(self.backend.locale().into(), db);
         let mut accepted = Vec::new();
-        let mut removed = false;
-        for id in ids {
-            let weight = backend.db().face(id).unwrap().weight;
-            if backend.get_font(id, weight).is_some() {
-                accepted.push(id);
-            } else {
-                backend.db_mut().remove_face(id);
-                removed = true;
+        // Checking a face loads its shaping data, over 10 MB for all fonts of a system.
+        // Release it every few faces. Text loads the ones it uses again.
+        for ids in ids.chunks(64) {
+            for &id in ids {
+                let weight = backend.db().face(id).unwrap().weight;
+                if backend.get_font(id, weight).is_some() {
+                    accepted.push(id);
+                } else {
+                    backend.db_mut().remove_face(id);
+                }
             }
+            let (locale, db) = backend.into_locale_and_db();
+            backend = cosmic::FontSystem::new_with_locale_and_db(locale, db);
         }
         if accepted.is_empty() {
             return Vec::new();
-        }
-        if removed {
-            backend = cosmic::FontSystem::new_with_locale_and_db(
-                self.backend.locale().into(),
-                backend.db().clone(),
-            );
         }
         self.backend = backend;
         self.monospace.clear();
