@@ -472,7 +472,6 @@ pub struct RenderPass<'frame> {
     additional_colors: Vec<wgpu::Texture>,
     rounded_clips: Vec<crate::RoundedClip>,
     clip_stack_upload: Option<wgpu::BindGroup>,
-    // The active clip's record for the current viewport size, uploaded on first use.
 }
 
 impl<'frame> RenderPass<'frame> {

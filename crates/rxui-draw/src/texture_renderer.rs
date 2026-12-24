@@ -484,9 +484,8 @@ pub struct TextureMaterialOptions<'a> {
     ///
     /// The image is at group zero, binding zero, and its sampler at binding one.
     ///
-    /// Locations 7 to 9 carry only the innermost [`crate::RoundedClip`]. For nested clips,
-    /// prepend [`GraphicsContext::rounded_clip_shader`], declare the context's rounded clip
-    /// layout at group one, multiply the premultiplied output by
+    /// For rounded clips, prepend [`GraphicsContext::rounded_clip_shader`], declare the
+    /// context's rounded clip layout at group one, multiply the premultiplied output by
     /// `rounded_clip_coverage(fragment_position.xy)` and call
     /// [`RenderPass::bind_rounded_clips`] before drawing. A shader that does none of this is
     /// clipped only by the scissor.
