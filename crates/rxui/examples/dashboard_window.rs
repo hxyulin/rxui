@@ -1,7 +1,7 @@
 //! A dense live dashboard: signals and settings in narrow side panels, charts over a
 //! table of values, all fed 250 times a second by simulated samples.
 use rxui::{
-    CustomElement, Element, ElementInfo, TextAlign, UiError, custom,
+    CustomElement, Element, ElementInfo, UiError, custom,
     drawing::{LineCap, LineDraw, PaintSession},
     prelude::*,
 };
@@ -44,7 +44,7 @@ impl CustomElement for Plot {
             lines.push(LineDraw::new(
                 [b.x, y],
                 [b.x + b.width, y],
-                [0.5, 0.5, 0.5, 0.25],
+                [0.5, 0.5, 0.5, 0.05],
             ));
         }
         let point = |index: usize| {
@@ -138,8 +138,13 @@ impl Dashboard {
 }
 
 fn name(signal: usize) -> String {
-    let group = ["motor", "battery", "imu", "bus"][signal % 4];
-    format!("{group}.channel_{signal:02}")
+    const PARTS: [&str; 12] = [
+        "drive", "steer", "lift", "arm", "wrist", "grip", "pump", "fan", "winch", "belt", "yaw",
+        "pitch",
+    ];
+    let part = PARTS[signal / 4 % PARTS.len()];
+    let unit = ["speed", "current", "torque", "voltage"][signal % 4];
+    format!("{part}{}.{unit}", signal / 4 / PARTS.len() + 1)
 }
 fn panel(title: &'static str) -> Element {
     column()
@@ -218,6 +223,12 @@ impl View for Dashboard {
         for pair in 0..CHARTS / 2 {
             let mut line = row().fill_width().flex_grow(1.).flex_basis(0.).gap(8.);
             for chart in [pair * 2, pair * 2 + 1] {
+                let color = [
+                    ThemeColor::Accent,
+                    ThemeColor::Success,
+                    ThemeColor::Warning,
+                    ThemeColor::Danger,
+                ][chart];
                 let signal = (self.selected + chart) % SIGNALS;
                 let samples = self.history[signal].iter().copied().collect();
                 line = line.child(
@@ -227,12 +238,24 @@ impl View for Dashboard {
                         .flex_basis(0.)
                         .min_width(0.)
                         .fill_height()
-                        .child(label(name(signal)).color(ThemeColor::TextMuted))
+                        .padding(8.)
+                        .gap(4.)
+                        .radius(6.)
+                        .background(ThemeColor::Surface)
+                        .child(
+                            row()
+                                .child(label(name(signal)).color(ThemeColor::TextMuted))
+                                .child(
+                                    label(format!("{:+.3}", self.value(signal)))
+                                        .font_feature(*b"tnum", 1)
+                                        .margin_left_auto(),
+                                ),
+                        )
                         .child(
                             custom(Plot(Rc::new(samples)))
                                 .fill_width()
                                 .flex_grow(1.)
-                                .color(ThemeColor::Accent)
+                                .color(color)
                                 .accessibility_role(SemanticRole::Image)
                                 .accessibility_label(format!("Chart of {}", name(signal))),
                         ),
@@ -245,7 +268,7 @@ impl View for Dashboard {
             .scroll_handle(&self.table, cx)
             .accessibility_label("Values")
             .columns([
-                TableColumn::new("signal", "Signal").width(176.),
+                TableColumn::new("signal", "Signal").fill(),
                 TableColumn::new("now", "Now")
                     .width(72.)
                     .align(TextAlign::End),

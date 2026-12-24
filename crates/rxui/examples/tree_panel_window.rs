@@ -1,4 +1,4 @@
-//! A real controlled hierarchy: 100 folders, each containing 1,000 leaf records.
+//! A controlled hierarchy: 100 folders, each containing 1,000 files.
 //! Arrow keys navigate; Right/Left expand/collapse; Shift extends selection;
 //! Command/Control-click toggles selection; Enter or a double click opens. All rows keep focus on the tree root.
 use rxui::prelude::*;
@@ -26,7 +26,7 @@ impl View for Tree {
             .child(label("Files").text_role(TextRole::Heading))
             .child(
                 label(format!(
-                    "{} visible, {} selected · arrows navigate, Right/Left expand/collapse",
+                    "{} rows, {} selected",
                     self.state.rows().len(),
                     self.state.selected().len()
                 ))
@@ -43,7 +43,20 @@ impl View for Tree {
                     |_, node, _| {
                         // Render passive content; the tree supplies indentation,
                         // disclosure and the theme's row selection.
-                        label(node.label.clone()).text_overflow(rxui::TextOverflow::Ellipsis)
+                        let symbol = if node.branch {
+                            Icon::FOLDER
+                        } else {
+                            Icon::FILE_TEXT
+                        };
+                        row()
+                            .gap(6.)
+                            .align_items(AlignItems::CENTER)
+                            .child(icon(symbol).size(14., 14.).color(ThemeColor::TextMuted))
+                            .child(
+                                label(node.label.clone())
+                                    .min_width(0.)
+                                    .text_overflow(TextOverflow::Ellipsis),
+                            )
                     },
                 )
                 .on_open(cx.listener(|s, e: &OpenEvent, _| s.opened = Some(e.key.clone())))
@@ -56,19 +69,22 @@ impl View for Tree {
 fn main() -> Result<(), ApplicationError> {
     Application::new().run(|cx| {
         let mut nodes = Vec::new();
+        let names = [
+            "parser", "lexer", "layout", "syntax", "search", "theme", "events",
+        ];
         for folder in 0..100usize {
             let key = folder * 1001;
             nodes.push(TreeNode {
                 key: key.into(),
                 parent: None,
-                label: format!("Folder {folder:03}"),
+                label: format!("{}-{folder:02}", names[folder % names.len()]),
                 branch: true,
             });
             for child in 1..=1000 {
                 nodes.push(TreeNode {
                     key: (key + child).into(),
                     parent: Some(key.into()),
-                    label: format!("Record {folder:03}/{child:04} — application-owned data"),
+                    label: format!("{}_{child:04}.rs", names[(folder + child) % names.len()]),
                     branch: false,
                 });
             }
