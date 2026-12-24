@@ -2276,7 +2276,8 @@ impl Ui {
             let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
             let same_style = node.element.style == element.style;
-            if !element.paints_like(&node.element, same_style) {
+            let same_paint = element.paints_like(&node.element, same_style);
+            if !same_paint {
                 self.paint.element_changed(id, elements);
             }
             self.order_dirty |= node.element.z_index != element.z_index
@@ -2294,19 +2295,21 @@ impl Ui {
             node.layout_dirty |= !same_style
                 || node.element.layout_overrides != element.layout_overrides
                 || node.element.surface != element.surface;
-            if !same_style
-                || node.element.paint != element.paint
-                || node.element.font_size != element.font_size
-                || node.element.text_style != element.text_style
-                || node.element.theme != element.theme
-                || node.element.inert != element.inert
-                || node.element.pointer_events != element.pointer_events
-                || node.element.button_variant != element.button_variant
-                || node.element.surface != element.surface
-                || node.element.states != element.states
-                || image_properties(&node.element) != image_properties(&element)
-                || node.element.layout_overrides != element.layout_overrides
+            // Elements that paint alike differ in none of the fields in parentheses.
+            if node.element.pointer_events != element.pointer_events
                 || invalid(&node.element) != invalid(&element)
+                || !same_paint
+                    && (!same_style
+                        || node.element.paint != element.paint
+                        || node.element.font_size != element.font_size
+                        || node.element.text_style != element.text_style
+                        || node.element.theme != element.theme
+                        || node.element.inert != element.inert
+                        || node.element.button_variant != element.button_variant
+                        || node.element.surface != element.surface
+                        || node.element.states != element.states
+                        || image_properties(&node.element) != image_properties(&element)
+                        || node.element.layout_overrides != element.layout_overrides)
             {
                 self.style_roots.insert(id);
             }
@@ -2555,26 +2558,33 @@ impl Ui {
         if parent.is_none() {
             self.root = Some(id);
         }
-        self.register_focus_node(id);
-        if self.nodes[&id]
+        let node = self.nodes.get_mut(&id).unwrap();
+        let (contains, mounted) = (node.container.is_some(), node.mounted.is_some());
+        // The new builder of a container runs once the size it needs is laid out.
+        node.needs_evaluation |= contains;
+        let rich = matches!(node.element.kind, ElementKind::RichText(_));
+        let measured_row = node
             .element
             .input
             .as_ref()
-            .is_some_and(|p| p.measured_row.is_some())
-        {
+            .map(|p| p.measured_row.is_some());
+        if measured_row == Some(true) {
             self.measured_rows.insert(id);
         } else {
             self.measured_rows.remove(&id);
         }
-        self.register_link_node(id);
-        self.register_toolbar(id);
-        self.register_overlay_node(id);
-        if self.nodes[&id].container.is_some() {
-            // The new builder runs once the size it needs is laid out.
-            self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
-        } else if self.nodes[&id].mounted.is_some() {
+        // Most elements have no input properties, which these look at.
+        if measured_row.is_some() {
+            self.register_focus_node(id);
+            self.register_toolbar(id);
+            self.register_overlay_node(id);
+        }
+        if rich {
+            self.register_link_node(id);
+        }
+        if mounted && !contains {
             self.refresh_component(runtime, id)?;
-        } else {
+        } else if !contains {
             self.reconcile_children(runtime, id, descriptions)?;
         }
         Ok(id)
@@ -2585,7 +2595,10 @@ impl Ui {
         parent: ElementId,
         descriptions: Vec<Element>,
     ) -> Result<(), UiError> {
-        let old = self.nodes[&parent].children.clone();
+        let old = &self.nodes[&parent].children;
+        if old.is_empty() && descriptions.is_empty() {
+            return Ok(());
+        }
         let key = |id: &ElementId| self.nodes[id].element.key.as_ref();
         // Most lists keep their order, so only children after the first difference need a
         // search. Keys are unique, so those before it cannot match anything else.
@@ -2594,7 +2607,7 @@ impl Ui {
             .zip(&descriptions)
             .take_while(|(id, description)| key(id) == description.0.key.as_ref())
             .count();
-        let (same, moved) = old.split_at(same);
+        let moved = old[same..].to_vec();
         let keyed: HashMap<_, _> = moved
             .iter()
             .filter_map(|id| Some((key(id)?.clone(), *id)))
@@ -2609,28 +2622,33 @@ impl Ui {
         let mut unkeyed = unkeyed.into_iter();
         let mut next = Vec::with_capacity(descriptions.len());
         for (index, description) in descriptions.into_iter().enumerate() {
-            let candidate = match (same.get(index), &description.0.key) {
-                (Some(id), _) => Some(*id),
-                (None, Some(key)) => keyed.get(key).copied(),
-                (None, None) => unkeyed.next(),
+            let candidate = match &description.0.key {
+                // Created children are added behind the old ones.
+                _ if index < same => Some(self.nodes[&parent].children[index]),
+                Some(key) => keyed.get(key).copied(),
+                None => unkeyed.next(),
             };
             next.push(self.reconcile(runtime, candidate, description, Some(parent))?);
         }
         if !moved.is_empty() {
             let retained: IdSet<_> = next.iter().copied().collect();
             for id in moved {
-                if !retained.contains(id) && self.nodes.contains_key(id) {
-                    self.remove(*id)?;
+                if !retained.contains(&id) && self.nodes.contains_key(&id) {
+                    self.remove(id)?;
                 }
             }
         }
         let layout = self.nodes[&parent].layout;
-        let children: Vec<_> = next
+        let children = next
             .iter()
-            .filter(|id| !self.is_overlay(**id))
-            .map(|id| self.nodes[id].layout)
-            .collect();
-        if self.taffy.children(layout) != children {
+            .map(|id| &self.nodes[id])
+            .filter(|node| !node.is_overlay())
+            .map(|node| node.layout);
+        if !children
+            .clone()
+            .eq(self.taffy.children(layout).iter().copied())
+        {
+            let children: Vec<_> = children.collect();
             self.taffy.set_children(layout, &children);
             self.order_dirty = true;
         }
