@@ -41,6 +41,8 @@ mod pipelines;
 mod point_renderer;
 mod points;
 mod primitive;
+#[cfg(not(target_arch = "wasm32"))]
+mod priority;
 mod recording;
 mod target;
 mod texture;

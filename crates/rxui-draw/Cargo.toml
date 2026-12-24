@@ -41,5 +41,13 @@ wgpu = { workspace = true, features = ["noop"] }
 pollster = "1.0.1"
 winit.workspace = true
 
-[lints]
-workspace = true
+# Setting the priority of a thread on macOS has no safe API. Only priority.rs allows unsafe
+# code.
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "warn"
+undocumented_unsafe_blocks = "warn"

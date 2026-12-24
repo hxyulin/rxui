@@ -2610,3 +2610,221 @@ fn worker_commit_retries_sync_omissions_without_losing_committed_leases() {
         near(pixel(&old, 5, 10), [255; 4]);
     });
 }
+/// Texts with several weights of a variable font, color and bitmap artwork, blanks and
+/// synthetic italics.
+fn many_glyphs() -> Vec<Arc<TextLayout>> {
+    let mut system = TextSystem::new();
+    for font in [
+        include_bytes!("../../tests/fonts/SourceSans3-Regular.otf").as_slice(),
+        include_bytes!("../../tests/fonts/NotoSansArabic.ttf"),
+        include_bytes!("../../tests/fonts/TestColor.ttf"),
+    ] {
+        system.load_font(font).unwrap();
+    }
+    let ascii: String = (' '..='~').collect();
+    let texts = [
+        ("Source Sans 3", ascii.as_str(), 400, false),
+        ("Source Sans 3", "The quick brown fox", 400, true),
+        (
+            "Noto Sans Arabic",
+            "\u{645}\u{631}\u{62d}\u{628}\u{627}",
+            100,
+            false,
+        ),
+        (
+            "Noto Sans Arabic",
+            "\u{645}\u{631}\u{62d}\u{628}\u{627}",
+            800,
+            false,
+        ),
+        (
+            "RXUI drawing Test Color",
+            "M\u{1f600}\u{1f601} M",
+            400,
+            false,
+        ),
+    ];
+    let mut layouts = Vec::new();
+    for size in [11., 17.5, 40.] {
+        for (family, text, weight, italic) in texts {
+            let mut style = TextStyle::new().family(family).font_size(size);
+            style.weight = weight;
+            if italic {
+                style.slant = crate::FontSlant::Italic;
+            }
+            let mut buffer = TextBuffer::new();
+            buffer.set_text(text, style).unwrap();
+            layouts.push(buffer.layout(&mut system).unwrap());
+        }
+    }
+    layouts
+}
+fn phased(origin: f32) -> TextPreparation {
+    TextRasterOptions::new()
+        .raster_scale(1.5)
+        .physical_origin([origin, 0.3])
+        .into()
+}
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn texts_prepared_together_equal_those_prepared_one_by_one() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let layouts = many_glyphs();
+    let field = MtsdfOptions::new().pixels_per_em(16).into();
+    for (page_size, max_pages, max_cached_glyphs) in [
+        (1024, 8, 16_384),
+        (128, 4, 50),
+        (128, 1, 9),
+        // Not a multiple of the tile size.
+        (100, 6, 16_384),
+    ] {
+        let mut results = Vec::new();
+        for (together, threads) in [(false, 1), (true, 1), (true, 6)] {
+            let mut target = target(&g, 1);
+            let mut renderer = TextRenderer::with_options(
+                &g,
+                TextRendererOptions {
+                    page_size,
+                    max_pages,
+                    max_cached_glyphs,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            renderer.ahead.max_threads = threads;
+            renderer.prepare(&target.render_format()).unwrap();
+            let mut seen = Vec::new();
+            for preparation in [phased(0.1), phased(0.6), field] {
+                let texts: Vec<_> = layouts.iter().map(|l| (l.clone(), preparation)).collect();
+                let prepare = |renderer: &mut TextRenderer| -> Vec<PreparedText> {
+                    (texts.iter())
+                        .map(|(layout, options)| renderer.prepare_text(layout, *options).unwrap())
+                        .collect()
+                };
+                let prepared = if together {
+                    renderer.prepare_together(&texts, prepare)
+                } else {
+                    prepare(&mut renderer)
+                };
+                let stats = renderer.stats();
+                let counts = [stats.cache_hits, stats.cache_misses, stats.uploaded_bytes];
+                seen.push(format!("{counts:?} {} pages", stats.live_pages));
+                for text in &prepared {
+                    let skipped = text.skipped_glyphs();
+                    let quads = text.glyph_count();
+                    let bounds = text.ink_bounds();
+                    let pixels = pixels(&g, &mut target, |frame| {
+                        let mut pass = frame.render_pass().begin().unwrap();
+                        let draw = TextDraw::new([-20., 0.]);
+                        renderer.draw(&mut pass, text, draw).unwrap();
+                    });
+                    seen.push(format!("{quads} {bounds:?} {skipped:?} {pixels:?}"));
+                }
+            }
+            for [left, top, right, bottom] in &renderer.written {
+                assert!(left % 16 == 0 && top % 16 == 0);
+                assert!(right % 16 == 0 || *right == page_size);
+                assert!(bottom % 16 == 0 || *bottom == page_size);
+            }
+            assert!(!renderer.written.is_empty());
+            let parallel = std::thread::available_parallelism().is_ok_and(|n| n.get() > 1);
+            assert_eq!(
+                renderer.ahead.generators.len() > 1,
+                together && threads > 1 && parallel
+            );
+            results.push(seen);
+        }
+        assert!(results[0] == results[1], "page size {page_size}");
+        assert!(results[0] == results[2], "page size {page_size}, threads");
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn new_glyphs_of_a_batch_need_one_write_per_page() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut renderer = TextRenderer::new(&g);
+    let texts: Vec<_> = (many_glyphs().into_iter())
+        .map(|layout| (layout, phased(0.)))
+        .collect();
+    let prepare = |renderer: &mut TextRenderer| {
+        renderer.prepare_together(&texts, |renderer| {
+            for (layout, options) in &texts {
+                renderer.prepare_text(layout, *options).unwrap();
+            }
+        });
+    };
+    prepare(&mut renderer);
+    assert!(renderer.stats().cached_glyphs > 300);
+    assert_eq!(renderer.stats().live_pages, 2, "coverage and color");
+    assert_eq!(renderer.written.len(), 2);
+    prepare(&mut renderer);
+    assert_eq!(renderer.written.len(), 2, "nothing is new");
+    // The rows above the open one are not kept.
+    let row = renderer.pages[0].texels.len();
+    assert!(row < 200 * 1024, "{row} bytes");
+}
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn cached_preparation_stops_at_a_new_glyph() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut renderer = TextRenderer::new(&g);
+    let options = TextRasterOptions::new();
+    let mut system = TextSystem::new();
+    system
+        .load_font(include_bytes!("../../tests/fonts/TestColor.ttf"))
+        .unwrap();
+    let mut layout = |text: &str| {
+        let mut buffer = TextBuffer::new();
+        let style = TextStyle::new().family("RXUI drawing Test Color");
+        buffer.set_text(text, style).unwrap();
+        buffer.layout(&mut system).unwrap()
+    };
+    renderer.prepare_text(&layout("M"), options).unwrap();
+    let known = renderer.prepare_cached_text(&layout("MM"), options);
+    assert_eq!(known.unwrap().unwrap().glyph_count(), 2);
+    let before = renderer.stats();
+    assert_eq!(before.cache_hits, 2);
+    let text = layout("MM\u{1f600}");
+    assert!(
+        (renderer.prepare_cached_text(&text, options).unwrap()).is_none(),
+        "the color glyph is new"
+    );
+    let after = renderer.stats();
+    assert_eq!(before.cache_hits, after.cache_hits);
+    assert_eq!(before.cache_misses, after.cache_misses);
+    renderer.prepare_text(&text, options).unwrap();
+    let cached = renderer.prepare_cached_text(&text, options).unwrap();
+    assert_eq!(cached.unwrap().glyph_count(), 3);
+}
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn clearing_the_cache_in_a_batch_keeps_the_images_of_its_texts() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut target = target(&g, 1);
+    let mut renderer = TextRenderer::new(&g);
+    renderer.prepare(&target.render_format()).unwrap();
+    let texts = [(layout("M\u{1f600}"), phased(0.))];
+    let drawn = [false, true].map(|clear| {
+        let text = renderer.prepare_together(&texts, |renderer| {
+            let text = renderer.prepare_text(&texts[0].0, texts[0].1).unwrap();
+            if clear {
+                renderer.clear_cache();
+            }
+            text
+        });
+        if !clear {
+            renderer.clear_cache();
+        }
+        pixels(&g, &mut target, |frame| {
+            let mut pass = frame.render_pass().begin().unwrap();
+            let draw = TextDraw::new([0., 0.]);
+            renderer.draw(&mut pass, &text, draw).unwrap();
+        })
+    });
+    assert!(drawn[0].iter().any(|v| *v != 0));
+    assert!(drawn[0] == drawn[1]);
+}

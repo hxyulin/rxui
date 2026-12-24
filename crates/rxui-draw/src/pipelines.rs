@@ -222,14 +222,17 @@ impl Background {
         }
         let (graphics, stop) = (graphics.clone(), self.stop.clone());
         let thread = std::thread::Builder::new().name("rxui-pipelines".into());
-        self.threads.extend(thread.spawn(move || {
-            for create in work {
-                if stop.load(std::sync::atomic::Ordering::Relaxed) || graphics.is_device_lost() {
-                    return;
+        // The first frame waits for the pipelines it draws with.
+        self.threads
+            .extend(thread.spawn(crate::priority::inherit(move || {
+                for create in work {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) || graphics.is_device_lost()
+                    {
+                        return;
+                    }
+                    create();
                 }
-                create();
-            }
-        }));
+            })));
     }
 }
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,3 +1,5 @@
+#[path = "ahead.rs"]
+mod ahead;
 #[path = "preparation.rs"]
 mod preparation;
 use super::{FontId, TextFont, TextLayout};
@@ -391,12 +393,16 @@ impl Drop for Allocation {
         self.budget.bytes.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
-#[derive(Debug)]
 struct Shelf {
     page: Arc<Page>,
     x: u32,
     y: u32,
     row: u32,
+    /// Texels of all columns from row `top` on, as the texture has or will get them.
+    texels: Vec<u8>,
+    top: u32,
+    /// Left, top, right and bottom of the images that the texture lacks.
+    pending: Option<[u32; 4]>,
 }
 impl Shelf {
     fn allocate(&mut self, w: u32, h: u32, size: u32) -> Option<[u32; 2]> {
@@ -414,6 +420,76 @@ impl Shelf {
         self.row = row.max(h);
         Some([x + 1, y + 1])
     }
+    /// Copies an image to its place. [`Self::write_pending`] writes it to the texture.
+    fn place(&mut self, [x, y]: [u32; 2], image: &Image, size: u32) {
+        let (w, h) = (image.placement.width, image.placement.height);
+        let texel = self.page.kind.bytes();
+        let stride = size as usize * texel;
+        let rows = tiles_end(y + h, size) - self.top;
+        if self.texels.len() < rows as usize * stride {
+            self.texels.resize(rows as usize * stride, 0);
+        }
+        let start = (y - self.top) as usize * stride + x as usize * texel;
+        let width = w as usize * texel;
+        for (to, from) in self.texels[start..]
+            .chunks_mut(stride)
+            .zip(image.data.chunks_exact(width))
+        {
+            to[..width].copy_from_slice(from);
+        }
+        let [left, top, right, bottom] = self.pending.unwrap_or([x, y, x + w, y + h]);
+        self.pending = Some([left.min(x), top.min(y), right.max(x + w), bottom.max(y + h)]);
+    }
+    /// Writes the placed images as one block of whole tiles, with what the tiles held
+    /// before. On Metal, a tile was sometimes damaged when several writes of a submission
+    /// each covered a part of it.
+    /// Returns the left, top, right and bottom of the block.
+    fn write_pending(&mut self, queue: &wgpu::Queue, size: u32) -> Option<[u32; 4]> {
+        let [left, top, right, bottom] = self.pending.take()?;
+        let (left, top) = (tiles_start(left), tiles_start(top));
+        let (right, bottom) = (tiles_end(right, size), tiles_end(bottom, size));
+        let texel = self.page.kind.bytes();
+        let stride = size as usize * texel;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.page.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: left,
+                    y: top,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &self.texels[(top - self.top) as usize * stride + left as usize * texel..],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride as u32),
+                rows_per_image: Some(bottom - top),
+            },
+            wgpu::Extent3d {
+                width: right - left,
+                height: bottom - top,
+                depth_or_array_layers: 1,
+            },
+        );
+        // Later images start in the current row or below it.
+        let open = tiles_start(self.y);
+        if open > self.top {
+            self.texels.drain(..(open - self.top) as usize * stride);
+            self.texels.shrink_to_fit();
+            self.top = open;
+        }
+        Some([left, top, right, bottom])
+    }
+}
+/// Width and height of the largest tiles in which damage was seen on Metal.
+const TILE: u32 = 16;
+fn tiles_start(position: u32) -> u32 {
+    position - position % TILE
+}
+fn tiles_end(position: u32, size: u32) -> u32 {
+    position.next_multiple_of(TILE).min(size)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
@@ -549,6 +625,14 @@ struct TextDraft {
 struct Batch {
     page: Arc<Page>,
     range: Range<u32>,
+}
+/// A glyph of a layout. When its image is missing, those of the glyphs after it are looked
+/// for too.
+#[derive(Clone, Copy)]
+struct GlyphAt<'a> {
+    layout: &'a TextLayout,
+    preparation: TextPreparation,
+    index: usize,
 }
 /// Texts up to this size have no buffer. Every draw uploads their glyphs again, so that
 /// neighboring texts become one draw.
@@ -693,7 +777,8 @@ pub struct TextRenderer {
     pipelines: crate::pipelines::Pipelines,
     /// The last pipeline of each material, without the cost of looking it up for every text.
     recent: [[Option<RecentPipeline>; 2]; 2],
-    generator: GlyphGenerator,
+    /// Glyphs generated ahead for the texts being prepared.
+    ahead: ahead::Ahead,
     preparation_epoch: Arc<()>,
     cache: FxHashMap<Key, Cached>,
     pages: Vec<Shelf>,
@@ -703,6 +788,9 @@ pub struct TextRenderer {
     stats: TextRendererStats,
     geometry_pool: Arc<Mutex<GeometryPool>>,
     solid: Option<Arc<Page>>,
+    /// Left, top, right and bottom of the written blocks of glyph images.
+    #[cfg(test)]
+    written: Vec<[u32; 4]>,
 }
 impl std::fmt::Debug for TextRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -832,12 +920,14 @@ impl TextRenderer {
             materials,
             pipelines: Default::default(),
             recent: Default::default(),
-            generator: GlyphGenerator::new(options.page_size),
+            ahead: ahead::Ahead::new(options.page_size),
             preparation_epoch: Arc::new(()),
             cache: FxHashMap::default(),
             pages: Vec::new(),
             geometry_pool: Arc::default(),
             solid: None,
+            #[cfg(test)]
+            written: Vec::new(),
             budget: Arc::new(Budget {
                 pages: AtomicUsize::new(0),
                 bytes: AtomicUsize::new(0),
@@ -901,9 +991,11 @@ impl TextRenderer {
     /// and incremental uploads become stale and cannot repopulate the cleared cache.
     /// Live leased pages continue counting against this renderer's budget until dropped/completed.
     pub fn clear_cache(&mut self) {
+        // Texts prepared in an open batch still need theirs.
+        self.write_pending(|_| true);
         self.cache.clear();
         self.pages.clear();
-        self.generator = GlyphGenerator::new(self.options.page_size);
+        self.ahead.clear();
         self.preparation_epoch = Arc::new(());
         self.geometry_pool = Arc::default();
     }
@@ -986,6 +1078,7 @@ impl TextRenderer {
     /// size-dependent. Pass either `TextRasterOptions` or `MtsdfOptions` directly.
     /// Cold field generation can be expensive: use [`Self::request_glyphs`] for application-worker
     /// generation and explicitly bounded commits, or prepare ahead of drawing.
+    /// Many missing glyphs are generated on several threads, and the call waits for them.
     /// No TextSystem borrow is
     /// needed: layouts retain font sources. Preparation can populate/evict caches even on failure;
     /// previous prepared texts remain valid. Repeated preparation reuses atlas images but creates
@@ -999,7 +1092,8 @@ impl TextRenderer {
         preparation: impl Into<TextPreparation>,
     ) -> Result<PreparedText, TextRenderError> {
         profiling::scope!("rxui_draw::prepare_text");
-        let draft = self.prepare_geometry(layout, preparation.into(), None)?;
+        let preparation = preparation.into();
+        let draft = self.batch(|text| text.prepare_geometry(layout, preparation, None))?;
         let glyphs = self.store_glyphs(&draft.glyphs);
         Ok(self.finish_text(draft, glyphs, false))
     }
@@ -1041,6 +1135,13 @@ impl TextRenderer {
         let preparation = preparation.into();
         // Validate settings even for an empty collection.
         validate_preparation(preparation)?;
+        self.batch(|text| text.prepare_all(layouts, preparation))
+    }
+    fn prepare_all<L: AsRef<TextLayout>>(
+        &mut self,
+        layouts: impl IntoIterator<Item = L>,
+        preparation: TextPreparation,
+    ) -> Result<Vec<PreparedText>, TextRenderError> {
         let mut result = Vec::new();
         let mut pending = Vec::new();
         let mut glyphs = Vec::new();
@@ -1086,6 +1187,17 @@ impl TextRenderer {
         }
         glyphs.clear();
     }
+    /// Whether every glyph of `layout` has a physical size that can be rasterized.
+    fn sizes_fit(&self, layout: &TextLayout, preparation: TextPreparation) -> bool {
+        let scale = preparation.raster_scale();
+        let coverage = matches!(preparation, TextPreparation::Coverage(_));
+        scale.is_finite()
+            && scale > 0.
+            && layout.glyphs().iter().all(|g| {
+                let size = g.font_size * scale;
+                size.is_finite() && size > 0. && (!coverage || size <= self.options.max_raster_size)
+            })
+    }
     fn prepare_geometry(
         &mut self,
         layout: &TextLayout,
@@ -1093,19 +1205,10 @@ impl TextRenderer {
         resolved: Option<&FxHashMap<Key, GlyphSource>>,
     ) -> Result<TextDraft, TextRenderError> {
         validate_preparation(preparation)?;
-        let scale = preparation.raster_scale();
-        if !scale.is_finite()
-            || scale <= 0.
-            || layout.glyphs().iter().any(|g| {
-                let size = g.font_size * scale;
-                !size.is_finite()
-                    || size <= 0.
-                    || (matches!(preparation, TextPreparation::Coverage(_))
-                        && size > self.options.max_raster_size)
-            })
-        {
+        if !self.sizes_fit(layout, preparation) {
             return Err(TextRenderError::InvalidOptions);
         }
+        let scale = preparation.raster_scale();
         let inverse_scale = 1. / scale;
         let size = layout.size();
         let quads = layout.glyphs().len() + layout.decorations().len();
@@ -1124,32 +1227,13 @@ impl TextRenderer {
             let font = &layout.fonts()[glyph.font_index];
             let physical_size = glyph.font_size * scale;
             let raster_size = raster_size(physical_size, self.options.max_raster_size);
-            let coverage = match preparation {
-                TextPreparation::Coverage(raster) => Representation::Coverage {
-                    size: raster_size.to_bits(),
-                    hint: raster.hinting,
-                    phase: [0; 2],
-                },
-                TextPreparation::Mtsdf(_) => Representation::Coverage {
-                    size: raster_size.to_bits(),
-                    hint: true,
-                    phase: [0; 2],
-                },
+            let (key, coverage) = glyph_keys(glyph, font, preparation, raster_size);
+            let at = GlyphAt {
+                layout,
+                preparation,
+                index,
             };
-            let key = Key {
-                font: font.id(),
-                glyph: glyph.glyph_id,
-                weight: font.weight(),
-                representation: match preparation {
-                    TextPreparation::Coverage(_) => coverage,
-                    TextPreparation::Mtsdf(v) => Representation::Mtsdf {
-                        pixels_per_em: v.pixels_per_em,
-                        range_em: v.range_em.to_bits(),
-                    },
-                },
-                italic: glyph.synthetic_italic,
-            };
-            let source = self.resolve_image(key, font, resolved)?;
+            let source = self.resolve_image(key, at, resolved)?;
             let source = if matches!(source, GlyphSource::RasterFallback) {
                 if physical_size > self.options.max_raster_size {
                     return Err(TextRenderError::InvalidOptions);
@@ -1159,7 +1243,7 @@ impl TextRenderer {
                         representation: coverage,
                         ..key
                     },
-                    font,
+                    at,
                     resolved,
                 )?
             } else {
@@ -1195,7 +1279,7 @@ impl TextRenderer {
                         },
                         ..key
                     },
-                    font,
+                    at,
                     resolved,
                 )?;
                 let GlyphSource::Image(phased_image) = source else {
@@ -1567,7 +1651,7 @@ impl TextRenderer {
     fn resolve_image(
         &mut self,
         key: Key,
-        font: &TextFont,
+        at: GlyphAt<'_>,
         resolved: Option<&FxHashMap<Key, GlyphSource>>,
     ) -> Result<GlyphSource, TextRenderError> {
         match resolved {
@@ -1575,11 +1659,11 @@ impl TextRenderer {
                 .get(&key)
                 .cloned()
                 .ok_or(TextRenderError::PreparationIncomplete),
-            None => self.image(key, font),
+            None => self.image(key, at),
         }
     }
-    fn image(&mut self, key: Key, font: &TextFont) -> Result<GlyphSource, TextRenderError> {
-        match self.try_image(key, font) {
+    fn image(&mut self, key: Key, at: GlyphAt<'_>) -> Result<GlyphSource, TextRenderError> {
+        match self.try_image(key, at) {
             Err(TextRenderError::AtlasFull) => {
                 if !self.atlas_full {
                     log::warn!(
@@ -1593,7 +1677,7 @@ impl TextRenderer {
             result => result,
         }
     }
-    fn try_image(&mut self, key: Key, font: &TextFont) -> Result<GlyphSource, TextRenderError> {
+    fn try_image(&mut self, key: Key, at: GlyphAt<'_>) -> Result<GlyphSource, TextRenderError> {
         self.clock += 1;
         if let Some(cached) = self.cache.get_mut(&key) {
             self.stats.cache_hits += 1;
@@ -1603,9 +1687,19 @@ impl TextRenderer {
             }
             return Ok(cached.source.clone());
         }
+        if self.ahead.cached_only {
+            return Err(TextRenderError::PreparationIncomplete);
+        }
         self.stats.cache_misses += 1;
-        let generated = self.generator.generate(key, font)?;
-        let source = self.upload_generated(&generated)?;
+        let generated = self.generated(key, at)?;
+        let source = match self.upload_generated(&generated) {
+            Err(TextRenderError::AtlasFull) => {
+                // The next use of the glyph may find room.
+                self.ahead.keep(key, generated);
+                return Err(TextRenderError::AtlasFull);
+            }
+            source => source?,
+        };
         if self.cache.len() >= self.options.max_cached_glyphs {
             self.evict_glyphs();
         }
@@ -1630,6 +1724,7 @@ impl TextRenderer {
             CpuGlyph::RasterFallback => GlyphSource::RasterFallback,
         })
     }
+    /// Places an image in the atlas. [`Self::write_pending`] writes it to the texture.
     fn upload(&mut self, image: &Image, kind: Kind) -> Result<GlyphImage, TextRenderError> {
         let (w, h) = (image.placement.width, image.placement.height);
         let size = self.options.page_size;
@@ -1640,16 +1735,16 @@ impl TextRenderer {
             return Err(TextRenderError::InvalidRaster);
         }
         let mut allocation = None;
-        for shelf in &mut self.pages {
+        for (index, shelf) in self.pages.iter_mut().enumerate() {
             if shelf.page.kind == kind
                 && let Some(pos) = shelf.allocate(w + 2, h + 2, size)
             {
                 shelf.page.last.store(self.clock, Ordering::Relaxed);
-                allocation = Some((shelf.page.clone(), pos));
+                allocation = Some((index, pos));
                 break;
             }
         }
-        let (page, pos) = match allocation {
+        let (index, pos) = match allocation {
             Some(a) => a,
             None => {
                 self.reclaim_page();
@@ -1694,39 +1789,24 @@ impl TextRenderer {
                     cache_refs: AtomicUsize::new(0),
                 });
                 let mut shelf = Shelf {
-                    page: page.clone(),
+                    page,
                     x: 0,
                     y: 0,
                     row: 0,
+                    texels: Vec::new(),
+                    top: 0,
+                    pending: None,
                 };
                 let pos = shelf.allocate(w + 2, h + 2, size).unwrap();
+                // The full pages before it then keep only their last row in memory.
+                self.write_pending(|page| page.kind == kind);
                 self.pages.push(shelf);
-                (page, pos)
+                (self.pages.len() - 1, pos)
             }
         };
-        self.graphics.queue().write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &page.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: pos[0],
-                    y: pos[1],
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &image.data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * kind.bytes() as u32),
-                rows_per_image: Some(h),
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
+        let shelf = &mut self.pages[index];
+        shelf.place(pos, image, size);
+        let page = shelf.page.clone();
         self.stats.uploaded_bytes += image.data.len() as u64;
         let s = size as f32;
         self.atlas_full = false;
@@ -1744,6 +1824,15 @@ impl TextRenderer {
             width: w,
             height: h,
         })
+    }
+    /// Writes the images placed in the `chosen` pages since the last call. They must be
+    /// written before anything can draw them.
+    fn write_pending(&mut self, chosen: impl Fn(&Page) -> bool) {
+        for shelf in self.pages.iter_mut().filter(|shelf| chosen(&shelf.page)) {
+            let _block = shelf.write_pending(self.graphics.queue(), self.options.page_size);
+            #[cfg(test)]
+            self.written.extend(_block);
+        }
     }
     fn reclaim_page(&mut self) {
         if self.budget.pages.load(Ordering::Relaxed) < self.options.max_pages {
@@ -1809,6 +1898,38 @@ fn coverage_phase(position: f32) -> (f32, u8) {
     let quantized = (f64::from(position) * 4. + 0.5).floor() * 0.25;
     let pixel = quantized.floor();
     (pixel as f32, ((quantized - pixel) * 4.) as u8)
+}
+
+/// The key that decides how a glyph is drawn, and its size-dependent representation
+/// without a phase.
+fn glyph_keys(
+    glyph: &super::TextGlyph,
+    font: &TextFont,
+    preparation: TextPreparation,
+    raster_size: f32,
+) -> (Key, Representation) {
+    let coverage = Representation::Coverage {
+        size: raster_size.to_bits(),
+        hint: match preparation {
+            TextPreparation::Coverage(raster) => raster.hinting,
+            TextPreparation::Mtsdf(_) => true,
+        },
+        phase: [0; 2],
+    };
+    let key = Key {
+        font: font.id(),
+        glyph: glyph.glyph_id,
+        weight: font.weight(),
+        representation: match preparation {
+            TextPreparation::Coverage(_) => coverage,
+            TextPreparation::Mtsdf(v) => Representation::Mtsdf {
+                pixels_per_em: v.pixels_per_em,
+                range_em: v.range_em.to_bits(),
+            },
+        },
+        italic: glyph.synthetic_italic,
+    };
+    (key, coverage)
 }
 
 fn validate_preparation(preparation: TextPreparation) -> Result<(), TextRenderError> {

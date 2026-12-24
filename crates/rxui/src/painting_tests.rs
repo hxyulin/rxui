@@ -1767,3 +1767,195 @@ fn retained_text_reuses_preparation_and_rejects_stale_resources_before_draws() {
         assert!(errors.pop().await.is_none());
     });
 }
+
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn texts_that_wait_for_new_glyphs_equal_those_of_a_fresh_painter() {
+    use crate::*;
+    struct Page {
+        text: &'static str,
+        value: &'static str,
+        size: f32,
+    }
+    impl View for Page {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .font_family("Source Sans 3")
+                .child(label("settled"))
+                .child(label(self.text))
+                .child(label("settled").font_size(self.size))
+                .child(text_input(self.value).placeholder(format!("hint {}", self.text)))
+                .child(label(format!("{}\n", self.text).repeat(20)))
+                .child(label(format!("after {}", self.text)))
+        }
+    }
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut target = graphics
+        .create_framebuffer(
+            rxui_draw::FramebufferOptions::new(400, 900)
+                .usage(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+        )
+        .unwrap();
+    let new = |page: Page| {
+        let mut test = TestUi::new(&graphics, [400, 900], page).unwrap();
+        let font = include_bytes!("../tests/fonts/SourceSans3-Regular.otf");
+        test.painter_mut().register_font(font.to_vec()).unwrap();
+        test
+    };
+    let mut draw = |test: &mut TestUi<Page>| -> Result<Vec<u8>, UiError> {
+        test.prepare()?;
+        let (_, ui, painter) = test.parts();
+        let result = painter.prepare(ui, &target.render_format(), 1.);
+        assert!(painter.waiting.is_empty());
+        result?;
+        let mut frame = target.begin_frame().unwrap();
+        {
+            let mut pass = frame.render_pass().begin().unwrap();
+            painter.paint(ui, &mut pass, 1.).unwrap();
+        }
+        frame.finish().unwrap();
+        Ok(target.read_rgba8().unwrap())
+    };
+    let mut kept = new(Page {
+        text: "ab",
+        value: "ab",
+        size: 14.,
+    });
+    draw(&mut kept).unwrap();
+    // The third page fails, because its large text exceeds the rasterizer's limit.
+    for (text, value, size) in [
+        ("xyz", "", 14.),
+        ("MNOP", "value", 20.),
+        ("QRST", "", 600.),
+        ("QRST", "", 30.),
+        ("ab", "xyz", 14.),
+    ] {
+        let page = kept.entity().clone();
+        kept.runtime().update(|cx| {
+            page.update(cx, |page, _| *page = Page { text, value, size });
+        });
+        let actual = draw(&mut kept);
+        let expected = draw(&mut new(Page { text, value, size }));
+        if size == 600. {
+            assert!(actual.is_err() && expected.is_err());
+        } else {
+            assert!(actual.unwrap() == expected.unwrap(), "{text}");
+        }
+    }
+}
+
+/// Random pages in a small atlas, where each text can take the space of another one.
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn waiting_texts_use_the_atlas_like_texts_prepared_one_by_one() {
+    use crate::*;
+    #[derive(Clone)]
+    struct Page(Vec<(usize, String, f32)>);
+    impl View for Page {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .font_family("Source Sans 3")
+                .children(self.0.iter().map(|(kind, text, size)| {
+                    let element = match kind {
+                        0 => text_input("").placeholder(text.clone()).into_element(),
+                        // Enough paragraphs for chunks, with room for texts below.
+                        1 | 2 => label(format!("{text}{}", "\n".repeat(16)))
+                            .width(200.)
+                            .height(30.)
+                            .into_element(),
+                        3 | 4 => label(text.clone()).width(200.).height(30.).into_element(),
+                        // Moves the texts below it out of the window.
+                        5 => column().height(300.).into_element(),
+                        _ => label(text.clone()).into_element(),
+                    };
+                    element.font_size(*size)
+                }))
+        }
+    }
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut target = graphics
+        .create_framebuffer(
+            rxui_draw::FramebufferOptions::new(300, 400)
+                .usage(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+        )
+        .unwrap();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % n
+    };
+    // Texts come back, so that some find all their glyphs while others wait.
+    let texts: Vec<String> = (0..12)
+        .map(|_| {
+            (0..1 + random(8))
+                .map(|_| char::from(b'!' + random(90) as u8))
+                .collect()
+        })
+        .collect();
+    let (mut full, mut fitting, mut chunked) = (0, 0, 0);
+    for max_pages in [1, 2, 4] {
+        let [mut plain, mut waiting] = [true, false].map(|one_by_one| {
+            let mut test = TestUi::new(&graphics, [300, 400], Page(Vec::new())).unwrap();
+            let painter = test.painter_mut();
+            painter.one_by_one = one_by_one;
+            *painter.painter().text() = rxui_draw::TextRenderer::with_options(
+                &graphics,
+                rxui_draw::TextRendererOptions {
+                    page_size: 100,
+                    max_pages,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let font = include_bytes!("../tests/fonts/SourceSans3-Regular.otf");
+            painter.register_font(font.to_vec()).unwrap();
+            test
+        });
+        for step in 0..60 {
+            let rows = (0..2 + random(6)).map(|_| {
+                let text = texts[random(texts.len())].clone();
+                (random(10), text, [9., 13., 20.][random(3)])
+            });
+            let page = Page(rows.collect());
+            let mut results = [&mut plain, &mut waiting].map(|test| {
+                let entity = test.entity().clone();
+                let page = page.clone();
+                test.runtime()
+                    .update(|cx| entity.update(cx, |old, _| *old = page));
+                test.prepare().unwrap();
+                let (_, ui, painter) = test.parts();
+                painter.prepare(ui, &target.render_format(), 1.).unwrap();
+                let mut frame = target.begin_frame().unwrap();
+                {
+                    let mut pass = frame.render_pass().begin().unwrap();
+                    painter.paint(ui, &mut pass, 1.).unwrap();
+                }
+                frame.finish().unwrap();
+                let pixels = target.read_rgba8().unwrap();
+                let stats = painter.painter().text().stats();
+                let counts = [
+                    stats.cache_hits,
+                    stats.cache_misses,
+                    stats.uploaded_bytes,
+                    stats.live_pages as u64,
+                    stats.cached_glyphs as u64,
+                ];
+                let chunked = painter.texts.values().any(|text| text.chunks.is_some());
+                (counts, painter.text_atlas_full(ui), pixels, chunked)
+            });
+            let [plain, waiting] = &mut results;
+            assert_eq!(plain.0, waiting.0, "{max_pages} pages, step {step}");
+            assert_eq!(plain.1, waiting.1, "{max_pages} pages, step {step}");
+            assert!(plain.2 == waiting.2, "{max_pages} pages, step {step}");
+            chunked += usize::from(plain.3);
+            full += usize::from(plain.1);
+            fitting += usize::from(!plain.1);
+        }
+    }
+    assert!(
+        full > 5 && fitting > 5 && chunked > 5,
+        "{full} full, {fitting} not, {chunked} with chunks"
+    );
+}
