@@ -1,5 +1,7 @@
 pub(crate) mod local;
 pub use local::{LocalFuture, LocalTask, LocalTaskExecutor};
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(crate) mod web;
 
 use crate::{AppContext, EntityId, Runtime, runtime::RuntimeInner};
 use futures_lite::FutureExt;

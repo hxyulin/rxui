@@ -1,7 +1,8 @@
 # Scoped tasks
 
-Tasks need the `tasks` feature, which `native` includes. The native `Application` supplies an
-executor and wakes the event loop. Without it, the runtime creates no workers until a host
+Tasks need the `tasks` feature, which `native` and `web` include. The native `Application`
+and the [browser canvas host](web.md#tasks) supply an executor and wake the event loop.
+Without a host, the runtime creates no workers until a host
 configures execution. A custom host can also run futures and results that are not `Send`; see
 [thread-local tasks](#portable-thread-local-tasks).
 
@@ -196,7 +197,7 @@ on native and wasm. `LocalFuture` is a boxed `'static` future without `Send`. Im
 capture `Rc` and must schedule a later host turn, never call `poll_tasks` inline. Local-only
 runtimes need no background executor. The native `Application` configures only background
 execution; local configuration and executor driving are the custom host's responsibility. The
-[browser canvas host](web.md) installs no executor or browser Promise adapter.
+[browser canvas host](web.md#tasks) installs both, on the page's one thread.
 
 `AppContext::spawn_local` / `try_spawn_local` and the corresponding `Context<T>`
 methods accept non-Send futures **and** non-Send results. They mirror the

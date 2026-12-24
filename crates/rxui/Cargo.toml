@@ -37,7 +37,7 @@ hot-reload = ["native", "dep:rustix", "dep:serde_json", "dep:subsecond", "rustix
 layout = ["dep:log", "dep:taffy", "dep:unicode-segmentation"]
 tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-timer"]
 # Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.
-web = ["rendering", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+web = ["rendering", "tasks", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [dependencies]
 profiling.workspace = true

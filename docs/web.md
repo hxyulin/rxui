@@ -49,6 +49,24 @@ inline `touch-action` and `cursor`, unless the page changed them in the
 meantime. Add `outline: none` to the canvas rule, because RXUI draws its own
 focus ring.
 
+## Tasks
+
+The `web` feature includes `tasks`, and the host runs [tasks](async.md) that views
+start. A page has one thread, so everything runs on it between browser events. A
+result wakes the page and draws a frame if it changed something.
+
+- `cx.spawn` takes a `Send` future, as on the desktop. Shared application code can use it
+  unchanged.
+- `cx.spawn_local` takes any future. Use it for one that holds a JavaScript value, such as
+  a `fetch` through `wasm_bindgen_futures::JsFuture`, because those are not `Send`. The
+  desktop `Application` does not install an executor for it.
+- `cx.spawn_blocking` runs the job in a later turn of the event loop. The page cannot draw
+  or take input until the job ends, so split long work or make it a future. A job that
+  waits for another thread never ends, and `std::fs` and `std::net` return errors.
+
+Results are delivered for at most 4 ms at a time, so a burst of them does not hold back
+input or frames.
+
 ## Running the example
 
 [`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, a check
@@ -113,9 +131,6 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
   no key bindings on the web, and the host provides no clipboard service. A
   shortcut that an application's keymap binds to its own command does dispatch, as
   on the desktop.
-- **Tasks.** The host installs no executor and no `Promise` adapter. Run futures
-  with `wasm_bindgen_futures::spawn_local` and bring results back with
-  `WebApp::update`.
 - **Windows and native services.** `cx.open_window`, `cx.set_theme`, native menus,
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.

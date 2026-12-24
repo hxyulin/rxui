@@ -3,10 +3,11 @@ use super::{
     buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
     pinch_delta, pointer_button, text_edit, wheel_delta,
 };
+use crate::tasks::web::{PageExecutor, sleep};
 use crate::{
     AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PinchPhase,
-    PointerButton, PointerButtons, PointerEvent, Runtime, TextInputEvent, TextMeasure, Theme,
-    ThemeColor, Ui, UiError, UiPainter, View,
+    PointerButton, PointerButtons, PointerEvent, Runtime, SpawnError, TextInputEvent, TextMeasure,
+    Theme, ThemeColor, Ui, UiError, UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -23,6 +24,8 @@ use web_sys::{
     js_sys,
 };
 
+/// Longest run of task results before frames and input get their turn, as natively.
+const TASK_BUDGET: Duration = Duration::from_millis(4);
 /// Half of the caret blink period.
 const BLINK_MS: f64 = 500.;
 /// Presses this close in time and distance on one element count as a multi-click.
@@ -60,6 +63,8 @@ pub enum WebError {
     Ui(UiError),
     /// Deferred effects exceeded the per-flush limit.
     Effects(EffectCycle),
+    /// Task execution could not be configured.
+    Tasks(SpawnError),
     /// The host is already running a listener, an update or a frame.
     Busy,
     /// A DOM call failed.
@@ -75,6 +80,7 @@ impl fmt::Display for WebError {
             Self::Frame(error) => write!(f, "{error}"),
             Self::Ui(error) => write!(f, "{error}"),
             Self::Effects(error) => write!(f, "{error}"),
+            Self::Tasks(error) => write!(f, "{error}"),
             Self::Busy => f.write_str("the canvas host is already running a callback"),
             Self::Dom(message) => write!(f, "DOM call failed: {message}"),
         }
@@ -89,6 +95,11 @@ impl From<UiError> for WebError {
 impl From<EffectCycle> for WebError {
     fn from(error: EffectCycle) -> Self {
         Self::Effects(error)
+    }
+}
+impl From<SpawnError> for WebError {
+    fn from(error: SpawnError) -> Self {
+        Self::Tasks(error)
     }
 }
 impl From<JsValue> for WebError {
@@ -174,6 +185,16 @@ impl WebCanvas {
             painter.register_font(font)?;
         }
         let mut runtime = Runtime::new();
+        // The capacity of one merges wakes that arrive before the host has run.
+        let (signal, signals) = async_channel::bounded(1);
+        let wake = {
+            let signal = signal.clone();
+            move || {
+                let _ = signal.try_send(());
+            }
+        };
+        runtime.configure_tasks(Arc::new(PageExecutor), wake.clone())?;
+        runtime.configure_local_tasks(Rc::new(PageExecutor), wake)?;
         let root = runtime.update(root);
         let mut ui = Ui::new(&mut runtime, root.clone())?;
         let theme = self.theme.unwrap_or_else(|| {
@@ -217,8 +238,10 @@ impl WebCanvas {
             capture: Cell::new(None),
             callbacks: RefCell::new(None),
             claimed: RefCell::new(Claimed::default()),
+            signal,
         });
         host.attach()?;
+        host.listen(signals);
         host.request_frame();
         Ok(WebApp { host, root })
     }
@@ -350,6 +373,8 @@ struct Host {
     capture: Cell<Option<i32>>,
     callbacks: RefCell<Option<Callbacks>>,
     claimed: RefCell<Claimed>,
+    /// Asks [`Host::listen`] for a turn.
+    signal: async_channel::Sender<()>,
     /// `performance.now()` at mount; the origin of the frame clock.
     started: f64,
     mac: bool,
@@ -481,6 +506,35 @@ impl Host {
             callbacks.observer.observe(&self.canvas);
         }
         Ok(())
+    }
+    /// Serves task wakes in turns of their own until the host is dropped.
+    fn listen(self: &Rc<Self>, signals: async_channel::Receiver<()>) {
+        let weak = Rc::downgrade(self);
+        wasm_bindgen_futures::spawn_local(async move {
+            while signals.recv().await.is_ok() {
+                let Some(host) = weak.upgrade() else { return };
+                let behind = host.run_tasks();
+                drop(host);
+                if behind {
+                    // A wake alone would run before the browser draws or reads input.
+                    sleep(Duration::ZERO).await;
+                }
+            }
+        });
+    }
+    /// Delivers finished tasks. Returns whether more wait for the next turn.
+    fn run_tasks(&self) -> bool {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            let _ = self.signal.try_send(());
+            return true;
+        };
+        let (_, behind) = state.runtime.deliver_tasks(Some(TASK_BUDGET));
+        let schedule = state.finish_input(false);
+        drop(state);
+        if let Err(error) = self.after_input(schedule) {
+            report(&error);
+        }
+        behind
     }
     /// Makes the canvas focusable and keeps touch input from panning the page,
     /// recording each change so `Drop` can undo it.
