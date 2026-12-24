@@ -28,7 +28,6 @@ executable name, because Metal keeps its cache per name.
 - On macOS and Windows a new window's first frame is submitted before the window is
   shown. Before this change, the window was shown about 24 ms before its first frame.
   Linux shows the window first.
-
 - The desktop `Application` creates the pipelines for boxes, lines, paths and text on
   three threads. On macOS they start before the native window is created, elsewhere as soon
   as the window has its surface. A frame waits for only the pipelines it draws with.
@@ -42,20 +41,20 @@ macOS compiles a shader once and keeps the result for later launches. The cache 
 follow the shader, not the application: a renamed copy of a program was slow only once. The
 "empty shader cache" columns above therefore probably show shaders that were in the cache.
 
-Recorded 2026-12-25 on an Apple M5 Max, macOS 27.2, release profile, load average about 8.
+Recorded 2026-12-25 on an Apple M5 Max, macOS 27.2, release profile, load average about 10.
 Each number is the median of 5 processes, in milliseconds from the creation of the painter
 to the submission of the first frame, offscreen. For the first launch, each run changed a
 constant in the shaders so that nothing was in the cache.
 
 | Screen | First launch, before | First launch, after | Later launch, before | Later launch, after |
 | --- | ---: | ---: | ---: | ---: |
-| Gallery | 393 | 156 | 17.0 | 15.3 |
-| Dashboard | 385 | 135 | 9.7 | 7.8 |
-| One label | 381 | 136 | 5.7 | 4.1 |
+| Gallery | 385 | 155 | 16.9 | 14.9 |
+| Dashboard | 382 | 134 | 9.7 | 7.9 |
+| One label | 374 | 132 | 5.8 | 4.1 |
 
-When the threads get 48 ms before the frame is prepared, the main thread spends about 80 ms
-in preparing and recording a dashboard or a label at the first launch, not 380 ms. CPU time
-and peak memory did not change by more than 2 ms and 3 MB. The compiler runs in a system
+When the threads start about 45 ms before the frame is prepared, the main thread spends about
+80 ms in preparing and recording a dashboard or a label at the first launch, not 380 ms. CPU
+time and peak memory changed by at most 2 ms and 1 MB. The compiler runs in a system
 process, which these numbers do not include.
 
 Before, the first frame created 7 pipelines one after another. Now it creates 5: those for
