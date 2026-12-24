@@ -47,11 +47,10 @@ impl RoundedClip {
         }
         Ok(())
     }
-    // Maps viewport-normalized positions to clip-local units centered on the rectangle.
-    pub(crate) fn record(&self, viewport: [f32; 2]) -> ClipRecord {
+    // Maps viewport pixels to clip-local units centered on the rectangle.
+    fn record(&self) -> ClipRecord {
         let inverse = self.transform.invert().unwrap_or(Transform2D::IDENTITY);
         let [a, b, c, d, x, y] = inverse.0;
-        let [w, h] = viewport;
         let Rect {
             x: left,
             y: top,
@@ -59,7 +58,7 @@ impl RoundedClip {
             height,
         } = self.rect;
         ClipRecord {
-            axes: [a * w, b * w, c * h, d * h],
+            axes: [a, b, c, d],
             offset_half: [
                 x - (left + width * 0.5),
                 y - (top + height * 0.5),
@@ -73,41 +72,16 @@ impl RoundedClip {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct ClipRecord {
+struct ClipRecord {
     axes: [f32; 4],
     offset_half: [f32; 4],
     radii: [f32; 4],
 }
-// A negative half size disables clipping in the shader.
-pub(crate) const DISABLED: ClipRecord = ClipRecord {
-    axes: [0.; 4],
-    offset_half: [0., 0., -1., -1.],
-    radii: [0.; 4],
-};
-pub(crate) const SIZE: u64 = std::mem::size_of::<ClipRecord>() as u64;
+const SIZE: u64 = std::mem::size_of::<ClipRecord>() as u64;
 
-/// One per-draw record at stride zero, at three consecutive shader locations.
-pub(crate) fn layout(first: u32) -> crate::VertexLayout {
-    crate::VertexLayout {
-        stride: 0,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: (0..3)
-            .map(|i| wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: i * 16,
-                shader_location: first + i as u32,
-            })
-            .collect(),
-    }
-}
-
-/// Prepends the shared clip functions to a built-in shader.
+/// Prepends the shared clip function to a built-in shader.
 pub(crate) fn shader(graphics: &crate::GraphicsContext, base: &str) -> String {
-    format!(
-        "{}\n{}\n{base}",
-        include_str!("clip.wgsl"),
-        graphics.rounded_clip_shader()
-    )
+    format!("{}\n{base}", graphics.rounded_clip_shader())
 }
 
 // Built-ins share the capability policy, including shaders that also need a
@@ -145,7 +119,7 @@ pub(crate) fn stack_bytes(clips: &[RoundedClip], viewport: [f32; 6], capacity: u
         .iter_mut()
         .zip(clips)
     {
-        chunk.copy_from_slice(bytemuck::bytes_of(&clip.record([1., 1.])));
+        chunk.copy_from_slice(bytemuck::bytes_of(&clip.record()));
     }
     bytes
 }

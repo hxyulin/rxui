@@ -64,9 +64,9 @@ impl Ui {
         result
     }
     fn menu_command_info(&self, id: CommandId) -> Option<CommandInfo> {
-        #[cfg(feature = "native")]
+        #[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
         return self.declared_command_info(id);
-        #[cfg(not(feature = "native"))]
+        #[cfg(not(any(feature = "native", all(feature = "web", target_arch = "wasm32"))))]
         return self.query_command_id(id);
     }
     /// Gives an open menu the current state of its commands, if that changed.
@@ -95,7 +95,7 @@ impl Ui {
             self.change_focus(scope.opener.filter(|id| self.enabled(*id)));
         }
         let status = self.with_focus(origin, |ui| ui.dispatch_command_id(runtime, id))?;
-        #[cfg(feature = "native")]
+        #[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
         if status == CommandStatus::Unhandled {
             runtime.inner.menu_fallback.set(Some(id));
         }

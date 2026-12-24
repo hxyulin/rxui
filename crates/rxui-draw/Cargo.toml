@@ -16,6 +16,8 @@ all-features = true
 
 [features]
 gles = ["wgpu/gles"]
+# WebGL2 in browsers without WebGPU.
+webgl = ["wgpu/webgl"]
 
 [dependencies]
 log = "0.4.34"

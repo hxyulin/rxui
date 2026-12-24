@@ -103,6 +103,8 @@ impl AttachmentWrites {
 }
 
 #[derive(Debug)]
+// One exists per frame. The surface image is large only with WebGL.
+#[cfg_attr(target_arch = "wasm32", allow(clippy::large_enum_variant))]
 enum FrameTarget<'target, 'window> {
     Surface {
         // Views precede the acquired image in drop order.

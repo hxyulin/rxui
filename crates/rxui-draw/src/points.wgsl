@@ -1,4 +1,3 @@
-@group(0) @binding(0) var<storage, read> points: array<vec2<u32>>;
 struct Sample { p: vec2<f32>, valid: bool };
 struct Output {
     @builtin(position) position: vec4<f32>,
@@ -9,7 +8,7 @@ struct Output {
 };
 fn sample_point(i: u32, range: vec4<u32>, axes: vec4<f32>, placement: vec4<f32>) -> Sample {
     if i >= range.y { return Sample(vec2(0.0), false); }
-    let bits=points[(range.x+i)%range.z];
+    let bits=point_bits((range.x+i)%range.z);
     if all(bits==vec2(0x7fc00001u)) { return Sample(vec2(0.0),false); }
     let p=bitcast<vec2<f32>>(bits);
     return Sample(mat2x2(axes.xy,axes.zw)*p+placement.xy,true);

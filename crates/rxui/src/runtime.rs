@@ -79,8 +79,8 @@ pub(crate) struct RuntimeInner {
     /// Command chosen in an open menu, for the `Ui` that dispatched the choice.
     #[cfg(feature = "layout")]
     pub(crate) menu_command: Cell<Option<crate::CommandId>>,
-    /// Chosen command no action handled, for the native host's standard fallback.
-    #[cfg(feature = "native")]
+    /// Chosen command no action handled, for the host's standard fallback.
+    #[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
     pub(crate) menu_fallback: Cell<Option<crate::CommandId>>,
     #[cfg(feature = "layout")]
     pub(crate) keymap: RefCell<Rc<crate::keymap::Installed>>,
@@ -94,6 +94,8 @@ pub(crate) struct RuntimeInner {
     pub(crate) local_tasks: RefCell<Option<crate::tasks::local::LocalTasks>>,
     #[cfg(feature = "native")]
     pub(crate) native: RefCell<Option<std::rc::Rc<crate::native::Commands>>>,
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    pub(crate) web: RefCell<Option<std::rc::Rc<crate::web::Services>>>,
     /// Mounts that asked to be evaluated on the next frame, and the current frame time.
     pub(crate) frames: RefCell<(IdSet<MountId>, std::time::Duration)>,
     /// Frame clock and reduce-motion preference for animations.
@@ -137,7 +139,7 @@ impl Runtime {
                 focus: Default::default(),
                 #[cfg(feature = "layout")]
                 menu_command: Cell::new(None),
-                #[cfg(feature = "native")]
+                #[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
                 menu_fallback: Cell::new(None),
                 #[cfg(feature = "layout")]
                 keymap: RefCell::default(),
@@ -162,6 +164,8 @@ impl Runtime {
                 local_tasks: RefCell::new(None),
                 #[cfg(feature = "native")]
                 native: RefCell::new(None),
+                #[cfg(all(feature = "web", target_arch = "wasm32"))]
+                web: RefCell::new(None),
                 frames: RefCell::new((IdSet::default(), std::time::Duration::ZERO)),
                 motion: Cell::new(Default::default()),
                 wakeups: RefCell::new(IdMap::default()),

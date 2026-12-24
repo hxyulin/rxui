@@ -6,7 +6,9 @@ use std::{
     },
 };
 
-type IdlePage = (wgpu::Buffer, Staging, Vec<(u64, wgpu::BindGroup)>);
+use crate::data_texture::DataStorage;
+
+type IdlePage = (DataStorage, Staging, Vec<(u64, wgpu::BindGroup)>);
 
 /// CPU side of a page.
 #[derive(Debug, Default)]
@@ -14,7 +16,7 @@ pub(crate) struct Staging {
     pub(crate) bytes: Vec<u8>,
     /// What the buffer starts with.
     pub(crate) uploaded: Vec<u8>,
-    /// The whole buffer as points, for shaders that read storage.
+    /// The whole page as points, for shaders that read them.
     points: Option<wgpu::BindGroup>,
     /// Set for a buffer that is written in place: whether it is mapped now.
     mapped: Option<Arc<AtomicBool>>,
@@ -68,7 +70,7 @@ pub(crate) const IDLE_RECORDINGS: u64 = 120;
 /// Completed upload pages with their CPU staging, most recently returned last.
 #[derive(Debug, Default)]
 pub(crate) struct IdlePages {
-    pages: Vec<(wgpu::Buffer, Staging)>,
+    pages: Vec<(DataStorage, Staging)>,
     // Parallel to pages; binding retention follows the same lease and expiry.
     clip_bindings: Vec<Vec<(u64, wgpu::BindGroup)>>,
     created: u64,
@@ -81,7 +83,7 @@ pub(crate) struct IdlePages {
     recordings: u64,
 }
 impl std::ops::Deref for IdlePages {
-    type Target = [(wgpu::Buffer, Staging)];
+    type Target = [(DataStorage, Staging)];
     fn deref(&self) -> &Self::Target {
         &self.pages
     }
@@ -93,15 +95,14 @@ impl IdlePages {
         self.returned.push(self.recordings);
     }
     // Prefers the most recently returned page so surplus pages stay idle and age out.
-    fn take(&mut self, length: u64) -> Option<IdlePage> {
-        let index = self
-            .pages
-            .iter()
-            .rposition(|(b, s)| b.size() >= length && s.available())?;
+    fn take(&mut self, length: u64, texture: bool) -> Option<IdlePage> {
+        let index = self.pages.iter().rposition(|(p, s)| {
+            p.size() >= length && s.available() && p.as_buffer().is_none() == texture
+        })?;
         self.reused += 1;
         self.returned.remove(index);
-        let (buffer, bytes) = self.pages.remove(index);
-        Some((buffer, bytes, self.clip_bindings.remove(index)))
+        let (storage, bytes) = self.pages.remove(index);
+        Some((storage, bytes, self.clip_bindings.remove(index)))
     }
     fn finish_recording(&mut self) {
         self.recordings += 1;
@@ -126,7 +127,7 @@ impl IdlePages {
 
 #[derive(Debug)]
 struct Page {
-    buffer: wgpu::Buffer,
+    storage: DataStorage,
     staging: Staging,
     clip_bindings: Vec<(u64, wgpu::BindGroup)>,
     pool: UploadPool,
@@ -266,6 +267,11 @@ mod tests {
         });
     }
 }
+impl Page {
+    fn buffer(&self) -> &wgpu::Buffer {
+        (self.storage.as_buffer()).expect("only points are in textures")
+    }
+}
 impl Drop for Page {
     fn drop(&mut self) {
         // The GPU reads a buffer that was written. It maps again when the GPU is done.
@@ -273,12 +279,12 @@ impl Drop for Page {
             && !self.staging.available()
         {
             let mapped = mapped.clone();
-            (self.buffer).map_async(wgpu::MapMode::Write, .., move |result| {
+            (self.buffer()).map_async(wgpu::MapMode::Write, .., move |result| {
                 mapped.store(result.is_ok(), Ordering::Release);
             });
         }
         self.pool.lock().unwrap_or_else(|e| e.into_inner()).push((
-            self.buffer.clone(),
+            self.storage.clone(),
             std::mem::take(&mut self.staging),
             std::mem::take(&mut self.clip_bindings),
         ));
@@ -377,7 +383,7 @@ impl DrawUploads {
     ) -> (wgpu::Buffer, std::ops::Range<u64>) {
         let (page, start) = self.reserve(graphics, DRAWS, bytes.len() as u64, alignment);
         page.staging.bytes.extend_from_slice(bytes);
-        (page.buffer.clone(), start..start + bytes.len() as u64)
+        (page.buffer().clone(), start..start + bytes.len() as u64)
     }
     /// Appends the glyphs of a small text to one stream of pages, and a copy of `draw` for
     /// each to another. Both have the same record size, and nothing else goes there, so a
@@ -391,14 +397,14 @@ impl DrawUploads {
         let length = (glyphs.len() * N) as u64;
         let (page, start) = self.reserve(graphics, GLYPHS, length, N as u64);
         page.staging.bytes.extend_from_slice(glyphs.as_flattened());
-        let glyph_buffer = page.buffer.clone();
+        let glyph_buffer = page.buffer().clone();
         let (page, same) = self.reserve(graphics, GLYPH_DRAWS, length, N as u64);
         debug_assert_eq!(start, same);
         for _ in glyphs {
             page.staging.bytes.extend_from_slice(draw);
         }
         let first = (start / N as u64) as u32;
-        ([glyph_buffer, page.buffer.clone()], first)
+        ([glyph_buffer, page.buffer().clone()], first)
     }
     /// Appends points in two parts. Returns a page of points and the index of the first one.
     pub(crate) fn append_points(
@@ -407,13 +413,13 @@ impl DrawUploads {
         points: [&[crate::Point2D]; 2],
     ) -> Result<PointPage, crate::Error> {
         let limits = graphics.device().limits();
-        let limit = (limits.max_buffer_size).min(limits.max_storage_buffer_binding_size) & !7;
+        let limit = crate::points::max_bytes(graphics, &limits) & !7;
         let length = 8 * points.iter().map(|part| part.len() as u64).sum::<u64>();
         if length > limit {
             return Err(crate::Error::PointBufferTooLarge);
         }
         let (page, start) = self.reserve(graphics, POINTS, length, 8);
-        let size = page.buffer.size().min(limit);
+        let size = page.storage.size().min(limit);
         if start + length > size {
             return Err(crate::Error::PointBufferTooLarge);
         }
@@ -422,19 +428,9 @@ impl DrawUploads {
                 .bytes
                 .extend_from_slice(bytemuck::cast_slice(part));
         }
-        let group = page.staging.points.get_or_insert_with(|| {
-            (graphics.device()).create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("RXUI drawing uploaded points"),
-                layout: &crate::points::layout(graphics.device()),
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &page.buffer,
-                        offset: 0,
-                        size: std::num::NonZero::new(size),
-                    }),
-                }],
-            })
+        let (storage, points) = (&page.storage, &mut page.staging.points);
+        let group = points.get_or_insert_with(|| {
+            crate::points::bind(graphics, "RXUI drawing uploaded points", storage, size)
         });
         Ok(PointPage {
             group: group.clone(),
@@ -453,48 +449,59 @@ impl DrawUploads {
         if self.open[content].is_none_or(|open| {
             let p = &self.pages[open];
             (p.staging.bytes.len() as u64).div_ceil(alignment) * alignment + length
-                > p.buffer.size()
+                > p.storage.size()
         }) {
             let mut pool = graphics
                 .upload_pool
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let (buffer, mut storage, clip_bindings) = pool.take(length).unwrap_or_else(|| {
+            let texture = content == POINTS && graphics.data_textures();
+            let idle = pool.take(length, texture);
+            let (storage, mut staging, clip_bindings) = idle.unwrap_or_else(|| {
                 pool.created += 1;
-                let mapped = graphics.writes_in_place();
+                let mapped = graphics.writes_in_place() && !texture;
                 let limits = graphics.device().limits();
-                let storage = if limits.max_storage_buffers_per_shader_stage > 0 {
-                    wgpu::BufferUsages::STORAGE
+                // Rounded up, so that a page still fits when its content grows a little.
+                let size = length.max(PAGE_BYTES).next_power_of_two();
+                let label = "RXUI drawing draw upload page";
+                let storage = if texture {
+                    let size = size.min(crate::points::max_bytes(graphics, &limits));
+                    let format = crate::points::TEXELS;
+                    DataStorage::Texture(DataStorage::texture(graphics, label, format, size))
                 } else {
-                    wgpu::BufferUsages::empty()
+                    let storage = if limits.max_storage_buffers_per_shader_stage > 0 {
+                        wgpu::BufferUsages::STORAGE
+                    } else {
+                        wgpu::BufferUsages::empty()
+                    };
+                    DataStorage::Buffer(graphics.device().create_buffer(&wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size: size.min(limits.max_buffer_size),
+                        usage: wgpu::BufferUsages::VERTEX
+                            | wgpu::BufferUsages::UNIFORM
+                            | storage
+                            | if mapped {
+                                wgpu::BufferUsages::MAP_WRITE
+                            } else {
+                                wgpu::BufferUsages::COPY_DST
+                            },
+                        mapped_at_creation: mapped,
+                    }))
                 };
-                let buffer = graphics.device().create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("RXUI drawing draw upload page"),
-                    // Rounded up, so that a page still fits when its content grows a little.
-                    size: (length.max(PAGE_BYTES).next_power_of_two()).min(limits.max_buffer_size),
-                    usage: wgpu::BufferUsages::VERTEX
-                        | wgpu::BufferUsages::UNIFORM
-                        | storage
-                        | if mapped {
-                            wgpu::BufferUsages::MAP_WRITE
-                        } else {
-                            wgpu::BufferUsages::COPY_DST
-                        },
-                    mapped_at_creation: mapped,
-                });
+                let capacity = storage.size() as usize;
                 let staging = Staging {
-                    bytes: Vec::with_capacity(buffer.size() as usize),
-                    uploaded: Vec::with_capacity(if mapped { 0 } else { buffer.size() as usize }),
+                    bytes: Vec::with_capacity(capacity),
+                    uploaded: Vec::with_capacity(if mapped { 0 } else { capacity }),
                     points: None,
                     mapped: mapped.then(|| Arc::new(AtomicBool::new(true))),
                 };
-                (buffer, staging, Vec::new())
+                (storage, staging, Vec::new())
             });
-            storage.bytes.clear();
+            staging.bytes.clear();
             self.pages.push(Page {
-                staging: storage,
+                staging,
                 clip_bindings,
-                buffer,
+                storage,
                 pool: graphics.upload_pool.clone(),
             });
             self.open[content] = Some(self.pages.len() - 1);
@@ -541,13 +548,13 @@ impl DrawUploads {
         profiling::scope!("rxui_draw::upload_instances");
         for page in &mut self.pages {
             let staging = &mut page.staging;
-            if let Some(mapped) = &staging.mapped {
-                let mut target = (page.buffer.get_mapped_range_mut(..)).expect("a mapped page");
+            if let (Some(mapped), DataStorage::Buffer(buffer)) = (&staging.mapped, &page.storage) {
+                let mut target = (buffer.get_mapped_range_mut(..)).expect("a mapped page");
                 target
                     .slice(..staging.bytes.len())
                     .copy_from_slice(&staging.bytes);
                 drop(target);
-                page.buffer.unmap();
+                buffer.unmap();
                 mapped.store(false, Ordering::Release);
                 continue;
             }
@@ -556,7 +563,7 @@ impl DrawUploads {
                 continue;
             }
             let bytes = &staging.bytes[changed.clone()];
-            queue.write_buffer(&page.buffer, changed.start as u64, bytes);
+            page.storage.write(queue, changed.start as u64, bytes);
             // The next recording clears `bytes`.
             std::mem::swap(&mut staging.bytes, &mut staging.uploaded);
         }
@@ -581,7 +588,7 @@ pub struct UploadStats {
     pub clip_bindings_created: u64,
     /// Pages currently retained in the idle pool.
     pub idle_pages: usize,
-    /// Sum of idle page GPU buffer sizes in bytes (logical allocation sizes).
+    /// Sum of idle page GPU sizes in bytes (logical allocation sizes).
     pub idle_buffer_bytes: u64,
     /// Sum of idle CPU staging vector capacities in bytes.
     pub idle_staging_capacity_bytes: usize,
@@ -602,7 +609,7 @@ impl crate::GraphicsContext {
             pages_released: pool.released,
             clip_bindings_created: pool.clip_bindings_created,
             idle_pages: pool.pages.len(),
-            idle_buffer_bytes: pool.pages.iter().map(|(buffer, _)| buffer.size()).sum(),
+            idle_buffer_bytes: pool.pages.iter().map(|(page, _)| page.size()).sum(),
             idle_staging_capacity_bytes: pool
                 .pages
                 .iter()

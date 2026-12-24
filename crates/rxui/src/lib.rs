@@ -59,7 +59,7 @@
 //! | `image-decoding` | PNG and JPEG |
 //! | `devtools` | The inspector and the connection for the `rxui` command |
 //! | `hot-reload` | Edits to a running application; `rxui dev` turns it on |
-//! | `web` | Experimental: one view on a WebGPU canvas |
+//! | `web`, `webgl` | Experimental: one view on a WebGPU canvas, and WebGL2 where there is no WebGPU |
 //! | `gles`, `native-docking` | The GLES backend, and dragging dock tabs between windows |
 //! | `accessibility`, `tasks` | These parts of `native` for your own host |
 //!
@@ -377,13 +377,15 @@ pub use standard::{Table, TableColumn, TableResizeEvent, TableSort, table, table
 pub use tabs::{
     Tab, TabActivation, TabChangeEvent, TabCloseEvent, TabContentPolicy, Tabs, tab, tabs,
 };
+#[cfg(all(feature = "tasks", not(target_arch = "wasm32")))]
+pub use tasks::ThreadPoolExecutor;
+#[cfg(all(feature = "tasks", any(feature = "web", not(target_arch = "wasm32"))))]
+pub use tasks::sleep;
 #[cfg(feature = "tasks")]
 pub use tasks::{
     BackgroundFuture, BlockingJob, LocalFuture, LocalTask, LocalTaskExecutor, SpawnError, Task,
     TaskError, TaskExecutor, TaskResult, TaskScope,
 };
-#[cfg(all(feature = "tasks", not(target_arch = "wasm32")))]
-pub use tasks::{ThreadPoolExecutor, sleep};
 #[cfg(feature = "layout")]
 pub use testing::{FixedMeasure, TestUi};
 #[cfg(feature = "layout")]

@@ -1103,7 +1103,6 @@ fn session_clips_restore_after_pass_raw_custom_and_nested_scope_access() {
                                         ),
                                         2 => {
                                             p.as_wgpu().set_bind_group(1, &group, &[0]);
-                                            p.as_wgpu().set_vertex_buffer(1, g.no_clip().slice(..));
                                             p.as_wgpu().set_scissor_rect(0, 0, 1, 1);
                                         }
                                         _ => other_brush.bind(p),
@@ -1114,9 +1113,8 @@ fn session_clips_restore_after_pass_raw_custom_and_nested_scope_access() {
                                 // and translucent order across clip transitions.
                                 for j in 0..2 {
                                     if !disrupt {
-                                        // Reference explicitly binds both clip interfaces
-                                        // for every draw, independently of Session caching.
-                                        s.pass().bind_clip(1);
+                                        // Reference explicitly binds the clips for
+                                        // every draw, independently of Session caching.
                                         s.pass().bind_rounded_clips();
                                     }
                                     let x = (phase * 16 + i * 3 + j) as f32;

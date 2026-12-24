@@ -5,15 +5,11 @@ struct Output {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) @interpolate(flat) kind: f32,
-    @location(3) clip: vec4<f32>,
-    @location(4) @interpolate(flat) clip_radii: vec4<f32>,
-    @location(5) @interpolate(flat) mask_color_glyphs: f32,
+    @location(3) @interpolate(flat) mask_color_glyphs: f32,
 };
 @vertex fn vertex_main(@builtin(vertex_index) index: u32,
     @location(0) rect: vec4<f32>, @location(1) uv: vec4<f32>, @location(2) kind: vec4<u32>,
-    @location(3) origin_axis_x: vec4<f32>, @location(4) axis_y: vec4<f32>, @location(5) color: vec4<f32>,
-    @location(6) clip_axes: vec4<f32>, @location(7) clip_offset_half: vec4<f32>,
-    @location(8) clip_radii: vec4<f32>) -> Output {
+    @location(3) origin_axis_x: vec4<f32>, @location(4) axis_y: vec4<f32>, @location(5) color: vec4<f32>) -> Output {
     let corners = array(vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 0.0),
                         vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
     let corner = corners[index];
@@ -28,8 +24,6 @@ struct Output {
     output.color = select(color, vec4(span.rgb, span.a * color.a), kind.w != 0u && axis_y.z == 0.0);
     output.kind = f32(kind.x);
     output.mask_color_glyphs = axis_y.w;
-    output.clip = clip_varying(destination, clip_axes, clip_offset_half);
-    output.clip_radii = clip_radii;
     return output;
 }
 // Bit-exact `unpack2x16float` without Naga's SHADER_FLOAT16_IN_FLOAT32
