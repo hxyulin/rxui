@@ -79,10 +79,11 @@ window or finishing the dialog restores RXUI command routing.
 ## Clipboard and desktop launch
 
 `cx.read_clipboard_text()` and `cx.write_clipboard_text(text)` are synchronous,
-fallible native text operations. A failure is `ApplicationError::Clipboard`. Code that also
-runs in a browser reads with `cx.request_clipboard_text()`, which returns a future. They use the same persistent clipboard owner as
-input Copy/Cut/Paste. Clipboard borrows end before controlled text-change callbacks,
-so those callbacks may safely access the public clipboard API.
+fallible native text operations. A failure is `ApplicationError::Clipboard`. They use the
+same persistent clipboard owner as input Copy/Cut/Paste. Clipboard borrows end before
+controlled text-change callbacks, so those callbacks may safely access the public clipboard
+API. Code that also runs in a browser reads with `cx.request_clipboard_text()`, which returns
+a future.
 
 `cx.open_url(url, completion)`, `open_file(path, completion)` and
 `reveal_file(path, completion)` return `Result<Task, ApplicationError>` and run on
