@@ -18,6 +18,8 @@ version may contain breaking changes. The independently versioned
 - Typed drag and drop between elements of a window: `Element::on_drag_start`,
   `on_drag_over`, `on_drag_leave`, `on_drop` and `on_drag_end`, with `drag_preview`
   and scrolling near the edge of a scroll area.
+- A dock header dragged near an edge scrolls an overflowing header strip, or a dock
+  smaller than its panes, and the drop target follows.
 - `PointerButton::Back` and `PointerButton::Forward`.
 - Expand and Collapse accessibility actions on every activatable element with an
   expanded state, including selects, comboboxes and disclosures.

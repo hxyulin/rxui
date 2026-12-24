@@ -1,6 +1,7 @@
 //! One element drag per placement. While a drag is active it takes every pointer
 //! event before ordinary routing, so its source may be removed or scrolled away.
 //! Ordinary pointer moves only check that no gesture is held.
+//! Scrolling near an edge is shared with dock header drags.
 use super::{animation_dispatch::FrameRequest, *};
 use crate::{
     DragEndEvent, DragLeaveEvent, DragStartEvent, KeyEvent, KeyboardKey, Listener, PointerButton,
@@ -18,6 +19,8 @@ pub(super) struct State {
     gesture: Option<Box<Gesture>>,
     /// Listeners of a cancelled drag, delivered by the next flush.
     ended: Vec<Ended>,
+    /// Scrolling by the active element or dock header drag; only one can be active.
+    scroll: Option<EdgeScroll>,
 }
 enum Gesture {
     /// A press on a source that has not moved far enough yet.
@@ -34,7 +37,6 @@ struct Drag {
     inside: bool,
     target: Option<Target>,
     accepted: bool,
-    scroll: Option<EdgeScroll>,
     /// Geometry the target was found in.
     revision: (u64, u64),
 }
@@ -76,6 +78,7 @@ impl State {
         let Some(Gesture::Active(drag)) = self.gesture.take().map(|g| *g) else {
             return false;
         };
+        self.scroll = None;
         self.ended.push(Ended {
             target: drag.target,
             end: drag.end,
@@ -92,7 +95,7 @@ impl Ui {
         self.input.drag.active().is_some()
     }
     pub(super) fn drag_scrolling(&self) -> bool {
-        self.input.drag.active().is_some_and(|d| d.scroll.is_some())
+        self.input.drag.scroll.is_some()
     }
     /// Where a drag preview belongs, while a drag is in the window.
     pub(super) fn drag_position(&self) -> Option<[f32; 2]> {
@@ -229,7 +232,6 @@ impl Ui {
             inside: true,
             target: None,
             accepted: false,
-            scroll: None,
             revision: self.drag_revision(),
         })));
         *changed = true;
@@ -264,7 +266,10 @@ impl Ui {
             }
             current = self.nodes[&id].parent;
         }
-        let scroll = self.edge_velocity();
+        let scroll = self
+            .drag_position()
+            .and_then(|point| self.edge_velocity(point, |_| true));
+        self.set_edge_scroll(scroll);
         let properties = current.and_then(|id| self.drag_properties(id));
         let over = properties.and_then(|p| p.over(kind)).cloned();
         let droppable = properties.is_some_and(|p| p.drop(kind).is_some());
@@ -272,18 +277,8 @@ impl Ui {
             id,
             leave: properties.and_then(|p| p.leave.clone()),
         });
-        let request = &self.runtime;
         let drag = self.input.drag.active_mut().unwrap();
         drag.revision = revision;
-        drag.scroll = scroll.map(|(id, velocity)| match drag.scroll.take() {
-            Some(old) if old.id == id => EdgeScroll { velocity, ..old },
-            _ => EdgeScroll {
-                id,
-                velocity,
-                last: None,
-                _frame: FrameRequest::new(request),
-            },
-        });
         let old = std::mem::replace(&mut drag.target, next);
         let before = (old.as_ref().map(|t| t.id), drag.accepted);
         drag.accepted = droppable;
@@ -395,14 +390,17 @@ impl Ui {
         self.input.modifiers = modifiers;
         Ok(Some(self.drag_over(runtime)?))
     }
-    /// The innermost scroll area under the pointer that is near an edge with more
-    /// content behind it.
-    fn edge_velocity(&self) -> Option<(ElementId, [f32; 2])> {
-        let point = self.drag_position()?;
+    /// The innermost `eligible` scroll area under `point` that is near an edge with
+    /// more content behind it, and how fast a drag held there scrolls it.
+    pub(super) fn edge_velocity(
+        &self,
+        point: [f32; 2],
+        eligible: impl Fn(ElementId) -> bool,
+    ) -> Option<(ElementId, [f32; 2])> {
         let mut current = self.wheel_target(point);
         while let Some(id) = current {
             let node = &self.nodes[&id];
-            if let Some(axes) = node.element.scroll {
+            if let Some(axes) = node.element.scroll.filter(|_| eligible(id)) {
                 let allowed = axes.allowed();
                 let area = node.bounds.intersection(node.clip_bounds);
                 let start = [area.x, area.y];
@@ -433,34 +431,50 @@ impl Ui {
         }
         None
     }
-    /// Once per preparation: scrolls near an edge and follows moved content.
-    pub(super) fn advance_drag(&mut self, runtime: &mut Runtime) -> Result<(), UiError> {
-        if !self.drag_active() || !self.geometry_ready {
-            return Ok(());
-        }
-        // A smooth scroll may have set it.
-        self.hovered = None;
+    /// Starts, redirects or ends scrolling by the drag in progress.
+    pub(super) fn set_edge_scroll(&mut self, scroll: Option<(ElementId, [f32; 2])>) {
+        let request = &self.runtime;
+        let state = &mut self.input.drag;
+        state.scroll = scroll.map(|(id, velocity)| match state.scroll.take() {
+            Some(old) if old.id == id => EdgeScroll { velocity, ..old },
+            _ => EdgeScroll {
+                id,
+                velocity,
+                last: None,
+                _frame: FrameRequest::new(request),
+            },
+        });
+    }
+    /// Once per preparation: moves the area scrolled by a drag held near its edge.
+    fn advance_edge_scroll(&mut self) -> Result<(), UiError> {
         let (now, in_frame) = self.frame_time();
-        let mut step = None;
         if in_frame
-            && let Some(scroll) = self
-                .input
-                .drag
-                .active_mut()
-                .and_then(|drag| drag.scroll.as_mut())
+            && let Some(scroll) = &mut self.input.drag.scroll
             && let Some(last) = scroll.last.replace(now)
         {
             // A late frame must not jump over the content.
             let time = now.saturating_sub(last).as_secs_f32().min(0.1);
-            step = Some((scroll.id, scroll.velocity.map(|v| v * time)));
+            let (id, delta) = (scroll.id, scroll.velocity.map(|v| v * time));
+            if let Some(node) = self.nodes.get(&id) {
+                let offset = node.scroll_offset;
+                self.cancel_scroll_motion(id);
+                self.set_scroll_offset(id, [offset[0] + delta[0], offset[1] + delta[1]])?;
+            }
         }
-        if let Some((id, delta)) = step
-            && let Some(node) = self.nodes.get(&id)
-        {
-            let offset = node.scroll_offset;
-            self.cancel_scroll_motion(id);
-            self.set_scroll_offset(id, [offset[0] + delta[0], offset[1] + delta[1]])?;
+        Ok(())
+    }
+    /// Once per preparation: scrolls near an edge and follows moved content. A dock
+    /// header drag finds its destination again after layout.
+    pub(super) fn advance_drag(&mut self, runtime: &mut Runtime) -> Result<(), UiError> {
+        if !self.geometry_ready {
+            return Ok(());
         }
+        self.advance_edge_scroll()?;
+        if !self.drag_active() {
+            return Ok(());
+        }
+        // A smooth scroll may have set it.
+        self.hovered = None;
         if self
             .input
             .drag

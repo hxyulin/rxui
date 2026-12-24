@@ -137,7 +137,7 @@ fn transition(element: &Element) -> Option<Transition> {
 impl Ui {
     /// Whether retained motion is in flight: a paint transition, a focus ring fade,
     /// an overlay entering or exiting, a smooth scroll, or a drag
-    /// held near the edge of a scroll area. Hosts keep scheduling frames, calling
+    /// held near the edge of a scroll area or dock. Hosts keep scheduling frames, calling
     /// `Runtime::begin_frame` and preparing, while this holds; it becomes false
     /// once everything has settled. `Runtime::animation_frame_requested` includes it.
     pub fn is_animating(&self) -> bool {

@@ -114,8 +114,8 @@ keep their minima, and dividers without room to move are read-only. The wheel sc
 a panel's own content first and then the dock. Keyboard focus and accepted drops
 reveal their target. Dividers, header drags and drop zones use the scrolled positions,
 and a drop zone covers only the visible part of its pane. Scrolling during a header
-drag brings other panes under the pointer; a drag held at the edge does not scroll by
-itself. The dock shows no scrollbars. Its root element is the scroll viewport, so
+drag brings other panes under the pointer, and a drag held
+[near an edge](#scrolling-during-a-drag) scrolls by itself. The dock shows no scrollbars. Its root element is the scroll viewport, so
 `dock.into_element().scroll_handle(handle)` binds a `ScrollHandle` to add a
 `scrollbar` or to scroll from code. Invalid minima/thickness produce `UiError::InvalidDockConfiguration`
 during preparation, including for a single-group tree; the description can be
@@ -189,9 +189,18 @@ The stock gesture operates within one `Ui`, including explicitly bound regions.
 It does not pick/drop panels through keyboard accessibility actions or automatically
 coordinate native cross-window drag sessions.
 Ordinary tab keyboard behavior remains available, and application buttons/commands
-can expose checked reorder/move/split operations. Overflowing header strips retain
-their existing wheel scrolling; stationary edge autoscroll and drag ghosts are
-separate interaction polish.
+can expose checked reorder/move/split operations. The dragged header has no ghost
+under the pointer.
+
+### Scrolling during a drag
+
+A header held within 32 units of an edge scrolls what is under the pointer, faster
+closer to the edge: an overflowing header strip, or a dock smaller than its panes.
+The drop target and its preview follow the moving content. Scrolling stops at the end,
+when the pointer moves away or leaves the window, and when the drag ends. The content
+of panels does not scroll. Only docks the panel can be dropped into scroll. This is
+the scrolling of [typed drag and drop](interaction.md#drag-and-drop-between-elements), and frames are requested only
+while something moves.
 
 `Dock::on_context_menu` receives header secondary-click and keyboard requests with
 group, panel and logical position, without changing selection or starting a drag.

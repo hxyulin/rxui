@@ -170,7 +170,7 @@ impl Ui {
     }
     pub(super) fn cancel_capture(&mut self, reason: PointerCancelReason) {
         self.cancel_drag();
-        self.dock_drag = None;
+        self.end_dock_drag();
         self.dock_release = None;
         let Some(capture) = self.input.capture else {
             return;
@@ -717,6 +717,7 @@ impl Ui {
                 drag.inside = false;
                 drag.preview.take().is_some()
             });
+            self.set_edge_scroll(None);
             self.hovered = None;
             self.leave_links();
             let left = self.update_hover(runtime, None)? | self.leave_drag(runtime)?;

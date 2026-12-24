@@ -28,6 +28,19 @@ fn move_to(r: &mut Runtime, ui: &mut Ui, point: [f32; 2]) -> DockDropPreview {
     assert!(ui.pointer(r, PointerEvent::Moved(point)).unwrap());
     ui.dock_drag().unwrap().preview.unwrap()
 }
+fn escape(r: &mut Runtime, ui: &mut Ui) {
+    ui.key(
+        r,
+        KeyEvent {
+            key: KeyboardKey::Escape,
+            physical_key: Default::default(),
+            modifiers: Modifiers::default(),
+            pressed: true,
+            repeat: false,
+        },
+    )
+    .unwrap();
+}
 fn drops(r: &mut Runtime, e: &Entity<Workspace>) -> Vec<DockEvent> {
     r.update(|cx| {
         e.read(cx)
@@ -725,4 +738,131 @@ fn a_dock_below_its_minimum_scrolls_and_keeps_dividers_focus_and_drops_working()
     prepare(&mut r, &mut ui);
     let dock = ui.elements().find(|e| e.key == Some(&key("dock"))).unwrap();
     assert_eq!(dock.scroll_range, [0., 0.]);
+}
+#[test]
+fn a_header_held_near_an_edge_scrolls_the_dock_and_retargets_until_the_end() {
+    use std::time::Duration;
+    const VIEWPORT: [f32; 2] = [800., 150.];
+    let (mut r, e, mut ui, _, output) = setup();
+    let mut time = 0;
+    let mut frame = |r: &mut Runtime, ui: &mut Ui| {
+        time += 16;
+        r.begin_frame(Duration::from_millis(time));
+        ui.prepare(r, VIEWPORT, &mut Measure).unwrap();
+    };
+    let offset = |ui: &Ui| {
+        ui.elements()
+            .find(|e| e.key == Some(&key("dock")))
+            .unwrap()
+            .scroll_offset[1]
+    };
+    frame(&mut r, &mut ui);
+    let strip = middle(ui.element(header(&ui, "editor")).unwrap().bounds);
+    // The held point is over the lower pane's header strip, and over the center of
+    // its body once the dock has scrolled. The document there also scrolls, but its
+    // content must stay still.
+    start(&mut r, &mut ui, "preview");
+    let held = [middle(body(&ui, "output"))[0], 125.];
+    ui.pointer(&mut r, PointerEvent::Moved([held[0], 70.]))
+        .unwrap();
+    // Theme transitions of the pressed header end first.
+    for _ in 0..30 {
+        frame(&mut r, &mut ui);
+    }
+    assert!(!ui.is_animating(), "nothing scrolls away from the edges");
+    ui.pointer(&mut r, PointerEvent::Moved(held)).unwrap();
+    assert!(ui.is_animating() && r.animation_frame_requested());
+    let target = |ui: &Ui| ui.dock_drag().unwrap().preview.unwrap();
+    assert!(target(&ui).insertion);
+    for _ in 0..4 {
+        frame(&mut r, &mut ui);
+    }
+    assert!((1. ..58.).contains(&offset(&ui)), "{}", offset(&ui));
+    for _ in 0..30 {
+        frame(&mut r, &mut ui);
+    }
+    assert_eq!(offset(&ui), 58.);
+    assert!(!ui.is_animating() && !r.animation_frame_requested());
+    assert!(!target(&ui).insertion, "the target follows the content");
+    assert_eq!(
+        target(&ui).target,
+        DockDropTarget::Tab {
+            group: output,
+            index: 1
+        }
+    );
+    assert!(
+        ui.elements()
+            .all(|e| e.key == Some(&key("dock")) || e.scroll_offset == [0.; 2])
+    );
+    // Leaving the window, and Escape, stop scrolling back up.
+    let top = [held[0], 4.];
+    ui.pointer(&mut r, PointerEvent::Moved(top)).unwrap();
+    assert!(ui.is_animating());
+    ui.pointer(&mut r, PointerEvent::Left).unwrap();
+    assert!(!ui.is_animating() && !r.animation_frame_requested());
+    ui.pointer(&mut r, PointerEvent::Moved(top)).unwrap();
+    assert!(ui.is_animating());
+    escape(&mut r, &mut ui);
+    assert!(ui.dock_drag().is_none());
+    assert!(!ui.is_animating() && !r.animation_frame_requested());
+    frame(&mut r, &mut ui);
+    assert_eq!(offset(&ui), 58.);
+    // A release ends it too.
+    start(&mut r, &mut ui, "output");
+    ui.pointer(&mut r, PointerEvent::Moved([strip[0], 4.]))
+        .unwrap();
+    assert!(ui.is_animating());
+    ui.pointer(&mut r, PointerEvent::Released([strip[0], 4.]))
+        .unwrap();
+    assert!(!ui.is_animating() && !r.animation_frame_requested());
+    assert!(r.update(|cx| e.read(cx).tree.group_for(&key("output")).is_some()));
+}
+#[test]
+fn a_header_held_near_the_end_of_an_overflowing_strip_scrolls_it() {
+    use std::time::Duration;
+    let mut tree = DockTree::from_panels((0..12).map(|i| format!("panel {i}"))).unwrap();
+    let group = tree.root().id();
+    tree.select(group, &key("panel 0")).unwrap();
+    struct Strip(DockTree);
+    impl View for Strip {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            dock(&self.0, |key| {
+                dock_panel(format!("{key:?}"), label("Content"))
+            })
+            .on_event(cx.listener(|s, e: &DockEvent, _| {
+                s.0.apply(e).unwrap();
+            }))
+        }
+    }
+    let mut r = Runtime::new();
+    let e = r.update(|cx| cx.new(|_| Strip(tree)));
+    let mut ui = Ui::new(&mut r, e.clone()).unwrap();
+    let mut time = 0;
+    let mut frame = |r: &mut Runtime, ui: &mut Ui| {
+        time += 16;
+        r.begin_frame(Duration::from_millis(time));
+        ui.prepare(r, [400., 300.], &mut Measure).unwrap();
+    };
+    frame(&mut r, &mut ui);
+    let y = middle(ui.element(header(&ui, "panel 0")).unwrap().bounds)[1];
+    start(&mut r, &mut ui, "panel 0");
+    ui.pointer(&mut r, PointerEvent::Moved([396., y])).unwrap();
+    assert!(ui.is_animating());
+    for _ in 0..400 {
+        frame(&mut r, &mut ui);
+    }
+    assert!(!ui.is_animating(), "scrolling stops at the end");
+    let strip = ui.elements().find(|e| e.scroll_range[0] > 0.).unwrap();
+    assert_eq!(strip.scroll_offset, strip.scroll_range);
+    assert_eq!(
+        ui.dock_drag().unwrap().preview.unwrap().target,
+        DockDropTarget::Tab { group, index: 11 }
+    );
+    ui.pointer(&mut r, PointerEvent::Released([396., y]))
+        .unwrap();
+    assert_eq!(
+        r.update(|cx| e.read(cx).0.root().tabs().unwrap().panels().last().cloned()),
+        Some(key("panel 0"))
+    );
 }

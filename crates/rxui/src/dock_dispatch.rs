@@ -579,11 +579,49 @@ impl Ui {
                 });
         if !valid {
             self.cancel_capture(PointerCancelReason::TargetUnavailable);
-            self.dock_drag = None;
+            self.end_dock_drag();
             return;
         }
         let preview = drag.active.then(|| self.dock_destination(drag)).flatten();
+        let scroll = (drag.active && drag.inside)
+            .then(|| self.edge_velocity(self.input.position, |id| self.dock_scrolls(drag, id)))
+            .flatten();
         self.dock_drag.as_mut().unwrap().preview = preview;
+        self.set_edge_scroll(scroll);
+    }
+    /// Ends the gesture and the scrolling it caused.
+    pub(super) fn end_dock_drag(&mut self) -> Option<Box<Drag>> {
+        let drag = self.dock_drag.take()?;
+        self.set_edge_scroll(None);
+        Some(drag)
+    }
+    /// Whether `drag` scrolls `id` near its edge: the viewport or a header strip of a
+    /// dock it can drop into. Panel content stays still.
+    fn dock_scrolls(&self, drag: &Drag, id: ElementId) -> bool {
+        let root = match self.dock_metadata(id) {
+            Some(Metadata::Root(_)) => id,
+            _ => {
+                let strip = matches!(
+                    self.tab_properties(id),
+                    Some(crate::tabs::Properties::List { .. })
+                );
+                let Some(group) = self.nodes[&id].parent.filter(|_| strip) else {
+                    return false;
+                };
+                if !matches!(self.dock_metadata(group), Some(Metadata::Group(_))) {
+                    return false;
+                }
+                match self.dock_location(group) {
+                    Some((root, ..)) => root,
+                    None => return false,
+                }
+            }
+        };
+        root == drag.root
+            || drag.scope.is_some()
+                && self
+                    .dock_config(root)
+                    .is_some_and(|p| p.transfer_scope == drag.scope)
     }
     pub(super) fn dock_pointer(
         &mut self,
@@ -677,7 +715,7 @@ impl Ui {
         if kind == 2 && button == Some(PointerButton::Primary) {
             // Hit-test again at release; motion can be coalesced by the platform.
             let preview = drag.active.then(|| self.dock_destination(drag)).flatten();
-            let drag = self.dock_drag.take().unwrap();
+            let drag = self.end_dock_drag().unwrap();
             // Normal release ends our capture before any application callback,
             // including callbacks that return an access error.
             self.input.capture = None;
