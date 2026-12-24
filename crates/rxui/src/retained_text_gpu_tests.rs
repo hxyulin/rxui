@@ -174,10 +174,15 @@ fn retained_hud_glyphs_survive_changing_text_in_mixed_passes() {
     });
 }
 
-struct FixedLabels(usize);
-impl View for FixedLabels {
+struct ChangingLabels(usize);
+impl View for ChangingLabels {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let text = ["12.50", "Another text, too long for its label", "漢字 7"][self.0];
+        let text = [
+            "12.50",
+            "Another text, too long for its label",
+            "漢字 7",
+            "漢字 8",
+        ][self.0];
         let fixed = || label(text).size(90., 24.);
         column()
             .size(200., 160.)
@@ -187,23 +192,24 @@ impl View for FixedLabels {
             .child(fixed().text_align(TextAlign::End))
             .child(fixed().text_overflow(TextOverflow::Ellipsis))
             .child(fixed().padding(4.).clip())
-            .child(label(text).key("measured"))
+            .child(label(text).font_feature(*b"tnum", 1))
+            .child(label(text).width(90.).text_align(TextAlign::Center))
     }
 }
 #[test]
 #[ignore = "requires a GPU; run with -- --ignored"]
-fn a_new_text_in_a_fixed_size_paints_like_a_new_tree() {
+fn a_new_text_paints_like_a_new_tree() {
     let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
-    let mut changed = TestUi::new(&graphics, [200, 160], FixedLabels(0)).unwrap();
+    let mut changed = TestUi::new(&graphics, [200, 160], ChangingLabels(0)).unwrap();
     changed.painter_mut().fonts_mut().load_system_fonts();
     let mut before = changed.render().unwrap();
-    for text in [1, 2, 0] {
+    for text in [1, 2, 3, 0] {
         let root = changed.entity().clone();
         changed
             .runtime()
             .update(|cx| root.update(cx, |view, _| view.0 = text));
         let after = changed.render().unwrap();
-        let mut fresh = TestUi::new(&graphics, [200, 160], FixedLabels(text)).unwrap();
+        let mut fresh = TestUi::new(&graphics, [200, 160], ChangingLabels(text)).unwrap();
         fresh.painter_mut().fonts_mut().load_system_fonts();
         assert!(after != before, "text {text} painted nothing new");
         assert!(after == fresh.render().unwrap(), "text {text} differs");

@@ -11,6 +11,7 @@ use crate::{
     id::{IdMap, IdSet, next_runtime},
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     error::Error,
     fmt,
@@ -383,6 +384,8 @@ pub trait TextMeasure {
     }
     /// Changes when fonts or other external measurement inputs change.
     /// A new generation invalidates all text leaves; default zero means stable inputs.
+    /// Within one generation, equal requests must have equal sizes and baselines, because
+    /// `Ui` keeps the answers.
     fn generation(&self) -> u64 {
         0
     }
@@ -695,31 +698,77 @@ fn text(element: &Element) -> Option<&str> {
         _ => None,
     }
 }
-/// Whether the layout is the same for every text of a label. That holds for a fixed size
-/// in a flex container that cannot shrink it: layout then returns the size without
-/// measuring the text for it, and the only other use of a measurement, the smallest size
-/// to shrink to, does not apply. The layout keeps the outdated measurement, so a container that changes
-/// its display measures its children again.
-fn text_fits_any_layout(
-    taffy: &TaffyTree<ElementId>,
-    node: &Node,
-) -> Result<bool, taffy::TaffyError> {
-    if !matches!(
-        node.element.kind,
-        ElementKind::Label(_) | ElementKind::RichText(_)
-    ) {
-        return Ok(false);
+/// What layout asked about the text of a label, with the answers it used. A new text with
+/// the same answers has the same layout.
+#[derive(Default)]
+struct Measured {
+    /// Text revision and font generation of the answers.
+    source: (u64, u64),
+    answers: Vec<Answer>,
+    /// Layout used more answers than these.
+    incomplete: bool,
+}
+struct Answer {
+    width: TextWidth,
+    size: [f32; 2],
+    /// Whether layout used the width and the height; a stretched label has a given width.
+    used: [bool; 2],
+    /// The outer option is `None` if layout did not ask.
+    baseline: Option<Option<f32>>,
+}
+impl Measured {
+    /// One layout asks for a few widths; a window that is being resized adds more.
+    const KEPT: usize = 8;
+    /// Taffy keeps its own answers until a node is dirty, so a source may only change with
+    /// that, or by [`Self::adopt`].
+    fn renew(&mut self, source: (u64, u64)) {
+        if self.source != source {
+            self.source = source;
+            self.answers.clear();
+            self.incomplete = false;
+        }
     }
+    /// Takes over a revision that changes no measurement.
+    fn adopt(&mut self, old: u64, new: u64) {
+        if self.source.0 == old {
+            self.source.0 = new;
+        }
+    }
+    fn find(&mut self, width: TextWidth) -> Option<&mut Answer> {
+        self.answers.iter_mut().find(|a| a.width == width)
+    }
+    fn add(&mut self, answer: Answer) {
+        if let Some(old) = self.find(answer.width) {
+            old.used = [0, 1].map(|axis| old.used[axis] || answer.used[axis]);
+            old.baseline = old.baseline.or(answer.baseline);
+        } else if self.answers.len() < Self::KEPT {
+            self.answers.push(answer);
+        } else {
+            self.incomplete = true;
+        }
+    }
+}
+fn is_label(element: &Element) -> bool {
+    matches!(
+        element.kind,
+        ElementKind::Label(_) | ElementKind::RichText(_)
+    )
+}
+/// Whether the width and the height of a label are the same for every text. That holds for
+/// a fixed one in a flex container that cannot shrink it: the only other use of the
+/// measured size, the smallest size to shrink to, does not apply. The layout keeps the
+/// outdated measurement, so a container that changes its display measures its children
+/// again.
+fn fixed_axes(taffy: &TaffyTree<ElementId>, node: &Node) -> Result<[bool; 2], taffy::TaffyError> {
     let style = taffy.style(node.layout)?;
-    Ok(style.size.width.into_option().is_some()
-        && style.size.height.into_option().is_some()
-        && style.flex_shrink == 0.
+    let fixed = style.flex_shrink == 0.
         && style.flex_basis.is_auto()
         && style.aspect_ratio.is_none()
         && match taffy.parent(node.layout) {
             Some(parent) => taffy.style(parent)?.display == Display::Flex,
             None => false,
-        })
+        };
+    Ok([style.size.width, style.size.height].map(|size| fixed && size.into_option().is_some()))
 }
 fn rich_spans(
     element: &Element,
@@ -800,6 +849,7 @@ pub(crate) struct Node {
     needs_evaluation: bool,
     ancestors: Vec<crate::EntityId>,
     text_revision: u64,
+    measured: RefCell<Measured>,
     /// Changes to the owned description or its structural child list.
     semantic_revision: u64,
     parent: Option<ElementId>,
@@ -1218,6 +1268,8 @@ pub struct Ui {
     pub(crate) scroll_handle_nodes: Vec<ElementId>,
     composed_buttons: Vec<ElementId>,
     order_dirty: bool,
+    /// Labels with a new text that no layout has seen yet.
+    changed_labels: IdSet<ElementId>,
     active: bool,
     caret_visible: bool,
     theme: Theme,
@@ -1305,6 +1357,7 @@ impl Ui {
             scroll_handle_nodes: Vec::new(),
             composed_buttons: Vec::new(),
             order_dirty: true,
+            changed_labels: IdSet::default(),
             active: true,
             caret_visible: true,
             theme: Theme::default(),
@@ -1426,7 +1479,7 @@ impl Ui {
             || self.owner.dirty(runtime)?
             || self
                 .root
-                .is_some_and(|id| self.taffy.dirty(self.nodes[&id].layout).unwrap_or(true))
+                .is_some_and(|id| self.layout_stale(id).unwrap_or(true))
         {
             return Ok(true);
         }
@@ -1693,6 +1746,54 @@ impl Ui {
         self.needs_evaluation = false;
         Ok(())
     }
+    /// Whether the next preparation may lay out the root again.
+    fn layout_stale(&self, root: ElementId) -> Result<bool, UiError> {
+        Ok(!self.changed_labels.is_empty() || self.taffy.dirty(self.nodes[&root].layout)?)
+    }
+    /// Marks the layout of the labels with a new text stale, except where the text measures
+    /// the same as the old one in everything that layout used.
+    fn measure_changed_labels(&mut self, measurer: &mut impl TextMeasure) -> Result<(), UiError> {
+        let generation = measurer.generation();
+        for id in std::mem::take(&mut self.changed_labels) {
+            let Some(node) = self.nodes.get_mut(&id) else {
+                continue;
+            };
+            // Layout measures the text anyway, or the label is hidden.
+            if self.taffy.dirty(node.layout)? {
+                continue;
+            }
+            let fixed = fixed_axes(&self.taffy, node)?;
+            let mut measured = node.measured.take();
+            let mut same = !measured.incomplete
+                && (measured.answers.is_empty() || measured.source.1 == generation);
+            for old in &mut measured.answers {
+                if !same {
+                    break;
+                }
+                let request = TextRequest {
+                    width: old.width,
+                    ..node.text_request()
+                };
+                self.stats.measurements += 1;
+                // After an error, layout measures again and reports it.
+                same = measurer.measure(id, request).is_ok_and(|size| {
+                    let before = std::mem::replace(&mut old.size, size);
+                    (0..2).all(|i| fixed[i] || !old.used[i] || size[i] == before[i])
+                }) && old.baseline.is_none_or(|old| {
+                    measurer
+                        .text_baseline(id, request)
+                        .is_ok_and(|new| new == old)
+                });
+            }
+            if same {
+                measured.source = (node.text_revision, generation);
+            } else {
+                self.taffy.mark_dirty(node.layout)?;
+            }
+            *node.measured.get_mut() = measured;
+        }
+        Ok(())
+    }
     /// Lays out the root and every overlay whose layout is stale, or all of them, with
     /// the scrollbars and toolbar items that the resulting sizes call for.
     fn layout_roots(
@@ -1702,6 +1803,7 @@ impl Ui {
         all: bool,
         measurer: &mut impl TextMeasure,
     ) -> Result<LaidOut, UiError> {
+        self.measure_changed_labels(measurer)?;
         self.prepare_toolbars()?;
         let mut laid_out = self.layout_stale_roots(root, viewport, all, measurer)?;
         let mut pass = laid_out;
@@ -1786,6 +1888,7 @@ impl Ui {
         let nodes = &self.nodes;
         let mut error = None;
         let measurements = &mut self.stats.measurements;
+        let generation = measurer.generation();
         let mut captions = Vec::new();
         compute_layout(
             &mut self.taffy,
@@ -1889,45 +1992,69 @@ impl Ui {
                                     TextWidth::Available(value.max(0.))
                                 }
                             });
+                        // Taffy reads baselines of final layouts only.
+                        let wants_baseline = inputs.run_mode == taffy::RunMode::PerformLayout;
+                        let used = [known.width.is_none(), known.height.is_none()];
+                        let mut measured =
+                            is_label(&node.element).then(|| node.measured.borrow_mut());
+                        if let Some(measured) = &mut measured {
+                            measured.renew((node.text_revision, generation));
+                            if let Some(answer) = measured.find(width)
+                                && (answer.baseline.is_some() || !wants_baseline)
+                            {
+                                answer.used = [0, 1].map(|axis| answer.used[axis] || used[axis]);
+                                let size = answer.size;
+                                if wants_baseline {
+                                    let first = answer.baseline.flatten();
+                                    baseline = first.map(|first| (first, size[1]));
+                                }
+                                return Size {
+                                    width: known.width.unwrap_or(size[0]),
+                                    height: known.height.unwrap_or(size[1]),
+                                };
+                            }
+                        }
                         *measurements += 1;
                         let request = TextRequest {
                             text,
-                            font_size: node.font_size,
                             width,
-                            single_line: node.single_line(),
-                            style: &node.text_style,
-                            spans: &node.spans,
-                            revision: node.text_revision,
+                            ..node.text_request()
                         };
-                        match measurer.measure(*id, request) {
-                            Ok(size) if size.iter().all(|v| v.is_finite() && *v >= 0.) => {
-                                if caption {
-                                    captions.push((*id, size[1]));
-                                }
-                                // Taffy reads baselines of final layouts only.
-                                if inputs.run_mode == taffy::RunMode::PerformLayout {
-                                    match measurer.text_baseline(*id, request) {
-                                        Ok(first) => {
-                                            baseline = first.map(|first| (first, size[1]));
-                                        }
-                                        Err(e) => {
-                                            error.get_or_insert(e);
-                                        }
-                                    }
-                                }
-                                Size {
-                                    width: known.width.unwrap_or(size[0]),
-                                    height: known.height.unwrap_or(size[1]),
-                                }
+                        let answer = measurer.measure(*id, request).and_then(|size| {
+                            if size.iter().any(|v| !v.is_finite() || *v < 0.) {
+                                return Err(UiError::InvalidGeometry);
                             }
-                            Ok(_) => {
-                                error.get_or_insert(UiError::InvalidGeometry);
-                                Size::ZERO
-                            }
+                            let first = wants_baseline
+                                .then(|| measurer.text_baseline(*id, request))
+                                .transpose()?;
+                            Ok(Answer {
+                                width,
+                                size,
+                                used,
+                                baseline: first,
+                            })
+                        });
+                        let answer = match answer {
+                            Ok(answer) => answer,
                             Err(e) => {
+                                if let Some(measured) = &mut measured {
+                                    measured.incomplete = true;
+                                }
                                 error.get_or_insert(e);
-                                Size::ZERO
+                                return Size::ZERO;
                             }
+                        };
+                        let size = answer.size;
+                        baseline = answer.baseline.flatten().map(|first| (first, size[1]));
+                        if caption {
+                            captions.push((*id, size[1]));
+                        }
+                        if let Some(measured) = &mut measured {
+                            measured.add(answer);
+                        }
+                        Size {
+                            width: known.width.unwrap_or(size[0]),
+                            height: known.height.unwrap_or(size[1]),
                         }
                     },
                 );
@@ -2165,8 +2292,10 @@ impl Ui {
                 self.style_roots.insert(id);
             }
             if text(&node.element) != text(&element) {
-                if !text_fits_any_layout(&self.taffy, node)? {
+                if !is_label(&element) {
                     self.taffy.mark_dirty(node.layout)?;
+                } else if fixed_axes(&self.taffy, node)? != [true; 2] {
+                    self.changed_labels.insert(id);
                 }
                 node.text_revision = node
                     .text_revision
@@ -2342,6 +2471,7 @@ impl Ui {
                     needs_evaluation: true,
                     ancestors,
                     text_revision: 1,
+                    measured: RefCell::default(),
                     semantic_revision: 1,
                     parent,
                     clip_bounds: Bounds::default(),
@@ -2727,7 +2857,7 @@ impl Ui {
             && self.taffy.style(layout_id)? != &layout
         {
             // A grid measures labels that a flex container does not; see
-            // `text_fits_any_layout`.
+            // `fixed_axes`.
             if self.taffy.style(layout_id)?.display != layout.display {
                 for child in self.taffy.children(layout_id)? {
                     self.taffy.mark_dirty(child)?;
@@ -2785,6 +2915,10 @@ impl Ui {
                 .text_revision
                 .checked_add(1)
                 .expect("RXUI text revision exhausted");
+            if !metrics {
+                let revision = node.text_revision;
+                node.measured.get_mut().adopt(revision - 1, revision);
+            }
         }
         if (node.font_size != font_size || node.text_style != text_style)
             && (node.displayed_text().is_some()
@@ -2875,6 +3009,7 @@ impl Ui {
             self.remove(child)?;
         }
         self.taffy.remove(node.layout)?;
+        self.changed_labels.remove(&id);
         self.stats.removed_nodes += 1;
         self.order_dirty = true;
         self.retire_node(id, node, exit);
@@ -3823,7 +3958,7 @@ impl Ui {
             if self.order_dirty {
                 self.rebuild_order(root);
             }
-            if self.taffy.dirty(self.nodes[&root].layout)? {
+            if self.layout_stale(root)? {
                 self.geometry_ready = false;
             }
         }
@@ -3981,7 +4116,7 @@ impl Ui {
     /// Whether layout and retained bounds are current, so geometry can be revealed.
     fn layout_current(&self) -> Result<bool, UiError> {
         Ok(match (self.viewport, self.root) {
-            (Some(_), Some(root)) => !self.taffy.dirty(self.nodes[&root].layout)?,
+            (Some(_), Some(root)) => !self.layout_stale(root)?,
             _ => false,
         })
     }

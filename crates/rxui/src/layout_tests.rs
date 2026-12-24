@@ -1014,7 +1014,14 @@ fn a_changed_text_gives_the_layout_of_a_new_tree() {
     ];
     for (p, &parent) in parents.iter().enumerate() {
         for (s, &style) in styles.iter().enumerate() {
-            for texts in [["1", "a long text"], ["a long text", "1"], ["1", "1\n2\n3"]] {
+            for texts in [
+                ["1", "a long text"],
+                ["a long text", "1"],
+                ["1", "1\n2\n3"],
+                // As wide on one line, but not once wrapped, and the other way round.
+                ["aa bb cc dd", "aaaaaaaa bb"],
+                ["12.50", "73.18"],
+            ] {
                 let changing = |text| Changing {
                     text,
                     parent,
@@ -1069,4 +1076,140 @@ fn a_new_text_in_a_fixed_size_needs_no_layout() {
     assert_eq!(after.layout_passes, before.layout_passes);
     assert_eq!(after.measurements, before.measurements);
     assert!(after.component_evaluations > before.component_evaluations);
+}
+
+fn change(test: &mut TestUi<Changing, Measure>, change: impl FnOnce(&mut Changing)) {
+    let root = test.entity().clone();
+    test.runtime()
+        .update(|cx| root.update(cx, |view, _| change(view)));
+}
+#[test]
+fn a_new_text_with_the_old_size_needs_no_layout() {
+    let parents: [fn() -> Element; 4] = [
+        row,
+        column,
+        || row().align_items(AlignItems::BASELINE),
+        || row().layout(|s| s.display = taffy::Display::Grid),
+    ];
+    for (p, &parent) in parents.iter().enumerate() {
+        let view = Changing {
+            text: "12.50",
+            parent,
+            style: |e| e,
+        };
+        let mut test = TestUi::with_measure([400, 200], view, Measure).unwrap();
+        test.prepare().unwrap();
+        for text in ["73.18", "20.04"] {
+            let before = test.ui().stats();
+            change(&mut test, |view| view.text = text);
+            test.prepare().unwrap();
+            let after = test.ui().stats();
+            assert_eq!(after.layout_passes, before.layout_passes, "parent {p}");
+        }
+        let before = test.ui().stats();
+        change(&mut test, |view| view.text = "120.04");
+        test.prepare().unwrap();
+        assert!(test.ui().stats().layout_passes > before.layout_passes);
+    }
+}
+#[test]
+fn a_stretched_label_needs_layout_only_for_a_new_height() {
+    let view = Changing {
+        text: "1",
+        parent: || column().width(50.),
+        style: |e| e,
+    };
+    let mut test = TestUi::with_measure([400, 200], view, Measure).unwrap();
+    test.prepare().unwrap();
+    // Several equal answers in a row must not lose what layout depends on.
+    for text in ["2", "3", "4"] {
+        change(&mut test, |view| view.text = text);
+        test.prepare().unwrap();
+    }
+    change(&mut test, |view| view.text = "a text of some lines");
+    let changed = changing_bounds(&mut test);
+    let view = Changing {
+        text: "a text of some lines",
+        parent: || column().width(50.),
+        style: |e| e,
+    };
+    let mut fresh = TestUi::with_measure([400, 200], view, Measure).unwrap();
+    assert_eq!(changed, changing_bounds(&mut fresh));
+}
+#[test]
+fn a_new_text_in_a_given_width_needs_layout_only_for_a_new_height() {
+    let view = Changing {
+        text: "1",
+        parent: row,
+        style: |e| e.width(52.),
+    };
+    let mut test = TestUi::with_measure([400, 200], view, Measure).unwrap();
+    test.prepare().unwrap();
+    let before = test.ui().stats().layout_passes;
+    change(&mut test, |view| view.text = "12.50");
+    test.prepare().unwrap();
+    assert_eq!(test.ui().stats().layout_passes, before);
+    change(&mut test, |view| view.text = "1\n2");
+    test.prepare().unwrap();
+    assert!(test.ui().stats().layout_passes > before);
+}
+/// Changes that reach layout in different ways, in a fixed pseudorandom order.
+#[test]
+fn mixed_changes_give_the_layout_of_a_new_tree() {
+    let texts = [
+        "12.50",
+        "73.18",
+        "a b c",
+        "aaa bb c d",
+        "1",
+        "1\n2",
+        "aa bb cc",
+        "",
+    ];
+    let parents: [fn() -> Element; 5] = [
+        row,
+        column,
+        || column().width(50.),
+        || row().align_items(AlignItems::BASELINE),
+        || row().layout(|s| s.display = taffy::Display::Grid),
+    ];
+    let styles: [fn(Element) -> Element; 7] = [
+        |e| e,
+        |e| e.size(52., 20.),
+        |e| e.width(52.),
+        |e| e.width(52.).flex_shrink(1.),
+        |e| e.height(24.),
+        |e| e.font_size(20.),
+        |e| e.flex_shrink(1.).flex_basis(30.),
+    ];
+    let mut seed = 7_u32;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) as usize % n
+    };
+    let mut now = [0; 4];
+    let view = |now: [usize; 4]| Changing {
+        text: texts[now[0]],
+        parent: parents[now[1]],
+        style: styles[now[2]],
+    };
+    let size = |now: [usize; 4]| [400 - 45 * now[3] as u32, 200];
+    let mut test = TestUi::with_measure(size(now), view(now), Measure).unwrap();
+    changing_bounds(&mut test);
+    for step in 0..2_000 {
+        // Mostly texts, and several changes at once now and then.
+        for _ in 0..=next(3) / 2 {
+            match next(8) {
+                0 => now[1] = next(parents.len()),
+                1 => now[2] = next(styles.len()),
+                2 | 3 => now[3] = next(9),
+                _ => now[0] = next(texts.len()),
+            }
+        }
+        change(&mut test, |v| *v = view(now));
+        test.resize(size(now));
+        let changed = changing_bounds(&mut test);
+        let mut fresh = TestUi::with_measure(size(now), view(now), Measure).unwrap();
+        assert_eq!(changed, changing_bounds(&mut fresh), "step {step}, {now:?}");
+    }
 }
