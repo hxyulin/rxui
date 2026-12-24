@@ -230,6 +230,22 @@ pub trait CustomElement: PartialEq + 'static {
         let _ = (state, element, paint);
         Ok(())
     }
+    /// The area that [`Self::paint`] draws in, in the coordinates of `element`, without
+    /// the antialiased edge of up to one physical pixel. The background and border of the
+    /// element do not count.
+    ///
+    /// RXUI may then paint this element before earlier text that lies outside the area,
+    /// which saves GPU draws. If `paint` draws outside it, such text can cover the drawing.
+    /// The default None makes no promise, so everything earlier is drawn first.
+    #[cfg(feature = "rendering")]
+    fn paint_bounds(
+        &self,
+        state: &Self::State,
+        element: &crate::ElementInfo<'_>,
+    ) -> Option<crate::Bounds> {
+        let _ = (state, element);
+        None
+    }
 }
 
 /// Resources lent to [`CustomElement::prepare`].
@@ -332,6 +348,12 @@ pub(crate) trait AnyCustom {
         element: &crate::ElementInfo<'_>,
         paint: &mut rxui_draw::PaintSession<'_, '_>,
     ) -> Result<(), crate::UiError>;
+    #[cfg(feature = "rendering")]
+    fn paint_bounds(
+        &self,
+        state: &dyn Any,
+        element: &crate::ElementInfo<'_>,
+    ) -> Option<crate::Bounds>;
 }
 impl<E: CustomElement> AnyCustom for E {
     fn as_any(&self) -> &dyn Any {
@@ -389,5 +411,16 @@ impl<E: CustomElement> AnyCustom for E {
             .downcast_ref()
             .expect("custom state matches its element");
         CustomElement::paint(self, state, element, paint)
+    }
+    #[cfg(feature = "rendering")]
+    fn paint_bounds(
+        &self,
+        state: &dyn Any,
+        element: &crate::ElementInfo<'_>,
+    ) -> Option<crate::Bounds> {
+        let state = state
+            .downcast_ref()
+            .expect("custom state matches its element");
+        CustomElement::paint_bounds(self, state, element)
     }
 }

@@ -122,6 +122,14 @@ impl<'a> PaintResources<'a> {
             self.paint_still(paint, id, &plain, area, waiting)?;
             return Ok(false);
         }
+        if isolated.is_none()
+            && let Some(ink) = self.custom_ink(ui, element, area)
+        {
+            // Like a box, but always one GPU draw of its own.
+            waiting.make_room(paint, ink)?;
+            self.paint_element(paint, ui, element, area)?;
+            return Ok(false);
+        }
         // Whatever this draws may cover the texts that wait.
         waiting.draw(paint)?;
         if let Some(layer) = isolated {
@@ -129,6 +137,21 @@ impl<'a> PaintResources<'a> {
         }
         self.paint_element(paint, ui, element, area)?;
         Ok(false)
+    }
+    /// Physical pixels that a custom element touches, if it states where it paints.
+    fn custom_ink(
+        &self,
+        ui: &Ui,
+        element: &crate::ElementInfo<'_>,
+        area: &PassArea,
+    ) -> Option<[u32; 4]> {
+        if element.focus_visible {
+            return None;
+        }
+        let state = self.customs.get(&element.id)?;
+        let bounds = (ui.custom_element(element.id)?).paint_bounds(state.as_ref(), element)?;
+        let own = area.clip(area.fringed(bounds)).unwrap_or_default();
+        Some(covering(own, box_ink(element.bounds, &element.paint, area)))
     }
 }
 /// An element that paints only its box and text in its current state, such as a button

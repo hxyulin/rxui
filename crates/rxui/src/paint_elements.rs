@@ -406,6 +406,18 @@ impl WaitingTexts<'_> {
             clip
         }
     }
+    /// Prepares for something other than a box or text that draws only in `ink`.
+    pub(super) fn make_room(
+        &mut self,
+        paint: &mut PaintSession<'_, '_>,
+        ink: [u32; 4],
+    ) -> Result<(), UiError> {
+        if self.meets(ink) {
+            self.draw(paint)?;
+        }
+        self.active = true;
+        Ok(())
+    }
     /// Draws the texts that wait, before anything that could cover them.
     pub(super) fn draw(&mut self, paint: &mut PaintSession<'_, '_>) -> Result<(), UiError> {
         self.active = false;
@@ -433,7 +445,7 @@ impl WaitingTexts<'_> {
     }
 }
 /// Physical pixels that the shadow, fill and border of an element touch without its clip.
-fn box_ink(bounds: Bounds, paint: &crate::ResolvedPaint, area: &PassArea) -> [u32; 4] {
+pub(super) fn box_ink(bounds: Bounds, paint: &crate::ResolvedPaint, area: &PassArea) -> [u32; 4] {
     let pixels = |ink: Bounds| area.clip(area.fringed(ink)).unwrap_or_default();
     let shadow = paint.shadow.map(|s| s.extent(bounds));
     covering(pixels(bounds), shadow.map(pixels).unwrap_or_default())

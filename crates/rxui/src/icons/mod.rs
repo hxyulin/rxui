@@ -335,6 +335,21 @@ impl crate::CustomElement for IconMark {
         )?;
         Ok(())
     }
+    #[cfg(feature = "rendering")]
+    fn paint_bounds(
+        &self,
+        state: &Prepared,
+        element: &crate::ElementInfo<'_>,
+    ) -> Option<crate::Bounds> {
+        let path = state.path.as_ref()?.bounds()?;
+        let (scale, [x, y]) = self.placement(element.content_bounds);
+        Some(crate::Bounds {
+            x: x + path.x * scale,
+            y: y + path.y * scale,
+            width: path.width * scale,
+            height: path.height * scale,
+        })
+    }
 }
 
 /// Builds a drawing path from parsed segments, which always open contours with a move.
