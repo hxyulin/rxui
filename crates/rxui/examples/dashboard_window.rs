@@ -1,7 +1,7 @@
 //! A dense live dashboard: signals and settings in narrow side panels, charts over a
 //! table of values, all fed 250 times a second by simulated samples.
 use rxui::{
-    CustomElement, Element, ElementInfo, UiError, custom,
+    CustomElement, Element, ElementInfo, TextAlign, UiError, custom,
     drawing::{LineCap, LineDraw, PaintSession},
     prelude::*,
 };
@@ -151,25 +151,6 @@ fn panel(title: &'static str) -> Element {
         .accessibility_label(title)
         .child(label(title).text_role(TextRole::Subheading))
 }
-/// A table row of the signal's name and three values.
-fn line(height: f32, cells: [String; 4], role: SemanticRole) -> Element {
-    let mut line = row()
-        .fill_width()
-        .height(height)
-        .padding_x(8.)
-        .gap(8.)
-        .align_items(AlignItems::CENTER)
-        .accessibility_role(SemanticRole::TableRow);
-    for (cell, width) in cells.into_iter().zip([160., 64., 64., 64.]) {
-        line = line.child(
-            label(cell)
-                .width(width)
-                .text_overflow(TextOverflow::Ellipsis)
-                .accessibility_role(role),
-        );
-    }
-    line
-}
 
 impl View for Dashboard {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
@@ -259,33 +240,29 @@ impl View for Dashboard {
             }
             charts = charts.child(line);
         }
-        let rows = virtual_list(SIGNALS, height, &self.table, cx, |signal| {
-            let value = self.value(signal);
-            let low = self.history[signal].iter().copied().fold(0., f32::min);
-            let high = self.history[signal].iter().copied().fold(0., f32::max);
-            let cells = [value, low, high].map(|value| format!("{value:+.3}"));
-            let [value, low, high] = cells;
-            line(
-                height,
-                [name(signal), value, low, high],
-                SemanticRole::TableCell,
-            )
-            .key(signal)
-        });
-        let table = column()
-            .fill_width()
+        let table = table(cx)
             .fill_height()
-            .accessibility_role(SemanticRole::Table)
+            .scroll_handle(&self.table, cx)
             .accessibility_label("Values")
-            .child(
-                line(
-                    height,
-                    ["Signal", "Now", "Low", "High"].map(str::to_owned),
-                    SemanticRole::ColumnHeader,
-                )
-                .color(ThemeColor::TextMuted),
-            )
-            .child(rows);
+            .columns([
+                TableColumn::new("signal", "Signal").width(176.),
+                TableColumn::new("now", "Now")
+                    .width(72.)
+                    .align(TextAlign::End),
+                TableColumn::new("low", "Low")
+                    .width(72.)
+                    .align(TextAlign::End),
+                TableColumn::new("high", "High")
+                    .width(72.)
+                    .align(TextAlign::End),
+            ])
+            .rows(SIGNALS, |signal| {
+                let low = self.history[signal].iter().copied().fold(0., f32::min);
+                let high = self.history[signal].iter().copied().fold(0., f32::max);
+                let [now, low, high] = [self.value(signal), low, high]
+                    .map(|value| label(format!("{value:+.3}")).font_feature(*b"tnum", 1));
+                [label(name(signal)), now, low, high]
+            });
 
         let settings = panel("Settings")
             .width(170.)

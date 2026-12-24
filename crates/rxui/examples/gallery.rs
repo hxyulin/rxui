@@ -1,6 +1,6 @@
 //! Every built-in component on one page, with live theme and density switching.
-use rxui::Element;
-use rxui::prelude::*;
+use rxui::{Element, prelude::*};
+use std::rc::Rc;
 
 const ROWS: usize = 1_000;
 
@@ -102,6 +102,12 @@ pub struct Gallery {
     query: String,
     files: Vec<(String, String)>,
     rows: ListSelection,
+    /// Indices of `files` in the table's order.
+    order: Rc<Vec<usize>>,
+    sort: Option<TableSort>,
+    picked: ListSelection,
+    folder_width: f32,
+    size_width: f32,
     split: SplitPosition,
     dialog: bool,
     status: String,
@@ -135,6 +141,11 @@ impl Default for Gallery {
             wrap_menu: true,
             zoom_menu: 1,
             query: String::new(),
+            order: Rc::new((0..workspace_files().len()).collect()),
+            sort: None,
+            picked: ListSelection::new(SelectionMode::Multiple),
+            folder_width: 180.,
+            size_width: 80.,
             files: workspace_files(),
             rows: ListSelection::new(SelectionMode::Multiple),
             split: SplitPosition::default(),
@@ -166,6 +177,22 @@ impl Gallery {
             self.status = error.to_string();
         }
     }
+    fn sort_files(&mut self, sort: &TableSort) {
+        let files = &self.files;
+        let mut order: Vec<_> = (0..files.len()).collect();
+        if sort.column == Key::from("size") {
+            order.sort_by_key(|file| size(*file));
+        } else if sort.column == Key::from("folder") {
+            order.sort_by(|a, b| files[*a].1.cmp(&files[*b].1));
+        } else {
+            order.sort_by(|a, b| files[*a].0.cmp(&files[*b].0));
+        }
+        if sort.direction == SortDirection::Descending {
+            order.reverse();
+        }
+        self.order = Rc::new(order);
+        self.sort = Some(sort.clone());
+    }
     /// The chosen theme and density.
     pub fn theme(&self) -> Theme {
         let theme = match self.palette {
@@ -175,6 +202,11 @@ impl Gallery {
         };
         if self.compact { theme.compact() } else { theme }
     }
+}
+
+/// A made-up size of a file, in bytes.
+fn size(file: usize) -> usize {
+    file * 7919 % 90_000 + 200
 }
 
 /// A muted heading over a group of related controls.
@@ -547,6 +579,65 @@ impl View for Gallery {
                 ),
         );
 
+        let order = self.order.clone();
+        let files = section(
+            "Table",
+            column()
+                .fill_width()
+                .height(220.)
+                .border(1., ThemeColor::Divider)
+                .radius(6.)
+                .clip()
+                .child(
+                    table(cx)
+                        .fill_height()
+                        .accessibility_label("Workspace files")
+                        .columns([
+                            TableColumn::new("name", "Name")
+                                .fill()
+                                .min_width(120.)
+                                .sortable(),
+                            TableColumn::new("folder", "Folder")
+                                .width(self.folder_width)
+                                .sortable()
+                                .resizable(),
+                            TableColumn::new("size", "Size")
+                                .width(self.size_width)
+                                .align(TextAlign::End)
+                                .sortable()
+                                .resizable(),
+                        ])
+                        .rows(self.order.len(), |i| {
+                            let file = self.order[i];
+                            let (name, folder) = &self.files[file];
+                            [
+                                label(name),
+                                label(folder).color(ThemeColor::TextMuted),
+                                label(format!("{:.1} KB", size(file) as f32 / 1000.)),
+                            ]
+                        })
+                        .row_keys(move |i| order[i])
+                        .selection(&self.picked)
+                        .sort(self.sort.as_ref())
+                        .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
+                            s.picked = e.selection.clone();
+                        }))
+                        .on_open(cx.listener(|s, e: &OpenEvent, _| {
+                            if let Key::Integer(file) = e.key {
+                                s.status = format!("Opened {}", s.files[file as usize].0);
+                            }
+                        }))
+                        .on_sort(cx.listener(|s, e: &TableSort, _| s.sort_files(e)))
+                        .on_resize(cx.listener(|s, e: &TableResizeEvent, _| {
+                            if e.column == Key::from("folder") {
+                                s.folder_width = e.width;
+                            } else {
+                                s.size_width = e.width;
+                            }
+                        })),
+                ),
+        );
+
         let split = section(
             "Split",
             column().fill_width().height(140.).child(
@@ -901,6 +992,7 @@ impl View for Gallery {
                     .child(feedback)
                     .child(icons)
                     .child(list)
+                    .child(files)
                     .child(split),
             );
 
