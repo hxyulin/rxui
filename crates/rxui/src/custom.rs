@@ -237,6 +237,11 @@ pub trait CustomElement: PartialEq + 'static {
     /// RXUI may then paint this element before earlier text that lies outside the area,
     /// which saves GPU draws. If `paint` draws outside it, such text can cover the drawing.
     /// The default None makes no promise, so everything earlier is drawn first.
+    ///
+    /// The antialiased edge of a filled path, or of a stroke with sharp corners, reaches
+    /// farther at such corners: up to four physical pixels beyond
+    /// [`rxui_draw::PreparedPath::bounds`]. Include them, `4. / raster_scale` in logical
+    /// units with the scale from [`CustomPrepare`].
     #[cfg(feature = "rendering")]
     fn paint_bounds(
         &self,

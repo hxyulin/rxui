@@ -136,6 +136,9 @@ fn content(random: &mut Random, depth: usize, image: &Image) -> Element {
     boxed(random, element)
 }
 
+/// No filled icons with sharp tips: with 4 samples, their edges change by a few levels of
+/// color if anything else is drawn earlier, even in the same order. They have a test of
+/// their own.
 fn some_icon(random: &mut Random) -> Element {
     let shown = match random.below(3) {
         0 => Icon::SEARCH,
@@ -357,4 +360,44 @@ fn icons_beside_texts_do_not_separate_the_texts() {
         row().size(42., 18.).child(icon(Icon::FILE)).child(text)
     };
     assert_eq!(text_runs(grid(entry)), [400, 400usize.div_ceil(32)]);
+}
+/// The antialiased edge of a sharp tip reaches farther than one pixel.
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn filled_icons_with_sharp_tips_stay_above_earlier_texts() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut test = TestUi::new(&graphics, [90, 70], Page(column())).unwrap();
+    test.painter_mut().register_font(FONT).unwrap();
+    let root = test.entity().clone();
+    for path in ["M4 0L6 0L5 10z", "M0 0L1.6 0L.8 10z"] {
+        for place in 0..192 {
+            let tip = Icon::from_svg_path([10., 10.], path).unwrap().fill();
+            let tip = icon(tip).color([1., 0., 0., 1.]).size(20., 20.);
+            let [left, top] = [
+                4. + (place % 24) as f32 * 1.7,
+                10. + (place / 24) as f32 * 0.9,
+            ];
+            let page = stack()
+                .size(90., 70.)
+                .child(column().size(10., 10.).background(BLUE))
+                .child(
+                    label("MMMM")
+                        .color([1.; 4])
+                        .font_size(20.)
+                        .absolute()
+                        .left(4.)
+                        .top(30.),
+                )
+                .child(tip.absolute().left(left).top(top))
+                .key(place);
+            test.runtime()
+                .update(|cx| root.update(cx, |root, _| root.0 = page));
+            test.settle().unwrap();
+            let [plain, sorted] = [true, false].map(|in_order| {
+                test.painter_mut().in_order = in_order;
+                test.render().unwrap()
+            });
+            assert!(plain == sorted, "{path} at {left}, {top}");
+        }
+    }
 }

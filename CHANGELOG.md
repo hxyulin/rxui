@@ -33,8 +33,8 @@ version may contain breaking changes. The independently versioned
   no box touches an earlier text. The pixels stay the same. Drawing a frame with 400
   labels with backgrounds offscreen takes 73% fewer instructions when none changes.
 - Texts and boxes with clips of their own share GPU draws where the clips cut nothing, as
-  in the cells of a table. Icons no longer separate the texts around them. The dashboard
-  example needs 31 GPU draws instead of 70, and the gallery 15% to 36% fewer.
+  in the cells of a table. Stroked icons no longer separate the texts around them. The
+  dashboard example needs 31 GPU draws instead of 70, and the gallery 15% to 36% fewer.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no

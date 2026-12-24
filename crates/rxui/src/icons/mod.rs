@@ -341,6 +341,11 @@ impl crate::CustomElement for IconMark {
         state: &Prepared,
         element: &crate::ElementInfo<'_>,
     ) -> Option<crate::Bounds> {
+        // The antialiased edge of a sharp corner reaches up to four pixels out. Strokes
+        // have round corners.
+        if self.0.paint == IconPaint::Fill {
+            return None;
+        }
         let path = state.path.as_ref()?.bounds()?;
         let (scale, [x, y]) = self.placement(element.content_bounds);
         Some(crate::Bounds {
