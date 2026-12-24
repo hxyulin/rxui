@@ -1101,3 +1101,29 @@ fn focus_request_overrides_modal_autofocus_and_outlives_its_closing_source() {
     prepare(&mut r, &mut ui);
     assert_eq!(ui.focused_element(), Some(keyed(&ui, "field")));
 }
+#[test]
+fn focus_bound_works_without_a_source_window_and_needs_a_single_binding() {
+    struct Field(FocusHandle);
+    impl View for Field {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            button("Field").focus_handle(self.0.clone())
+        }
+    }
+    let handle = FocusHandle::new();
+    let mut r = Runtime::new();
+    let e = r.update(|cx| cx.new(|_| Field(handle.clone())));
+    assert!(!r.update(|cx| handle.focus_bound(cx)));
+    let mut ui = Ui::new(&mut r, e.clone()).unwrap();
+    ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
+    r.update(|cx| {
+        assert_eq!(handle.focus(cx), Err(FocusError::NoPlacement));
+        assert!(handle.focus_bound(cx));
+    });
+    ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
+    assert!(ui.focused_element().is_some());
+    let mut other = Ui::new(&mut r, e).unwrap();
+    other.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
+    assert!(!r.update(|cx| handle.focus_bound(cx)));
+    drop(other);
+    assert!(r.update(|cx| handle.focus_bound(cx)));
+}

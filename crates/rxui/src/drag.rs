@@ -27,7 +27,8 @@ pub struct DragStartEvent {
     pub(crate) payload: RefCell<Option<Rc<dyn Any>>>,
 }
 impl DragStartEvent {
-    /// Starts dragging `payload`. Drop targets receive it by its type.
+    /// Starts dragging `payload`. Drop targets receive it by its type. If several
+    /// listeners of one element call this, the last call wins.
     pub fn start<P: 'static>(&self, payload: P) {
         *self.payload.borrow_mut() = Some(Rc::new(payload));
     }
@@ -83,6 +84,7 @@ pub struct DragEndEvent {
 }
 
 /// The pointer facts of one [`DragEvent`], before its payload type is known.
+#[derive(Clone, Copy)]
 pub(crate) struct DragPoint {
     pub target: ElementId,
     pub position: [f32; 2],
@@ -125,9 +127,23 @@ impl Typed {
             }),
         }
     }
+    /// Adds the listener, after an earlier one for the same type. A listener whose
+    /// target is gone does not reject for the other.
     fn insert(self, into: &mut Vec<Self>) {
-        into.retain(|t| t.payload != self.payload);
-        into.push(self);
+        let Some(slot) = into.iter_mut().find(|t| t.payload == self.payload) else {
+            into.push(self);
+            return;
+        };
+        let (first, next) = (slot.deliver.clone(), self.deliver);
+        slot.deliver = Rc::new(move |payload, point, cx| {
+            let (a, a_rejected) = first(payload, point, cx)?;
+            let (b, b_rejected) = next(payload, point, cx)?;
+            let dispatch = a.merge(b);
+            let rejected = dispatch == Dispatch::TargetGone
+                || (a_rejected && a != Dispatch::TargetGone)
+                || (b_rejected && b != Dispatch::TargetGone);
+            Ok((dispatch, rejected))
+        });
     }
 }
 /// Drag listeners, allocated only on elements that use them.
@@ -202,14 +218,14 @@ impl Element {
     /// element does not start a drag, nor does a press whose default is prevented
     /// or whose pointer is captured. The innermost source wins.
     pub fn on_drag_start(mut self, listener: Listener<DragStartEvent>) -> Self {
-        self.drag_mut().start = Some(listener);
+        Listener::append(&mut self.drag_mut().start, listener);
         self
     }
     /// Runs once when a drag that started here ends, after the target's listeners.
     /// It runs even if this element has been removed, for example because its row
     /// scrolled out of a virtual list, as long as its component is mounted.
     pub fn on_drag_end(mut self, listener: Listener<DragEndEvent>) -> Self {
-        self.drag_mut().end = Some(listener);
+        Listener::append(&mut self.drag_mut().end, listener);
         self
     }
     /// Observes drags of a `P` over this element: when one enters, moves, changes
@@ -220,7 +236,7 @@ impl Element {
     /// The innermost element under the pointer that has an `on_drag_over` or
     /// [`Self::on_drop`] listener for the payload's type is the target. Outer
     /// targets do not see the drag, even if the inner one rejects it. One element
-    /// can have listeners for several types.
+    /// can have listeners for several types. Of several for one type, any can reject.
     pub fn on_drag_over<P: 'static>(mut self, listener: Listener<DragEvent<P>>) -> Self {
         Typed::new(listener).insert(&mut self.drag_mut().over);
         self
@@ -228,7 +244,7 @@ impl Element {
     /// Runs when the drag leaves this target, is cancelled over it, or has dropped
     /// on it. Clear any highlight here.
     pub fn on_drag_leave(mut self, listener: Listener<DragLeaveEvent>) -> Self {
-        self.drag_mut().leave = Some(listener);
+        Listener::append(&mut self.drag_mut().leave, listener);
         self
     }
     /// Accepts a dragged `P` released over this element. An [`Self::on_drag_over`]

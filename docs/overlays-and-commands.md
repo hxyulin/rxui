@@ -231,6 +231,12 @@ including the associated release, rather than clicking a control behind the
 closing overlay. Routed prevention can override these defaults. Captured gestures
 receive Escape cancellation before a subsequent Escape dismisses the overlay.
 
+`.passive()` leaves the window behind a popover interactive. A press outside the
+surface then goes to what is under it and proposes no dismissal; Escape still does.
+Combine it with `.autofocus(false)` for a completion list that opens while the user
+types. `.surface(|surface| ...)` changes the element that holds the content, for example
+to give it the ListBox role or a listener.
+
 ## Focus and modal boundaries
 
 Opening acquires the first eligible surface descendant, with the surface itself

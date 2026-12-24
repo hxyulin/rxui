@@ -126,7 +126,7 @@ impl IntoElement for Toggle {
             })
             .accessibility_checked(self.checked);
         if let Some(listener) = self.change {
-            root = root.on_click(listener.map_event(move |_: &ClickEvent| next));
+            root = root.on_click(listener.map(move |_: &ClickEvent| next));
         }
         root
     }

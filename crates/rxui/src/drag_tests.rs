@@ -395,3 +395,56 @@ fn a_drag_held_near_an_edge_scrolls_and_stops_at_the_end() {
     assert_eq!(runtime.update(|cx| root.read(cx).dropped), Some(19));
     assert!(!runtime.animation_frame_requested());
 }
+#[test]
+fn repeated_drop_listeners_for_one_type_all_run_and_any_can_reject() {
+    #[derive(Default)]
+    struct Drops {
+        log: Vec<&'static str>,
+        reject: bool,
+    }
+    impl View for Drops {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let source = column()
+                .size(100., 40.)
+                .on_drag_start(cx.listener(|_, e: &DragStartEvent, _| e.start(Tab(1))))
+                .on_drag_end(cx.listener(|s, e: &DragEndEvent, _| {
+                    s.log.push(if e.dropped { "dropped" } else { "refused" });
+                }));
+            let target = column()
+                .size(100., 40.)
+                .on_drop(cx.listener(|s, e: &DragEvent<Tab>, _| {
+                    s.log.push("first");
+                    if s.reject {
+                        e.reject();
+                    }
+                }))
+                .on_drop(cx.listener(|s, _: &DragEvent<Tab>, _| s.log.push("second")))
+                .on_drop(Listener::new(|_: &DragEvent<Tab>, _| {
+                    Ok(Dispatch::TargetGone)
+                }));
+            column().child(source).child(target)
+        }
+    }
+    for (reject, end) in [(false, "dropped"), (true, "refused")] {
+        let root = Drops {
+            reject,
+            ..Default::default()
+        };
+        let mut test = TestUi::with_measure([200, 100], root, Measure).unwrap();
+        let (button, modifiers) = (PointerButton::Primary, Modifiers::default());
+        test.pointer(PointerEvent::Down {
+            position: [10., 10.],
+            button,
+            modifiers,
+        })
+        .unwrap();
+        test.pointer(PointerEvent::Moved([10., 60.])).unwrap();
+        test.pointer(PointerEvent::Up {
+            position: [10., 60.],
+            button,
+            modifiers,
+        })
+        .unwrap();
+        test.read(|s| assert_eq!(s.log, ["first", "second", end]));
+    }
+}

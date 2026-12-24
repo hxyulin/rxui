@@ -76,6 +76,14 @@ its container focusable. Cycle constrains keyboard traversal only: pointer,
 programmatic and assistive focus can still leave it. The [controlled modal builder](overlays-and-commands.md) adds activation/restoration,
 background input confinement and dialog semantics.
 
+`.roving_focus(axis)` makes a container one Tab stop, as in a toolbar. The arrow keys
+along `axis`, Home and End move focus between the Tab stops inside it, and Tab returns
+to the last one used.
+
+`FocusHandle::focus` needs a source window, which a listener made with `Listener::new`
+does not have. `handle.focus_bound(cx)` works there: it focuses the element in the only
+window where the handle is bound, and returns false if there is none or more than one.
+
 Rich text [links](rich-text.md#keyboard-focus) are the one case of several Tab stops
 in one element: focus stays on the element while `Ui::focused_link` moves through
 its links, and the element counts as one participant in scopes and groups.

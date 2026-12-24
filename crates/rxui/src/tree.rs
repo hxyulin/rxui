@@ -492,7 +492,7 @@ where
     let active_handle = AccessibilityHandle::new();
     let key_state = state.clone();
     let key_change = on_change.clone();
-    let key_listener = Listener::from_callback(move |event: &crate::KeyInput, cx| {
+    let key_listener = Listener::new(move |event: &crate::KeyInput, cx| {
         let time = key_state.input_time();
         if let Some(proposal) = key_state.propose(
             TreeCommand::Key(event.event.key.clone()),
@@ -519,7 +519,7 @@ where
             let pointer_key = node.key.clone();
             let pointer_change = on_change.clone();
             let focus = root_focus.clone();
-            Listener::from_callback(move |event: &crate::PointerInput, cx| {
+            Listener::new(move |event: &crate::PointerInput, cx| {
                 if event.button != Some(crate::PointerButton::Primary) {
                     return Ok(crate::Dispatch::Unchanged);
                 }
@@ -543,7 +543,7 @@ where
         let semantic_state = state.clone();
         let semantic_key = node.key.clone();
         let semantic_change = on_change.clone();
-        let semantic = Listener::from_callback(move |event: &SemanticAction, cx| {
+        let semantic = Listener::new(move |event: &SemanticAction, cx| {
             let command = match event {
                 SemanticAction::Activate(_) | SemanticAction::Select(_) => {
                     TreeCommand::Select(semantic_key.clone())
@@ -607,10 +607,8 @@ where
         if state.active() == Some(&node.key) {
             row = row.accessibility_handle(active_handle.clone());
         }
-        let properties = row.semantics.get_or_insert_with(Default::default);
-        properties.position_in_set = Some(info.position_in_set);
-        properties.set_size = Some(info.set_size);
-        row
+        row.accessibility_set_size(info.set_size)
+            .accessibility_position_in_set(info.position_in_set)
     })
     .plain()
     .fill_width()
@@ -619,22 +617,19 @@ where
     // The tree handles keyboard scrolling.
     unfocus_bars(&mut rows);
     let focus = root_focus.clone();
-    let root_pointer = Listener::from_callback(move |_: &crate::PointerInput, cx| {
+    let root_pointer = Listener::new(move |_: &crate::PointerInput, cx| {
         focus.focus_bound(cx);
         Ok(crate::Dispatch::Unchanged)
     });
-    let mut root = column()
+    column()
         .focusable(true)
         .focus_handle(root_focus)
         .accessibility_role(SemanticRole::Tree)
         .accessibility_active_descendant(active_handle)
         .on_key_down(key_listener)
         .on_pointer_down(root_pointer)
-        .child(rows);
-    root.semantics
-        .get_or_insert_with(Default::default)
-        .multiselectable = state.0.selection.mode == SelectionMode::Multiple;
-    root
+        .accessibility_multiselectable(state.0.selection.mode == SelectionMode::Multiple)
+        .child(rows)
 }
 /// Keeps a list's built-in scrollbars out of Tab traversal and group focus
 /// restoration, while preserving pointer and range input, for lists whose root

@@ -254,9 +254,7 @@ fn list_rows_use_row_tokens_and_dim_selection_while_focus_is_outside_their_list(
                 .key("passive")
                 .height(20.)
                 .list_row(false)
-                .on_hover(Listener::from_callback(|_: &HoverEvent, _| {
-                    Ok(Dispatch::Unchanged)
-                })),
+                .on_hover(Listener::new(|_: &HoverEvent, _| Ok(Dispatch::Unchanged))),
         );
     let (mut runtime, _, mut ui) = mount(
         column()

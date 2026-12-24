@@ -218,7 +218,10 @@ impl Element {
     /// Reports the pending chords of a key sequence typed with focus in this
     /// subtree, for example to show `⌘K` in a status bar until the next key.
     pub fn on_key_sequence(mut self, listener: Listener<KeySequenceEvent>) -> Self {
-        self.input.get_or_insert_with(Default::default).key_sequence = Some(listener);
+        Listener::append(
+            &mut self.input.get_or_insert_with(Default::default).key_sequence,
+            listener,
+        );
         self
     }
 }

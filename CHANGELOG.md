@@ -75,6 +75,14 @@ version may contain breaking changes. The independently versioned
 - `ThemeColor::Scrim` and `ThemeColor::RaisedBorder` for the backdrop of dialogs and the
   outline of popovers, menus and dialogs. The presets look as before.
 - `Dock::min_size` returns the smallest size that fits every pane.
+- `Listener::new` creates a listener without a component, and `Listener::map` converts
+  its events, so a crate can build controls from functions.
+- `Overlay::passive` leaves the window behind a popover interactive, and
+  `Overlay::surface` changes the element that holds its content.
+- `Element::roving_focus` makes a container one Tab stop with arrow keys between its
+  items. `FocusHandle::focus_bound` moves focus from a listener without a component.
+- `Element::accessibility_position_in_set`, `accessibility_set_size`,
+  `accessibility_multiselectable` and `accessibility_orientation`.
 
 ### Changed
 
@@ -89,6 +97,13 @@ version may contain breaking changes. The independently versioned
   `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.
   `TestUi::entity` and `WebApp::root` stay. After an edit to a view, a release build
   takes 0.5 instead of 3.8 seconds, or 0.8 instead of 21 with eight types of window.
+- **Breaking:** calling an `Element::on_*` builder again adds a listener instead of
+  replacing the earlier one. They run in the order they were added. See
+  [routed listeners](docs/interaction.md#routed-listeners).
+- **Breaking:** calling an `Application` hook builder again adds a hook instead of
+  replacing the earlier one, so a plugin can be a function from `Application` to
+  `Application`. One veto of `close_requested` or `quit_requested` wins. See
+  [several hooks and plugins](docs/application.md#several-hooks-and-plugins).
 - **Breaking:** a scroll container shrinks to the space its flex parent has along the
   scrolling axis, instead of growing to its content and leaving nothing to scroll.
   Fixed sizes and an explicit `flex_shrink` stay as they are.

@@ -126,10 +126,14 @@ impl FocusHandle {
             .queue_focus(mount, Target::Handle(self.clone()), blur);
         Ok(())
     }
-    /// Queues focus in this handle's only live binding, without a source mount.
-    /// Stock controls create a fresh handle per description, so it has one
-    /// placement; their internal listeners run outside any component scope.
-    pub(crate) fn focus_bound(&self, cx: &mut crate::AppContext<'_>) -> bool {
+    /// Requests focus in the only window where this handle is bound now, for a
+    /// listener made with [`crate::Listener::new`]. Such a listener has no source
+    /// window, so [`Self::focus`] fails there.
+    ///
+    /// Returns false, and requests nothing, if the handle is bound nowhere or in
+    /// several windows. The element must be mounted already. Prefer [`Self::focus`]
+    /// in a component's own listeners.
+    pub fn focus_bound(&self, cx: &mut crate::AppContext<'_>) -> bool {
         let data = self.0.borrow();
         let mut live = data.values().filter(|b| {
             b.life.strong_count() != 0

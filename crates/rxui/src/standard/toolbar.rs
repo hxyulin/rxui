@@ -184,7 +184,7 @@ impl IntoElement for ToggleButton {
             let next = ToggleEvent {
                 checked: !self.pressed,
             };
-            root = root.on_click(listener.map_event(move |_: &ClickEvent| next));
+            root = root.on_click(listener.map(move |_: &ClickEvent| next));
         }
         root
     }

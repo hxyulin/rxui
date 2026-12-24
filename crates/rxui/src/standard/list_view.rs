@@ -363,9 +363,9 @@ impl IntoElement for ListView<'_> {
                 .accessibility_role(SemanticRole::ListBoxOption)
                 .accessibility_label(text.into_owned())
                 .accessibility_selected(selected);
-                let semantics = row.semantics.get_or_insert_with(Default::default);
-                semantics.set_size = Some(len);
-                semantics.position_in_set = Some(index);
+                row = row
+                    .accessibility_set_size(len)
+                    .accessibility_position_in_set(index);
                 if active == Some(index) {
                     row = row.accessibility_handle(active_handle.clone());
                 }
@@ -449,8 +449,7 @@ impl IntoElement for ListView<'_> {
             shared.move_to(to, m, false, cx)
         });
         let focus = self.focus.clone();
-        let mut root = self
-            .root
+        self.root
             .focusable(true)
             .focus_handle(self.focus)
             .accessibility_role(SemanticRole::ListBox)
@@ -460,10 +459,7 @@ impl IntoElement for ListView<'_> {
                 focus.focus_bound(cx);
                 Ok(Dispatch::Unchanged)
             }))
-            .child(list);
-        root.semantics
-            .get_or_insert_with(Default::default)
-            .multiselectable = multiple;
-        root
+            .accessibility_multiselectable(multiple)
+            .child(list)
     }
 }

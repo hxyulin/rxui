@@ -648,9 +648,7 @@ impl IntoElement for Combobox<'_> {
                     .accessibility_role(SemanticRole::ListBoxOption)
                     .accessibility_label(text.into_owned())
                     .accessibility_selected(lit);
-                    let semantics = option.semantics.get_or_insert_with(Default::default);
-                    semantics.set_size = Some(len);
-                    semantics.position_in_set = Some(position);
+                    option = option.accessibility_set_size(len).accessibility_position_in_set(position);
                     if lit {
                         option = option
                             .background(ThemeColor::RowHover)

@@ -84,6 +84,58 @@ custom(Meter { fraction: 0.4 })
 Custom elements are leaves and reject children. Compose them with containers to
 mix them with labels and images.
 
+## Controls in your own crate
+
+A control needs no component of its own. Write a function that takes the current value
+and the application's `Listener`, and returns an `Element`:
+
+```rust
+use rxui::{Dispatch, Element, prelude::*};
+
+pub struct LevelEvent { pub value: f32 }
+
+/// A level from 0 to 1. The application stores the value.
+pub fn level(value: f32, change: Listener<LevelEvent>) -> Element {
+    column()
+        .size(100., 20.)
+        .focusable(true)
+        .accessibility_role(SemanticRole::Slider)
+        .accessibility_orientation(Axis::Horizontal)
+        .on_pointer_down(change.map(|e: &PointerInput| LevelEvent {
+            value: (e.local_position[0] / e.bounds.width).clamp(0., 1.),
+        }))
+        .on_key_down(Listener::new(move |input: &KeyInput, cx| {
+            let step = match input.event.key {
+                KeyboardKey::ArrowLeft => -0.1,
+                KeyboardKey::ArrowRight => 0.1,
+                _ => return Ok(Dispatch::Unchanged),
+            };
+            input.prevent_default();
+            change.dispatch(&LevelEvent { value: (value + step).clamp(0., 1.) }, cx)
+        }))
+}
+```
+
+- **Listeners.** `Listener::new` handles an event without a component, and
+  `Listener::map` converts an event for the application's listener. Return the
+  application's result, or `Dispatch::Unchanged` when nothing visible changed.
+- **Behavior on another element.** Every `on_*` call
+  [adds a listener](interaction.md#routed-listeners), so a function that takes an
+  `Element` can add `on_hover` without replacing the application's.
+- **Popups.** `popover(...).passive()` leaves the window behind it interactive, and
+  `.surface(...)` gives the popup its role. See
+  [overlays](overlays-and-commands.md#controlled-popovers-and-dialogs).
+- **Focus.** `roving_focus` makes a group one Tab stop with arrow keys between its
+  items. `FocusHandle::focus_bound` moves focus from a listener made with
+  `Listener::new`. See [the focus API](focus-and-tabs.md#focus-api).
+- **Accessibility.** The [state builders](semantics.md#custom-widget-roles-and-state)
+  cover positions in a set, multiple selection and orientation.
+- **Application hooks.** A crate that needs them exports an `install` function; see
+  [plugins](application.md#several-hooks-and-plugins).
+
+[tests/outside_controls.rs](../crates/rxui/tests/outside_controls.rs) builds and tests
+such controls through the public API alone.
+
 ## Lines over long or live data
 
 `Trace` from `rxui::drawing` draws a chart line whose cost follows its width in pixels

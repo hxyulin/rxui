@@ -217,8 +217,11 @@ impl Overlay {
             transition: None,
         }
     }
-    /// Leaves input outside the surface to the window behind it.
-    pub(crate) fn passive(mut self) -> Self {
+    /// Leaves the window behind a popover interactive, as for a completion list or a
+    /// hover card. Input outside the surface goes to what is there, and a press
+    /// outside proposes no dismissal. Escape and an unavailable anchor still do.
+    /// Add `.autofocus(false)` to keep the focus where it is.
+    pub fn passive(mut self) -> Self {
         self.props.passive = true;
         self
     }
@@ -232,8 +235,26 @@ impl Overlay {
         self.props.placed = Some(bounds);
         self
     }
-    /// Changes the surface element.
-    pub(crate) fn surface(mut self, configure: impl FnOnce(Element) -> Element) -> Self {
+    /// Changes the surface: the element that holds the content and has the padding,
+    /// raised paint, focus scope and accessibility role. Use it for a builder that
+    /// `Overlay` lacks, such as another role or a listener on the whole popover.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// fn suggestions(anchor: AnchorHandle, words: &[&str]) -> Overlay {
+    ///     popover(anchor, column().children(words.iter().copied().map(label)))
+    ///         .key("suggestions")
+    ///         .passive()
+    ///         .autofocus(false)
+    ///         .surface(|surface| surface
+    ///             .accessibility_role(SemanticRole::ListBox)
+    ///             .accessibility_label("Suggestions"))
+    /// }
+    /// ```
+    ///
+    /// The overlay owns the surface's position, so set the size with [`Self::width`]
+    /// and [`Self::height`] or with minimum and maximum sizes.
+    pub fn surface(mut self, configure: impl FnOnce(Element) -> Element) -> Self {
         self.surface = configure(self.surface);
         self
     }
