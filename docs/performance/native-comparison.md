@@ -44,10 +44,16 @@ Memory footprint in MB, as Activity Monitor shows it.
 | `one` | 41 | 45 | 167 | 149 |
 | `all` | 73 | 58 | 168 | 149 |
 
-Most of the memory of an animating RXUI window belongs to Metal and its window buffers: the
-program without labels needs 149 MB. The amount depends on the machine: on an M5 Max the
-program without labels needs 228 MB and RXUI 267 MB. RXUI reaches about 400 MB there for a
-moment while it starts.
+Most of the memory of an animating RXUI window belongs to the Metal driver. On an M5 Max, a
+program that clears its window at least twice per second uses 220 MB, and 201 MB if the window
+is a hundredth of the size. The same program without a render pass uses 15 MB. The driver
+frees this memory some seconds after the last frame. AppKit and SwiftUI let another process
+draw, so it does not count for them.
+
+An idle RXUI window uses 17 MB more than the Metal program on the M3 Pro. On the M5 Max, 9 MB
+of the difference are a second window buffer, 3.5 MB belong to wgpu's device, and about 2 MB
+to RXUI's own state. RXUI reaches about 370 MB for a moment while it starts, because the
+driver also takes about 120 MB for some seconds after the first copy to the GPU.
 
 ## Repeating it
 
