@@ -111,19 +111,17 @@ The browser host is experimental.
 
 ## Performance
 
-Millions of CPU instructions per second for a window with 400 labels, with 120 updates
-per second on macOS:
+The same window in three toolkits on macOS, with 120 updates per second. Shorter is better.
 
-| | AppKit | SwiftUI | RXUI |
-| --- | ---: | ---: | ---: |
-| Idle | 0.3 | 0.3 | 0.3 |
-| One label changes | 464 | 875 | 628 |
-| All labels change | 13,389 | 14,811 | 5,794 |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/comparison-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/comparison-light.svg">
+    <img src="docs/images/comparison-light.svg" alt="Two bar charts. CPU work compared with AppKit: when one of 400 labels changes, SwiftUI needs 1.9 times and RXUI 1.4 times as much; when all change, SwiftUI needs 1.1 times and RXUI 0.4 times as much. Memory: 19 MB in AppKit, 24 in SwiftUI and 49 in RXUI while idle, and 73, 58 and 168 MB while all labels change." width="840">
+  </picture>
+</p>
 
-A dashboard with live charts, tables and logs takes 1 ms of CPU time per frame when
-frames run back to back, and 3 to 5 ms at 120 frames per second, where the CPU slows down
-between frames. RXUI uses more memory than the native toolkits: 49 MB idle and
-167 MB while animating on an M3 Pro.
+An idle window does almost no work in any of them.
 [Performance](docs/performance/README.md) has the method, the limits and more measurements.
 
 ## Embedding in a wgpu application

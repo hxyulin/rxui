@@ -62,4 +62,5 @@ swiftc -O -parse-as-library metal.swift -o metal
 python3 bench.py appkit,swiftui,rxui,metal idle,one,all 4 3 > results.csv
 ```
 
-[results.csv](native-comparison/results.csv) has the numbers above.
+[results.csv](native-comparison/results.csv) has the numbers above. `chart.py` draws them for the
+README.
