@@ -1,0 +1,255 @@
+//! Drawing boxes before texts shows the same pixels as the plain order.
+use super::*;
+use crate::testing::TestUi;
+use crate::*;
+use rxui_draw::{FramebufferOptions, wgpu};
+
+const FONT: &[u8] = include_bytes!("../tests/fonts/SourceSans3-Regular.otf");
+const SIZE: [u32; 2] = [220, 160];
+
+struct Random(u64);
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+    fn one_in(&mut self, chance: usize) -> bool {
+        self.below(chance) == 0
+    }
+    /// With a fraction, so that edges miss the pixel grid.
+    fn length(&mut self, limit: usize) -> f32 {
+        self.below(limit * 8) as f32 / 8.
+    }
+    fn color(&mut self) -> Color {
+        let alpha = [0.2, 0.6, 1.][self.below(3)];
+        let mut part = || self.below(256) as f32 / 255.;
+        [part(), part(), part(), alpha]
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Bar(Color);
+impl CustomElement for Bar {
+    type State = ();
+    fn paint(
+        &self,
+        _: &(),
+        element: &ElementInfo<'_>,
+        paint: &mut PaintSession<'_, '_>,
+    ) -> Result<(), UiError> {
+        // Outside its bounds too, which it may do.
+        let b = element.bounds;
+        Ok(paint.fill_rect(Rect::new(b.x - 6., b.y + 2., b.width + 12., 5.), self.0)?)
+    }
+}
+
+fn boxed(random: &mut Random, element: Element) -> Element {
+    let mut element = element;
+    if random.one_in(2) {
+        element = element.background(random.color());
+    }
+    if random.one_in(6) {
+        let stops = [(0., random.color()), (1., random.color())];
+        element = element.background_gradient(LinearGradient::new([0., 0.], [1., 1.], stops));
+    }
+    if random.one_in(4) {
+        element = element.border(random.length(4), random.color());
+    }
+    if random.one_in(6) {
+        element = element.border_left(random.length(5));
+    }
+    if random.one_in(3) {
+        element = element.radius(random.length(9));
+    }
+    if random.one_in(4) {
+        let shadow = BoxShadow::new(random.color())
+            .offset(random.length(8) - 4., random.length(8) - 4.)
+            .blur(random.length(8))
+            .spread(random.length(6) - 2.);
+        element = element.shadow(shadow);
+    }
+    if random.one_in(12) {
+        element = element.opacity(0.5);
+    }
+    element.padding(random.length(5))
+}
+fn content(random: &mut Random, depth: usize, image: &Image) -> Element {
+    let text = ["Type", "jgpq", "fluff", "ABC def"][random.below(4)];
+    let mut element = match random.below(if depth == 0 { 9 } else { 14 }) {
+        0..4 => label(text),
+        4 => rich_text([span(text).underline(), span("x").color(random.color())]),
+        5 => button(text),
+        6 => text_input(text).width(60.).accessibility_label("Input"),
+        7 => crate::image(image.clone()).width(20.).height(12.),
+        8 => custom(Bar(random.color())).width(24.).height(9.),
+        kind => {
+            let children: Vec<_> = (0..2 + random.below(4))
+                .map(|_| content(random, depth - 1, image))
+                .collect();
+            let gap = random.length(3);
+            match kind {
+                9 | 10 => row().gap(gap).children(children),
+                11 => column().gap(gap).children(children),
+                12 => column().clip().size(70., 40.).children(children),
+                _ => column().scroll_y().size(70., 40.).children(children),
+            }
+        }
+    };
+    if random.one_in(5) {
+        let shadow = TextShadow::new(random.color());
+        element = element.text_shadow(shadow.offset(random.length(9) - 4., random.length(9) - 4.));
+    }
+    element = element
+        .color(random.color())
+        .font_size(9. + random.length(9));
+    boxed(random, element)
+}
+
+struct Page(Element);
+impl View for Page {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        self.0.clone()
+    }
+}
+
+/// Two containers in one place, which clip to one rectangle but with other corners. The
+/// white text of the second runs into its corner.
+fn same_scissor(random: &mut Random) -> [Element; 2] {
+    let place = [random.length(150), random.length(110)];
+    [0., 16.].map(|radius| {
+        let end = if radius > 0. { 32. } else { 0. };
+        let text = label("MMM").color([1.; 4]).background(random.color());
+        let clip = column().absolute().left(place[0]).top(place[1]);
+        let clip = clip.size(60., 50.).clip().radius(radius);
+        clip.child(text.absolute().left(end).top(end))
+    })
+}
+
+fn page(random: &mut Random, image: &Image) -> Element {
+    // Loose elements overlap each other, a grid mostly does not.
+    let loose = (0..random.below(9)).map(|_| {
+        content(random, 2, image)
+            .absolute()
+            .left(random.length(180) - 10.)
+            .top(random.length(130) - 10.)
+            .z_index(random.below(3) as i32)
+    });
+    let loose: Vec<_> = loose.collect();
+    let rows = (0..3).map(|_| {
+        row().gap(random.length(4)).children((0..5).map(|_| {
+            let element = label(["12", "jg", "W"][random.below(3)]);
+            boxed(random, element)
+        }))
+    });
+    let rows: Vec<_> = rows.collect();
+    let grid = column().gap(random.length(4)).children(rows);
+    let clips = random.one_in(4).then(|| same_scissor(random));
+    let root = stack().size(220., 160.).child(grid).children(loose);
+    root.children(clips.into_iter().flatten())
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn boxes_before_texts_show_the_pixels_of_the_plain_order() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let errors = (graphics.device()).push_error_scope(wgpu::ErrorFilter::Validation);
+    let image = Image::from_rgba8(1, 1, vec![200, 90, 30, 160]).unwrap();
+    let mut runs = [0; 2];
+    let mut test = TestUi::new(&graphics, SIZE, Page(column())).unwrap();
+    test.painter_mut().register_font(FONT).unwrap();
+    let root = test.entity().clone();
+    for seed in 1..=300u64 {
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let page = page(&mut random, &image).key(seed.to_string());
+        (test.runtime()).update(|cx| root.update(cx, |root, _| root.0 = page));
+        test.settle().unwrap();
+        let scale = [1., 1.25, 2.][random.below(3)];
+        let samples = [1, 4][random.below(2)];
+        for _ in 0..random.below(4) {
+            test.parts().1.focus_next(false);
+        }
+        if let Some(target) = test.ui().focused_element() {
+            let range = TextSelection {
+                anchor: TextPosition::new(0),
+                focus: TextPosition::new(2),
+            };
+            let ui = test.parts().1;
+            let text_revision = ui.element(target).unwrap().text_revision;
+            // Only text inputs accept it.
+            let _ = test.semantic_action(SemanticAction::SetSelection {
+                target,
+                selection: range,
+                text_revision,
+            });
+        }
+        test.settle().unwrap();
+        let size = SIZE.map(|side| (side as f32 * scale) as u32);
+        let mut target = graphics
+            .create_framebuffer(
+                FramebufferOptions::new(size[0], size[1])
+                    .format(wgpu::TextureFormat::Rgba8Unorm)
+                    .sample_count(samples)
+                    .usage(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+            )
+            .unwrap();
+        let (_, ui, painter) = test.parts();
+        painter.prepare(ui, &target.render_format(), scale).unwrap();
+        let images = [true, false].map(|in_order| {
+            painter.in_order = in_order;
+            painter.text_runs = 0;
+            let mut frame = target.begin_frame().unwrap();
+            painter
+                .compose(ui, &mut frame, scale, |frame, composed| {
+                    let clear = wgpu::Color::BLACK;
+                    composed.paint(&mut frame.render_pass().clear_color(clear).begin()?)
+                })
+                .unwrap();
+            frame.finish().unwrap();
+            runs[usize::from(!in_order)] += painter.text_runs;
+            target.read_rgba8().unwrap()
+        });
+        let different = (images[0].chunks(4).zip(images[1].chunks(4))).position(|(a, b)| a != b);
+        if let Some(pixel) = different {
+            let width = size[0] as usize;
+            let at = [pixel % width, pixel / width];
+            panic!("seed {seed}, scale {scale}, {samples} samples: pixel {at:?} differs");
+        }
+    }
+    assert!(runs[1] * 3 < runs[0] * 2, "{runs:?} hardly tests anything");
+    assert!(pollster::block_on(errors.pop()).is_none());
+}
+
+/// 400 boxed labels once took 800 GPU draws. They need no GPU here: wgpu's no-op device
+/// accepts the frame.
+#[test]
+fn a_grid_of_boxed_labels_seldom_changes_between_boxes_and_texts() {
+    let cell = |i: usize| {
+        label(format!("{i}"))
+            .size(40., 16.)
+            .background([0.2, 0.2, 0.3, 1.])
+    };
+    let cells = |row: usize| (0..20).map(move |i| cell(row * 20 + i));
+    let grid = (column().gap(2.)).children((0..20).map(|i| row().gap(2.).children(cells(i))));
+    let mut test = TestUi::with_fonts([900, 400], Page(grid), &[FONT]).unwrap();
+    test.settle().unwrap();
+    let (_, ui, painter) = test.parts();
+    let graphics = painter.graphics.clone();
+    let mut target = (graphics.create_framebuffer(FramebufferOptions::new(900, 400))).unwrap();
+    let mut runs = |in_order| {
+        painter.prepare(ui, &target.render_format(), 1.).unwrap();
+        painter.in_order = in_order;
+        painter.text_runs = 0;
+        let mut frame = target.begin_frame().unwrap();
+        painter
+            .compose(ui, &mut frame, 1., |frame, composed| {
+                composed.paint(&mut frame.render_pass().begin()?)
+            })
+            .unwrap();
+        frame.finish().unwrap();
+        painter.text_runs
+    };
+    assert_eq!(runs(true), 400);
+    assert_eq!(runs(false), 400usize.div_ceil(32));
+}

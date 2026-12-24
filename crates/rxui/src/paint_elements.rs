@@ -9,14 +9,16 @@ pub(super) struct PaintResources<'a> {
     pub(super) image_bindings: &'a HashMap<ImageKey, rxui_draw::TextureBinding>,
     pub(super) customs: &'a IdMap<ElementId, Box<dyn std::any::Any>>,
 }
-impl PaintResources<'_> {
-    /// Paints a box and its text, straight from the retained node.
+impl<'a> PaintResources<'a> {
+    /// Paints a box and its text, or lets the text wait in `waiting`.
+    #[inline]
     pub(super) fn paint_still(
         &self,
         paint: &mut PaintSession<'_, '_>,
         id: ElementId,
         element: &crate::ui::StillElement<'_>,
         area: &PassArea,
+        waiting: &mut WaitingTexts<'a>,
     ) -> Result<(), UiError> {
         let gradient = match element.gradient {
             true => {
@@ -42,26 +44,85 @@ impl PaintResources<'_> {
         let Some(clip) = area.clip(element.clip) else {
             return Ok(());
         };
-        set_scissor(paint, clip)?;
-        let paint = &mut clipped_session(paint, element.rounded_clips)?;
-        if boxed {
-            draw_box(
-                paint,
-                element.bounds,
-                element.border,
-                element.paint,
-                gradient,
-            )?;
+        if !boxed
+            && !waiting.active
+            && let Some((resource, origin, shadow)) = text
+        {
+            // Text after text: the usual case in a list of labels.
+            set_scissor(paint, clip)?;
+            let color = element.paint.color;
+            if element.rounded_clips.is_empty() {
+                return draw_text(paint, element.clip, color, resource, origin, shadow);
+            }
+            let paint = &mut clipped_session(paint, element.rounded_clips)?;
+            return draw_text(paint, element.clip, color, resource, origin, shadow);
         }
-        if let Some((resource, origin, shadow)) = text {
-            draw_text(
-                paint,
-                element.clip,
-                element.paint.color,
+        let gradient = gradient.filter(|_| boxed);
+        self.paint_in_order(paint, element, area, clip, boxed, gradient, text, waiting)
+    }
+    /// Draws the box now, and the text once nothing more can wait with it.
+    #[expect(clippy::too_many_arguments, reason = "parts of one element")]
+    fn paint_in_order(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        element: &crate::ui::StillElement<'_>,
+        area: &PassArea,
+        clip: [u32; 4],
+        boxed: bool,
+        gradient: Option<&rxui_draw::Brush>,
+        text: Option<PlacedStillText<'a>>,
+        waiting: &mut WaitingTexts<'a>,
+    ) -> Result<(), UiError> {
+        // A long text in chunks draws only what its clip shows, so it does not wait.
+        let at_once = text.is_some_and(|(resource, ..)| resource.prepared.is_none());
+        #[cfg(test)]
+        let at_once = at_once || (waiting.in_order && text.is_some());
+        if at_once
+            || waiting.clip != clip
+            || waiting.rounded_clips != element.rounded_clips
+            || (boxed && waiting.meets(box_ink(element, area)))
+        {
+            waiting.draw(paint)?;
+            waiting.clip = clip;
+            waiting.rounded_clips.clear();
+            (waiting.rounded_clips).extend_from_slice(element.rounded_clips);
+        }
+        if boxed || at_once {
+            set_scissor(paint, clip)?;
+            let paint = &mut clipped_session(paint, element.rounded_clips)?;
+            if boxed {
+                draw_box(
+                    paint,
+                    element.bounds,
+                    element.border,
+                    element.paint,
+                    gradient,
+                )?;
+                waiting.active = true;
+            }
+            if at_once && let Some((resource, origin, shadow)) = text {
+                let color = element.paint.color;
+                draw_text(paint, element.clip, color, resource, origin, shadow)?;
+                waiting.active = false;
+                #[cfg(test)]
+                {
+                    waiting.runs += 1;
+                }
+            }
+        }
+        if !at_once && let Some((resource, origin, shadow)) = text {
+            waiting.active = true;
+            waiting.texts.push(WaitingText {
                 resource,
+                clip: element.clip,
+                color: element.paint.color,
                 origin,
                 shadow,
-            )?;
+                ink: resource.ink(origin, shadow.map(|(o, _)| o), element.clip, area),
+            });
+            if waiting.texts.len() == WaitingTexts::LIMIT {
+                waiting.draw(paint)?;
+            }
         }
         Ok(())
     }
@@ -263,6 +324,90 @@ impl PaintResources<'_> {
             }
         }
         Ok(())
+    }
+}
+/// Texts that are drawn after the boxes of later elements, so that boxes and texts each
+/// become one GPU draw instead of taking turns.
+///
+/// That shows the same pixels as long as no such box touches the ink of a waiting text.
+/// Texts keep their order among each other, and so do boxes. All that wait share one
+/// clip, because another one starts a new GPU draw anyway.
+#[derive(Default)]
+pub(super) struct WaitingTexts<'a> {
+    texts: Vec<WaitingText<'a>>,
+    /// The scissor of all of them.
+    clip: [u32; 4],
+    rounded_clips: Vec<crate::RoundedClip>,
+    /// Whether the last draw was a box, or texts wait. Otherwise a text gains nothing from
+    /// waiting.
+    active: bool,
+    /// How often drawing changed from boxes to texts.
+    #[cfg(test)]
+    pub(super) runs: usize,
+    /// Lets no text wait, for comparison.
+    #[cfg(test)]
+    pub(super) in_order: bool,
+}
+/// Text, its origin, and the origin and color of its shadow.
+type PlacedStillText<'a> = (&'a TextResource, [f32; 2], Option<([f32; 2], crate::Color)>);
+struct WaitingText<'a> {
+    resource: &'a TextResource,
+    clip: Bounds,
+    color: crate::Color,
+    origin: [f32; 2],
+    shadow: Option<([f32; 2], crate::Color)>,
+    /// Physical pixels that its glyphs, decorations and shadow can touch.
+    ink: [u32; 4],
+}
+impl WaitingTexts<'_> {
+    /// Bounds the comparisons for each box.
+    const LIMIT: usize = 32;
+    fn meets(&self, [x, y, width, height]: [u32; 4]) -> bool {
+        self.texts.iter().any(|text| {
+            let ink = text.ink;
+            x < ink[0] + ink[2] && ink[0] < x + width && y < ink[1] + ink[3] && ink[1] < y + height
+        })
+    }
+    /// Draws the texts that wait, before anything that could cover them.
+    pub(super) fn draw(&mut self, paint: &mut PaintSession<'_, '_>) -> Result<(), UiError> {
+        self.active = false;
+        if self.texts.is_empty() {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.runs += 1;
+        }
+        set_scissor(paint, self.clip)?;
+        let paint = &mut clipped_session(paint, &self.rounded_clips)?;
+        for text in self.texts.drain(..) {
+            let WaitingText {
+                resource,
+                clip,
+                color,
+                origin,
+                shadow,
+                ..
+            } = text;
+            draw_text(paint, clip, color, resource, origin, shadow)?;
+        }
+        Ok(())
+    }
+}
+/// Physical pixels that the shadow, fill and border of an element can touch.
+fn box_ink(element: &crate::ui::StillElement<'_>, area: &PassArea) -> [u32; 4] {
+    let pixels = |ink: Bounds| area.clip(area.fringed(ink).intersection(element.clip));
+    let shadow = element.paint.shadow.map(|s| s.extent(element.bounds));
+    covering(pixels(element.bounds), shadow.and_then(pixels))
+}
+/// The smallest rectangle around both, which is empty if there is none.
+pub(super) fn covering(a: Option<[u32; 4]>, b: Option<[u32; 4]>) -> [u32; 4] {
+    match (a, b) {
+        (Some([ax, ay, aw, ah]), Some([bx, by, bw, bh])) => {
+            let [x, y] = [ax.min(bx), ay.min(by)];
+            [x, y, (ax + aw).max(bx + bw) - x, (ay + ah).max(by + bh) - y]
+        }
+        (a, b) => a.or(b).unwrap_or_default(),
     }
 }
 /// Shadow, background and borders.

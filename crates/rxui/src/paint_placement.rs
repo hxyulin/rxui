@@ -67,35 +67,98 @@ impl UiPainter {
             customs: &self.customs,
         };
         let mut elements = composition::PaintCursor::new(ui, plan, group);
+        let mut waiting = WaitingTexts::default();
+        #[cfg(test)]
+        {
+            waiting.in_order = self.in_order;
+        }
         while let Some((id, isolated)) = elements.next(ui) {
             if isolated.is_none() {
                 if let Some(element) = ui.still_element(id) {
-                    resources.paint_still(&mut paint, id, &element, area)?;
+                    resources.paint_still(&mut paint, id, &element, area, &mut waiting)?;
                     continue;
                 }
                 if culled(ui, id, resources.texts, area) {
                     continue;
                 }
             }
-            // Borrowed where it was built: it is large, and most of a frame's elements
-            // are cheap to paint.
-            let element = &ui.element(id);
-            let Some(element) = element else {
-                continue;
-            };
-            if let Some(layer) = isolated {
-                if draw_layer(&mut paint, element, layer, area)? {
-                    self.layer_stats.composites += 1;
-                }
-            } else {
-                resources.paint_element(&mut paint, ui, element, area)?;
+            if resources.paint_info(&mut paint, ui, id, isolated, area, &mut waiting)? {
+                self.layer_stats.composites += 1;
             }
+        }
+        waiting.draw(&mut paint)?;
+        #[cfg(test)]
+        {
+            self.text_runs += waiting.runs;
         }
         if group.is_none() {
             draw_dock_preview(&mut paint, ui, area)?;
         }
         Ok(())
     }
+}
+impl<'a> PaintResources<'a> {
+    /// Paints an element that needs its full description, or a finished layer. Returns
+    /// whether it drew a layer. Few elements come here, so it stays out of the loop.
+    #[inline(never)]
+    fn paint_info(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        ui: &Ui,
+        id: ElementId,
+        isolated: Option<&composition::LayerSpec>,
+        area: &PassArea,
+        waiting: &mut WaitingTexts<'a>,
+    ) -> Result<bool, UiError> {
+        // Borrowed where it was built: it is large.
+        let Some(element) = &ui.element(id) else {
+            return Ok(false);
+        };
+        let plain = plain_element(ui, element).filter(|_| isolated.is_none());
+        // The reference for comparison paints controls without this shortcut.
+        #[cfg(test)]
+        let plain = plain.filter(|_| !waiting.in_order);
+        if let Some(plain) = plain {
+            self.paint_still(paint, id, &plain, area, waiting)?;
+            return Ok(false);
+        }
+        // Whatever this draws may cover the texts that wait.
+        waiting.draw(paint)?;
+        if let Some(layer) = isolated {
+            return draw_layer(paint, element, layer, area);
+        }
+        self.paint_element(paint, ui, element, area)?;
+        Ok(false)
+    }
+}
+/// An element that paints only its box and text in its current state, such as a button
+/// without a focus ring.
+fn plain_element<'a>(
+    ui: &Ui,
+    element: &'a crate::ElementInfo<'_>,
+) -> Option<crate::ui::StillElement<'a>> {
+    if element.kind == crate::ElementType::Custom
+        || element.focus_visible
+        || element.range.is_some()
+        || element.image.is_some()
+        || element.editing.is_some()
+        || element.links.is_some()
+    {
+        return None;
+    }
+    Some(crate::ui::StillElement {
+        bounds: element.bounds,
+        clip: element.clip_bounds,
+        rounded_clips: element.rounded_clips,
+        border: element.border,
+        paint: &element.paint,
+        gradient: ui.background_gradient(element.id).is_some(),
+        text: match element.text {
+            Some(_) => Some(ui.text_origin(element.id, false)?),
+            None => None,
+        },
+        text_shadow: ui.text_shadow(element.id),
+    })
 }
 /// Where one placement lands in a pass: maps logical bounds to physical scissors.
 pub(super) struct PassArea {
@@ -204,21 +267,23 @@ pub(super) fn has_visible_ink(
         .get(&element.id)
         .is_some_and(|t| t.ink_visible(text_origin, shadow_origin, element.clip_bounds, area))
 }
-/// Whether a box's shadow, fill or border can show.
+/// Whether a box's shadow, fill or border can show. Most elements have none of them.
+#[inline]
 pub(super) fn box_ink_visible(
     paint: &crate::ResolvedPaint,
     bounds: Bounds,
     clip: Bounds,
     area: &PassArea,
 ) -> bool {
+    let filled = paint.background.is_some()
+        || paint.border_color.is_some()
+        || paint.border_colors.iter().any(Option::is_some);
     let visible = |ink: Bounds| area.clip(ink.intersection(clip)).is_some();
-    bounds.width > 0.
+    (filled || paint.shadow.is_some())
+        && bounds.width > 0.
         && bounds.height > 0.
         && (paint.shadow.is_some_and(|s| visible(s.extent(bounds)))
-            || ((paint.background.is_some()
-                || paint.border_color.is_some()
-                || paint.border_colors.iter().any(Option::is_some))
-                && visible(area.fringed(bounds))))
+            || (filled && visible(area.fringed(bounds))))
 }
 /// Draws an isolated group's finished layer. Returns whether any of it shows.
 pub(super) fn draw_layer(

@@ -96,3 +96,49 @@ clip and visibility stayed the same. One changed label then moves only its own r
 | All | Nested | 39,935 | 39,979 |
 
 If all labels change, the comparison finds nothing to skip and costs a little.
+
+## Boxes before texts
+
+Recorded on 2026-12-24 with the same setup, on Metal. Each of the 400 labels now has a
+background.
+
+A GPU draw holds only boxes or only glyphs, so a box, its text and the next box take
+three draws. RXUI lets texts wait while it draws the boxes that follow, and then draws
+the texts together. The pixels stay the same, because a box that touches the ink of a
+waiting text makes RXUI draw the waiting texts first. The ink includes the shadow and
+the decorations.
+
+These also end the waiting:
+
+- another scissor or other rounded clips
+- an image, a custom element or an icon
+- a text input, a scrollbar, a slider or a splitter
+- text with links, and text so long that RXUI prepares it in parts
+- an element with a visible focus ring
+- an opacity layer, and the end of one
+- 32 waiting texts, which bounds the comparisons for each box
+
+| Labels that change | Rows | Text right after its box | Boxes before texts |
+| --- | --- | ---: | ---: |
+| None | Plain | 9,483 | 2,487 |
+| One | Plain | 10,040 | 3,043 |
+| All | Plain | 45,207 | 38,211 |
+| None | Nested | 9,541 | 2,553 |
+| One | Nested | 10,030 | 3,047 |
+| All | Nested | 48,883 | 41,897 |
+
+Labels without a background cost 1,394 instead of 1,424 if none changes, and 36,845
+instead of 36,954 if all do.
+
+Real screens gain less. These are GPU draws for one frame, the same in the dark and the
+light theme:
+
+| Screen | Text right after its box | Boxes before texts |
+| --- | ---: | ---: |
+| Gallery, top | 109 | 92 |
+| Gallery, middle | 154 | 118 |
+| Gallery, bottom | 88 | 84 |
+| Dashboard | 70 | 67 |
+
+Most draws that remain in the gallery are icons. In the dashboard, each table cell clips
+its text to its own rectangle.

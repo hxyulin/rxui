@@ -24,6 +24,10 @@ version may contain breaking changes. The independently versioned
   have moved, and skips the rest of the tree. With 400 labels of which one changes its
   width, preparing and drawing a frame offscreen takes 11% fewer instructions, and 16%
   fewer in nested boxes.
+- RXUI draws the backgrounds of several labels and buttons before their texts, as long as
+  no box touches an earlier text. The pixels stay the same. Drawing a frame with 400
+  labels with backgrounds offscreen takes 74% fewer instructions when none changes. The
+  gallery needs 5% to 23% fewer GPU draws, and the dashboard example 4%.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no

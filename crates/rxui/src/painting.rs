@@ -250,6 +250,20 @@ impl TextResource {
             visible(ink, origin) || shadow_origin.is_some_and(|origin| visible(ink, origin))
         })
     }
+    /// Physical pixels that prepared glyphs at `origin`, or their shadow, can touch.
+    fn ink(
+        &self,
+        origin: [f32; 2],
+        shadow_origin: Option<[f32; 2]>,
+        clip: Bounds,
+        area: &PassArea,
+    ) -> [u32; 4] {
+        let Some(ink) = self.ink_bounds() else {
+            return [0; 4];
+        };
+        let pixels = |origin| area.clip(text_ink_at(ink, origin).intersection(clip));
+        covering(pixels(origin), shadow_origin.and_then(pixels))
+    }
     /// Whether the current layout has drawable geometry, or needs none off screen.
     fn ready(&self) -> bool {
         self.prepared.is_some()
@@ -507,6 +521,12 @@ pub struct UiPainter {
     placeholders: IdMap<ElementId, PlaceholderResource>,
     /// Last text pass per placement, by tree, including atlas pressure.
     passes: HashMap<u64, TextPass>,
+    /// How often painting changed from drawing boxes to drawing texts.
+    #[cfg(test)]
+    text_runs: usize,
+    /// Draws every text right after its box, for comparison.
+    #[cfg(test)]
+    in_order: bool,
 }
 /// What a text pass over one placement saw. While the placement's composition key
 /// and the raster scale are unchanged, its visible text is unchanged too, and the
@@ -554,6 +574,10 @@ impl UiPainter {
             customs: IdMap::default(),
             placeholders: IdMap::default(),
             passes: HashMap::new(),
+            #[cfg(test)]
+            text_runs: 0,
+            #[cfg(test)]
+            in_order: false,
         }
     }
     /// Cumulative image upload/binding counters.
@@ -1435,6 +1459,7 @@ mod layout_gpu_tests;
 mod elements;
 #[path = "paint_placement.rs"]
 mod placement;
+use elements::covering;
 use placement::*;
 
 #[path = "compositing.rs"]
@@ -1473,3 +1498,7 @@ mod coverage_gpu_tests;
 #[cfg(test)]
 #[path = "retained_text_gpu_tests.rs"]
 mod retained_text_gpu_tests;
+
+#[cfg(test)]
+#[path = "paint_order_tests.rs"]
+mod paint_order_tests;
