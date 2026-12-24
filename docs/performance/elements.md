@@ -110,35 +110,46 @@ the decorations.
 
 These also end the waiting:
 
-- another scissor or other rounded clips
-- an image, a custom element or an icon
+- a clip that cuts the box or text, if the current scissor would show something else
+- other rounded clips
+- an image, or a custom element that does not state where it paints
 - a text input, a scrollbar, a slider or a splitter
 - text with links, and text so long that RXUI prepares it in parts
 - an element with a visible focus ring
 - an opacity layer, and the end of one
 - 32 waiting texts, which bounds the comparisons for each box
 
+A clip that cuts nothing does not count, so the cells of a table share draws. Icons state
+where they paint. Each icon still takes one draw, but the texts around it stay together.
+
 | Labels that change | Rows | Text right after its box | Boxes before texts |
 | --- | --- | ---: | ---: |
-| None | Plain | 9,483 | 2,487 |
-| One | Plain | 10,040 | 3,043 |
-| All | Plain | 45,207 | 38,211 |
-| None | Nested | 9,541 | 2,553 |
-| One | Nested | 10,030 | 3,047 |
-| All | Nested | 48,883 | 41,897 |
+| None | Plain | 9,513 | 2,544 |
+| One | Plain | 10,077 | 3,112 |
+| All | Plain | 45,225 | 38,247 |
 
-Labels without a background cost 1,394 instead of 1,424 if none changes, and 36,845
-instead of 36,954 if all do.
+Labels without a background stay within 1%: 1,392 instead of 1,416 if none changes, and
+36,966 instead of 36,850 if all do.
 
-Real screens gain less. These are GPU draws for one frame, the same in the dark and the
-light theme:
+Real screens gain less, because they hold fewer texts with boxes and more of other
+things. These are the gallery at three scroll offsets and the dashboard example, in the
+dark theme. The light theme needs the same draws, or one draw more or less while
+scrolling. A frame without changes stands for one that only a caret or a pointer causes.
 
-| Screen | Text right after its box | Boxes before texts |
-| --- | ---: | ---: |
-| Gallery, top | 109 | 92 |
-| Gallery, middle | 154 | 118 |
-| Gallery, bottom | 88 | 84 |
-| Dashboard | 70 | 67 |
+| Screen | Frame | GPU draws | Record | Submit | Whole frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Gallery, top | No change | 109 → 77 | 737 → 778 | 1,354 → 1,089 | 2,398 → 2,174 |
+| Gallery, top | One value | 109 → 77 | 737 → 777 | 1,352 → 1,086 | 11,268 → 11,062 |
+| Gallery, top | Scroll | 124 → 79 | 785 → 818 | 1,484 → 1,097 | 3,789 → 3,438 |
+| Gallery, middle | No change | 154 → 99 | 845 → 874 | 1,598 → 1,069 | 2,743 → 2,243 |
+| Gallery, middle | One value | 154 → 99 | 846 → 874 | 1,599 → 1,072 | 11,581 → 11,090 |
+| Gallery, middle | Scroll | 152 → 99 | 865 → 877 | 1,589 → 1,044 | 3,887 → 3,377 |
+| Gallery, bottom | No change | 88 → 75 | 744 → 746 | 1,114 → 979 | 2,158 → 2,026 |
+| Gallery, bottom | One value | 88 → 75 | 744 → 745 | 1,114 → 978 | 10,975 → 10,851 |
+| Gallery, bottom | Scroll | 111 → 98 | 826 → 846 | 1,208 → 1,082 | 3,414 → 3,304 |
+| Dashboard | No change | 70 → 31 | 1,524 → 1,540 | 809 → 683 | 2,370 → 2,259 |
+| Dashboard | One value | 70 → 31 | 1,524 → 1,541 | 814 → 688 | 5,026 → 4,916 |
+| Dashboard | Scroll | 70 → 32 | 1,528 → 1,544 | 808 → 686 | 6,005 → 5,892 |
+| Dashboard | New samples | 70 → 31 | 1,524 → 1,541 | 817 → 691 | 6,078 → 5,970 |
 
-Most draws that remain in the gallery are icons. In the dashboard, each table cell clips
-its text to its own rectangle.
+Preparation is the rest of a frame and stays the same.
