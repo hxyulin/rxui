@@ -92,6 +92,7 @@ version may contain breaking changes. The independently versioned
   `prepare_graphics` or `render_graphics` hook. A `CustomElement` whose `==` ignores
   content that it paints needs a `paint_eq`. Custom hosts can do the same with
   `Ui::paint_revision`, and handlers of `rxui-host` with `PrepareAction::Unchanged`.
+- A frame uploads only the vertex data that differs from the last frame.
 - `Ui` and `ComposedUi` no longer have a type parameter for the root view. Write `Ui`
   instead of `Ui<MyView>`, and drop `T: View` from functions that only pass a `Ui` on.
   `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.

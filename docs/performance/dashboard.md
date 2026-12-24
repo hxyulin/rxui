@@ -150,6 +150,21 @@ and no GPU time instead of 1.2 ms. `rows_1000_few` changes rows that are scrolle
 view, so it draws nothing either: 0.24 ms instead of 0.38 ms of CPU time. Each number is
 the p50 of one unpaced run of 300 frames.
 
+`workspace_hover` moves the pointer between two rows of the signal tree, so a frame is
+drawn for a small change. Before, it uploaded all chart lines again. Now each frame
+uploads only the bytes that differ from the last one. The table has the p50 times in ms,
+as the median of four interleaved runs and their range, on a machine with other load.
+
+| `workspace_hover` | Before | After |
+| --- | --- | --- |
+| Submission, with uploads | 0.62 (0.59–0.75) | 0.23 (0.18–0.30) |
+| CPU time per frame | 1.40 (1.36–1.64) | 1.11 (0.94–1.41) |
+| CPU time per frame, with `Trace` | 0.23 | 0.23 |
+
+A drawn frame still repaints the whole window. With `Trace` that takes 0.1 ms to encode
+and 0.1 ms to submit. Repainting only a part would need a copy of every window's content
+in GPU memory.
+
 ## What made the difference
 
 - Generic monospace text resolved its font again for every word by scanning every
