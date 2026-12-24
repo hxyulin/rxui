@@ -55,7 +55,15 @@ impl Drop for Timeout {
     }
 }
 
-/// Waits without blocking the page.
+/// Waits for `duration` without blocking the page.
+///
+/// It works on the desktop and in the browser host, and the future is `Send` in both. A
+/// shared timer thread drives it on the desktop, and `setTimeout` in a browser, which delays
+/// timers of hidden pages to about one a second.
+///
+/// # Panics
+///
+/// In a browser worker, because the browser host runs on a page.
 pub async fn sleep(duration: Duration) {
     // Round up, so the wait is never shorter than asked. `setTimeout` takes an `i32`.
     let mut left = duration.as_nanos().div_ceil(1_000_000);

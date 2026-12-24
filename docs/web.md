@@ -64,6 +64,9 @@ result wakes the page and draws a frame if it changed something.
   or take input until the job ends, so split long work or make it a future. A job that
   waits for another thread never ends, and `std::fs` and `std::net` return errors.
 
+[`rxui::sleep`](async.md) works on both platforms, and its future is `Send`. Browsers add
+up to 4 ms to repeated short timers, and run the timers of a hidden page about once a second.
+
 Results are delivered for at most 4 ms at a time, so a burst of them does not hold back
 input or frames.
 

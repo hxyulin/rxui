@@ -3,7 +3,7 @@ use super::{
     buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
     pinch_delta, pointer_button, text_edit, wheel_delta,
 };
-use crate::tasks::web::{PageExecutor, sleep};
+use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
     AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PinchPhase,
     PointerButton, PointerButtons, PointerEvent, Runtime, SpawnError, TextInputEvent, TextMeasure,

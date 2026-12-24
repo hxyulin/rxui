@@ -13,6 +13,8 @@ mod app {
         locked: bool,
         name: String,
         selected: Option<u32>,
+        report: String,
+        loading: Option<Task>,
     }
     impl View for Demo {
         fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
@@ -50,6 +52,25 @@ mod app {
                                     this.locked = event.checked;
                                 })),
                         ),
+                )
+                .child(
+                    row()
+                        .gap(8.)
+                        .align_items(AlignItems::CENTER)
+                        .child(
+                            button("Load")
+                                .key("load")
+                                .disabled(self.loading.is_some())
+                                .on_click(cx.listener(|this, _, cx| {
+                                    this.report = "Loading".into();
+                                    let work = rxui::sleep(Duration::from_millis(800));
+                                    this.loading = Some(cx.spawn(work, |this, _, _| {
+                                        this.report = "Loaded after 800 ms".into();
+                                        this.loading = None;
+                                    }));
+                                })),
+                        )
+                        .child(label(self.report.clone())),
                 )
                 .child(slider(self.level).key("level").range(0., 1.).on_change(
                     cx.listener(|this, event: &SliderEvent, _| this.level = event.value),
@@ -110,6 +131,8 @@ mod app {
                     locked: false,
                     name: "browser".into(),
                     selected: None,
+                    report: "Nothing loaded".into(),
+                    loading: None,
                 })
             });
     }

@@ -10,6 +10,7 @@ version may contain breaking changes. The independently versioned
 
 - The browser host runs tasks: `cx.spawn`, `cx.spawn_local` and `cx.spawn_blocking` work in
   a view on a canvas, and their results draw a frame. The `web` feature now includes `tasks`.
+- `rxui::sleep` works in the browser host too.
 
 ### Changed
 
