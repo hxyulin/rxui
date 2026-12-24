@@ -296,6 +296,7 @@ impl WebCanvas {
             frame: Cell::new(None),
             timer: Cell::new(None),
             capture: Cell::new(None),
+            late_focus: Cell::new(None),
             callbacks: RefCell::new(None),
             claimed: RefCell::new(Claimed::default()),
             signal,
@@ -429,6 +430,9 @@ struct Host {
     timer: Cell<Option<(i32, f64)>>,
     /// Pointer id the canvas captured on the last primary press.
     capture: Cell<Option<i32>>,
+    /// The page's focus came or went while the view was in use, as when a listener focuses
+    /// a page element. Holds whether it went.
+    late_focus: Cell<Option<bool>>,
     callbacks: RefCell<Option<Callbacks>>,
     claimed: RefCell<Claimed>,
     /// Asks [`Host::listen`] for a turn.
@@ -805,7 +809,27 @@ impl Host {
             Err(error) => report(&WebError::from(error)),
         }
     }
+    /// Applies what the view needs from the page, and focus changes that had to wait for the
+    /// view. Call it whenever the state has been used and is free again.
     fn after_input(&self, schedule: Result<Schedule, WebError>) -> Result<(), WebError> {
+        let applied = self.apply(schedule);
+        let Some(left) = self.late_focus.take() else {
+            return applied;
+        };
+        let mut state = self.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+        let mut changed = false;
+        if left {
+            self.release_capture();
+            changed |= state.deactivate()?;
+        }
+        changed |= state
+            .ui
+            .set_active(self.field.holder.get() != Holder::Nothing);
+        let schedule = state.finish_input(changed);
+        drop(state);
+        applied.and(self.apply(schedule))
+    }
+    fn apply(&self, schedule: Result<Schedule, WebError>) -> Result<(), WebError> {
         let schedule = schedule?;
         if let Some(cursor) = schedule.cursor {
             self.canvas.style().set_property("cursor", cursor)?;
@@ -884,6 +908,11 @@ impl Host {
             return Ok(());
         }
         let Ok(mut state) = self.state.try_borrow_mut() else {
+            if matches!(name, "focus" | "blur") {
+                let left = name == "blur" || self.late_focus.get() == Some(true);
+                self.late_focus.set(Some(left));
+                return Ok(());
+            }
             return Err(WebError::Busy);
         };
         let time = self.elapsed_ms();
