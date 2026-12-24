@@ -59,7 +59,7 @@ result wakes the page and draws a frame if it changed something.
   unchanged.
 - `cx.spawn_local` takes any future. Use it for one that holds a JavaScript value, such as
   a `fetch` through `wasm_bindgen_futures::JsFuture`, because those are not `Send`. The
-  desktop `Application` does not install an executor for it.
+  desktop `Application` runs these futures too, on its UI thread.
 - `cx.spawn_blocking` runs the job in a later turn of the event loop. The page cannot draw
   or take input until the job ends, so split long work or make it a future. A job that
   waits for another thread never ends, and `std::fs` and `std::net` return errors.
@@ -131,7 +131,21 @@ The view starts in `ThemeMode::System`: it follows `prefers-color-scheme`,
 Views change it as on the desktop, with `cx.set_theme`, `cx.set_theme_mode` and
 `cx.set_theme_set`, and read it with `cx.theme`, `cx.theme_mode` and
 `cx.system_preferences`. A theme from `cx.set_theme` stays until `cx.set_theme_mode`. These
-methods return `WebError` here and `ApplicationError` on the desktop.
+methods and the clipboard ones return `ApplicationError`, as on the desktop.
+
+## One application for the desktop and the browser
+
+A view that uses tasks, `rxui::sleep`, the clipboard and the theme needs no `cfg`. The
+[`portable`](../crates/rxui/examples/portable/view.rs) example is one, and
+[its `main.rs`](../crates/rxui/examples/portable/main.rs) starts a host for each platform.
+CI compiles it for both.
+
+`ApplicationError` is the error of the context methods in both hosts and needs no `native`
+feature. `WebError` covers what only a canvas has: mounting, drawing and calls through
+`WebApp`. A failed context method becomes `WebError::Application` there.
+
+What still differs is a paste button. `cx.read_clipboard_text` works in a `Paste` handler on
+both platforms, but at other times only on the desktop. See [clipboard](#clipboard).
 
 ## Running the example
 
@@ -155,7 +169,9 @@ cp crates/rxui/examples/web_canvas.html target/web_canvas/index.html
 python3 -m http.server --directory target/web_canvas --bind 127.0.0.1 8000
 ```
 
-Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled.
+Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled. For the `portable` example,
+build and convert `portable` instead and add `--out-name web_canvas` to `wasm-bindgen`, because
+the page loads that name.
 For deployment outside localhost, serve the page over HTTPS.
 
 The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,

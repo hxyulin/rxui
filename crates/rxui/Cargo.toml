@@ -389,3 +389,7 @@ required-features = ["native"]
 [[example]]
 name = "web_canvas"
 required-features = ["web"]
+
+[[example]]
+name = "portable"
+required-features = ["web"]

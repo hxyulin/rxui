@@ -22,6 +22,9 @@ version may contain breaking changes. The independently versioned
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
 - `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
+- The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only
+  custom hosts could, and the call panicked in an `Application`.
+- The `portable` example is one view that runs on the desktop and in a browser.
 
 ### Changed
 
@@ -37,6 +40,10 @@ version may contain breaking changes. The independently versioned
   Taffy lays out the others, and the results are the same. With 400 labels without a
   fixed size, preparing and drawing a frame offscreen takes 30% fewer instructions when
   all change and 17% fewer when one does. In nested boxes it takes 41% and 12% fewer.
+- **Breaking:** Clipboard failures are `ApplicationError::Clipboard` instead of
+  `ApplicationError::Native`.
+- `ApplicationError` no longer needs the `native` feature. The context methods of the browser
+  host return it too, so shared code names one error type.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no

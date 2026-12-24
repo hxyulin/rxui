@@ -87,7 +87,8 @@ jobs:
         with:
           key: wasm32
       # The host in rxui::web is compiled only for wasm32, so the native jobs skip it.
-      - run: cargo clippy -p rxui --features web --lib --example web_canvas --target wasm32-unknown-unknown --locked -- -D warnings
+      # They do compile `portable`, whose view must build for both without a `cfg`.
+      - run: cargo clippy -p rxui --features web --lib --example web_canvas --example portable --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo build -p rxui --features web --example web_canvas --target wasm32-unknown-unknown --release --locked
       # 6.5 MB when this limit was set. Raise it when a change is worth its size.
       - name: Browser build size
