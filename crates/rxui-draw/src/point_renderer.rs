@@ -209,15 +209,33 @@ struct Style {
     mode: f32,
     stride: u32,
 }
+/// Where the points of a draw are, and how far they reach from zero.
+#[derive(Clone, Copy)]
+struct Samples {
+    head: usize,
+    len: usize,
+    capacity: usize,
+    extent: [f64; 2],
+}
+impl From<&PointBuffer> for Samples {
+    fn from(points: &PointBuffer) -> Self {
+        Self {
+            head: points.head,
+            len: points.len(),
+            capacity: points.capacity(),
+            extent: points.extent,
+        }
+    }
+}
 fn parameters(
-    points: &PointBuffer,
+    points: Samples,
     range: Option<Range<usize>>,
     s: Style,
     viewport: [f32; 2],
     markers: bool,
 ) -> Result<(Parameters, u32), Error> {
-    let r = range.unwrap_or(0..points.len());
-    if r.start > r.end || r.end > points.len() {
+    let r = range.unwrap_or(0..points.len);
+    if r.start > r.end || r.end > points.len {
         return Err(Error::InvalidPointRange);
     }
     if !s.t.valid()
@@ -289,9 +307,9 @@ fn parameters(
             s.mode,
         ],
         range: [
-            ((points.head + r.start) % points.capacity()) as u32,
+            ((points.head + r.start) % points.capacity) as u32,
             count as u32,
-            points.capacity() as u32,
+            points.capacity as u32,
             s.stride,
         ],
     };
@@ -310,7 +328,7 @@ fn parameters(
     Ok((p, vertices))
 }
 fn polyline(
-    points: &PointBuffer,
+    points: Samples,
     draw: PolylineDraw,
     viewport: [f32; 2],
 ) -> Result<(Parameters, u32), Error> {
@@ -343,7 +361,7 @@ fn polyline(
     )
 }
 fn markers(
-    points: &PointBuffer,
+    points: Samples,
     draw: MarkerDraw,
     viewport: [f32; 2],
 ) -> Result<(Parameters, u32), Error> {
@@ -463,21 +481,27 @@ impl Renderer {
         pass: &'a mut RenderPass<'f>,
         points: &'a PointBuffer,
     ) -> Result<Session<'a, 'f>, Error> {
-        if !pass.same_device(&self.graphics) || !points.graphics.same_device(&self.graphics) {
+        if !points.graphics.same_device(&self.graphics) {
             return Err(Error::DeviceMismatch);
         }
-        self.material()?;
-        crate::pipelines::validate_aspects(pass, self.material.as_ref().unwrap())?;
-        let pipeline = self.pipeline(
-            pass.single_color_format()?,
-            pass.sample_count(),
-            pass.depth_stencil_format(),
-        )?;
+        let pipeline = self.pipeline_for(pass)?;
         Ok(Session {
             pass,
             points,
             pipeline,
         })
+    }
+    fn pipeline_for(&mut self, pass: &RenderPass<'_>) -> Result<wgpu::RenderPipeline, Error> {
+        if !pass.same_device(&self.graphics) {
+            return Err(Error::DeviceMismatch);
+        }
+        self.material()?;
+        crate::pipelines::validate_aspects(pass, self.material.as_ref().unwrap())?;
+        self.pipeline(
+            pass.single_color_format()?,
+            pass.sample_count(),
+            pass.depth_stencil_format(),
+        )
     }
 }
 #[derive(Debug)]
@@ -488,16 +512,25 @@ struct Session<'a, 'f> {
 }
 impl Session<'_, '_> {
     fn record(&mut self, p: Parameters, vertices: u32) {
-        if vertices == 0 {
-            return;
-        }
-        self.pass.apply_raster_state();
-        self.pass.set_pipeline(&self.pipeline);
-        self.pass.set_bind_group(0, &self.points.group, &[]);
-        self.pass.bind_rounded_clips();
-        let first = self.pass.bind_instances(0, bytemuck::bytes_of(&p), 80);
-        self.pass.draw(0..vertices, first..first + 1);
+        record(self.pass, &self.pipeline, &self.points.group, p, vertices);
     }
+}
+fn record(
+    pass: &mut RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    points: &wgpu::BindGroup,
+    p: Parameters,
+    vertices: u32,
+) {
+    if vertices == 0 {
+        return;
+    }
+    pass.apply_raster_state();
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, points, &[]);
+    pass.bind_rounded_clips();
+    let first = pass.bind_instances(0, bytemuck::bytes_of(&p), 80);
+    pass.draw(0..vertices, first..first + 1);
 }
 
 /// GPU-expanded connected strokes over retained samples, without CPU tessellation.
@@ -543,6 +576,32 @@ impl PolylineRenderer {
     ) -> Result<(), Error> {
         self.bind(p, points)?.draw(draw)
     }
+    /// Draws points, given in two parts, that this recording uploads. Every coordinate
+    /// lies within `extent` of zero.
+    pub(crate) fn draw_points(
+        &mut self,
+        pass: &mut RenderPass<'_>,
+        points: [&[crate::Point2D]; 2],
+        extent: [f64; 2],
+        draw: PolylineDraw,
+    ) -> Result<(), Error> {
+        let pipeline = self.inner.pipeline_for(pass)?;
+        let len = points[0].len() + points[1].len();
+        let samples = Samples {
+            head: 0,
+            len,
+            capacity: len.max(1),
+            extent,
+        };
+        let (mut parameters, vertices) = polyline(samples, draw, pass.viewport_size())?;
+        if vertices > 0 {
+            let page = pass.upload_points(points)?;
+            parameters.range[0] = page.first;
+            parameters.range[2] = page.capacity;
+            record(pass, &pipeline, &page.group, parameters, vertices);
+        }
+        Ok(())
+    }
     /// Selects one point resource/pipeline for repeated ranges/styles in this pass.
     pub fn bind<'a, 'f>(
         &mut self,
@@ -562,7 +621,11 @@ pub struct PolylineDrawSession<'a, 'f> {
 impl<'f> PolylineDrawSession<'_, 'f> {
     /// Records a selected logical span and screen-space style without sample uploads.
     pub fn draw(&mut self, draw: PolylineDraw) -> Result<(), Error> {
-        let (p, n) = polyline(self.inner.points, draw, self.inner.pass.viewport_size())?;
+        let (p, n) = polyline(
+            self.inner.points.into(),
+            draw,
+            self.inner.pass.viewport_size(),
+        )?;
         self.inner.record(p, n);
         Ok(())
     }
@@ -629,7 +692,11 @@ pub struct MarkerDrawSession<'a, 'f> {
 impl<'f> MarkerDrawSession<'_, 'f> {
     /// Draws selected samples with physical-pixel markers and no sample uploads.
     pub fn draw(&mut self, draw: MarkerDraw) -> Result<(), Error> {
-        let (p, n) = markers(self.inner.points, draw, self.inner.pass.viewport_size())?;
+        let (p, n) = markers(
+            self.inner.points.into(),
+            draw,
+            self.inner.pass.viewport_size(),
+        )?;
         self.inner.record(p, n);
         Ok(())
     }

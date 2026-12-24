@@ -326,6 +326,18 @@ impl<'frame> PaintSession<'_, 'frame> {
         }
         self.painter.polylines.draw(self.pass, points, draw)
     }
+    /// Draws points, in two parts, that this recording uploads.
+    pub(crate) fn draw_points(
+        &mut self,
+        points: [&[crate::Point2D]; 2],
+        extent: [f64; 2],
+        mut draw: crate::PolylineDraw,
+    ) -> Result<(), Error> {
+        if self.transform != Transform2D::IDENTITY {
+            draw.transform = draw.transform.then(self.transform);
+        }
+        (self.painter.polylines).draw_points(self.pass, points, extent, draw)
+    }
     /// Draws a retained sample range as screen-pixel markers. Radius stays fixed under zoom.
     /// Gaps are skipped; overlap order follows the logical sample sequence.
     pub fn draw_markers(

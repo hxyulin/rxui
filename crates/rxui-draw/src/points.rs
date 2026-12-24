@@ -146,10 +146,6 @@ impl PointBuffer {
         self.len = 0;
         self.extent = [0.; 2];
     }
-    /// Drops the newest points, keeping the first `len`.
-    pub(crate) fn truncate(&mut self, len: usize) {
-        self.len = self.len.min(len);
-    }
     /// Replaces the logical sequence, starting at physical zero. Capacity stays fixed.
     /// Invalid input/overflow leaves metadata and queued data unchanged.
     pub fn replace(&mut self, points: &[Point2D]) -> Result<(), Error> {
@@ -285,7 +281,8 @@ impl PointBuffer {
         })
     }
 }
-fn validate(points: &[Point2D]) -> Result<[f64; 2], Error> {
+/// The largest distance from zero on each axis.
+pub(crate) fn validate(points: &[Point2D]) -> Result<[f64; 2], Error> {
     let mut extent = [0f64; 2];
     for (index, p) in points.iter().enumerate() {
         if p.is_gap() {

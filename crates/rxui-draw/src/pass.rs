@@ -829,6 +829,14 @@ impl<'frame> RenderPass<'frame> {
         (range.start / stride) as u32
     }
 
+    pub(crate) fn upload_points(
+        &mut self,
+        points: [&[crate::Point2D]; 2],
+    ) -> Result<crate::uploads::PointPage, Error> {
+        let uploads = (self.uploads.as_mut()).expect("point uploads require a frame-owned pass");
+        uploads.append_points(self.graphics, points)
+    }
+
     /// Uploads and binds the glyphs of a small text at slot 0 and its draw record at
     /// slot 1. Returns the first instance, which continues the text before it.
     pub(crate) fn bind_text<const N: usize>(&mut self, glyphs: &[[u8; N]], draw: &[u8; N]) -> u32 {

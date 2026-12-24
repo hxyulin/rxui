@@ -248,7 +248,7 @@ fn render(
 }
 #[test]
 #[ignore = "requires a GPU; run with -- --ignored"]
-fn traces_draw_the_view_and_upload_only_new_points() {
+fn traces_draw_the_view_of_a_growing_history() {
     let graphics = pollster::block_on(crate::GraphicsContext::headless()).unwrap();
     let mut painter = Painter::new(&graphics);
     let clock = 1.7e15;
@@ -262,14 +262,10 @@ fn traces_draw_the_view_and_upload_only_new_points() {
     // The line at half height, with a peak 20 units before the right edge.
     assert_eq!([pixel(10, 32), pixel(10, 28), pixel(10, 36)], [255, 0, 0]);
     assert_eq!([pixel(44, 5), pixel(44, 0)], [255, 0]);
-    let uploaded = trace.uploaded_bytes();
-    let _ = draw(&mut trace, &source, shown(1000.));
-    assert_eq!(trace.uploaded_bytes(), uploaded);
     source
         .samples
         .extend((1001..=1008).map(|i| TraceSample::new(clock + f64::from(i), 32.)));
     let pixel = draw(&mut trace, &source, shown(1008.));
-    assert!(trace.uploaded_bytes() - uploaded <= 10 * 8 * 2);
     assert!(pixel(36, 5) == 255 && pixel(62, 32) == 255);
     // Following the line for longer than the storage holds keeps the whole view drawn.
     for end in 1009..3000 {

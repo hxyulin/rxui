@@ -1,7 +1,4 @@
-use crate::{
-    Error, Painter, Point2D, PointBuffer, PointBufferOptions, PolylineDraw, Rect, RenderFormat,
-    Transform2D,
-};
+use crate::{Error, Painter, Point2D, PolylineDraw, Rect, RenderFormat, Transform2D};
 use std::{collections::VecDeque, ops::Range};
 
 /// Points kept on each side of the view, relative to its width. A wider margin is
@@ -62,8 +59,9 @@ pub struct TraceView {
 /// A line over a long or growing history, reduced to the detail a view can show.
 ///
 /// [`Self::prepare`] keeps the lowest and highest sample of every slice of the
-/// horizontal axis, each at most a pixel wide, in a [`PointBuffer`]. Spikes stay
-/// visible at any zoom, and GPU memory follows the view's width instead of the history.
+/// horizontal axis, each at most a pixel wide. Spikes stay visible at any zoom, and
+/// the number of points follows the view's width instead of the history. Drawing uploads
+/// the points in view, 8 bytes each and about three per pixel at most.
 ///
 /// Slices start at fixed data positions. New samples add points at the end, and moving
 /// or stretching the view reuses points, so a live line does not shimmer. Points reach
@@ -78,12 +76,16 @@ pub struct TraceView {
 #[derive(Debug, Default)]
 pub struct Trace {
     stepped: bool,
-    points: Option<PointBuffer>,
+    points: VecDeque<Point2D>,
+    /// Retained points at most.
+    capacity: usize,
+    /// Largest distance of a point from the origin.
+    extent: [f64; 2],
     reduced: Option<Reduced>,
     view: Option<TraceView>,
     /// Points inside the view and their neighbors.
     shown: Range<usize>,
-    /// Upload scratch.
+    /// Scratch for new points.
     added: Vec<Point2D>,
 }
 impl Trace {
@@ -124,14 +126,14 @@ impl Trace {
             .take()
             .filter(|reduced| reduced.reusable(view, source, &samples));
         let reduced = match reusable {
-            Some(reduced) => self.extend(painter, view, source, &samples, reduced, false)?,
+            Some(reduced) => self.extend(view, source, &samples, reduced, false)?,
             None => None,
         };
         let reduced = match reduced {
             Some(reduced) => reduced,
             None => {
                 let reduced = Reduced::new(view, source, &samples, self.stepped);
-                match self.extend(painter, view, source, &samples, reduced, true)? {
+                match self.extend(view, source, &samples, reduced, true)? {
                     Some(reduced) => reduced,
                     None => return Ok(()),
                 }
@@ -142,11 +144,10 @@ impl Trace {
         self.view = Some(view);
         painter.polylines().prepare(format)
     }
-    /// Uploads points for new samples. Returns `None` if the storage was too small to
+    /// Adds points for new samples. Returns `None` if the storage was too small to
     /// keep the start of the view.
     fn extend(
         &mut self,
-        painter: &Painter,
         view: TraceView,
         source: &impl TraceSource,
         samples: &Range<u64>,
@@ -155,19 +156,19 @@ impl Trace {
     ) -> Result<Option<Reduced>, Error> {
         self.added.clear();
         let keep = reduced.extend(view, source, samples, &mut self.added);
-        let capacity = reduced.capacity(view);
-        let points = match &mut self.points {
-            Some(points) if !fresh || points.capacity() >= capacity => points,
-            points => points.insert(painter.graphics().create_point_buffer(
-                PointBufferOptions::new(capacity.next_power_of_two()).ring(),
-            )?),
-        };
         if fresh {
-            points.clear();
+            self.points.clear();
+            self.capacity = reduced.capacity(view).next_power_of_two();
+            self.extent = [0.; 2];
         }
         if let Some(keep) = keep {
-            points.truncate(keep);
-            reduced.evict(points.append(&self.added)?.evicted);
+            let extent = crate::points::validate(&self.added)?;
+            self.extent = [0, 1].map(|axis| self.extent[axis].max(extent[axis]));
+            self.points.truncate(keep);
+            self.points.extend(&self.added);
+            let evicted = self.points.len().saturating_sub(self.capacity);
+            self.points.drain(..evicted);
+            reduced.evict(evicted);
         }
         Ok((fresh || view.x[0] >= reduced.from).then_some(reduced))
     }
@@ -181,8 +182,7 @@ impl Trace {
         bounds: Rect,
         style: PolylineDraw,
     ) -> Result<(), Error> {
-        let (Some(points), Some(reduced), Some(view)) = (&self.points, &self.reduced, self.view)
-        else {
+        let (Some(reduced), Some(view)) = (&self.reduced, self.view) else {
             return Ok(());
         };
         let scale = [
@@ -201,19 +201,26 @@ impl Trace {
             offset[0] as f32,
             offset[1] as f32,
         ]);
-        paint.draw_polyline(points, style.transform(transform).range(self.shown.clone()))
+        let points = VecDeque::as_slices(&self.points);
+        let split = points.0.len();
+        let Range { start, end } = self.shown;
+        let shown = [
+            &points.0[start.min(split)..end.min(split)],
+            &points.1[start.max(split) - split..end.max(split) - split],
+        ];
+        let style = PolylineDraw {
+            range: None,
+            ..style.transform(transform)
+        };
+        paint.draw_points(shown, self.extent, style)
     }
     /// Retained points, including those outside the view.
     pub fn len(&self) -> usize {
-        self.points.as_ref().map_or(0, PointBuffer::len)
+        self.points.len()
     }
     /// Whether no points are retained.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-    /// Sample bytes uploaded since the point storage was created.
-    pub fn uploaded_bytes(&self) -> u64 {
-        self.points.as_ref().map_or(0, PointBuffer::uploaded_bytes)
     }
 }
 impl TraceView {

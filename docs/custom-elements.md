@@ -252,9 +252,10 @@ call `trace.draw(&mut paint, bounds, style)`. `style` is a `PolylineDraw`; give 
 
 - Each slice of the horizontal axis, at most a pixel wide, keeps its lowest and highest
   sample. A one-sample spike stays visible at any zoom.
-- New samples upload only their own points. Moving the view by less than a quarter of
-  its width, or zooming within a factor of two, uploads nothing. Past that the trace
-  reads the samples around the view again, at about 2 ns each on an M5 Max.
+- New samples add only their own points. Moving the view by less than a quarter of its
+  width, or zooming within a factor of two, reads no samples. Past that the trace reads
+  the samples around the view again, at about 2 ns each on an M5 Max.
+- Each draw uploads the points in view, at most about three per pixel.
 - `TraceSample::break_before` and values that are not finite leave gaps.
   `Trace::stepped` holds each value until the next.
 - Positions are `f64` and are stored relative to a nearby origin. Subtract your own

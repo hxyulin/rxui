@@ -14,6 +14,8 @@ pub(crate) struct Staging {
     pub(crate) bytes: Vec<u8>,
     /// What the buffer starts with.
     pub(crate) uploaded: Vec<u8>,
+    /// The whole buffer as points, for shaders that read storage.
+    points: Option<wgpu::BindGroup>,
     /// Set for a buffer that is written in place: whether it is mapped now.
     mapped: Option<Arc<AtomicBool>>,
 }
@@ -54,6 +56,7 @@ pub(crate) const PAGE_BYTES: u64 = 64 * 1024;
 const DRAWS: usize = 0;
 const GLYPHS: usize = 1;
 const GLYPH_DRAWS: usize = 2;
+const POINTS: usize = 3;
 
 pub(crate) type UploadPool = Arc<Mutex<IdlePages>>;
 
@@ -140,6 +143,7 @@ mod tests {
             let staging = Staging {
                 bytes: bytes.to_vec(),
                 uploaded: uploaded.to_vec(),
+                points: None,
                 mapped: None,
             };
             staging.changed()
@@ -280,6 +284,12 @@ impl Drop for Page {
         ));
     }
 }
+/// Points in a page, whose storage has `capacity` points in total.
+pub(crate) struct PointPage {
+    pub(crate) group: wgpu::BindGroup,
+    pub(crate) first: u32,
+    pub(crate) capacity: u32,
+}
 /// Pages are leased exclusively until the recording submits or is abandoned.
 /// Submitted pages can be reused: subsequent queue writes are ordered after the
 /// earlier submission. Never upload a page before its owning recording finishes.
@@ -287,7 +297,7 @@ impl Drop for Page {
 pub(crate) struct DrawUploads {
     pages: Vec<Page>,
     /// The page that each kind of content fills.
-    open: [Option<usize>; 3],
+    open: [Option<usize>; 4],
     leases: Vec<Arc<dyn ResourceLease>>,
     lease_ids: Option<HashSet<usize>>,
     // Counts this recording toward idle page expiry when it ends.
@@ -390,6 +400,48 @@ impl DrawUploads {
         let first = (start / N as u64) as u32;
         ([glyph_buffer, page.buffer.clone()], first)
     }
+    /// Appends points in two parts. Returns a page of points and the index of the first one.
+    pub(crate) fn append_points(
+        &mut self,
+        graphics: &crate::GraphicsContext,
+        points: [&[crate::Point2D]; 2],
+    ) -> Result<PointPage, crate::Error> {
+        let limits = graphics.device().limits();
+        let limit = (limits.max_buffer_size).min(limits.max_storage_buffer_binding_size) & !7;
+        let length = 8 * points.iter().map(|part| part.len() as u64).sum::<u64>();
+        if length > limit {
+            return Err(crate::Error::PointBufferTooLarge);
+        }
+        let (page, start) = self.reserve(graphics, POINTS, length, 8);
+        let size = page.buffer.size().min(limit);
+        if start + length > size {
+            return Err(crate::Error::PointBufferTooLarge);
+        }
+        for part in points {
+            page.staging
+                .bytes
+                .extend_from_slice(bytemuck::cast_slice(part));
+        }
+        let group = page.staging.points.get_or_insert_with(|| {
+            (graphics.device()).create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("RXUI drawing uploaded points"),
+                layout: &crate::points::layout(graphics.device()),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &page.buffer,
+                        offset: 0,
+                        size: std::num::NonZero::new(size),
+                    }),
+                }],
+            })
+        });
+        Ok(PointPage {
+            group: group.clone(),
+            first: (start / 8) as u32,
+            capacity: (size / 8) as u32,
+        })
+    }
     /// A page with room for `length` bytes, and where they start.
     fn reserve(
         &mut self,
@@ -410,13 +462,19 @@ impl DrawUploads {
             let (buffer, mut storage, clip_bindings) = pool.take(length).unwrap_or_else(|| {
                 pool.created += 1;
                 let mapped = graphics.writes_in_place();
+                let limits = graphics.device().limits();
+                let storage = if limits.max_storage_buffers_per_shader_stage > 0 {
+                    wgpu::BufferUsages::STORAGE
+                } else {
+                    wgpu::BufferUsages::empty()
+                };
                 let buffer = graphics.device().create_buffer(&wgpu::BufferDescriptor {
                     label: Some("RXUI drawing draw upload page"),
-                    size: length
-                        .max(PAGE_BYTES)
-                        .min(graphics.device().limits().max_buffer_size),
+                    // Rounded up, so that a page still fits when its content grows a little.
+                    size: (length.max(PAGE_BYTES).next_power_of_two()).min(limits.max_buffer_size),
                     usage: wgpu::BufferUsages::VERTEX
                         | wgpu::BufferUsages::UNIFORM
+                        | storage
                         | if mapped {
                             wgpu::BufferUsages::MAP_WRITE
                         } else {
@@ -427,6 +485,7 @@ impl DrawUploads {
                 let staging = Staging {
                     bytes: Vec::with_capacity(buffer.size() as usize),
                     uploaded: Vec::with_capacity(if mapped { 0 } else { buffer.size() as usize }),
+                    points: None,
                     mapped: mapped.then(|| Arc::new(AtomicBool::new(true))),
                 };
                 (buffer, staging, Vec::new())

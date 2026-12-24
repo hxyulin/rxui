@@ -55,8 +55,8 @@ version may contain breaking changes. The independently versioned
   `ToggleInspector` opens it, by default on Primary+Shift+I. `Ui::inspect` and
   `TestUi::inspect` return the same data as an `Inspection`. See
   [docs/inspector.md](docs/inspector.md).
-- `Trace`, a line over a long or growing history that keeps reduced points on the GPU
-  and uploads only new ones. See [docs/custom-elements.md](docs/custom-elements.md).
+- `Trace`, a line over a long or growing history that reduces it to a few points per
+  pixel and reads only new samples. See [docs/custom-elements.md](docs/custom-elements.md).
 - `Painter::graphics` returns the context that owns the painter, so custom elements can
   create point buffers and other resources.
 - `rxui-cli`: the `rxui` command lists, inspects, draws, drives and measures the

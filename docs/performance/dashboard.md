@@ -204,8 +204,14 @@ A window of the same size drawn with Metal alone takes 228 MB while it animates.
 memory is lower because RXUI no longer keeps the shaping data of every installed font.
 All builds still reach about 410 MB for a moment while they start.
 
-`Trace` and `PointBuffer` still copy new samples, since the GPU can be reading the same
-buffer. An application that updates them on every frame does not save the 130 MB.
+`Trace` used to append new points to a buffer of its own, which needs a copy, since the
+GPU can be reading that buffer. It now keeps its points in main memory, and each draw
+uploads those in view. A window with 16 live traces went from 387 to 272 MB. The scenarios
+with live traces take 2 to 16% less CPU time. Where only the view or something else changes,
+a trace costs about 1 µs more per draw. 96 frames have the same pixels before and after.
+
+`PointBuffer` still copies. An application that updates one on every frame does not save
+the 130 MB.
 
 ## What made the difference
 
@@ -218,7 +224,7 @@ buffer. An application that updates them on every frame does not save the 130 MB
 - Changed labels each created their own buffer and staging copy. Small labels now upload
   in one write.
 - Round line joins use three triangles instead of eight.
-- `Trace` keeps reduced points on the GPU and uploads only new ones.
+- `Trace` reduces samples to a few points per pixel and reads only new ones.
 
 ## Paced frames
 
@@ -289,8 +295,7 @@ legends, cursors and units belong in the application.
 ## Remaining costs
 
 Rebuilding, reconciling and laying out the whole view on every tick is now the largest
-part of a workspace frame. Text measurement and command submission follow. Every
-`Trace` that receives samples makes one `write_buffer` call.
+part of a workspace frame. Text measurement and command submission follow.
 
 ## Not measured
 
