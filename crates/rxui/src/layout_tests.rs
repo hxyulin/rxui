@@ -1322,7 +1322,7 @@ fn mixed_changes_give_the_layout_of_a_new_tree() {
     let styles: [fn(Element) -> Element; 14] = [
         |e| e.size(52., 20.).padding(4.),
         |e| e.size(52., 20.).max_width(30.),
-        |e| e.width_percent(50.),
+        |e| e.width_percent(0.5),
         |e| e.max_width(40.),
         |e| e.size(20., 20.).absolute(),
         |e| e.size(52., 20.).align_self(AlignItems::BASELINE),
