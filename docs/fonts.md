@@ -143,9 +143,10 @@ bins; ink can move by at most 1/8 physical pixel per axis relative to the ideal
 position. Color/bitmap artwork and MTSDF retain their existing behavior.
 
 The first frame, a change of scale and text in a new script need many new glyphs at once.
-`UiPainter::prepare` generates those of one pass together, on up to six threads if there are
-at least 24 images, and waits for them. The text is complete in the same frame. The threads
-end with the call. The browser host generates all glyphs on its one thread. To prepare
+`UiPainter::prepare` generates those of one pass together and waits for them, so the text is
+complete in the same frame. It uses up to six threads if there are at least 24 images. A
+glyph at a fractional position needs two images, so threads start at about 12 new glyphs.
+The threads end with the call. The browser host generates all glyphs on its one thread. To prepare
 several texts of your own this way, use `TextRenderer::prepare_together`.
 
 Prepared text is reused for color, selection and whole physical-pixel movement.

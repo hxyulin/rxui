@@ -443,10 +443,9 @@ impl Shelf {
     /// Writes the placed images as one block of whole tiles, with what the tiles held
     /// before. On Metal, a tile was sometimes damaged when several writes of a submission
     /// each covered a part of it.
-    fn write_pending(&mut self, queue: &wgpu::Queue, size: u32) {
-        let Some([left, top, right, bottom]) = self.pending.take() else {
-            return;
-        };
+    /// Returns the left, top, right and bottom of the block.
+    fn write_pending(&mut self, queue: &wgpu::Queue, size: u32) -> Option<[u32; 4]> {
+        let [left, top, right, bottom] = self.pending.take()?;
         let (left, top) = (tiles_start(left), tiles_start(top));
         let (right, bottom) = (tiles_end(right, size), tiles_end(bottom, size));
         let texel = self.page.kind.bytes();
@@ -481,9 +480,10 @@ impl Shelf {
             self.texels.shrink_to_fit();
             self.top = open;
         }
+        Some([left, top, right, bottom])
     }
 }
-/// Metal compresses textures in tiles of at most this width and height.
+/// Width and height of the largest tiles in which damage was seen on Metal.
 const TILE: u32 = 16;
 fn tiles_start(position: u32) -> u32 {
     position - position % TILE
@@ -788,9 +788,9 @@ pub struct TextRenderer {
     stats: TextRendererStats,
     geometry_pool: Arc<Mutex<GeometryPool>>,
     solid: Option<Arc<Page>>,
-    /// Queue writes of glyph images.
+    /// Left, top, right and bottom of the written blocks of glyph images.
     #[cfg(test)]
-    writes: usize,
+    written: Vec<[u32; 4]>,
 }
 impl std::fmt::Debug for TextRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -927,7 +927,7 @@ impl TextRenderer {
             geometry_pool: Arc::default(),
             solid: None,
             #[cfg(test)]
-            writes: 0,
+            written: Vec::new(),
             budget: Arc::new(Budget {
                 pages: AtomicUsize::new(0),
                 bytes: AtomicUsize::new(0),
@@ -1829,11 +1829,9 @@ impl TextRenderer {
     /// written before anything can draw them.
     fn write_pending(&mut self, chosen: impl Fn(&Page) -> bool) {
         for shelf in self.pages.iter_mut().filter(|shelf| chosen(&shelf.page)) {
+            let _block = shelf.write_pending(self.graphics.queue(), self.options.page_size);
             #[cfg(test)]
-            {
-                self.writes += usize::from(shelf.pending.is_some());
-            }
-            shelf.write_pending(self.graphics.queue(), self.options.page_size);
+            self.written.extend(_block);
         }
     }
     fn reclaim_page(&mut self) {
