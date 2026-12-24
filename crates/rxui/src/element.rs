@@ -150,6 +150,9 @@ pub(crate) enum ElementKind {
 /// Owned UI description with common properties inline and optional input/semantic
 /// bundles allocated only when used. Children and strings belong to the description;
 /// reconciliation retains compatible keyed node identity.
+///
+/// The `on_*` builders add listeners and never replace earlier ones; see [`Listener`]
+/// for their order and combined result.
 #[must_use = "attach the element to a parent or return it from View::view"]
 #[derive(Clone)]
 pub struct Element {
@@ -371,42 +374,42 @@ impl Element {
     }
     /// Registers a pointer down listener in the target/bubble route.
     pub fn on_pointer_down(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[0] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[0], listener);
         self
     }
     /// Registers a pointer down listener in the capture route.
     pub fn on_pointer_down_capture(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[4] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[4], listener);
         self
     }
     /// Registers a pointer move listener in the target/bubble route.
     pub fn on_pointer_move(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[1] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[1], listener);
         self
     }
     /// Registers a pointer move listener in the capture route.
     pub fn on_pointer_move_capture(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[5] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[5], listener);
         self
     }
     /// Registers a pointer up listener in the target/bubble route.
     pub fn on_pointer_up(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[2] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[2], listener);
         self
     }
     /// Registers a pointer up listener in the capture route.
     pub fn on_pointer_up_capture(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[6] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[6], listener);
         self
     }
     /// Registers a pointer cancel listener in the target/bubble route.
     pub fn on_pointer_cancel(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[3] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[3], listener);
         self
     }
     /// Registers a pointer cancel listener in the capture route.
     pub fn on_pointer_cancel_capture(mut self, listener: Listener<crate::PointerInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).pointer[7] = Some(listener);
+        Listener::append(&mut self.input_mut().pointer[7], listener);
         self
     }
     /// Registers an enter/leave listener. It runs when the pointer's hit target moves
@@ -414,7 +417,7 @@ impl Element {
     /// the window or the element stops taking input. The listener also makes this
     /// element a pointer target, like the pointer listeners.
     pub fn on_hover(mut self, listener: Listener<crate::HoverEvent>) -> Self {
-        self.input.get_or_insert_with(Default::default).hover = Some(listener);
+        Listener::append(&mut self.input_mut().hover, listener);
         self
     }
     /// Observes focus/blur within this subtree, without making it focusable.
@@ -428,13 +431,13 @@ impl Element {
     /// Native deactivation blurs and reactivation focuses the remembered target.
     /// Dropping the entire Ui does not dispatch callbacks.
     pub fn on_focus_change(mut self, listener: Listener<crate::FocusEvent>) -> Self {
-        self.input.get_or_insert_with(Default::default).focus_change = Some(listener);
+        Listener::append(&mut self.input_mut().focus_change, listener);
         self
     }
     /// Registers a wheel listener in the target/bubble route. It runs before default
     /// container scrolling, which `WheelInput::prevent_default` suppresses.
     pub fn on_wheel(mut self, listener: Listener<crate::WheelInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).wheel = Some(listener);
+        Listener::append(&mut self.input_mut().wheel, listener);
         self
     }
     /// Routes keys normally but suppresses keyboard defaults while focus is in
@@ -447,23 +450,26 @@ impl Element {
     }
     /// Registers a key down listener in the target/bubble route.
     pub fn on_key_down(mut self, listener: Listener<crate::KeyInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).key[0] = Some(listener);
+        Listener::append(&mut self.input_mut().key[0], listener);
         self
     }
     /// Registers a key down listener in the capture route.
     pub fn on_key_down_capture(mut self, listener: Listener<crate::KeyInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).key[2] = Some(listener);
+        Listener::append(&mut self.input_mut().key[2], listener);
         self
     }
     /// Registers a key up listener in the target/bubble route.
     pub fn on_key_up(mut self, listener: Listener<crate::KeyInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).key[1] = Some(listener);
+        Listener::append(&mut self.input_mut().key[1], listener);
         self
     }
     /// Registers a key up listener in the capture route.
     pub fn on_key_up_capture(mut self, listener: Listener<crate::KeyInput>) -> Self {
-        self.input.get_or_insert_with(Default::default).key[3] = Some(listener);
+        Listener::append(&mut self.input_mut().key[3], listener);
         self
+    }
+    fn input_mut(&mut self) -> &mut crate::input::InputProperties {
+        self.input.get_or_insert_with(Default::default)
     }
     fn text_client(&mut self) -> &mut crate::input::TextClient {
         self.input
@@ -493,14 +499,14 @@ impl Element {
     /// focused text input client. It runs once per typed character sequence, IME
     /// commit or paste; see [`crate::TextInsertInput`].
     pub fn on_text_insert(mut self, listener: Listener<crate::TextInsertInput>) -> Self {
-        self.text_client().insert = Some(listener);
+        Listener::append(&mut self.text_client().insert, listener);
         self
     }
     /// Registers an IME composition listener in the target/bubble route from the
     /// composing text input client: preedit updates and cancellations, see
     /// [`crate::ImeEvent`].
     pub fn on_ime(mut self, listener: Listener<crate::ImeInput>) -> Self {
-        self.text_client().ime = Some(listener);
+        Listener::append(&mut self.text_client().ime, listener);
         self
     }
     /// The text input client's caret rectangle, in logical units relative to this
@@ -1228,7 +1234,7 @@ impl Element {
             listener: target, ..
         } = &mut self.kind
         {
-            *target = Some(listener);
+            Listener::append(target, listener);
         } else {
             panic!("on_click requires a button element");
         }
@@ -1252,7 +1258,7 @@ impl Element {
     /// Installs controlled text proposals; accept by updating the value supplied to text_input.
     pub fn on_change(mut self, listener: Listener<TextChangeEvent>) -> Self {
         if let ElementKind::TextInput { change, .. } = &mut self.kind {
-            *change = Some(listener);
+            Listener::append(change, listener);
         } else {
             panic!("on_change requires a text input");
         }
@@ -1260,7 +1266,7 @@ impl Element {
     }
     /// Installs single-line Enter submission outside active IME composition.
     pub fn on_submit(mut self, listener: Listener<TextSubmitEvent>) -> Self {
-        self.input_options("on_submit").on_submit = Some(listener);
+        Listener::append(&mut self.input_options("on_submit").on_submit, listener);
         self
     }
     /// Keeps selection/copy available while preventing committed edits and IME.
@@ -1462,7 +1468,10 @@ impl Element {
     /// `Expand`/`Collapse` when their selected/expanded properties support them.
     /// Pointer and keyboard input still use the ordinary listeners.
     pub fn on_semantic_action(mut self, listener: Listener<crate::SemanticAction>) -> Self {
-        self.semantics.get_or_insert_with(Default::default).action = Some(listener);
+        Listener::append(
+            &mut self.semantics.get_or_insert_with(Default::default).action,
+            listener,
+        );
         self
     }
     /// Marks a control's value as invalid. Assistive technology reads the state,

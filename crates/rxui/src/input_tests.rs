@@ -841,3 +841,105 @@ fn back_and_forward_presses_reach_an_ancestor_without_activating_controls() {
         assert_eq!(state.clicks, 0);
     });
 }
+#[test]
+fn repeated_listeners_run_in_order_and_share_one_event() {
+    #[derive(Default)]
+    struct Log(Vec<&'static str>);
+    impl View for Log {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let target = button("Target")
+                .size(100., 40.)
+                .on_pointer_down(cx.listener(|s, e: &PointerInput, _| {
+                    s.0.push("down 1");
+                    e.stop_propagation();
+                    e.prevent_default();
+                }))
+                .on_pointer_down(cx.listener(|s, _, _| s.0.push("down 2")))
+                .on_hover(cx.listener(|s, _, _| s.0.push("hover 1")))
+                .on_hover(cx.listener(|s, _, _| s.0.push("hover 2")))
+                .on_key_down(cx.listener(|s, _, _| s.0.push("key 1")))
+                .on_key_down(cx.listener(|s, e: &KeyInput, _| {
+                    s.0.push("key 2");
+                    e.prevent_default();
+                }))
+                .on_click(cx.listener(|s, _, _| s.0.push("click 1")))
+                .on_click(cx.listener(|s, _, _| s.0.push("click 2")))
+                .on_click(cx.listener(|s, _, _| s.0.push("click 3")));
+            let input = text_input("")
+                .key("input")
+                .on_change(cx.listener(|s, _, _| s.0.push("change 1")))
+                .on_change(cx.listener(|s, _, _| s.0.push("change 2")))
+                .on_submit(cx.listener(|s, _, _| s.0.push("submit 1")))
+                .on_submit(cx.listener(|s, _, _| s.0.push("submit 2")));
+            column()
+                .on_pointer_down(cx.listener(|s, _, _| s.0.push("root")))
+                .on_key_down(cx.listener(|s, _, _| s.0.push("root key")))
+                .child(target.key("target"))
+                .child(input)
+        }
+    }
+    let mut test = TestUi::with_measure([200, 200], Log::default(), Measure).unwrap();
+    let log = |test: &mut TestUi<Log, Measure>| {
+        let entity = test.entity().clone();
+        test.runtime()
+            .update(|cx| entity.update(cx, |s, _| std::mem::take(&mut s.0)))
+    };
+    // The prevented default of the first listener keeps the button from clicking.
+    test.click("target").unwrap();
+    assert_eq!(log(&mut test), ["hover 1", "hover 2", "down 1", "down 2"]);
+    let id = test.element("target").unwrap().unwrap().id;
+    test.semantic_action(SemanticAction::Focus(id)).unwrap();
+    test.semantic_action(SemanticAction::Activate(id)).unwrap();
+    assert_eq!(log(&mut test), ["click 1", "click 2", "click 3"]);
+    let result = test
+        .key(KeyEvent {
+            physical_key: Default::default(),
+            key: KeyboardKey::Enter,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        })
+        .unwrap();
+    assert!(result.changed && result.default_prevented);
+    assert_eq!(log(&mut test), ["key 1", "key 2", "root key"]);
+    let id = test.element("input").unwrap().unwrap().id;
+    test.semantic_action(SemanticAction::SetValue {
+        target: id,
+        value: "x".into(),
+    })
+    .unwrap();
+    test.semantic_action(SemanticAction::Focus(id)).unwrap();
+    test.text_input(TextInputEvent::Submit).unwrap();
+    assert_eq!(
+        log(&mut test),
+        ["change 1", "change 2", "submit 1", "submit 2"]
+    );
+}
+#[test]
+fn a_combined_result_is_handled_if_any_listener_handled_the_event() {
+    use Dispatch::{Handled, TargetGone, Unchanged};
+    let mut runtime = Runtime::new();
+    for (results, combined) in [
+        ([Handled, TargetGone], Handled),
+        ([TargetGone, Handled], Handled),
+        ([Unchanged, Handled], Handled),
+        ([TargetGone, Unchanged], Unchanged),
+        ([Unchanged, TargetGone], Unchanged),
+        ([TargetGone, TargetGone], TargetGone),
+    ] {
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut slot = None;
+        for result in results {
+            let runs = runs.clone();
+            Listener::append(
+                &mut slot,
+                Listener::new(move |_: &(), _| {
+                    runs.set(runs.get() + 1);
+                    Ok(result)
+                }),
+            );
+        }
+        let result = runtime.update(|cx| slot.unwrap().dispatch(&(), cx));
+        assert_eq!((result, runs.get()), (Ok(combined), 2));
+    }
+}

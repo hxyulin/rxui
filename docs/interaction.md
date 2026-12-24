@@ -56,7 +56,15 @@ IME/committed text insertion, which reaches built-in inputs or a
 [text input client](custom-elements.md#text-input-clients) after the key's listeners;
 `prevent_default()` on the key-down suppresses that text.
 
-Requests apply after each callback. `stop_propagation()` ends the remaining route
+An element can have several listeners for one event. Each `on_*` call adds one, and
+they run in the order they were added, so a control's own listener does not replace the
+application's. They share one event: `stop_propagation()` skips the elements after this
+one but not its other listeners, and `prevent_default()` from any of them counts. The
+event is handled if any listener handled it, and a listener whose component is gone does
+not stop the others. The same holds for `on_click`, `on_change` and `on_submit` of
+buttons and text inputs.
+
+Requests apply after the element's listeners ran. `stop_propagation()` ends the remaining route
 without cancelling the default action. `prevent_default()` cancels that dispatch's
 control default without ending propagation. Capturing or requesting focus on an
 ancestor does not automatically override the descendant's default; prevent it
@@ -154,7 +162,8 @@ root.children(self.dragged.map(|id| drag_preview(label(self.name(id))).key("drag
   prevented.
 - **Target.** The innermost element under the pointer with a listener for the payload's
   type is the target. An outer target does not see the drag, even if the inner one
-  rejects it. One element can take several types, with one listener for each.
+  rejects it. One element can take several types. Every listener for the
+  type runs, and any of them can reject.
 - **Accept or reject.** `on_drop` alone accepts its type everywhere on the element.
   `on_drag_over` can call `reject()` for a value or position. It runs when the drag
   enters or moves, when a modifier key changes, and when content moves under a still
