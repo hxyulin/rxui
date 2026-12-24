@@ -20,6 +20,10 @@ version may contain breaking changes. The independently versioned
   Taffy lays out the others, and the results are the same. With 400 labels without a
   fixed size, preparing and drawing a frame offscreen takes 30% fewer instructions when
   all change and 17% fewer when one does. In nested boxes it takes 41% and 12% fewer.
+- After a layout or a scroll, RXUI writes the positions of only those elements that can
+  have moved, and skips the rest of the tree. With 400 labels of which one changes its
+  width, preparing and drawing a frame offscreen takes 11% fewer instructions, and 16%
+  fewer in nested boxes.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no

@@ -162,9 +162,7 @@ impl Ui {
             }
         };
         let node = self.nodes.get_mut(&target).unwrap();
-        let changed = node.scroll_offset != next;
-        node.scroll_offset = next;
-        changed
+        node.set_scroll_offset(next, &mut self.taffy)
     }
     /// Writes the offsets of smooth scrolls in flight at the current frame time and
     /// retires finished or interrupted moves. Without a running animation clock, or
@@ -174,7 +172,7 @@ impl Ui {
             return Ok(());
         }
         let (animates, fresh, now) = self.motion_clock();
-        let nodes = &mut self.nodes;
+        let (nodes, layout) = (&mut self.nodes, &mut self.taffy);
         let motion = self.scroll_motion.as_mut().unwrap();
         let mut changed = false;
         let mut pointer = None;
@@ -190,8 +188,7 @@ impl Ui {
             }
             let (value, done) = if animates { m.at(now) } else { (m.to, true) };
             let next = clamp(value, node.scroll_range);
-            if next != node.scroll_offset {
-                node.scroll_offset = next;
+            if node.set_scroll_offset(next, layout) {
                 changed = true;
                 pointer = m.pointer.or(pointer);
             }
@@ -246,7 +243,8 @@ impl Ui {
                     }
                 } else if next != self.nodes[&id].scroll_offset {
                     self.cancel_scroll_motion(id);
-                    self.nodes.get_mut(&id).unwrap().scroll_offset = next;
+                    let node = self.nodes.get_mut(&id).unwrap();
+                    node.set_scroll_offset(next, &mut self.taffy);
                     moved = true;
                 }
             }
