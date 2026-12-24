@@ -51,8 +51,10 @@ pub(super) struct Field {
     preedit: RefCell<Preedit>,
     mode: Cell<Mode>,
     session: Cell<(Option<ElementId>, u64)>,
-    /// Applied `left`, `top` and `height`.
+    /// Applied position in the window, and height.
     place: Cell<[f64; 3]>,
+    /// Where `left: 0; top: 0` is in the window. A transformed ancestor moves it.
+    origin: Cell<[f64; 2]>,
 }
 impl Field {
     /// Adds the field to the page, next to the canvas so it is reachable where that is.
@@ -100,6 +102,7 @@ impl Field {
             mode: Cell::default(),
             session: Cell::default(),
             place: Cell::new([f64::NAN; 3]),
+            origin: Cell::default(),
         })
     }
     /// Gives the page's focus to the element that the view's focus needs. Leaves it alone
@@ -131,13 +134,27 @@ impl Field {
                 f64::from(caret.height),
             ];
             if self.place.replace(place) != place {
-                let style = self.input.style();
-                for (name, value) in ["left", "top", "height"].into_iter().zip(place) {
-                    style.set_property(name, &format!("{value}px"))?;
-                }
+                self.place(place)?;
             }
         }
         self.focus(Holder::Field)
+    }
+    fn place(&self, [left, top, height]: [f64; 3]) -> Result<(), JsValue> {
+        let style = self.input.style();
+        style.set_property("height", &format!("{height}px"))?;
+        // The second pass runs only when the origin was wrong.
+        for _ in 0..2 {
+            let [x, y] = self.origin.get();
+            style.set_property("left", &format!("{}px", left - x))?;
+            style.set_property("top", &format!("{}px", top - y))?;
+            let at = self.input.get_bounding_client_rect();
+            let off = [at.left() - left, at.top() - top];
+            if off.iter().all(|off| off.abs() < 0.5) {
+                break;
+            }
+            self.origin.set([x + off[0], y + off[1]]);
+        }
+        Ok(())
     }
     /// Focuses the field again where it already has focus: a tap opens a software keyboard
     /// that the user has closed.
