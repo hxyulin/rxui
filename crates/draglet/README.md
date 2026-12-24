@@ -15,7 +15,7 @@ Select the backend your application uses:
 
 ```toml
 [dependencies]
-draglet = { version = "0.1", default-features = false, features = ["wayland"] }
+draglet = { version = "0.2", default-features = false, features = ["wayland"] }
 winit = "0.30.13"
 ```
 

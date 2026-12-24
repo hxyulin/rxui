@@ -98,7 +98,7 @@ fn main() -> Result<(), ApplicationError> {
 
 ## Status
 
-The current release is `0.1.0`; see the [changelog](CHANGELOG.md). The API is
+The current release is `0.2.0`; see the [changelog](CHANGELOG.md). The API is
 not yet stable: expect breaking changes between minor versions while RXUI is
 below 1.0.
 
@@ -128,7 +128,7 @@ RXUI requires Rust 1.98.1 or newer. Add it with the features you need:
 
 ```toml
 [dependencies]
-rxui = { version = "0.1", features = ["native"] }
+rxui = { version = "0.2", features = ["native"] }
 ```
 
 | Feature | Adds |

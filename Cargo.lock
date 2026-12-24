@@ -761,7 +761,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "draglet"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "log",
@@ -2591,7 +2591,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rxui"
-version = "0.2.0-alpha"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2631,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-cli"
-version = "0.2.0-alpha"
+version = "0.2.0"
 dependencies = [
  "gimli",
  "object",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-draw"
-version = "0.2.0-alpha"
+version = "0.2.0"
 dependencies = [
  "bymsdfgen-core",
  "bytemuck",
@@ -2660,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "rxui-host"
-version = "0.2.0-alpha"
+version = "0.2.0"
 dependencies = [
  "draglet",
  "log",
