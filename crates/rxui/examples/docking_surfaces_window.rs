@@ -250,7 +250,7 @@ fn main() -> Result<(), ApplicationError> {
     let app = app.multi_viewport_docking(true);
     app.window_created(move |window, _| {
         if two_windows && let Some(native) = window.native_window() {
-            let x = if native.title().contains("destination") {
+            let x = if window.title().contains("destination") {
                 760.
             } else {
                 40.

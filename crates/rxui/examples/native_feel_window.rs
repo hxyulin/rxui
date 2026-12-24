@@ -3,7 +3,7 @@
 //! Change the system appearance, accent color, contrast or motion settings while it
 //! runs; the default System mode follows them. Drag the title bar to move the window
 //! and double-click it to maximize. Hover the tiles to preview the cursor set.
-use rxui::{AppContext, Element, prelude::*, taffy};
+use rxui::{Element, prelude::*, taffy};
 use std::{cell::RefCell, error::Error, rc::Rc};
 
 struct Showcase {
@@ -32,14 +32,13 @@ impl Showcase {
             .child(label("Native feel").font_weight(FontWeight::SEMIBOLD))
             .child(row().flex_grow(1.));
         if !cfg!(target_os = "macos") {
-            let native = |cx: &AppContext<'_>| cx.window().and_then(|w| w.native_window());
             bar = bar
                 .child(
                     button("—")
                         .variant(ButtonVariant::Quiet)
                         .accessibility_label("Minimize")
-                        .on_click(cx.listener(move |_, _, cx| {
-                            if let Some(window) = native(cx) {
+                        .on_click(cx.listener(|_, _, cx| {
+                            if let Some(window) = cx.window() {
                                 window.set_minimized(true);
                             }
                         })),
@@ -48,8 +47,8 @@ impl Showcase {
                     button("□")
                         .variant(ButtonVariant::Quiet)
                         .accessibility_label("Maximize")
-                        .on_click(cx.listener(move |_, _, cx| {
-                            if let Some(window) = native(cx) {
+                        .on_click(cx.listener(|_, _, cx| {
+                            if let Some(window) = cx.window() {
                                 window.set_maximized(!window.is_maximized());
                             }
                         })),
@@ -116,6 +115,27 @@ impl View for Showcase {
             .child(mode_button("System", ThemeMode::System))
             .child(mode_button("Light", ThemeMode::Light))
             .child(mode_button("Dark", ThemeMode::Dark));
+        let window_button = |caption: &'static str, change: fn(&WindowHandle)| {
+            button(caption)
+                .key(caption)
+                .on_click(cx.listener(move |_, _, cx| {
+                    if let Some(window) = cx.window() {
+                        change(&window);
+                    }
+                }))
+        };
+        let window_buttons = row()
+            .gap(8.)
+            .child(window_button("Full screen", |w| {
+                w.set_fullscreen(!w.is_fullscreen());
+            }))
+            .child(window_button("Zoom", |w| {
+                w.set_maximized(!w.is_maximized());
+            }))
+            .child(window_button("Minimize", |w| w.set_minimized(true)))
+            .child(window_button("Default size", |w| {
+                w.set_size(780., 620.).unwrap();
+            }));
         let cursors = [
             ("Pointer", Cursor::Pointer),
             ("Text", Cursor::Text),
@@ -176,6 +196,8 @@ impl View for Showcase {
             .child(label("Follows your system").text_role(TextRole::Heading))
             .child(facts)
             .child(modes)
+            .child(label("Window").text_role(TextRole::Subheading))
+            .child(window_buttons)
             .child(label("Cursors").text_role(TextRole::Subheading))
             .child(tiles)
             .child(label("Dialog button order for this platform").text_role(TextRole::Subheading))
