@@ -669,7 +669,7 @@ mod accesskit_tests {
         text[100] = "naïve 日本".into();
         text[101] = String::new();
         text[102] = String::new();
-        text[103] = "e\u{301}nd".into();
+        text[103] = "e\u{301}ok".into();
         let source = Rc::new(RefCell::new(Source {
             text,
             revision: 1,
@@ -709,7 +709,7 @@ mod accesskit_tests {
         assert!(data.supports_text_ranges() && data.text_selection().is_none());
         assert_eq!(
             data.document_range().text(),
-            "naïve 日本\n\n\ne\u{301}nd\nline 104"
+            "naïve 日本\n\n\ne\u{301}ok\nline 104"
         );
         let runs = data.data().children().to_vec();
         assert_eq!(runs.len(), 5);
@@ -822,7 +822,7 @@ mod accesskit_tests {
         let data = node(&consumer, editor);
         assert_eq!(
             data.document_range().text(),
-            "\nnew\n\ne\u{301}nd\nline 104\nline 105"
+            "\nnew\n\ne\u{301}ok\nline 104\nline 105"
         );
         let next = data.data().children();
         assert_eq!([next[0], next[2], next[3]], [runs[1], runs[2], runs[3]]);
