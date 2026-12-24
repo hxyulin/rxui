@@ -100,6 +100,8 @@ struct Source {
     count: usize,
     /// Paragraph the ellipsis is in.
     paragraph: Range<usize>,
+    /// Estimated width per grapheme, unless a number of lines is the limit.
+    advance: Option<f32>,
 }
 /// Grapheme boundaries of `text[range]` as offsets in `text`, including both ends.
 fn boundaries(text: &str, range: Range<usize>) -> Vec<usize> {
@@ -133,14 +135,27 @@ impl TextResource {
             source.heads[shown - tail]..source.tails[tail]
         };
         // The longest shown text that fits, by number of graphemes.
+        // Each attempt shapes the text, so start from an estimate and correct it by
+        // the measured excess. Bisecting bounds the attempts for uneven text.
         let (mut low, mut high) = (0, source.count + 1);
+        let mut estimate = source.advance.map(|advance| {
+            let width = text_width(request.width).unwrap_or(f32::INFINITY);
+            (width - request.font_size) / advance
+        });
+        let mut attempts = 0;
         while low < high {
-            let mid = low + (high - low) / 2;
-            let shown = Shown::new(request, hidden(mid), "…");
-            if self.fits(fonts, families, shown.request(request))? {
-                low = mid + 1;
+            let at = match estimate {
+                Some(estimate) if attempts < 4 => (estimate as usize).clamp(low, high - 1),
+                _ => low + (high - low) / 2,
+            };
+            attempts += 1;
+            let shown = Shown::new(request, hidden(at), "…");
+            let excess = self.excess(fonts, families, shown.request(request))?;
+            estimate = source.advance.map(|advance| at as f32 - excess / advance);
+            if excess <= 0. {
+                low = at + 1;
             } else {
-                high = mid;
+                high = at;
             }
         }
         let Some(count) = low.checked_sub(1) else {
@@ -179,8 +194,14 @@ impl TextResource {
         }
         let first = text.find(BREAKS).unwrap_or(text.len());
         let whole = first == text.len();
-        if whole && self.fits(fonts, families, request)? {
-            return Ok(None);
+        let mut advance = request.font_size / 2.;
+        if whole {
+            let excess = self.excess(fonts, families, request)?;
+            if excess <= 0. {
+                return Ok(None);
+            }
+            let width = excess + text_width(request.width).unwrap_or(0.);
+            advance = width / text.graphemes(true).count() as f32;
         }
         let last = text.rfind(BREAKS).map_or(0, |at| {
             at + text[at..].chars().next().map_or(0, char::len_utf8)
@@ -208,6 +229,7 @@ impl TextResource {
             tails,
             count,
             paragraph,
+            advance: Some(advance),
         }))
     }
     /// Cuts in the last of `limit` wrapped lines, or `None` when there are no more
@@ -250,6 +272,7 @@ impl TextResource {
             heads,
             tails: vec![text.len()],
             paragraph: lines[limit - 1].source.clone(),
+            advance: None,
         }))
     }
     /// The width of minimum-content requests with a line limit: the widest word, as
@@ -274,21 +297,22 @@ impl TextResource {
             ..request
         })
     }
-    fn fits(
+    /// How far the text exceeds its width or its line limit. It fits at zero or less.
+    fn excess(
         &mut self,
         fonts: &mut TextSystem,
         families: &FamilyMap,
         request: TextRequest<'_>,
-    ) -> Result<bool, UiError> {
+    ) -> Result<f32, UiError> {
         self.configure(request, families, 0)?;
         let width = text_width(request.width);
         if let TextOverflow::Lines(limit) = request.style.overflow {
             // As when wrapping, only an indivisible cluster can exceed the width.
             self.buffer.set_width(width)?;
             let lines = self.buffer.layout(fonts)?.total_line_count();
-            return Ok(lines <= limit.max(1).into());
+            return Ok(lines as f32 - f32::from(limit.max(1)));
         }
-        Ok(self.buffer.measure(fonts, None)?[0] <= width.unwrap_or(f32::INFINITY))
+        Ok(self.buffer.measure(fonts, None)?[0] - width.unwrap_or(f32::INFINITY))
     }
     /// Direction of the text's last line.
     fn rtl(
@@ -425,6 +449,39 @@ mod tests {
             let width = text.layout(path, &[], &style(overflow), 400.).0.size()[0];
             assert_eq!(text.shown(path, overflow, width), path);
             assert_ne!(text.shown(path, overflow, width - 0.1), path);
+        }
+    }
+    #[test]
+    fn the_search_shows_as_much_as_trying_every_length() {
+        let mut text = Text::new();
+        for source in [
+            "WWWWWWWWiiiiiiiiiiiiiiii",
+            "iiiiiiiiWWWWWWWW",
+            "12.5 rad/s",
+            "",
+        ] {
+            let ends = (0..=source.len()).rev();
+            let candidates: Vec<_> = ends.map(|end| format!("{}…", &source[..end])).collect();
+            let wrap = style(TextOverflow::Wrap);
+            let widths: Vec<_> = candidates
+                .iter()
+                .map(|t| text.layout(t, &[], &wrap, 1000.).0.size()[0])
+                .collect();
+            let whole = text.layout(source, &[], &wrap, 1000.).0.size()[0];
+            for width in 0..200 {
+                let width = width as f32;
+                let fits = widths.iter().position(|&w| w <= width);
+                let expected = match fits {
+                    _ if whole <= width => source,
+                    Some(longest) => &candidates[longest],
+                    None => "",
+                };
+                assert_eq!(
+                    text.shown(source, TextOverflow::Ellipsis, width),
+                    expected,
+                    "{source:?} at {width}"
+                );
+            }
         }
     }
     #[test]

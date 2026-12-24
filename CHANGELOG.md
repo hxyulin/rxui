@@ -161,6 +161,8 @@ version may contain breaking changes. The independently versioned
   an element that it adds.
 - Frames with small changes take less CPU time: 33% less for one changed label among 400.
   Neighboring short texts become one GPU draw.
+- Shortening a text with an ellipsis measures fewer lengths. A dashboard whose readouts
+  follow the pointer makes 6% fewer allocations per frame than in 0.2.0-alpha.
 - Windows that change on every frame take about 130 MB less memory on Apple silicon, and
   idle ones about 17 MB less. `GraphicsContext::request` enables
   `wgpu::Features::MAPPABLE_PRIMARY_BUFFERS` on GPUs that share memory with the CPU. Enable
