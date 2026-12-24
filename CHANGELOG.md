@@ -94,6 +94,10 @@ version may contain breaking changes. The independently versioned
 - **Breaking:** calling an `Element::on_*` builder again adds a listener instead of
   replacing the earlier one. They run in the order they were added. See
   [routed listeners](docs/interaction.md#routed-listeners).
+- **Breaking:** calling an `Application` hook builder again adds a hook instead of
+  replacing the earlier one, so a plugin can be a function from `Application` to
+  `Application`. One veto of `close_requested` or `quit_requested` wins. See
+  [several hooks and plugins](docs/application.md#several-hooks-and-plugins).
 - **Breaking:** a scroll container shrinks to the space its flex parent has along the
   scrolling axis, instead of growing to its content and leaving nothing to scroll.
   Fixed sizes and an explicit `flex_shrink` stay as they are.

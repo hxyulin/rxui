@@ -89,6 +89,30 @@ host does not block indefinitely on pending jobs. Exit stops accepting window
 operations, and runtime disposal cancels outstanding task delivery. A custom
 RunnerOptions policy can select whether closing the last window exits.
 
+### Several hooks and plugins
+
+Each hook builder adds a hook. The hooks of one kind run in the order they were added, in
+one application update, so a plugin's hook does not replace the application's. A plugin is
+a function that takes an `Application` and returns it:
+
+```rust,ignore
+pub fn install(app: Application) -> Application {
+    app.window_created(|window, _| log::info!("opened {:?}", window.id()))
+        .woken(|cx| drain_messages(cx))
+}
+
+install(Application::new()).window_created(|window, cx| { /* the application's own */ })
+```
+
+| Hooks | With several |
+| --- | --- |
+| `close_requested`, `quit_requested` | All run. One `KeepOpen` keeps the window or application open. |
+| `error` | All run. One `Exit` exits. Any hook replaces the default policy, so leave this one to the application. |
+| `prepare_graphics`, `render_graphics` | They run in order. An error skips the later ones and the frame. All `render_graphics` hooks record into the same frame, before the UI pass clears the window. |
+| Others | All run. |
+
+Settings such as `theme`, `executor` and `menu_bar` keep the last value.
+
 ## Runtime errors and GPU diagnostics
 
 The host continues after recoverable prepare/render/submitted callback failures,

@@ -20,6 +20,8 @@ struct State {
     skipped: Option<WindowHandle>,
     window: Option<WindowHandle>,
     pending: Option<WindowHandle>,
+    /// Runs of the second render and submission hooks.
+    later: [u32; 2],
 }
 
 fn main() -> Result<(), ApplicationError> {
@@ -37,6 +39,8 @@ fn main() -> Result<(), ApplicationError> {
     let prepare = state.clone();
     let render = state.clone();
     let submitted = state.clone();
+    let render_later = state.clone();
+    let submitted_later = state.clone();
     let errors = state.clone();
     let exiting = state.clone();
     let result = Application::new()
@@ -78,6 +82,18 @@ fn main() -> Result<(), ApplicationError> {
             assert_eq!(state.events.last(), Some(&"recorded"));
             state.events.push("submitted");
             cx.request_redraw(window).unwrap();
+        })
+        .render_graphics(move |_, _, _| {
+            // The first hook's error skips this one.
+            let mut state = render_later.borrow_mut();
+            assert_ne!(state.events.last(), Some(&"prepare error"));
+            state.later[0] += 1;
+            Ok(())
+        })
+        .frame_submitted(move |_, _, _| {
+            let mut state = submitted_later.borrow_mut();
+            assert_eq!(state.events.last(), Some(&"submitted"));
+            state.later[1] += 1;
         })
         .error(move |error, cx| {
             let mut state = errors.borrow_mut();
@@ -146,5 +162,8 @@ fn main() -> Result<(), ApplicationError> {
             "exiting"
         ],
     );
+    let [rendered, submitted] = state.borrow().later;
+    assert!(rendered >= 2, "{rendered}");
+    assert_eq!(submitted, 1);
     Ok(())
 }

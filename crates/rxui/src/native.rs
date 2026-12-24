@@ -1038,6 +1038,7 @@ fn clipboard(
 }
 /// Graphics preparation data before surface acquisition. Hooks may create/resize
 /// resources and update models; no entity borrow or render pass spans this call.
+#[derive(Clone, Copy)]
 pub struct GraphicsPrepareContext<'a> {
     /// Explicit source window; AppContext has no implicit listener source here.
     pub window: &'a WindowHandle,
@@ -1068,6 +1069,28 @@ type QuitHook = dyn FnMut(&mut AppContext<'_>) -> rxui_host::CloseResponse;
 type CloseHook = dyn FnMut(&WindowHandle, &mut AppContext<'_>) -> rxui_host::CloseResponse;
 type ExitHook = dyn FnOnce(&mut AppContext<'_>);
 type ErrorHook = dyn FnMut(&RunError, &mut AppContext<'_>) -> ErrorAction;
+
+/// Stores a builder's hook. With an earlier hook in the slot, `$body` calls both.
+macro_rules! add_hook {
+    ($slot:expr, $hook:ident, $first:ident, |$($arg:ident),+| $body:expr) => {
+        $slot = Some(match $slot.take() {
+            None => Box::new($hook),
+            Some(mut $first) => Box::new(move |$($arg),+| $body),
+        })
+    };
+}
+/// Any veto wins.
+fn both_close(
+    a: rxui_host::CloseResponse,
+    b: rxui_host::CloseResponse,
+) -> rxui_host::CloseResponse {
+    use rxui_host::CloseResponse::{Close, KeepOpen};
+    if a == Close && b == Close {
+        Close
+    } else {
+        KeepOpen
+    }
+}
 
 fn default_error_action(error: &RunError) -> ErrorAction {
     if error.can_continue()
@@ -1106,6 +1129,41 @@ fn error_action(
 /// Desktop host over rxui-host. It owns native wiring and on-demand scheduling;
 /// Runtime/Ui/UiPainter remain usable in custom hosts. Initialization runs once,
 /// model/task progression continues independently of surface availability.
+///
+/// # Hooks and plugins
+///
+/// Calling a hook builder again adds a hook, and never replaces an earlier one. The
+/// hooks run in the order they were added, in one application update. Where hooks
+/// return a decision, all of them run: one veto keeps a window or the application
+/// open, and one [`ErrorAction::Exit`] exits. Builders for settings, such as
+/// [`Self::theme`], keep the last value.
+///
+/// A plugin is therefore a function from `Application` to `Application`:
+///
+/// ```no_run
+/// use rxui::{Application, prelude::*};
+/// use std::{cell::Cell, rc::Rc};
+/// /// Counts the windows that the application opened.
+/// fn install(app: Application) -> Application {
+///     let opened = Rc::new(Cell::new(0));
+///     let count = opened.clone();
+///     app.window_created(move |_, _| count.set(count.get() + 1))
+///         .exiting(move |_| println!("{} windows", opened.get()))
+/// }
+/// struct Page;
+/// impl View for Page {
+///     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement { label("Page") }
+/// }
+/// # fn main() -> Result<(), rxui::ApplicationError> {
+/// install(Application::new())
+///     .window_created(|window, _| println!("{:?}", window.id()))
+///     .run(|cx| {
+///         let page = cx.new(|_| Page);
+///         cx.open_window(WindowOptions::new(), page)?;
+///         Ok(())
+///     })
+/// # }
+/// ```
 pub struct Application {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
     multi_viewport_docking: bool,
@@ -1226,9 +1284,12 @@ impl Application {
     #[must_use]
     pub fn system_preferences_changed(
         mut self,
-        hook: impl FnMut(&SystemPreferences, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&SystemPreferences, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.preferences_changed = Some(Box::new(hook));
+        add_hook!(self.preferences_changed, hook, first, |preferences, cx| {
+            first(preferences, cx);
+            hook(preferences, cx);
+        });
         self
     }
     /// When managed windows draw focus rings; keyboard-only by default.
@@ -1263,44 +1324,62 @@ impl Application {
     /// lifecycle/input errors. RXUI drawing logs failures through the log facade.
     /// Runs in a fresh update without an implicit source window; mutations are not
     /// rolled back. Device loss and out-of-memory always exit, even on Continue.
+    /// Any hook replaces the default policy, so a plugin should leave this one to the
+    /// application. With several hooks, one Exit exits.
     #[must_use]
     pub fn error(
         mut self,
-        hook: impl FnMut(&RunError, &mut AppContext<'_>) -> ErrorAction + 'static,
+        mut hook: impl FnMut(&RunError, &mut AppContext<'_>) -> ErrorAction + 'static,
     ) -> Self {
-        self.error = Some(Box::new(hook));
+        add_hook!(self.error, hook, first, |error, cx| {
+            match (first(error, cx), hook(error, cx)) {
+                (ErrorAction::Continue, ErrorAction::Continue) => ErrorAction::Continue,
+                _ => ErrorAction::Exit,
+            }
+        });
         self
     }
     /// Runs GPU resource preparation before acquisition and before UiPainter's GPU
     /// preparation. It may run on retries without a presented frame. Model updates
     /// are flushed/reconciled afterward; use the supplied window as event source.
+    /// Several hooks run in the order they were added. An error skips the later ones
+    /// and the frame.
     #[must_use]
     pub fn prepare_graphics(
         mut self,
-        hook: impl FnMut(
+        mut hook: impl FnMut(
             GraphicsPrepareContext<'_>,
             &mut AppContext<'_>,
         ) -> Result<(), ApplicationError>
         + 'static,
     ) -> Self {
-        self.prepare_graphics = Some(Box::new(hook));
+        add_hook!(self.prepare_graphics, hook, first, |context, cx| {
+            first(context, cx)?;
+            hook(context, cx)
+        });
         self
     }
     /// Records application GPU work before the UI pass in the same frame/encoder.
     /// Prepare/resize sources in prepare_graphics; this hook gets no mutable model
     /// context so recording cannot invalidate the prepared UI. It must not finish
     /// the host frame or sample a texture while writing it in the same pass.
+    /// Several hooks record into the same frame in the order they were added, and an
+    /// error skips the later ones and the frame. Record into textures of your own: the
+    /// UI pass that follows clears the window's surface.
     #[must_use]
     pub fn render_graphics(
         mut self,
-        hook: impl FnMut(
+        mut hook: impl FnMut(
             &WindowHandle,
             WindowInfo<'_>,
             &mut Frame<'_, 'static>,
         ) -> Result<(), ApplicationError>
         + 'static,
     ) -> Self {
-        self.render_graphics = Some(Box::new(hook));
+        add_hook!(self.render_graphics, hook, first, |window, info, frame| {
+            first(window, info, frame)?;
+            hook(window, info, frame)
+        });
         self
     }
     /// Observes a managed frame after submission and handoff to wgpu's present API.
@@ -1311,9 +1390,17 @@ impl Application {
     #[must_use]
     pub fn frame_submitted(
         mut self,
-        hook: impl FnMut(&WindowHandle, wgpu::SubmissionIndex, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&WindowHandle, wgpu::SubmissionIndex, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.frame_submitted = Some(Box::new(hook));
+        add_hook!(
+            self.frame_submitted,
+            hook,
+            first,
+            |window, submission, cx| {
+                first(window, submission.clone(), cx);
+                hook(window, submission, cx);
+            }
+        );
         self
     }
     /// Receives the initial native geometry and changes to persistable normal
@@ -1323,9 +1410,17 @@ impl Application {
     #[must_use]
     pub fn window_geometry_changed(
         mut self,
-        hook: impl FnMut(&WindowHandle, WindowGeometry, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&WindowHandle, WindowGeometry, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.geometry_changed = Some(Box::new(hook));
+        add_hook!(
+            self.geometry_changed,
+            hook,
+            first,
+            |window, geometry, cx| {
+                first(window, geometry, cx);
+                hook(window, geometry, cx);
+            }
+        );
         self
     }
     /// Receives native window-level file hover/cancel/drop notifications outside
@@ -1336,9 +1431,12 @@ impl Application {
     #[must_use]
     pub fn file_drop(
         mut self,
-        hook: impl FnMut(&WindowHandle, &FileDropEvent, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&WindowHandle, &FileDropEvent, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.file_drop = Some(Box::new(hook));
+        add_hook!(self.file_drop, hook, first, |window, event, cx| {
+            first(window, event, cx);
+            hook(window, event, cx);
+        });
         self
     }
     /// Adds application font data, selecting it instead of default system discovery.
@@ -1401,9 +1499,12 @@ impl Application {
     #[must_use]
     pub fn device_event(
         mut self,
-        hook: impl FnMut(DeviceId, &DeviceEvent, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(DeviceId, &DeviceEvent, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.device_event = Some(Box::new(hook));
+        add_hook!(self.device_event, hook, first, |id, event, cx| {
+            first(id, event, cx);
+            hook(id, event, cx);
+        });
         self
     }
     /// Observes native window events before RXUI routes them. This hook cannot
@@ -1411,9 +1512,12 @@ impl Application {
     #[must_use]
     pub fn window_event(
         mut self,
-        hook: impl FnMut(&WindowHandle, &WindowEvent, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&WindowHandle, &WindowEvent, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.window_event = Some(Box::new(hook));
+        add_hook!(self.window_event, hook, first, |window, event, cx| {
+            first(window, event, cx);
+            hook(window, event, cx);
+        });
         self
     }
     /// Receives native activation changes after input releases and pointer unlock.
@@ -1421,16 +1525,22 @@ impl Application {
     #[must_use]
     pub fn window_active_changed(
         mut self,
-        hook: impl FnMut(&WindowHandle, bool, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&WindowHandle, bool, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.active_changed = Some(Box::new(hook));
+        add_hook!(self.active_changed, hook, first, |window, active, cx| {
+            first(window, active, cx);
+            hook(window, active, cx);
+        });
         self
     }
     /// Runs on the UI thread after an external `ApplicationWakeHandle::wake`.
     /// Drain owned data from a channel here; no implicit source window is selected.
     #[must_use]
-    pub fn woken(mut self, hook: impl FnMut(&mut AppContext<'_>) + 'static) -> Self {
-        self.woken = Some(Box::new(hook));
+    pub fn woken(mut self, mut hook: impl FnMut(&mut AppContext<'_>) + 'static) -> Self {
+        add_hook!(self.woken, hook, first, |cx| {
+            first(cx);
+            hook(cx);
+        });
         self
     }
     /// Runs after native creation and before showing each managed window. Native
@@ -1438,30 +1548,39 @@ impl Application {
     #[must_use]
     pub fn window_created(
         mut self,
-        hook: impl FnMut(&WindowHandle, &mut AppContext<'_>) + 'static,
+        mut hook: impl FnMut(&WindowHandle, &mut AppContext<'_>) + 'static,
     ) -> Self {
-        self.created = Some(Box::new(hook));
+        add_hook!(self.created, hook, first, |window, cx| {
+            first(window, cx);
+            hook(window, cx);
+        });
         self
     }
     /// Vetoes or accepts OS close requests, for example while saving asynchronously.
     /// Explicit cx.close_window is an already-decided close and bypasses this hook.
+    /// All hooks run, and the window closes only if every one accepts.
     #[must_use]
     pub fn close_requested(
         mut self,
-        hook: impl FnMut(&WindowHandle, &mut AppContext<'_>) -> rxui_host::CloseResponse + 'static,
+        mut hook: impl FnMut(&WindowHandle, &mut AppContext<'_>) -> rxui_host::CloseResponse + 'static,
     ) -> Self {
-        self.close = Some(Box::new(hook));
+        add_hook!(self.close, hook, first, |window, cx| {
+            both_close(first(window, cx), hook(window, cx))
+        });
         self
     }
     /// Vetoes or defers requested Quit actions, for example while saving all
     /// documents. Explicit cx.exit is an already-decided exit and bypasses this hook.
     /// The default accepts Quit. Accepted Quit does not issue individual close hooks.
+    /// All hooks run, and the application quits only if every one accepts.
     #[must_use]
     pub fn quit_requested(
         mut self,
-        hook: impl FnMut(&mut AppContext<'_>) -> rxui_host::CloseResponse + 'static,
+        mut hook: impl FnMut(&mut AppContext<'_>) -> rxui_host::CloseResponse + 'static,
     ) -> Self {
-        self.quit = Some(Box::new(hook));
+        add_hook!(self.quit, hook, first, |cx| {
+            both_close(first(cx), hook(cx))
+        });
         self
     }
     /// Whether [`Self::menu_bar`] shows a menu bar on this platform. Where it does
@@ -1481,7 +1600,13 @@ impl Application {
     /// async shutdown work before accepting close; remaining jobs cancel at runtime drop.
     #[must_use]
     pub fn exiting(mut self, hook: impl FnOnce(&mut AppContext<'_>) + 'static) -> Self {
-        self.exiting = Some(Box::new(hook));
+        self.exiting = Some(match self.exiting.take() {
+            None => Box::new(hook),
+            Some(first) => Box::new(move |cx| {
+                first(cx);
+                hook(cx);
+            }),
+        });
         self
     }
     /// Runs the native loop and invokes initialization once on first resume.
@@ -3478,6 +3603,116 @@ mod tests {
         commands
     }
 
+    #[test]
+    fn repeated_application_hooks_run_in_order_and_combine_their_decisions() {
+        use rxui_host::CloseResponse::{Close, KeepOpen};
+        let mut runtime = Runtime::new();
+        attach(&mut runtime);
+        let window = runtime.update(|cx| {
+            let root = cx.new(|_| Counter(0));
+            cx.open_window(WindowOptions::new(), root).unwrap()
+        });
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let note = |name: &'static str| {
+            let log = log.clone();
+            move || log.borrow_mut().push(name)
+        };
+        // Installed like a plugin, before the application adds its own hooks.
+        let install = |app: Application, name, close, action, prepare: bool| {
+            let n = [(); 13].map(|()| note(name));
+            let [a, b, c, d, e, f, g, h, i, j, k, l, m] = n;
+            app.woken(move |_| a())
+                .window_created(move |_, _| b())
+                .window_event(move |_, _, _| c())
+                .window_active_changed(move |_, _, _| d())
+                .window_geometry_changed(move |_, _, _| e())
+                .file_drop(move |_, _, _| f())
+                .system_preferences_changed(move |_, _| g())
+                .exiting(move |_| h())
+                .device_event(move |_, _, _| i())
+                .close_requested(move |_, _| {
+                    j();
+                    close
+                })
+                .quit_requested(move |_| {
+                    k();
+                    close
+                })
+                .error(move |_, _| {
+                    l();
+                    action
+                })
+                .prepare_graphics(move |_, _| {
+                    m();
+                    if prepare {
+                        Ok(())
+                    } else {
+                        Err(ApplicationError::InvalidWindowOptions)
+                    }
+                })
+        };
+        let (go, stop) = (ErrorAction::Continue, ErrorAction::Exit);
+        let error = RunError::Acquisition {
+            window: NativeWindowId::from(1),
+            source: rxui_draw::FrameError::Retry,
+        };
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let context = GraphicsPrepareContext {
+            window: &window,
+            graphics: &GraphicsContext::from_device_queue(&device, &queue),
+            metrics: WindowMetrics::new(rxui_host::winit::dpi::PhysicalSize::new(10, 10), 1.)
+                .unwrap(),
+            format: &rxui_draw::RenderFormat {
+                colors: Vec::new(),
+                depth_stencil: None,
+                sample_count: 1,
+            },
+        };
+        let both = |expected: &[&str]| {
+            assert_eq!(std::mem::take(&mut *log.borrow_mut()), expected);
+        };
+        for (first, second) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut app = Application::new();
+            for (name, yes) in [("first", first), ("second", second)] {
+                let close = if yes { Close } else { KeepOpen };
+                app = install(app, name, close, if yes { go } else { stop }, yes);
+            }
+            let all = first && second;
+            runtime.update(|cx| {
+                let order = ["first", "second"];
+                app.woken.as_mut().unwrap()(cx);
+                both(&order);
+                app.created.as_mut().unwrap()(&window, cx);
+                both(&order);
+                app.window_event.as_mut().unwrap()(&window, &WindowEvent::Focused(true), cx);
+                both(&order);
+                app.active_changed.as_mut().unwrap()(&window, true, cx);
+                both(&order);
+                app.geometry_changed.as_mut().unwrap()(&window, WindowGeometry::new(1., 1.), cx);
+                both(&order);
+                app.file_drop.as_mut().unwrap()(&window, &FileDropEvent::Cancelled, cx);
+                both(&order);
+                app.preferences_changed.as_mut().unwrap()(&SystemPreferences::default(), cx);
+                both(&order);
+                let motion = DeviceEvent::MouseMotion { delta: (1., 1.) };
+                app.device_event.as_mut().unwrap()(DeviceId::dummy(), &motion, cx);
+                both(&order);
+                let decision = if all { Close } else { KeepOpen };
+                assert_eq!(app.close.as_mut().unwrap()(&window, cx), decision);
+                both(&order);
+                assert_eq!(app.quit.as_mut().unwrap()(cx), decision);
+                both(&order);
+                let action = if all { go } else { stop };
+                assert_eq!(app.error.as_mut().unwrap()(&error, cx), action);
+                both(&order);
+                let prepared = app.prepare_graphics.as_mut().unwrap()(context, cx);
+                assert_eq!(prepared.is_ok(), all);
+                both(if first { &order } else { &order[..1] });
+                app.exiting.take().unwrap()(cx);
+                both(&order);
+            });
+        }
+    }
     #[test]
     fn resilience_error_policy_retries_frames_and_observes_fatal_diagnostics() {
         let mut runtime = Runtime::new();
