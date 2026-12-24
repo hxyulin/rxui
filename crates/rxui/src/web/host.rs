@@ -1100,7 +1100,8 @@ impl State {
     fn schedule(&mut self, frame: bool) -> Result<Schedule, WebError> {
         let cursor = css_cursor(self.ui.cursor());
         // A caret nobody can see must not wake the page.
-        let caret = (!self.suspended && self.ui.has_text_focus()).then_some(self.blink_at);
+        let caret =
+            (!self.suspended && !self.lost() && self.ui.has_text_focus()).then_some(self.blink_at);
         let wake = next_wake(
             self.runtime
                 .next_wakeup()
@@ -1147,12 +1148,13 @@ impl State {
         } else {
             1.
         };
-        if self.lost() {
-            return self.schedule(false);
-        }
+        // Views and their timers go on without a device. Only drawing waits for one.
+        let lost = self.lost();
         let limit = self.graphics.device().limits().max_texture_dimension_2d;
         let [width, height] = buffer_size(css, scale, limit);
-        self.target.resize(width, height).map_err(UiError::from)?;
+        if !lost {
+            self.target.resize(width, height).map_err(UiError::from)?;
+        }
         if css != self.logical || scale != self.scale {
             self.logical = css;
             self.scale = scale;
@@ -1181,6 +1183,10 @@ impl State {
         self.text_focus = text_focus;
         self.ui
             .prepare(&mut self.runtime, self.logical, &mut self.painter)?;
+        if lost {
+            // The new device requests a frame, which continues any animation.
+            return self.schedule(false);
+        }
         let next = (self.ui.paint_revision(), [width, height]);
         if self.drawn == Some(next)
             && !self.painter.text_atlas_full(&self.ui)
