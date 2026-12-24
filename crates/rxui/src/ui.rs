@@ -581,6 +581,10 @@ pub(crate) trait Component {
     fn container(&self) -> Option<&dyn container_dispatch::Container> {
         None
     }
+    /// Set for a part of a view, which is built again only when its value changes.
+    fn memo(&self) -> Option<&dyn memo_dispatch::Memo> {
+        None
+    }
 }
 pub(crate) struct ViewEntity<T: View>(pub Entity<T>);
 impl<T: View> Component for ViewEntity<T> {
@@ -620,6 +624,9 @@ fn mount_of<T: 'static>(mounted: &dyn MountedView) -> &Mount<T> {
 struct PlacementReads {
     theme: Option<Theme>,
     window: bool,
+    /// See [`crate::runtime::moves`].
+    #[cfg(debug_assertions)]
+    moves: u8,
 }
 /// Runs a view evaluation with `theme` and `window` available through
 /// `ViewContext::theme` and `ViewContext::window_size`, returning what the view read.
@@ -639,12 +646,16 @@ fn placed<R>(
     let inner = runtime.inner.clone();
     *inner.view_theme.borrow_mut() = Some((theme, false));
     inner.view_window.set(Some((window, false)));
+    #[cfg(debug_assertions)]
+    inner.view_moves.set(0);
     let _clear = Clear(&inner);
     let result = evaluate(runtime);
     let theme = inner.view_theme.borrow_mut().take();
     let reads = PlacementReads {
         theme: theme.and_then(|(theme, read)| read.then_some(theme)),
         window: inner.view_window.take().is_some_and(|(_, read)| read),
+        #[cfg(debug_assertions)]
+        moves: inner.view_moves.get(),
     };
     (result, reads)
 }
@@ -787,7 +798,9 @@ fn disabled_kind(element: &ElementData) -> bool {
 fn compatible(old: &ElementData, new: &ElementData) -> bool {
     match (&old.kind, &new.kind) {
         (ElementKind::Component(a), ElementKind::Component(b)) => {
-            a.entity_id() == b.entity_id() && a.container().is_some() == b.container().is_some()
+            a.entity_id() == b.entity_id()
+                && a.container().is_some() == b.container().is_some()
+                && memo_dispatch::same_part(a.as_ref(), b.as_ref())
         }
         (ElementKind::Custom(a), ElementKind::Custom(b)) => {
             std::any::Any::type_id(a.as_any()) == std::any::Any::type_id(b.as_any())
@@ -853,6 +866,9 @@ pub(crate) struct Node {
     /// viewport does not overflow, or a toolbar item without room.
     collapsed: bool,
     needs_evaluation: bool,
+    /// Times a component was evaluated, for the inspector.
+    #[cfg(feature = "devtools")]
+    builds: u32,
     ancestors: Vec<crate::EntityId>,
     text_revision: u64,
     measured: RefCell<Measured>,
@@ -1282,6 +1298,8 @@ pub struct Ui {
     window_size: [f32; 2],
     style_roots: IdSet<ElementId>,
     motion: animation_dispatch::Motion,
+    #[cfg(debug_assertions)]
+    memo: memo_dispatch::Checks,
     scroll_motion: Option<Box<scroll_motion::ScrollMotion>>,
     #[cfg(feature = "devtools")]
     pub(crate) inspector: inspector::State,
@@ -1368,6 +1386,8 @@ impl Ui {
             window_size: [0.; 2],
             style_roots: IdSet::default(),
             motion: Default::default(),
+            #[cfg(debug_assertions)]
+            memo: Default::default(),
             scroll_motion: None,
             #[cfg(feature = "devtools")]
             inspector: inspector::State::default(),
@@ -1502,15 +1522,12 @@ impl Ui {
                 return Ok(true);
             }
         }
-        for id in &self.component_nodes {
-            if let Some(node) = self.nodes.get(id)
-                && let Some(mounted) = &node.mounted
-                && (node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id()))
-            {
+        for &id in &self.component_nodes {
+            if self.component_stale(runtime, id) && !self.waits_for_container(runtime, id) {
                 return Ok(true);
             }
         }
-        self.containers_pending(runtime)
+        Ok(self.containers_pending(runtime))
     }
     /// Invalidates geometry after a viewport/DPI lifecycle change. State and retained
     /// identities survive, but geometry-based input waits for successful preparation.
@@ -1642,6 +1659,10 @@ impl Ui {
             return Err(UiError::InvalidGeometry);
         }
         self.collect_focus_commands(runtime);
+        #[cfg(debug_assertions)]
+        {
+            self.memo = Default::default();
+        }
         let resized = self.window_size != viewport;
         if resized {
             self.window_size = viewport;
@@ -2186,12 +2207,26 @@ impl Ui {
         }
         self.component_nodes
             .retain(|id| self.nodes.contains_key(id));
-        let mut index = 0;
-        while index < self.component_nodes.len() {
-            self.refresh_component(runtime, self.component_nodes[index])?;
-            index += 1;
+        // From the outside in, which is the order of creation: what describes a component
+        // comes first, and can give it a new description or remove it.
+        let (mut component, mut container) = (0, 0);
+        loop {
+            let next = self.component_nodes.get(component).copied();
+            let build = builds.get(container, &self.container_nodes);
+            if let Some(id) = build
+                && next.is_none_or(|next| id.serial < next.serial)
+            {
+                container += 1;
+                self.build_container(runtime, id)?;
+            } else if let Some(id) = next {
+                component += 1;
+                if self.component_stale(runtime, id) && !self.waits_for_container(runtime, id) {
+                    self.refresh_component(runtime, id)?;
+                }
+            } else {
+                break;
+            }
         }
-        self.build_containers(runtime, builds)?;
         if before != self.stats.component_evaluations {
             self.composed_buttons.retain(|id| {
                 self.nodes.get(id).is_some_and(|n| {
@@ -2265,6 +2300,7 @@ impl Ui {
         }
         if let ElementKind::Component(component) = &element.kind
             && component.container().is_none()
+            && component.memo().is_none()
             && self.active_views.contains(&component.entity_id())
         {
             return Err(UiError::RecursiveComponent(component.entity_id()));
@@ -2275,6 +2311,9 @@ impl Ui {
         {
             if disabled_kind(&self.nodes[&id].element) != disabled_kind(&element) {
                 self.capture_paint(id, None);
+            }
+            if let ElementKind::Component(component) = &element.kind {
+                self.compare_memo(runtime, id, component.as_ref());
             }
             let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
@@ -2516,6 +2555,8 @@ impl Ui {
                     visible: false,
                     collapsed,
                     needs_evaluation: true,
+                    #[cfg(feature = "devtools")]
+                    builds: 0,
                     ancestors,
                     text_revision: 1,
                     measured: RefCell::default(),
@@ -2663,6 +2704,12 @@ impl Ui {
         node.children = next;
         Ok(())
     }
+    fn component_stale(&self, runtime: &Runtime, id: ElementId) -> bool {
+        self.nodes.get(&id).is_some_and(|node| {
+            let mounted = node.mounted.as_ref().unwrap();
+            node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id())
+        })
+    }
     fn refresh_component(&mut self, runtime: &mut Runtime, id: ElementId) -> Result<(), UiError> {
         // An earlier component's new description can remove a later one.
         let Some(node) = self.nodes.get(&id) else {
@@ -2679,23 +2726,30 @@ impl Ui {
             self.active_views.push(entity_id);
             self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
             let theme = self.evaluation_theme(id);
+            #[cfg(debug_assertions)]
+            let outer_check = self.begin_check(runtime, id);
             let result = (|| {
                 let (description, reads) = placed(runtime, theme, self.window_size, |runtime| {
                     let node = &self.nodes[&id];
                     let mounted = node.mounted.as_deref().unwrap();
                     component.evaluate(mounted, node.container.as_deref(), runtime)
                 });
-                let description = description?;
+                #[cfg_attr(not(debug_assertions), expect(unused_mut))]
+                let mut description = description?;
+                #[cfg(debug_assertions)]
+                self.check_memo(runtime, id, component.as_ref(), &mut description, &reads);
                 let node = self.nodes.get_mut(&id).unwrap();
                 node.reads = reads;
                 #[cfg(feature = "devtools")]
-                if let Some(state) = &mut node.container {
-                    state.builds += 1;
+                {
+                    node.builds += 1;
                 }
                 self.stats.component_evaluations += 1;
                 self.reconcile_children(runtime, id, vec![description])
             })();
             self.active_views = previous;
+            #[cfg(debug_assertions)]
+            self.end_check(outer_check);
             result?;
             self.nodes.get_mut(&id).unwrap().needs_evaluation = false;
         }
@@ -5737,6 +5791,8 @@ mod text_client_dispatch;
 #[path = "container_dispatch.rs"]
 mod container_dispatch;
 use container_dispatch::Builds;
+#[path = "memo_dispatch.rs"]
+mod memo_dispatch;
 
 #[path = "range_dispatch.rs"]
 mod range_dispatch;

@@ -28,6 +28,11 @@ version may contain breaking changes. The independently versioned
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
 - `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
+- `cx.memo(value, build)` makes a part of a view that is built again only when `value` or
+  something else that it read changes. Debug builds build it anyway and log a warning if
+  it is different although the value is equal. See
+  [parts](docs/declarative-core.md#parts-content-that-follows-a-value).
+- The inspector and `rxui inspect` show how often a part was built.
 - `CustomElement::paint_bounds` states the area that a custom element paints in, so that
   the texts around it can share GPU draws.
 - The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only
@@ -101,6 +106,12 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- A `container_width` or `container_size` element inside a child view inside another container
+  follows its size again. It could keep the content for its old size when both had to be
+  built and the outer one gave the child view no change.
+- A child view inside a container that has to be built now waits for it. Before, the child
+  view was evaluated first, also if the container was about to remove it, and could panic
+  when it read state that had changed. Below a hidden container it waits until that is shown.
 - In the browser host, a held Tab no longer moves the focus out of the canvas, a held Space on
   a button no longer scrolls the page, and Tab stays in a view with one control. Text that
   cannot change leaves the page the keys that do nothing in it, such as Space and Page Down.

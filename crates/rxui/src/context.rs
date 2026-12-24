@@ -1,6 +1,6 @@
 use crate::{
     AccessError, Entity, EntityId, Listener, Mount, MountId, Subscription, WeakEntity,
-    runtime::{MountLife, RuntimeInner},
+    runtime::{MountLife, RuntimeInner, moves},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -552,6 +552,7 @@ impl<'a, T> ViewContext<'a, T> {
     /// # }
     /// ```
     pub fn request_animation_frame(&self) {
+        self.runtime.note_move(moves::TIME);
         self.runtime.frames.borrow_mut().0.insert(self.id);
     }
     /// Runs once at a flush after this placement's first successful evaluation.
@@ -581,6 +582,7 @@ impl<'a, T> ViewContext<'a, T> {
     /// requesting a past deadline causes continuous redraws. Custom hosts schedule
     /// `Runtime::next_wakeup` alongside animation and platform timers.
     pub fn request_wakeup_at(&self, deadline: std::time::Duration) {
+        self.runtime.note_move(moves::TIME);
         self.wakeup.set(Some(
             self.wakeup.get().map_or(deadline, |old| old.min(deadline)),
         ));
@@ -589,6 +591,7 @@ impl<'a, T> ViewContext<'a, T> {
     /// native host uses the time since the application started. Zero before the first
     /// frame.
     pub fn frame_time(&self) -> std::time::Duration {
+        self.runtime.note_move(moves::TIME);
         self.runtime.frames.borrow().1
     }
     /// Whether [`Self::frame_time`] is this frame's, rather than a time left over
@@ -644,7 +647,7 @@ impl<'a, T> ViewContext<'a, T> {
         );
         let clock = self.runtime.motion.get();
         let animates = clock.animates();
-        let now = self.frame_time();
+        let now = self.runtime.frames.borrow().1;
         let transition = match transition {
             _ if !animates => crate::Transition::None,
             // Peek at the placement theme without subscribing to it.
@@ -668,10 +671,16 @@ impl<'a, T> ViewContext<'a, T> {
             .or_insert_with(|| Box::new(crate::Animated::new(target.clone())))
             .downcast_mut::<crate::Animated<V>>()
             .expect("animation slot type");
+        let retarget = cfg!(debug_assertions) && *animated.target() != target;
         let (value, moving) = step_animation(animated, target, transition, clock, now);
         drop(state);
+        if retarget {
+            self.runtime.note_move(moves::TARGET);
+        } else if moving {
+            self.runtime.note_move(moves::TIME);
+        }
         if moving {
-            self.request_animation_frame();
+            self.runtime.frames.borrow_mut().0.insert(self.id);
         }
         value
     }
@@ -708,6 +717,16 @@ impl<'a, T> ViewContext<'a, T> {
         };
         self.runtime.view_window.set(Some((size, true)));
         size
+    }
+    /// Stops this evaluation from depending on the state that it was given.
+    #[cfg(feature = "layout")]
+    pub(crate) fn forget_owner(&mut self) {
+        let owner = self.owner.id();
+        self.dependencies.get_mut().remove(&owner);
+    }
+    #[cfg(feature = "layout")]
+    pub(crate) fn follows_owner(&self) -> bool {
+        self.dependencies.borrow().contains(&self.owner.id())
     }
     pub(crate) fn commit(&mut self) {
         let next = std::mem::take(self.dependencies.get_mut());
@@ -800,6 +819,7 @@ impl FrameClock {
         let now = self.runtime.frames.borrow().1;
         let (value, moving) = step_animation(animated, target, transition, clock, now);
         if moving {
+            self.runtime.note_move(moves::TIME);
             self.runtime.frames.borrow_mut().0.insert(self.mount);
         }
         value

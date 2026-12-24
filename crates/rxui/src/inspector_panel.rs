@@ -121,7 +121,7 @@ pub(crate) struct Panel {
     positions: IdMap<ElementId, usize>,
     /// One problem per element, those that cause others first.
     problems: Vec<(ElementId, LayoutProblem)>,
-    /// Containers by how often they were built.
+    /// Containers and parts by how often they were built.
     containers: Vec<(ElementId, u32)>,
     /// Elements whose children the tree shows. None before the first inspection.
     expanded: Option<IdSet<ElementId>>,
@@ -186,7 +186,7 @@ impl Panel {
         self.problems.sort_by_key(|(_, problem)| order(problem));
         let mut listed = IdSet::default();
         self.problems.retain(|(id, _)| listed.insert(*id));
-        let built = |e: &InspectedElement| Some((e.id, e.container_builds?));
+        let built = |e: &InspectedElement| Some((e.id, e.container_builds.or(e.part_builds)?));
         self.containers = elements.iter().filter_map(built).collect();
         self.containers
             .sort_by_key(|(_, builds)| std::cmp::Reverse(*builds));
@@ -513,6 +513,7 @@ fn empty(text: &str) -> Element {
 fn name(element: &InspectedElement) -> (String, Option<String>) {
     let kind = match element.view.map(short_type_name) {
         Some(view) if element.container_builds.is_some() => format!("Container in {view}"),
+        Some(view) if element.part_builds.is_some() => format!("Part of {view}"),
         Some(view) => view.to_owned(),
         None => format!("{:?}", element.kind),
     };

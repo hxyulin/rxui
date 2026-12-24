@@ -148,7 +148,7 @@ impl Panel {
         if height > 0. {
             facts.push(("Scrolled y", format!("{} of {}", number(y), number(height))));
         }
-        if let Some(builds) = element.container_builds {
+        if let Some(builds) = element.container_builds.or(element.part_builds) {
             facts.push(("Built", format!("{builds}×")));
         }
         if element.disabled {
