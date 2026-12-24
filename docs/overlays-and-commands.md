@@ -271,6 +271,33 @@ scroll step, so read them in a small view of its own. The result must not move t
 or preparation fails with `UiError::UnstableControlLayout`. Popovers and hover cards follow
 their anchor without an evaluation. Prefer them for menus and help.
 
+### A spotlight that lets clicks through
+
+To dim the whole window, put the spotlight in a passive popover. The surface of a popover
+takes the focus, which also makes it a pointer target. Turn that off, or it stops every
+click:
+
+```rust
+popover(OverlayAnchor::Point([0.; 2]), shade)
+    .passive()
+    .autofocus(false)
+    .gap(0.)
+    .viewport_margin(0.)
+    // The raised card of a popover would hide the page.
+    .surface(|s| {
+        s.padding(0.)
+            .border(0., ThemeColor::Border)
+            .radius(0.)
+            .background([0.; 4])
+            .shadow(BoxShadow::new([0.; 4]))
+    })
+    .surface(|s| s.focusable(false))
+```
+
+`shade` has the size of `cx.window_size()`. Its buttons work, and clicks beside them reach
+the page. The wheel still stops at the overlay. If the overlay has no controls, add
+`.pointer_events(PointerEvents::None)` to the surface, and the wheel reaches the page too.
+
 ## Focus and modal boundaries
 
 Opening acquires the first eligible surface descendant, with the surface itself

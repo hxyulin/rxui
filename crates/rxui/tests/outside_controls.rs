@@ -3,9 +3,10 @@
 #![cfg(feature = "layout")]
 use rxui::{
     AccessibleText, CustomElement, CustomMeasure, Dispatch, Element, FixedMeasure, LinePosition,
-    NumericValue, PointerEvent, SemanticAction, TestUi, TextWidth, custom, prelude::*,
+    NumericValue, OverlayAnchor, PointerEvent, SemanticAction, TestUi, TextWidth, custom, popover,
+    prelude::*,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 struct LevelEvent {
     value: f32,
@@ -430,4 +431,150 @@ fn a_custom_text_takes_a_selection_from_assistive_technology() {
     test.read(|s| assert_eq!(s.selection, Some([anchor, focus])));
     let text = test.ui().accessible_text(target).unwrap();
     assert_eq!(text.line(1), "two");
+}
+
+/// Boxes on a canvas. They are an entity of their own, so moving the canvas around them
+/// evaluates none of them.
+struct Boxes {
+    evaluated: Rc<Cell<u32>>,
+    pressed: usize,
+}
+impl View for Boxes {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        self.evaluated.set(self.evaluated.get() + 1);
+        let boxes = (0..3).map(|i| {
+            let press = cx.listener(move |s, _: &PointerInput, _| s.pressed = i);
+            let place = column().key(format!("box {i}")).absolute().size(20., 20.);
+            place.left(i as f32 * 100.).top(10.).on_pointer_down(press)
+        });
+        column().size(300., 40.).children(boxes)
+    }
+}
+struct Canvas {
+    offset: [f32; 2],
+    zoom: f32,
+    gestures: Vec<PinchPhase>,
+    boxes: Option<Entity<Boxes>>,
+}
+impl View for Canvas {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let [x, y] = self.offset;
+        let content = column()
+            .absolute()
+            .left(x)
+            .top(y)
+            .children(self.boxes.clone());
+        column()
+            .key("canvas")
+            .size(200., 100.)
+            .clip()
+            .on_wheel(cx.listener(|s, e: &WheelInput, _| {
+                e.prevent_default();
+                s.offset = [s.offset[0] - e.delta[0], s.offset[1] - e.delta[1]];
+            }))
+            .on_pinch(cx.listener(|s, e: &PinchInput, _| {
+                s.zoom *= 1. + e.delta;
+                s.gestures.push(e.gesture);
+            }))
+            .child(content)
+    }
+}
+
+#[test]
+fn a_canvas_pans_without_evaluating_its_content_and_takes_pinches() {
+    let evaluated = Rc::new(Cell::new(0));
+    let count = evaluated.clone();
+    let canvas = Canvas {
+        offset: [0.; 2],
+        zoom: 1.,
+        gestures: Vec::new(),
+        boxes: None,
+    };
+    let mut test = TestUi::with_measure([400, 400], canvas, FixedMeasure).unwrap();
+    let canvas = test.entity().clone();
+    test.parts().0.update(|cx| {
+        let boxes = cx.new(|_| Boxes {
+            evaluated: count,
+            pressed: usize::MAX,
+        });
+        canvas.update(cx, |s, _| s.boxes = Some(boxes));
+    });
+    test.prepare().unwrap();
+    for _ in 0..10 {
+        test.wheel([50., 50.], [10., 0.]).unwrap();
+        test.prepare().unwrap();
+    }
+    assert_eq!(evaluated.get(), 1);
+    assert_eq!(test.element("box 1").unwrap().unwrap().bounds.x, 0.);
+
+    assert!(test.pinch([50., 50.], 0.5, PinchPhase::Started).unwrap());
+    assert!(test.pinch([50., 50.], 1., PinchPhase::Changed).unwrap());
+    assert!(!test.pinch([300., 50.], 1., PinchPhase::Changed).unwrap());
+    test.read(|s| {
+        assert_eq!(s.zoom, 3.);
+        assert_eq!(s.gestures, [PinchPhase::Started, PinchPhase::Changed]);
+    });
+}
+
+/// A guided tour that dims the window, marks one button and lets every click through.
+struct Tour {
+    clicks: u32,
+    skipped: bool,
+    /// Whether the overlay has no controls and lets the wheel through too.
+    transparent: bool,
+}
+impl View for Tour {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let [width, height] = cx.window_size();
+        let skip = button("Skip").key("skip").absolute().left(100.).top(100.);
+        let shade = column()
+            .size(width, height)
+            .background(ThemeColor::Scrim)
+            .child(skip.on_click(cx.listener(|s, _, _| s.skipped = true)));
+        let through = if self.transparent {
+            PointerEvents::None
+        } else {
+            PointerEvents::Auto
+        };
+        let work = button("Work").key("work").size(80., 30.);
+        column()
+            .key("page")
+            .size(width, height)
+            .scroll_y()
+            .child(work.on_click(cx.listener(|s, _, _| s.clicks += 1)))
+            .child(column().height(1000.).flex_shrink(0.))
+            .child(
+                popover(OverlayAnchor::Point([0.; 2]), shade)
+                    .passive()
+                    .autofocus(false)
+                    .gap(0.)
+                    .viewport_margin(0.)
+                    .surface(|s| s.padding(0.).border(0., ThemeColor::Border))
+                    .surface(|s| s.focusable(false).pointer_events(through)),
+            )
+    }
+}
+
+#[test]
+fn a_spotlight_lets_clicks_through_to_the_page() {
+    for transparent in [false, true] {
+        let tour = Tour {
+            clicks: 0,
+            skipped: false,
+            transparent,
+        };
+        let mut test = TestUi::with_measure([400, 400], tour, FixedMeasure).unwrap();
+        test.prepare().unwrap();
+        let at = [20., 15.];
+        test.pointer(PointerEvent::Pressed(at)).unwrap();
+        test.pointer(PointerEvent::Released(at)).unwrap();
+        assert_eq!(test.read(|s| s.clicks), 1);
+        // The wheel goes to the topmost element, even one without listeners.
+        test.wheel([200., 200.], [0., 30.]).unwrap();
+        let scrolled = test.element("page").unwrap().unwrap().scroll_offset[1];
+        assert_eq!(scrolled, if transparent { 30. } else { 0. });
+        test.pointer(PointerEvent::Pressed([110., 110.])).unwrap();
+        test.pointer(PointerEvent::Released([110., 110.])).unwrap();
+        assert_eq!(test.read(|s| s.skipped), !transparent);
+    }
 }
