@@ -3,13 +3,16 @@ use super::{
     buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
     pinch_delta, pointer_button,
     services::{Services, read_clipboard_text},
-    standard_shortcut, text_edit, wheel_delta,
+    standard_shortcut, text_edit,
+    theme::Themes,
+    wheel_delta,
 };
 use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
-    AppContext, CommandId, CommandStatus, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey,
-    Modifiers, PinchPhase, PointerButton, PointerButtons, PointerEvent, Runtime, SpawnError,
-    TextInputEvent, TextMeasure, Theme, ThemeColor, Ui, UiError, UiPainter, View,
+    AppContext, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId, Entity, KeyEvent,
+    KeyboardKey, Modifiers, PinchPhase, PointerButton, PointerButtons, PointerEvent, Runtime,
+    SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme, ThemeColor, Ui, UiError,
+    UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -132,6 +135,32 @@ pub fn log_panics() {
     }));
 }
 
+/// Media queries behind [`preferences`].
+const PREFERENCES: [&str; 5] = [
+    "(prefers-color-scheme: dark)",
+    "(prefers-contrast: more)",
+    "(forced-colors: active)",
+    "(prefers-reduced-motion: reduce)",
+    "(prefers-reduced-transparency: reduce)",
+];
+fn preferences(window: &Window) -> SystemPreferences {
+    let [dark, contrast, forced, reduce_motion, reduce_transparency] = PREFERENCES.map(|query| {
+        let list = window.match_media(query).ok().flatten();
+        list.is_some_and(|list| list.matches())
+    });
+    SystemPreferences {
+        color_scheme: Some(if dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        }),
+        high_contrast: contrast || forced,
+        reduce_motion,
+        reduce_transparency,
+        accent_color: None,
+    }
+}
+
 /// Whether the browser runs on an Apple system, where Command is the shortcut modifier.
 pub(crate) fn apple() -> bool {
     thread_local! {
@@ -170,7 +199,8 @@ impl WebCanvas {
         self.fonts.push(bytes.into());
         self
     }
-    /// Root theme. The default follows `prefers-color-scheme` once, at mount.
+    /// Fixed theme. Without it the view follows the browser's color scheme and contrast
+    /// preferences, as [`ThemeMode::System`](crate::ThemeMode::System) does.
     pub fn theme(mut self, theme: Theme) -> Self {
         self.theme = Some(theme);
         self
@@ -221,19 +251,15 @@ impl WebCanvas {
         };
         runtime.configure_tasks(Arc::new(PageExecutor), wake.clone())?;
         runtime.configure_local_tasks(Rc::new(PageExecutor), wake)?;
-        let services = Rc::new(Services::default());
+        let preferences = preferences(&window);
+        runtime.set_reduce_motion(preferences.reduce_motion);
+        let services = Rc::new(Services::new(Themes::new(self.theme, preferences)));
         *runtime.inner.web.borrow_mut() = Some(services.clone());
         let root = runtime.update(root);
         let mut ui = Ui::new(&mut runtime, root.clone())?;
-        let theme = self.theme.unwrap_or_else(|| {
-            let dark = window
-                .match_media("(prefers-color-scheme: dark)")
-                .ok()
-                .flatten()
-                .is_some_and(|query| query.matches());
-            if dark { Theme::dark() } else { Theme::light() }
-        });
-        ui.set_theme(theme)?;
+        if let Some(theme) = services.themes.borrow_mut().take_changed() {
+            ui.set_theme(theme)?;
+        }
         let host = Rc::new_cyclic(|this| Host {
             this: this.clone(),
             mac: apple(),
@@ -313,20 +339,14 @@ impl<T: View> WebApp<T> {
         host.after_input(finished)?;
         Ok(result)
     }
-    /// Replaces the theme and redraws. Views cannot change the theme from a
-    /// listener on the web.
+    /// Replaces the theme and redraws, as [`AppContext::set_theme`] does in a listener.
     ///
     /// # Errors
     ///
     /// Returns [`WebError::Busy`] inside a view listener, and [`WebError::Ui`]
     /// for an invalid theme.
     pub fn set_theme(&self, theme: Theme) -> Result<(), WebError> {
-        let host = &self.host;
-        let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
-        state.ui.set_theme(theme)?;
-        drop(state);
-        host.request_frame();
-        Ok(())
+        self.update(|cx| cx.set_theme(theme))?
     }
     /// Schedules one frame, for content RXUI cannot observe, such as new pixels
     /// in an application texture.
@@ -350,9 +370,8 @@ struct Callbacks {
     /// Held for `observer`, which calls it.
     _resize: TimerCallback,
     observer: ResizeObserver,
-    /// Canvas listeners added so far. `Drop` removes exactly these.
-    events: Vec<(&'static str, EventCallback)>,
-    window_resize: EventCallback,
+    /// Listeners added so far. `Drop` removes exactly these.
+    events: Vec<(EventTarget, &'static str, EventCallback)>,
 }
 
 /// Canvas attributes the host changed, and the inline values they replaced.
@@ -487,10 +506,6 @@ impl Host {
             let weak = weak.clone();
             TimerCallback::new(move || with_host(&weak, &|host| host.request_frame()))
         };
-        let window_resize = {
-            let weak = weak.clone();
-            EventCallback::new(move |_: Event| with_host(&weak, &|host| host.request_frame()))
-        };
         let observer = ResizeObserver::new(resize.as_ref().unchecked_ref())?;
         // The host owns the table before the first registration. From here `Drop`
         // undoes what was added, also when a later step fails.
@@ -499,42 +514,72 @@ impl Host {
             timer,
             _resize: resize,
             observer,
-            events: Vec::with_capacity(EVENTS.len()),
-            window_resize,
+            events: Vec::new(),
         });
         self.claim_canvas()?;
-        // Wheel and touch defaults can only be cancelled by non-passive listeners.
-        let options = AddEventListenerOptions::new();
-        options.set_passive(false);
-        let target: &EventTarget = &self.canvas;
         for name in EVENTS {
-            let weak = weak.clone();
-            let callback = EventCallback::new(move |event: Event| {
-                with_host(&weak, &|host| {
-                    if let Err(error) = host.event(name, &event) {
-                        report(&error);
-                    }
-                })
-            });
-            target.add_event_listener_with_callback_and_add_event_listener_options(
-                name,
-                callback.as_ref().unchecked_ref(),
-                &options,
-            )?;
-            if let Some(callbacks) = self.callbacks.borrow_mut().as_mut() {
-                callbacks.events.push((name, callback));
+            self.on(&self.canvas, name, move |host, event| {
+                if let Err(error) = host.event(name, event) {
+                    report(&error);
+                }
+            })?;
+        }
+        // Zoom and monitor changes alter the pixel ratio without resizing the box.
+        self.on(&self.window, "resize", |host, _| host.request_frame())?;
+        for query in PREFERENCES {
+            if let Some(list) = self.window.match_media(query)? {
+                self.on(&list, "change", |host, _| host.preferences_changed())?;
             }
         }
-        let callbacks = self.callbacks.borrow();
-        if let Some(callbacks) = callbacks.as_ref() {
-            // Zoom and monitor changes alter the pixel ratio without resizing the box.
-            self.window.add_event_listener_with_callback(
-                "resize",
-                callbacks.window_resize.as_ref().unchecked_ref(),
-            )?;
+        if let Some(callbacks) = self.callbacks.borrow().as_ref() {
             callbacks.observer.observe(&self.canvas);
         }
         Ok(())
+    }
+    /// Adds a listener that `Drop` removes.
+    fn on(
+        &self,
+        target: &EventTarget,
+        name: &'static str,
+        run: impl Fn(&Self, &Event) + 'static,
+    ) -> Result<(), WebError> {
+        let host = self.this.clone();
+        let callback = EventCallback::new(move |event: Event| {
+            if let Some(host) = host.upgrade() {
+                run(&host, &event);
+            }
+        });
+        // Wheel and touch defaults can only be cancelled by non-passive listeners.
+        let options = AddEventListenerOptions::new();
+        options.set_passive(false);
+        target.add_event_listener_with_callback_and_add_event_listener_options(
+            name,
+            callback.as_ref().unchecked_ref(),
+            &options,
+        )?;
+        if let Some(callbacks) = self.callbacks.borrow_mut().as_mut() {
+            callbacks.events.push((target.clone(), name, callback));
+        }
+        Ok(())
+    }
+    fn preferences_changed(&self) {
+        let preferences = preferences(&self.window);
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            return report(&WebError::Busy);
+        };
+        let motion = preferences.reduce_motion;
+        let mut themes = state.services.themes.borrow_mut();
+        let motion_changed = themes.preferences().reduce_motion != motion;
+        themes.set_preferences(preferences);
+        drop(themes);
+        if motion_changed {
+            state.runtime.set_reduce_motion(motion);
+        }
+        let schedule = state.finish_input(false);
+        drop(state);
+        if let Err(error) = self.after_input(schedule) {
+            report(&error);
+        }
     }
     /// Serves task wakes in turns of their own until the host is dropped.
     fn listen(self: &Rc<Self>, signals: async_channel::Receiver<()>) {
@@ -810,15 +855,10 @@ impl Drop for Host {
         }
         if let Some(callbacks) = self.callbacks.get_mut().take() {
             callbacks.observer.disconnect();
-            let target: &EventTarget = &self.canvas;
-            for (name, callback) in &callbacks.events {
+            for (target, name, callback) in &callbacks.events {
                 let _ = target
                     .remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
             }
-            let _ = self.window.remove_event_listener_with_callback(
-                "resize",
-                callbacks.window_resize.as_ref().unchecked_ref(),
-            );
         }
     }
 }
@@ -841,10 +881,20 @@ impl State {
         }
         Ok(self.ui.is_prepared())
     }
+    /// Gives the view a theme that changed since the last call. Returns whether one did.
+    fn apply_theme(&mut self) -> Result<bool, WebError> {
+        let changed = self.services.themes.borrow_mut().take_changed();
+        let Some(theme) = changed else {
+            return Ok(false);
+        };
+        self.ui.set_theme(theme)?;
+        Ok(true)
+    }
     /// Flushes effects and reports what to schedule.
     fn finish_input(&mut self, changed: bool) -> Result<Schedule, WebError> {
         self.runtime.flush()?;
-        let frame = changed
+        let frame = self.apply_theme()?
+            || changed
             || self
                 .ui
                 .needs_prepare(&self.runtime)
@@ -887,6 +937,7 @@ impl State {
         self.runtime
             .begin_frame(Duration::from_secs_f64(time / 1000.));
         self.runtime.flush()?;
+        self.apply_theme()?;
         // A nonzero CSS size can still round to an empty buffer.
         self.suspended = width == 0 || height == 0;
         if self.suspended {

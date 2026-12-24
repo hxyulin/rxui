@@ -1,6 +1,6 @@
-//! What views ask the browser host for through their context: the clipboard.
-use super::WebError;
-use crate::AppContext;
+//! What views ask the browser host for through their context: the clipboard and the theme.
+use super::{WebError, theme::Themes};
+use crate::{AppContext, SystemPreferences, Theme, ThemeMode, ThemeSet};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Clipboard, js_sys};
@@ -17,11 +17,17 @@ enum Transfer {
     In(String),
 }
 /// Host state that contexts reach through the runtime.
-#[derive(Default)]
 pub(crate) struct Services {
     transfer: RefCell<Transfer>,
+    pub(super) themes: RefCell<Themes>,
 }
 impl Services {
+    pub(super) fn new(themes: Themes) -> Self {
+        Self {
+            transfer: RefCell::default(),
+            themes: RefCell::new(themes),
+        }
+    }
     pub(super) fn begin_copy(&self) {
         *self.transfer.borrow_mut() = Transfer::Out(None);
     }
@@ -79,6 +85,64 @@ pub async fn read_clipboard_text() -> Result<String, WebError> {
 impl AppContext<'_> {
     fn web_services(&self) -> Result<Rc<Services>, WebError> {
         self.runtime.web.borrow().clone().ok_or(WebError::NoHost)
+    }
+    /// Current application theme.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::NoHost`] without a canvas host, as the other theme methods do.
+    pub fn theme(&self) -> Result<Theme, WebError> {
+        Ok(self.web_services()?.themes.borrow().current().clone())
+    }
+    /// Changes the application theme. It stops following the browser until
+    /// [`Self::set_theme_mode`]. Themes set on part of the view stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::Ui`] for an invalid theme.
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), WebError> {
+        theme.validate()?;
+        self.web_services()?.themes.borrow_mut().choose(theme);
+        Ok(())
+    }
+    /// Current theme mode, or None while an explicit theme is in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::NoHost`] without a canvas host.
+    pub fn theme_mode(&self) -> Result<Option<ThemeMode>, WebError> {
+        Ok(self.web_services()?.themes.borrow().mode())
+    }
+    /// Chooses the theme by mode from the [`ThemeSet`]. System follows the browser's color
+    /// scheme and contrast preferences; Light and Dark fix the scheme.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::NoHost`] without a canvas host.
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) -> Result<(), WebError> {
+        self.web_services()?.themes.borrow_mut().set_mode(mode);
+        Ok(())
+    }
+    /// Replaces the themes that modes choose between. Applies at once while a mode is active.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::Ui`] for an invalid theme.
+    pub fn set_theme_set(&mut self, themes: ThemeSet) -> Result<(), WebError> {
+        for theme in [&themes.light, &themes.dark, &themes.high_contrast] {
+            theme.validate()?;
+        }
+        self.web_services()?.themes.borrow_mut().set_themes(themes);
+        Ok(())
+    }
+    /// The browser's current appearance and accessibility preferences. Browsers do not
+    /// report an accent color.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebError::NoHost`] without a canvas host.
+    pub fn system_preferences(&self) -> Result<SystemPreferences, WebError> {
+        Ok(self.web_services()?.themes.borrow().preferences().clone())
     }
     /// Reads the text that the user pastes. It works while the browser delivers a paste,
     /// which is when a [`Paste`](crate::standard_commands::Paste) handler runs for the

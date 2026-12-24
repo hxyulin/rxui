@@ -30,6 +30,7 @@
 mod host;
 #[cfg(target_arch = "wasm32")]
 mod services;
+mod theme;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use host::apple;
 #[cfg(target_arch = "wasm32")]

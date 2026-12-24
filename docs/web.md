@@ -98,6 +98,18 @@ A keymap that binds the platform's paste shortcut to `Paste` itself runs the han
 the browser sends the event, so the text is not there yet. Leave copy, cut and paste out of
 the keymap. The browser keeps the close and quit shortcuts.
 
+## Theme
+
+The view starts in `ThemeMode::System`: it follows `prefers-color-scheme`,
+`prefers-contrast` and `forced-colors`, also when they change later.
+`prefers-reduced-motion` sets the runtime's reduce-motion preference.
+`WebCanvas::theme` fixes a theme instead.
+
+Views change it as on the desktop, with `cx.set_theme`, `cx.set_theme_mode` and
+`cx.set_theme_set`, and read it with `cx.theme`, `cx.theme_mode` and
+`cx.system_preferences`. A theme from `cx.set_theme` stays until `cx.set_theme_mode`. These
+methods return `WebError` here and `ApplicationError` on the desktop.
+
 ## Running the example
 
 [`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, a check
@@ -145,7 +157,7 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
-| Theme | `prefers-color-scheme` picks light or dark once at mount unless `WebCanvas::theme` is set. |
+| Theme | The view follows the browser's preferences until the application chooses a theme. See [theme](#theme). |
 
 ## What is missing
 
@@ -159,11 +171,10 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
   run no key listener, shortcut, overlay dismissal or control default, and the
   host does not cancel their browser default. There is no hidden text field, so
   composed text is not inserted and software keyboards on phones do not open.
-- **Windows and native services.** `cx.open_window`, `cx.set_theme`, native menus,
+- **Windows and native services.** `cx.open_window`, `cx.set_window_theme`, native menus,
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.
-- **Theme following.** The theme does not track later `prefers-color-scheme`,
-  contrast or accent changes.
+- **Accent color.** Browsers do not report the system accent, so the theme keeps its own.
 - **Device loss.** A lost device or surface is reported to `console.error` and
   drawing stops until the page reloads.
 - **Focus leaving the canvas.** Tab wraps inside the view and never moves to the
