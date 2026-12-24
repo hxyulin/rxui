@@ -284,8 +284,11 @@ impl Field {
                 (!text.is_empty() && self.holder.get() == Holder::Field)
                     .then_some(TextInputEvent::Insert(text))
             }
-            // Software keyboards report no usable key, only the edit.
-            "beforeinput" if !self.composing.get() && event.cancelable() => {
+            // Software keyboards report no usable key, only the edit. Chromium sends this for a
+            // read-only input too, where canceling it would keep Space from scrolling the page.
+            "beforeinput"
+                if !self.composing.get() && !self.input().read_only() && event.cancelable() =>
+            {
                 let input: &web_sys::InputEvent = event.unchecked_ref();
                 let edit = super::input_edit(&input.input_type(), input.data())?;
                 event.prevent_default();

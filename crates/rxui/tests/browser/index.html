@@ -5,10 +5,14 @@
     <title>RXUI browser check</title>
     <link rel="icon" href="data:," />
     <style>
+      /* Tall enough to scroll. */
+      body {
+        height: 3000px;
+      }
       canvas {
         display: block;
         width: 400px;
-        height: 260px;
+        height: 300px;
         outline: none;
       }
     </style>
@@ -16,11 +20,12 @@
   <body>
     <button id="outside">Outside</button>
     <canvas id="rxui" tabindex="0"></canvas>
+    <button id="after">After</button>
     <script type="module">
       import * as page from "./browser_check.js";
       await page.default();
       if (location.hash === "#focused") document.getElementById("rxui").focus();
-      await page.mount();
+      await page.mount(location.hash === "#single");
       window.page = page;
     </script>
   </body>

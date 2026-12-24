@@ -232,7 +232,7 @@ These limits remain with WebGL2:
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
 | Pinch | A wheel event with Ctrl, which is how browsers report a trackpad pinch, goes to an `on_pinch` listener under the pointer. Without one it is a wheel event with Ctrl. One event zooms by 28% at most, because a mouse wheel with Ctrl looks the same. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
-| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Keys that did something in the view do not reach the browser. A key listener that only runs does not count; it calls `prevent_default` to keep a key, such as an arrow or Space that would scroll the page. Keys of an input method composition reach none of these. |
+| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Keys that did something in the view do not reach the browser, nor do their repeats while the key is held. Text that cannot change keeps only the keys that move in it or select. While text has the focus on Windows and Linux, the browser gets Alt with Left, Right or Home. A key listener that only runs does not count; it calls `prevent_default` to keep a key, such as an arrow or Space that would scroll the page. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Input methods | Composition with preedit, and software keyboards. See [input methods](#input-methods-and-software-keyboards). |
 | Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
@@ -280,9 +280,9 @@ npm test --prefix crates/rxui/tests/browser
 
 This builds a [page](../crates/rxui/tests/browser/page.rs) with the `webgl` feature, drives it
 in headless Chromium with a [script](../crates/rxui/tests/browser/check.mjs) and compares the
-state of the view. It covers tasks, the clipboard, composition, focus, the theme, and lost
-devices with WebGPU and WebGL2. An unexpected error in the console fails it too. CI runs the
-same command on Linux.
+state of the view. It covers tasks, the clipboard, composition, focus, keys that belong to the
+page, the theme, and lost devices with WebGPU and WebGL2. An unexpected error in the console
+fails it too. CI runs the same command on Linux.
 
 It needs Node.js 20 or later and the `wasm32-unknown-unknown` target. The first run downloads
 the pinned `playwright-core` with its Chromium, and installs the matching `wasm-bindgen` under
