@@ -847,6 +847,17 @@ impl<'frame> RenderPass<'frame> {
         first
     }
 
+    /// Binds one record that every instance of the next draw reads, starting at instance
+    /// zero. The slot's stride is [`crate::GraphicsContext::draw_record_stride`].
+    pub(crate) fn bind_draw_record(&mut self, slot: u32, record: &[u8], instances: u32) {
+        let (buffer, range) = if self.graphics.gl() {
+            self.upload_instances(&record.repeat(instances as usize), 4)
+        } else {
+            self.upload_instances(record, 4)
+        };
+        self.set_vertex_buffer(slot, &buffer, range);
+    }
+
     pub(crate) fn viewport_size(&self) -> [f32; 2] {
         [self.viewport[2], self.viewport[3]]
     }

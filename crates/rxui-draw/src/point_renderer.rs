@@ -415,7 +415,7 @@ impl Renderer {
                     .create_shader_module(wgpu::ShaderModuleDescriptor {
                         label: Some("RXUI drawing dense points"),
                         source: wgpu::ShaderSource::Wgsl(
-                            crate::clip::shader(&self.graphics, include_str!("points.wgsl")).into(),
+                            crate::points::shader(&self.graphics).into(),
                         ),
                     });
             let layout = VertexLayout {
@@ -434,7 +434,7 @@ impl Renderer {
                             .vertex_layouts(&[layout])
                             .bind_group_layouts(&crate::clip::layouts(
                                 &self.graphics,
-                                Some(&crate::points::layout(self.graphics.device())),
+                                Some(&crate::points::layout(&self.graphics)),
                                 &self.graphics.rounded_clip_layout(),
                             ))
                             .entry_points(
@@ -537,7 +537,7 @@ fn record(
 /// GPU-expanded connected strokes over retained samples, without CPU tessellation.
 ///
 /// Pipeline creation is lazy; prepare during loading for predictable redraw cost.
-/// Requires vertex storage support. Draws upload 80 bytes per series regardless
+/// Draws upload 80 bytes per series regardless
 /// of selected sample count, and bind group zero belongs to this renderer.
 /// Applications retain original data, choose visible ranges/reduction, and own
 /// passes, clipping, updates, and submission. This renderer does not impose axes,
@@ -638,9 +638,8 @@ impl<'f> PolylineDrawSession<'_, 'f> {
 /// Draws markers at the points of a [`crate::PointBuffer`].
 ///
 /// The GPU expands the points, so drawing uploads 80 bytes per series whatever its
-/// length. Gaps are skipped, and markers overlap in the order of the points. Requires
-/// vertex shaders that read storage buffers, checked when preparing or drawing. Bind
-/// group zero belongs to this renderer.
+/// length. Gaps are skipped, and markers overlap in the order of the points. Bind group
+/// zero belongs to this renderer.
 #[derive(Debug)]
 pub struct MarkerRenderer {
     inner: Renderer,

@@ -22,8 +22,7 @@ use crate::{
 /// Text and paths are prepared before painting and reused across sessions.
 /// [`Self::prepare_text`] turns a [`TextLayout`] into a [`PreparedText`], and
 /// [`Self::prepare_path`] tessellates a path. Call [`Self::prepare`] ahead of the first
-/// frame to avoid creating pipelines while recording. Polylines and markers need vertex
-/// shaders that read storage buffers; [`Self::prepare_points`] checks for that.
+/// frame to avoid creating pipelines while recording.
 ///
 /// Once warm, drawing the same content reuses GPU pages and CPU memory.
 ///
@@ -121,7 +120,7 @@ impl Painter {
         self.lines.prepare_brush(format)?;
         self.paths.prepare_brush(format)
     }
-    /// Warms optional dense polyline/marker shading and checks vertex-storage support.
+    /// Warms optional dense polyline/marker shading and checks the device limits it needs.
     /// Ordinary prepare does not require point-rendering capabilities. Samples stay separate.
     pub fn prepare_points(&mut self, format: &RenderFormat) -> Result<(), Error> {
         self.polylines.prepare(format)?;

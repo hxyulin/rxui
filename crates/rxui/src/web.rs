@@ -2,7 +2,7 @@
 //! lists what it covers.
 //!
 //! On `wasm32` targets `WebCanvas` mounts one view on an existing `<canvas>` and
-//! draws it with WebGPU. It redraws on demand: after input that changed
+//! draws it with WebGPU, or WebGL2 with the `webgl` feature. It redraws on demand: after input that changed
 //! something, a resize, an animation frame request or a view wakeup. On other
 //! targets this module is empty, so `--all-features` builds are unaffected.
 //!

@@ -820,7 +820,10 @@ impl TextRenderer {
             ["fragment_main", "fragment_covered"],
             ["fragment_mtsdf", "fragment_mtsdf_covered"],
         ]
-        .map(|fragments| [0, 48].map(|stride| material(fragments[usize::from(covered)], stride)));
+        .map(|fragments| {
+            [g.draw_record_stride(48), 48]
+                .map(|stride| material(fragments[usize::from(covered)], stride))
+        });
         Self {
             graphics: g.clone(),
             options: options.clone(),
@@ -912,6 +915,8 @@ impl TextRenderer {
         field: bool,
         small: bool,
     ) -> Result<wgpu::RenderPipeline, Error> {
+        // In GL both read a record for each glyph.
+        let small = small || self.graphics.gl();
         let target = (color, sample_count, depth_stencil);
         let recent = &mut self.recent[usize::from(field)][usize::from(small)];
         if let Some((last, pipeline)) = recent
@@ -1498,14 +1503,20 @@ impl TextRenderer {
                 pass.bind_text(glyphs, bytemuck::cast_ref(&parameters))
             }
             TextGlyphs::Buffer(geometry, glyphs) => {
-                self.stats.parameter_bytes += 48;
-                let (draw_buffer, range) =
-                    pass.upload_instances(bytemuck::bytes_of(&parameters), 4);
+                let count = ((glyphs.end - glyphs.start) / 48) as u32;
+                let copies = if self.graphics.gl() { count } else { 1 };
+                self.stats.parameter_bytes += u64::from(copies) * 48;
                 // Bind the whole geometry buffer so labels sharing it keep one binding;
-                // the text's offset into it moves to the first instance.
-                pass.set_vertex_buffer(0, &geometry.buffer, 0..geometry.buffer.size());
-                pass.set_vertex_buffer(1, &draw_buffer, range);
-                (glyphs.start / 48) as u32
+                // the text's offset into it moves to the first instance. In GL that would
+                // also move the draw records.
+                let (range, first) = if self.graphics.gl() {
+                    (glyphs.clone(), 0)
+                } else {
+                    (0..geometry.buffer.size(), (glyphs.start / 48) as u32)
+                };
+                pass.set_vertex_buffer(0, &geometry.buffer, range);
+                pass.bind_draw_record(1, bytemuck::bytes_of(&parameters), count);
+                first
             }
             TextGlyphs::Empty => unreachable!("returned above"),
         };

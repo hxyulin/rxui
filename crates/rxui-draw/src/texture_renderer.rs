@@ -343,6 +343,14 @@ fn record_parameters(pass: &mut RenderPass<'_>, parameters: &[Parameters], built
     }
 }
 
+fn shader(graphics: &GraphicsContext) -> String {
+    let filter = if graphics.gl() {
+        include_str!("texture_sample.wgsl")
+    } else {
+        include_str!("texture_gather.wgsl")
+    };
+    crate::clip::shader(graphics, &[filter, include_str!("texture.wgsl")].concat())
+}
 fn parameter_layout() -> wgpu::VertexBufferLayout<'static> {
     const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
         wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
@@ -636,9 +644,7 @@ impl TextureRenderer {
             graphics: g.clone(),
             shader: device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("RXUI drawing textures"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::clip::shader(g, include_str!("texture.wgsl")).into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(shader(g).into()),
             }),
             nearest: binding_layout(device, false),
             linear: binding_layout(device, true),
@@ -936,12 +942,11 @@ impl TextureRenderer {
                 true,
             )?
             .clone();
-        let (buffer, range) = pass.upload_instances(bytemuck::bytes_of(&parameters), 4);
         pass.apply_raster_state();
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.set_vertex_buffer(0, &draws.buffer, 0..draws.buffer.size());
-        pass.set_vertex_buffer(1, &buffer, range);
+        pass.bind_draw_record(1, bytemuck::bytes_of(&parameters), draws.count);
         pass.bind_rounded_clips();
         pass.draw(0..6, 0..draws.count);
         Ok(())
@@ -1326,7 +1331,7 @@ impl TextureRenderer {
                             compilation_options: Default::default(),
                             buffers: &[
                                 Some(parameter_layout()),
-                                transformed.then(transform_layout),
+                                transformed.then(|| transform_layout(&self.graphics)),
                             ],
                         },
                         fragment: Some(wgpu::FragmentState {
@@ -1401,11 +1406,11 @@ struct PreparedTransform {
     normalized: [f32; 4],
     translations: [f32; 4],
 }
-fn transform_layout() -> wgpu::VertexBufferLayout<'static> {
+fn transform_layout(graphics: &GraphicsContext) -> wgpu::VertexBufferLayout<'static> {
     const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
         wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4];
     wgpu::VertexBufferLayout {
-        array_stride: 0,
+        array_stride: graphics.draw_record_stride(size_of::<PreparedTransform>() as u64),
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &ATTRIBUTES,
     }

@@ -6,8 +6,21 @@ version may contain breaking changes. The independently versioned
 
 ## [Unreleased]
 
+### Added
+
+- `webgl` feature: the browser host draws with WebGL2 where the browser has no WebGPU
+  adapter. The download grows by 1.2 MB with gzip. See
+  [docs/web.md](docs/web.md#browsers-without-webgpu).
+- Gradients, polylines, markers and `Trace` work on devices without storage buffers.
+
 ### Changed
 
+- **Breaking:** `PointBuffer::as_wgpu` returns an `Option`. It is `None` on devices
+  without storage buffers, where points are in a texture.
+- `WebCanvas::mount` returns `WebError::WebGpuUnavailable` also when `navigator.gpu`
+  exists but the browser offers no adapter.
+- Drawing binds one vertex buffer less. Shapes, paths, images and text carried a clip
+  record that no shader read.
 - Frames where little changes cost less. Painting reads boxes and labels without
   interaction state directly from the retained tree. When only descriptions change,
   `UiPainter::prepare` visits only those elements. With 400 labels of which one

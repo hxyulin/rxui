@@ -1,4 +1,4 @@
-//! Browser canvas example: standard controls drawn with WebGPU on one `<canvas>`.
+//! Browser canvas example: standard controls drawn on one `<canvas>`.
 //! Click or use Tab and Enter, drag the slider, scroll the list and type in the field.
 //! Build and serve it with the commands in `docs/web.md`; the page is `web_canvas.html`.
 
@@ -101,17 +101,34 @@ mod app {
     pub fn start() {
         rxui::web::log_panics();
         // The browser exposes no system fonts to WebAssembly, so the page ships one.
-        WebCanvas::new("rxui")
-            .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice())
-            .spawn(|cx| {
-                cx.new(|_| Demo {
-                    count: 0,
-                    level: 0.4,
-                    locked: false,
-                    name: "browser".into(),
-                    selected: None,
-                })
-            });
+        let canvas = WebCanvas::new("rxui")
+            .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice());
+        wasm_bindgen_futures::spawn_local(async {
+            let demo = Demo {
+                count: 0,
+                level: 0.4,
+                locked: false,
+                name: "browser".into(),
+                selected: None,
+            };
+            match canvas.mount(|cx| cx.new(|_| demo)).await {
+                Ok(app) => app.forget(),
+                Err(error) => {
+                    web_sys::console::error_1(&error.to_string().into());
+                    show_unsupported();
+                }
+            }
+        });
+    }
+
+    /// Replaces the canvas with the message of the page.
+    fn show_unsupported() {
+        let document = web_sys::window().and_then(|window| window.document());
+        let element = |id| document.as_ref()?.get_element_by_id(id);
+        if let (Some(canvas), Some(message)) = (element("rxui"), element("unsupported")) {
+            canvas.remove();
+            let _ = message.remove_attribute("hidden");
+        }
     }
 }
 

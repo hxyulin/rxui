@@ -166,6 +166,7 @@ rxui = { version = "0.2", features = ["native"] }
 | `native-dialogs` | Parent-bound file and message dialogs |
 | `desktop-services` | Opening URLs and files, and revealing files in the file manager |
 | `web` | Experimental browser host that mounts one view on a WebGPU canvas on `wasm32`; see [what works and what is missing](docs/web.md) |
+| `webgl` | `web`, with WebGL2 for [browsers without WebGPU](docs/web.md#browsers-without-webgpu) |
 | `image-decoding` | PNG and JPEG decoding |
 | `devtools` | An [inspector](docs/inspector.md) inside the window for layout, clipping, focus and frame times, and the connection for the [`rxui` command](docs/devtools-cli.md) and its MCP server |
 | `hot-reload` | Edits to a running application, which `rxui dev` turns on by itself; for development only, see [hot reload](docs/hot-reload.md) |

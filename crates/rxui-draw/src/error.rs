@@ -25,13 +25,13 @@ pub enum Error {
     InvalidPointRange,
     /// Point style, color, transform, or transformed bounds are invalid.
     InvalidPointDraw,
-    /// Vertex storage or required drawing/binding limits are unavailable.
+    /// Required drawing/binding limits for points are unavailable.
     UnsupportedPointLimits,
     /// Brush stops, gradient geometry, or brush transform are invalid.
     InvalidBrush,
     /// Brush storage exceeds the device's buffer or storage binding limits.
     BrushTooLarge,
-    /// The device lacks the buffers, fragment storage, or vertex layout needed for brushes.
+    /// The device lacks the bindings or vertex layout needed for brushes.
     UnsupportedBrushLimits,
     /// Brush coordinate arithmetic or color/tint multiplication would overflow.
     InvalidBrushDraw,
@@ -280,10 +280,10 @@ impl fmt::Display for Error {
             Self::InvalidPoint {index} => write!(f,"point {index} must be finite or an explicit gap"),
             Self::InvalidPointRange => f.write_str("logical point range must fit initialized samples"),
             Self::InvalidPointDraw => f.write_str("point style/color/transform/bounds must be finite and valid"),
-            Self::UnsupportedPointLimits => f.write_str("point rendering requires vertex storage and compatible device limits"),
+            Self::UnsupportedPointLimits => f.write_str("the device limits are too low to draw points"),
             Self::InvalidBrush => f.write_str("brush stops/geometry must be finite and ordered, and gradient transforms invertible"),
             Self::BrushTooLarge => f.write_str("brush stops exceed the device buffer or storage binding limit"),
-            Self::UnsupportedBrushLimits => f.write_str("brush shading requires fragment storage buffers and compatible device limits"),
+            Self::UnsupportedBrushLimits => f.write_str("the device limits are too low for brush shading"),
             Self::InvalidBrushDraw => f.write_str("brush coordinate or color/tint arithmetic would overflow"),
             Self::InvalidPath { command } => write!(f, "invalid path command at index {command}"),
             Self::InvalidPathOptions => f.write_str("path tolerance must be positive, stroke width nonnegative, and miter limit at least one; values must be finite"),

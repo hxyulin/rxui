@@ -20,7 +20,6 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
     AddEventListenerOptions, CssStyleDeclaration, Event, EventTarget, HtmlCanvasElement,
     KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent, Window, console,
-    js_sys,
 };
 
 /// Half of the caret blink period.
@@ -50,7 +49,7 @@ pub enum WebError {
     NoWindow,
     /// No `<canvas>` element has this id.
     MissingCanvas(String),
-    /// The browser does not expose WebGPU (`navigator.gpu`).
+    /// The browser has no WebGPU adapter and, with the `webgl` feature, no WebGL2 either.
     WebGpuUnavailable,
     /// The surface, adapter or device could not be created.
     Graphics(rxui_draw::Error),
@@ -70,7 +69,11 @@ impl fmt::Display for WebError {
         match self {
             Self::NoWindow => f.write_str("no browser window"),
             Self::MissingCanvas(id) => write!(f, "no <canvas> element with id {id:?}"),
-            Self::WebGpuUnavailable => f.write_str("this browser does not expose WebGPU"),
+            Self::WebGpuUnavailable => f.write_str(if cfg!(feature = "webgl") {
+                "this browser has neither WebGPU nor WebGL2"
+            } else {
+                "this browser has no WebGPU"
+            }),
             Self::Graphics(error) => write!(f, "graphics setup failed: {error}"),
             Self::Frame(error) => write!(f, "{error}"),
             Self::Ui(error) => write!(f, "{error}"),
@@ -138,14 +141,15 @@ impl WebCanvas {
         self.theme = Some(theme);
         self
     }
-    /// Creates the WebGPU surface, mounts the view from `root` and schedules the
+    /// Creates the WebGPU surface, or a WebGL2 one where the `webgl` feature is on and the
+    /// browser has no WebGPU, mounts the view from `root` and schedules the
     /// first frame. Dropping the returned handle removes the listeners and
     /// restores the canvas attributes the host changed. A failed mount does the
     /// same before it returns.
     ///
     /// # Errors
     ///
-    /// Fails when the canvas or WebGPU is missing, the device cannot be created,
+    /// Fails when the canvas or graphics support is missing, the device cannot be created,
     /// a font is invalid or the root view cannot be mounted.
     pub async fn mount<T: View>(
         self,
@@ -157,18 +161,30 @@ impl WebCanvas {
             .and_then(|document| document.get_element_by_id(&self.id))
             .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
             .ok_or_else(|| WebError::MissingCanvas(self.id.clone()))?;
-        let gpu = js_sys::Reflect::get(&window.navigator(), &"gpu".into())?;
-        if gpu.is_undefined() || gpu.is_null() {
+        // A canvas keeps its first kind of context, so choose before creating the surface.
+        // `navigator.gpu` can exist without an adapter, as in Chrome on many Linux systems.
+        let webgpu = wgpu::util::is_browser_webgpu_supported().await;
+        if !webgpu && !cfg!(feature = "webgl") {
             return Err(WebError::WebGpuUnavailable);
         }
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = if webgpu {
+            wgpu::Backends::BROWSER_WEBGPU
+        } else {
+            wgpu::Backends::GL
+        };
         // Zero-sized targets are suspended; the first frame applies the real size
         // once the device limit is known.
-        let (graphics, target) = GraphicsContext::with_surface(
+        let (graphics, target) = GraphicsContext::with_surface_instance(
+            &wgpu::Instance::new(descriptor),
             wgpu::SurfaceTarget::Canvas(canvas.clone()),
             SurfaceOptions::new(0, 0),
         )
         .await
-        .map_err(WebError::Graphics)?;
+        .map_err(|error| match error {
+            rxui_draw::Error::CreateSurface(_) if !webgpu => WebError::WebGpuUnavailable,
+            error => WebError::Graphics(error),
+        })?;
         let mut painter = UiPainter::with_graphics(&graphics);
         for font in self.fonts {
             painter.register_font(font)?;
