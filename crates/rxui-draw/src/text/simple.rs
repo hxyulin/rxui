@@ -170,6 +170,16 @@ pub(super) fn shape(
     if text.is_empty() || text.len() > MAX_LEN || style.letter_spacing != 0. {
         return None;
     }
+    // The face for generic monospace text depends on the characters. A missing one can come
+    // from two glyphs, so the shaped text does not tell.
+    if style.family == FontFamily::Monospace
+        && !text.is_ascii()
+        && system
+            .monospace(text, (style.weight, style.slant, style.stretch))
+            .is_none()
+    {
+        return None;
+    }
     let mut chars = std::mem::take(&mut system.simple.chars);
     chars.clear();
     let simple = text.char_indices().all(|(start, c)| {
@@ -498,7 +508,8 @@ impl SimpleText {
         let font_size = placement.style.font_size;
         let mut lines = Lines {
             count: 0,
-            width: 0.,
+            // Kerning can make a whole line negative.
+            width: f32::NEG_INFINITY,
             whole: true,
         };
         let (mut width, mut before_blank) = (0., 0.);
@@ -556,7 +567,7 @@ impl SimpleText {
         if lines.count != 1 || !lines.whole {
             return None;
         }
-        let room = (placement.width.unwrap_or(lines.width) - lines.width).max(0.);
+        let room = (placement.width.unwrap_or(0f32.max(lines.width)) - lines.width).max(0.);
         let mut x = match placement.align {
             TextAlign::Start | TextAlign::Left | TextAlign::Justified => 0.,
             TextAlign::End | TextAlign::Right => room,

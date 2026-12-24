@@ -4,15 +4,15 @@ use super::{
     font_rules::{FontRules, char_index},
     *,
 };
+use std::sync::Arc;
+
+const SOURCE_SANS: &[u8] = include_bytes!("../../tests/fonts/SourceSans3-Regular.otf");
 
 /// Fonts of the repository, then installed ones, which are skipped where they are missing.
 /// `RXUI_TEST_FONTS` adds more paths, separated by commas.
 fn fonts() -> Vec<(String, Vec<u8>)> {
     let bundled = [
-        (
-            "SourceSans3-Regular.otf",
-            &include_bytes!("../../tests/fonts/SourceSans3-Regular.otf")[..],
-        ),
+        ("SourceSans3-Regular.otf", SOURCE_SANS),
         (
             "NotoSansArabic.ttf",
             include_bytes!("../../tests/fonts/NotoSansArabic.ttf"),
@@ -43,9 +43,79 @@ fn load(data: &[u8]) -> (TextSystem, String) {
     let mut system = TextSystem::new();
     let family = system.load_font(data).unwrap()[0].families[0].clone();
     // For characters that the font lacks.
-    let fallback = include_bytes!("../../tests/fonts/SourceSans3-Regular.otf");
-    system.load_font(fallback).unwrap();
+    system.load_font(SOURCE_SANS).unwrap();
     (system, family)
+}
+
+fn first_font(system: &mut TextSystem) -> Arc<cosmic::Font> {
+    let face = system.backend.db().faces().next().unwrap();
+    let (id, weight) = (face.id, face.weight);
+    system.backend.get_font(id, weight).unwrap()
+}
+fn rules(data: &[u8]) -> FontRules {
+    FontRules::new(&first_font(&mut load(data).0), 0, &[])
+}
+
+/// Source Sans with some tables replaced.
+fn font_with(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let read = |at: usize| u32::from_be_bytes(SOURCE_SANS[at..at + 4].try_into().unwrap());
+    let mut font = SOURCE_SANS[..12].to_vec();
+    let mut data = Vec::new();
+    let count = usize::from(SOURCE_SANS[5]);
+    for record in (0..count).map(|i| 12 + 16 * i) {
+        let tag = &SOURCE_SANS[record..record + 4];
+        let old = read(record + 8) as usize..(read(record + 8) + read(record + 12)) as usize;
+        let new = tables.iter().find(|(t, _)| t[..] == *tag);
+        let table = new.map_or(&SOURCE_SANS[old], |(_, table)| table);
+        font.extend_from_slice(&SOURCE_SANS[record..record + 8]);
+        font.extend(((12 + 16 * count + data.len()) as u32).to_be_bytes());
+        font.extend((table.len() as u32).to_be_bytes());
+        data.extend_from_slice(table);
+        data.resize(data.len().next_multiple_of(4), 0);
+    }
+    font.extend(data);
+    font
+}
+fn table(tag: &[u8; 4]) -> Vec<u8> {
+    let font = cosmic::skrifa::FontRef::new(SOURCE_SANS).unwrap();
+    let data = font.table_data(cosmic::skrifa::Tag::new(tag)).unwrap();
+    data.as_bytes().to_vec()
+}
+fn words(words: &[u16]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_be_bytes()).collect()
+}
+/// A `GSUB` or `GPOS` table with one lookup, which a feature uses for all scripts.
+fn layout_table(feature: &[u8; 4], lookup: &[u16]) -> Vec<u8> {
+    let mut table = words(&[1, 0, 10, 30, 44, 1]);
+    table.extend(b"DFLT");
+    table.extend(words(&[8, 4, 0, 0, 0xffff, 1, 0, 1]));
+    table.extend(feature);
+    table.extend(words(&[8, 0, 1, 0, 1, 4]));
+    table.extend(words(lookup));
+    table
+}
+fn glyph(c: char) -> u16 {
+    let font = first_font(&mut load(SOURCE_SANS).0);
+    font.as_swash().charmap().map(c)
+}
+/// The layout of a text on its own, and of the same text with cosmic-text only.
+fn both(
+    system: &mut TextSystem,
+    text: &str,
+    style: &TextStyle,
+    change: impl Fn(&mut TextBuffer),
+) -> ([String; 2], bool) {
+    let mut simple = false;
+    let layouts = [vec![TextSpan::new(0..0)], Vec::new()].map(|spans| {
+        let mut buffer = TextBuffer::new();
+        buffer.set_rich_text(text, style.clone(), spans).unwrap();
+        change(&mut buffer);
+        let measured = buffer.measure(system, None).unwrap();
+        let layout = buffer.layout(system).unwrap();
+        simple = buffer.is_simple();
+        format!("{measured:?} {layout:?}")
+    });
+    (layouts, simple)
 }
 
 struct Random(u64);
@@ -239,7 +309,7 @@ fn layouts_equal_those_of_cosmic_text() {
 
 #[test]
 fn a_buffer_can_change_between_simple_and_other_text() {
-    let (mut system, family) = load(include_bytes!("../../tests/fonts/SourceSans3-Regular.otf"));
+    let (mut system, family) = load(SOURCE_SANS);
     let mut random = Random(3);
     let mut edited = TextBuffer::new();
     let mut seen = [0; 2];
@@ -303,20 +373,11 @@ fn a_buffer_can_change_between_simple_and_other_text() {
 
 #[test]
 fn font_rules_name_the_neighbors_that_need_the_shaper() {
-    let rules = |data: &[u8]| {
-        let (mut system, _) = load(data);
-        let (id, weight) = {
-            let face = system.backend.db().faces().next().unwrap();
-            (face.id, face.weight)
-        };
-        let font = system.backend.get_font(id, weight).unwrap();
-        FontRules::new(&font, 0, &[])
-    };
     let joins = |rules: &FontRules, pair: &str| {
         let mut chars = pair.chars().map(|c| char_index(c).unwrap());
         rules.joins(chars.next().unwrap(), chars.next().unwrap())
     };
-    let source = rules(include_bytes!("../../tests/fonts/SourceSans3-Regular.otf"));
+    let source = rules(SOURCE_SANS);
     let ascii = || (' '..='~').map(String::from);
     let joined: Vec<_> = ascii()
         .flat_map(|a| ascii().map(move |b| a.clone() + &b))
@@ -334,7 +395,7 @@ fn font_rules_name_the_neighbors_that_need_the_shaper() {
 
 #[test]
 fn faces_with_a_table_are_limited() {
-    let (mut system, family) = load(include_bytes!("../../tests/fonts/SourceSans3-Regular.otf"));
+    let (mut system, family) = load(SOURCE_SANS);
     for weight in 1..=100 {
         let style = TextStyle::new().family(&*family).weight(weight);
         let mut buffer = TextBuffer::new();
@@ -343,4 +404,86 @@ fn faces_with_a_table_are_limited() {
         assert!(buffer.is_simple());
     }
     assert_eq!(system.simple.face_count(), 32);
+}
+
+#[test]
+fn monospace_text_uses_the_font_of_cosmic_text() {
+    // Both lack `é` but can compose it. The first is narrower and also lacks `~`, so only
+    // the second stands for the generic family.
+    let font = |units_per_em: u16, last: char, family: &[u8; 6]| {
+        let mut cmap = words(&[0, 1, 3, 10, 0, 12, 12, 0, 0, 16 + 12 * 96, 0, 0, 0, 96]);
+        for c in (' '..='~').chain(['\u{301}']) {
+            let id = if c > last && c <= '~' { 0 } else { glyph(c) };
+            let c = c as u16;
+            cmap.extend(words(&[0, c, 0, c, 0, id]));
+        }
+        let mut head = table(b"head");
+        head[18..20].copy_from_slice(&units_per_em.to_be_bytes());
+        let mut post = table(b"post");
+        post[15] = 1;
+        let wide = |name: &[u8; 6]| name.iter().flat_map(|&b| [0, b]).collect::<Vec<_>>();
+        let mut name = table(b"name");
+        while let Some(at) = name.windows(12).position(|w| w == wide(b"Source")) {
+            name[at..at + 12].copy_from_slice(&wide(family));
+        }
+        font_with(&[
+            (b"cmap", cmap),
+            (b"head", head),
+            (b"post", post),
+            (b"name", name),
+        ])
+    };
+    let mut system = TextSystem::new();
+    system.load_font(&font(800, '}', b"Narrow")).unwrap();
+    system.load_font(&font(1000, '~', b"Second")).unwrap();
+    let style = TextStyle::new().family(FontFamily::Monospace);
+    for (text, expected) in [("cafe", true), ("café", false)] {
+        let ([full, fast], simple) = both(&mut system, text, &style, |_| {});
+        assert_eq!(full, fast, "{text}");
+        assert_eq!(simple, expected, "{text}");
+    }
+}
+
+#[test]
+fn a_line_can_have_a_negative_width() {
+    let l = glyph('l');
+    let kerning = [
+        2,
+        0,
+        1,
+        8,
+        1,
+        18,
+        4,
+        0,
+        1,
+        12,
+        1,
+        l,
+        -400i16 as u16,
+        1,
+        1,
+        l,
+    ];
+    let font = font_with(&[(b"GPOS", layout_table(b"kern", &kerning))]);
+    let (mut system, family) = load(&font);
+    let style = TextStyle::new().family(&*family);
+    for align in [
+        TextAlign::Start,
+        TextAlign::Center,
+        TextAlign::Right,
+        TextAlign::Justified,
+    ] {
+        for width in [None, Some(0.), Some(50.)] {
+            let ([full, fast], simple) = both(&mut system, "llllllllllll", &style, |buffer| {
+                buffer.set_align(align);
+                buffer.set_width(width).unwrap();
+            });
+            assert!(simple);
+            assert_eq!(full, fast, "{align:?} {width:?}");
+        }
+    }
+    let mut buffer = TextBuffer::new();
+    buffer.set_text("llllllllllll", style).unwrap();
+    assert!(buffer.layout(&mut system).unwrap().lines[0].width < 0.);
 }
