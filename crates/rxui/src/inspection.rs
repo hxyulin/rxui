@@ -84,6 +84,9 @@ pub struct InspectedElement {
     /// How often the content of a `container_width` or `container_size` element was
     /// built. None for other elements.
     pub container_builds: Option<u32>,
+    /// How often a part from [`ViewContext::memo`](crate::ViewContext::memo) was built.
+    /// None for other elements. Debug builds build a part whenever its view is evaluated.
+    pub part_builds: Option<u32>,
 }
 /// A layout mistake that hides content without an error.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -406,6 +409,7 @@ impl InspectedElement {
             ElementKind::Component(component) => Some(component.view_name()),
             _ => None,
         };
+        let part = matches!(&node.element.kind, ElementKind::Component(c) if c.memo().is_some());
         let name = semantics.and_then(|semantics| semantics.label);
         // Only labels: the value of an input belongs to the user.
         let text = info.text.filter(|_| info.kind == ElementType::Label);
@@ -425,7 +429,8 @@ impl InspectedElement {
             margin: edges(layout.margin),
             scroll_offset: info.scroll_offset,
             scroll_range: info.scroll_range,
-            container_builds: node.container.as_ref().map(|container| container.builds),
+            container_builds: node.container.is_some().then_some(node.builds),
+            part_builds: part.then_some(node.builds),
         }
     }
 }

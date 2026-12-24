@@ -23,9 +23,6 @@ pub(crate) struct State {
     selected: Option<Box<dyn Any>>,
     /// Without a box, below a `Display::None` element: building waits until shown.
     hidden: bool,
-    /// Times the content was built, for the inspector.
-    #[cfg(feature = "devtools")]
-    pub(super) builds: u32,
     /// Whether the missing size of this container was reported.
     #[cfg(debug_assertions)]
     warned: bool,
@@ -41,6 +38,9 @@ pub(crate) trait Container {
 
 struct Query<T: 'static, S, B> {
     owner: WeakEntity<T>,
+    /// Whether every change of the owner builds the content. Inside a part, that part
+    /// decides instead.
+    follows_owner: bool,
     containment: Containment,
     select: S,
     build: B,
@@ -74,6 +74,9 @@ where
             .and_then(|s| s.downcast_ref::<K>())
             .expect("a container is built after selecting from its size");
         runtime.evaluate_checked(mount_of::<T>(mounted), |value, cx| {
+            if !self.follows_owner {
+                cx.forget_owner();
+            }
             let content = (self.build)(value, selected, cx);
             let slot = slot(self.containment).child(content);
             slot.validate()?;
@@ -193,6 +196,7 @@ impl<T: 'static> ViewContext<'_, T> {
     ) -> Element {
         Element::new(ElementKind::Component(std::rc::Rc::new(Query {
             owner: self.owner.clone(),
+            follows_owner: self.follows_owner(),
             containment,
             select,
             build: move |value: &T, selected: &K, cx: &mut ViewContext<'_, T>| {
@@ -336,6 +340,9 @@ impl Ui {
             }
             if selected.is_some() {
                 state.selected = selected;
+                // Another size is a good reason to look different.
+                #[cfg(debug_assertions)]
+                self.memo.due.remove(&id);
             }
             *count += 1;
             node.needs_evaluation = true;

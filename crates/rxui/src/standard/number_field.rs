@@ -130,7 +130,8 @@ pub fn number_field_keyed<T>(
         root: row().width(120.),
         draft: read.draft.clone(),
         held: read.held.clone(),
-        now: cx.frame_time(),
+        // Not `cx.frame_time()`: the field looks the same at any time.
+        now: cx.runtime.frames.borrow().1,
         repeat: false,
         clock: cx.frame_clock(),
         state: state.clone(),

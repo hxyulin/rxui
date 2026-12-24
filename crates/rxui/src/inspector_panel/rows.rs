@@ -282,7 +282,7 @@ impl Panel {
     }
     pub(super) fn container_list(&self, cx: &ViewContext<'_, Self>) -> Element {
         let roles = [SemanticRole::ListBox, SemanticRole::ListBoxOption];
-        self.list(cx, "Containers", roles, |index, element| {
+        self.list(cx, "Containers and parts", roles, |index, element| {
             let built = format!("built {}×", self.containers[index].1);
             row()
                 .padding_x(SPACE)

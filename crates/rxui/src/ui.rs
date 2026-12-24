@@ -581,6 +581,10 @@ pub(crate) trait Component {
     fn container(&self) -> Option<&dyn container_dispatch::Container> {
         None
     }
+    /// Set for a part of a view, which is built again only when its value changes.
+    fn memo(&self) -> Option<&dyn memo_dispatch::Memo> {
+        None
+    }
 }
 pub(crate) struct ViewEntity<T: View>(pub Entity<T>);
 impl<T: View> Component for ViewEntity<T> {
@@ -620,6 +624,9 @@ fn mount_of<T: 'static>(mounted: &dyn MountedView) -> &Mount<T> {
 struct PlacementReads {
     theme: Option<Theme>,
     window: bool,
+    /// See [`crate::runtime::moves`].
+    #[cfg(debug_assertions)]
+    moves: u8,
 }
 /// Runs a view evaluation with `theme` and `window` available through
 /// `ViewContext::theme` and `ViewContext::window_size`, returning what the view read.
@@ -639,12 +646,16 @@ fn placed<R>(
     let inner = runtime.inner.clone();
     *inner.view_theme.borrow_mut() = Some((theme, false));
     inner.view_window.set(Some((window, false)));
+    #[cfg(debug_assertions)]
+    inner.view_moves.set(0);
     let _clear = Clear(&inner);
     let result = evaluate(runtime);
     let theme = inner.view_theme.borrow_mut().take();
     let reads = PlacementReads {
         theme: theme.and_then(|(theme, read)| read.then_some(theme)),
         window: inner.view_window.take().is_some_and(|(_, read)| read),
+        #[cfg(debug_assertions)]
+        moves: inner.view_moves.get(),
     };
     (result, reads)
 }
@@ -787,12 +798,21 @@ fn disabled_kind(element: &Element) -> bool {
 fn compatible(old: &Element, new: &Element) -> bool {
     match (&old.kind, &new.kind) {
         (ElementKind::Component(a), ElementKind::Component(b)) => {
-            a.entity_id() == b.entity_id() && a.container().is_some() == b.container().is_some()
+            a.entity_id() == b.entity_id()
+                && a.container().is_some() == b.container().is_some()
+                && memo_dispatch::same_part(a.as_ref(), b.as_ref())
         }
         (ElementKind::Custom(a), ElementKind::Custom(b)) => {
             std::any::Any::type_id(a.as_any()) == std::any::Any::type_id(b.as_any())
         }
         _ => kind(old) == kind(new),
+    }
+}
+/// Puts a child of a stack into its only cell.
+fn place_in_stack(element: &mut Element) {
+    if element.style.position != taffy::style::Position::Absolute {
+        element.style.grid_row = taffy::prelude::line(1);
+        element.style.grid_column = taffy::prelude::line(1);
     }
 }
 /// Painting extent of one visible node; see [`Ui::ink_extent`]. Apart from a box
@@ -853,6 +873,9 @@ pub(crate) struct Node {
     /// viewport does not overflow, or a toolbar item without room.
     collapsed: bool,
     needs_evaluation: bool,
+    /// Times a component was evaluated, for the inspector.
+    #[cfg(feature = "devtools")]
+    builds: u32,
     ancestors: Vec<crate::EntityId>,
     text_revision: u64,
     measured: RefCell<Measured>,
@@ -1279,6 +1302,8 @@ pub struct Ui {
     window_size: [f32; 2],
     style_roots: IdSet<ElementId>,
     motion: animation_dispatch::Motion,
+    #[cfg(debug_assertions)]
+    memo: memo_dispatch::Checks,
     scroll_motion: Option<Box<scroll_motion::ScrollMotion>>,
     #[cfg(feature = "devtools")]
     pub(crate) inspector: inspector::State,
@@ -1365,6 +1390,8 @@ impl Ui {
             window_size: [0.; 2],
             style_roots: IdSet::default(),
             motion: Default::default(),
+            #[cfg(debug_assertions)]
+            memo: Default::default(),
             scroll_motion: None,
             #[cfg(feature = "devtools")]
             inspector: inspector::State::default(),
@@ -1639,6 +1666,10 @@ impl Ui {
             return Err(UiError::InvalidGeometry);
         }
         self.collect_focus_commands(runtime);
+        #[cfg(debug_assertions)]
+        {
+            self.memo = Default::default();
+        }
         let resized = self.window_size != viewport;
         if resized {
             self.window_size = viewport;
@@ -2237,11 +2268,8 @@ impl Ui {
         mut element: Element,
         parent: Option<ElementId>,
     ) -> Result<ElementId, UiError> {
-        if parent.is_some_and(|id| matches!(self.nodes[&id].element.kind, ElementKind::Stack))
-            && element.style.position != taffy::style::Position::Absolute
-        {
-            element.style.grid_row = taffy::prelude::line(1);
-            element.style.grid_column = taffy::prelude::line(1);
+        if parent.is_some_and(|id| matches!(self.nodes[&id].element.kind, ElementKind::Stack)) {
+            place_in_stack(&mut element);
         }
         if matches!(
             element.kind,
@@ -2261,6 +2289,7 @@ impl Ui {
         }
         if let ElementKind::Component(component) = &element.kind
             && component.container().is_none()
+            && component.memo().is_none()
             && self.active_views.contains(&component.entity_id())
         {
             return Err(UiError::RecursiveComponent(component.entity_id()));
@@ -2271,6 +2300,9 @@ impl Ui {
         {
             if disabled_kind(&self.nodes[&id].element) != disabled_kind(&element) {
                 self.capture_paint(id, None);
+            }
+            if let ElementKind::Component(component) = &element.kind {
+                self.compare_memo(runtime, id, component.as_ref());
             }
             let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
@@ -2508,6 +2540,8 @@ impl Ui {
                     visible: false,
                     collapsed,
                     needs_evaluation: true,
+                    #[cfg(feature = "devtools")]
+                    builds: 0,
                     ancestors,
                     text_revision: 1,
                     measured: RefCell::default(),
@@ -2652,23 +2686,30 @@ impl Ui {
             self.active_views.push(entity_id);
             self.nodes.get_mut(&id).unwrap().needs_evaluation = true;
             let theme = self.evaluation_theme(id);
+            #[cfg(debug_assertions)]
+            let outer_check = self.begin_check(runtime, id);
             let result = (|| {
                 let (description, reads) = placed(runtime, theme, self.window_size, |runtime| {
                     let node = &self.nodes[&id];
                     let mounted = node.mounted.as_deref().unwrap();
                     component.evaluate(mounted, node.container.as_deref(), runtime)
                 });
-                let description = description?;
+                #[cfg_attr(not(debug_assertions), expect(unused_mut))]
+                let mut description = description?;
+                #[cfg(debug_assertions)]
+                self.check_memo(runtime, id, component.as_ref(), &mut description, &reads);
                 let node = self.nodes.get_mut(&id).unwrap();
                 node.reads = reads;
                 #[cfg(feature = "devtools")]
-                if let Some(state) = &mut node.container {
-                    state.builds += 1;
+                {
+                    node.builds += 1;
                 }
                 self.stats.component_evaluations += 1;
                 self.reconcile_children(runtime, id, vec![description])
             })();
             self.active_views = previous;
+            #[cfg(debug_assertions)]
+            self.end_check(outer_check);
             result?;
             self.nodes.get_mut(&id).unwrap().needs_evaluation = false;
         }
@@ -5706,6 +5747,8 @@ mod text_client_dispatch;
 #[path = "container_dispatch.rs"]
 mod container_dispatch;
 use container_dispatch::Builds;
+#[path = "memo_dispatch.rs"]
+mod memo_dispatch;
 
 #[path = "range_dispatch.rs"]
 mod range_dispatch;

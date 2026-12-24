@@ -328,6 +328,8 @@ pub(super) struct Details {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) container_builds: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) part_builds: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) placeholder: Option<String>,
@@ -346,6 +348,7 @@ impl Details {
             border: element.border.map(round),
             margin: element.margin.map(round),
             container_builds: element.container_builds,
+            part_builds: element.part_builds,
             description: None,
             placeholder: None,
             problems: Vec::new(),

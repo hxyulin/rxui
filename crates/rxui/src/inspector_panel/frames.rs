@@ -234,7 +234,11 @@ impl Panel {
                 .min_height(0.)
                 .border_top(1.)
                 .border_color(ThemeColor::Divider)
-                .child(heading("Containers").padding(SPACE).flex_shrink(0.))
+                .child(
+                    heading("Containers and parts")
+                        .padding(SPACE)
+                        .flex_shrink(0.),
+                )
                 .child(
                     column()
                         .flex_grow(1.)

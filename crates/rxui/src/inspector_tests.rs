@@ -338,7 +338,12 @@ fn it_shows_what_an_inspection_holds() {
     change(&mut test, |controls| controls.tab = Some(Tab::Frames));
     has(
         &panel_texts(&mut test),
-        &["Containers", "Container in App", "#box", "built 2×"],
+        &[
+            "Containers and parts",
+            "Container in App",
+            "#box",
+            "built 2×",
+        ],
     );
 }
 
