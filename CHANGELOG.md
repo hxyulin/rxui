@@ -174,6 +174,9 @@ version may contain breaking changes. The independently versioned
   paragraphs took 5 ms, before 51 ms.
 - With a screen reader or another accessibility client, an update visits only the
   elements it affects.
+- On macOS 14 and later, frames that follow each other start with a refresh of the
+  display. They no longer fill the presentation queue, where each frame waited behind
+  older ones. A change after a pause is still drawn at once.
 - An idle application sleeps until its next event, instead of waking every 100 ms.
 - Applications with many views compile faster and link again on macOS, because the
   layout engine is compiled once and not for each view.

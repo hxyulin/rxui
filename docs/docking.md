@@ -386,7 +386,7 @@ and wake worker are released on completion, cancellation, host errors and shutdo
 
 This uses the safe `draglet::Adapter` directly so the Application can
 own its lifecycle without a self-borrowing `CapturedDrag`. The OS bindings live in the separate `draglet` workspace crate;
-RXUI's UI and host crates add no unsafe code. macOS and Windows adapters are experimental.
+Docking adds no unsafe code to RXUI's UI and host crates. macOS and Windows adapters are experimental.
 Wayland/X11 orchestration is not included, and opting in on an unsupported platform
 reports an initialization error. Native registration errors are reported; failed
 press verification leaves ordinary placement-local input available without

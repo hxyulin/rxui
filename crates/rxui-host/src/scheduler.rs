@@ -43,6 +43,9 @@ impl<M> Messages<M> {
     }
 }
 
+/// Longest wait for a display tick. A display that is off or detached never ticks.
+const TICK_TIMEOUT: Duration = Duration::from_millis(50);
+
 /// Pure per-window scheduling state. Native requests are emitted by the driver.
 pub(crate) struct Schedule {
     pub(crate) mode: RedrawMode,
@@ -53,6 +56,8 @@ pub(crate) struct Schedule {
     retry: Option<Instant>,
     blocked: bool,
     pub(super) recoveries: u32,
+    /// Start of the last frame, while the next one waits for a display tick.
+    held: Option<Instant>,
 }
 impl Default for Schedule {
     fn default() -> Self {
@@ -65,6 +70,7 @@ impl Default for Schedule {
             retry: None,
             blocked: false,
             recoveries: 0,
+            held: None,
         }
     }
 }
@@ -78,6 +84,7 @@ impl Schedule {
         self.invalidate();
         self.queued = false;
         self.retry = None;
+        self.held = None;
     }
     pub(crate) fn at(&mut self, at: Instant) {
         self.deadline = Some(self.deadline.map_or(at, |old| old.min(at)));
@@ -134,6 +141,31 @@ impl Schedule {
             self.dirty = true;
         }
     }
+    /// Makes the next frame wait for a display tick, given when this one started.
+    /// Without this, frames that follow each other fill the presentation queue, and
+    /// each then shows state that is one or two refreshes older than it needs to be.
+    pub(crate) fn hold(&mut self, started: Instant) {
+        self.held = Some(started);
+    }
+    pub(crate) fn release(&mut self) {
+        self.held = None;
+    }
+    /// Lets a held frame start at this tick. Returns whether to keep the ticks coming.
+    ///
+    /// A frame that started between ticks can be shown at the same refresh as one
+    /// started at the next tick. The second would then queue behind it, and so would
+    /// every later frame, so a tick that follows a start too closely is skipped.
+    pub(crate) fn tick(&mut self, now: Instant, interval: Duration) -> bool {
+        let Some(started) = self.held else {
+            return false;
+        };
+        if now.saturating_duration_since(started) < interval * 3 / 4 {
+            return true;
+        }
+        self.held = None;
+        // Nothing to draw: the next change starts a frame at once.
+        self.dirty
+    }
     // Due deadlines are consumed even while unavailable. Never spin on old timers.
     pub(crate) fn advance(&mut self, now: Instant) {
         if self.deadline.is_some_and(|at| at <= now) {
@@ -147,8 +179,10 @@ impl Schedule {
             && !self.queued
             && !self.blocked
             && self.retry.is_none_or(|at| at <= now)
+            && self.held.is_none_or(|at| at + TICK_TIMEOUT <= now)
         {
             self.retry = None;
+            self.held = None;
             self.queued = true;
             true
         } else {
@@ -159,12 +193,12 @@ impl Schedule {
         if !eligible {
             return None;
         }
-        let retry = if self.dirty && !self.blocked && !self.queued {
-            self.retry
+        let start = if self.dirty && !self.blocked && !self.queued {
+            self.retry.max(self.held.map(|at| at + TICK_TIMEOUT))
         } else {
             None
         };
-        match (self.deadline, retry) {
+        match (self.deadline, start) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }

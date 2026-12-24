@@ -64,8 +64,9 @@ cargo test --workspace --no-default-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 ```
 
-Public items need documentation (`missing_docs` is on). `rxui-draw` and `rxui-host`
-forbid unsafe code. RXUI denies it except in the Windows menu backend; draglet
+Public items need documentation (`missing_docs` is on). `rxui-draw`
+forbids unsafe code. RXUI denies it except in the Windows menu backend, and
+`rxui-host` except in the macOS display link; draglet
 isolates native interop in its AppKit, Win32 and Wayland modules.
 RXUI is unstable, so prefer a breaking release over forcing fallback arms on
 applications. Use `#[non_exhaustive]` only on enums that grow regularly: error enums

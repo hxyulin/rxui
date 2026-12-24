@@ -1,6 +1,7 @@
 use crate::{
     Callback, CloseResponse, ErrorAction, Handler, PrepareAction, RedrawMode, RunError,
     SurfaceSettings, UnknownWindow, WindowContext, WindowError,
+    display_link::DisplayLink,
     scheduler::{Messages, Schedule},
 };
 use rxui_draw::{FrameError, GpuEvent, GraphicsContext, wgpu};
@@ -52,6 +53,9 @@ impl RunnerOptions {
 }
 
 struct ManagedWindow {
+    /// Paces frames that follow each other, where the platform needs it.
+    /// Declared first so that it stops before the window closes.
+    display: Option<DisplayLink>,
     context: WindowContext,
     schedule: Schedule,
     closing: bool,
@@ -82,9 +86,20 @@ impl State {
         if self.windows.contains_key(&id) {
             return Err(WindowError::AlreadyManaged(id));
         }
+        // Only vsync has a queue to keep short.
+        let display = matches!(
+            context
+                .settings()
+                .surface_options(Default::default())
+                .present_mode,
+            wgpu::PresentMode::Fifo | wgpu::PresentMode::AutoVsync
+        )
+        .then(|| DisplayLink::new(context.window()))
+        .flatten();
         self.windows.insert(
             id,
             ManagedWindow {
+                display,
                 was_eligible: context.can_present(),
                 recovering: false,
                 presented: false,
@@ -579,6 +594,10 @@ impl<H: Handler> Driver<'_, H> {
         w.presented = false;
         w.schedule.begin_redraw();
         self.redraw(event_loop, id);
+        // The display does not tick for a hidden window.
+        if let Some(w) = self.state.windows.get_mut(&id) {
+            w.schedule.release();
+        }
     }
     fn ready(&self, id: WindowId, event_loop: &ActiveEventLoop) -> bool {
         self.failure.is_none()
@@ -685,6 +704,7 @@ impl<H: Handler> Driver<'_, H> {
             }
             return;
         }
+        let started = Instant::now();
         let trace_start = self.state.windows[&id]
             .trace
             .as_ref()
@@ -804,6 +824,10 @@ impl<H: Handler> Driver<'_, H> {
                 profiling::finish_frame!();
                 let window = self.state.windows.get_mut(&id).expect("recorded window");
                 window.schedule.submitted();
+                if let Some(display) = &window.display {
+                    window.schedule.hold(started);
+                    display.set_running(true);
+                }
                 window.presented = true;
                 if self
                     .call(event_loop, Callback::Submitted, Some(id), |h, cx| {
@@ -1034,6 +1058,12 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
                 w.schedule.invalidate();
             }
             w.schedule.advance(now);
+            if let Some(display) = &w.display
+                && let Some(interval) = display.take_tick()
+                && !w.schedule.tick(now, interval)
+            {
+                display.set_running(false);
+            }
             if w.schedule.request_native(now, eligible) {
                 if let Some(trace) = &mut w.trace {
                     trace.requested(now);

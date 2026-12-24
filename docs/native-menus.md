@@ -138,7 +138,7 @@ drops. Do not independently install another Muda event handler with this adapter
 Three Win32 operations need unsafe APIs: attachment, detachment and accelerator
 translation. They are isolated in native/menu_backend/windows.rs, with owned
 window/menu lifetimes and borrowed MSG lifetimes documented. The package denies
-unsafe elsewhere; the workspace default remains forbid for other crates. The
+unsafe elsewhere; the workspace default remains forbid for crates without native bindings. The
 menu model and public API contain no unsafe code.
 
 Replacing the structure of a native bar while the application runs and a GTK host

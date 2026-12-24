@@ -207,7 +207,15 @@ let options = WindowOptions::new().surface(
 ```
 
 The latency default is 2; zero becomes 1, and wgpu clamps to supported values.
-One queued frame may lower latency while serializing CPU/GPU work. Settings
+One queued frame may lower latency while serializing CPU/GPU work.
+
+A change after a pause is drawn at once. With vsync, frames that follow each other,
+such as an animation or live data, each wait for the next refresh of the display. The
+queue then stays short, and each frame shows the newest state. This needs macOS 14 or
+Wayland. Elsewhere frames start as soon as the queue has room. Other present modes do
+not wait.
+
+Settings
 survive resize, surface replacement and suspension. A caller-supplied device via
 `Application::graphics` keeps its instance configuration. Custom GLES hosts should
 use `WindowContext::with_display` or `GraphicsContext::with_surface_instance` with

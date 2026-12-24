@@ -10,6 +10,8 @@
 //!   the same versions.
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod display_link;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod drag;
 mod error;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

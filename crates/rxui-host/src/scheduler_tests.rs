@@ -152,3 +152,58 @@ fn messages_stay_in_order_and_yield_when_a_turn_runs_out_of_time() {
     assert_eq!(messages.next(), Some(5));
     assert!(messages.is_empty());
 }
+
+const REFRESH: Duration = Duration::from_millis(8);
+/// Draws at `now` as the driver does with a display link.
+fn draw(s: &mut Schedule, now: Instant) {
+    assert!(s.request_native(now, true));
+    s.begin_redraw();
+    s.submitted();
+    s.hold(now);
+}
+#[test]
+fn continuous_frames_start_once_per_tick() {
+    let start = Instant::now();
+    let mut s = Schedule::default();
+    s.mode = RedrawMode::Continuous;
+    draw(&mut s, start);
+    for refresh in 1..5 {
+        let now = start + REFRESH * refresh;
+        assert!(!s.request_native(now - Duration::from_millis(1), true));
+        assert!(s.tick(now, REFRESH));
+        draw(&mut s, now);
+    }
+}
+#[test]
+fn a_change_after_idle_draws_at_once_and_skips_a_close_tick() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut s = Schedule::default();
+    draw(&mut s, start);
+    // Nothing changed, so the ticks stop and the next change does not wait.
+    assert!(!s.tick(start + ms(8), REFRESH));
+    assert!(!s.tick(start + ms(16), REFRESH));
+    s.invalidate();
+    draw(&mut s, start + ms(21));
+    s.invalidate();
+    // Three milliseconds after that start: the two would share a refresh.
+    assert!(s.tick(start + ms(24), REFRESH));
+    assert!(!s.request_native(start + ms(24), true));
+    assert!(s.tick(start + ms(32), REFRESH));
+    draw(&mut s, start + ms(32));
+}
+#[test]
+fn a_silent_display_delays_a_frame_but_never_stops_it() {
+    let start = Instant::now();
+    let mut s = Schedule::default();
+    draw(&mut s, start);
+    assert_eq!(s.wake(true), None);
+    s.invalidate();
+    let timeout = s.wake(true).unwrap();
+    assert!(timeout <= start + Duration::from_millis(50));
+    assert!(!s.request_native(timeout - Duration::from_millis(1), true));
+    draw(&mut s, timeout);
+    // A window that becomes visible again draws without waiting.
+    s.availability_changed();
+    assert!(s.request_native(timeout, true));
+}
