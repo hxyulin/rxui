@@ -1,63 +1,74 @@
-//! Declarative RXUI's headless state foundation.
+//! A declarative desktop UI framework with an embeddable wgpu renderer.
 //!
-//! Persistent typed entities mutate through synchronous context/closure scopes.
-//! Mount evaluation tracks model dependencies and binds listeners to current
-//! state. Updates invalidate dependent mounts automatically; effects are coalesced
-//! until an explicit flush. The runtime performs no native/GPU work.
+//! The application owns its state as typed entities. A [`View`] describes the
+//! interface from that state with builders. RXUI compares the description with the
+//! last one by key, lays it out, routes input, publishes an accessibility tree and
+//! paints. Listeners change the state, and only the views that read it run again.
 //!
-//! The default layout feature adds owned element builders, keyed reconciliation,
-//! Taffy flex layout, retained theme resolution, inherited text styling, scrolling,
-//! clipping, routed pointer/keyboard listeners, capture, scroll handles/scrollbars
-//! and controlled split panes. Focus groups, placement-local focus handles and
-//! controlled tabs preserve panel state with explicit mounting policies. An
-//! application-owned docking tree composes them with checked topology edits.
-//! Viewport popovers and controlled modal dialogs add placement, dismissal and
-//! focus restoration. Typed command actions share availability and callbacks
-//! across scoped shortcuts, buttons and popup menu items, with explicit application
-//! fallback registrations. Overlay semantics escape ancestor clipping.
-//! Dark/light presets and paint-only control states keep application styling
-//! separate from drawing. Controlled
-//! single-line inputs retain selection, bounded undo/redo and IME preedit independently of
-//! application-owned values. The optional
-//! tasks feature delivers owned background and local results in fresh UI updates; native
-//! adds Application hosting using its optional native host with lazy AccessKit publication.
-//! Optional native-dialogs adds parent-bound file pickers and message dialogs;
-//! desktop-services adds asynchronous URL/file launches and file-manager reveal.
-//! Native clipboard text access shares the host's persistent clipboard owner.
-//! Native window geometry snapshots support application-owned persistence and
-//! monitor-aware restoration; file-drop hooks deliver window-level native paths.
-//! The native host follows the system appearance, accent and accessibility
-//! preferences, draws focus rings after keyboard navigation and supports custom
-//! title bars through window drag regions.
-//! Portable semantics are part of layout; the optional accessibility feature adds
-//! AccessKit translation for custom hosts. Fixed- and variable-height virtual lists describe only
-//! viewport rows plus overscan; shared windows retain independent scroll offsets.
-//! Variable-height lists keep the first visible row in place when rows above it change.
-//! Vector icons from SVG path data paint in their element's text color. The
-//! built-in `Icon`s are a subset of [Lucide](https://lucide.dev), ISC licensed;
-//! the crate ships the license text as `src/icons/LICENSE-lucide.txt`.
-//!
-//! Declarative components own their descriptions and bind live-state listeners:
-//!
-//! ```
-//! # #[cfg(feature = "layout")]
+//! ```no_run
+//! # #[cfg(feature = "native")]
 //! # {
 //! use rxui::prelude::*;
-//! struct Counter { count: u32 }
+//!
+//! struct Counter { value: i32 }
+//!
 //! impl View for Counter {
 //!     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
 //!         column().padding(24.).gap(12.)
-//!             .child(label(format!("Count: {}", self.count)))
+//!             .child(label(format!("Count: {}", self.value)))
 //!             .child(button("Increase").key("increase")
-//!                 .on_click(cx.listener(|this, _, _| this.count += 1)))
+//!                 .on_click(cx.listener(|this, _, _| this.value += 1)))
 //!     }
 //! }
-//! let mut runtime = Runtime::new();
-//! let counter = runtime.update(|cx| cx.new(|_| Counter { count: 0 }));
-//! let ui = Ui::new(&mut runtime, counter).unwrap();
-//! assert!(!ui.is_prepared()); // A host supplies TextMeasure and a viewport next.
+//!
+//! fn main() -> Result<(), ApplicationError> {
+//!     Application::new().run(|cx| {
+//!         let counter = cx.new(|_| Counter { value: 0 });
+//!         cx.open_window(WindowOptions::new().title("Counter"), counter)?;
+//!         Ok(())
+//!     })
+//! }
 //! # }
 //! ```
+//!
+//! This needs the `native` feature. The [guide] tours every area with code, and the
+//! [examples] are complete applications. [`prelude`] has the names most code needs.
+//!
+//! # Where to start
+//!
+//! - State: [`Runtime`], [`Entity`], [`View`] and [`ViewContext`].
+//! - Layout: [`row`], [`column()`], [`stack`], [`scroll_area`], [`split_row`] and
+//!   [`virtual_list`]. The methods of [`Element`] set sizes, spacing, colors and
+//!   listeners.
+//! - Controls: [`button`], [`text_input`], [`checkbox`], [`select`], [`combobox`],
+//!   [`list_view`], [`table`], [`tabs`], [`toolbar`] and [`dock`].
+//! - Commands and menus: [`Command`], [`Shortcut`], [`Keymap`] and [`Menu`].
+//! - Look and motion: [`Theme`], [`ThemeColor`], [`Icon`] and [`Transition`].
+//! - Your own controls: [`CustomElement`].
+//! - Windows: [`Application`] and [`WindowOptions`].
+//! - Tests: [`TestUi`] drives a view without a window.
+//!
+//! # Features
+//!
+//! | Feature | Adds |
+//! | --- | --- |
+//! | `layout` (default) | Elements, layout, input and [`TestUi`], without a window or GPU |
+//! | `rendering` | [`UiPainter`], which paints with your own wgpu device |
+//! | `native` | [`Application`], accessibility, clipboard and background tasks |
+//! | `native-menus`, `native-dialogs`, `desktop-services` | Menu bars, file dialogs, and opening URLs and files |
+//! | `image-decoding` | PNG and JPEG |
+//! | `devtools` | The inspector and the connection for the `rxui` command |
+//! | `hot-reload` | Edits to a running application; `rxui dev` turns it on |
+//! | `web` | Experimental: one view on a WebGPU canvas |
+//! | `gles`, `native-docking` | The GLES backend, and dragging dock tabs between windows |
+//! | `accessibility`, `tasks` | These parts of `native` for your own host |
+//!
+//! Without default features, only the state runtime remains.
+//!
+//! # State without an interface
+//!
+//! [`Runtime`] works alone. A mount records which entities an evaluation reads, and a
+//! change to one of them makes the mount dirty:
 //!
 //! ```
 //! use rxui::Runtime;
@@ -77,45 +88,57 @@
 //! assert_eq!(runtime.evaluate(&mount, |count, _| *count).unwrap(), 1);
 //! ```
 //!
-//! Read access cannot overlap a subsequent mutable context operation:
+//! # Licenses
 //!
-//! ```compile_fail
-//! use rxui::Runtime;
-//! let mut runtime = Runtime::new();
-//! let count = runtime.update(|cx| cx.new(|_| 0_u32));
-//! runtime.update(|cx| {
-//!     let read = count.read(cx);
-//!     count.update(cx, |count, _| *count += 1);
-//!     println!("{}", *read);
-//! });
-//! ```
+//! The built-in icons are a subset of [Lucide](https://lucide.dev), under the ISC
+//! license. `src/icons/LICENSE-lucide.txt` has its text.
 //!
-//! Evaluation contexts do not provide mutation capability:
-//!
-//! ```compile_fail
-//! use rxui::Runtime;
-//! let mut runtime = Runtime::new();
-//! let (count, mount) = runtime.update(|cx| {
-//!     let count = cx.new(|_| 0_u32);
-//!     let mount = cx.mount(&count).unwrap();
-//!     (count, mount)
-//! });
-//! runtime.evaluate(&mount, |_, cx| count.update(cx, |count, _| *count += 1));
-//! ```
-//!
-//! A listener cannot capture the borrowed owner from evaluation:
-//!
-//! ```compile_fail
-//! use rxui::Runtime;
-//! let mut runtime = Runtime::new();
-//! let mount = runtime.update(|cx| {
-//!     let count = cx.new(|_| 0_u32);
-//!     cx.mount(&count).unwrap()
-//! });
-//! runtime.evaluate(&mount, |borrowed, cx| {
-//!     cx.listener(move |state, _: &(), _| *state = *borrowed)
-//! });
-//! ```
+//! [guide]: https://github.com/hxyulin/rxui/blob/main/docs/guide.md
+//! [examples]: https://github.com/hxyulin/rxui/tree/main/crates/rxui/examples
+
+/// Checks that the borrow rules of contexts hold at compile time.
+///
+/// Read access cannot overlap a subsequent mutable context operation:
+///
+/// ```compile_fail
+/// use rxui::Runtime;
+/// let mut runtime = Runtime::new();
+/// let count = runtime.update(|cx| cx.new(|_| 0_u32));
+/// runtime.update(|cx| {
+///     let read = count.read(cx);
+///     count.update(cx, |count, _| *count += 1);
+///     println!("{}", *read);
+/// });
+/// ```
+///
+/// Evaluation contexts do not provide mutation capability:
+///
+/// ```compile_fail
+/// use rxui::Runtime;
+/// let mut runtime = Runtime::new();
+/// let (count, mount) = runtime.update(|cx| {
+///     let count = cx.new(|_| 0_u32);
+///     let mount = cx.mount(&count).unwrap();
+///     (count, mount)
+/// });
+/// runtime.evaluate(&mount, |_, cx| count.update(cx, |count, _| *count += 1));
+/// ```
+///
+/// A listener cannot capture the borrowed owner from evaluation:
+///
+/// ```compile_fail
+/// use rxui::Runtime;
+/// let mut runtime = Runtime::new();
+/// let mount = runtime.update(|cx| {
+///     let count = cx.new(|_| 0_u32);
+///     cx.mount(&count).unwrap()
+/// });
+/// runtime.evaluate(&mount, |borrowed, cx| {
+///     cx.listener(move |state, _: &(), _| *state = *borrowed)
+/// });
+/// ```
+#[cfg(doctest)]
+struct BorrowRules;
 
 #[cfg(feature = "accessibility")]
 mod accessibility;
