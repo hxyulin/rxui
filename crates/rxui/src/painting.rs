@@ -529,6 +529,9 @@ pub struct UiPainter {
     /// Draws every text right after its box, for comparison.
     #[cfg(test)]
     in_order: bool,
+    /// Prepares every text at once, for comparison.
+    #[cfg(test)]
+    one_by_one: bool,
 }
 /// Owner of a laid out text that waits until the new glyphs of the frame are generated
 /// together.
@@ -615,6 +618,8 @@ impl UiPainter {
             text_runs: 0,
             #[cfg(test)]
             in_order: false,
+            #[cfg(test)]
+            one_by_one: false,
         }
     }
     /// Cumulative image upload/binding counters.
@@ -825,8 +830,14 @@ impl UiPainter {
         raster_scale: f32,
         pass: &mut TextPass,
     ) -> Result<(), UiError> {
-        let result =
-            (ids.iter()).try_for_each(|&id| self.prepare_content(ui, id, raster_scale, pass));
+        let result = ids.iter().try_for_each(|&id| {
+            self.prepare_content(ui, id, raster_scale, pass)?;
+            #[cfg(test)]
+            if self.one_by_one {
+                self.prepare_waiting(pass)?;
+            }
+            Ok(())
+        });
         // Texts before a failed one are prepared.
         self.prepare_waiting(pass).and(result)
     }
@@ -873,6 +884,7 @@ impl UiPainter {
         };
         if let Some(resource) = resource {
             last.later.extend(resource.prepared.clone());
+            // Chunks, which layout has created already, release and generate their own.
             if resource.chunks.is_some() {
                 return self.prepare_waiting(pass);
             }
@@ -990,9 +1002,6 @@ impl UiPainter {
         }
         if resource.chunked(&request) {
             resource.deferred = false;
-            // Its chunks generate their own glyphs, after those of the texts before it.
-            self.prepare_waiting(pass)?;
-            let resource = self.texts.get_mut(&id).unwrap();
             let chunks = resource.chunks.as_mut().unwrap();
             chunks.layout(&mut self.fonts, &self.families, request, self.generation)?;
             chunks.prepare(
