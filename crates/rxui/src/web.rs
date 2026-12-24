@@ -46,6 +46,7 @@ use crate::{
     CommandId, CommandStatus, Cursor, InputResult, KeyEvent, KeyboardKey, Modifiers, PhysicalKey,
     PointerButton, Runtime, TextInputEvent, TextMeasure, TextMovement, Ui, UiError, WheelSource,
 };
+use std::time::Duration;
 
 /// Logical pixels scrolled by one `DOM_DELTA_LINE` step, as the native host uses.
 const LINE: f32 = 40.;
@@ -60,6 +61,35 @@ fn buffer_size(css: [f32; 2], scale: f32, limit: u32) -> [u32; 2] {
 /// milliseconds. The host passes no caret deadline while nothing is drawn.
 fn next_wake(runtime: Option<f64>, caret: Option<f64>) -> Option<f64> {
     runtime.into_iter().chain(caret).reduce(f64::min)
+}
+
+/// When to try for a new graphics device after a loss.
+#[derive(Default)]
+struct Recovery {
+    wait: Duration,
+    reported: bool,
+}
+impl Recovery {
+    const FIRST: Duration = Duration::from_millis(500);
+    const LAST: Duration = Duration::from_secs(30);
+    /// How long a device must have drawn before its loss counts as a new problem. The first
+    /// frame alone proves little, because drawing it may be what loses the device.
+    const STABLE: Duration = Duration::from_secs(5);
+
+    /// The wait before the next attempt: none at first, then twice as long each time. `drew`
+    /// is how long the last device has been drawing, if it did.
+    fn next(&mut self, drew: Option<Duration>) -> Duration {
+        if drew.is_some_and(|drew| drew >= Self::STABLE) {
+            *self = Self::default();
+        }
+        let wait = self.wait;
+        self.wait = (wait * 2).clamp(Self::FIRST, Self::LAST);
+        wait
+    }
+    /// Whether to tell the developer. True once until a device is stable.
+    fn report(&mut self) -> bool {
+        !std::mem::replace(&mut self.reported, true)
+    }
 }
 
 /// Whether routing a DOM event needs prepared geometry. Focus changes and
@@ -535,6 +565,24 @@ mod tests {
         assert_eq!(next_wake(None, Some(500.)), Some(500.));
         assert_eq!(next_wake(Some(900.), Some(500.)), Some(500.));
         assert_eq!(next_wake(Some(100.), Some(500.)), Some(100.));
+    }
+
+    #[test]
+    fn devices_that_keep_failing_are_replaced_ever_more_slowly() {
+        let ms = Duration::from_millis;
+        let mut recovery = Recovery::default();
+        assert_eq!(recovery.next(Some(Duration::from_secs(60))), ms(0));
+        assert!(recovery.report());
+        // No frame, or a loss right after the first ones.
+        assert_eq!(recovery.next(None), ms(500));
+        assert_eq!(recovery.next(Some(ms(16))), ms(1000));
+        assert!(!recovery.report());
+        for _ in 0..10 {
+            recovery.next(None);
+        }
+        assert_eq!(recovery.next(None), Recovery::LAST);
+        assert_eq!(recovery.next(Some(Recovery::STABLE)), ms(0));
+        assert!(recovery.report());
     }
 
     #[test]

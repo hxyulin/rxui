@@ -1,6 +1,6 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
 use super::{
-    buffer_size, command_edit, composing, css_cursor,
+    Recovery, buffer_size, command_edit, composing, css_cursor,
     field::{Field, Holder, Mode, TextFocus},
     logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button, route_key,
     services::{Services, read_clipboard_text},
@@ -31,9 +31,6 @@ use web_sys::{
 
 /// Longest run of task results before frames and input get their turn, as natively.
 const TASK_BUDGET: Duration = Duration::from_millis(4);
-/// Waits between attempts to get a new graphics device; each one doubles.
-const RECOVERY_FIRST: Duration = Duration::from_millis(500);
-const RECOVERY_LAST: Duration = Duration::from_secs(30);
 /// Half of the caret blink period.
 const BLINK_MS: f64 = 500.;
 /// Presses this close in time and distance on one element count as a multi-click.
@@ -282,6 +279,7 @@ impl WebCanvas {
                 painter: gpu.painter,
                 target: gpu.target,
                 graphics: gpu.graphics,
+                first_frame: None,
                 surface_lost: false,
                 logical: [0.; 2],
                 scale: 1.,
@@ -303,6 +301,7 @@ impl WebCanvas {
             signal,
             fonts: self.fonts,
             recovering: Cell::new(false),
+            recovery: RefCell::default(),
         });
         host.attach()?;
         host.listen(signals);
@@ -437,6 +436,7 @@ struct Host {
     /// Registered again with the painter of a new device.
     fonts: Vec<Arc<[u8]>>,
     recovering: Cell<bool>,
+    recovery: RefCell<Recovery>,
     /// `performance.now()` at mount; the origin of the frame clock.
     started: f64,
     mac: bool,
@@ -486,6 +486,8 @@ struct State {
     painter: UiPainter,
     target: RenderTarget<'static>,
     graphics: GraphicsContext,
+    /// Frame-clock milliseconds of the first frame of this device.
+    first_frame: Option<f64>,
     /// The canvas gave no texture and needs a new surface.
     surface_lost: bool,
     /// Canvas size in CSS pixels.
@@ -671,13 +673,24 @@ impl Host {
     /// Starts to replace a lost device or surface. The view keeps its state and takes input,
     /// and the canvas shows the next frame once the browser provides a device again.
     fn recover(&self) {
-        let lost = self.state.try_borrow().is_ok_and(|state| state.lost());
-        if !lost || self.recovering.replace(true) {
+        let Ok(state) = self.state.try_borrow() else {
+            return;
+        };
+        if !state.lost() || self.recovering.replace(true) {
             return;
         }
+        let drew = state
+            .first_frame
+            .map(|at| Duration::from_secs_f64((self.elapsed_ms() - at).max(0.) / 1000.));
+        drop(state);
+        let mut recovery = self.recovery.borrow_mut();
+        let mut wait = recovery.next(drew);
+        if !wait.is_zero() && recovery.report() {
+            report(&"the graphics device was lost again, so the next attempts wait longer");
+        }
+        drop(recovery);
         let weak = self.this.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let mut wait = Duration::ZERO;
             loop {
                 sleep(wait).await;
                 let Some(host) = weak.upgrade() else { return };
@@ -697,11 +710,12 @@ impl Host {
                         return;
                     }
                     Err(error) => {
-                        if wait.is_zero() {
+                        // After a crash the browser may have no adapter for a while.
+                        let mut recovery = host.recovery.borrow_mut();
+                        if recovery.report() {
                             report(&error);
                         }
-                        // After a crash the browser may have no adapter for a while.
-                        wait = (wait * 2).clamp(RECOVERY_FIRST, RECOVERY_LAST);
+                        wait = recovery.next(None);
                     }
                 }
             }
@@ -1041,6 +1055,7 @@ impl State {
         self.target = gpu.target;
         self.painter = gpu.painter;
         self.surface_lost = false;
+        self.first_frame = None;
         self.drawn = None;
         // The new painter has shaped no text yet.
         self.ui.invalidate_geometry();
@@ -1202,6 +1217,7 @@ impl State {
             })?;
         frame.finish().map_err(UiError::from)?;
         self.drawn = Some(next);
+        self.first_frame.get_or_insert(time);
         let again = self.runtime.animation_frame_requested()
             || self
                 .ui
