@@ -83,7 +83,8 @@ pub struct TestUi<
     #[cfg(feature = "rendering")]
     graphics: Option<GraphicsContext>,
     runtime: Runtime,
-    ui: Ui<T>,
+    entity: Entity<T>,
+    ui: Ui,
     measure: M,
     size: [u32; 2],
 }
@@ -136,11 +137,12 @@ impl<T: View, M: TextMeasure> TestUi<T, M> {
     pub fn with_measure(size: [u32; 2], root: T, measure: M) -> Result<Self, UiError> {
         let mut runtime = Runtime::new();
         let entity = runtime.update(|cx| cx.new(|_| root));
-        let ui = Ui::new(&mut runtime, entity)?;
+        let ui = Ui::new(&mut runtime, entity.clone())?;
         Ok(Self {
             #[cfg(feature = "rendering")]
             graphics: None,
             runtime,
+            entity,
             ui,
             measure,
             size,
@@ -151,21 +153,20 @@ impl<T: View, M: TextMeasure> TestUi<T, M> {
         &mut self.runtime
     }
     /// The placement.
-    pub fn ui(&self) -> &Ui<T> {
+    pub fn ui(&self) -> &Ui {
         &self.ui
     }
     /// All three parts at once, for `Ui` methods the harness does not wrap.
-    pub fn parts(&mut self) -> (&mut Runtime, &mut Ui<T>, &mut M) {
+    pub fn parts(&mut self) -> (&mut Runtime, &mut Ui, &mut M) {
         (&mut self.runtime, &mut self.ui, &mut self.measure)
     }
     /// The root entity.
     pub fn entity(&self) -> &Entity<T> {
-        self.ui.entity()
+        &self.entity
     }
     /// Reads the root view's state.
     pub fn read<R>(&mut self, f: impl FnOnce(&T) -> R) -> R {
-        let entity = self.ui.entity().clone();
-        self.runtime.update(|cx| f(&entity.read(cx)))
+        self.runtime.update(|cx| f(&self.entity.read(cx)))
     }
     /// Changes the logical size used by the next preparation.
     pub fn resize(&mut self, size: [u32; 2]) {
@@ -324,9 +325,9 @@ impl<T: View, M: TextMeasure> TestUi<T, M> {
 
 /// Paints a prepared placement into a new linear RGBA8 framebuffer at raster scale one.
 #[cfg(feature = "rendering")]
-pub(crate) fn render_rgba8<T: View>(
+pub(crate) fn render_rgba8(
     graphics: &GraphicsContext,
-    ui: &Ui<T>,
+    ui: &Ui,
     painter: &mut UiPainter,
     size: [u32; 2],
     clear: wgpu::Color,

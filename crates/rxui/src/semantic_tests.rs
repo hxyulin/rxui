@@ -59,7 +59,7 @@ impl View for Page {
             )
     }
 }
-fn setup() -> (Runtime, Entity<Page>, Ui<Page>, Measure) {
+fn setup() -> (Runtime, Entity<Page>, Ui, Measure) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {
         cx.new(|_| Page {
@@ -78,7 +78,7 @@ fn setup() -> (Runtime, Entity<Page>, Ui<Page>, Measure) {
         .unwrap();
     (runtime, root, ui, measure)
 }
-fn keyed(ui: &Ui<Page>, key: impl Into<Key>) -> ElementId {
+fn keyed(ui: &Ui, key: impl Into<Key>) -> ElementId {
     let key = key.into();
     ui.elements().find(|e| e.key == Some(&key)).unwrap().id
 }
@@ -388,7 +388,7 @@ impl View for Widgets {
             )
     }
 }
-fn widgets() -> (Runtime, Entity<Widgets>, Ui<Widgets>) {
+fn widgets() -> (Runtime, Entity<Widgets>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {
         cx.new(|_| Widgets {
@@ -402,7 +402,7 @@ fn widgets() -> (Runtime, Entity<Widgets>, Ui<Widgets>) {
         .unwrap();
     (runtime, root, ui)
 }
-fn widget(ui: &Ui<Widgets>, key: &str) -> ElementId {
+fn widget(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
@@ -1217,7 +1217,7 @@ fn live_regions_and_label_references_follow_updates_visibility_and_placement() {
     let mut ui = Ui::new(&mut runtime, entity.clone()).unwrap();
     ui.prepare(&mut runtime, [400., 400.], &mut Measure)
         .unwrap();
-    let id = |ui: &Ui<Relationships>, key: &str| {
+    let id = |ui: &Ui, key: &str| {
         ui.elements()
             .find(|e| e.key == Some(&Key::from(key)))
             .unwrap()
@@ -1427,7 +1427,7 @@ fn relationship_index_checks_live_visibility_and_recovers_after_partial_preparat
         })
     });
     let mut ui = Ui::new(&mut runtime, entity.clone()).unwrap();
-    let id = |ui: &Ui<Relations>, key: &str| {
+    let id = |ui: &Ui, key: &str| {
         ui.elements()
             .find(|e| e.key == Some(&Key::from(key)))
             .unwrap()

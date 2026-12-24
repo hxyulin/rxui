@@ -115,7 +115,7 @@ impl View for Tools {
 struct Harness {
     r: Runtime,
     e: Entity<Tools>,
-    ui: Ui<Tools>,
+    ui: Ui,
 }
 impl Harness {
     fn new() -> Self {

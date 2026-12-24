@@ -15,7 +15,7 @@ impl TextMeasure for Measure {
         ])
     }
 }
-fn mount(element: Element) -> (Runtime, Entity<Static>, Ui<Static>) {
+fn mount(element: Element) -> (Runtime, Entity<Static>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| cx.new(|_| Static(element)));
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
@@ -23,21 +23,21 @@ fn mount(element: Element) -> (Runtime, Entity<Static>, Ui<Static>) {
         .unwrap();
     (runtime, root, ui)
 }
-fn id(ui: &Ui<Static>, key: &str) -> ElementId {
+fn id(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
         .id
 }
-fn paint(ui: &Ui<Static>, key: &str) -> ResolvedPaint {
+fn paint(ui: &Ui, key: &str) -> ResolvedPaint {
     ui.element(id(ui, key)).unwrap().paint
 }
-fn hover(ui: &mut Ui<Static>, runtime: &mut Runtime, key: &str) {
+fn hover(ui: &mut Ui, runtime: &mut Runtime, key: &str) {
     let b = ui.element(id(ui, key)).unwrap().bounds;
     ui.pointer(runtime, PointerEvent::Moved([b.x + 2., b.y + 2.]))
         .unwrap();
 }
-fn switch(ui: &mut Ui<Static>, runtime: &mut Runtime, theme: &Theme) {
+fn switch(ui: &mut Ui, runtime: &mut Runtime, theme: &Theme) {
     ui.set_theme(theme.clone()).unwrap();
     ui.prepare(runtime, [800., 600.], &mut Measure).unwrap();
 }
@@ -163,7 +163,7 @@ fn inputs_and_button_variants_resolve_distinct_default_paints() {
             .unwrap();
     }
     // Labelled buttons default to medium weight; an explicit weight wins.
-    let weight = |ui: &Ui<Static>, key: &str| ui.element(id(ui, key)).unwrap().text_style.weight;
+    let weight = |ui: &Ui, key: &str| ui.element(id(ui, key)).unwrap().text_style.weight;
     assert_eq!(weight(&ui, "button"), FontWeight::MEDIUM);
     assert_eq!(weight(&ui, "quiet"), FontWeight::NORMAL);
     assert_eq!(weight(&ui, "input"), FontWeight::NORMAL);
@@ -183,7 +183,7 @@ fn popovers_and_dialogs_resolve_raised_surfaces_and_follow_theme_switches() {
                     .background(ThemeColor::Surface),
             ),
     );
-    let surfaces = |ui: &Ui<Static>, level: SemanticRole| {
+    let surfaces = |ui: &Ui, level: SemanticRole| {
         ui.elements()
             .filter(|e| ui.semantic_node(e.id).is_some_and(|n| n.role == level))
             .map(|e| e.paint)
@@ -326,7 +326,7 @@ fn list_rows_take_dense_metric_sizes_unless_the_app_sets_its_own() {
             )
             .child(button("Padded").key("padded").padding(10.).list_row(false)),
     );
-    let element = |ui: &Ui<Static>, key: &str| {
+    let element = |ui: &Ui, key: &str| {
         let e = ui.element(id(ui, key)).unwrap();
         (e.bounds, e.content_bounds)
     };
@@ -368,7 +368,7 @@ fn focus_rings_surround_boxes_outside_and_stay_inside_rows() {
                     .paint_style(PaintStyle::new().focus_width(1.).focus_offset(0.)),
             ),
     );
-    let extent = |ui: &Ui<Static>, key: &str| {
+    let extent = |ui: &Ui, key: &str| {
         let e = ui.element(id(ui, key)).unwrap();
         (e.bounds, e.paint.focus_extent(e.bounds).unwrap())
     };

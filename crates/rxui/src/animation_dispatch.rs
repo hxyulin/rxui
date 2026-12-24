@@ -134,7 +134,7 @@ impl Ghost {
 fn transition(element: &Element) -> Option<Transition> {
     element.states.as_ref().and_then(|s| s.transition)
 }
-impl<T: View> Ui<T> {
+impl Ui {
     /// Whether retained motion is in flight: a paint transition, a focus ring fade,
     /// an overlay entering or exiting, a smooth scroll, or a drag
     /// held near the edge of a scroll area. Hosts keep scheduling frames, calling

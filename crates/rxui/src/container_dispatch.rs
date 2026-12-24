@@ -241,7 +241,7 @@ pub(super) enum Builds {
     LaidOut,
 }
 
-impl<T: View> Ui<T> {
+impl Ui {
     fn container_stale(&self, runtime: &Runtime, id: ElementId) -> Result<bool, AccessError> {
         let node = &self.nodes[&id];
         Ok(node.needs_evaluation || node.mounted.as_ref().unwrap().dirty(runtime)?)

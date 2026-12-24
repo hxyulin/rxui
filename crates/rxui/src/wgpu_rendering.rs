@@ -1,5 +1,5 @@
 //! Rendering into application-owned wgpu targets.
-use crate::{Ui, UiError, UiPainter, View};
+use crate::{Ui, UiError, UiPainter};
 use rxui_draw::{RenderFormat, wgpu};
 
 /// The destination for UI rendering. The application owns all attachments.
@@ -42,9 +42,9 @@ impl UiPainter {
     /// Retain the returned resources until submission and call `after_submit` on
     /// the queue used to submit. If discarding, drop the encoder before resources.
     /// Multiple outstanding recordings retain independent parameter storage.
-    pub fn record<T: View>(
+    pub fn record(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         encoder: &mut wgpu::CommandEncoder,
         target: &UiRenderTarget<'_>,
         scale: f32,

@@ -289,7 +289,7 @@ impl View for Icons {
 
 struct Harness {
     r: Runtime,
-    ui: Ui<Icons>,
+    ui: Ui,
 }
 impl Harness {
     fn new() -> Self {

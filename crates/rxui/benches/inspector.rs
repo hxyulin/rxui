@@ -63,7 +63,7 @@ fn main() {
             let page = runtime.update(|cx| cx.new(|_| Page(rows.clone())));
             let mut ui = Ui::new(&mut runtime, page).unwrap();
             let format = target.render_format();
-            let mut frame = |ui: &mut Ui<Page>, runtime: &mut Runtime| {
+            let mut frame = |ui: &mut Ui, runtime: &mut Runtime| {
                 let start = Instant::now();
                 ui.prepare(runtime, [1200., 800.], &mut painter).unwrap();
                 painter.prepare(ui, &format, 1.).unwrap();

@@ -23,7 +23,7 @@ impl State {
         }
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     pub(super) fn snapshot_overlay_focus(&mut self) {
         let Some(state) = &mut self.overlays else {
             return;

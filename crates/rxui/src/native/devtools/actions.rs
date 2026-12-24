@@ -2,7 +2,7 @@
 //! that waits runs in `session` on a connection's own thread.
 use super::{
     super::{
-        HostedUi, HostedWindow, Wake,
+        HostedWindow, Wake,
         window_input::{HostInput, KeyStroke},
     },
     geometry::{self, Hit, Spot},
@@ -10,7 +10,7 @@ use super::{
     protocol::{self, Details, Element, Failure, Problem, TreeEntry, id},
     select::{Selector, parents},
 };
-use crate::{ElementId, FrameTimes, InspectedElement, Inspection, Runtime, UiPainter};
+use crate::{ElementId, FrameTimes, InspectedElement, Inspection, Runtime, Ui, UiPainter};
 use rxui_draw::{Framebuffer, FramebufferOptions, wgpu};
 use rxui_host::{
     WindowContext,
@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The host, without its type parameter.
+/// The host, as jobs of the connection see it.
 pub(super) trait Access {
     fn parts(&mut self) -> Parts<'_>;
     fn native(&self, id: NativeWindowId) -> Option<&WindowContext>;
@@ -141,11 +141,11 @@ pub(super) fn window(access: &mut dyn Access, id: Option<u64>) -> Result<NativeW
 fn hosted(
     access: &mut dyn Access,
     window: NativeWindowId,
-) -> Result<(&mut dyn HostedUi, &mut Runtime), Failure> {
+) -> Result<(&mut Ui, &mut Runtime), Failure> {
     let parts = access.parts();
     let window = parts.windows.get_mut(&window).ok_or_else(closed)?;
     let ui = window.ui.as_mut().ok_or_else(closed)?;
-    Ok((ui.as_mut(), parts.runtime))
+    Ok((ui, parts.runtime))
 }
 /// The current state of a window.
 pub(super) fn inspect(
@@ -153,15 +153,10 @@ pub(super) fn inspect(
     window: NativeWindowId,
 ) -> Result<Inspection, Failure> {
     access.update(window);
-    Ok(hosted(access, window)?.0.inspect())
+    Ok(hosted(access, window)?.0.inspect(None))
 }
 /// `element` with the state from its accessibility node.
-fn listed(
-    ui: &dyn HostedUi,
-    element: &InspectedElement,
-    focus: Option<ElementId>,
-    values: bool,
-) -> Element {
+fn listed(ui: &Ui, element: &InspectedElement, focus: Option<ElementId>, values: bool) -> Element {
     let mut listed = Element::new(element, focus);
     if let Some(node) = ui.semantic_node(element.id) {
         listed.describe(element.kind, &node, ui.input_value(element.id), values);
@@ -312,7 +307,7 @@ pub(super) fn screenshot(
         return Err(closed());
     };
     ui.pause_recording(true);
-    let drawn = draw(hosted, ui.as_ref(), painter, &mut framebuffer, scale as f32);
+    let drawn = draw(hosted, ui, painter, &mut framebuffer, scale as f32);
     ui.pause_recording(false);
     drawn?;
     Ok(Shot {
@@ -324,21 +319,22 @@ pub(super) fn screenshot(
 }
 fn draw(
     window: &HostedWindow,
-    ui: &dyn HostedUi,
+    ui: &Ui,
     painter: &mut UiPainter,
     target: &mut Framebuffer,
     scale: f32,
 ) -> Result<(), Failure> {
-    ui.prepare_painter(painter, &target.render_format(), scale)
+    painter
+        .prepare(ui, &target.render_format(), scale)
         .map_err(failed)?;
     let mut frame = target.begin_frame().map_err(failed)?;
-    ui.compose(painter, &mut frame, scale, window.clear_color())
+    ui.compose_window(painter, &mut frame, scale, window.clear_color())
         .map_err(failed)?;
     frame.finish().map_err(failed)?;
     Ok(())
 }
 
-fn hit(ui: &dyn HostedUi, at: [f32; 2], inspector: bool) -> Hit {
+fn hit(ui: &Ui, at: [f32; 2], inspector: bool) -> Hit {
     if inspector {
         return Hit::Inspector;
     }
@@ -490,7 +486,7 @@ pub(super) fn require_text_focus(
              keyboard back with `key f6`",
         ));
     }
-    if ui.has_text_focus() || ui.has_text_client_focus() {
+    if ui.has_text_focus() || ui.focused_text_client().is_some() {
         return Ok(());
     }
     Err(Failure::new(
@@ -521,7 +517,7 @@ pub(super) fn scroll_area(
 }
 fn area_at(
     inspection: &Inspection,
-    ui: &dyn HostedUi,
+    ui: &Ui,
     area: &InspectedElement,
     axes: [bool; 2],
 ) -> Result<Area, Failure> {
@@ -657,7 +653,7 @@ pub(super) fn pending(
             continue;
         };
         let number = hosted.life.id.serial;
-        if ui.dirty(parts.runtime).unwrap_or(true) {
+        if ui.needs_prepare(parts.runtime).unwrap_or(true) {
             pending.what.push(format!(
                 "views of window {number} change on every evaluation"
             ));

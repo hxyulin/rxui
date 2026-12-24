@@ -95,7 +95,7 @@ fn inspector<T: View>(test: &TestUi<T, FixedMeasure>) -> Option<&Inspector> {
 fn shown<T: View, R>(test: &mut TestUi<T, FixedMeasure>, f: impl FnOnce(&Panel) -> R) -> R {
     test.settle().unwrap();
     let open = test.parts().1.inspector.open.as_mut().unwrap();
-    let panel = open.ui.entity().clone();
+    let panel = open.panel.clone();
     open.runtime.update(|cx| f(&panel.read(cx)))
 }
 fn panel_texts(test: &mut Test) -> Vec<String> {

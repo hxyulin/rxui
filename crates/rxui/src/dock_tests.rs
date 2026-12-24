@@ -255,13 +255,7 @@ impl View for Workspace {
         }))
     }
 }
-fn setup() -> (
-    Runtime,
-    Entity<Workspace>,
-    Ui<Workspace>,
-    DockNodeId,
-    DockNodeId,
-) {
+fn setup() -> (Runtime, Entity<Workspace>, Ui, DockNodeId, DockNodeId) {
     let mut r = Runtime::new();
     let mut tree = DockTree::from_panels(["editor", "preview"]).unwrap();
     let main = tree.root().id();
@@ -310,16 +304,16 @@ fn setup() -> (
     prepare(&mut r, &mut ui);
     (r, e, ui, main, output)
 }
-fn prepare(r: &mut Runtime, ui: &mut Ui<Workspace>) {
+fn prepare(r: &mut Runtime, ui: &mut Ui) {
     ui.prepare(r, [800., 600.], &mut Measure).unwrap();
 }
-fn field(ui: &Ui<Workspace>, name: &str) -> ElementId {
+fn field(ui: &Ui, name: &str) -> ElementId {
     ui.elements()
         .find(|e| e.kind == ElementType::TextInput && e.key == Some(&key(name)))
         .unwrap()
         .id
 }
-fn header(ui: &Ui<Workspace>, name: &str) -> ElementId {
+fn header(ui: &Ui, name: &str) -> ElementId {
     ui.semantics()
         .find(|n| {
             n.role == SemanticRole::Tab && n.label == Some(format!("{:?}", key(name)).as_str())

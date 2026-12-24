@@ -105,7 +105,7 @@ impl View for Counter {
             }))
     }
 }
-fn setup() -> (Runtime, Entity<Counter>, Ui<Counter>, Measure) {
+fn setup() -> (Runtime, Entity<Counter>, Ui, Measure) {
     let mut runtime = Runtime::new();
     let counter = runtime.update(|cx| cx.new(|_| Counter::default()));
     let mut ui = Ui::new(&mut runtime, counter.clone()).unwrap();
@@ -114,13 +114,13 @@ fn setup() -> (Runtime, Entity<Counter>, Ui<Counter>, Measure) {
         .unwrap();
     (runtime, counter, ui, measure)
 }
-fn keyed<T: View>(ui: &Ui<T>, key: i32) -> ElementId {
+fn keyed(ui: &Ui, key: i32) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&key.into()))
         .unwrap()
         .id
 }
-fn center<T: View>(ui: &Ui<T>, id: ElementId) -> [f32; 2] {
+fn center(ui: &Ui, id: ElementId) -> [f32; 2] {
     let b = ui.element(id).unwrap().bounds;
     [b.x + b.width / 2., b.y + b.height / 2.]
 }
@@ -608,7 +608,7 @@ impl View for ScrollList {
             }))
     }
 }
-fn scroll_setup() -> (Runtime, Entity<ScrollList>, Ui<ScrollList>, Measure) {
+fn scroll_setup() -> (Runtime, Entity<ScrollList>, Ui, Measure) {
     let mut runtime = Runtime::new();
     let entity = runtime.update(|cx| {
         cx.new(|_| ScrollList {
@@ -777,7 +777,7 @@ fn unkeyed_children_keep_identity_when_keyed_siblings_come_and_go() {
     let mut measure = Measure::default();
     ui.prepare(&mut runtime, [400., 300.], &mut measure)
         .unwrap();
-    let unkeyed = |ui: &Ui<Page>| {
+    let unkeyed = |ui: &Ui| {
         let find = |kind| {
             ui.elements()
                 .find(|e| e.kind == kind && e.key.is_none())
@@ -959,13 +959,13 @@ fn use_state_is_placement_local_keyed_and_released_with_the_placement() {
     other
         .prepare(&mut runtime, [400., 300.], &mut measure)
         .unwrap();
-    let labels = |ui: &Ui<Host>| {
+    let labels = |ui: &Ui| {
         ui.elements()
             .filter_map(|e| e.text.map(str::to_owned))
             .collect::<Vec<_>>()
     };
     assert_eq!(labels(&ui), ["Count 0", "10", "20"]);
-    let point = |ui: &Ui<Host>| {
+    let point = |ui: &Ui| {
         let b = ui
             .elements()
             .find(|e| e.key == Some(&"bump".into()))
@@ -1062,7 +1062,7 @@ fn views_reading_the_theme_reevaluate_when_their_placement_theme_changes() {
     let mut measure = Measure::default();
     ui.prepare(&mut runtime, [400., 300.], &mut measure)
         .unwrap();
-    let size = |ui: &Ui<Root>| {
+    let size = |ui: &Ui| {
         ui.elements()
             .find(|e| e.key == Some(&"size".into()))
             .unwrap()
@@ -1120,7 +1120,7 @@ fn animation_frames_reevaluate_requesting_views_until_they_stop() {
     let mut measure = Measure::default();
     ui.prepare(&mut runtime, [100., 100.], &mut measure)
         .unwrap();
-    let opacity = |ui: &Ui<Fade>| ui.elements().next().unwrap().opacity;
+    let opacity = |ui: &Ui| ui.elements().next().unwrap().opacity;
     assert!(runtime.animation_frame_requested());
     assert!(!ui.needs_prepare(&runtime).unwrap());
     for (ms, expected) in [(250, 0.5), (500, 1.)] {

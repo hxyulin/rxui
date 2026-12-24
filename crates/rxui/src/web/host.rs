@@ -208,7 +208,6 @@ impl WebCanvas {
                 blink_at: 0.,
                 cursor: "",
             }),
-            root,
             frame: Cell::new(None),
             timer: Cell::new(None),
             capture: Cell::new(None),
@@ -217,7 +216,7 @@ impl WebCanvas {
         });
         host.attach()?;
         host.request_frame();
-        Ok(WebApp { host })
+        Ok(WebApp { host, root })
     }
     /// Mounts in the background and keeps the view for the lifetime of the page.
     /// A mount failure is written to `console.error`.
@@ -234,12 +233,13 @@ impl WebCanvas {
 /// A mounted view. Dropping it removes the listeners, restores the canvas
 /// `tabindex`, `touch-action` and `cursor` the host changed, and stops drawing.
 pub struct WebApp<T: View> {
-    host: Rc<Host<T>>,
+    host: Rc<Host>,
+    root: Entity<T>,
 }
 impl<T: View> WebApp<T> {
     /// The mounted root entity.
     pub fn root(&self) -> &Entity<T> {
-        &self.host.root
+        &self.root
     }
     /// Changes application state from outside a view listener, for example when a
     /// fetch or timer completes, then redraws if anything changed.
@@ -329,11 +329,10 @@ fn restore(style: &CssStyleDeclaration, name: &str, ours: &str, prior: &(String,
     };
 }
 
-struct Host<T: View> {
+struct Host {
     window: Window,
     canvas: HtmlCanvasElement,
-    state: RefCell<State<T>>,
-    root: Entity<T>,
+    state: RefCell<State>,
     /// Pending `requestAnimationFrame` handle.
     frame: Cell<Option<i32>>,
     /// Pending `setTimeout` handle and its deadline on the frame clock.
@@ -347,9 +346,9 @@ struct Host<T: View> {
     mac: bool,
 }
 
-struct State<T: View> {
+struct State {
     runtime: Runtime,
-    ui: Ui<T>,
+    ui: Ui,
     painter: UiPainter,
     target: RenderTarget<'static>,
     graphics: GraphicsContext,
@@ -394,7 +393,7 @@ fn modifiers(shift: bool, control: bool, alt: bool, meta: bool) -> Modifiers {
     }
 }
 
-impl<T: View> Host<T> {
+impl Host {
     fn elapsed_ms(&self) -> f64 {
         (now(&self.window) - self.started).max(0.)
     }
@@ -643,7 +642,7 @@ impl<T: View> Host<T> {
         self.after_input(schedule)
     }
 }
-impl<T: View> Drop for Host<T> {
+impl Drop for Host {
     fn drop(&mut self) {
         if let Some(handle) = self.frame.take() {
             let _ = self.window.cancel_animation_frame(handle);
@@ -679,7 +678,7 @@ impl<T: View> Drop for Host<T> {
     }
 }
 
-impl<T: View> State<T> {
+impl State {
     /// Brings geometry up to date so input is routed against what is on screen.
     /// Returns false while the drawing buffer has no pixels.
     fn prepare_input(&mut self) -> Result<bool, WebError> {

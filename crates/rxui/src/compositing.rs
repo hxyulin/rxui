@@ -44,13 +44,13 @@ pub(super) struct CompositionPlan {
 /// Borrowed UI painting capability inside UiPainter::compose. Its layer recordings
 /// belong to the lent frame; use that frame for destination passes. This capability
 /// cannot be retained after the callback. It owns no submission/presentation policy.
-pub struct ComposedUi<'a, T: View> {
+pub struct ComposedUi<'a> {
     painter: &'a mut UiPainter,
-    ui: &'a Ui<T>,
+    ui: &'a Ui,
     plan: Option<&'a CompositionPlan>,
     scale: f32,
 }
-impl<T: View> ComposedUi<'_, T> {
+impl ComposedUi<'_> {
     /// Paints into a pass from the lent frame, preserving caller viewport/scissor.
     /// With layers, its attachment format must match UiPainter::prepare's format.
     /// Repeated calls can paint the prepared composition into several compatible
@@ -84,11 +84,7 @@ pub(super) struct PaintCursor<'a> {
     own_group: Option<usize>,
 }
 impl<'a> PaintCursor<'a> {
-    pub fn new<T: View>(
-        ui: &'a Ui<T>,
-        plan: Option<&'a CompositionPlan>,
-        scope: Option<usize>,
-    ) -> Self {
+    pub fn new(ui: &'a Ui, plan: Option<&'a CompositionPlan>, scope: Option<usize>) -> Self {
         let nodes = plan.map_or_else(|| ui.painting_ids(), |p| p.nodes.as_slice());
         let (index, end) = scope.map_or((0, nodes.len()), |group| {
             let spec = &plan.unwrap().groups[group];
@@ -104,9 +100,9 @@ impl<'a> PaintCursor<'a> {
     }
     /// Next element to paint, and the isolated group it starts. Ordinary elements
     /// for which `culled` holds are skipped before their `ElementInfo` is built.
-    pub fn next<'u, T: View>(
+    pub fn next<'u>(
         &mut self,
-        ui: &'u Ui<T>,
+        ui: &'u Ui,
         culled: impl Fn(ElementId) -> bool,
     ) -> Option<(crate::ElementInfo<'u>, Option<&'a LayerSpec>)> {
         while self.index < self.end {
@@ -151,20 +147,20 @@ impl UiPainter {
     /// This is an ordinary direct painting scope when no opacity groups exist.
     ///
     /// ```no_run
-    /// # use rxui::{Ui, UiPainter, UiError, View, drawing::{Frame, wgpu}};
-    /// fn draw<T: View>(painter: &mut UiPainter, ui: &Ui<T>, frame: &mut Frame<'_, '_>) -> Result<(), UiError> {
+    /// # use rxui::{Ui, UiPainter, UiError, drawing::{Frame, wgpu}};
+    /// fn draw(painter: &mut UiPainter, ui: &Ui, frame: &mut Frame<'_, '_>) -> Result<(), UiError> {
     ///     painter.compose(ui, frame, 1., |frame, ui| {
     ///         let mut pass = frame.render_pass().clear_color(wgpu::Color::BLACK).begin()?;
     ///         ui.paint(&mut pass)
     ///     })
     /// }
     /// ```
-    pub fn compose<'target, 'window, T: View, R>(
+    pub fn compose<'target, 'window, R>(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         frame: &mut Frame<'target, 'window>,
         scale: f32,
-        draw: impl FnOnce(&mut Frame<'target, 'window>, &mut ComposedUi<'_, T>) -> Result<R, UiError>,
+        draw: impl FnOnce(&mut Frame<'target, 'window>, &mut ComposedUi<'_>) -> Result<R, UiError>,
     ) -> Result<R, UiError> {
         profiling::scope!("rxui::compose_layers");
         self.validate_resources(ui, scale)?;
@@ -224,9 +220,9 @@ impl UiPainter {
             },
         )
     }
-    pub(crate) fn record_wgpu<T: View>(
+    pub(crate) fn record_wgpu(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         encoder: &mut rxui_draw::wgpu::CommandEncoder,
         destination: &crate::UiRenderTarget<'_>,
         scale: f32,
@@ -312,9 +308,9 @@ impl UiPainter {
         Ok(recording.finish()?)
     }
 
-    pub(super) fn prepare_composition<T: View>(
+    pub(super) fn prepare_composition(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         format: &RenderFormat,
         scale: f32,
         has_gradients: bool,
@@ -413,9 +409,9 @@ impl UiPainter {
         self.compositions.insert(ui.tree_id(), plan);
         Ok(())
     }
-    fn composition_plan<T: View>(
+    fn composition_plan(
         &self,
-        ui: &Ui<T>,
+        ui: &Ui,
         format: &RenderFormat,
         scale: f32,
     ) -> Result<CompositionPlan, UiError> {
@@ -504,7 +500,7 @@ impl UiPainter {
             starts,
         })
     }
-    fn visual_bounds<T: View>(&self, ui: &Ui<T>, e: &crate::ElementInfo<'_>) -> Option<Bounds> {
+    fn visual_bounds(&self, ui: &Ui, e: &crate::ElementInfo<'_>) -> Option<Bounds> {
         let mut bounds = None;
         if e.focusable
             || e.paint.background.is_some()

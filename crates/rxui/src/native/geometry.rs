@@ -242,7 +242,7 @@ pub(super) fn initial(
 ) -> Option<WindowGeometry> {
     Sample::read(window).update(requested)
 }
-impl<F> Host<F> {
+impl Host<'_> {
     pub(super) fn queue_geometry(
         &mut self,
         cx: &mut NativeContext<'_, Wake>,

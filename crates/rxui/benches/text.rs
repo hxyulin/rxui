@@ -68,13 +68,13 @@ fn main() {
         let middle = middle - middle % 61;
         let mut runtime = Runtime::new();
         let root = runtime.update(|cx| cx.new(|_| Doc { text }));
-        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
         let mut painter = UiPainter::with_graphics(&graphics);
         painter
             .register_font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice())
             .unwrap();
         let mut tree = AccessKitTree::new();
-        let mut frame = |runtime: &mut Runtime, ui: &mut Ui<Doc>, painter: &mut UiPainter| {
+        let mut frame = |runtime: &mut Runtime, ui: &mut Ui, painter: &mut UiPainter| {
             ui.prepare(runtime, [800., 600.], painter).unwrap();
             painter.prepare(ui, &format, 1.).unwrap();
             if accessibility {
@@ -88,7 +88,7 @@ fn main() {
             .unwrap()
             .id;
         assert!(ui.focus(id));
-        let caret = |runtime: &mut Runtime, ui: &mut Ui<Doc>, painter: &mut UiPainter, at| {
+        let caret = |runtime: &mut Runtime, ui: &mut Ui, painter: &mut UiPainter, at| {
             let revision = ui.semantic_node(id).unwrap().text_revision;
             ui.semantic_action(
                 runtime,
@@ -121,7 +121,7 @@ fn main() {
         });
         for case in ["type_middle", "type_end"] {
             if case == "type_end" {
-                let end = runtime.update(|cx| ui.entity().read(cx).text.len());
+                let end = runtime.update(|cx| root.read(cx).text.len());
                 caret(&mut runtime, &mut ui, &mut painter, end);
                 frame(&mut runtime, &mut ui, &mut painter);
             }

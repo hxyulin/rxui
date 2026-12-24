@@ -44,7 +44,7 @@ fn render(
     graphics: &GraphicsContext,
     target: &mut rxui_draw::Framebuffer,
     painter: &mut UiPainter,
-    ui: &Ui<Page>,
+    ui: &Ui,
     scale: f32,
 ) -> Vec<u8> {
     let texture = target.color_texture().unwrap().clone();

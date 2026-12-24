@@ -37,7 +37,7 @@ fn scene(alpha: f32, child_alpha: f32) -> Element {
 }
 fn draw(
     painter: &mut UiPainter,
-    ui: &Ui<Page>,
+    ui: &Ui,
     graphics: &GraphicsContext,
     target: &mut rxui_draw::Framebuffer,
     scale: f32,

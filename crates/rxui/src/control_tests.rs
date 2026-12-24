@@ -22,7 +22,7 @@ impl View for SplitDemo {
         .key("split")
     }
 }
-fn split_setup(position: SplitPosition) -> (Runtime, Entity<SplitDemo>, Ui<SplitDemo>) {
+fn split_setup(position: SplitPosition) -> (Runtime, Entity<SplitDemo>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         cx.new(|_| SplitDemo {
@@ -35,7 +35,7 @@ fn split_setup(position: SplitPosition) -> (Runtime, Entity<SplitDemo>, Ui<Split
     ui.prepare(&mut r, [400., 200.], &mut Measure).unwrap();
     (r, e, ui)
 }
-fn divider<T: View>(ui: &Ui<T>) -> ElementInfo<'_> {
+fn divider(ui: &Ui) -> ElementInfo<'_> {
     ui.elements()
         .find(|e| e.kind == ElementType::Splitter)
         .unwrap()
@@ -130,7 +130,7 @@ impl View for ScrollDemo {
             )
     }
 }
-fn scroll_setup(metrics: bool) -> (Runtime, Entity<ScrollDemo>, Ui<ScrollDemo>) {
+fn scroll_setup(metrics: bool) -> (Runtime, Entity<ScrollDemo>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         cx.new(|_| ScrollDemo {
@@ -255,7 +255,7 @@ fn invalid_split_and_handle_bindings_are_rejected_without_panics() {
     }
 }
 
-fn key<T: View>(ui: &mut Ui<T>, r: &mut Runtime, key: KeyboardKey) -> InputResult {
+fn key(ui: &mut Ui, r: &mut Runtime, key: KeyboardKey) -> InputResult {
     ui.key(
         r,
         KeyEvent {

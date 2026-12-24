@@ -43,7 +43,7 @@ struct Match {
     index: usize,
 }
 
-impl<T: View> Ui<T> {
+impl Ui {
     /// Live actions with their route distance from focus, nearest first.
     /// Application registrations are farther than any element.
     fn resolve_command(&self, matches: impl Fn(&Action) -> bool) -> Vec<(usize, Action)> {
@@ -102,7 +102,7 @@ impl<T: View> Ui<T> {
         &self,
         runtime: &mut Runtime,
     ) -> Result<CommandStatus, UiError> {
-        runtime.is_dirty(&self.owner)?;
+        self.owner.dirty(runtime)?;
         if !self.is_prepared() || !self.active {
             return Ok(CommandStatus::Unhandled);
         }
@@ -129,13 +129,13 @@ impl<T: View> Ui<T> {
         runtime: &mut Runtime,
         id: CommandId,
     ) -> Result<CommandStatus, UiError> {
-        runtime.is_dirty(&self.owner)?;
+        self.owner.dirty(runtime)?;
         if !self.is_prepared() {
             return Ok(CommandStatus::Unhandled);
         }
         for (_, action) in self.resolve_command(|a| a.kind == id.0) {
             let status = runtime.update(|cx| {
-                cx.dispatch_mount = Some(self.owner.id());
+                cx.dispatch_mount = Some(self.owner.mount_id());
                 invoke(&action, cx)
             })?;
             if status != CommandStatus::Unhandled {
@@ -225,7 +225,7 @@ impl<T: View> Ui<T> {
                     return Ok(CONSUMED);
                 }
                 let status = runtime.update(|cx| {
-                    cx.dispatch_mount = Some(self.owner.id());
+                    cx.dispatch_mount = Some(self.owner.mount_id());
                     invoke(&action, cx)
                 })?;
                 if status != CommandStatus::Unhandled {
@@ -373,7 +373,7 @@ impl<T: View> Ui<T> {
         self.input.keys.sequence = Some(sequence);
         if let Some(runtime) = self.runtime.upgrade() {
             // The last frame's time can be long past, so the next one sets the timeout.
-            let owner = self.owner.id();
+            let owner = self.owner.mount_id();
             runtime.key_timeouts.borrow_mut().remove(&owner);
             runtime.frames.borrow_mut().0.insert(owner);
         }
@@ -392,7 +392,10 @@ impl<T: View> Ui<T> {
                 .map(|l| (l.clone(), KeySequenceEvent { pending: None })),
         );
         if let Some(runtime) = self.runtime.upgrade() {
-            runtime.key_timeouts.borrow_mut().remove(&self.owner.id());
+            runtime
+                .key_timeouts
+                .borrow_mut()
+                .remove(&self.owner.mount_id());
         }
         Some(sequence)
     }
@@ -417,7 +420,7 @@ impl<T: View> Ui<T> {
                 let deadline = now.saturating_add(wait);
                 sequence.deadline = Some(deadline);
                 let mut timeouts = runtime.inner.key_timeouts.borrow_mut();
-                timeouts.insert(self.owner.id(), deadline);
+                timeouts.insert(self.owner.mount_id(), deadline);
             }
             Some(deadline) if now >= deadline => {
                 let sequence = self.end_key_sequence().expect("pending sequence");
@@ -444,7 +447,7 @@ const CONSUMED: InputResult = InputResult {
 };
 
 #[cfg(feature = "native")]
-impl<T: View> Ui<T> {
+impl Ui {
     pub(crate) fn native_command_info(&self, id: CommandId) -> Option<CommandInfo> {
         let mut info = self.declared_command_info(id)?;
         if self.key_sequence_pending() {

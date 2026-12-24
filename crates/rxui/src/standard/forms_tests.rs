@@ -8,7 +8,7 @@ pub(super) use crate::FixedMeasure as Measure;
 pub(super) struct H<V: View> {
     pub r: Runtime,
     pub e: Entity<V>,
-    pub ui: Ui<V>,
+    pub ui: Ui,
 }
 impl<V: View> H<V> {
     pub fn new(view: V) -> Self {

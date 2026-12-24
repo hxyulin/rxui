@@ -1008,8 +1008,12 @@ impl LaidOut {
 /// One retained UI placement, with keyed reconciliation and Taffy flex layout.
 /// It owns no window, fonts, device, event loop, or executor. Prepare before routing
 /// geometry-based input, and flush Runtime effects at the host's update boundary.
-pub struct Ui<T: View> {
-    owner: Mount<T>,
+pub struct Ui {
+    owner: Box<dyn MountedView>,
+    root_entity: crate::EntityId,
+    /// Type name of the root view.
+    #[cfg(all(feature = "devtools", feature = "native", unix))]
+    root_name: &'static str,
     pub(crate) tree: u64,
     next_node: u64,
     mount_revision: u64,
@@ -1084,14 +1088,20 @@ pub struct Ui<T: View> {
     #[cfg(feature = "devtools")]
     pub(crate) inspector: inspector::State,
 }
-impl<T: View> Ui<T> {
+impl Ui {
     /// Mounts a root view. Preparing evaluates it for the first time.
-    pub fn new(runtime: &mut Runtime, root: Entity<T>) -> Result<Self, UiError> {
-        let owner = runtime.update(|cx| cx.mount(&root))?;
+    pub fn new<T: View>(runtime: &mut Runtime, root: Entity<T>) -> Result<Self, UiError> {
+        Self::mounted(runtime, &ViewEntity(root))
+    }
+    fn mounted(runtime: &mut Runtime, root: &dyn Component) -> Result<Self, UiError> {
+        let owner = root.mount(runtime)?;
         let mut taffy = TaffyTree::new();
         taffy.disable_rounding();
         Ok(Self {
             owner,
+            root_entity: root.entity_id(),
+            #[cfg(all(feature = "devtools", feature = "native", unix))]
+            root_name: root.view_name(),
             tree: next_runtime(),
             next_node: 1,
             mount_revision: 0,
@@ -1210,15 +1220,11 @@ impl<T: View> Ui<T> {
         let [a, b, c, d, e] = self.composition_key();
         [a, b, c, d, e, self.motion_revision()]
     }
-    /// Root's persistent state, retained by this UI placement.
-    pub fn entity(&self) -> &Entity<T> {
-        self.owner.entity()
-    }
     /// Current component placement identities, including the root. Native hosts use
     /// these to resolve the source window for a bound listener's update context.
     pub fn mount_ids(&self) -> impl Iterator<Item = crate::MountId> + '_ {
         let nodes = self.component_nodes.iter().chain(&self.container_nodes);
-        std::iter::once(self.owner.id()).chain(nodes.filter_map(|id| {
+        std::iter::once(self.owner.mount_id()).chain(nodes.filter_map(|id| {
             self.nodes
                 .get(id)?
                 .mounted
@@ -1268,7 +1274,7 @@ impl<T: View> Ui<T> {
         if !self.geometry_ready
             || self.needs_evaluation
             || !self.style_roots.is_empty()
-            || runtime.is_dirty(&self.owner)?
+            || self.owner.dirty(runtime)?
             || self
                 .root
                 .is_some_and(|id| self.taffy.dirty(self.nodes[&id].layout).unwrap_or(true))
@@ -1726,11 +1732,11 @@ impl<T: View> Ui<T> {
         self.partial_tree = true;
         let before = self.stats.component_evaluations;
         self.active_views.clear();
-        self.active_views.push(self.owner.entity().id());
-        if runtime.is_dirty(&self.owner)? || force_evaluation {
+        self.active_views.push(self.root_entity);
+        if self.owner.dirty(runtime)? || force_evaluation {
             let (description, reads) =
                 placed(runtime, self.theme.clone(), self.window_size, |runtime| {
-                    runtime.evaluate_checked(&self.owner, describe)
+                    self.owner.evaluate(runtime)
                 });
             let description = description?;
             self.root_reads = reads;
@@ -3429,7 +3435,7 @@ impl<T: View> Ui<T> {
     }
     /// Activates the focused button through the same handler as pointer input.
     pub fn activate_focused(&mut self, runtime: &mut Runtime) -> Result<bool, UiError> {
-        runtime.is_dirty(&self.owner)?;
+        self.owner.dirty(runtime)?;
         match self.focused {
             Some(id) if self.geometry_ready => self.activate(runtime, id),
             _ => Ok(false),
@@ -5080,7 +5086,7 @@ pub(crate) mod inspection;
 #[path = "inspector.rs"]
 mod inspector;
 
-impl<T: crate::View> crate::Ui<T> {
+impl crate::Ui {
     /// Publishes intrinsic content heights after layout. There is no user callback
     /// or model mutation here: cache ownership is the viewport's weak placement.
     pub(crate) fn measure_virtual_rows(

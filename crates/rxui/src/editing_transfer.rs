@@ -185,7 +185,7 @@ impl Drop for CaptureCommand {
         }
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     /// Nondestructively captures the last reconciled committed state. Reconcile
     /// external model changes first. Preedit is excluded; source composition stays
     /// active until normal removal/deactivation/cancellation. Pending edits fail.
@@ -418,7 +418,7 @@ mod tests {
                 }))
         }
     }
-    fn setup(r: &mut Runtime, multiline: bool) -> (Entity<Session>, Ui<Session>) {
+    fn setup(r: &mut Runtime, multiline: bool) -> (Entity<Session>, Ui) {
         let root = r.update(|cx| {
             cx.new(|_| Session {
                 value: "abc".into(),
@@ -438,17 +438,17 @@ mod tests {
         ui.focus(id);
         (root, ui)
     }
-    fn prepare(ui: &mut Ui<Session>, r: &mut Runtime) {
+    fn prepare(ui: &mut Ui, r: &mut Runtime) {
         ui.prepare(r, [500., 300.], &mut Measure).unwrap();
     }
-    fn field(ui: &Ui<Session>) -> ElementId {
+    fn field(ui: &Ui) -> ElementId {
         ui.editor_nodes
             .iter()
             .copied()
             .find(|id| ui.nodes.contains_key(id))
             .unwrap()
     }
-    fn edit(ui: &mut Ui<Session>, r: &mut Runtime, e: TextInputEvent) {
+    fn edit(ui: &mut Ui, r: &mut Runtime, e: TextInputEvent) {
         ui.text_input(r, e, &mut Measure).unwrap();
     }
     fn capture(r: &mut Runtime, root: &Entity<Session>) -> TextEditingCapture {

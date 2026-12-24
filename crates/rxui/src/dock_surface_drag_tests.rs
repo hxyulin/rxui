@@ -101,7 +101,7 @@ impl View for Surfaces {
         }
     }
 }
-fn setup() -> (Runtime, Entity<Surfaces>, Ui<Surfaces>) {
+fn setup() -> (Runtime, Entity<Surfaces>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         cx.new(|_| {
@@ -135,17 +135,17 @@ fn setup() -> (Runtime, Entity<Surfaces>, Ui<Surfaces>) {
     prepare(&mut r, &mut ui);
     (r, e, ui)
 }
-fn prepare(r: &mut Runtime, ui: &mut Ui<Surfaces>) {
+fn prepare(r: &mut Runtime, ui: &mut Ui) {
     ui.prepare(r, [800., 400.], &mut Measure).unwrap();
 }
-fn header(ui: &Ui<Surfaces>, name: &str) -> ElementId {
+fn header(ui: &Ui, name: &str) -> ElementId {
     let label = format!("String(\"{name}\")");
     ui.semantics()
         .find(|n| n.role == SemanticRole::Tab && n.label == Some(label.as_str()))
         .unwrap()
         .id
 }
-fn start(r: &mut Runtime, ui: &mut Ui<Surfaces>) {
+fn start(r: &mut Runtime, ui: &mut Ui) {
     let b = ui.element(header(ui, "a")).unwrap().bounds;
     ui.pointer(
         r,
@@ -530,7 +530,7 @@ mod nested_target_blockers {
             row().size(600., 300.).child(source).child(target)
         }
     }
-    fn setup(content: Content) -> (Runtime, Entity<Nested>, Ui<Nested>) {
+    fn setup(content: Content) -> (Runtime, Entity<Nested>, Ui) {
         let mut r = Runtime::new();
         let e = r.update(|cx| {
             cx.new(|_| {
@@ -552,13 +552,13 @@ mod nested_target_blockers {
         prepare(&mut r, &mut ui);
         (r, e, ui)
     }
-    fn prepare(r: &mut Runtime, ui: &mut Ui<Nested>) {
+    fn prepare(r: &mut Runtime, ui: &mut Ui) {
         ui.prepare(r, [600., 300.], &mut Measure).unwrap();
     }
     fn center(b: Bounds) -> [f32; 2] {
         [b.x + b.width * 0.5, b.y + b.height * 0.5]
     }
-    fn start(r: &mut Runtime, ui: &mut Ui<Nested>) {
+    fn start(r: &mut Runtime, ui: &mut Ui) {
         let header = ui
             .semantics()
             .find(|n| n.role == SemanticRole::Tab && n.label == Some("String(\"a\")"))
@@ -570,7 +570,7 @@ mod nested_target_blockers {
             .unwrap();
         assert!(ui.dock_drag_session().is_some());
     }
-    fn target_point(ui: &Ui<Nested>, hit: usize) -> [f32; 2] {
+    fn target_point(ui: &Ui, hit: usize) -> [f32; 2] {
         let id = match hit {
             0 => {
                 ui.elements()

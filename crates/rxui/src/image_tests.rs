@@ -10,7 +10,7 @@ use crate::FixedMeasure as Measure;
 fn source() -> Image {
     Image::from_rgba8(200, 100, vec![255; 200 * 100 * 4]).unwrap()
 }
-fn setup(element: Element) -> (Runtime, Entity<Static>, Ui<Static>) {
+fn setup(element: Element) -> (Runtime, Entity<Static>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| cx.new(|_| Static(element)));
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
@@ -18,7 +18,7 @@ fn setup(element: Element) -> (Runtime, Entity<Static>, Ui<Static>) {
         .unwrap();
     (runtime, root, ui)
 }
-fn keyed<'a, T: View>(ui: &'a Ui<T>, key: &str) -> ElementInfo<'a> {
+fn keyed<'a>(ui: &'a Ui, key: &str) -> ElementInfo<'a> {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()

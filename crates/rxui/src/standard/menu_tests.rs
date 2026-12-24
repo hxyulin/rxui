@@ -147,7 +147,7 @@ impl View for Page {
 struct Harness {
     r: Runtime,
     page: Entity<Page>,
-    ui: Ui<Page>,
+    ui: Ui,
     now: u64,
 }
 impl Harness {

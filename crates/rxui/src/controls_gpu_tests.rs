@@ -267,11 +267,11 @@ fn focus_rings_paint_outside_the_box_survive_culling_and_fit_group_layers() {
         ui.set_focus_ring_policy(FocusRingPolicy::Always);
         let mut painter = UiPainter::with_graphics(&graphics);
         ui.prepare(&mut runtime, [64.; 2], &mut painter).unwrap();
-        let key = |ui: &Ui<Rings>, key: &str| {
+        let key = |ui: &Ui, key: &str| {
             let key = Key::from(key);
             ui.elements().find(|e| e.key == Some(&key)).unwrap().id
         };
-        let mut render = |ui: &Ui<Rings>, scissor: [u32; 4]| {
+        let mut render = |ui: &Ui, scissor: [u32; 4]| {
             painter.prepare(ui, &target.render_format(), 1.).unwrap();
             let texture = target.color_texture().unwrap().clone();
             let mut frame = target.begin_frame().unwrap();

@@ -1,6 +1,6 @@
 use crate::{
     ElementId, SemanticAction, SemanticNode, SemanticRole, TextPosition, TextSelection, Ui,
-    UiError, View,
+    UiError,
     id::{IdMap, IdSet},
     semantics::Base,
 };
@@ -256,9 +256,9 @@ impl AccessKitTree {
     /// semantics are unchanged, including hover/capture/caret-blink-only changes.
     /// Requires successfully prepared geometry and a finite positive DPI scale.
     /// A tree cannot be reused for another Ui placement; create a separate cache.
-    pub fn update<T: View>(
+    pub fn update(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         title: &str,
         scale: f32,
     ) -> Result<Option<TreeUpdate>, UiError> {
@@ -686,7 +686,7 @@ impl AccessKitTree {
         }))
     }
     /// Assigns identities to the elements to publish and forgets the others.
-    fn track<T: View>(&mut self, ui: &Ui<T>, order: &[ElementId]) {
+    fn track(&mut self, ui: &Ui, order: &[ElementId]) {
         let mut reverse = IdMap::with_capacity_and_hasher(order.len(), Default::default());
         for &element in order {
             let id = match self.ids.get(&element) {
@@ -721,7 +721,7 @@ impl AccessKitTree {
     }
     /// Whether the element's last node lists the children it has now. Text runs
     /// replace element children, and links follow them.
-    fn children_current<T: View>(&self, ui: &Ui<T>, element: ElementId) -> bool {
+    fn children_current(&self, ui: &Ui, element: ElementId) -> bool {
         self.runs.contains_key(&element)
             || self.nodes.get(&self.ids[&element]).is_some_and(|old| {
                 old.children()

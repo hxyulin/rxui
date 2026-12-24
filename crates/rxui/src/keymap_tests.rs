@@ -96,7 +96,7 @@ fn plain(c: &str) -> Shortcut {
 struct Harness {
     r: Runtime,
     e: Entity<Ide>,
-    ui: Ui<Ide>,
+    ui: Ui,
 }
 impl Harness {
     fn new(keymap: Keymap) -> Self {

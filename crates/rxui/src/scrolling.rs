@@ -1,6 +1,6 @@
 //! Placement-scoped scroll references. Sharing a handle never shares offsets.
 use crate::{
-    AppContext, Bounds, ElementId, MountId, ReadContext, Runtime, Ui, UiError, View, VirtualRows,
+    AppContext, Bounds, ElementId, MountId, ReadContext, Runtime, Ui, UiError, VirtualRows,
 };
 use std::{
     cell::RefCell,
@@ -493,7 +493,7 @@ impl Drop for Scrolling {
         }
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     pub(crate) fn scroll_commands_pending(&self) -> bool {
         self.scrolling
             .as_ref()

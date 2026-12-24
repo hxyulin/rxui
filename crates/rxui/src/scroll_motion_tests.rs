@@ -1,7 +1,7 @@
 //! Smooth scrolling driven by explicit frame times.
 //!
 //! Every scenario shares one view type: each `View` type instantiates all of
-//! `Ui<T>`, and the debug test binary is close to Mach-O object size limits.
+//! `Ui`, and the debug test binary is close to Mach-O object size limits.
 use crate::*;
 use std::time::Duration;
 
@@ -137,7 +137,7 @@ fn harness(
     scene: Scene,
     behavior: ScrollBehavior,
     rows: VirtualRows,
-) -> (Runtime, Entity<Harness>, Ui<Harness>) {
+) -> (Runtime, Entity<Harness>, Ui) {
     let mut r = Runtime::new();
     let text = (0..20).map(|i| format!("line {i}")).collect::<Vec<_>>();
     let root = r.update(|cx| {
@@ -157,26 +157,26 @@ fn harness(
     (r, root, ui)
 }
 /// The text area feed with its scroll placement captured by a click.
-fn feed(behavior: ScrollBehavior) -> (Runtime, Entity<Harness>, Ui<Harness>) {
+fn feed(behavior: ScrollBehavior) -> (Runtime, Entity<Harness>, Ui) {
     let (mut r, root, mut ui) = harness(Scene::Feed, behavior, VirtualRows::new());
     let b = ui.element(keyed(&ui, "capture")).unwrap().bounds;
     click(&mut r, &mut ui, [b.x + 5., b.y + 5.]);
     ui.prepare(&mut r, [400., 400.], &mut Lines).unwrap();
     (r, root, ui)
 }
-fn keyed(ui: &Ui<Harness>, key: &str) -> ElementId {
+fn keyed(ui: &Ui, key: &str) -> ElementId {
     let key = Key::from(key);
     ui.elements().find(|e| e.key == Some(&key)).unwrap().id
 }
-fn frame(r: &mut Runtime, ui: &mut Ui<Harness>, time: u64) {
+fn frame(r: &mut Runtime, ui: &mut Ui, time: u64) {
     r.begin_frame(ms(time));
     ui.prepare(r, [400., 400.], &mut Lines).unwrap();
 }
-fn click(r: &mut Runtime, ui: &mut Ui<Harness>, point: [f32; 2]) {
+fn click(r: &mut Runtime, ui: &mut Ui, point: [f32; 2]) {
     ui.pointer(r, PointerEvent::Pressed(point)).unwrap();
     ui.pointer(r, PointerEvent::Released(point)).unwrap();
 }
-fn offset(ui: &Ui<Harness>) -> f32 {
+fn offset(ui: &Ui) -> f32 {
     ui.element(keyed(ui, "scroll")).unwrap().scroll_offset[1]
 }
 fn command(
@@ -189,7 +189,7 @@ fn command(
         f(&placement, cx).unwrap();
     });
 }
-fn lines(r: &mut Runtime, ui: &mut Ui<Harness>, dy: f32) -> InputResult {
+fn lines(r: &mut Runtime, ui: &mut Ui, dy: f32) -> InputResult {
     let b = ui.element(keyed(ui, "scroll")).unwrap().bounds;
     ui.wheel_with_source(
         r,
@@ -200,7 +200,7 @@ fn lines(r: &mut Runtime, ui: &mut Ui<Harness>, dy: f32) -> InputResult {
     )
     .unwrap()
 }
-fn precise(r: &mut Runtime, ui: &mut Ui<Harness>, dy: f32) {
+fn precise(r: &mut Runtime, ui: &mut Ui, dy: f32) {
     let b = ui.element(keyed(ui, "scroll")).unwrap().bounds;
     assert!(
         ui.wheel(r, [b.x + 10., b.y + 10.], [0., dy], Modifiers::default())
@@ -208,13 +208,13 @@ fn precise(r: &mut Runtime, ui: &mut Ui<Harness>, dy: f32) {
             .changed
     );
 }
-fn list_offset(ui: &Ui<Harness>) -> f32 {
+fn list_offset(ui: &Ui) -> f32 {
     ui.semantics()
         .find(|n| n.scroll_range[1] > 0.)
         .unwrap()
         .scroll_offset[1]
 }
-fn row_top(ui: &Ui<Harness>, name: &str) -> Option<f32> {
+fn row_top(ui: &Ui, name: &str) -> Option<f32> {
     let id = ui
         .semantics()
         .find(|n| n.role == SemanticRole::Button && n.label == Some(name))?

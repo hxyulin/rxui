@@ -78,7 +78,7 @@ impl View for Files {
 struct Harness {
     r: Runtime,
     e: Entity<Files>,
-    ui: Ui<Files>,
+    ui: Ui,
     measure: Measure,
 }
 impl Harness {

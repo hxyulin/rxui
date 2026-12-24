@@ -87,7 +87,7 @@ impl PointerEvent {
         }
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     pub(super) fn input_available(&self, id: ElementId) -> bool {
         if !self.modal_allows(id) {
             return false;
@@ -335,7 +335,7 @@ impl<T: View> Ui<T> {
         if position.iter().chain(delta.iter()).any(|v| !v.is_finite()) {
             return Err(UiError::InvalidGeometry);
         }
-        runtime.is_dirty(&self.owner)?;
+        self.owner.dirty(runtime)?;
         let mut result = InputResult::default();
         if !self.geometry_ready {
             return Ok(result);
@@ -605,7 +605,7 @@ impl<T: View> Ui<T> {
         event: PointerEvent,
         click_count: u8,
     ) -> Result<bool, UiError> {
-        runtime.is_dirty(&self.owner)?;
+        self.owner.dirty(runtime)?;
         self.begin_focus_input();
         // External release tokens are available only until the next source input.
         self.dock_release = None;
@@ -783,7 +783,7 @@ impl<T: View> Ui<T> {
         }
         self.dock_release = None;
         profiling::scope!("rxui::dispatch_key");
-        runtime.is_dirty(&self.owner)?;
+        self.owner.dirty(runtime)?;
         self.begin_focus_input();
         if !self.is_prepared() || (!self.active && event.pressed) {
             return Ok(InputResult::default());

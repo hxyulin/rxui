@@ -115,7 +115,7 @@ impl View for Page {
 struct Harness {
     r: Runtime,
     page: Entity<Page>,
-    ui: Ui<Page>,
+    ui: Ui,
     now: u64,
 }
 impl Harness {
@@ -462,12 +462,12 @@ fn a_press_in_a_card_is_not_outside_the_popover_it_belongs_to() {
     r.begin_frame(Duration::ZERO);
     let page = r.update(|cx| cx.new(|_| Nested::default()));
     let mut ui = Ui::new(&mut r, page.clone()).unwrap();
-    let frame = |ui: &mut Ui<Nested>, r: &mut Runtime, ms| {
+    let frame = |ui: &mut Ui, r: &mut Runtime, ms| {
         r.begin_frame(Duration::from_millis(ms));
         ui.prepare(r, SIZE, &mut Measure).unwrap();
     };
     frame(&mut ui, &mut r, 1);
-    let find = |ui: &Ui<Nested>, key: &str| {
+    let find = |ui: &Ui, key: &str| {
         let found = ui.elements().find(|e| e.key == Some(&Key::from(key)));
         found.unwrap().bounds
     };

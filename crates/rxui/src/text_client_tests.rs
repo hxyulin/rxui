@@ -119,23 +119,23 @@ impl View for Editor {
         )
     }
 }
-fn setup() -> (Runtime, Entity<Editor>, Ui<Editor>) {
+fn setup() -> (Runtime, Entity<Editor>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| cx.new(|_| Editor::default()));
     let mut ui = Ui::new(&mut r, e.clone()).unwrap();
     prepare(&mut r, &mut ui);
     (r, e, ui)
 }
-fn prepare(r: &mut Runtime, ui: &mut Ui<Editor>) {
+fn prepare(r: &mut Runtime, ui: &mut Ui) {
     ui.prepare(r, [400., 300.], &mut Measure).unwrap();
 }
-fn keyed(ui: &Ui<Editor>, key: &str) -> ElementId {
+fn keyed(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
         .id
 }
-fn focus(r: &mut Runtime, ui: &mut Ui<Editor>, key: &str) -> ElementId {
+fn focus(r: &mut Runtime, ui: &mut Ui, key: &str) -> ElementId {
     prepare(r, ui);
     let id = keyed(ui, key);
     assert!(ui.focus(id));
@@ -150,10 +150,10 @@ fn take_log(r: &mut Runtime, e: &Entity<Editor>) -> Vec<String> {
 fn text(r: &mut Runtime, e: &Entity<Editor>) -> String {
     r.update(|cx| e.read(cx).text.clone())
 }
-fn input(r: &mut Runtime, ui: &mut Ui<Editor>, event: TextInputEvent) -> bool {
+fn input(r: &mut Runtime, ui: &mut Ui, event: TextInputEvent) -> bool {
     ui.text_input(r, event, &mut Measure).unwrap()
 }
-fn key_down(r: &mut Runtime, ui: &mut Ui<Editor>, key: KeyboardKey) -> InputResult {
+fn key_down(r: &mut Runtime, ui: &mut Ui, key: KeyboardKey) -> InputResult {
     ui.key(
         r,
         KeyEvent {
@@ -168,7 +168,7 @@ fn key_down(r: &mut Runtime, ui: &mut Ui<Editor>, key: KeyboardKey) -> InputResu
 }
 /// The documented host order: key listeners first, then the key's text unless
 /// prevented.
-fn type_key(r: &mut Runtime, ui: &mut Ui<Editor>, character: &str) {
+fn type_key(r: &mut Runtime, ui: &mut Ui, character: &str) {
     let result = key_down(r, ui, KeyboardKey::Character(character.into()));
     if !result.default_prevented {
         input(r, ui, TextInputEvent::Insert(character.into()));
@@ -301,7 +301,7 @@ fn preedit_commit_lifecycle_and_cancellation_on_focus_change() {
 fn host_pointer_deactivation_unavailability_and_removal_cancel_composition() {
     let (mut r, e, mut ui) = setup();
     let id = focus(&mut r, &mut ui, "editor");
-    let compose = |r: &mut Runtime, ui: &mut Ui<Editor>| {
+    let compose = |r: &mut Runtime, ui: &mut Ui| {
         prepare(r, ui);
         assert!(input(r, ui, preedit("あ", None)));
     };
@@ -400,7 +400,7 @@ fn tab_reaches_client_key_listeners_and_prevent_default_keeps_focus() {
     let (mut r, e, mut ui) = setup();
     let id = focus(&mut r, &mut ui, "editor");
     // The host moves focus only when the Tab key's default was not prevented.
-    let tab = |r: &mut Runtime, ui: &mut Ui<Editor>| {
+    let tab = |r: &mut Runtime, ui: &mut Ui| {
         prepare(r, ui);
         if !key_down(r, ui, KeyboardKey::Tab).default_prevented {
             ui.focus_next(false);

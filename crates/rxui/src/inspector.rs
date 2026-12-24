@@ -63,7 +63,7 @@ impl State {
     }
     /// The open panel, once it has a layout to paint.
     #[cfg(feature = "rendering")]
-    pub(crate) fn panel(&self) -> Option<&Ui<Panel>> {
+    pub(crate) fn panel(&self) -> Option<&Ui> {
         self.open
             .as_ref()
             .map(|open| &open.ui)
@@ -94,7 +94,8 @@ struct Seen {
 }
 pub(crate) struct Inspector {
     runtime: Runtime,
-    pub(crate) ui: Ui<Panel>,
+    pub(crate) ui: Ui,
+    pub(crate) panel: Entity<Panel>,
     controls: Rc<Cell<Controls>>,
     /// Where the panel is.
     area: Bounds,
@@ -117,13 +118,14 @@ impl Inspector {
         let mut runtime = Runtime::new();
         let controls = Rc::new(Cell::new(controls));
         let panel = runtime.update(|cx| cx.new(|_| Panel::new(controls.clone())));
-        let mut ui = Ui::new(&mut runtime, panel).expect("a new entity can be mounted");
+        let mut ui = Ui::new(&mut runtime, panel.clone()).expect("a new entity can be mounted");
         ui.theme = Theme::dark().compact();
         // Like a window without the keyboard, until the user gives it to the panel.
         ui.set_active(false);
         Self {
             runtime,
             ui,
+            panel,
             controls,
             area: Bounds::default(),
             pointer: None,
@@ -172,7 +174,7 @@ impl Inspector {
                 self.ui.activate_focused(&mut self.runtime)?;
             }
             _ => {
-                let panel = self.ui.entity().clone();
+                let panel = self.panel.clone();
                 self.runtime
                     .update(|cx| panel.update(cx, |panel, _| panel.key(event)));
                 if !self.controls.get().keyboard {
@@ -263,7 +265,7 @@ impl TextMeasure for Measurer<'_> {
     }
 }
 
-impl<T: View> Ui<T> {
+impl Ui {
     /// Lets the [`ToggleInspector`] command open and close the inspector in this
     /// placement, and records frame times for [`Self::inspect`] from now on.
     /// `Application::inspector` does this for every native window.
@@ -544,7 +546,7 @@ impl<T: View> Ui<T> {
         let seen = self.seen(&open);
         let before = open.seen.replace(seen);
         let tree = before.is_none_or(|before| before.work != seen.work);
-        let panel = open.ui.entity().clone();
+        let panel = open.panel.clone();
         open.runtime.update(|cx| {
             panel.update(cx, |panel, cx| {
                 let changed = self.inspect_into(&mut panel.inspection, open.pointer, tree);

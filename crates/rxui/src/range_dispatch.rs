@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Axis, KeyboardKey, PointerButton, RangeInfo, ResizeEvent, ResizePhase};
-impl<T: View> Ui<T> {
+impl Ui {
     pub(super) fn range_unavailable(&self, id: ElementId) -> bool {
         self.nodes.get(&id).is_some_and(|n| {
             matches!(

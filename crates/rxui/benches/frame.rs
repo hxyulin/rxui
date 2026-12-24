@@ -157,7 +157,7 @@ fn main() {
         let mut painter = painter(&graphics);
         let mut tree = AccessKitTree::new();
         let mut time = Duration::ZERO;
-        let mut frame = |runtime: &mut Runtime, ui: &mut Ui<App>, painter: &mut UiPainter| {
+        let mut frame = |runtime: &mut Runtime, ui: &mut Ui, painter: &mut UiPainter| {
             time += Duration::from_millis(16);
             runtime.begin_frame(time);
             ui.prepare(runtime, [800., 600.], painter).unwrap();
@@ -307,7 +307,7 @@ fn main() {
         let mut ui = Ui::new(&mut runtime, root).unwrap();
         let mut painter = painter(&graphics);
         let mut tree = AccessKitTree::new();
-        let mut frame = |runtime: &mut Runtime, ui: &mut Ui<Choices>, painter: &mut UiPainter| {
+        let mut frame = |runtime: &mut Runtime, ui: &mut Ui, painter: &mut UiPainter| {
             ui.prepare(runtime, [800., 600.], painter).unwrap();
             painter.prepare(ui, &format, 1.).unwrap();
             if accessibility {

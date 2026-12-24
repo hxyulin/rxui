@@ -56,7 +56,7 @@ impl View for Parts {
 
 struct Harness {
     r: Runtime,
-    ui: Ui<Parts>,
+    ui: Ui,
 }
 impl Harness {
     fn new() -> Self {

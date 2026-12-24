@@ -47,7 +47,7 @@ struct State {
     queue: wgpu::Queue,
     runtime: Runtime,
     root: Entity<Panel>,
-    ui: Ui<Panel>,
+    ui: Ui,
     painter: UiPainter,
     source: wgpu::Texture,
     external: ExternalTexture,

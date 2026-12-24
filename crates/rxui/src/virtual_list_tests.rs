@@ -24,7 +24,7 @@ impl View for Rows {
         .fill_height()
     }
 }
-fn setup(count: usize) -> (Runtime, Entity<Rows>, Ui<Rows>) {
+fn setup(count: usize) -> (Runtime, Entity<Rows>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {
         cx.new(|_| Rows {
@@ -40,10 +40,10 @@ fn setup(count: usize) -> (Runtime, Entity<Rows>, Ui<Rows>) {
         .unwrap();
     (runtime, root, ui)
 }
-fn viewport(ui: &Ui<Rows>) -> ElementId {
+fn viewport(ui: &Ui) -> ElementId {
     ui.semantics().find(|n| n.scroll_range[1] > 0.).unwrap().id
 }
-fn scroll(runtime: &mut Runtime, ui: &mut Ui<Rows>, y: f32) {
+fn scroll(runtime: &mut Runtime, ui: &mut Ui, y: f32) {
     ui.semantic_action(
         runtime,
         SemanticAction::Scroll {
@@ -55,7 +55,7 @@ fn scroll(runtime: &mut Runtime, ui: &mut Ui<Rows>, y: f32) {
     .unwrap();
     ui.prepare(runtime, [200., 100.], &mut Measure).unwrap();
 }
-fn row(ui: &Ui<Rows>, name: &str) -> Option<ElementId> {
+fn row(ui: &Ui, name: &str) -> Option<ElementId> {
     ui.semantics()
         .find(|n| n.role == SemanticRole::Button && n.label == Some(name))
         .map(|n| n.id)
@@ -317,7 +317,7 @@ impl View for Variable {
 fn variable_rows(count: usize) -> VirtualRows {
     (0..count).map(|i| (i, 10. * (i % 4 + 1) as f32)).collect()
 }
-fn setup_variable(rows: VirtualRows) -> (Runtime, Entity<Variable>, Ui<Variable>) {
+fn setup_variable(rows: VirtualRows) -> (Runtime, Entity<Variable>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {
         cx.new(|_| Variable {
@@ -334,10 +334,10 @@ fn setup_variable(rows: VirtualRows) -> (Runtime, Entity<Variable>, Ui<Variable>
         .unwrap();
     (runtime, root, ui)
 }
-fn variable_viewport(ui: &Ui<Variable>) -> ElementId {
+fn variable_viewport(ui: &Ui) -> ElementId {
     ui.semantics().find(|n| n.scroll_range[1] > 0.).unwrap().id
 }
-fn scroll_variable(runtime: &mut Runtime, ui: &mut Ui<Variable>, y: f32) {
+fn scroll_variable(runtime: &mut Runtime, ui: &mut Ui, y: f32) {
     let target = variable_viewport(ui);
     ui.semantic_action(
         runtime,
@@ -350,29 +350,29 @@ fn scroll_variable(runtime: &mut Runtime, ui: &mut Ui<Variable>, y: f32) {
     .unwrap();
     ui.prepare(runtime, [200., 100.], &mut Measure).unwrap();
 }
-fn item_id(ui: &Ui<Variable>, key: usize) -> Option<ElementId> {
+fn item_id(ui: &Ui, key: usize) -> Option<ElementId> {
     let label = format!("item{key}");
     ui.semantics()
         .find(|n| n.role == SemanticRole::Button && n.label == Some(label.as_str()))
         .map(|n| n.id)
 }
-fn item(ui: &Ui<Variable>, key: usize) -> Option<Bounds> {
+fn item(ui: &Ui, key: usize) -> Option<Bounds> {
     let id = item_id(ui, key)?;
     ui.elements().find(|n| n.id == id).map(|n| n.bounds)
 }
-fn offset_y(ui: &Ui<Variable>) -> f32 {
+fn offset_y(ui: &Ui) -> f32 {
     ui.semantic_node(variable_viewport(ui))
         .unwrap()
         .scroll_offset[1]
 }
-fn mounted(ui: &Ui<Variable>) -> Vec<usize> {
+fn mounted(ui: &Ui) -> Vec<usize> {
     ui.semantics().filter_map(|n| n.position_in_set).collect()
 }
 fn edit(runtime: &mut Runtime, root: &Entity<Variable>, f: impl FnOnce(&mut Variable)) {
     runtime.update(|cx| root.update(cx, |s, _| f(s)));
 }
 /// Clicks the row under the viewport's top edge, running its reveal listener.
-fn click_reveal(runtime: &mut Runtime, ui: &mut Ui<Variable>) {
+fn click_reveal(runtime: &mut Runtime, ui: &mut Ui) {
     ui.pointer(runtime, PointerEvent::Pressed([10., 1.]))
         .unwrap();
     ui.pointer(runtime, PointerEvent::Released([10., 1.]))
@@ -685,18 +685,13 @@ impl TextMeasure for WrappedMeasure {
         ])
     }
 }
-fn measured_slot(ui: &Ui<MeasuredList>, key: usize) -> Bounds {
+fn measured_slot(ui: &Ui, key: usize) -> Bounds {
     ui.elements()
         .find(|e| e.key == Some(&key.into()))
         .unwrap()
         .bounds
 }
-fn settle_measured(
-    r: &mut Runtime,
-    ui: &mut Ui<MeasuredList>,
-    size: [f32; 2],
-    measure: &mut WrappedMeasure,
-) {
+fn settle_measured(r: &mut Runtime, ui: &mut Ui, size: [f32; 2], measure: &mut WrappedMeasure) {
     for frame in 0..30 {
         ui.prepare(r, size, measure).unwrap();
         if !ui.needs_prepare(r).unwrap() {
@@ -940,7 +935,7 @@ impl View for RowViews {
         }
     }
 }
-fn row_views(rows: Option<VirtualRows>) -> (Runtime, Ui<RowViews>, Rc<Cell<usize>>) {
+fn row_views(rows: Option<VirtualRows>) -> (Runtime, Ui, Rc<Cell<usize>>) {
     let evaluations = Rc::new(Cell::new(0));
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {

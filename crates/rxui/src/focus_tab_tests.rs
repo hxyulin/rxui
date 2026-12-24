@@ -1,15 +1,15 @@
 use crate::FixedMeasure as Measure;
 use crate::*;
-fn keyed<T: View>(ui: &Ui<T>, key: &str) -> ElementId {
+fn keyed(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
         .id
 }
-fn prepare<T: View>(r: &mut Runtime, ui: &mut Ui<T>) {
+fn prepare(r: &mut Runtime, ui: &mut Ui) {
     ui.prepare(r, [640., 400.], &mut Measure).unwrap();
 }
-fn activate<T: View>(r: &mut Runtime, ui: &mut Ui<T>, key: &str) {
+fn activate(r: &mut Runtime, ui: &mut Ui, key: &str) {
     let id = keyed(ui, key);
     assert!(
         ui.semantic_action(r, SemanticAction::Activate(id), &mut Measure)
@@ -17,7 +17,7 @@ fn activate<T: View>(r: &mut Runtime, ui: &mut Ui<T>, key: &str) {
     );
     prepare(r, ui);
 }
-fn key<T: View>(r: &mut Runtime, ui: &mut Ui<T>, key: KeyboardKey) -> InputResult {
+fn key(r: &mut Runtime, ui: &mut Ui, key: KeyboardKey) -> InputResult {
     ui.key(
         r,
         KeyEvent {
@@ -200,7 +200,7 @@ impl View for Page {
     }
 }
 
-fn setup(policy: TabContentPolicy) -> (Runtime, Entity<Page>, Ui<Page>) {
+fn setup(policy: TabContentPolicy) -> (Runtime, Entity<Page>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         let docs = (0..3)
@@ -225,7 +225,7 @@ fn setup(policy: TabContentPolicy) -> (Runtime, Entity<Page>, Ui<Page>) {
     prepare(&mut r, &mut ui);
     (r, e, ui)
 }
-fn header(ui: &Ui<Page>, name: &str) -> ElementId {
+fn header(ui: &Ui, name: &str) -> ElementId {
     ui.semantics()
         .find(|s| s.role == SemanticRole::Tab && s.label == Some(name))
         .unwrap()
@@ -927,7 +927,7 @@ impl View for Late {
         root.children(self.dialog.clone())
     }
 }
-fn late() -> (Runtime, Entity<Late>, Ui<Late>) {
+fn late() -> (Runtime, Entity<Late>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         cx.new(|_| Late {
@@ -947,7 +947,7 @@ fn late() -> (Runtime, Entity<Late>, Ui<Late>) {
     (r, e, ui)
 }
 /// Runs a button's listener and leaves its request for the next preparation.
-fn click(r: &mut Runtime, ui: &mut Ui<Late>, key: &str) {
+fn click(r: &mut Runtime, ui: &mut Ui, key: &str) {
     let id = keyed(ui, key);
     ui.semantic_action(r, SemanticAction::Activate(id), &mut Measure)
         .unwrap();
@@ -1020,7 +1020,7 @@ fn focus_request_ends_when_its_element_mounts_disabled_inert_or_hidden() {
 #[test]
 fn later_user_focus_ends_a_request_but_the_requesting_press_does_not() {
     let (mut r, _, mut ui) = late();
-    let center = |ui: &Ui<Late>, key: &str| {
+    let center = |ui: &Ui, key: &str| {
         let b = ui.element(keyed(ui, key)).unwrap().bounds;
         [b.x + b.width / 2., b.y + b.height / 2.]
     };

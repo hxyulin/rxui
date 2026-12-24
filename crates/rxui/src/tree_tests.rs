@@ -257,7 +257,7 @@ impl View for Demo {
         .fill_height()
     }
 }
-fn setup(count: usize) -> (Runtime, Entity<Demo>, Ui<Demo>) {
+fn setup(count: usize) -> (Runtime, Entity<Demo>, Ui) {
     let mut r = Runtime::new();
     let root = r.update(|cx| {
         cx.new(|_| {
@@ -278,18 +278,18 @@ fn setup(count: usize) -> (Runtime, Entity<Demo>, Ui<Demo>) {
     ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
     (r, root, ui)
 }
-fn tree(ui: &Ui<Demo>) -> SemanticNode<'_> {
+fn tree(ui: &Ui) -> SemanticNode<'_> {
     ui.semantics()
         .find(|n| n.role == SemanticRole::Tree)
         .unwrap()
 }
-fn item(ui: &Ui<Demo>, name: &str) -> ElementId {
+fn item(ui: &Ui, name: &str) -> ElementId {
     ui.semantics()
         .find(|n| n.role == SemanticRole::TreeItem && n.label == Some(name))
         .unwrap()
         .id
 }
-fn key(r: &mut Runtime, ui: &mut Ui<Demo>, key: KeyboardKey) {
+fn key(r: &mut Runtime, ui: &mut Ui, key: KeyboardKey) {
     ui.key(
         r,
         KeyEvent {
@@ -303,7 +303,7 @@ fn key(r: &mut Runtime, ui: &mut Ui<Demo>, key: KeyboardKey) {
     .unwrap();
     ui.prepare(r, [200., 100.], &mut Measure).unwrap();
 }
-fn scroll(r: &mut Runtime, ui: &mut Ui<Demo>, y: f32) {
+fn scroll(r: &mut Runtime, ui: &mut Ui, y: f32) {
     let target = ui.semantics().find(|n| n.scroll_range[1] > 0.).unwrap().id;
     ui.semantic_action(
         r,
@@ -591,7 +591,7 @@ fn passive_row_pointer_focus_and_semantic_capability_guards() {
             > 0.
     );
 }
-fn press(r: &mut Runtime, ui: &mut Ui<Demo>, name: &str, x: f32, modifiers: Modifiers) {
+fn press(r: &mut Runtime, ui: &mut Ui, name: &str, x: f32, modifiers: Modifiers) {
     let bounds = ui
         .elements()
         .find(|n| n.id == item(ui, name))

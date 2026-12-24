@@ -7,7 +7,7 @@ impl View for Page {
     }
 }
 use crate::FixedMeasure as Measure;
-fn setup(element: Element) -> (Runtime, Entity<Page>, Ui<Page>) {
+fn setup(element: Element) -> (Runtime, Entity<Page>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| cx.new(|_| Page(element)));
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
@@ -15,7 +15,7 @@ fn setup(element: Element) -> (Runtime, Entity<Page>, Ui<Page>) {
         .unwrap();
     (runtime, root, ui)
 }
-fn keyed<'a, T: View>(ui: &'a Ui<T>, key: &str) -> ElementInfo<'a> {
+fn keyed<'a>(ui: &'a Ui, key: &str) -> ElementInfo<'a> {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()

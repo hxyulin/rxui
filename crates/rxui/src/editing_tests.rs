@@ -92,7 +92,7 @@ impl View for Form {
         column().children(fields)
     }
 }
-fn setup(value: &str, policy: Policy) -> (Runtime, Entity<Form>, Ui<Form>, Measure) {
+fn setup(value: &str, policy: Policy) -> (Runtime, Entity<Form>, Ui, Measure) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {
         cx.new(|_| Form {
@@ -113,28 +113,23 @@ fn setup(value: &str, policy: Policy) -> (Runtime, Entity<Form>, Ui<Form>, Measu
     ui.focus_next(false);
     (runtime, root, ui, measure)
 }
-fn input_id(ui: &Ui<Form>) -> ElementId {
+fn input_id(ui: &Ui) -> ElementId {
     ui.elements()
         .find(|e| e.kind == ElementType::TextInput)
         .unwrap()
         .id
 }
-fn insert(ui: &mut Ui<Form>, runtime: &mut Runtime, measure: &mut Measure, text: &str) {
+fn insert(ui: &mut Ui, runtime: &mut Runtime, measure: &mut Measure, text: &str) {
     ui.text_input(runtime, TextInputEvent::Insert(text.into()), measure)
         .unwrap();
 }
 fn value(runtime: &mut Runtime, root: &Entity<Form>) -> String {
     runtime.update(|cx| root.read(cx).value.clone())
 }
-fn edit(
-    ui: &mut Ui<Form>,
-    runtime: &mut Runtime,
-    measure: &mut Measure,
-    event: TextInputEvent,
-) -> bool {
+fn edit(ui: &mut Ui, runtime: &mut Runtime, measure: &mut Measure, event: TextInputEvent) -> bool {
     ui.text_input(runtime, event, measure).unwrap()
 }
-fn info(ui: &Ui<Form>) -> TextInputInfo {
+fn info(ui: &Ui) -> TextInputInfo {
     ui.text_input_info(ui.focused_element().unwrap()).unwrap()
 }
 #[test]
@@ -857,7 +852,7 @@ impl View for Doc {
             .child(button("Other").key("other"))
     }
 }
-fn doc_setup<M: TextMeasure>(text: &str, mut measure: M) -> (Runtime, Entity<Doc>, Ui<Doc>, M) {
+fn doc_setup<M: TextMeasure>(text: &str, mut measure: M) -> (Runtime, Entity<Doc>, Ui, M) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| {
         cx.new(|_| Doc {
@@ -873,7 +868,7 @@ fn doc_setup<M: TextMeasure>(text: &str, mut measure: M) -> (Runtime, Entity<Doc
         .unwrap();
     (runtime, root, ui, measure)
 }
-fn keyed<T: View>(ui: &Ui<T>, key: &str) -> ElementId {
+fn keyed(ui: &Ui, key: &str) -> ElementId {
     let key = Key::from(key);
     ui.elements().find(|e| e.key == Some(&key)).unwrap().id
 }
@@ -883,7 +878,7 @@ fn doc_text(runtime: &mut Runtime, root: &Entity<Doc>) -> String {
 fn movement(movement: TextMovement, extend: bool) -> TextInputEvent {
     TextInputEvent::Move { movement, extend }
 }
-fn caret<T: View>(ui: &Ui<T>) -> usize {
+fn caret(ui: &Ui) -> usize {
     ui.text_input_info(ui.focused_element().unwrap())
         .unwrap()
         .selection
@@ -983,8 +978,8 @@ fn vertical_movement_keeps_the_goal_column_and_line_edges_stay_on_the_line() {
     fn check<M: TextMeasure>(measure: M, geometry: bool) {
         let text = "abcdef\nab\nabcdef";
         let (mut r, _, mut ui, mut m) = doc_setup(text, measure);
-        let mut send = |ui: &mut Ui<Doc>, event| ui.text_input(&mut r, event, &mut m).unwrap();
-        let range = |ui: &Ui<Doc>| {
+        let mut send = |ui: &mut Ui, event| ui.text_input(&mut r, event, &mut m).unwrap();
+        let range = |ui: &Ui| {
             ui.text_input_info(keyed(ui, "area"))
                 .unwrap()
                 .selection
@@ -1062,7 +1057,7 @@ fn text_area_clicks_select_words_and_paragraphs() {
     let (mut r, root, mut ui, mut m) = doc_setup("one two\nthree four\nfive", LineMeasure);
     let b = ui.element(keyed(&ui, "area")).unwrap().content_bounds;
     let at = |column: f32, line: f32| [b.x + column * 10. + 2., b.y + line * 20. + 10.];
-    let mut click = |ui: &mut Ui<Doc>, point, count| {
+    let mut click = |ui: &mut Ui, point, count| {
         ui.pointer_with_text_clicks(&mut r, PointerEvent::Pressed(point), &mut m, false, count)
             .unwrap();
         ui.pointer_with_text_clicks(&mut r, PointerEvent::Released(point), &mut m, false, 1)

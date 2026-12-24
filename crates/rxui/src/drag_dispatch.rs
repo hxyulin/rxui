@@ -84,7 +84,7 @@ impl State {
         true
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     fn drag_properties(&self, id: ElementId) -> Option<&Properties> {
         self.nodes.get(&id)?.element.input.as_ref()?.drag.as_deref()
     }

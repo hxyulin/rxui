@@ -241,7 +241,7 @@ fn cancels(event: HostInput<'_>) -> bool {
     }
 }
 
-impl<F> Host<F> {
+impl Host<'_> {
     fn clear_dock_previews(
         &mut self,
         cx: &mut NativeContext<'_, Wake>,
@@ -283,7 +283,7 @@ impl<F> Host<F> {
                 .map_or(1., |w| w.scale_factor());
             window
                 .input
-                .cancel_primary(&mut self.runtime, ui.as_mut(), painter, scale)?;
+                .cancel_primary(&mut self.runtime, ui, painter, scale)?;
         }
         Ok(())
     }
@@ -339,7 +339,11 @@ impl<F> Host<F> {
         }
         let mut allowed = false;
         if let Some((destination, position)) = destination {
-            let session = self.windows[&source].ui.as_ref().unwrap().dock_session();
+            let session = self.windows[&source]
+                .ui
+                .as_ref()
+                .unwrap()
+                .dock_drag_session();
             if let Some(window) = self
                 .windows
                 .get_mut(&destination)
@@ -351,7 +355,7 @@ impl<F> Host<F> {
                 let point = [position[0] as f32, position[1] as f32];
                 allowed = session
                     .as_ref()
-                    .is_some_and(|session| ui.allows_external_dock(session, point));
+                    .is_some_and(|session| ui.external_dock_preview(session, point).is_some());
                 let changed = ui.native_dock_preview(
                     session.map(|session| (session, [position[0] as f32, position[1] as f32])),
                     false,
@@ -412,7 +416,7 @@ impl<F> Host<F> {
                     .ui
                     .as_mut()
                     .unwrap()
-                    .arm_dock_release()
+                    .prepare_external_dock_release()
             {
                 self.cancel_docking(cx)?;
                 return Ok(None);
@@ -438,7 +442,7 @@ impl<F> Host<F> {
                 .windows
                 .get_mut(&id)
                 .and_then(|w| w.ui.as_mut())
-                .and_then(|ui| ui.take_dock_session());
+                .and_then(|ui| ui.take_dock_drag_session());
             trace(format_args!(
                 "source release completed token={} route={route:?}",
                 token.is_some()
@@ -455,7 +459,7 @@ impl<F> Host<F> {
                     (&mut window.ui, &mut self.painter, cx.window(destination))
             {
                 ui.prepare_input(&mut self.runtime, native.metrics(), painter)?;
-                ui.drop_dock_session(&mut self.runtime, token, point)?;
+                ui.drop_external_dock(&mut self.runtime, token, point)?;
                 cx.request_redraw(destination).map_err(native_error)?;
             }
         } else if primary(event, ElementState::Pressed)

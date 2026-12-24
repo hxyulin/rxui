@@ -273,7 +273,7 @@ fn dropped(busy: Duration, gap: Option<Duration>, interval: Duration) -> u32 {
     late.max(intervals(busy).floor()) as u32
 }
 
-impl<T: View> Ui<T> {
+impl Ui {
     /// Collects what the inspector shows as owned data, whether it is open or not.
     /// `point` is a position in the window, for [`Inspection::pointer_target`].
     ///
@@ -346,7 +346,7 @@ impl<T: View> Ui<T> {
 }
 /// What the devtools connection needs besides [`Ui::inspect`].
 #[cfg(all(feature = "native", unix))]
-impl<T: View> Ui<T> {
+impl Ui {
     /// Records frame times without the inspector and keeps the last `kept`.
     pub(crate) fn record_frames(&mut self, kept: usize) {
         let (work, evaluations) = (self.work(), self.stats.component_evaluations);
@@ -385,7 +385,7 @@ impl<T: View> Ui<T> {
             };
             Some((node.mounted.as_ref()?.mount_id(), component.view_name()))
         });
-        std::iter::once((self.owner.id(), std::any::type_name::<T>()))
+        std::iter::once((self.owner.mount_id(), self.root_name))
             .chain(nodes)
             .filter(|(mount, _)| runtime.inner.frame_requested(*mount))
             .collect()

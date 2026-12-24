@@ -211,7 +211,7 @@ fn scrolling_and_adding_or_removing_an_element_reuse_unrelated_nodes() {
     });
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
     let mut cache = AccessKitTree::new();
-    let mut built = |ui: &Ui<Screen>| {
+    let mut built = |ui: &Ui| {
         let before = cache.stats().built_nodes;
         assert!(cache.update(ui, "Test", 1.).unwrap().is_some());
         cache.stats().built_nodes - before

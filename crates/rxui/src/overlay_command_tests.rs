@@ -6,16 +6,16 @@ impl TextMeasure for Measure {
         Ok([r.text.len() as f32 * 7., 18.])
     }
 }
-fn prepare<T: View>(r: &mut Runtime, ui: &mut Ui<T>) {
+fn prepare(r: &mut Runtime, ui: &mut Ui) {
     ui.prepare(r, [400., 300.], &mut Measure).unwrap();
 }
-fn id<T: View>(ui: &Ui<T>, key: &str) -> ElementId {
+fn id(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
         .id
 }
-fn center<T: View>(ui: &Ui<T>, key: &str) -> [f32; 2] {
+fn center(ui: &Ui, key: &str) -> [f32; 2] {
     let b = ui.element(id(ui, key)).unwrap().bounds;
     [b.x + b.width / 2., b.y + b.height / 2.]
 }
@@ -79,7 +79,7 @@ impl View for Commands {
             .child(button("Outside").key("outside"))
     }
 }
-fn commands() -> (Runtime, Entity<Commands>, Ui<Commands>) {
+fn commands() -> (Runtime, Entity<Commands>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         cx.set_keymap(Keymap::new().bind::<Run>(Shortcut::primary("k")));
@@ -342,7 +342,7 @@ impl View for OverlayPage {
         root
     }
 }
-fn overlays() -> (Runtime, Entity<OverlayPage>, Ui<OverlayPage>) {
+fn overlays() -> (Runtime, Entity<OverlayPage>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| cx.new(|_| OverlayPage::default()));
     let mut ui = Ui::new(&mut r, e.clone()).unwrap();

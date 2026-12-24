@@ -392,8 +392,8 @@ cargo test -p rxui --features rendering painting::tests --locked -- --ignored
 
 Cargo reads profiles only from the application's own workspace, so RXUI cannot set
 them. This profile makes a small native application 31% smaller, 9.0 instead of 13.0 MB
-on macOS. A clean build takes 34 instead of 21 seconds, and a rebuild after an edit 13
-instead of 4:
+on macOS. A clean build takes 34 instead of 21 seconds, and a rebuild after an edit 10
+instead of 0.5:
 
 ```toml
 [profile.release]

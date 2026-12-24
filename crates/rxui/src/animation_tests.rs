@@ -11,20 +11,20 @@ fn ms(v: u64) -> Duration {
     Duration::from_millis(v)
 }
 /// Starts the frame at `time` and prepares, as a host does for one redraw.
-fn frame<T: View>(r: &mut Runtime, ui: &mut Ui<T>, time: u64) {
+fn frame(r: &mut Runtime, ui: &mut Ui, time: u64) {
     r.begin_frame(ms(time));
     ui.prepare(r, [400., 300.], &mut Measure).unwrap();
 }
-fn find<T: View>(ui: &Ui<T>, key: &str) -> ElementId {
+fn find(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
         .id
 }
-fn background<T: View>(ui: &Ui<T>, key: &str) -> Color {
+fn background(ui: &Ui, key: &str) -> Color {
     ui.element(find(ui, key)).unwrap().paint.background.unwrap()
 }
-fn center<T: View>(ui: &Ui<T>, key: &str) -> [f32; 2] {
+fn center(ui: &Ui, key: &str) -> [f32; 2] {
     let b = ui.element(find(ui, key)).unwrap().bounds;
     [b.x + b.width / 2., b.y + b.height / 2.]
 }
@@ -68,7 +68,7 @@ impl View for Buttons {
         page
     }
 }
-fn buttons(view: Buttons) -> (Runtime, Entity<Buttons>, Ui<Buttons>) {
+fn buttons(view: Buttons) -> (Runtime, Entity<Buttons>, Ui) {
     let mut r = Runtime::new();
     let root = r.update(|cx| cx.new(|_| view));
     let mut ui = Ui::new(&mut r, root.clone()).unwrap();
@@ -211,7 +211,7 @@ fn theme_switches_crossfade_plain_containers_and_controls() {
     });
     let (dark, light) = (Theme::dark(), Theme::light());
     assert_eq!(background(&ui, "page"), dark.palette().surface);
-    let text = |ui: &Ui<Buttons>| ui.element(find(ui, "target")).unwrap().color;
+    let text = |ui: &Ui| ui.element(find(ui, "target")).unwrap().color;
     assert!(ui.set_theme(light.clone()).unwrap());
     frame(&mut r, &mut ui, 2000);
     assert_eq!(background(&ui, "page"), dark.palette().surface);
@@ -236,7 +236,7 @@ fn focus_rings_fade_in_and_disappear_immediately() {
     let id = find(&ui, "target");
     assert!(ui.focus(id));
     frame(&mut r, &mut ui, 1016);
-    let focus = |ui: &Ui<Buttons>| ui.element(id).unwrap().paint.focus_color[3];
+    let focus = |ui: &Ui| ui.element(id).unwrap().paint.focus_color[3];
     assert!(ui.element(id).unwrap().focused);
     assert_eq!(focus(&ui), 0.);
     frame(&mut r, &mut ui, 1066);
@@ -272,7 +272,7 @@ fn focus_rings_fade_in_when_keyboard_input_reveals_pointer_focus() {
     };
     ui.key(&mut r, key).unwrap();
     frame(&mut r, &mut ui, 1216);
-    let focus = |ui: &Ui<Buttons>| ui.element(id).unwrap().paint.focus_color[3];
+    let focus = |ui: &Ui| ui.element(id).unwrap().paint.focus_color[3];
     assert!(ui.element(id).unwrap().focus_visible);
     assert_eq!(focus(&ui), 0.);
     frame(&mut r, &mut ui, 1266);
@@ -309,7 +309,7 @@ fn animated_values_evaluate_only_while_moving() {
     });
     let mut ui = Ui::new(&mut r, root.clone()).unwrap();
     frame(&mut r, &mut ui, 1000);
-    let width = |ui: &Ui<Drawer>| ui.element(find(ui, "drawer")).unwrap().bounds.width;
+    let width = |ui: &Ui| ui.element(find(ui, "drawer")).unwrap().bounds.width;
     // The first evaluation starts at its target.
     assert_eq!(width(&ui), 100.);
     assert!(!r.animation_frame_requested());
@@ -383,7 +383,7 @@ impl View for Menu {
     }
 }
 #[cfg(feature = "rendering")]
-fn menu(modal: bool) -> (Runtime, Entity<Menu>, Ui<Menu>) {
+fn menu(modal: bool) -> (Runtime, Entity<Menu>, Ui) {
     let mut r = Runtime::new();
     let root = r.update(|cx| {
         cx.new(|_| Menu {
@@ -399,7 +399,7 @@ fn menu(modal: bool) -> (Runtime, Entity<Menu>, Ui<Menu>) {
 }
 /// Composition opacity and layer offset of the overlay root containing `key`.
 #[cfg(feature = "rendering")]
-fn layer<T: View>(ui: &Ui<T>, key: &str) -> Option<(f32, [f32; 2])> {
+fn layer(ui: &Ui, key: &str) -> Option<(f32, [f32; 2])> {
     let mut id = find(ui, key);
     loop {
         let (parent, opacity) = ui.composition_node(id)?;
@@ -410,7 +410,7 @@ fn layer<T: View>(ui: &Ui<T>, key: &str) -> Option<(f32, [f32; 2])> {
     }
 }
 #[cfg(feature = "rendering")]
-fn open_menu(r: &mut Runtime, ui: &mut Ui<Menu>, root: &Entity<Menu>, time: u64) {
+fn open_menu(r: &mut Runtime, ui: &mut Ui, root: &Entity<Menu>, time: u64) {
     r.update(|cx| root.update(cx, |m, _| m.open = true));
     frame(r, ui, time);
 }
@@ -590,7 +590,7 @@ fn changes_prepared_between_frames_start_at_the_next_frame() {
     frame(&mut r, &mut ui, 1000);
     r.update(|cx| drawer.update(cx, |d, _| d.open = true));
     ui.prepare(&mut r, [400., 300.], &mut Measure).unwrap();
-    let width = |ui: &Ui<Drawer>| ui.element(find(ui, "drawer")).unwrap().bounds.width;
+    let width = |ui: &Ui| ui.element(find(ui, "drawer")).unwrap().bounds.width;
     assert_eq!(width(&ui), 100.);
     assert!(r.animation_frame_requested());
     frame(&mut r, &mut ui, 9000);

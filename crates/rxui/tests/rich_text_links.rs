@@ -86,18 +86,13 @@ impl TextMeasure for Measure {
         Ok(Some(rects))
     }
 }
-fn keyed<T: View>(ui: &Ui<T>, key: &str) -> ElementId {
+fn keyed(ui: &Ui, key: &str) -> ElementId {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
         .id
 }
-fn press_key<T: View>(
-    r: &mut Runtime,
-    ui: &mut Ui<T>,
-    key: KeyboardKey,
-    repeat: bool,
-) -> InputResult {
+fn press_key(r: &mut Runtime, ui: &mut Ui, key: KeyboardKey, repeat: bool) -> InputResult {
     ui.key(
         r,
         KeyEvent {
@@ -158,7 +153,7 @@ impl View for Doc {
             .child(button("After").key("after"))
     }
 }
-fn setup(doc: Doc) -> (Runtime, Entity<Doc>, Ui<Doc>, Measure) {
+fn setup(doc: Doc) -> (Runtime, Entity<Doc>, Ui, Measure) {
     let mut runtime = Runtime::new();
     let entity = runtime.update(|cx| cx.new(|_| doc));
     let mut ui = Ui::new(&mut runtime, entity.clone()).unwrap();
@@ -168,7 +163,7 @@ fn setup(doc: Doc) -> (Runtime, Entity<Doc>, Ui<Doc>, Measure) {
     (runtime, entity, ui, measure)
 }
 /// Window point over the byte at `offset` of the rich text's first line.
-fn over<T: View>(ui: &Ui<T>, offset: usize) -> [f32; 2] {
+fn over(ui: &Ui, offset: usize) -> [f32; 2] {
     let content = ui.element(keyed(ui, "doc")).unwrap().content_bounds;
     [content.x + offset as f32 * 10. + 5., content.y + 10.]
 }

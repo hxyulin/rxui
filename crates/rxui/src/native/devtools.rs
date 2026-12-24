@@ -4,8 +4,7 @@
 //! Nothing here runs unless the process starts with `RXUI_DEVTOOLS=1`. Threads of their
 //! own talk to the clients. The UI thread only runs their short jobs, one per wake.
 use super::{
-    AppContext, ApplicationError, Handler, Host, HostInput, HostedWindow, NativeContext, Wake,
-    record_mounts,
+    ApplicationError, Handler, Host, HostInput, HostedWindow, NativeContext, Wake, record_mounts,
 };
 use rxui_host::{
     WindowContext,
@@ -77,14 +76,14 @@ impl Devtools {
         }
     }
 }
-struct Hosted<'a, 'b, F> {
-    host: &'a mut Host<F>,
+struct Hosted<'a, 'b, 'h> {
+    host: &'a mut Host<'h>,
     cx: &'a mut NativeContext<'b, Wake>,
     /// For the state that jobs need while the host is borrowed.
     requests: &'a mut FrameRequests,
     result: Result<(), ApplicationError>,
 }
-impl<F> Hosted<'_, '_, F> {
+impl Hosted<'_, '_, '_> {
     fn try_update(&mut self, id: NativeWindowId) -> Result<(), ApplicationError> {
         let Self { host, cx, .. } = self;
         // Views and effects that change each other forever stay dirty; `wait` says so.
@@ -105,7 +104,7 @@ impl<F> Hosted<'_, '_, F> {
             if !ui.prepare_input(&mut host.runtime, native.metrics(), painter)? {
                 return Ok(());
             }
-            record_mounts(&host.commands, window.life.id, ui.as_ref());
+            record_mounts(&host.commands, window.life.id, ui);
             // The window still has to show this layout.
             cx.request_redraw(id)
                 .map_err(|error| ApplicationError::Native(Box::new(error)))?;
@@ -113,7 +112,7 @@ impl<F> Hosted<'_, '_, F> {
         Ok(())
     }
 }
-impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Access for Hosted<'_, '_, F> {
+impl Access for Hosted<'_, '_, '_> {
     fn parts(&mut self) -> Parts<'_> {
         Parts {
             runtime: &mut self.host.runtime,
@@ -135,7 +134,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Access for 
         if self.result.is_err() || self.cx.window(id).is_none() {
             return;
         }
-        let open = |host: &Host<F>| {
+        let open = |host: &Host<'_>| {
             let window = host.windows.get(&id);
             window.is_some_and(|window| !window.life.closing.get())
         };
@@ -150,7 +149,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Access for 
         };
     }
 }
-impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Host<F> {
+impl Host<'_> {
     /// Runs one job of a client. A failing listener is an error of the application, as
     /// it is for native input.
     pub(super) fn run_devtools_job(

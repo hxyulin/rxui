@@ -29,7 +29,7 @@ impl State {
         !self.pending.is_empty()
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     fn text_client_properties(&self, id: ElementId) -> Option<&TextClient> {
         let node = self.nodes.get(&id)?;
         if node.editor.is_some() {

@@ -3,10 +3,10 @@ use crate::*;
 use rxui_draw::wgpu;
 
 /// Prepares and paints one frame into a linear RGBA8 target, returning its pixels.
-pub(super) fn render<T: View>(
+pub(super) fn render(
     graphics: &GraphicsContext,
     runtime: &mut Runtime,
-    ui: &mut Ui<T>,
+    ui: &mut Ui,
     painter: &mut UiPainter,
     size: [u32; 2],
 ) -> Vec<u8> {

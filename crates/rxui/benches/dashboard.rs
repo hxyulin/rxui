@@ -788,7 +788,7 @@ struct Bench {
 }
 struct Live {
     runtime: Runtime,
-    ui: Ui<Dashboard>,
+    ui: Ui,
     root: Entity<Dashboard>,
     viewport: [f32; 2],
 }

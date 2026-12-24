@@ -30,7 +30,7 @@ impl ElementInfo<'_> {
     }
 }
 
-impl<T: View> Ui<T> {
+impl Ui {
     /// Interactive elements that are partly or fully cut off by an ancestor or the
     /// viewport, in tree order. Content that a scroll area can bring into view is
     /// not listed, even while it is scrolled away.

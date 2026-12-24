@@ -3,7 +3,7 @@
 use crate::*;
 
 use crate::FixedMeasure as Measure;
-fn center<T: View>(ui: &Ui<T>, key: &str) -> [f32; 2] {
+fn center(ui: &Ui, key: &str) -> [f32; 2] {
     let b = ui
         .elements()
         .find(|e| e.key == Some(&Key::from(key)))
@@ -11,7 +11,7 @@ fn center<T: View>(ui: &Ui<T>, key: &str) -> [f32; 2] {
         .bounds;
     [b.x + b.width / 2., b.y + b.height / 2.]
 }
-fn ring<T: View>(ui: &Ui<T>, key: &str) -> bool {
+fn ring(ui: &Ui, key: &str) -> bool {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()

@@ -147,7 +147,8 @@ impl View for Counter {
 
 struct App {
     runtime: Runtime,
-    ui: Option<Ui<Counter>>,
+    root: Option<Entity<Counter>>,
+    ui: Option<Ui>,
     painter: Option<UiPainter>,
     window: Option<WindowId>,
     input: WindowInput,
@@ -156,6 +157,7 @@ impl Default for App {
     fn default() -> Self {
         Self {
             runtime: Runtime::new(),
+            root: None,
             ui: None,
             painter: None,
             window: None,
@@ -182,7 +184,8 @@ impl Handler for App {
                         proxy,
                     })
                 });
-                self.ui = Some(Ui::new(&mut self.runtime, root)?);
+                self.ui = Some(Ui::new(&mut self.runtime, root.clone())?);
+                self.root = Some(root);
             }
             self.window = Some(
                 cx.create_window(
@@ -242,22 +245,18 @@ impl Handler for App {
         cx: &mut NativeContext<'_, Completion>,
         message: Completion,
     ) -> Result<(), Self::Error> {
-        let Some(ui) = &self.ui else {
+        let Some(root) = &self.root else {
             return Ok(());
         };
-        // Resolve the weak UI target on the UI thread. Superseded/cancelled results
-        // have no mutation effect and never replace newer application data.
-        let owner = ui.entity().downgrade();
+        // Superseded/cancelled results have no mutation effect and never replace newer
+        // application data.
         let changed = self.runtime.update(|cx| {
-            let Some(entity) = owner.upgrade() else {
-                return false;
-            };
             let accept = {
-                let state = entity.read(cx);
+                let state = root.read(cx);
                 state.loading && state.request == message.request
             };
             if accept {
-                entity.update(cx, |this, _| {
+                root.update(cx, |this, _| {
                     this.loaded = Some(message.value);
                     this.loading = false;
                 });

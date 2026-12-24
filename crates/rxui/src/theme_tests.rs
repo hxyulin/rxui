@@ -16,7 +16,7 @@ impl TextMeasure for Measure {
         ])
     }
 }
-fn mount(element: Element) -> (Runtime, Entity<Static>, Ui<Static>) {
+fn mount(element: Element) -> (Runtime, Entity<Static>, Ui) {
     let mut runtime = Runtime::new();
     let root = runtime.update(|cx| cx.new(|_| Static(element)));
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
@@ -24,7 +24,7 @@ fn mount(element: Element) -> (Runtime, Entity<Static>, Ui<Static>) {
         .unwrap();
     (runtime, root, ui)
 }
-fn keyed<'a, T: View>(ui: &'a Ui<T>, key: &str) -> ElementInfo<'a> {
+fn keyed<'a>(ui: &'a Ui, key: &str) -> ElementInfo<'a> {
     ui.elements()
         .find(|e| e.key == Some(&Key::from(key)))
         .unwrap()
@@ -1067,7 +1067,7 @@ fn modal_scrim_and_raised_borders_follow_the_theme_and_keep_their_defaults() {
         }
     }
     // The scrim, and the outlines of the popover and dialog surfaces.
-    let paints = |ui: &Ui<Page>| {
+    let paints = |ui: &Ui| {
         let background = |key| keyed(ui, key).paint.background;
         let edges: Vec<_> = ui
             .elements()

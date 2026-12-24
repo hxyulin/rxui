@@ -45,7 +45,7 @@ impl ScrollMove {
 fn clamp(offset: [f32; 2], range: [f32; 2]) -> [f32; 2] {
     [offset[0].clamp(0., range[0]), offset[1].clamp(0., range[1])]
 }
-impl<T: View> Ui<T> {
+impl Ui {
     /// Timing of a smooth scroll of container `id`, when its behavior, the theme and
     /// the frame clock allow one.
     fn smooth_timing(&self, id: ElementId) -> Option<Timing> {

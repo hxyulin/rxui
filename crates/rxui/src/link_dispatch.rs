@@ -58,7 +58,7 @@ pub struct LinkInfo<'a> {
     pub active_color: Option<Color>,
 }
 
-impl<T: View> Ui<T> {
+impl Ui {
     /// Rich text content of an element with at least one non-empty link.
     pub(super) fn rich_links(&self, id: ElementId) -> Option<&crate::typography::RichText> {
         match &self.nodes.get(&id)?.element.kind {

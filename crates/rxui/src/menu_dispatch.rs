@@ -25,7 +25,7 @@ pub(super) fn is_context_menu_key(event: &KeyEvent) -> bool {
         _ => false,
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     fn open_menu(&self) -> Option<Scope> {
         let mut id = self.focused?;
         let menu = loop {

@@ -64,7 +64,7 @@ impl View for Page {
         }
     }
 }
-fn setup(count: usize, mode: u8) -> (Runtime, Ui<Page>, Entity<Page>) {
+fn setup(count: usize, mode: u8) -> (Runtime, Ui, Entity<Page>) {
     let mut r = Runtime::new();
     r.begin_frame(Duration::ZERO);
     let root = r.update(|cx| {

@@ -1,5 +1,5 @@
 use crate::{
-    Bounds, ElementId, TextMeasure, TextRequest, TextWidth, Ui, UiError, View,
+    Bounds, ElementId, TextMeasure, TextRequest, TextWidth, Ui, UiError,
     id::IdMap,
     ui::{VisibleContent, VisibleText},
 };
@@ -330,8 +330,8 @@ fn raster_phase(origin: [f32; 2], scale: f32) -> [f32; 2] {
 /// Phase-only movement must not upload every retained offscreen row. Keep its
 /// old prepared phase until its ink can reach the clip; allow a pixel of fringe
 /// for phase quantization and the coverage filter. Layout changes still prepare.
-fn text_ink_visible<T: View>(
-    ui: &Ui<T>,
+fn text_ink_visible(
+    ui: &Ui,
     id: ElementId,
     resource: &TextResource,
     origin: [f32; 2],
@@ -595,7 +595,7 @@ impl UiPainter {
     /// Whether the placement's last preparation omitted glyphs under atlas pressure.
     /// Partial text remains drawable. Custom hosts should pace another preparation
     /// and redraw while this is true, allowing obsolete texts/GPU leases to retire.
-    pub fn text_atlas_full<T: View>(&self, ui: &Ui<T>) -> bool {
+    pub fn text_atlas_full(&self, ui: &Ui) -> bool {
         self.passes.get(&ui.tree_id()).is_some_and(|p| p.atlas_full)
     }
     /// Prepares pipelines and changed text resources for this layout/device/DPI.
@@ -603,9 +603,9 @@ impl UiPainter {
     /// A changed layout, raster density or fractional pixel origin prepares a replacement.
     /// Also prepares cropped opacity layers for this destination format/scale.
     /// Layer storage is reused; contents are recorded by [`Self::compose`].
-    pub fn prepare<T: View>(
+    pub fn prepare(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         format: &RenderFormat,
         raster_scale: f32,
     ) -> Result<(), UiError> {
@@ -625,9 +625,9 @@ impl UiPainter {
         }
         Ok(())
     }
-    fn prepare_placement<T: View>(
+    fn prepare_placement(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         format: &RenderFormat,
         raster_scale: f32,
     ) -> Result<(), UiError> {
@@ -661,11 +661,7 @@ impl UiPainter {
         self.passes.insert(ui.tree_id(), pass);
         Ok(())
     }
-    fn prepare_texts<T: View>(
-        &mut self,
-        ui: &Ui<T>,
-        raster_scale: f32,
-    ) -> Result<TextPass, UiError> {
+    fn prepare_texts(&mut self, ui: &Ui, raster_scale: f32) -> Result<TextPass, UiError> {
         profiling::scope!("rxui::prepare_texts");
         self.texts
             .retain(|id, _| !ui.owns_element(*id) || ui.contains_element(*id));
@@ -860,9 +856,9 @@ impl UiPainter {
             atlas_full,
         })
     }
-    fn prepare_customs<T: View>(
+    fn prepare_customs(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         format: &RenderFormat,
         raster_scale: f32,
         ids: &[ElementId],
@@ -916,9 +912,9 @@ impl UiPainter {
         }
         Ok(())
     }
-    fn prepare_images<T: View>(
+    fn prepare_images(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         format: &RenderFormat,
         ids: &[ElementId],
     ) -> Result<(), UiError> {
@@ -1017,12 +1013,7 @@ impl UiPainter {
     /// their prepared resources and independently visible descendants are retained.
     /// Returns [`UiError::CompositionRequired`] for opacity below one; use
     /// [`Self::compose`] to record isolated groups before opening the destination pass.
-    pub fn paint<T: View>(
-        &mut self,
-        ui: &Ui<T>,
-        pass: &mut RenderPass<'_>,
-        scale: f32,
-    ) -> Result<(), UiError> {
+    pub fn paint(&mut self, ui: &Ui, pass: &mut RenderPass<'_>, scale: f32) -> Result<(), UiError> {
         profiling::scope!("rxui::UiPainter::paint");
         if ui.needs_composition() {
             return Err(UiError::CompositionRequired);
@@ -1030,7 +1021,7 @@ impl UiPainter {
         self.validate_resources(ui, scale)?;
         self.paint_scope(ui, pass, scale, composition::PaintScope::default())
     }
-    fn validate_resources<T: View>(&self, ui: &Ui<T>, scale: f32) -> Result<(), UiError> {
+    fn validate_resources(&self, ui: &Ui, scale: f32) -> Result<(), UiError> {
         if !ui.is_prepared() || !scale.is_finite() || scale <= 0. {
             return Err(UiError::InvalidGeometry);
         }
@@ -1169,9 +1160,9 @@ impl UiPainter {
                     || shadow_origin.is_some_and(|origin| visible(text_ink_at(ink, origin)))
             })
     }
-    fn paint_scope<T: View>(
+    fn paint_scope(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         pass: &mut RenderPass<'_>,
         scale: f32,
         scope: composition::PaintScope<'_>,
@@ -1194,9 +1185,9 @@ impl UiPainter {
         }
         Ok(())
     }
-    fn paint_placement<T: View>(
+    fn paint_placement(
         &mut self,
-        ui: &Ui<T>,
+        ui: &Ui,
         pass: &mut RenderPass<'_>,
         scale: f32,
         scope: composition::PaintScope<'_>,
@@ -1829,7 +1820,7 @@ impl UiPainter {
     }
     /// Releases this placement's cached text, images and layers without disturbing other windows using
     /// the same painter. Previously recorded resources retain GPU completion leases.
-    pub fn forget<T: View>(&mut self, ui: &Ui<T>) {
+    pub fn forget(&mut self, ui: &Ui) {
         self.texts.retain(|id, _| !ui.owns_element(*id));
         self.gradients.retain(|id, _| !ui.owns_element(*id));
         self.image_placements.retain(|id, _| !ui.owns_element(*id));
@@ -2331,6 +2322,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::View;
     use crate::{IntoElement, Runtime, ViewContext, column, label};
     use rxui_draw::{FramebufferOptions, wgpu};
 
@@ -2622,7 +2614,7 @@ mod tests {
             graphics: &GraphicsContext,
             target: &mut rxui_draw::Framebuffer,
             painter: &mut UiPainter,
-            ui: &Ui<Fields>,
+            ui: &Ui,
             area: Bounds,
         ) -> usize {
             let texture = target.color_texture().unwrap().clone();
@@ -2712,7 +2704,7 @@ mod tests {
             ui.prepare(&mut runtime, [256., 320.], &mut painter)
                 .unwrap();
             painter.prepare(&ui, &format, 1.).unwrap();
-            let id = |ui: &Ui<Fields>, key: &str| {
+            let id = |ui: &Ui, key: &str| {
                 let key = crate::Key::from(key);
                 ui.elements().find(|e| e.key == Some(&key)).unwrap().id
             };
@@ -2725,7 +2717,7 @@ mod tests {
                 .len();
             assert!(lines >= 3, "the area wraps: {lines} lines");
             assert!(ui.focus(notes));
-            let mut send = |ui: &mut Ui<Fields>, movement| {
+            let mut send = |ui: &mut Ui, movement| {
                 ui.text_input(
                     &mut runtime,
                     TextInputEvent::Move {
@@ -2893,7 +2885,7 @@ mod tests {
                 .id;
             assert!(ui.focus(id));
             // Compares every query against one unchunked buffer of the same text.
-            let compare = |ui: &Ui<Doc>, painter: &mut UiPainter| {
+            let compare = |ui: &Ui, painter: &mut UiPainter| {
                 let info = ui.element(id).unwrap();
                 let value = info.text.unwrap().to_owned();
                 let request = TextRequest {
@@ -3002,7 +2994,7 @@ mod tests {
             // Edits at a chunk boundary, joining chunks and inserting many lines.
             let boundary = painter.texts[&id].chunks.as_ref().unwrap().list[1].start;
             let mut select =
-                |ui: &mut Ui<Doc>, painter: &mut UiPainter, range: std::ops::Range<usize>| {
+                |ui: &mut Ui, painter: &mut UiPainter, range: std::ops::Range<usize>| {
                     let revision = ui.semantic_node(id).unwrap().text_revision;
                     ui.semantic_action(
                         &mut runtime,

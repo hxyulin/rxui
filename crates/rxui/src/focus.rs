@@ -246,7 +246,7 @@ pub(super) struct TabAnchor {
     key: Key,
     panel: bool,
 }
-impl<T: View> Ui<T> {
+impl Ui {
     pub(super) fn queue_focus_notifications(&mut self) {
         let mut path = Vec::new();
         let mut current = self.focused.filter(|_| self.active);

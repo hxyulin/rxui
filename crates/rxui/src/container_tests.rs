@@ -5,13 +5,13 @@ use std::{
     time::Duration,
 };
 
-fn prepare<T: View>(runtime: &mut Runtime, ui: &mut Ui<T>, size: [f32; 2]) {
+fn prepare(runtime: &mut Runtime, ui: &mut Ui, size: [f32; 2]) {
     ui.prepare(runtime, size, &mut FixedMeasure).unwrap();
 }
-fn find<'a, T: View>(ui: &'a Ui<T>, key: &str) -> Option<ElementInfo<'a>> {
+fn find<'a>(ui: &'a Ui, key: &str) -> Option<ElementInfo<'a>> {
     ui.elements().find(|e| e.key == Some(&Key::from(key)))
 }
-fn width<T: View>(ui: &Ui<T>, key: &str) -> f32 {
+fn width(ui: &Ui, key: &str) -> f32 {
     find(ui, key)
         .unwrap_or_else(|| panic!("no element {key}"))
         .bounds
@@ -94,7 +94,7 @@ type Cx<'a> = ViewContext<'a, Fixture>;
 struct Harness {
     runtime: Runtime,
     root: Entity<Fixture>,
-    ui: Ui<Fixture>,
+    ui: Ui,
     size: [f32; 2],
 }
 impl Harness {

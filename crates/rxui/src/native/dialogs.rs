@@ -612,7 +612,7 @@ fn panic_message(panic: Box<dyn std::any::Any + Send>) -> DialogError {
             .unwrap_or_else(|| "native dialog backend panicked".into()),
     )
 }
-impl<F> Host<F> {
+impl Host<'_> {
     /// Starts native UI outside all entity leases. A dedicated sleeping waiter is
     /// independent of cancellable task pools, retaining the parent even if host
     /// teardown fails. Native dialogs already own platform UI/COM resources.

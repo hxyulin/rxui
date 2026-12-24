@@ -10,7 +10,7 @@ impl View for Page {
 }
 pub(super) fn prepare(
     runtime: &mut Runtime,
-    ui: &mut Ui<Page>,
+    ui: &mut Ui,
     painter: &mut UiPainter,
     format: &RenderFormat,
 ) {

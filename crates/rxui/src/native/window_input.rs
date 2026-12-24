@@ -1,11 +1,11 @@
 //! Winit window event translation shared by `Application` and custom hosts.
 use super::{
-    ClickTracker, HostedUi, deletion_input, input_button, input_modifiers, keyboard_key,
-    native_cursor, physical_key, standard_shortcut,
+    ClickTracker, deletion_input, input_button, input_modifiers, keyboard_key, native_cursor,
+    physical_key, standard_shortcut,
 };
 use crate::{
     Bounds, CommandId, CommandStatus, ElementId, KeyEvent, PointerButton, PointerButtons,
-    PointerEvent, Runtime, TextInputEvent, TextMovement, Ui, UiError, UiPainter, View,
+    PointerEvent, Runtime, TextInputEvent, TextMovement, Ui, UiError, UiPainter,
 };
 use rxui_host::{
     WindowMetrics,
@@ -30,7 +30,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 /// ```no_run
 /// # use rxui::{UiError, UiPainter, WindowInput, prelude::*};
 /// # use rxui::host::{WindowMetrics, winit::{event::WindowEvent, window::Window}};
-/// # fn host<T: View>(runtime: &mut Runtime, ui: &mut Ui<T>, painter: &mut UiPainter,
+/// # fn host(runtime: &mut Runtime, ui: &mut Ui, painter: &mut UiPainter,
 /// #     input: &mut WindowInput, window: &Window, metrics: WindowMetrics, event: WindowEvent)
 /// #     -> Result<(), UiError> {
 /// let result = input.handle(runtime, ui, painter, metrics, &event)?;
@@ -186,15 +186,14 @@ impl WindowInput {
         ]
     }
     /// Prepares stale geometry at the window's logical size, then routes `event`.
-    pub fn handle<T: View>(
+    pub fn handle(
         &mut self,
         runtime: &mut Runtime,
-        ui: &mut Ui<T>,
+        ui: &mut Ui,
         painter: &mut UiPainter,
         metrics: WindowMetrics,
         event: &WindowEvent,
     ) -> Result<WindowInputResult, UiError> {
-        let ui: &mut dyn HostedUi = ui;
         ui.prepare_input(runtime, metrics, painter)?;
         let event = HostInput::from(event);
         let (mut changed, mut prevented) = self.key(runtime, ui, event)?;
@@ -203,7 +202,7 @@ impl WindowInput {
             let status = if repeat && Self::lifecycle(id) {
                 CommandStatus::Disabled
             } else {
-                ui.dispatch_command(runtime, id)?
+                ui.dispatch_command_id(runtime, id)?
             };
             prevented = status != CommandStatus::Unhandled;
             changed |= status == CommandStatus::Handled;
@@ -223,13 +222,55 @@ impl WindowInput {
     /// and starts a pending window move from a press on a window drag region (a
     /// double press toggles maximization instead). Call it after input, within the
     /// same event callback, and after each preparation.
-    pub fn sync_window<T: View>(
+    pub fn sync_window(
         &mut self,
-        ui: &mut Ui<T>,
+        ui: &mut Ui,
         painter: &mut UiPainter,
         window: &Window,
     ) -> Result<(), UiError> {
-        self.sync(ui, painter, window)
+        match self.window_drag.take() {
+            Some(2) => window.set_maximized(!window.is_maximized()),
+            // A failed move (no button held, unsupported backend) is not an error.
+            Some(_) => drop(window.drag_window()),
+            None => {}
+        }
+        let cursor = ui.cursor();
+        if self.cursor_icon != Some(cursor) {
+            if let Some(icon) = native_cursor(cursor) {
+                window.set_cursor(icon);
+            }
+            self.cursor_icon = Some(cursor);
+        }
+        self.pointer
+            .borrow_mut()
+            .sync(window, cursor == crate::Cursor::Hidden);
+        // Password inputs keep IME disabled; they take committed text only. Text
+        // input clients enable it like editable inputs.
+        let focus = ui.accepts_ime().then(|| ui.focused_element()).flatten();
+        let reset_revision = ui.ime_reset_revision();
+        if focus != self.ime_focus || reset_revision != self.ime_reset_revision {
+            self.ime_reset_revision = reset_revision;
+            if self.ime_allowed {
+                window.set_ime_allowed(false);
+                #[cfg(target_os = "macos")]
+                discard_marked_text(window);
+            }
+            self.ime_focus = focus;
+            self.ime_allowed = focus.is_some();
+            window.set_ime_allowed(self.ime_allowed);
+            self.ime_area = None;
+        }
+        if self.ime_allowed
+            && let Some(area) = ui.ime_cursor_area(painter)?
+            && self.ime_area != Some(area)
+        {
+            window.set_ime_cursor_area(
+                LogicalPosition::new(area.x as f64, area.y as f64),
+                LogicalSize::new(area.width as f64, area.height as f64),
+            );
+            self.ime_area = Some(area);
+        }
+        Ok(())
     }
 
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
@@ -242,7 +283,7 @@ impl WindowInput {
     pub(super) fn cancel_primary(
         &mut self,
         runtime: &mut Runtime,
-        ui: &mut dyn HostedUi,
+        ui: &mut Ui,
         painter: &mut UiPainter,
         scale: f64,
     ) -> Result<(), UiError> {
@@ -250,7 +291,7 @@ impl WindowInput {
         self.buttons.set(PointerButton::Primary, false);
         self.clicks = ClickTracker::default();
         let release = if held {
-            ui.pointer(
+            ui.pointer_with_text_clicks(
                 runtime,
                 PointerEvent::CancelledUp {
                     position: self.cursor_position(scale),
@@ -264,7 +305,8 @@ impl WindowInput {
         } else {
             Ok(false)
         };
-        let cancel = ui.pointer(runtime, PointerEvent::Cancelled, painter, false, 1);
+        let cancel =
+            ui.pointer_with_text_clicks(runtime, PointerEvent::Cancelled, painter, false, 1);
         release?;
         cancel?;
         Ok(())
@@ -278,7 +320,7 @@ impl WindowInput {
     pub(super) fn key(
         &mut self,
         runtime: &mut Runtime,
-        ui: &mut dyn HostedUi,
+        ui: &mut Ui,
         event: HostInput<'_>,
     ) -> Result<(bool, bool), UiError> {
         let HostInput::Key(event) = event else {
@@ -363,7 +405,7 @@ impl WindowInput {
     pub(super) fn event(
         &mut self,
         runtime: &mut Runtime,
-        ui: &mut dyn HostedUi,
+        ui: &mut Ui,
         painter: &mut UiPainter,
         scale: f64,
         event: HostInput<'_>,
@@ -387,7 +429,7 @@ impl WindowInput {
                 self.cursor = [position.x, position.y];
                 let position = self.cursor_position(scale);
                 self.clicks.motion(position);
-                changed = ui.pointer(
+                changed = ui.pointer_with_text_clicks(
                     runtime,
                     PointerEvent::Motion {
                         position,
@@ -399,7 +441,8 @@ impl WindowInput {
                 )?;
             }
             WindowEvent::CursorLeft { .. } => {
-                changed = ui.pointer(runtime, PointerEvent::Left, painter, false, 1)?
+                changed =
+                    ui.pointer_with_text_clicks(runtime, PointerEvent::Left, painter, false, 1)?
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let Some(button) = input_button(*button) else {
@@ -437,7 +480,7 @@ impl WindowInput {
                         modifiers,
                     }
                 };
-                changed = ui.pointer(runtime, event, painter, extend, count)?;
+                changed = ui.pointer_with_text_clicks(runtime, event, painter, extend, count)?;
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 // Wheel steps may animate; trackpad pixel deltas are already smooth.
@@ -453,7 +496,9 @@ impl WindowInput {
                     ),
                 };
                 let position = self.cursor_position(scale);
-                changed = ui.wheel(runtime, position, delta, modifiers, source)?;
+                changed = ui
+                    .wheel_with_source(runtime, position, delta, modifiers, source)?
+                    .changed;
             }
             WindowEvent::Focused(active) => {
                 let mut first_error = None;
@@ -472,7 +517,7 @@ impl WindowInput {
                     }
                     for button in PointerButton::ALL {
                         if buttons.contains(button) {
-                            released(ui.pointer(
+                            released(ui.pointer_with_text_clicks(
                                 runtime,
                                 PointerEvent::CancelledUp {
                                     position: self.cursor_position(scale),
@@ -485,10 +530,16 @@ impl WindowInput {
                             ));
                         }
                     }
-                    released(ui.pointer(runtime, PointerEvent::Cancelled, painter, false, 1));
+                    released(ui.pointer_with_text_clicks(
+                        runtime,
+                        PointerEvent::Cancelled,
+                        painter,
+                        false,
+                        1,
+                    ));
                 }
                 self.active = *active;
-                changed |= ui.active(*active);
+                changed |= ui.set_active(*active);
                 if let Some(error) = first_error {
                     return Err(error);
                 }
@@ -515,7 +566,7 @@ impl WindowInput {
     fn key_default(
         &mut self,
         runtime: &mut Runtime,
-        ui: &mut dyn HostedUi,
+        ui: &mut Ui,
         painter: &mut UiPainter,
         event: KeyStroke<'_>,
     ) -> Result<bool, UiError> {
@@ -596,7 +647,7 @@ impl WindowInput {
             if let Some(input) = input {
                 changed |= ui.text_input(runtime, input, painter)?;
             }
-        } else if ui.has_text_client_focus() {
+        } else if ui.focused_text_client().is_some() {
             // A text input client handles editing keys in its key listeners;
             // only the produced text and Escape's IME cancellation remain.
             let input = match event.logical {
@@ -613,60 +664,9 @@ impl WindowInput {
         } else if !event.repeat
             && matches!(event.logical, Key::Named(NamedKey::Enter | NamedKey::Space))
         {
-            changed |= ui.activate(runtime)?;
+            changed |= ui.activate_focused(runtime)?;
         }
         Ok(changed)
-    }
-    /// Cursor icon and IME state; see [`Self::sync_window`].
-    pub(super) fn sync(
-        &mut self,
-        ui: &mut dyn HostedUi,
-        painter: &mut UiPainter,
-        window: &Window,
-    ) -> Result<(), UiError> {
-        match self.window_drag.take() {
-            Some(2) => window.set_maximized(!window.is_maximized()),
-            // A failed move (no button held, unsupported backend) is not an error.
-            Some(_) => drop(window.drag_window()),
-            None => {}
-        }
-        let cursor = ui.cursor_icon();
-        if self.cursor_icon != Some(cursor) {
-            if let Some(icon) = native_cursor(cursor) {
-                window.set_cursor(icon);
-            }
-            self.cursor_icon = Some(cursor);
-        }
-        self.pointer
-            .borrow_mut()
-            .sync(window, cursor == crate::Cursor::Hidden);
-        // Password inputs keep IME disabled; they take committed text only. Text
-        // input clients enable it like editable inputs.
-        let focus = ui.accepts_ime().then(|| ui.focused_element()).flatten();
-        let reset_revision = ui.ime_reset_revision();
-        if focus != self.ime_focus || reset_revision != self.ime_reset_revision {
-            self.ime_reset_revision = reset_revision;
-            if self.ime_allowed {
-                window.set_ime_allowed(false);
-                #[cfg(target_os = "macos")]
-                discard_marked_text(window);
-            }
-            self.ime_focus = focus;
-            self.ime_allowed = focus.is_some();
-            window.set_ime_allowed(self.ime_allowed);
-            self.ime_area = None;
-        }
-        if self.ime_allowed
-            && let Some(area) = ui.ime_area(painter)?
-            && self.ime_area != Some(area)
-        {
-            window.set_ime_cursor_area(
-                LogicalPosition::new(area.x as f64, area.y as f64),
-                LogicalSize::new(area.width as f64, area.height as f64),
-            );
-            self.ime_area = Some(area);
-        }
-        Ok(())
     }
 }
 
@@ -724,6 +724,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::View;
     use rxui_draw::GraphicsContext;
     use rxui_host::winit::{
         dpi::PhysicalSize,
@@ -884,7 +885,7 @@ mod tests {
         assert!(!input.active);
         assert!(input.pressed_keys.is_empty());
         assert!(!input.buttons.any());
-        assert!(!ui.active(false));
+        assert!(!ui.set_active(false));
     }
     #[test]
     fn held_inputs_release_once_and_synthetic_presses_do_not_rearm() {

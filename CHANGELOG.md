@@ -78,6 +78,11 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- `Ui` and `ComposedUi` no longer have a type parameter for the root view. Write `Ui`
+  instead of `Ui<MyView>`, and drop `T: View` from functions that only pass a `Ui` on.
+  `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.
+  `TestUi::entity` and `WebApp::root` stay. After an edit to a view, a release build
+  takes 0.5 instead of 3.8 seconds, or 0.8 instead of 21 with eight types of window.
 - **Breaking:** a scroll container shrinks to the space its flex parent has along the
   scrolling axis, instead of growing to its content and leaving nothing to scroll.
   Fixed sizes and an explicit `flex_shrink` stay as they are.

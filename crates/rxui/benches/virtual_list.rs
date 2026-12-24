@@ -33,7 +33,7 @@ impl TextMeasure for Measure {
 fn height(i: usize) -> f32 {
     20. + 8. * (i % 3) as f32
 }
-fn setup(count: usize, variable: bool) -> (Runtime, Ui<Rows>) {
+fn setup(count: usize, variable: bool) -> (Runtime, Entity<Rows>, Ui) {
     let mut r = Runtime::new();
     let root = r.update(|cx| {
         cx.new(|_| Rows {
@@ -43,9 +43,9 @@ fn setup(count: usize, variable: bool) -> (Runtime, Ui<Rows>) {
             variable: variable.then(|| (0..count).map(|i| (i, height(i))).collect()),
         })
     });
-    let mut ui = Ui::new(&mut r, root).unwrap();
+    let mut ui = Ui::new(&mut r, root.clone()).unwrap();
     ui.prepare(&mut r, [800., 600.], &mut Measure).unwrap();
-    (r, ui)
+    (r, root, ui)
 }
 fn run(name: &str, count: usize, nodes: usize, mut operation: impl FnMut()) {
     for _ in 0..20 {
@@ -63,8 +63,8 @@ fn run(name: &str, count: usize, nodes: usize, mut operation: impl FnMut()) {
     println!("{name},{count},{nodes},{:.3},{:.3}", times[25], times[47]);
 }
 /// Initial, idle, row-crossing and within-row preparation, prefixed for variable rows.
-fn scrolling(prefix: &str, count: usize, variable: bool) -> (Runtime, Ui<Rows>, usize) {
-    let (mut r, mut ui) = setup(count, variable);
+fn scrolling(prefix: &str, count: usize, variable: bool) -> (Runtime, Entity<Rows>, Ui, usize) {
+    let (mut r, root, mut ui) = setup(count, variable);
     let nodes = ui.elements().count();
     assert!(nodes < 60);
     run(&format!("{prefix}initial_prepare"), count, nodes, || {
@@ -94,7 +94,7 @@ fn scrolling(prefix: &str, count: usize, variable: bool) -> (Runtime, Ui<Rows>, 
     });
     assert_eq!(ui.stats().measurements, stats.measurements);
     assert_eq!(ui.stats().layout_passes, stats.layout_passes);
-    (r, ui, nodes)
+    (r, root, ui, nodes)
 }
 fn measured(count: usize) {
     let setup = || {
@@ -145,11 +145,10 @@ fn main() {
         scrolling("", count, false);
     }
     for count in [100, 10_000, 100_000] {
-        let (mut r, mut ui, nodes) = scrolling("variable_", count, true);
-        let root = ui.entity().clone();
+        let (mut r, root, mut ui, nodes) = scrolling("variable_", count, true);
         ui.scroll([20., 20.], [0., count as f32 * 14.]).unwrap();
         ui.prepare(&mut r, [800., 600.], &mut Measure).unwrap();
-        let viewport = |ui: &Ui<Rows>| {
+        let viewport = |ui: &Ui| {
             ui.semantics()
                 .find(|n| n.scroll_range[1] > 0.)
                 .unwrap()

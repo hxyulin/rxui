@@ -5,9 +5,10 @@ and Rust 1.100.1. Windows and Linux were not measured.
 
 - A clean build of a minimal native application takes 16 seconds in debug and 22 seconds
   in release.
-- After an edit to a view, a debug build takes 0.6 to 1.0 seconds.
-- After the same edit, a release build takes 3.8 seconds, plus 2.5 seconds for each
-  further type of window root view.
+- After an edit to a view, a debug build takes about 0.5 seconds and a release build
+  0.5 to 0.8 seconds. Before `Ui` lost its type parameter, the release build took 3.8
+  seconds, plus 2.5 seconds for each further type of window root view. See
+  [the change](#after-removing-the-type-parameter).
 - The minimal application is 13.0 MB. Thin LTO, one codegen unit and stripping bring it
   to 9.0 MB.
 
@@ -211,34 +212,32 @@ functions with the most code across the eight types:
 
 No single function dominates, so moving a few of them out gains little.
 
-### What moving `Ui<T>` out of the generic part would save
+### After removing the type parameter
 
-11,000 lines in 467 functions are in `impl<T: View> Ui<T>` blocks. They use `T` only
-through the `owner` field, in about 18 places. Child views already run through the
-object-safe `MountedView` trait, which has the mount identity, the dirty check and the
-evaluation. `Ui<T>` could keep `entity()` and wrap a part without generics.
+These numbers led to one change: `Ui` lost its type parameter and keeps its root view
+behind the trait that child views already use. `Application::run` boxes its closure, so
+the native host is not generic either. The rest of this report describes `Ui<T>` before
+the change.
 
-The `s` applications show the effect without a change to RXUI, because `Ui<T>`
-is then compiled once, outside the application.
+Applications like `r1` and `r8`, with 1 and 8 root view types, were built before and
+after the change on the same machine. The edit adds a button with a listener. Median
+of five runs, each within 4% of its median:
 
-| | Now | One root view type |
+| | Before | After |
 | --- | --- | --- |
-| View edit, one window, debug | 0.63 s | 0.54 s |
-| View edit, one window, release | 3.8 s | 1.05 s |
-| View edit, eight windows, release | 21.0 s | 1.15 s |
-| The same with thin LTO, one unit, `strip` | 44.8 s | 8.6 s |
-| Stripped size, one window | 10.5 MB | 10.7 MB |
-| Stripped size, eight windows | 12.7 MB | 10.9 MB |
-| The same with thin LTO and one unit | 10.3 MB | 9.5 MB |
-| LLVM IR lines in the application, one window | 372,000 | 125,000 |
+| View edit, one type, debug | 0.64 s | 0.46 s |
+| View edit, eight types, debug | 0.80 s | 0.51 s |
+| View edit, one type, release | 3.76 s | 0.53 s |
+| View edit, eight types, release | 20.8 s | 0.79 s |
+| Stripped release size, one type | 10.18 MB | 10.16 MB |
+| Stripped release size, eight types | 12.43 MB | 10.31 MB |
 
-An application with one window gains build time, but no size.
+With thin LTO, one codegen unit and `strip`, the same edit takes 10.0 instead of 12.4
+seconds with one type, median of three runs. LTO then works on the whole program, so
+most of the time remains.
 
-`Application::run` has a smaller copy of the problem. The native host is generic over
-the closure passed to `run`, about 72 KiB. A trial that boxed the closure in four lines
-reduced the release edit of `s1` from 1.05 to 0.53 seconds and the debug edit from
-0.54 to 0.45 seconds. Without the change to `Ui<T>` it saves about 0.1 seconds in
-release and 0.02 in debug.
+The `frame` and `dashboard` benchmarks were run twice for each version. Their medians
+differ by less than 1% on average, which is within the noise.
 
 ## Cost of each feature
 
@@ -298,4 +297,6 @@ Applications are far from the limit:
 
 At 0.15 MiB for each root view type, a debug build of this kind would reach 16 MiB
 at about 70 types. No measured release build comes near it, and none of its functions
-lacks a position. Compiling `Ui<T>` once would remove the cause.
+lacks a position.
+
+The tests no longer print the warning since `Ui` has no type parameter.

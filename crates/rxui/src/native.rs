@@ -1,8 +1,8 @@
 use crate::{
-    AccessKitTree, AppContext, Bounds, Color, ColorScheme, EffectCycle, ElementId, Entity,
-    FocusRingPolicy, PointerEvent, ReadContext, Runtime, SemanticAction, SpawnError,
-    SystemPreferences, TaskExecutor, TextInputEvent, TextMeasure, Theme, ThemeMode, ThemeSet,
-    ThreadPoolExecutor, Ui, UiError, UiPainter, View,
+    AccessKitTree, AppContext, Color, ColorScheme, EffectCycle, ElementId, Entity, FocusRingPolicy,
+    PointerEvent, ReadContext, Runtime, SemanticAction, SpawnError, SystemPreferences,
+    TaskExecutor, TextInputEvent, TextMeasure, Theme, ThemeMode, ThemeSet, ThreadPoolExecutor, Ui,
+    UiError, UiPainter, View,
 };
 #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
 mod dialogs;
@@ -18,7 +18,7 @@ pub use dialogs::{
 };
 #[cfg(all(feature = "desktop-services", not(target_arch = "wasm32")))]
 mod desktop;
-use crate::{CommandId, CommandInfo, CommandStatus};
+use crate::{CommandId, CommandStatus};
 #[cfg(all(feature = "desktop-services", not(target_arch = "wasm32")))]
 pub use desktop::{DesktopError, DesktopResult};
 use rxui_draw::{Frame, GraphicsContext, wgpu};
@@ -545,235 +545,8 @@ impl fmt::Debug for WindowHandle {
             .finish()
     }
 }
-trait HostedUi {
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn native_dock_source(&self) -> bool;
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn native_dock_feedback(&mut self, allowed: bool);
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn allows_external_dock(&self, session: &crate::DockDragSession, point: [f32; 2]) -> bool;
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn dock_session(&self) -> Option<crate::DockDragSession>;
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn arm_dock_release(&mut self) -> bool;
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn take_dock_session(&mut self) -> Option<crate::DockDragSession>;
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn native_dock_preview(
-        &mut self,
-        session: Option<(crate::DockDragSession, [f32; 2])>,
-        outside: bool,
-    ) -> bool;
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn drop_dock_session(
-        &mut self,
-        runtime: &mut Runtime,
-        session: crate::DockDragSession,
-        point: [f32; 2],
-    ) -> Result<(), UiError>;
-
-    fn set_theme(&mut self, theme: Theme) -> Result<bool, UiError>;
-    fn mounts(&self) -> Box<dyn Iterator<Item = crate::MountId> + '_>;
-    fn mount_revision(&self) -> u64;
-    fn is_animating(&self) -> bool;
-    fn text_atlas_full(&self, painter: &UiPainter) -> bool;
-    fn prepare(
-        &mut self,
-        runtime: &mut Runtime,
-        metrics: WindowMetrics,
-        painter: &mut UiPainter,
-        format: &rxui_draw::RenderFormat,
-    ) -> Result<(), UiError>;
-    fn compose(
-        &self,
-        painter: &mut UiPainter,
-        frame: &mut Frame<'_, 'static>,
-        scale: f32,
-        clear: wgpu::Color,
-    ) -> Result<(), UiError>;
-    fn key(
-        &mut self,
-        runtime: &mut Runtime,
-        event: crate::KeyEvent,
-    ) -> Result<crate::InputResult, UiError>;
-    fn cancel_alt_tap(&mut self);
-    fn command_info(&self, id: CommandId) -> Option<CommandInfo>;
-    fn dispatch_command(
-        &self,
-        runtime: &mut Runtime,
-        id: CommandId,
-    ) -> Result<CommandStatus, UiError>;
-    #[cfg(all(
-        feature = "native-menus",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    fn shortcut_command(&self, shortcut: &crate::Shortcut) -> Option<CommandId>;
-    fn command_text_input(
-        &mut self,
-        runtime: &mut Runtime,
-        event: TextInputEvent,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError>;
-    fn hit_test(&self, point: [f32; 2]) -> Option<ElementId>;
-    fn window_drag_region_at(&self, point: [f32; 2]) -> bool;
-    fn set_focus_ring_policy(&mut self, policy: FocusRingPolicy);
-    #[cfg(feature = "devtools")]
-    fn enable_inspector(&mut self);
-    #[cfg(feature = "devtools")]
-    fn wants_refresh_rate(&self) -> bool;
-    #[cfg(feature = "devtools")]
-    fn set_inspector_refresh_rate(&mut self, millihertz: u32);
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspect(&self) -> crate::Inspection;
-    #[cfg(all(feature = "devtools", unix))]
-    fn semantic_node(&self, id: ElementId) -> Option<crate::SemanticNode<'_>>;
-    #[cfg(all(feature = "devtools", unix))]
-    fn input_value(&self, id: ElementId) -> Option<(&str, bool)>;
-    #[cfg(all(feature = "devtools", unix))]
-    fn pointer_target(&self, point: [f32; 2]) -> Option<ElementId>;
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspector_covers(&self, point: [f32; 2]) -> bool;
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspector_scrolls(&self, point: [f32; 2]) -> bool;
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspector_keyboard(&self) -> bool;
-    #[cfg(all(feature = "devtools", unix))]
-    fn content_animating(&self) -> bool;
-    #[cfg(all(feature = "devtools", unix))]
-    fn frame_requests(&self, runtime: &Runtime) -> Vec<(crate::MountId, &'static str)>;
-    #[cfg(all(feature = "devtools", unix))]
-    fn record_frames(&mut self, kept: usize);
-    #[cfg(all(feature = "devtools", unix))]
-    fn pause_recording(&self, paused: bool);
-    #[cfg(all(feature = "devtools", unix))]
-    fn frames_since(&self, since: u64) -> (Vec<crate::FrameTimes>, u64);
-    #[cfg(all(feature = "devtools", unix))]
-    fn display_interval(&self) -> Duration;
-    #[cfg(all(feature = "devtools", unix))]
-    fn prepare_painter(
-        &self,
-        painter: &mut UiPainter,
-        format: &rxui_draw::RenderFormat,
-        scale: f32,
-    ) -> Result<(), UiError>;
-    fn cursor_icon(&self) -> crate::Cursor;
-    fn prepare_input(
-        &mut self,
-        runtime: &mut Runtime,
-        metrics: WindowMetrics,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError>;
-    fn pointer(
-        &mut self,
-        runtime: &mut Runtime,
-        event: PointerEvent,
-        painter: &mut UiPainter,
-        extend: bool,
-        click_count: u8,
-    ) -> Result<bool, UiError>;
-    fn text_input(
-        &mut self,
-        runtime: &mut Runtime,
-        event: TextInputEvent,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError>;
-    fn has_text_focus(&self) -> bool;
-    fn has_text_client_focus(&self) -> bool;
-    fn accepts_ime(&self) -> bool;
-    fn focused_element(&self) -> Option<ElementId>;
-    fn ime_reset_revision(&self) -> u64;
-    fn selected_text(&self) -> Option<String>;
-    fn ime_area(&mut self, painter: &mut UiPainter) -> Result<Option<Bounds>, UiError>;
-    fn active(&mut self, active: bool) -> bool;
-    fn raw_keyboard(&self) -> bool;
-    fn caret_visible(&mut self, visible: bool);
-
-    fn wheel(
-        &mut self,
-        runtime: &mut Runtime,
-        point: [f32; 2],
-        delta: [f32; 2],
-        modifiers: crate::Modifiers,
-        source: crate::WheelSource,
-    ) -> Result<bool, UiError>;
-    fn focus_next(&mut self, reverse: bool) -> bool;
-    fn activate(&mut self, runtime: &mut Runtime) -> Result<bool, UiError>;
-    fn invalidate_geometry(&mut self);
-    fn dirty(&self, runtime: &Runtime) -> Result<bool, crate::AccessError>;
-    fn forget(&self, painter: &mut UiPainter);
-    fn accessibility_update(
-        &self,
-        tree: &mut AccessKitTree,
-        title: &str,
-        metrics: WindowMetrics,
-    ) -> Result<Option<accesskit::TreeUpdate>, UiError>;
-    fn semantic_action(
-        &mut self,
-        runtime: &mut Runtime,
-        action: SemanticAction,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError>;
-}
-impl<T: View> HostedUi for Ui<T> {
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn native_dock_source(&self) -> bool {
-        self.native_dock_source()
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn native_dock_feedback(&mut self, allowed: bool) {
-        self.native_dock_feedback(allowed);
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn allows_external_dock(&self, session: &crate::DockDragSession, point: [f32; 2]) -> bool {
-        self.external_dock_preview(session, point).is_some()
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn dock_session(&self) -> Option<crate::DockDragSession> {
-        self.dock_drag_session()
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn arm_dock_release(&mut self) -> bool {
-        self.prepare_external_dock_release()
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn take_dock_session(&mut self) -> Option<crate::DockDragSession> {
-        self.take_dock_drag_session()
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn native_dock_preview(
-        &mut self,
-        session: Option<(crate::DockDragSession, [f32; 2])>,
-        outside: bool,
-    ) -> bool {
-        self.native_dock_preview(session, outside)
-    }
-    #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
-    fn drop_dock_session(
-        &mut self,
-        runtime: &mut Runtime,
-        session: crate::DockDragSession,
-        point: [f32; 2],
-    ) -> Result<(), UiError> {
-        self.drop_external_dock(runtime, session, point)?;
-        Ok(())
-    }
-
-    fn set_theme(&mut self, theme: Theme) -> Result<bool, UiError> {
-        self.set_theme(theme)
-    }
-    fn mounts(&self) -> Box<dyn Iterator<Item = crate::MountId> + '_> {
-        Box::new(self.mount_ids())
-    }
-    fn mount_revision(&self) -> u64 {
-        self.mount_revision()
-    }
-    fn is_animating(&self) -> bool {
-        self.is_animating()
-    }
-    fn text_atlas_full(&self, painter: &UiPainter) -> bool {
-        painter.text_atlas_full(self)
-    }
-    fn prepare(
+impl Ui {
+    fn prepare_window(
         &mut self,
         runtime: &mut Runtime,
         metrics: WindowMetrics,
@@ -784,7 +557,7 @@ impl<T: View> HostedUi for Ui<T> {
         self.prepare(runtime, [size.width as f32, size.height as f32], painter)?;
         painter.prepare(self, format, metrics.scale_factor() as f32)
     }
-    fn compose(
+    fn compose_window(
         &self,
         painter: &mut UiPainter,
         frame: &mut Frame<'_, 'static>,
@@ -796,126 +569,7 @@ impl<T: View> HostedUi for Ui<T> {
             ui.paint(&mut pass)
         })
     }
-    fn key(
-        &mut self,
-        runtime: &mut Runtime,
-        event: crate::KeyEvent,
-    ) -> Result<crate::InputResult, UiError> {
-        self.key(runtime, event)
-    }
-    fn cancel_alt_tap(&mut self) {
-        self.cancel_alt_tap();
-    }
-    fn command_info(&self, id: CommandId) -> Option<CommandInfo> {
-        self.native_command_info(id)
-    }
-    fn dispatch_command(
-        &self,
-        runtime: &mut Runtime,
-        id: CommandId,
-    ) -> Result<CommandStatus, UiError> {
-        self.dispatch_command_id(runtime, id)
-    }
-    #[cfg(all(
-        feature = "native-menus",
-        any(target_os = "macos", target_os = "windows")
-    ))]
-    fn shortcut_command(&self, shortcut: &crate::Shortcut) -> Option<CommandId> {
-        self.shortcut_command(shortcut)
-    }
-    fn command_text_input(
-        &mut self,
-        runtime: &mut Runtime,
-        event: TextInputEvent,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError> {
-        self.native_text_input(runtime, event, painter)
-    }
-    fn hit_test(&self, point: [f32; 2]) -> Option<ElementId> {
-        self.hit_test(point)
-    }
-    fn window_drag_region_at(&self, point: [f32; 2]) -> bool {
-        self.window_drag_region_at(point)
-    }
-    fn set_focus_ring_policy(&mut self, policy: FocusRingPolicy) {
-        self.set_focus_ring_policy(policy);
-    }
-    #[cfg(feature = "devtools")]
-    fn enable_inspector(&mut self) {
-        self.enable_inspector();
-    }
-    #[cfg(feature = "devtools")]
-    fn wants_refresh_rate(&self) -> bool {
-        self.wants_refresh_rate()
-    }
-    #[cfg(feature = "devtools")]
-    fn set_inspector_refresh_rate(&mut self, millihertz: u32) {
-        self.set_inspector_refresh_rate(millihertz);
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspect(&self) -> crate::Inspection {
-        self.inspect(None)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn semantic_node(&self, id: ElementId) -> Option<crate::SemanticNode<'_>> {
-        self.semantic_node(id)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn input_value(&self, id: ElementId) -> Option<(&str, bool)> {
-        self.input_value(id)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn pointer_target(&self, point: [f32; 2]) -> Option<ElementId> {
-        self.pointer_target(point)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspector_covers(&self, point: [f32; 2]) -> bool {
-        self.inspector_covers(point)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspector_scrolls(&self, point: [f32; 2]) -> bool {
-        self.inspector_scrolls(point)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn inspector_keyboard(&self) -> bool {
-        self.inspector_keyboard()
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn content_animating(&self) -> bool {
-        self.content_animating()
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn frame_requests(&self, runtime: &Runtime) -> Vec<(crate::MountId, &'static str)> {
-        self.frame_requests(runtime)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn record_frames(&mut self, kept: usize) {
-        self.record_frames(kept);
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn pause_recording(&self, paused: bool) {
-        self.pause_recording(paused);
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn frames_since(&self, since: u64) -> (Vec<crate::FrameTimes>, u64) {
-        self.frames_since(since)
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn display_interval(&self) -> Duration {
-        self.display_interval()
-    }
-    #[cfg(all(feature = "devtools", unix))]
-    fn prepare_painter(
-        &self,
-        painter: &mut UiPainter,
-        format: &rxui_draw::RenderFormat,
-        scale: f32,
-    ) -> Result<(), UiError> {
-        painter.prepare(self, format, scale)
-    }
-    fn cursor_icon(&self) -> crate::Cursor {
-        self.cursor()
-    }
+    /// Prepares if geometry-based input would use stale layout.
     fn prepare_input(
         &mut self,
         runtime: &mut Runtime,
@@ -929,118 +583,26 @@ impl<T: View> HostedUi for Ui<T> {
         }
         Ok(false)
     }
-    fn pointer(
-        &mut self,
-        runtime: &mut Runtime,
-        event: PointerEvent,
-        painter: &mut UiPainter,
-        extend: bool,
-        click_count: u8,
-    ) -> Result<bool, UiError> {
-        self.pointer_with_text_clicks(runtime, event, painter, extend, click_count)
-    }
-    fn text_input(
-        &mut self,
-        runtime: &mut Runtime,
-        event: TextInputEvent,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError> {
-        self.text_input(runtime, event, painter)
-    }
-    fn has_text_focus(&self) -> bool {
-        self.has_text_focus()
-    }
-    fn has_text_client_focus(&self) -> bool {
-        self.focused_text_client().is_some()
-    }
-    fn accepts_ime(&self) -> bool {
-        self.accepts_ime()
-    }
-    fn focused_element(&self) -> Option<ElementId> {
-        self.focused_element()
-    }
-    fn ime_reset_revision(&self) -> u64 {
-        self.ime_reset_revision()
-    }
-    fn selected_text(&self) -> Option<String> {
-        self.selected_text().map(str::to_owned)
-    }
-    fn ime_area(&mut self, painter: &mut UiPainter) -> Result<Option<Bounds>, UiError> {
-        self.ime_cursor_area(painter)
-    }
-    fn raw_keyboard(&self) -> bool {
-        self.raw_keyboard()
-    }
-    fn active(&mut self, active: bool) -> bool {
-        self.set_active(active)
-    }
-    fn caret_visible(&mut self, visible: bool) {
-        self.set_caret_visible(visible);
-    }
-
-    fn wheel(
-        &mut self,
-        runtime: &mut Runtime,
-        point: [f32; 2],
-        delta: [f32; 2],
-        modifiers: crate::Modifiers,
-        source: crate::WheelSource,
-    ) -> Result<bool, UiError> {
-        Ok(self
-            .wheel_with_source(runtime, point, delta, modifiers, source)?
-            .changed)
-    }
-    fn focus_next(&mut self, reverse: bool) -> bool {
-        self.focus_next(reverse)
-    }
-    fn activate(&mut self, runtime: &mut Runtime) -> Result<bool, UiError> {
-        self.activate_focused(runtime)
-    }
-    fn invalidate_geometry(&mut self) {
-        self.invalidate_geometry();
-    }
-    fn dirty(&self, runtime: &Runtime) -> Result<bool, crate::AccessError> {
-        self.needs_prepare(runtime)
-    }
-    fn forget(&self, painter: &mut UiPainter) {
-        painter.forget(self);
-    }
-    fn accessibility_update(
-        &self,
-        tree: &mut AccessKitTree,
-        title: &str,
-        metrics: WindowMetrics,
-    ) -> Result<Option<accesskit::TreeUpdate>, UiError> {
-        tree.update(self, title, metrics.scale_factor() as f32)
-    }
-    fn semantic_action(
-        &mut self,
-        runtime: &mut Runtime,
-        action: SemanticAction,
-        painter: &mut UiPainter,
-    ) -> Result<bool, UiError> {
-        self.semantic_action(runtime, action, painter)
-    }
 }
 // Collect separately from the native redraw sink so host scheduling can be tested
 // without constructing an event loop, GPU surface or accessibility adapter.
 fn dirty_windows<'a>(
     runtime: &Runtime,
     preparing: Option<NativeWindowId>,
-    windows: impl IntoIterator<Item = (NativeWindowId, bool, Option<&'a dyn HostedUi>)>,
+    windows: impl IntoIterator<Item = (NativeWindowId, bool, Option<&'a Ui>)>,
 ) -> Vec<NativeWindowId> {
     windows
         .into_iter()
         .filter(|(id, closing, ui)| {
             Some(*id) != preparing
                 && !closing
-                && ui.is_some_and(|ui| ui.dirty(runtime).unwrap_or(true))
+                && ui.is_some_and(|ui| ui.needs_prepare(runtime).unwrap_or(true))
         })
         .map(|(id, _, _)| id)
         .collect()
 }
 
-type Factory = dyn FnOnce(&mut Runtime) -> Result<Box<dyn HostedUi>, UiError>;
+type Factory = dyn FnOnce(&mut Runtime) -> Result<Ui, UiError>;
 enum Command {
     #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
     Dialog(u64),
@@ -1081,7 +643,7 @@ pub(crate) struct Commands {
     themes: RefCell<ThemeSet>,
     preferences: RefCell<SystemPreferences>,
 }
-fn record_mounts(commands: &Commands, window: WindowId, ui: &dyn HostedUi) {
+fn record_mounts(commands: &Commands, window: WindowId, ui: &Ui) {
     let mut records = commands.mount_records.borrow_mut();
     if records
         .get(&window)
@@ -1089,7 +651,7 @@ fn record_mounts(commands: &Commands, window: WindowId, ui: &dyn HostedUi) {
     {
         return;
     }
-    let ids: HashSet<_> = ui.mounts().collect();
+    let ids: HashSet<_> = ui.mount_ids().collect();
     let mut mounts = commands.mounts.borrow_mut();
     if let Some((_, previous)) = records.remove(&window) {
         for mount in previous {
@@ -1258,7 +820,7 @@ impl AppContext<'_> {
         commands.queue.borrow_mut().push_back(Command::Open {
             life: life.clone(),
             options: Box::new(options),
-            factory: Box::new(move |runtime| Ok(Box::new(Ui::new(runtime, root)?))),
+            factory: Box::new(move |runtime| Ui::new(runtime, root)),
         });
         Ok(WindowHandle { life })
     }
@@ -1928,6 +1490,10 @@ impl Application {
         self,
         initialize: impl FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>,
     ) -> Result<(), ApplicationError> {
+        // Boxed so that applications do not compile the host again.
+        self.run_host(Box::new(initialize))
+    }
+    fn run_host(self, initialize: Box<Initialize<'_>>) -> Result<(), ApplicationError> {
         self.theme.validate()?;
         for theme in [
             &self.themes.light,
@@ -2150,7 +1716,7 @@ impl ClickTracker {
 }
 struct HostedWindow {
     life: Rc<Life>,
-    ui: Option<Box<dyn HostedUi>>,
+    ui: Option<Ui>,
     factory: Option<Box<Factory>>,
     geometry_request: geometry::Request,
     geometry_pending: bool,
@@ -2219,7 +1785,8 @@ fn deliver_preferences(
     }
     true
 }
-struct Host<F> {
+type Initialize<'a> = dyn FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError> + 'a;
+struct Host<'a> {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
     docking: Option<docking::Docking>,
     focused_window: Option<NativeWindowId>,
@@ -2230,7 +1797,7 @@ struct Host<F> {
     menus: Option<menu_backend::Menus>,
     runtime: Runtime,
     commands: Rc<Commands>,
-    initialize: Option<F>,
+    initialize: Option<Box<Initialize<'a>>>,
     windows: HashMap<NativeWindowId, HostedWindow>,
     painter: Option<UiPainter>,
     fonts: Vec<Arc<[u8]>>,
@@ -2269,7 +1836,7 @@ struct Host<F> {
     /// Origin of animation frame times.
     started: Instant,
 }
-impl<F> Drop for Host<F> {
+impl Drop for Host<'_> {
     fn drop(&mut self) {
         // Platform adapters release hooks while their native windows still exist,
         // including run failures that bypass the normal exiting callback.
@@ -2287,7 +1854,7 @@ impl<F> Drop for Host<F> {
         }
     }
 }
-impl<F> Host<F> {
+impl Host<'_> {
     /// Re-reads preferences after an appearance change or activation. `hint` is
     /// winit's reported appearance for the event's window.
     fn refresh_preferences(&mut self, cx: &NativeContext<'_, Wake>, hint: Option<NativeTheme>) {
@@ -2338,13 +1905,13 @@ impl<F> Host<F> {
                 return Ok(CommandStatus::Unhandled);
             };
             if ui.prepare_input(&mut self.runtime, native.metrics(), painter)? {
-                record_mounts(&self.commands, window.life.id, ui.as_ref());
+                record_mounts(&self.commands, window.life.id, ui);
             }
-            let status = ui.dispatch_command(&mut self.runtime, command)?;
+            let status = ui.dispatch_command_id(&mut self.runtime, command)?;
             if status != CommandStatus::Unhandled {
                 return Ok(status);
             }
-            let Some(info) = ui.command_info(command) else {
+            let Some(info) = ui.native_command_info(command) else {
                 return Ok(CommandStatus::Unhandled);
             };
             if !info.enabled {
@@ -2353,10 +1920,10 @@ impl<F> Host<F> {
             use crate::standard_commands::*;
             let mut changed = false;
             if command == CommandId::of::<Copy>() || command == CommandId::of::<Cut>() {
-                if let Some(text) = ui.selected_text() {
+                if let Some(text) = ui.selected_text().map(str::to_owned) {
                     match self.commands.write_clipboard(text) {
                         Ok(()) if command == CommandId::of::<Cut>() => {
-                            changed = ui.command_text_input(
+                            changed = ui.native_text_input(
                                 &mut self.runtime,
                                 TextInputEvent::Insert(String::new()),
                                 painter,
@@ -2369,7 +1936,7 @@ impl<F> Host<F> {
             } else if command == CommandId::of::<Paste>() {
                 match self.commands.read_clipboard() {
                     Ok(text) => {
-                        changed = ui.command_text_input(
+                        changed = ui.native_text_input(
                             &mut self.runtime,
                             TextInputEvent::Paste(text),
                             painter,
@@ -2378,7 +1945,7 @@ impl<F> Host<F> {
                     Err(error) => eprintln!("RXUI clipboard: {error}"),
                 }
             } else if command == CommandId::of::<Undo>() || command == CommandId::of::<Redo>() {
-                changed = ui.command_text_input(
+                changed = ui.native_text_input(
                     &mut self.runtime,
                     if command == CommandId::of::<Undo>() {
                         TextInputEvent::Undo
@@ -2389,7 +1956,7 @@ impl<F> Host<F> {
                 )?;
             } else if command == CommandId::of::<SelectAll>() {
                 changed =
-                    ui.command_text_input(&mut self.runtime, TextInputEvent::SelectAll, painter)?;
+                    ui.native_text_input(&mut self.runtime, TextInputEvent::SelectAll, painter)?;
             } else if command == CommandId::of::<CloseWindow>() {
                 self.commands
                     .queue
@@ -2406,7 +1973,7 @@ impl<F> Host<F> {
             if changed {
                 window.caret_visible = true;
                 window.blink_at = Instant::now() + Duration::from_millis(500);
-                ui.caret_visible(true);
+                ui.set_caret_visible(true);
                 cx.request_redraw(id)
                     .map_err(|e| ApplicationError::Native(Box::new(e)))?;
             }
@@ -2464,16 +2031,16 @@ impl<F> Host<F> {
                 && ui.prepare_input(&mut self.runtime, native.metrics(), painter)?
                 && let Some(source) = source
             {
-                record_mounts(&self.commands, source, ui.as_ref());
+                record_mounts(&self.commands, source, ui);
             }
             let ui = id
                 .and_then(|id| self.windows.get(&id).filter(|w| !w.life.closing.get()))
-                .and_then(|w| w.ui.as_deref());
+                .and_then(|w| w.ui.as_ref());
             menus.update(
                 id,
                 |command| {
                     if let Some(ui) = ui {
-                        ui.command_info(command)
+                        ui.native_command_info(command)
                     } else {
                         self.runtime
                             .update(|cx| cx.query_application_command(command))
@@ -2495,7 +2062,7 @@ impl<F> Host<F> {
     fn sync_mounts(&self, id: NativeWindowId) {
         let window = &self.windows[&id];
         if let Some(ui) = &window.ui {
-            record_mounts(&self.commands, window.life.id, ui.as_ref());
+            record_mounts(&self.commands, window.life.id, ui);
         }
     }
     fn sync_text_platform(
@@ -2513,7 +2080,7 @@ impl<F> Host<F> {
             return Ok(());
         };
         if let Some(painter) = &mut self.painter {
-            window.input.sync(ui.as_mut(), painter, native.window())?;
+            window.input.sync_window(ui, painter, native.window())?;
         }
         self.sync_wakeup(cx, id)
     }
@@ -2531,7 +2098,7 @@ impl<F> Host<F> {
         };
         // Avoid walking placement mounts on the usual path with no view timers.
         let wakeup = self.runtime.next_wakeup().and_then(|_| {
-            ui.mounts()
+            ui.mount_ids()
                 .filter_map(|mount| self.runtime.mount_wakeup(mount))
                 .filter_map(|at| self.started.checked_add(at))
                 .min()
@@ -2578,12 +2145,12 @@ impl<F> Host<F> {
         };
         // CPU descriptions/layout/semantics progress even if a surface cannot render.
         if ui.prepare_input(&mut self.runtime, native.metrics(), painter)? {
-            record_mounts(&self.commands, window.life.id, ui.as_ref());
+            record_mounts(&self.commands, window.life.id, ui);
         }
-        if let Some(update) = ui.accessibility_update(
-            &mut window.accesskit,
+        if let Some(update) = window.accesskit.update(
+            ui,
             &native.window().title(),
-            native.metrics(),
+            native.metrics().scale_factor() as f32,
         )? {
             adapter.update_if_active(|| update);
         }
@@ -2607,9 +2174,9 @@ impl<F> Host<F> {
                 return Ok(());
             };
             if ui.prepare_input(&mut self.runtime, native.metrics(), painter)? {
-                record_mounts(&self.commands, window.life.id, ui.as_ref());
+                record_mounts(&self.commands, window.life.id, ui);
             }
-            window.input.key(&mut self.runtime, ui.as_mut(), event)?
+            window.input.key(&mut self.runtime, ui, event)?
         };
         if !key_prevented && let Some((command, repeat)) = self.windows[&id].input.shortcut(event) {
             // Standard lifecycle requests do not repeat while a save/veto is
@@ -2637,7 +2204,7 @@ impl<F> Host<F> {
         }
         changed |= window.input.event(
             &mut self.runtime,
-            ui.as_mut(),
+            ui,
             painter,
             native.metrics().scale_factor(),
             event,
@@ -2646,7 +2213,7 @@ impl<F> Host<F> {
         if changed {
             window.caret_visible = true;
             window.blink_at = Instant::now() + Duration::from_millis(500);
-            ui.caret_visible(true);
+            ui.set_caret_visible(true);
             cx.request_redraw(id)
                 .map_err(|e| ApplicationError::Native(Box::new(e)))?;
         }
@@ -2678,7 +2245,7 @@ impl<F> Host<F> {
             preparing,
             self.windows
                 .iter()
-                .map(|(id, window)| (*id, window.life.closing.get(), window.ui.as_deref())),
+                .map(|(id, window)| (*id, window.life.closing.get(), window.ui.as_ref())),
         ) {
             if cx.window(id).is_some() {
                 cx.request_redraw(id)
@@ -2968,7 +2535,7 @@ impl<F> Host<F> {
     }
 }
 
-impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for Host<F> {
+impl Handler for Host<'_> {
     type Message = Wake;
     type Error = ApplicationError;
     fn error(&mut self, _cx: &mut NativeContext<'_, Wake>, error: &RunError) -> ErrorAction {
@@ -3286,7 +2853,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                             return Ok(());
                         };
                         if ui.prepare_input(&mut self.runtime, native.metrics(), painter)? {
-                            record_mounts(&self.commands, window.life.id, ui.as_ref());
+                            record_mounts(&self.commands, window.life.id, ui);
                         }
                         if matches!(action, SemanticAction::Focus(_)) {
                             native.window().focus_window();
@@ -3295,7 +2862,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                         if changed {
                             window.caret_visible = true;
                             window.blink_at = Instant::now() + Duration::from_millis(500);
-                            ui.caret_visible(true);
+                            ui.set_caret_visible(true);
                             cx.request_redraw(id)
                                 .map_err(|e| ApplicationError::Native(Box::new(e)))?;
                         }
@@ -3381,7 +2948,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                 .ui
                 .as_mut()
                 .unwrap()
-                .caret_visible(window.caret_visible);
+                .set_caret_visible(window.caret_visible);
             window.blink_at = Instant::now() + Duration::from_millis(500);
         }
         #[cfg(feature = "devtools")]
@@ -3391,7 +2958,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         {
             ui.set_inspector_refresh_rate(rate);
         }
-        window.ui.as_mut().unwrap().prepare(
+        window.ui.as_mut().unwrap().prepare_window(
             &mut self.runtime,
             native.metrics(),
             self.painter.as_mut().unwrap(),
@@ -3399,12 +2966,11 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         )?;
         // Keep text retries as a timer source so caret/view synchronization cannot
         // cancel them. Clear the source after a complete text preparation.
-        window.text_retry_at = window
-            .ui
-            .as_ref()
-            .unwrap()
-            .text_atlas_full(self.painter.as_ref().unwrap())
-            .then(|| Instant::now() + Duration::from_millis(100));
+        let atlas_full = {
+            let painter = self.painter.as_ref().unwrap();
+            painter.text_atlas_full(window.ui.as_ref().unwrap())
+        };
+        window.text_retry_at = atlas_full.then(|| Instant::now() + Duration::from_millis(100));
         self.sync_mounts(id);
         #[cfg(all(feature = "devtools", unix))]
         self.observe_frame_requests(id);
@@ -3421,7 +2987,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
                         // Retained transitions redraw only their own window.
                         ui.is_animating()
                             || ui
-                                .mounts()
+                                .mount_ids()
                                 .any(|mount| self.runtime.inner.frame_requested(mount))
                     })
                 {
@@ -3444,7 +3010,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
             hook(&handle, window, frame)?;
         }
         let hosted = &self.windows[&window.id()];
-        hosted.ui.as_ref().unwrap().compose(
+        hosted.ui.as_ref().unwrap().compose_window(
             self.painter.as_mut().unwrap(),
             frame,
             window.metrics().scale_factor() as f32,
@@ -3490,7 +3056,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
         if let Some(mut window) = self.windows.remove(&id) {
             drop(window.accessibility.take());
             let cancelled = match (&mut window.ui, &mut self.painter) {
-                (Some(ui), Some(painter)) => ui.pointer(
+                (Some(ui), Some(painter)) => ui.pointer_with_text_clicks(
                     &mut self.runtime,
                     PointerEvent::Cancelled,
                     painter,
@@ -3513,7 +3079,7 @@ impl<F: FnOnce(&mut AppContext<'_>) -> Result<(), ApplicationError>> Handler for
             if let Some(ui) = window.ui
                 && let Some(painter) = &mut self.painter
             {
-                ui.forget(painter);
+                painter.forget(&ui);
             }
             cancelled?;
         }
@@ -4024,10 +3590,10 @@ mod tests {
                 Ok([request.text.len() as f32 * 8., 20.])
             }
         }
-        fn prepare(ui: &mut Ui<Editor>, runtime: &mut Runtime) {
+        fn prepare(ui: &mut Ui, runtime: &mut Runtime) {
             ui.prepare(runtime, [400., 200.], &mut Measure).unwrap();
         }
-        fn field(ui: &Ui<Editor>) -> ElementId {
+        fn field(ui: &Ui) -> ElementId {
             ui.elements()
                 .find(|element| element.key == Some(&crate::Key::from("editor")))
                 .unwrap()
@@ -4073,19 +3639,18 @@ mod tests {
             let destination_id = NativeWindowId::from(2);
             let closing_id = NativeWindowId::from(3);
             let uninitialized_id = NativeWindowId::from(4);
-            let collect =
-                |runtime: &Runtime, source: &Ui<Editor>, destination: &Ui<Editor>, preparing| {
-                    dirty_windows(
-                        runtime,
-                        preparing,
-                        [
-                            (source_id, false, Some(source as &dyn HostedUi)),
-                            (destination_id, false, Some(destination as &dyn HostedUi)),
-                            (closing_id, true, Some(destination as &dyn HostedUi)),
-                            (uninitialized_id, false, None),
-                        ],
-                    )
-                };
+            let collect = |runtime: &Runtime, source: &Ui, destination: &Ui, preparing| {
+                dirty_windows(
+                    runtime,
+                    preparing,
+                    [
+                        (source_id, false, Some(source as &Ui)),
+                        (destination_id, false, Some(destination as &Ui)),
+                        (closing_id, true, Some(destination as &Ui)),
+                        (uninitialized_id, false, None),
+                    ],
+                )
+            };
             // This is progress's pre-accessibility scan while preparing the source.
             // Repeated pending scans must not schedule a destination polling loop.
             for _ in 0..2 {

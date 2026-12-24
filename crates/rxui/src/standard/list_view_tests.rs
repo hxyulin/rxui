@@ -51,7 +51,7 @@ impl View for Files {
 struct Harness {
     r: Runtime,
     e: Entity<Files>,
-    ui: Ui<Files>,
+    ui: Ui,
 }
 impl Harness {
     fn new(mode: SelectionMode) -> Self {
@@ -365,12 +365,12 @@ fn only_a_focused_list_scrolls_the_page_to_its_highlight() {
         })
     });
     let mut ui = Ui::new(&mut r, e.clone()).unwrap();
-    let element = |ui: &Ui<Page>, key: &str| {
+    let element = |ui: &Ui, key: &str| {
         let e = ui.elements().find(|e| e.key == Some(&Key::from(key)));
         let e = e.unwrap();
         (e.id, e.scroll_offset[1])
     };
-    let prepare = |r: &mut Runtime, ui: &mut Ui<Page>, width| {
+    let prepare = |r: &mut Runtime, ui: &mut Ui, width| {
         ui.prepare(r, [width, 200.], &mut Measure).unwrap();
         ui.prepare(r, [width, 200.], &mut Measure).unwrap();
         element(ui, "page").1

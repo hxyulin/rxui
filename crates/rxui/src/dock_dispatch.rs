@@ -73,7 +73,7 @@ impl DockDragSession {
         self.source.transfer_scope.as_ref().unwrap()
     }
 }
-impl<T: View> Ui<T> {
+impl Ui {
     fn dock_metadata(&self, id: ElementId) -> Option<&Metadata> {
         self.nodes.get(&id)?.element.input.as_ref()?.dock.as_deref()
     }

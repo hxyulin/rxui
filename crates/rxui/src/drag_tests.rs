@@ -101,7 +101,7 @@ impl View for Board {
 struct Fixture {
     runtime: Runtime,
     root: Entity<Board>,
-    ui: Ui<Board>,
+    ui: Ui,
 }
 impl Fixture {
     fn new() -> Self {
@@ -362,7 +362,7 @@ fn a_drag_held_near_an_edge_scrolls_and_stops_at_the_end() {
     let root = runtime.update(|cx| cx.new(|_| List::default()));
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
     let mut time = 0;
-    let mut frame = |runtime: &mut Runtime, ui: &mut Ui<List>| {
+    let mut frame = |runtime: &mut Runtime, ui: &mut Ui| {
         time += 16;
         runtime.begin_frame(Duration::from_millis(time));
         ui.prepare(runtime, [100., 100.], &mut Measure).unwrap();

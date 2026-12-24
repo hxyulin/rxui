@@ -69,7 +69,7 @@ struct Placed {
     mode: Mode,
     runtime: Runtime,
     root: Entity<Page>,
-    ui: Ui<Page>,
+    ui: Ui,
 }
 impl Placed {
     fn new(mode: Mode, count: usize) -> Self {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{TabActivation, TabSelectEvent};
 
-impl<T: View> Ui<T> {
+impl Ui {
     pub(super) fn tab_properties(&self, id: ElementId) -> Option<&crate::tabs::Properties> {
         self.nodes.get(&id)?.element.input.as_ref()?.tabs.as_deref()
     }

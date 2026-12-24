@@ -63,14 +63,14 @@ impl View for Demo {
         root
     }
 }
-fn setup() -> (Runtime, Entity<Demo>, Ui<Demo>) {
+fn setup() -> (Runtime, Entity<Demo>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| cx.new(|_| Demo::default()));
     let mut ui = Ui::new(&mut r, e.clone()).unwrap();
     ui.prepare(&mut r, [200., 100.], &mut Measure).unwrap();
     (r, e, ui)
 }
-fn prepare(r: &mut Runtime, ui: &mut Ui<Demo>) {
+fn prepare(r: &mut Runtime, ui: &mut Ui) {
     ui.prepare(r, [200., 100.], &mut Measure).unwrap();
 }
 #[test]
@@ -488,7 +488,7 @@ fn wheel_listeners_bubble_and_can_prevent_default_scrolling() {
     let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
     ui.prepare(&mut runtime, [200., 200.], &mut Measure)
         .unwrap();
-    let offset = |ui: &Ui<Hovering>| {
+    let offset = |ui: &Ui| {
         ui.elements()
             .find(|e| e.key == Some(&"outer".into()))
             .unwrap()

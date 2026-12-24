@@ -131,7 +131,7 @@ impl View for Form {
 struct Harness {
     r: Runtime,
     e: Entity<Form>,
-    ui: Ui<Form>,
+    ui: Ui,
 }
 impl Harness {
     fn new(form: Form) -> Self {

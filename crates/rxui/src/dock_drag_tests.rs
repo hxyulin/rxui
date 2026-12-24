@@ -3,13 +3,13 @@ use super::*;
 fn middle(b: Bounds) -> [f32; 2] {
     [b.x + b.width * 0.5, b.y + b.height * 0.5]
 }
-fn group_bounds(ui: &Ui<Workspace>, id: DockNodeId) -> Bounds {
+fn group_bounds(ui: &Ui, id: DockNodeId) -> Bounds {
     ui.elements()
         .find(|e| e.key == Some(&id.key()))
         .unwrap()
         .bounds
 }
-fn body(ui: &Ui<Workspace>, name: &str) -> Bounds {
+fn body(ui: &Ui, name: &str) -> Bounds {
     let id = ui
         .semantics()
         .find(|n| n.id == header(ui, name))
@@ -18,13 +18,13 @@ fn body(ui: &Ui<Workspace>, name: &str) -> Bounds {
         .unwrap();
     ui.element(id).unwrap().bounds
 }
-fn start(r: &mut Runtime, ui: &mut Ui<Workspace>, name: &str) {
+fn start(r: &mut Runtime, ui: &mut Ui, name: &str) {
     let point = middle(ui.element(header(ui, name)).unwrap().bounds);
     assert!(ui.pointer(r, PointerEvent::Pressed(point)).unwrap());
     assert!(ui.dock_drag().is_none());
     assert!(ui.captured_pointer().is_some());
 }
-fn move_to(r: &mut Runtime, ui: &mut Ui<Workspace>, point: [f32; 2]) -> DockDropPreview {
+fn move_to(r: &mut Runtime, ui: &mut Ui, point: [f32; 2]) -> DockDropPreview {
     assert!(ui.pointer(r, PointerEvent::Moved(point)).unwrap());
     ui.dock_drag().unwrap().preview.unwrap()
 }
@@ -449,7 +449,7 @@ fn policy_setup(
     draggable: bool,
     prevent: usize,
     two: bool,
-) -> (Runtime, Entity<Policy>, Ui<Policy>) {
+) -> (Runtime, Entity<Policy>, Ui) {
     let mut r = Runtime::new();
     let e = r.update(|cx| {
         cx.new(|_| Policy {
@@ -467,7 +467,7 @@ fn policy_setup(
     ui.prepare(&mut r, [600., 400.], &mut Measure).unwrap();
     (r, e, ui)
 }
-fn policy_header(ui: &Ui<Policy>) -> ElementId {
+fn policy_header(ui: &Ui) -> ElementId {
     ui.semantics()
         .find(|n| n.role == SemanticRole::Tab && n.label == Some("String(\"outer\")"))
         .unwrap()
@@ -637,10 +637,10 @@ fn a_dock_below_its_minimum_scrolls_and_keeps_dividers_focus_and_drops_working()
     // Two rows of 100-unit panes and a divider need 208 units of height.
     const VIEWPORT: [f32; 2] = [400., 150.];
     let (mut r, e, mut ui, main, _) = setup();
-    let small = |r: &mut Runtime, ui: &mut Ui<Workspace>| {
+    let small = |r: &mut Runtime, ui: &mut Ui| {
         ui.prepare(r, VIEWPORT, &mut Measure).unwrap();
     };
-    let offset = |ui: &Ui<Workspace>| {
+    let offset = |ui: &Ui| {
         let dock = ui.elements().find(|e| e.key == Some(&key("dock"))).unwrap();
         assert_eq!(dock.scroll_range, [0., 58.]);
         assert_eq!([dock.bounds.width, dock.bounds.height], VIEWPORT);
@@ -657,7 +657,7 @@ fn a_dock_below_its_minimum_scrolls_and_keeps_dividers_focus_and_drops_working()
     assert!(visible(body(&ui, "output")));
 
     // The divider in the axis with room still follows the pointer.
-    let splitter = |ui: &Ui<Workspace>| {
+    let splitter = |ui: &Ui| {
         ui.semantics()
             .find(|n| n.role == SemanticRole::Splitter && n.range.is_some_and(|r| !r.read_only))
             .map(|n| ui.element(n.id).unwrap().bounds)
