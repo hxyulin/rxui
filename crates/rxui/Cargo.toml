@@ -397,3 +397,10 @@ required-features = ["web"]
 [[example]]
 name = "portable"
 required-features = ["web"]
+
+# The page of the browser check; see docs/web.md. It is an example so that Cargo builds it
+# for wasm32 without running it.
+[[example]]
+name = "browser_check"
+path = "tests/browser/page.rs"
+required-features = ["web"]

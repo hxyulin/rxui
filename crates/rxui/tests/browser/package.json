@@ -1,0 +1,12 @@
+{
+  "name": "rxui-browser-check",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pretest": "npm ci --ignore-scripts --no-audit --no-fund && playwright-core install --no-shell chromium",
+    "test": "node check.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

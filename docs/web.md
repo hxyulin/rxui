@@ -272,6 +272,23 @@ own work and the GPU.
 Headless Chromium runs at 60 Hz, and no animation frame came late. An idle page drew none in
 1.5 s.
 
+## Checking the host in a browser
+
+```sh
+npm test --prefix crates/rxui/tests/browser
+```
+
+This builds a [page](../crates/rxui/tests/browser/page.rs) with the `webgl` feature, drives it
+in headless Chromium with a [script](../crates/rxui/tests/browser/check.mjs) and compares the
+state of the view. It covers tasks, the clipboard, composition, focus, the theme, and lost
+devices with WebGPU and WebGL2. An unexpected error in the console fails it too. CI runs the
+same command on Linux.
+
+It needs Node.js 20 or later and the `wasm32-unknown-unknown` target. The first run downloads
+the pinned `playwright-core` with its Chromium, and installs the matching `wasm-bindgen` under
+`target/web-tools`. Chromium draws with SwiftShader, so no GPU is needed, and real graphics
+drivers stay untested.
+
 ## Tested browsers
 
 The example has been tried in headless Chromium 156 and in the WebKit 27.2 build of

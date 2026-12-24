@@ -89,7 +89,7 @@ jobs:
       # The host in rxui::web is compiled only for wasm32, so the native jobs skip it.
       # They do compile `portable`, whose view must build for both without a `cfg`.
       - run: cargo clippy -p rxui --features web --lib --example web_canvas --example portable --target wasm32-unknown-unknown --locked -- -D warnings
-      - run: cargo clippy -p rxui --features webgl --lib --example web_canvas --example portable --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p rxui --features webgl --lib --example web_canvas --example portable --example browser_check --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo build -p rxui --features web --example web_canvas --target wasm32-unknown-unknown --release --locked
       # 6.5 MB when this limit was set. Raise it when a change is worth its size.
       - name: Browser build size
@@ -97,6 +97,34 @@ jobs:
           size=$(stat -c %s target/wasm32-unknown-unknown/release/examples/web_canvas.wasm)
           echo "web_canvas.wasm: $size bytes"
           test "$size" -le 7500000
+
+  browser:
+    timeout-minutes: 30
+    name: Browser canvas host (Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: browser
+      # The version of Chromium belongs to the version of playwright-core.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ hashFiles('crates/rxui/tests/browser/package-lock.json') }}
+      # The check installs wasm-bindgen here, and again when Cargo.lock has another version.
+      - uses: actions/cache@v6
+        with:
+          path: target/web-tools
+          key: wasm-bindgen-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: wasm-bindgen-${{ runner.os }}-
+      - name: Install the system libraries of Chromium
+        working-directory: crates/rxui/tests/browser
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright-core install-deps chromium
+      - run: npm test --prefix crates/rxui/tests/browser
 
   features:
     timeout-minutes: 30
