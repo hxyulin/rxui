@@ -1167,6 +1167,11 @@ type MeasureLeaf<'a> = dyn FnMut(taffy::LayoutInput, NodeId, Option<&mut Element
 /// Taffy's layout code is generic over the measure function. A closure type names
 /// its view, so passing one directly compiles all of Taffy again for every view, with
 /// debug info that can outgrow an object file. Keep this function free of generics.
+///
+/// Taffy 0.17 can reuse a stale size after a resize, so elements are rarely misplaced
+/// until their own layout changes. Its cache ignores the parent's height for some sizes
+/// (<https://github.com/DioxusLabs/taffy/issues/1499>) and the sign of a parent size
+/// below zero (avoided by <https://github.com/DioxusLabs/taffy/pull/1532>).
 fn compute_layout(
     taffy: &mut TaffyTree<ElementId>,
     root: NodeId,
