@@ -110,9 +110,12 @@ pub(crate) struct RuntimeInner {
     pub(crate) view_window: Cell<Option<([f32; 2], bool)>>,
 }
 
-/// Headless, single-UI-thread state runtime. It owns metadata, not strong entities.
-/// Mutations invalidate immediately; effect flushing is explicit so a future
-/// host can batch all input before evaluating/presenting. Native/GPU work is absent.
+/// The state of an application: its entities, effects and tasks.
+///
+/// It has no window and runs on one thread. A change marks the views that read it as
+/// stale at once. Effects and observers wait until [`Self::flush`], so a host can handle a
+/// batch of input first. The runtime does not keep entities alive. `Application` creates
+/// and drives one; create your own in a custom host or a test.
 pub struct Runtime {
     pub(crate) inner: Rc<RuntimeInner>,
 }
@@ -462,8 +465,9 @@ impl Runtime {
     }
 }
 
-/// Strong identity for one mounted instance. Clones refer to the same mount;
-/// separately mounting the same entity creates an independent instance.
+/// One mounted instance of a view.
+///
+/// Clones refer to the same instance. Mounting an entity twice creates two instances.
 pub struct Mount<T: 'static> {
     pub(crate) owner: Entity<T>,
     pub(crate) life: Rc<MountLife>,
@@ -529,8 +533,9 @@ impl Drop for Observer {
         }
     }
 }
-/// Scoped change observer. Dropping its last handle removes it; sources/runtimes
-/// are not retained. Typed Context::observe also weakly binds the owner.
+/// Keeps a change observer registered.
+///
+/// Dropping the last clone removes the observer. It does not keep the observed entity alive.
 #[must_use = "dropping the subscription immediately removes its observer"]
 pub struct Subscription {
     observer: Rc<Observer>,

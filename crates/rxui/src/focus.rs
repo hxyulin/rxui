@@ -53,9 +53,11 @@ struct Binding {
     scopes: Rc<Vec<crate::MountId>>,
     life: Weak<()>,
 }
-/// Cloneable focus reference bound with [`Element::focus_handle`]. A container
-/// restores its last eligible descendant, falling back to its first focus target.
-/// Sharing a handle across windows preserves independent focus and memory.
+/// Moves focus to an element, or away from it.
+///
+/// Bind it with [`Element::focus_handle`]. Focusing a container restores its last focused
+/// descendant, or else its first focus target. Windows can share a handle: each keeps its own
+/// focus.
 #[derive(Clone, Default)]
 pub struct FocusHandle(Rc<RefCell<HashMap<u64, Binding>>>);
 impl fmt::Debug for FocusHandle {
@@ -147,8 +149,10 @@ impl FocusHandle {
         true
     }
 }
-/// Weak focus command destination. It does not retain an element or window and
-/// cannot address a replacement that happens to reuse the same description key.
+/// An element in one window, as the target of a later focus request.
+///
+/// It keeps neither the element nor the window alive, and does not match a new element that
+/// reuses the same key.
 #[derive(Clone, Debug)]
 pub struct FocusPlacement {
     handle: FocusHandle,

@@ -12,8 +12,10 @@ pub struct Match {
     pub ranges: Vec<Range<usize>>,
 }
 
-/// Scores candidates against a query. A [`crate::combobox`] keeps the candidates
-/// that return a [`Match`] and ranks them by score.
+/// Scores candidates against a query.
+///
+/// A [`crate::combobox`] keeps the candidates that return a [`Match`] and ranks them by
+/// score.
 ///
 /// The combobox caches results per query, item labels and matcher type, so
 /// [`Matcher::score`] must return the same result for the same inputs.
@@ -62,8 +64,9 @@ pub trait Matcher: 'static {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FuzzyMatcher;
 
-/// Case-insensitive substring matching. Earlier matches, matches at a word
-/// start and shorter candidates rank first.
+/// Case-insensitive substring matching.
+///
+/// Earlier matches, matches at a word start and shorter candidates rank first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SubstringMatcher;
 

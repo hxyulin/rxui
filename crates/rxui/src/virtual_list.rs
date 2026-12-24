@@ -34,8 +34,9 @@ pub struct VirtualList<F> {
 }
 
 /// Creates a fixed-height virtual list using an application-owned scroll handle.
-/// Bind each handle once per UI; separate windows can share it and scroll independently.
-/// The first preparation measures the viewport before describing rows.
+///
+/// Bind each handle once per UI; separate windows can share it and scroll
+/// independently. The first preparation measures the viewport before describing rows.
 ///
 /// `row_height` must be finite and positive; the total extent must not exceed
 /// 2^24 logical pixels, where f32 layout loses single-pixel precision. Invalid
@@ -226,8 +227,10 @@ fn slot(row: Element, key: Key, index: usize, top: f32, height: f32) -> Element 
         .child(row.fill_width().fill_height().min_width(0.).min_height(0.))
 }
 
-/// A vertical scroll area over rows of differing heights, describing only the
-/// visible rows and an overscan margin. Create it with [`variable_list`].
+/// A vertical scroll area over rows of differing heights, describing only the visible
+/// rows and an overscan margin.
+///
+/// Create it with [`variable_list`].
 ///
 /// Heights and stable keys come from a [`VirtualRows`] in application state. Each
 /// row occupies exactly its height, including any spacing, and is clipped to that
@@ -258,9 +261,10 @@ pub struct VariableList<'a, F> {
     render: F,
 }
 
-/// Creates a variable-height virtual list: row `index` is `rows.height(index)`
-/// logical pixels tall and keyed by `rows.key(index)`. `render` describes row
-/// `index` and runs only for mounted rows.
+/// Creates a variable-height virtual list: row `index` is `rows.height(index)` logical
+/// pixels tall and keyed by `rows.key(index)`.
+///
+/// `render` describes row `index` and runs only for mounted rows.
 ///
 /// Heights must be finite and positive and the total must not exceed 2^24 logical
 /// pixels; otherwise preparation fails with [`crate::UiError::InvalidStyle`] without
@@ -303,12 +307,14 @@ where
 }
 impl<F> VariableList<'_, F> {
     list_builders!();
-    /// Measures mounted row content automatically, using VirtualRows heights as
-    /// estimates for unmeasured rows. Measurements and offsets belong to this
-    /// scroll placement; separate windows can use different widths and fonts.
-    /// Content should have intrinsic height (avoid percentage/fill heights).
-    /// Each preparation refines at most four times; extreme estimates continue
-    /// on another requested frame, with rows clipped to current estimated slots.
+    /// Measures the content of mounted rows instead of relying on the given heights.
+    ///
+    /// The heights from [`VirtualRows`](crate::VirtualRows) then serve as estimates for rows not
+    /// measured yet. Give the content an intrinsic height, not a percentage or fill height. Each
+    /// window keeps its own measurements.
+    ///
+    /// One preparation refines the layout at most four times. If the estimates are far off, the
+    /// next frame continues, and until then rows are clipped to their estimated height.
     pub fn measured(mut self) -> Self {
         self.measured = true;
         self

@@ -10,11 +10,12 @@ use crate::{
 use std::rc::Rc;
 use taffy::prelude::AlignItems;
 
-/// Controlled radio group builder. The group is one Tab stop: the selected enabled
-/// option, or the first enabled option without a selection. Arrow keys move focus
-/// to the next or previous enabled option, wrapping, and propose it immediately;
-/// Space, Enter, clicks and assistive activation propose the activated option.
-/// A selected key that names no option leaves every option unchecked.
+/// Builder for a group of options where one is chosen, from [`radio_group`].
+///
+/// The group is one Tab stop: the selected option, or the first enabled one. Arrow keys move
+/// to the next or previous enabled option, wrap around, and propose it at once. Space, Enter,
+/// clicks and assistive activation propose an option too. A selected key that names no option
+/// leaves every option unchecked.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -41,6 +42,8 @@ pub struct RadioGroup {
 }
 
 /// Creates an empty vertical radio group with no selection.
+///
+/// See [`RadioGroup`] for an example.
 pub fn radio_group() -> RadioGroup {
     RadioGroup {
         root: column()

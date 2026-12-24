@@ -12,7 +12,9 @@ pub struct TabChangeEvent {
     /// Stable application-owned tab key.
     pub key: Key,
 }
-/// Close proposal. The framework never removes application tabs itself.
+/// Close proposal.
+///
+/// The framework never removes application tabs itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TabCloseEvent {
@@ -22,7 +24,9 @@ pub struct TabCloseEvent {
     /// otherwise the following enabled tab, then the preceding enabled tab.
     pub next_selection: Option<Key>,
 }
-/// Lifetime of inactive panel placements. Entity lifetime remains application-owned.
+/// Lifetime of inactive panel placements.
+///
+/// Entity lifetime remains application-owned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabContentPolicy {
     /// Retain keyed mounts, scroll, editing and remembered focus while inactive.
@@ -52,6 +56,8 @@ pub struct Tab {
     closable: bool,
 }
 /// Creates a tab with a stable key, accessible title and arbitrary panel content.
+///
+/// See [`Tabs`] for an example.
 pub fn tab(key: impl Into<Key>, title: impl Into<String>, content: impl IntoElement) -> Tab {
     Tab {
         key: key.into(),
@@ -74,9 +80,10 @@ impl Tab {
         self
     }
 }
-/// Controlled tabs builder. No selected key means no active panel. Keys must be
-/// unique, and an explicit selection must identify an enabled tab. Invalid
-/// descriptions are diagnosed during Ui preparation, without constructor panics.
+/// Builder for tabs with one visible panel, from [`tabs`].
+///
+/// Without a selected key no panel is shown. Keys must be unique, and the selected key must
+/// name an enabled tab; otherwise preparation fails.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -102,6 +109,8 @@ pub struct Tabs {
     axis: Axis,
 }
 /// Creates an empty tab group with retained inactive panels and automatic activation.
+///
+/// See [`Tabs`] for an example.
 pub fn tabs() -> Tabs {
     Tabs {
         root: column()

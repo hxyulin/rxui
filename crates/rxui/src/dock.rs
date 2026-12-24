@@ -2,8 +2,9 @@
 use crate::{Axis, Key, ResizeEvent, SplitPosition};
 use std::{error::Error, fmt, sync::atomic::AtomicU64};
 
-/// Stable opaque split/group identity. Cloned tree snapshots retain identities;
-/// newly created nodes never reuse removed IDs, including across independent trees.
+/// Identifies a split or group in a dock tree.
+///
+/// Clones of a tree keep the same IDs. An ID is never used again, not even in another tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DockNodeId(u64);
 impl DockNodeId {
@@ -66,7 +67,9 @@ impl DockTabs {
         self.selected.as_ref()
     }
 }
-/// Binary split. Position always describes the first child, excluding the divider.
+/// Binary split.
+///
+/// Position always describes the first child, excluding the divider.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DockSplit {
     id: DockNodeId,
@@ -97,7 +100,9 @@ impl DockSplit {
         &self.second
     }
 }
-/// Read-only docking topology. Edit through DockTree to preserve invariants.
+/// A split or a group of panels in a [`DockTree`]. Read-only.
+///
+/// Change the layout with the methods of [`DockTree`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum DockNode {
     /// A tab group containing panel keys.
@@ -181,7 +186,7 @@ impl DockNode {
         }
     }
 }
-/// Checked edit failure. Failed edits leave the tree unchanged.
+/// Why a change to a [`DockTree`] failed. The tree is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DockError {
@@ -217,8 +222,10 @@ impl fmt::Display for DockError {
     }
 }
 impl Error for DockError {}
-/// Controlled UI proposal. Applications may accept with DockTree::apply, modify,
-/// ignore or defer it (for example, confirming unsaved data before Close).
+/// A change that the user proposes to a dock.
+///
+/// Accept it with [`DockTree::apply`]. The application can also change it, ignore it or apply
+/// it later, for example after asking about unsaved data before `Close`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DockEvent {
     /// Propose a completed header drag. No layout changes during pointer motion.
@@ -272,9 +279,10 @@ pub enum DockDropTarget {
         position: SplitPosition,
     },
 }
-/// Owned binary docking tree. Global panel-key uniqueness, valid selection, valid
-/// split positions and collapsed empty branches are enforced by checked methods.
-/// No entities, windows, callbacks or GPU resources are retained here.
+/// The layout of a dock: splits and groups of panels, by key.
+///
+/// Its methods keep the tree valid: a panel key exists once, a group's selection names
+/// one of its panels, and empty branches are removed. It holds no panel content.
 ///
 /// ```
 /// use rxui::prelude::*;

@@ -71,11 +71,12 @@ struct Data {
     anchors: HashMap<u64, crate::virtual_rows::Anchor>,
     measurements: HashMap<u64, crate::virtual_rows::MeasurementCache>,
 }
-/// How a scroll container moves for discrete mouse-wheel steps and programmatic
-/// commands ([`ScrollHandle::scroll_to`], [`ScrollHandle::scroll_by`] and the reveal
-/// methods). Precise trackpad deltas, scrollbar dragging, keyboard range keys,
-/// assistive actions, scroll anchoring and focus or caret reveal always move
-/// directly; see `docs/animation.md`.
+/// How a scroll container moves for mouse-wheel steps and programmatic scrolling.
+///
+/// Programmatic scrolling is [`ScrollHandle::scroll_to`], [`ScrollHandle::scroll_by`] and
+/// the reveal methods. Trackpads, scrollbar dragging, keyboard range keys, assistive actions,
+/// scroll anchoring and focus or caret reveal always move directly. See
+/// [Smooth scrolling](https://github.com/hxyulin/rxui/blob/main/docs/animation.md#smooth-scrolling).
 ///
 /// Smooth motion needs a host that drives the frame clock (`Runtime::begin_frame`)
 /// and is skipped while reduce motion is on.
@@ -104,10 +105,12 @@ impl Default for ScrollBehavior {
         Self::platform()
     }
 }
-/// Cloneable viewport reference. Bind once per UI with `.scroll_handle(...)`.
-/// The same handle can appear in distinct windows; resolution uses the listener/view
-/// mount's placement. Reading state in a ViewContext subscribes that mount to metrics.
-/// Capture a ScrollPlacement inside a listener for later async/application work.
+/// Reads and changes the scroll offset of a viewport.
+///
+/// Bind it with `.scroll_handle(...)`, once per UI. Several windows can share a handle: in a
+/// view or listener it refers to the viewport of that window. A view that reads it is
+/// evaluated again when the offset or size changes. For use after the listener, such as in a
+/// task, take a [`ScrollPlacement`] in the listener.
 #[derive(Clone, Default)]
 pub struct ScrollHandle(Rc<RefCell<Data>>);
 impl fmt::Debug for ScrollHandle {
@@ -307,7 +310,9 @@ impl Drop for ScrollReads {
         }
     }
 }
-/// Weak explicit viewport placement. It cannot resurrect a closed window/removed node.
+/// A viewport in one window, for scrolling it later.
+///
+/// Once the window or the viewport is gone, its methods return [`ScrollError::Disposed`].
 #[derive(Clone, Debug)]
 pub struct ScrollPlacement {
     handle: ScrollHandle,

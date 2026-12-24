@@ -7,8 +7,10 @@ use std::{
     rc::Rc,
 };
 
-/// Cloneable geometry reference bound with Element::anchor_handle. Bind once per
-/// Ui; sharing a handle across windows preserves independent anchor geometry.
+/// Gives overlays the position of an element.
+///
+/// Bind it with [`Element::anchor_handle`](crate::Element::anchor_handle), once per UI.
+/// Windows can share a handle: each has its own position.
 #[derive(Clone, Default)]
 pub struct AnchorHandle(Rc<RefCell<Data>>);
 #[derive(Default)]

@@ -22,7 +22,7 @@ use crate::{
     Element, IntoElement, Listener, PaintStyle, ScrollAxes, ScrollHandle, ThemeColor, column, row,
 };
 use taffy::prelude::*;
-/// Logical axis: Horizontal controls x/width; Vertical controls y/height.
+/// The horizontal or vertical direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
     /// X/width.
@@ -35,7 +35,9 @@ impl Axis {
         usize::from(self == Self::Vertical)
     }
 }
-/// Desired first pane extent. Fractions apply to space after the divider.
+/// The size of a split's first pane.
+///
+/// A fraction applies to the space left beside the divider.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SplitPosition {
     /// Fraction in 0..=1.
@@ -66,8 +68,10 @@ impl SplitPosition {
         }
     }
 }
-/// Resize lifecycle. Escape restores the configured position at press; host/removal cancel
-/// ends the gesture without rollback. Position remains application-controlled.
+/// A step of dragging a divider.
+///
+/// Escape proposes the position from before the drag. If the host cancels the drag or the
+/// split is removed, the position stays as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResizePhase {
     /// Press began a drag.
@@ -83,7 +87,7 @@ pub enum ResizePhase {
     /// Assistive numeric adjustment.
     Accessibility,
 }
-/// Controlled resize proposal. Store position in application state in on_resize.
+/// A proposed divider position. Store [`Self::position`] to accept it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ResizeEvent {
@@ -165,8 +169,13 @@ impl SplitterProps {
             && self.divider > 0.
     }
 }
-/// Standalone scrollbar for a viewport handle. Bind the handle to a viewport in the
-/// same UI. Keyboard arrows/pages/Home/End and assistive numeric actions adjust it.
+/// Creates a scrollbar for the viewport bound to `handle` in the same UI.
+///
+/// It accepts dragging, arrow keys, Page Up, Page Down, Home, End and assistive actions.
+/// [`scroll_area`] already includes scrollbars.
+///
+/// Bind the handle to a viewport in the same UI. Keyboard arrows/pages/Home/End and
+/// assistive numeric actions adjust it.
 ///
 /// The track has no fill by default. The thumb is half the bar's thickness (at
 /// least 4 units), centered, and painted in the bar's text color, TextMuted by
@@ -198,8 +207,8 @@ pub enum ScrollbarStyle {
     #[default]
     Classic,
     /// Thin 8-unit bars drawn over the content's trailing edge on a transparent
-    /// track, like macOS overlay scrollbars. No space is reserved. They stay
-    /// visible; fading them out while idle is a follow-up.
+    /// track, like macOS overlay scrollbars. No space is reserved. They stay visible
+    /// and do not fade out while idle.
     Overlay,
 }
 impl ScrollbarStyle {
@@ -241,7 +250,7 @@ impl ScrollbarStyle {
         }
     }
 }
-/// Scroll area builder with an explicit viewport and optional persistent scrollbar gutters.
+/// Builder for a scrollable viewport with optional scrollbars, from [`scroll_area`].
 #[must_use]
 pub struct ScrollArea {
     root: Element,
@@ -253,8 +262,16 @@ pub struct ScrollArea {
     style: ScrollbarStyle,
     behavior: crate::ScrollBehavior,
 }
-/// Scrollable viewport with vertical scrollbar. Give it bounded space through its
-/// parent or size; bars reserve gutters and do not change layout on overflow changes.
+/// Creates a scrollable viewport with a vertical scrollbar.
+///
+/// Give it bounded space through its parent or a size. Classic bars reserve a 12-unit
+/// gutter whether or not the content overflows; see [`ScrollbarStyle`].
+///
+/// ```
+/// use rxui::prelude::*;
+/// let log = scroll_area(column().children((0..100).map(|i| label(format!("Line {i}")))))
+///     .height(240.);
+/// ```
 pub fn scroll_area(content: impl IntoElement) -> ScrollArea {
     ScrollArea {
         root: column()
@@ -368,9 +385,26 @@ impl IntoElement for ScrollArea {
         root
     }
 }
-/// Controlled two-pane split builder. The root participates in flex sizing and uses
-/// flex allocation. When available space is below the requested minima, panes
-/// retain their minima and the root clips overflow; dimensions never become negative.
+/// Builder for two panes with a divider, from [`split_row`] or [`split_column`].
+///
+/// The application stores the position. Without an `on_resize` listener the divider
+/// cannot be moved. The defaults are no minimum sizes and an 8-unit divider. When the
+/// space is smaller than the minimum sizes, the panes keep them and the split clips the
+/// overflow.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Editor { sidebar: SplitPosition }
+/// impl View for Editor {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         split_row(label("Files"), label("Editor"))
+///             .position(self.sidebar).min_first(120.).min_second(240.)
+///             .on_resize(cx.listener(|this, event: &ResizeEvent, _| {
+///                 this.sidebar = event.position;
+///             }))
+///     }
+/// }
+/// ```
 #[must_use]
 pub struct Split {
     root: Element,
@@ -378,11 +412,15 @@ pub struct Split {
     second: Element,
     props: SplitterProps,
 }
-/// Side-by-side panes; divider changes first pane width.
+/// Places two panes side by side; the divider changes the width of the first.
+///
+/// See [`Split`] for an example.
 pub fn split_row(first: impl IntoElement, second: impl IntoElement) -> Split {
     split(Axis::Horizontal, first, second)
 }
-/// Stacked panes; divider changes first pane height.
+/// Places two panes above each other; the divider changes the height of the first.
+///
+/// See [`Split`] for an example.
 pub fn split_column(first: impl IntoElement, second: impl IntoElement) -> Split {
     split(Axis::Vertical, first, second)
 }

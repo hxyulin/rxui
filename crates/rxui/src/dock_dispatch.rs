@@ -7,8 +7,10 @@ use crate::{
     input::{Cursor, InputResult, PointerButton, PointerCancelReason},
 };
 
-/// Current proposed drop in logical window coordinates. Preview rectangles describe
-/// the current destination pane; final allocation can change after source collapse.
+/// Where a dragged panel would go if it were dropped now, in logical window coordinates.
+///
+/// The rectangles describe the current layout. The final size can differ, because the source
+/// group may disappear.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DockDropPreview {
@@ -19,8 +21,9 @@ pub struct DockDropPreview {
     /// True for an insertion marker, false for a center/edge pane highlight.
     pub insertion: bool,
 }
-/// Borrowed snapshot of an active, placement-local drag. No snapshot exists until
-/// the movement threshold is crossed. Custom painters can use it for feedback.
+/// A running panel drag, for custom painters that show feedback.
+///
+/// It exists only once the pointer has moved past the drag threshold.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct DockDragInfo<'a> {
@@ -115,11 +118,11 @@ impl Destination<'_> {
         })
     }
 }
-/// Owned source description for a custom host coordinating separate `Ui`s.
-/// Obtain a preview snapshot with [`Ui::dock_drag_session`], then take the
-/// release token with [`Ui::take_dock_drag_session`]. The host chooses the actual
-/// native destination and converts its pointer position into destination logical
-/// coordinates. This type does not infer desktop positions or window stacking.
+/// A panel drag that a custom host moves between separate `Ui`s.
+///
+/// [`Ui::dock_drag_session`] returns a snapshot for a preview, and
+/// [`Ui::take_dock_drag_session`] returns the token that allows the drop. The host finds the
+/// window under the pointer and converts the position to that window's logical coordinates.
 pub struct DockDragSession {
     drag: Drag,
     source: Properties,
@@ -337,12 +340,12 @@ impl Ui {
         self.active_dock_drag().external_release = true;
         true
     }
-    /// Takes the token produced by a normally routed, unprevented primary release
-    /// after `prepare_external_dock_release`. Capture has already ended before a
-    /// destination can dispatch. Request a source redraw to erase its preview.
-    /// Dropping the token cancels. Cancellation, prevented release, or another
-    /// source pointer/key/wheel input yields no token. This never consumes an
-    /// in-progress gesture.
+    /// Takes the token for a drop outside this `Ui`.
+    ///
+    /// Call it after [`Self::prepare_external_dock_release`] and the routed release of the
+    /// primary button. It returns `None` if the drag was cancelled, a listener prevented the
+    /// release, or another pointer, key or wheel event followed. It never ends a running drag.
+    /// Redraw the source to remove its preview. Dropping the token cancels the drop.
     pub fn take_dock_drag_session(&mut self) -> Option<DockDragSession> {
         self.dock_release.take().map(|session| *session)
     }

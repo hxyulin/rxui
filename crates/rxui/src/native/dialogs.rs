@@ -8,8 +8,10 @@ use std::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
-/// A native operation could not produce a dialog response. File cancellation is
-/// represented by Ok(None); RFD also uses None for backend failures it does not expose.
+/// A native operation could not produce a dialog response.
+///
+/// File cancellation is represented by Ok(None); RFD also uses None for backend
+/// failures it does not expose.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DialogError {
@@ -45,10 +47,11 @@ impl Control {
         self.0.load(Ordering::Acquire) != RUNNING
     }
 }
-/// Handle to parent-bound native dialog delivery. Retain it or detach explicitly.
-/// Dropping/cancelling suppresses completion and skips a dialog that has not begun.
-/// An already open OS dialog is not dismissed; native close/exit waits for its
-/// response, keeping borrowed parent handles valid. This handle retains no entity.
+/// Handle to an open or queued native dialog.
+///
+/// Keep it or call [`Self::detach`]. Dropping or cancelling it means that the completion does
+/// not run, and a dialog that has not opened yet stays closed. A dialog that is already open
+/// stays open, and its window closes only after the user responds.
 #[must_use = "retain the dialog task, or detach it explicitly"]
 pub struct DialogTask {
     control: Arc<Control>,
@@ -84,9 +87,10 @@ impl fmt::Debug for DialogTask {
             .finish()
     }
 }
-/// Native file picker/save-path description. It never reads or writes file data.
-/// A view handler defaults to its source window; application handlers and task
-/// completions without a source must select a managed parent explicitly.
+/// Describes a native dialog that picks files, folders or a save path.
+///
+/// It returns paths and never reads or writes a file. In a view listener the dialog belongs
+/// to that view's window. Elsewhere, such as in a task completion, set [`Self::parent`].
 ///
 /// ```no_run
 /// use rxui::{AppContext, ApplicationError, FileDialog, WindowHandle};
@@ -177,7 +181,9 @@ pub enum MessageLevel {
     /// A failed operation.
     Error,
 }
-/// Standard native button sets. Captions/localization follow the platform.
+/// Standard native button sets.
+///
+/// Captions/localization follow the platform.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MessageButtons {
     /// Acknowledgement.
@@ -190,7 +196,9 @@ pub enum MessageButtons {
     /// A yes/no decision with cancellation, suitable for save/discard/cancel.
     YesNoCancel,
 }
-/// User response to a native message. Closing a dismissible dialog yields Cancel.
+/// User response to a native message.
+///
+/// Closing a dismissible dialog yields Cancel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageResponse {
     /// Acknowledgement/acceptance.
@@ -202,8 +210,10 @@ pub enum MessageResponse {
     /// Cancelled/dismissed.
     Cancel,
 }
-/// Native message/confirmation description. It shares file dialogs' managed
-/// parent requirement and scoped, asynchronous completion semantics.
+/// Native message/confirmation description.
+///
+/// It shares file dialogs' managed parent requirement and scoped, asynchronous
+/// completion semantics.
 #[derive(Clone, Debug, Default)]
 pub struct MessageDialog {
     parent: Option<WindowHandle>,

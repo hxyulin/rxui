@@ -14,7 +14,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use taffy::prelude::AlignItems;
 
-/// Proposed query text from a [`Combobox`]. Store it to accept it.
+/// Proposed query text from a [`Combobox`].
+///
+/// Store it to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct QueryEvent {
@@ -263,8 +265,12 @@ pub struct Combobox<'a> {
     list_width: Option<f32>,
 }
 
-/// Creates a combobox whose open state and highlight belong to this call site
-/// in the current placement. Comboboxes built in a loop need [`combobox_keyed`].
+/// Creates a combobox whose open state and highlight belong to this call site in the
+/// current placement.
+///
+/// Comboboxes built in a loop need [`combobox_keyed`].
+///
+/// See [`Combobox`] for an example.
 #[track_caller]
 pub fn combobox<'a, T>(cx: &ViewContext<'_, T>) -> Combobox<'a> {
     combobox_keyed(cx, ())

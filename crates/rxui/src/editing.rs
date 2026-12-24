@@ -68,8 +68,10 @@ impl TextSelection {
         self.anchor.byte_offset == self.focus.byte_offset
     }
 }
-/// Proposed committed value. The application accepts it by updating the controlled
-/// property; it may also normalize or reject it. Preedit does not emit this event.
+/// A proposed new value of a text input.
+///
+/// Store it to accept it, or store a corrected value. An IME composition proposes nothing until
+/// it is committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TextChangeEvent {
@@ -78,8 +80,9 @@ pub struct TextChangeEvent {
     /// Proposed selection in that value.
     pub selection: TextSelection,
 }
-/// Input submission, normally from Enter outside IME composition. A text area
-/// submits only through its [`SubmitShortcut`].
+/// Input submission, normally from Enter outside IME composition.
+///
+/// A text area submits only through its [`SubmitShortcut`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TextSubmitEvent {
@@ -87,8 +90,9 @@ pub struct TextSubmitEvent {
     pub value: String,
 }
 /// Which Enter chord submits a text area; the others insert a line break.
-/// Single-line inputs always submit on Enter. The primary modifier is Command on
-/// macOS and Control elsewhere.
+///
+/// Single-line inputs always submit on Enter. The primary modifier is Command on macOS
+/// and Control elsewhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SubmitShortcut {
     /// Primary+Enter submits; Enter and Shift+Enter insert a line break (default).
@@ -129,7 +133,7 @@ pub enum TextMovement {
     /// Down by the visible height of the input, less one line.
     PageDown,
 }
-/// Backend-independent input. Editing is synchronous; rendering may follow later.
+/// Text input that a host sends to the focused text input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextInputEvent {
     /// Replace selection with committed keyboard text. Single-line inputs turn line
@@ -146,9 +150,9 @@ pub enum TextInputEvent {
     BackspaceWord,
     /// Delete selection or through the following Unicode word end.
     DeleteWord,
-    /// Delete selection or back to the start of the single line.
+    /// Delete selection or back to the start of the whole value.
     BackspaceToStart,
-    /// Delete selection or through the end of the single line.
+    /// Delete selection or through the end of the whole value.
     DeleteToEnd,
     /// The Enter key with its modifiers. Single-line inputs submit; text areas insert
     /// a line break unless the chord matches their [`SubmitShortcut`]. Repeated keys

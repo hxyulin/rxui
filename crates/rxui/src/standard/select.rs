@@ -69,15 +69,15 @@ impl TypeAhead {
     }
 }
 
-/// Controlled select builder: a ComboBox button showing the current option that
-/// opens a ListBox popover below it. Focus stays on the button while the list is
-/// open, as in the platform combo box pattern; Up/Down, Home/End and type-ahead
-/// move the highlight, Enter or Space chooses it and Escape, Tab or an outside
-/// press closes the list. While closed, Up/Down open the list and a letter chooses
-/// the next option starting with it. Typing within one second extends the prefix;
-/// repeated letters cycle matches. Highlights follow option keys through changes
-/// and scroll into view. A selected key that names no option shows
-/// the placeholder.
+/// Builder for a drop-down list that chooses one option, from [`select`].
+///
+/// A button shows the current option and opens the list below it. Focus stays on the button.
+/// While the list is open, Up, Down, Home, End and typing move the highlight, and Enter or
+/// Space chooses it. Escape, Tab or a press outside closes the list. While it is closed, Up
+/// and Down open it, and a letter chooses the next option that starts with it. Letters typed
+/// within one second of each other form a longer prefix.
+///
+/// A selected key that names no option shows the placeholder.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -108,7 +108,11 @@ pub struct Select {
 }
 
 /// Creates a select whose open state belongs to this call site in the current
-/// placement. Selects built in a loop need [`select_keyed`].
+/// placement.
+///
+/// Selects built in a loop need [`select_keyed`].
+///
+/// See [`Select`] for an example.
 #[track_caller]
 pub fn select<T>(cx: &ViewContext<'_, T>) -> Select {
     select_keyed(cx, ())

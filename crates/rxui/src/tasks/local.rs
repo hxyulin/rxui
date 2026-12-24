@@ -12,12 +12,14 @@ use std::{
     rc::{Rc, Weak},
 };
 
-/// Owned thread-local future. Its captures may be non-Send on every platform.
+/// Owned thread-local future.
+///
+/// Its captures may be non-Send on every platform.
 pub type LocalFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
-/// Host-provided execution on the runtime's thread, on native and wasm alike.
-/// Drive accepted futures independently of RXUI completion polling. Rejected
-/// futures must be dropped without starting or retaining them. Do not poll UI
-/// completions inline from this method or from the host wake callback.
+/// Runs futures on the UI thread.
+///
+/// Drive an accepted future until it ends. Drop a rejected future without polling it. Do not
+/// call `Runtime::poll_tasks` from this method or from the wake callback.
 pub trait LocalTaskExecutor: 'static {
     /// Schedules local work without blocking the UI thread.
     fn spawn_local(&self, future: LocalFuture) -> Result<(), SpawnError>;
@@ -73,10 +75,12 @@ impl Control {
         true
     }
 }
-/// Thread-local task handle. Drop cancels, including queued success or error.
-/// Detaching retains neither owner nor runtime; disposal still cancels the work.
-/// Aborted future captures are released when the host next drives its executor.
-/// This handle intentionally stays on the runtime thread:
+/// A running future that stays on the UI thread.
+///
+/// Dropping it cancels the work, including a result that has not been delivered. A detached
+/// task still ends with the entity, mount or runtime that started it. The values that a
+/// cancelled future holds are released when the host next drives its executor. The handle is
+/// not `Send`:
 ///
 /// ```compile_fail
 /// fn require_send<T: Send>() {}

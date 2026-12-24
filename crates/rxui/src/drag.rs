@@ -14,6 +14,7 @@ use std::{
 pub(crate) const DRAG_THRESHOLD: f32 = 6.;
 
 /// Asks an element's [`Element::on_drag_start`] listener for the dragged value.
+///
 /// Nothing is dragged unless the listener calls [`Self::start`].
 #[non_exhaustive]
 pub struct DragStartEvent {
@@ -168,13 +169,16 @@ impl Properties {
     }
 }
 
-/// Content that follows the pointer during a drag in this window. Attach it while
-/// a drag runs, from state set in [`Element::on_drag_start`] and cleared in
-/// [`Element::on_drag_end`].
+/// Content that follows the pointer during a drag in this window.
+///
+/// Attach it while a drag runs, from state set in [`Element::on_drag_start`] and
+/// cleared in [`Element::on_drag_end`].
 ///
 /// The preview sits below the pointer and moves without evaluating the view. It
 /// takes no input or focus, is hidden from accessibility, and does not cover drop
 /// targets. It is not shown while no drag runs or the pointer is outside the window.
+///
+/// See [`Element::on_drag_start`] for an example.
 pub fn drag_preview(content: impl IntoElement) -> Overlay {
     let mut overlay = popover([0., 0.], content)
         .autofocus(false)

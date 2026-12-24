@@ -15,8 +15,10 @@ use taffy::prelude::{AlignItems, Dimension};
 ///
 /// [`tooltip`]: crate::tooltip
 pub const HOVER_OPEN_DELAY: Duration = Duration::from_millis(600);
-/// Time a [`hover_card`] stays after the pointer leaves its target, so the pointer
-/// can cross the gap into the card. Tooltips close at once.
+/// Time a [`hover_card`] stays after the pointer leaves its target, so the pointer can
+/// cross the gap into the card.
+///
+/// Tooltips close at once.
 pub const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(300);
 
 /// A part of an element with its own [`hover_card_at`]: an identity and its

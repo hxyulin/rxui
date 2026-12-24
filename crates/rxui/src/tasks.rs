@@ -28,9 +28,10 @@ pub type BackgroundFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 /// Owned blocking work, executed outside the UI and async polling threads.
 pub type BlockingJob = Box<dyn FnOnce() + Send + 'static>;
 
-/// Host-provided execution capability. Rejected jobs must not be started.
-/// Futures may require their service runtime's reactor; installing a custom
-/// executor lets applications supply it without putting a network runtime in RXUI.
+/// Runs an application's futures and blocking jobs.
+///
+/// Implement it to use an async runtime of your own, for example because your futures need
+/// its network or timer driver. A job that the executor rejects must not start.
 pub trait TaskExecutor: Send + Sync + 'static {
     /// Schedules a Send future without blocking the UI thread.
     fn spawn(&self, future: BackgroundFuture) -> Result<(), SpawnError>;
@@ -69,8 +70,10 @@ impl fmt::Display for SpawnError {
     }
 }
 impl Error for SpawnError {}
-/// Captured panic from task polling or a blocking job. Domain errors remain part
-/// of the future's ordinary output, for example TaskResult<Result<Data, ApiError>>.
+/// A panic in a task, caught before it reached the UI.
+///
+/// An error of the work itself is part of the future's output, such as
+/// `TaskResult<Result<Data, ApiError>>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TaskError {
@@ -138,9 +141,36 @@ impl Control {
         true
     }
 }
-/// One scoped background job. Dropping it cancels delivery and aborts pollable
-/// work; already-running blocking work can only cooperate or discard its result.
-/// A detached typed task still ends with its owner/runtime. It retains no entity.
+/// A running future or blocking job.
+///
+/// Dropping it cancels the work, so store it or call [`Self::detach`]. A blocking job that
+/// has started cannot be stopped; its result is discarded. A detached task still ends with
+/// the entity, mount or runtime that started it.
+///
+/// ```
+/// # #[cfg(feature = "layout")] {
+/// use rxui::{Task, prelude::*};
+/// struct Page { load: Option<Task>, text: String }
+/// impl View for Page {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         column().child(label(self.text.clone())).child(button("Load").on_click(cx.listener(
+///             |this, _, cx| {
+///                 this.load = Some(cx.spawn_blocking(
+///                     || std::fs::read_to_string("notes.txt"),
+///                     |this, result, _| {
+///                         this.text = match result {
+///                             Ok(Ok(text)) => text,
+///                             Ok(Err(error)) => error.to_string(),
+///                             Err(panic) => panic.to_string(),
+///                         };
+///                     },
+///                 ));
+///             },
+///         )))
+///     }
+/// }
+/// # }
+/// ```
 #[must_use = "keep the task handle alive, or call detach explicitly"]
 pub struct Task {
     control: Arc<Control>,
@@ -521,8 +551,9 @@ pub async fn sleep(duration: Duration) {
     futures_timer::Delay::new(duration).await;
 }
 
-/// Fixed-size desktop worker pools: async polling and blocking work use separate
-/// threads. Shutdown signals workers without waiting on arbitrary user work.
+/// A task executor with separate threads for futures and for blocking work.
+///
+/// The number of threads is fixed. Shutting it down does not wait for running work.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct ThreadPoolExecutor {
     executor: Arc<async_executor::Executor<'static>>,
@@ -603,10 +634,29 @@ impl Drop for ThreadPoolExecutor {
     }
 }
 
-/// Weak capability for tasks whose lifetime ends with one component mount.
-/// Capture it during evaluation, then start work in a listener/update. Cloning
-/// or detaching a task never retains the mount. Completions have no implicit
-/// source window; capture explicit placement handles when needed.
+/// Starts tasks that end when one placement of a view is removed.
+///
+/// Take it from `ViewContext::task_scope` while the view is evaluated, and start the work in a
+/// listener. Neither the scope nor a detached task keeps the view alive. A completion has no
+/// source window, so capture a window or scroll placement if it needs one.
+///
+/// ```
+/// # #[cfg(feature = "layout")] {
+/// use rxui::prelude::*;
+/// struct Page;
+/// impl View for Page {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         let tasks = cx.task_scope();
+///         button("Save").on_click(cx.listener(move |_, _, cx| {
+///             let saving = tasks.spawn(cx, async { 42 }, |result, _| println!("{result:?}"));
+///             if let Ok(task) = saving {
+///                 task.detach();
+///             }
+///         }))
+///     }
+/// }
+/// # }
+/// ```
 #[derive(Clone)]
 pub struct TaskScope {
     mount: std::rc::Weak<crate::runtime::MountLife>,

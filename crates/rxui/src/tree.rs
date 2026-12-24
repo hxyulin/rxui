@@ -18,7 +18,9 @@ use std::{
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-/// One domain node. Parents must precede their children in [`TreeData::new`].
+/// One domain node.
+///
+/// Parents must precede their children in [`TreeData::new`].
 #[derive(Clone, Debug)]
 pub struct TreeNode {
     /// Stable identity, unique across the entire data set (including hidden nodes).
@@ -116,8 +118,10 @@ struct State {
     typeahead: TypeAhead,
     input_origin: Instant,
 }
-/// Accepted application-owned tree state. Cloning is O(1), including its projection.
-/// Keep separate states for independent selection/expansion, sharing [`TreeData`].
+/// The state of a tree: its data, selection and expanded branches.
+///
+/// The application stores it. Cloning takes constant time. Two trees can share one
+/// [`TreeData`] and have separate states.
 #[derive(Clone)]
 pub struct TreeState(Rc<State>);
 impl TreeState {
@@ -428,7 +432,7 @@ pub enum TreeCommand {
     /// Logical keyboard input.
     Key(KeyboardKey),
 }
-/// Controlled proposal. Retaining or rejecting it does not change accepted state.
+/// A proposed tree state. It changes nothing until [`Self::accept`].
 #[derive(Clone)]
 pub struct TreeProposal {
     base: TreeState,
@@ -464,24 +468,19 @@ impl TreeProposal {
 
 type RenderRow<'a> = Box<dyn FnMut(usize, &TreeNode, &TreeRow) -> Element + 'a>;
 
-/// Fixed-height single-column tree builder. Create it with [`virtual_tree`].
+/// Builder for a tree with rows of one height. Create it with [`virtual_tree`].
 ///
-/// Rendered content must be passive:
-/// labels and decoration only, with no focusable descendants, controls or input
-/// listeners. The tree owns row input and keeps focus on its persistent root.
-/// Only mounted TreeItems exist in semantics; this is not a virtual accessibility
-/// provider. Unmounted keys cannot receive assistive actions.
-/// Type-ahead uses elapsed monotonic input time from a stable state-owned origin
-/// (`web_time` on wasm), so expiration works while the host's frame loop is idle.
-/// The renderer runs only for viewport rows plus two overscan rows on each side.
-/// It receives the visible index, domain node and projection metadata. The tree
-/// supplies 16px indentation per level and a 20px disclosure region before content.
-/// A branch disclosure press proposes expansion without selecting the row; the
-/// remainder selects. Enter or a double click opens a row through [`Self::on_open`].
-/// Built-in scrollbars support pointer scrolling, but the tree
-/// root owns keyboard focus and scrolling. Rows paint as [`Element::list_row`]s:
-/// hovered rows and selected rows use the theme's row colors, and selection dims
-/// to RowSelectedInactive while focus is outside the tree.
+/// Rows show labels and decoration only. They cannot contain controls, focusable elements
+/// or input listeners: the tree handles the input and keeps the focus. Rows paint as
+/// [`Element::list_row`]s. Each level is indented by 16 units, and the disclosure control
+/// takes 20 units before the content.
+///
+/// Pressing the disclosure control proposes to expand the branch, and pressing the rest
+/// selects the row. Enter or a double click opens a row through [`Self::on_open`]. Typing
+/// moves to the next row that starts with the text.
+///
+/// Only the visible rows and two more on each side are rendered. Assistive technology sees
+/// only those rows.
 #[must_use = "attach the tree to a parent or return it from View::view"]
 pub struct VirtualTree<'a> {
     root: Element,
@@ -494,9 +493,28 @@ pub struct VirtualTree<'a> {
     render: RenderRow<'a>,
 }
 
-/// Creates a tree over accepted `state`, rendering each mounted row with `render`.
-/// Accept proposals with [`TreeProposal::accept`] in `on_change` to reveal offscreen
-/// keyboard destinations synchronously. Use a bounded height or `fill_height()`.
+/// Shows `state` as a tree and renders each visible row with `render`.
+///
+/// The application owns the state. Call [`TreeProposal::accept`] in `on_change` to accept a
+/// proposal and scroll to the active row. Give the tree a bounded height or `fill_height()`.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Files { state: TreeState, scroll: ScrollHandle }
+/// impl View for Files {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         let height = cx.theme().sizes().row_height;
+///         let change = cx.listener(move |s, proposal: &TreeProposal, cx| {
+///             proposal.accept(&mut s.state, &s.scroll, height, cx).unwrap();
+///         });
+///         virtual_tree(&self.state, height, &self.scroll, cx, change, |_, node, _| {
+///             label(node.label.clone())
+///         })
+///         .accessibility_label("Files")
+///         .fill_height()
+///     }
+/// }
+/// ```
 pub fn virtual_tree<'a, F, E>(
     state: &TreeState,
     row_height: f32,

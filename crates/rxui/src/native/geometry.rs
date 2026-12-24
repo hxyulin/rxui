@@ -2,12 +2,13 @@
 use super::*;
 use rxui_host::winit::dpi::{LogicalSize, PhysicalPosition};
 
-/// Persistable window placement. The application chooses storage and window keys.
-/// `inner_size` is the normal (unmaximized) content size in logical pixels;
-/// `outer_position` is the normal frame's top-left in physical desktop coordinates.
-/// Fullscreen/minimized bounds never replace normal bounds. Position is unavailable
-/// on platforms such as Wayland. Restoring clamps against current monitor bounds;
-/// winit exposes full monitor bounds, not the OS usable work area.
+/// A window's size and position, to store and restore.
+///
+/// `inner_size` is the normal content size in logical pixels. `outer_position` is the top
+/// left of the normal frame in physical desktop coordinates; platforms such as Wayland do not
+/// report it. Maximized, fullscreen and minimized windows keep reporting their normal bounds.
+/// Restoring moves the window into a current monitor's full bounds, which include areas such
+/// as the taskbar.
 ///
 /// ```no_run
 /// use rxui::{Application, FileDropEvent, WindowGeometry, WindowOptions};

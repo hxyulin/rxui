@@ -233,6 +233,7 @@ impl Toast {
 }
 
 /// A proposal to remove a toast, after its timeout or from its close button.
+///
 /// Remove the toast from the list to accept it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -288,8 +289,9 @@ pub struct ToastAction {
     pub id: u64,
 }
 
-/// Shows `list` as a stack of toasts in a window corner, the last nearest the
-/// corner. Attach the result anywhere in the window; it takes no space.
+/// Shows `list` as a stack of toasts in a window corner, the last nearest the corner.
+///
+/// Attach the result anywhere in the window; it takes no space.
 ///
 /// Each toast is a raised card at most 360 units wide, with the tone's icon,
 /// title, description, an optional action button and a close button. Toasts

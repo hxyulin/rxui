@@ -10,9 +10,11 @@ const SWEEP: f32 = 1.6;
 /// Fraction of the track covered by the indeterminate segment.
 const SEGMENT: f32 = 0.3;
 
-/// Progress bar builder. A value shows determinate progress through the range
-/// and publishes it as a numeric ProgressIndicator; `None` shows an indeterminate
-/// segment and publishes no value. Values outside the range are clamped.
+/// Progress bar builder.
+///
+/// A value shows determinate progress through the range and publishes it as a numeric
+/// ProgressIndicator; `None` shows an indeterminate segment and publishes no value.
+/// Values outside the range are clamped.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -35,8 +37,10 @@ pub struct ProgressBar {
     phase: Option<f32>,
 }
 
-/// Creates a 0..=1 progress bar, 200 logical units wide and half the theme's
-/// `switch_height` tall: 8 units at balanced density and 6 at compact.
+/// Creates a progress bar for values from 0 to 1.
+///
+/// It is 200 logical units wide and half the theme's `switch_height` tall: 8 units at
+/// balanced density and 6 at compact. See [`ProgressBar`] for an example.
 pub fn progress_bar(value: impl Into<Option<f32>>) -> ProgressBar {
     ProgressBar {
         root: part(column(), Part::Progress)
@@ -128,11 +132,12 @@ impl IntoElement for ProgressBar {
     }
 }
 
-/// Spinning activity indicator, 20 logical units square, painted in the accent
-/// color and named "Loading". It requests an animation frame on every evaluation,
-/// so the owning view is evaluated each frame while the spinner is shown; remove
-/// it when the work finishes. Reduced motion keeps a static indicator and requests
-/// no frames. Element builders restyle or rename it.
+/// Shows a spinning activity indicator.
+///
+/// It is 20 logical units square, has the accent color and is named "Loading". While it is
+/// shown, its view is evaluated on every frame, so remove it when the work finishes. With
+/// reduced motion it stands still and requests no frames. Element builders can restyle or
+/// rename it.
 ///
 /// ```
 /// use rxui::prelude::*;

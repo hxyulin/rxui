@@ -30,8 +30,10 @@ pub enum NumberPhase {
     Accessibility,
 }
 
-/// Controlled value proposal from a [`NumberField`]. The value is within the
-/// range and rounded to the precision; store it in `on_change` to accept it.
+/// Controlled value proposal from a [`NumberField`].
+///
+/// The value is within the range and rounded to the precision; store it in `on_change`
+/// to accept it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct NumberEvent {
@@ -79,10 +81,11 @@ pub struct NumberField {
     change: Option<Listener<NumberEvent>>,
 }
 
-/// Creates a number field showing `value`, 120 logical units wide, with a step
-/// of 1 and no range limit. Its draft text and stepper state belong to this
-/// call site in the current placement; number fields built in a loop need
-/// [`number_field_keyed`].
+/// Creates a number field showing `value`, 120 logical units wide, with a step of 1 and
+/// no range limit.
+///
+/// Its draft text and stepper state belong to this call site in the current placement;
+/// number fields built in a loop need [`number_field_keyed`].
 ///
 /// Up and Down step by `step`, and PageUp and PageDown by ten steps, from the
 /// typed text when it parses and from the value otherwise. Typing edits a local

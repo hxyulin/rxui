@@ -5,8 +5,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
-/// Application document identity and accepted-value version. Increment the version
-/// on every accepted/external replacement; use distinct keys for distinct documents.
+/// Identifies a document and the version of its text.
+///
+/// Increment the version whenever the accepted text changes. Give each document its own key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextEditingIdentity {
     /// Stable application document key, independent of element keys and mounts.
@@ -23,9 +24,10 @@ impl TextEditingIdentity {
         }
     }
 }
-/// Committed selection (including direction/affinity) and bounded undo/redo.
-/// Contains the exact value, potentially including secrets; keep it in trusted
-/// application memory. No preedit, geometry, focus, drag or mount state is retained.
+/// The selection and undo history of a text input.
+///
+/// It contains the exact text, which can include secrets, so keep it in trusted memory. It
+/// has no focus, IME composition or scroll position.
 #[derive(Clone)]
 pub struct TextEditingSnapshot {
     identity: TextEditingIdentity,
@@ -81,9 +83,9 @@ struct Binding {
     description: Weak<()>,
     commands: Weak<RefCell<Vec<CaptureCommand>>>,
 }
-/// Weak lookup/queued capture capability for ordinary application event handlers.
-/// This is session state, not generic mount retention. Use one handle per editor
-/// session; simultaneous views of a shared document should use independent handles.
+/// Captures the selection and undo history of a text input from an event handler.
+///
+/// Use one handle per input. Two views of a shared document need two handles.
 #[derive(Clone, Default)]
 pub struct TextEditingHandle(Rc<RefCell<Vec<Binding>>>);
 impl fmt::Debug for TextEditingHandle {
@@ -123,9 +125,11 @@ impl TextEditingHandle {
         Ok(capture)
     }
 }
-/// App-owned capture ticket and destination results. Clone into a replacement's
-/// `.restore_text_editing(ticket)`. Pending tickets do not cause preparation loops;
-/// readiness makes `Ui::needs_prepare` true in destinations on the next host turn.
+/// A captured editing state for another text input to restore.
+///
+/// Pass a clone to the new input's `.restore_text_editing(...)`. The capture can still be
+/// pending then: once it is ready, `Ui::needs_prepare` returns true for the new input's UI on
+/// the next turn of the host.
 #[derive(Clone)]
 pub struct TextEditingCapture(Rc<RefCell<CaptureData>>);
 #[derive(Default)]

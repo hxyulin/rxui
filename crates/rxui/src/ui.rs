@@ -476,11 +476,12 @@ pub struct ElementInfo<'a> {
     pub paint: ResolvedPaint,
     /// Resolved border widths in left, right, top, bottom order.
     pub border: [f32; 4],
-    /// Whether button activation is disabled.
+    /// Whether the element is disabled, such as a disabled button or text input, or a
+    /// scrollbar or divider that has nothing to change.
     pub disabled: bool,
-    /// Whether this button is under the pointer.
+    /// Whether this element is under the pointer.
     pub hovered: bool,
-    /// Whether this button has pointer capture.
+    /// Whether this element is held down or has pointer capture.
     pub pressed: bool,
     /// Whether this element has keyboard focus.
     pub focused: bool,
@@ -516,7 +517,9 @@ pub struct UiStats {
     /// after their text, spans, width or fonts changed.
     pub link_measurements: u64,
 }
-/// Logical mouse input. Legacy short variants represent an unmodified primary mouse.
+/// Mouse input in logical window coordinates.
+///
+/// `Moved`, `Pressed` and `Released` stand for the primary button without modifiers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PointerEvent {
     /// Pointer moved.
@@ -1107,9 +1110,13 @@ impl LaidOut {
     }
 }
 
-/// One retained UI placement, with keyed reconciliation and Taffy flex layout.
-/// It owns no window, fonts, device, event loop, or executor. Prepare before routing
-/// geometry-based input, and flush Runtime effects at the host's update boundary.
+/// The retained elements of one window or canvas.
+///
+/// It reconciles view descriptions by key, computes flex layout and routes input. It owns
+/// no window, fonts, graphics device or event loop. Call [`Self::prepare`] before input
+/// that depends on geometry, and [`Runtime::flush`] after each batch of input.
+/// Applications that use `Application` or a test that uses [`TestUi`](crate::TestUi) do
+/// not need this type directly.
 pub struct Ui {
     owner: Box<dyn MountedView>,
     root_component: Box<dyn Component>,
@@ -4574,10 +4581,13 @@ impl Ui {
     ) -> Result<bool, UiError> {
         self.pointer_with_text_clicks(runtime, event, measure, extend, 1)
     }
-    /// Pointer editing with a host-supplied click count: two selects a Unicode
-    /// word-boundary segment (including punctuation/whitespace), three selects the
-    /// single line. Word drags extend by whole segments. Shift retains ordinary
-    /// caret extension. Hosts determine timing/distance/target continuity.
+    /// Routes a pointer event with a click count supplied by the host.
+    ///
+    /// A count of two selects a word, or the punctuation or whitespace there. Three selects
+    /// the paragraph, which is the whole value in a single-line input. A password input
+    /// selects its whole value. Dragging after a double click extends by whole words. With
+    /// `extend`, the press moves the end of the selection. The host decides which presses
+    /// count as one series.
     pub fn pointer_with_text_clicks(
         &mut self,
         runtime: &mut Runtime,

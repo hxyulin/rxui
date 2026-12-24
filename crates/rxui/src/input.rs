@@ -24,8 +24,10 @@ impl Modifiers {
         }
     }
 }
-/// Mouse buttons RXUI routes. Native hosts drop other buttons, which have no agreed
-/// meaning; the browser keeps Back and Forward for its own history.
+/// Mouse buttons RXUI routes.
+///
+/// Native hosts drop other buttons, which have no agreed meaning; the browser keeps
+/// Back and Forward for its own history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerButton {
     /// Left/primary button.
@@ -95,10 +97,12 @@ pub(crate) struct Requests {
     pub capture: Option<bool>,
     pub focus: bool,
 }
-/// Mouse listener payload. Coordinates are logical window units. Requests apply
-/// after each callback, to current_target, without mutating the UI during a callback.
-/// Capture routes motion/up to its owner; hit_target still reports the element under
-/// the pointer. One mouse gesture per UI is supported; touch/pen are separate future work.
+/// A mouse event passed to a pointer listener.
+///
+/// Coordinates are logical window units. Requests made here, such as capture, apply to
+/// `current_target` after the callback. While an element has capture, it receives motion
+/// and the release, and `hit_target` still names the element under the pointer. RXUI
+/// routes one mouse gesture per UI; it does not route touch or pen input.
 #[non_exhaustive]
 pub struct PointerInput {
     /// Element receiving this event route (capture owner, if any).
@@ -180,8 +184,7 @@ impl PointerInput {
             .map(|p| [self.position[0] - p[0], self.position[1] - p[1]])
     }
 }
-/// Hover listener payload. Enter and leave are delivered to each element with a
-/// hover listener when the pointer's hit target moves into or out of its subtree.
+/// The pointer entered or left an element or its descendants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HoverEvent {
@@ -190,8 +193,10 @@ pub struct HoverEvent {
     /// True when the pointer entered the subtree, false when it left.
     pub hovered: bool,
 }
-/// Notification that keyboard focus entered or left an element's subtree, or
-/// changed input modality while remaining there. It cannot prevent focus changes.
+/// Notification that keyboard focus entered or left an element's subtree, or changed
+/// input modality while remaining there.
+///
+/// It cannot prevent focus changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FocusEvent {
@@ -222,8 +227,10 @@ pub struct WheelInput {
     pub modifiers: Modifiers,
     pub(crate) requests: Cell<Requests>,
 }
-/// How a wheel event's delta was produced. Default container scrolling applies
-/// precise motion directly and may animate wheel steps; see `ScrollBehavior`.
+/// How a wheel event's delta was produced.
+///
+/// Default container scrolling applies precise motion directly and may animate wheel
+/// steps; see `ScrollBehavior`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WheelSource {
     /// Pixel deltas from a trackpad or other precise device, already smooth.
@@ -248,8 +255,9 @@ impl WheelInput {
         });
     }
 }
-/// Trackpad pinch payload, routed from the element under the pointer to the root. Each
-/// event is hit-tested on its own, as wheel events are.
+/// Trackpad pinch payload, routed from the element under the pointer to the root.
+///
+/// Each event is hit-tested on its own, as wheel events are.
 #[non_exhaustive]
 pub struct PinchInput {
     /// Topmost element under the pointer.
@@ -292,7 +300,9 @@ impl PinchInput {
         });
     }
 }
-/// Logical keyboard identity. Characters preserve the native logical key spelling.
+/// Logical keyboard identity.
+///
+/// Characters preserve the native logical key spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KeyboardKey {
@@ -338,9 +348,9 @@ pub enum KeyboardKey {
     Fn,
     /// Function lock.
     FnLock,
-    /// Legacy Meta modifier.
+    /// Meta modifier, where the platform reports it separately from [`Self::Super`].
     Meta,
-    /// Legacy Hyper modifier.
+    /// Hyper modifier.
     Hyper,
     /// Symbol modifier.
     Symbol,
@@ -368,6 +378,7 @@ pub enum KeyboardKey {
     Other(String),
 }
 /// Layout-independent key position, named by the US keyboard position.
+///
 /// Logical characters and text remain available separately in [`KeyEvent::key`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -671,8 +682,10 @@ impl ImeInput {
         });
     }
 }
-/// Host-visible dispatch result. Listener invocation requests redraw/preparation;
-/// default_prevented lets a custom host skip its own keyboard/text defaults.
+/// What happened to an input event.
+///
+/// `changed` means the host should prepare and redraw. `default_prevented` means the host
+/// should skip its own keyboard and text defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InputResult {
@@ -681,7 +694,9 @@ pub struct InputResult {
     /// Built-in/default handling was suppressed.
     pub default_prevented: bool,
 }
-/// Portable native cursor selection. A captured element's cursor wins during a gesture.
+/// Portable native cursor selection.
+///
+/// A captured element's cursor wins during a gesture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cursor {

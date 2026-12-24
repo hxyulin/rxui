@@ -5,8 +5,22 @@ use crate::{
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 use taffy::{Style, geometry::Size, prelude::*, style::CompactLength};
 
-/// Persistent component that describes its UI from read-only current state.
-/// Returned descriptions own their data; borrowed state cannot escape evaluation.
+/// A component that describes its UI from its current state.
+///
+/// RXUI calls [`Self::view`] again when the state or an entity that the view read has
+/// changed. The description owns its data and cannot borrow from `self`.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Counter { count: u32 }
+/// impl View for Counter {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         column().gap(8.)
+///             .child(label(format!("Count: {}", self.count)))
+///             .child(button("Add").on_click(cx.listener(|this, _, _| this.count += 1)))
+///     }
+/// }
+/// ```
 pub trait View: Sized + 'static {
     /// Builds the description for one mounted instance.
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement;
@@ -24,7 +38,9 @@ pub trait IntoElement: Sized {
     }
 }
 
-/// Identity scoped to siblings. Integer and string keys occupy distinct domains.
+/// Identity scoped to siblings.
+///
+/// Integer and string keys occupy distinct domains.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     /// Owned string key.
@@ -80,7 +96,9 @@ pub(crate) enum Surface {
     /// A standard control part sized and rounded from the theme's metrics.
     Part(crate::standard::Part),
 }
-/// Pointer participation of an element and its subtree. Keyboard/semantic focus is separate.
+/// Pointer participation of an element and its subtree.
+///
+/// Keyboard/semantic focus is separate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerEvents {
     /// Controls receive pointer input; passive content lets lower siblings receive clicks.
@@ -97,8 +115,10 @@ pub struct ClickEvent;
 
 /// Linear RGBA color used by element painting.
 pub type Color = [f32; 4];
-/// Axes with retained scroll offsets. Like a CSS scroll container, overflow is clipped
-/// to the padding box and the end padding is part of the scrollable extent.
+/// Axes with retained scroll offsets.
+///
+/// Like a CSS scroll container, overflow is clipped to the padding box and the end
+/// padding is part of the scrollable extent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollAxes {
     /// Vertical scrolling only.
@@ -147,9 +167,12 @@ pub(crate) enum ElementKind {
     Custom(Rc<dyn crate::custom::AnyCustom>),
 }
 
-/// Owned UI description with common properties inline and optional input/semantic
-/// bundles allocated only when used. Children and strings belong to the description;
-/// reconciliation retains compatible keyed node identity.
+/// A description of one piece of UI and its children.
+///
+/// Functions such as [`column()`], [`label`] and [`button`] create elements, and builder
+/// methods set their layout, paint, input and accessibility. When a view is evaluated
+/// again, an element with the same kind and key keeps its state, such as focus and
+/// scroll offset.
 ///
 /// The `on_*` builders add listeners and never replace earlier ones; see [`Listener`]
 /// for their order and combined result.
@@ -598,16 +621,18 @@ impl Element {
         Listener::append(&mut self.input_mut().hover, listener);
         self
     }
-    /// Observes focus/blur within this subtree, without making it focusable.
-    /// Leaves run innermost first, enters outermost first; moving between two
-    /// descendants does not blur their common ancestors. Modality changes also
-    /// notify focused subtrees. Notifications are queued after focus commits and
-    /// dispatched by input processing or the next preparation, outside model
-    /// leases. Focus commands queued by callbacks apply in a later preparation
-    /// pass (the normal four-pass stability limit applies). Removal sends blur
-    /// to retained listener bindings; a disposed component listener is skipped.
-    /// Native deactivation blurs and reactivation focuses the remembered target.
-    /// Dropping the entire Ui does not dispatch callbacks.
+    /// Runs when focus enters or leaves this element or its descendants.
+    ///
+    /// It does not make the element focusable. Moving focus between two descendants does not
+    /// notify their common ancestors. Focus leaves from the innermost element outward and
+    /// enters from the outermost inward. A change between keyboard and pointer focus also
+    /// notifies.
+    ///
+    /// Listeners run after the focus change, during input or the next preparation. A focus
+    /// request made in one applies in a later preparation pass. Removing the focused element
+    /// notifies its listeners, unless their component is gone. Deactivating the window blurs
+    /// the focused element, and activating it again restores the focus. Dropping the whole
+    /// `Ui` notifies nothing.
     pub fn on_focus_change(mut self, listener: Listener<crate::FocusEvent>) -> Self {
         Listener::append(&mut self.input_mut().focus_change, listener);
         self
@@ -664,18 +689,20 @@ impl Element {
             .text
             .get_or_insert_with(Default::default)
     }
-    /// Makes this element a text input client: while it is focused, committed text
-    /// (typed characters after layout and dead-key processing, IME commits and the
-    /// default Paste) reaches [`Self::on_text_insert`] listeners, IME composition
-    /// reaches [`Self::on_ime`] listeners, and the native host enables the platform
-    /// IME with its candidate window at [`Self::ime_cursor_area`].
+    /// Makes this element receive typed text while it is focused.
     ///
-    /// Either value also makes the element focusable unless `.focusable(...)` was
-    /// already called, so a view can toggle the flag, for example for a read-only
-    /// editor, without losing focus. Key events still route first: a key-down
-    /// listener that calls `prevent_default` suppresses the text that key would
-    /// insert, and on Tab suppresses focus traversal. Text inputs, text areas and
-    /// selectable labels ignore this flag. See `docs/custom-elements.md`.
+    /// Committed text reaches [`Self::on_text_insert`] listeners: typed characters, IME
+    /// commits and the default Paste. IME composition reaches [`Self::on_ime`] listeners. The
+    /// native host enables the platform IME and places its candidate window at
+    /// [`Self::ime_cursor_area`].
+    ///
+    /// Either value also makes the element focusable unless `.focusable(...)` was already
+    /// called. A read-only editor can therefore pass `false` without losing focus.
+    ///
+    /// Key events route first. A key-down listener that calls `prevent_default` suppresses the
+    /// text of that key, and on Tab it suppresses focus traversal. Text inputs, text areas and
+    /// selectable labels ignore this flag. See
+    /// [Text input clients](https://github.com/hxyulin/rxui/blob/main/docs/custom-elements.md#text-input-clients).
     pub fn text_input_client(mut self, value: bool) -> Self {
         self.text_client().enabled = value;
         let input = self.input.as_mut().expect("text client properties");
@@ -709,7 +736,7 @@ impl Element {
     /// Reads a text input client's measured caret rectangle when the host queries
     /// IME geometry, including after custom preparation in the current frame.
     /// This avoids rebuilding a view or requesting another frame solely to publish
-    /// a caret measured by [`crate::CustomElement::prepare`]. The callback reads
+    /// a caret measured by `CustomElement::prepare`. The callback reads
     /// application-owned geometry; it must not mutate the UI or request a frame.
     ///
     /// Rectangles use logical units relative to this element's border box, like
@@ -725,23 +752,27 @@ impl Element {
         client.ime_area_provider = Some(std::rc::Rc::new(provider));
         self
     }
-    /// Applies opacity once to this element's complete painted subtree, including its
-    /// background, border, text and descendants. Values must be finite in 0..=1.
-    /// Partial opacity uses an isolated offscreen layer; 1 is the ordinary direct path,
-    /// and 0 skips painting. Layout, hit testing and semantics remain unchanged.
-    /// Native Application handles composition automatically. Custom hosts call
-    /// UiPainter::compose before painting; use inert/PointerEvents to change input.
+    /// Fades this element and its descendants together, from 0 (invisible) to 1 (opaque).
+    ///
+    /// The value must be finite and in `0..=1`. Layout, hit testing and accessibility do not
+    /// change, so use `inert` or [`PointerEvents`] to stop input. A value between 0 and 1
+    /// draws the subtree into an offscreen layer; 0 skips painting. The native application
+    /// handles these layers. A custom host calls `UiPainter::compose` instead of
+    /// `UiPainter::paint`.
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
         self
     }
-    /// How this element's resolved paint moves to a new appearance: hover, pressed,
-    /// focus, disabled, explicit paint and theme changes interpolate colors, radii,
-    /// focus width and shadow instead of snapping. Layout and text never animate.
-    /// Buttons, text inputs and elements with state styles default to
-    /// [`crate::Transition::Theme`]; other elements animate only theme changes unless
-    /// set explicitly. On a popover or modal it also selects the enter/exit motion.
-    /// Requires a host that drives `Runtime::begin_frame`; see `docs/animation.md`.
+    /// How this element's paint moves to a new appearance.
+    ///
+    /// Hover, press, focus, disabled, theme and explicit paint changes interpolate colors,
+    /// radii, focus width and shadow. Layout and text never animate. Buttons, text inputs and
+    /// elements with state styles default to [`crate::Transition::Theme`]. Other elements
+    /// animate only theme changes unless this is set. On a popover or modal it also selects
+    /// the enter and exit motion.
+    ///
+    /// It needs a host that drives `Runtime::begin_frame`, as the native application does. See
+    /// [Implicit state transitions](https://github.com/hxyulin/rxui/blob/main/docs/animation.md#implicit-state-transitions).
     pub fn transition(mut self, transition: crate::Transition) -> Self {
         self.states.get_or_insert_with(Default::default).transition = Some(transition);
         self
@@ -1459,15 +1490,17 @@ impl Element {
         self.surface = Surface::Raised(level);
         self
     }
-    /// Paints this element as a list, tree or menu row: no box at rest,
-    /// [`crate::ThemeColor::RowHover`] while hovered, pressed or showing keyboard
-    /// focus, and when `selected`, [`crate::ThemeColor::RowSelected`] while focus is
-    /// within the row's list, otherwise [`crate::ThemeColor::RowSelectedInactive`].
-    /// The list is the nearest focusable ancestor, or else the nearest scrolling
-    /// one. Text keeps its color, the focus ring is drawn inside the row, and a
-    /// button row drops its variant's fill and border; a
-    /// [`ButtonVariant::Danger`] row keeps its danger text. Hover needs a pointer
-    /// target, such as a button or an element with a pointer listener.
+    /// Paints this element as a row of a list, tree or menu.
+    ///
+    /// The row has no box at rest. It uses [`crate::ThemeColor::RowHover`] while hovered,
+    /// pressed or showing keyboard focus. When `selected`, it uses
+    /// [`crate::ThemeColor::RowSelected`] while focus is within the row's list and
+    /// [`crate::ThemeColor::RowSelectedInactive`] otherwise. The list is the nearest focusable
+    /// ancestor, or else the nearest scrolling one.
+    ///
+    /// Text keeps its color and the focus ring is drawn inside the row. A button row drops its
+    /// variant's fill and border; a [`ButtonVariant::Danger`] row keeps its danger text. Hover
+    /// needs a pointer target, such as a button or an element with a pointer listener.
     ///
     /// Without an explicit height or minimum height, the row is at least
     /// [`crate::ThemeMetrics::row_height`] tall; without explicit padding it has
@@ -1529,7 +1562,14 @@ impl Element {
             panic!("image property requires an image element")
         }
     }
-    /// Installs semantic activation on a button; other element kinds reject it.
+    /// Runs when a button is activated.
+    ///
+    /// A primary click, Enter, Space and assistive technology activate it.
+    ///
+    /// # Panics
+    ///
+    /// If the element is not a button. For other elements use [`Self::on_pointer_up`] or wrap
+    /// the content in [`button`].
     pub fn on_click(mut self, listener: Listener<ClickEvent>) -> Self {
         if let ElementKind::Button {
             listener: target, ..
@@ -1541,7 +1581,11 @@ impl Element {
         }
         self
     }
-    /// Disables activation and removes a button from sequential focus traversal.
+    /// Disables a button or text input and removes it from Tab traversal.
+    ///
+    /// # Panics
+    ///
+    /// If the element is neither a button nor a text input.
     pub fn disabled(mut self, disabled: bool) -> Self {
         if let ElementKind::Button {
             disabled: target, ..
@@ -1556,7 +1600,14 @@ impl Element {
         }
         self
     }
-    /// Installs controlled text proposals; accept by updating the value supplied to text_input.
+    /// Runs when the user proposes a new text value.
+    ///
+    /// Store [`TextChangeEvent::value`] and pass it to the input again to accept the edit.
+    /// Without a listener the text can be selected but not edited.
+    ///
+    /// # Panics
+    ///
+    /// If the element is not a text input or text area.
     pub fn on_change(mut self, listener: Listener<TextChangeEvent>) -> Self {
         if let ElementKind::TextInput { change, .. } = &mut self.kind {
             Listener::append(change, listener);
@@ -1565,12 +1616,23 @@ impl Element {
         }
         self
     }
-    /// Installs single-line Enter submission outside active IME composition.
+    /// Runs when the user submits the text.
+    ///
+    /// Enter submits a single-line input. A text area submits with its
+    /// [`crate::SubmitShortcut`]. Enter during IME composition does not submit.
+    ///
+    /// # Panics
+    ///
+    /// If the element is not a text input or text area.
     pub fn on_submit(mut self, listener: Listener<TextSubmitEvent>) -> Self {
         Listener::append(&mut self.input_options("on_submit").on_submit, listener);
         self
     }
-    /// Keeps selection/copy available while preventing committed edits and IME.
+    /// Prevents edits and IME input, and keeps selection and copy available.
+    ///
+    /// # Panics
+    ///
+    /// If the element is not a text input or text area.
     pub fn read_only(mut self, value: bool) -> Self {
         if let ElementKind::TextInput { read_only, .. } = &mut self.kind {
             *read_only = value;
@@ -1614,13 +1676,15 @@ impl Element {
         self.input_options("submit_shortcut").shortcut = shortcut;
         self
     }
-    /// Lets pointer drags, double/triple clicks and Select All select a label's text
-    /// and the standard Copy command copy it. A selectable label receives pointer
-    /// focus but stays out of Tab traversal unless `.tab_stop(true)` follows this
-    /// call. Its selection collapses when focus moves elsewhere, and hovering shows
-    /// the text cursor. Labels otherwise keep their alignment and wrapping, show no
-    /// caret and accept no edits. Rich text with [links](crate::link) keeps its links
-    /// in Tab traversal and shows the pointer cursor over them.
+    /// Lets the user select and copy a label's text.
+    ///
+    /// Dragging, double and triple clicks and Select All select text, and the standard Copy
+    /// command copies it. The label then shows the text cursor, but no caret.
+    ///
+    /// The label takes focus from the pointer but stays out of Tab traversal, unless
+    /// `.tab_stop(true)` follows this call. The selection collapses when focus moves
+    /// elsewhere. [Links](crate::link) in rich text stay in Tab traversal and show the pointer
+    /// cursor.
     pub fn selectable(mut self, value: bool) -> Self {
         assert!(
             matches!(self.kind, ElementKind::Label(_) | ElementKind::RichText(_)),
@@ -1802,14 +1866,20 @@ impl Element {
         self.semantics.get_or_insert_with(Default::default).numeric = Some(value);
         self
     }
-    /// Handles assistive activation and numeric changes for an element without
-    /// built-in behavior, such as a custom check box or slider. The listener receives
-    /// `SemanticAction::Activate` for an assistive click and
-    /// `SemanticAction::SetNumericValue` for a new value, including increments by the
-    /// numeric step. It replaces the built-in handling of those two actions here.
-    /// Mounted collection items also receive `Select`, and disclosures receive
-    /// `Expand`/`Collapse` when their selected/expanded properties support them, and
-    /// elements with [`Self::accessibility_text`] receive `SetLineSelection` and `SetValue`.
+    /// Handles assistive activation and value changes for an element without built-in behavior.
+    ///
+    /// Use it for a custom check box or slider. The listener receives
+    /// [`SemanticAction::Activate`](crate::SemanticAction::Activate) for an assistive click and
+    /// [`SemanticAction::SetNumericValue`](crate::SemanticAction::SetNumericValue) for a new
+    /// value, including increments by the numeric step. It replaces the built-in handling of
+    /// those two actions on this element.
+    ///
+    /// Some elements receive more actions:
+    ///
+    /// - Mounted collection items receive `Select`.
+    /// - Disclosures receive `Expand` and `Collapse` where their properties support them.
+    /// - Elements with [`Self::accessibility_text`] receive `SetLineSelection` and `SetValue`.
+    ///
     /// Pointer and keyboard input still use the ordinary listeners.
     pub fn on_semantic_action(mut self, listener: Listener<crate::SemanticAction>) -> Self {
         Listener::append(
@@ -2011,19 +2081,31 @@ impl Element {
     }
 }
 
-/// Flex row, with children in description order.
+/// Lays out children from left to right with flexbox.
+///
+/// ```
+/// use rxui::prelude::*;
+/// let actions = row().gap(8.).child(button("Cancel")).child(button("Save"));
+/// ```
 pub fn row() -> Element {
     let mut element = Element::new(ElementKind::Row);
     element.style.flex_direction = FlexDirection::Row;
     element
 }
-/// Flex column, with children in description order.
+/// Lays out children from top to bottom with flexbox.
+///
+/// ```
+/// use rxui::prelude::*;
+/// let form = column().padding(16.).gap(8.).child(label("Name")).child(label("Email"));
+/// ```
 pub fn column() -> Element {
     Element::new(ElementKind::Column)
 }
-/// Overlapping content sized by its in-flow children. Each child occupies the same grid cell.
-/// Absolute children do not contribute intrinsic size. Later/elevated siblings paint above earlier ones.
-/// `align_items` controls vertical placement; `justify_items` controls horizontal placement.
+/// Places children on top of each other.
+///
+/// The stack is as large as its largest in-flow child; absolute children do not affect its
+/// size. Later children paint above earlier ones, and `z_index` changes that order.
+/// `align_items` places children vertically and `justify_items` horizontally.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -2038,16 +2120,23 @@ pub fn stack() -> Element {
     element.style.justify_items = AlignItems::START;
     element
 }
-/// Owned text leaf measured by the host's text measurer.
+/// Shows plain text in one style.
+///
+/// It wraps at the available width. Use [`rich_text`] for mixed styles.
+///
+/// ```
+/// use rxui::prelude::*;
+/// let title = label("Settings").text_role(TextRole::Heading);
+/// ```
 pub fn label(text: impl Into<String>) -> Element {
     Element::new(ElementKind::Label(text.into()))
 }
-/// A label whose text is the concatenation of styled spans: weights, slopes,
-/// families, sizes, colors, underlines and strikethroughs within one wrapped
-/// paragraph. Unset span attributes inherit the element's text style and color,
-/// and theme-bound span colors follow theme switches. It measures, wraps, aligns,
-/// selects (with `.selectable(true)`) and publishes its plain text exactly like
-/// [`label`]; assistive technology receives the text without attributes.
+/// Shows one paragraph of text made from styled spans.
+///
+/// Spans can set the family, size, weight, slope, color, underline and strikethrough.
+/// Attributes that a span does not set come from the element. Theme colors follow theme
+/// switches. Layout, wrapping and selection work as for [`label`]. Assistive technology
+/// receives the plain text.
 ///
 /// Spans made with [`crate::link`] or [`crate::TextSpan::link`] are links: Tab
 /// stops activated by click, Enter or assistive Click, published as Link nodes.
@@ -2066,14 +2155,16 @@ pub fn rich_text(spans: impl IntoIterator<Item = impl Into<crate::TextSpan>>) ->
         crate::typography::RichText::new(spans.into_iter().map(Into::into)),
     )))
 }
-/// Button with a caption or composed content, default padding and themed state paint.
-/// Plain strings retain the leaf fast path; composed content cannot contain controls.
-/// Use `button(row().child(...))` for composition. Label descendants supply its
-/// accessible name; name icon-only buttons with `accessibility_label`. Descendant
-/// text inherits the button's current state foreground unless explicitly colored.
-/// A caption button is a leaf and rejects additional children during preparation.
-/// Its caption stays vertically centered when the button is taller than the text,
-/// for example with a fixed `height`; composed content follows flex alignment.
+/// Creates a button from a caption or other content.
+///
+/// Use `button(row().child(...))` for an icon with text. The content cannot contain
+/// controls. Its labels supply the accessible name; name an icon-only button with
+/// `accessibility_label`. Text inherits the button's color in each state unless it has a
+/// color of its own.
+///
+/// A caption is centered vertically when the button is taller than the text. Composed
+/// content follows flex alignment. A button made from a string accepts no children:
+/// preparation fails.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -2123,11 +2214,14 @@ pub fn button(content: impl IntoElement) -> Element {
     element
 }
 
-/// Controlled single-line input. Value changes only when the application accepts an
-/// on_change proposal. Selection, IME composition and bounded undo/redo history
-/// belong to each placement. External value changes reset that local history.
-/// Application values must contain no control characters. User line breaks/tabs
-/// normalize to spaces. Missing on_change behaves as a selectable read-only value.
+/// Creates a single-line text input that shows `value`.
+///
+/// The application owns the value: store what [`Element::on_change`] proposes, or the edit
+/// has no effect. Without that listener the text can be selected but not edited.
+///
+/// The value must contain no control characters. Line breaks and tabs that the user types
+/// or pastes become spaces. Each placement keeps its own selection, IME composition and
+/// undo history. A value that the application changes itself clears that history.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -2153,13 +2247,14 @@ pub fn text_input(value: impl Into<String>) -> Element {
     element
 }
 
-/// Controlled multiline text area with the same proposal, selection, history and
-/// IME contract as [`text_input`]. Values may contain `\n` line breaks and tabs but
-/// no other control characters; typed or pasted CRLF/CR line breaks become `\n`.
-/// Text wraps at the content width and the area grows with its content from a
-/// minimum of four lines, so place long documents in a scrolling container: caret
-/// movement and edits reveal the caret through scrolling ancestors. An explicit
-/// height clips overflowing text without scrolling it.
+/// Creates a text input for several lines, which shows `value`.
+///
+/// Changes, selection, history and IME work as in [`text_input`]. The value may contain
+/// `\n` and tabs but no other control characters; typed or pasted CRLF and CR become `\n`.
+///
+/// Text wraps at the content width. The area is at least four lines tall and grows with its
+/// content, so put long documents in a scrolling container, which then follows the caret.
+/// An explicit height clips overflowing text without scrolling it.
 ///
 /// Enter inserts a line break and the [`crate::SubmitShortcut`] (Primary+Enter by
 /// default) submits. Up/Down keep the horizontal caret position, Home/End (Command+
@@ -2197,7 +2292,16 @@ pub fn text_area(value: impl Into<String>) -> Element {
     element
 }
 
-/// Shared raster/GPU image leaf. Use explicit sizing for high-DPI assets and framebuffer outputs.
+/// Shows an image or a GPU texture.
+///
+/// One source pixel is one logical unit unless the element has a size. Set a size for
+/// high-DPI assets and framebuffer output.
+///
+/// ```
+/// use rxui::prelude::*;
+/// let pixels = Image::from_rgba8(2, 1, vec![255; 8]).unwrap();
+/// let preview = image(pixels).size(32., 16.).accessibility_label("Preview");
+/// ```
 pub fn image(source: crate::Image) -> Element {
     Element::new(ElementKind::Image(Box::new(crate::image::Properties::new(
         source,

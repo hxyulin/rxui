@@ -20,8 +20,9 @@ use std::time::Duration;
 /// Linear RGBA, as [`crate::Color`] in the layout feature.
 type Color = [f32; 4];
 
-/// Timing curve mapping linear progress in `0..=1` to eased progress. Curves start
-/// at zero and end at one; cubic Bézier curves may overshoot in between.
+/// Timing curve mapping linear progress in `0..=1` to eased progress.
+///
+/// Curves start at zero and end at one; cubic Bézier curves may overshoot in between.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Easing {
     /// Constant rate.
@@ -98,8 +99,10 @@ fn bezier_parameter(x: f32, x1: f32, x2: f32) -> f32 {
     s
 }
 
-/// Damped spring for transitions with physical feel. It is evaluated analytically
-/// from the elapsed time, so results do not depend on the frame rate.
+/// Damped spring for transitions with physical feel.
+///
+/// It is evaluated analytically from the elapsed time, so results do not depend on the
+/// frame rate.
 ///
 /// ```
 /// use rxui::Spring;
@@ -206,8 +209,9 @@ impl Spring {
     }
 }
 
-/// How a value moves to a new target. Elements and overlays default to
-/// [`Transition::Theme`]; `Transition::None` snaps.
+/// How a value moves to a new target.
+///
+/// Elements and overlays default to [`Transition::Theme`]; `Transition::None` snaps.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Transition {
     /// Change immediately.
@@ -296,6 +300,7 @@ impl Timing {
 }
 
 /// Theme durations for implicit motion, part of [`crate::ThemeMetrics`].
+///
 /// A zero duration disables that kind of motion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeMotion {
@@ -326,8 +331,9 @@ impl Default for ThemeMotion {
     }
 }
 
-/// Values that can be blended for animation. `t` is eased progress; springs can
-/// pass values slightly outside `0..=1`.
+/// Values that can be blended for animation.
+///
+/// `t` is eased progress; springs can pass values slightly outside `0..=1`.
 ///
 /// Implementations exist for `f32`, `[f32; 2]` offsets, [`crate::Color`] (each channel is
 /// clamped to `0..=1`, so overshoot stays a valid color), `Option<Color>` (absence
@@ -451,9 +457,21 @@ impl Interpolate for crate::ResolvedPaint {
     }
 }
 
-/// A value that moves toward its latest target over time. Store one in a view's
-/// state, or let `ViewContext::animate` keep one per placement. All methods take
-/// the current frame time; no clock is read.
+/// A value that moves toward its latest target over time.
+///
+/// Store one in a view's state, or let `ViewContext::animate` keep one per placement. Its
+/// methods take the current frame time and read no clock, so tests are repeatable.
+///
+/// ```
+/// use rxui::{Animated, Easing, Transition};
+/// use std::time::Duration;
+/// let ms = Duration::from_millis;
+/// let mut width = Animated::new(100_f32);
+/// width.set(200., Transition::tween(ms(100), Easing::Linear), ms(1000));
+/// assert_eq!(width.value(ms(1050)), 150.);
+/// assert!(width.is_animating(ms(1050)));
+/// assert_eq!(width.value(ms(1100)), 200.);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animated<T> {
     from: T,

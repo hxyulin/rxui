@@ -97,8 +97,10 @@ impl From<JsValue> for WebError {
     }
 }
 
-/// Sends panic messages to `console.error`. Without it a panic in a wasm module
-/// shows only as `unreachable`. This replaces the process panic hook.
+/// Sends panic messages to `console.error`.
+///
+/// Without it a panic in a wasm module shows only as `unreachable`. This replaces the
+/// process panic hook.
 pub fn log_panics() {
     std::panic::set_hook(Box::new(|info| {
         console::error_1(&info.to_string().into());
@@ -232,8 +234,10 @@ impl WebCanvas {
     }
 }
 
-/// A mounted view. Dropping it removes the listeners, restores the canvas
-/// `tabindex`, `touch-action` and `cursor` the host changed, and stops drawing.
+/// A mounted view.
+///
+/// Dropping it removes the listeners, restores the canvas `tabindex`, `touch-action`
+/// and `cursor` the host changed, and stops drawing.
 pub struct WebApp<T: View> {
     host: Rc<Host>,
     root: Entity<T>,
@@ -259,7 +263,7 @@ impl<T: View> WebApp<T> {
         host.after_input(finished)?;
         Ok(result)
     }
-    /// Replaces the theme and redraws. Views cannot yet change the theme from a
+    /// Replaces the theme and redraws. Views cannot change the theme from a
     /// listener on the web.
     ///
     /// # Errors

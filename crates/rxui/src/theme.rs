@@ -2,7 +2,9 @@ use crate::appearance::luminance;
 use crate::{Color, UiError};
 use std::sync::{Arc, OnceLock};
 
-/// Converts sRGB byte channels to the linear RGBA used by RXUI drawing. Alpha is opaque.
+/// Converts sRGB byte channels to the linear RGBA used by RXUI drawing.
+///
+/// Alpha is opaque.
 pub fn rgb8(r: u8, g: u8, b: u8) -> Color {
     rgba8(r, g, b, 255)
 }
@@ -140,8 +142,9 @@ pub enum ThemeColor {
     /// does not define resolves to transparent.
     Custom(&'static str),
 }
-/// A literal linear RGBA value or a retained semantic token. Tokens resolve again
-/// on a theme switch; literals remain unchanged.
+/// A literal linear RGBA value or a retained semantic token.
+///
+/// Tokens resolve again on a theme switch; literals remain unchanged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StyleColor {
     /// Explicit linear RGBA color.
@@ -178,8 +181,10 @@ pub(crate) fn valid_color(color: Color) -> bool {
         .iter()
         .all(|v| v.is_finite() && (0. ..=1.).contains(v))
 }
-/// Linear RGBA palette. Mutate with Theme::colors; validation occurs when installing
-/// a theme or preparing a scoped theme. rgb8/rgba8 accept familiar sRGB byte values.
+/// The colors of a theme, in linear RGBA.
+///
+/// Change them with [`Theme::colors`]. [`rgb8`] and [`rgba8`] convert sRGB bytes. RXUI checks
+/// the values when the theme is installed or a scoped theme is prepared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeColors {
     /// Window canvas.
@@ -299,8 +304,10 @@ impl ThemeColors {
         ]
     }
 }
-/// Default typography/control metrics in logical units. Explicit element builders
-/// take precedence. Changing font size or box metrics invalidates affected layout.
+/// Default typography/control metrics in logical units.
+///
+/// Explicit element builders take precedence. Changing font size or box metrics
+/// invalidates affected layout.
 ///
 /// Text lines are `font_size * line_height` tall (1.4 in the presets), so a button is
 /// `font_size * line_height + 2 * (button_padding_y + border_width)` tall. The presets
@@ -466,9 +473,10 @@ impl Default for ThemeMetrics {
         Self::balanced()
     }
 }
-/// Theme-defined shadow level. Elements bound to a level with
-/// [`crate::Element::elevation`] resolve it in their nearest theme and follow theme
-/// switches, as [`ThemeColor`] tokens do.
+/// Theme-defined shadow level.
+///
+/// Elements bound to a level with [`crate::Element::elevation`] resolve it in their
+/// nearest theme and follow theme switches, as [`ThemeColor`] tokens do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Elevation {
     /// Resting controls such as buttons; subtle or absent.
@@ -478,8 +486,10 @@ pub enum Elevation {
     /// Modal dialogs, deeper than popovers.
     Modal,
 }
-/// Shadow of each [`Elevation`]. `None` paints no shadow at that level, as in the
-/// dark control level and every high-contrast level. Mutate with [`Theme::shadows`].
+/// Shadow of each [`Elevation`].
+///
+/// `None` paints no shadow at that level, as in the dark control level and every
+/// high-contrast level. Mutate with [`Theme::shadows`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeShadows {
     /// Shadow under resting controls.
@@ -549,7 +559,11 @@ struct Data {
     custom_colors: Vec<(&'static str, Color)>,
     custom_metrics: Vec<(&'static str, f32)>,
 }
-/// Immutable, cheaply cloned theme shared by placements and subtree scopes.
+/// The colors, sizes and shadows of controls, cheap to clone.
+///
+/// Changing a theme creates a new value, and existing clones keep theirs. The default is the
+/// dark theme at balanced density; [`Theme::compact`] is denser.
+///
 /// Customization creates a new value; existing clones are unaffected. Dark is the
 /// default. Presets use balanced metrics; [`Theme::compact`] switches density.
 ///
@@ -984,8 +998,10 @@ impl TextShadow {
     }
 }
 
-/// Paint-only overrides. Omitted fields preserve defaults; no_background explicitly
-/// removes a fill. State overrides cannot change layout or typography.
+/// Changes to an element's paint, for example while it is hovered.
+///
+/// Fields that are not set keep their value. `no_background` removes the background. Layout
+/// and typography cannot change.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[must_use]
 pub struct PaintStyle {
@@ -1004,8 +1020,9 @@ pub struct PaintStyle {
     pub(crate) shadow: Option<Option<StyleShadow>>,
 }
 /// Blurred shadow cast by an element's rounded box, painted behind its background.
-/// It follows the element's corner radii and is clipped like the element itself;
-/// it does not affect layout or hit testing.
+///
+/// It follows the element's corner radii and is clipped like the element itself; it
+/// does not affect layout or hit testing.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -1066,8 +1083,10 @@ impl BoxShadow {
         }
     }
 }
-/// A literal [`BoxShadow`] or a theme [`Elevation`]. Elevations resolve again on a
-/// theme switch, like [`StyleColor::Theme`]; a flat level paints no shadow.
+/// A literal [`BoxShadow`] or a theme [`Elevation`].
+///
+/// Elevations resolve again on a theme switch, like [`StyleColor::Theme`]; a flat level
+/// paints no shadow.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -1346,8 +1365,7 @@ pub(crate) struct StateStyles {
     /// Explicit paint/overlay transition; `None` uses the element kind's default.
     pub transition: Option<crate::Transition>,
 }
-/// Fully resolved paint values for one element's current interaction state. No token
-/// lookup, ancestor traversal or theme allocation is required by the painter.
+/// The final paint values of an element in its current state, without theme tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ResolvedPaint {

@@ -1,8 +1,10 @@
 //! Application-controlled proposals between explicitly bound dock surfaces.
 use crate::{DockDropTarget, DockNodeId, DockSurfaceId, Key};
 
-/// Release-time proposal to move a panel between dock surfaces. No model or
-/// native window changes until the application accepts the proposal.
+/// A proposal to move a panel to a dock with another surface, sent on release.
+///
+/// Nothing changes until the application applies it, for example with
+/// [`DockWorkspace::transfer`](crate::DockWorkspace::transfer).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DockTransferEvent {
@@ -18,8 +20,9 @@ pub struct DockTransferEvent {
     pub target: DockDropTarget,
 }
 
-/// Opt-in release outside dock surfaces. The application decides whether to
-/// create a native window and how to retain its document entities.
+/// A panel released outside every dock.
+///
+/// The application decides whether to open a window for it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DockDetachEvent {

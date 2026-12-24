@@ -8,7 +8,9 @@ use crate::{
 };
 use std::{collections::HashSet, time::Duration};
 
-/// Selection policy. Logical activity is independent of selection in both modes.
+/// Selection policy.
+///
+/// Logical activity is independent of selection in both modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionMode {
     /// At most one selected key.
@@ -18,8 +20,9 @@ pub enum SelectionMode {
 }
 
 /// A request to open an item of a [`crate::ListView`], [`crate::VirtualTree`] or
-/// [`crate::Table`], such as a file, from Enter or a double click. It changes no
-/// selection.
+/// [`crate::Table`], such as a file, from Enter or a double click.
+///
+/// It changes no selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenEvent {

@@ -1,4 +1,5 @@
-//! Browser canvas host. See `docs/web.md` for what it covers.
+//! Browser canvas host. [The web guide](https://github.com/hxyulin/rxui/blob/main/docs/web.md)
+//! lists what it covers.
 //!
 //! On `wasm32` targets `WebCanvas` mounts one view on an existing `<canvas>` and
 //! draws it with WebGPU. It redraws on demand: after input that changed

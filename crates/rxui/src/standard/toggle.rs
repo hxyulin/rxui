@@ -12,10 +12,11 @@ enum Kind {
     Switch,
 }
 
-/// Controlled check box or switch builder. Both are buttons: pointer clicks,
-/// Enter/Space and assistive activation all propose the opposite state through
-/// [`Toggle::on_change`]. The caption names the control; a control without a
-/// caption needs [`Toggle::accessibility_label`].
+/// Controlled check box or switch builder.
+///
+/// Both are buttons: pointer clicks, Enter/Space and assistive activation all propose
+/// the opposite state through [`Toggle::on_change`]. The caption names the control; a
+/// control without a caption needs [`Toggle::accessibility_label`].
 #[must_use = "attach the control to a parent or return it from View::view"]
 pub struct Toggle {
     root: Element,
@@ -26,8 +27,10 @@ pub struct Toggle {
     change: Option<Listener<ToggleEvent>>,
 }
 
-/// Check box with an optional caption. `Checked::Mixed` paints a bar and is
-/// published as mixed; activating it proposes `true`.
+/// Check box with an optional caption.
+///
+/// `Checked::Mixed` paints a bar and is published as mixed; activating it proposes
+/// `true`.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -43,7 +46,18 @@ pub fn checkbox(checked: impl Into<Checked>, label: impl Into<String>) -> Toggle
     Toggle::new(Kind::CheckBox, checked.into(), label.into())
 }
 
-/// On/off switch with an optional caption, published with the Switch role.
+/// An on/off switch with an optional caption.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Prefs { wifi: bool }
+/// impl View for Prefs {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         switch(self.wifi, "Wi-Fi").key("wifi")
+///             .on_change(cx.listener(|s, e: &ToggleEvent, _| s.wifi = e.checked))
+///     }
+/// }
+/// ```
 pub fn switch(on: bool, label: impl Into<String>) -> Toggle {
     Toggle::new(Kind::Switch, on.into(), label.into())
 }

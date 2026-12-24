@@ -19,8 +19,9 @@ pub struct DockContextEvent {
     pub position: [f32; 2],
 }
 
-/// One panel's application-provided title and content. Its stable key lives in
-/// DockTree; content can be any IntoElement, including a strong document Entity.
+/// The title and content of one panel, from [`dock_panel`].
+///
+/// The panel's key is in the [`DockTree`].
 #[must_use]
 pub struct DockPanel {
     title: String,
@@ -51,13 +52,16 @@ impl PanelContent {
         }
     }
 }
-/// Describes a panel whose content is built only when its mounting policy needs it.
-/// The resolver still runs eagerly for every live key, providing all header titles.
-/// The closure runs during Dock conversion; with MountSelected, inactive closures
-/// are dropped without being called. KeepMounted builds every panel on conversion.
-/// Read dependencies through cx in the eager resolver and move owned values into
-/// this closure; a stored 'static closure cannot borrow the view context.
-/// Content may be rebuilt on each view evaluation; this is not a content cache.
+/// Describes a panel whose content is built only when it is mounted.
+///
+/// The panel's title is always needed, so the resolver passed to [`dock`] still runs for
+/// every panel. With [`TabContentPolicy::MountSelected`](crate::TabContentPolicy) the
+/// closure of an inactive panel does not run. With `KeepMounted`, the default, every closure
+/// runs.
+///
+/// Read document data through `cx` in the resolver and move it into the closure, which
+/// cannot borrow the view context. The closure can run on each view evaluation; its result
+/// is not cached.
 pub fn dock_panel_lazy<E: IntoElement>(
     title: impl Into<String>,
     content: impl FnOnce() -> E + 'static,
@@ -113,10 +117,11 @@ impl Metadata {
         }
     }
 }
-/// Owned dock description. Takes a composition snapshot at construction; it never mutates
-/// that model. A resolver runs once per panel in tree order and must describe every
-/// live key, including inactive panels. Only selected descriptions mount under
-/// MountSelected. Read document data through cx in the resolver to track dependencies.
+/// Builder for a dock, from [`dock`].
+///
+/// It copies the layout when it is created and never changes the application's
+/// [`DockTree`]. The resolver runs once per panel, including inactive ones, in tree order.
+/// Read document data through `cx` in the resolver, so that changes update the dock.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -141,11 +146,12 @@ pub struct Dock {
     bars: ScrollbarStyle,
     props: Properties,
 }
-/// Composes an application-owned tree with content supplied by stable panel key.
-/// Default panes have 96-unit minima and 8-unit dividers. Header dragging is enabled
-/// with an event listener and a 6-unit movement threshold. The dock fills its bounded
-/// parent. Below [`Dock::min_size`], panes keep their minima and the dock scrolls, with
-/// a scrollbar on each axis that overflows.
+/// Shows a [`DockTree`] with content that `resolve` supplies for each panel key.
+///
+/// The dock fills its parent, which must have a bounded size. Panes are at least 96 units
+/// wide and tall, and dividers are 8 units. With [`Dock::on_event`], the user can drag panel
+/// headers after moving 6 units. When the space is smaller than the panes' minimum sizes,
+/// the dock scrolls. See [`Dock`] for an example.
 pub fn dock(tree: &DockTree, mut resolve: impl FnMut(&Key) -> DockPanel) -> Dock {
     Dock {
         root: column()
@@ -248,14 +254,17 @@ impl Dock {
         self.props.surface = Some(surface);
         self
     }
-    /// Allows transfers between explicitly bound surfaces sharing this scope.
-    /// Choose a distinct key for each independent workspace in the same Ui.
+    /// Allows panels to move between docks that have a surface and this same scope.
+    ///
+    /// Use a different key for each independent workspace. The docks can be in one window or,
+    /// with `Application::multi_viewport_docking`, in several.
     pub fn transfer_scope(mut self, scope: impl Into<Key>) -> Self {
         self.props.transfer_scope = Some(scope.into());
         self
     }
-    /// Receives proposals to transfer into another surface in the same Ui.
-    /// The source application validates and accepts with DockWorkspace::transfer.
+    /// Runs when a panel is dropped on a dock with another surface and the same scope.
+    ///
+    /// Accept the move with [`DockWorkspace::transfer`](crate::DockWorkspace::transfer).
     pub fn on_transfer(mut self, listener: Listener<crate::DockTransferEvent>) -> Self {
         Listener::append(&mut self.props.transfer, listener);
         self

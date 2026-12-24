@@ -108,8 +108,9 @@ impl TableColumn {
     }
 }
 
-/// The column that orders a table's rows, and the proposal to order them by one. Sort
-/// the rows and store it to accept it.
+/// The column that orders a table's rows, and the proposal to order them by one.
+///
+/// Sort the rows and store it to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableSort {
     /// Key of the column.
@@ -118,7 +119,9 @@ pub struct TableSort {
     pub direction: SortDirection,
 }
 
-/// Proposed width of a [`Table`] column. Store it to accept it.
+/// Proposed width of a [`Table`] column.
+///
+/// Store it to accept it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TableResizeEvent {
@@ -208,7 +211,11 @@ pub struct Table<'a> {
 }
 
 /// Creates a table whose scrolling and type-ahead belong to this call site in the
-/// current placement. Tables built in a loop need [`table_keyed`].
+/// current placement.
+///
+/// Tables built in a loop need [`table_keyed`].
+///
+/// See [`Table`] for an example.
 #[track_caller]
 pub fn table<'a, T>(cx: &ViewContext<'_, T>) -> Table<'a> {
     table_keyed(cx, ())

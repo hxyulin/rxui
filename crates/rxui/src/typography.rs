@@ -1,7 +1,9 @@
 //! Inherited font selection, line height and alignment for text leaves.
 use std::sync::Arc;
 
-/// Preferred font family. Missing glyphs fall back to other loaded faces.
+/// Preferred font family.
+///
+/// Missing glyphs fall back to other loaded faces.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontFamily {
     /// A family name, such as one loaded through `UiPainter::fonts_mut`.
@@ -25,6 +27,7 @@ impl From<String> for FontFamily {
     }
 }
 /// One face added by registered font data, as reported by the font itself.
+///
 /// Select it with [`FontFamily::Named`] and one of its family names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -113,8 +116,9 @@ pub enum TextOverflow {
     /// wider than the available width break between glyph clusters.
     Lines(u16),
 }
-/// Step of the theme's type scale; see [`crate::ThemeMetrics`]. Set it with
-/// [`crate::Element::text_role`], which resolves the size and weight in the
+/// Step of the theme's type scale; see [`crate::ThemeMetrics`].
+///
+/// Set it with [`crate::Element::text_role`], which resolves the size and weight in the
 /// element's theme and follows theme switches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextRole {
@@ -230,9 +234,11 @@ impl Overrides {
     }
 }
 
-/// One styled run of a [`crate::rich_text`] paragraph. Unset attributes inherit the
-/// element's resolved text style and color; theme colors follow theme switches.
-/// A span with [`TextSpan::link`] is also an activatable link; see [`link`].
+/// One styled run of a [`crate::rich_text`] paragraph.
+///
+/// Unset attributes inherit the element's resolved text style and color; theme colors
+/// follow theme switches. A span with [`TextSpan::link`] is also an activatable link;
+/// see [`link`].
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -294,6 +300,8 @@ pub struct LinkEvent {
     pub index: usize,
 }
 /// A span of text for [`crate::rich_text`], inheriting every attribute until set.
+///
+/// See [`crate::rich_text`] for an example.
 pub fn span(text: impl Into<String>) -> TextSpan {
     TextSpan {
         text: text.into(),
@@ -302,8 +310,9 @@ pub fn span(text: impl Into<String>) -> TextSpan {
     }
 }
 /// A link span for [`crate::rich_text`], the same as `span(text).link(listener)`.
-/// It defaults to the theme's accent color and an underline, both overridable like
-/// any span attribute.
+///
+/// It defaults to the theme's accent color and an underline, both overridable like any
+/// span attribute.
 ///
 /// Each link is a Tab stop in text order. A primary click, Enter on the focused
 /// link or an assistive Click action dispatches its listener. Hovering a link
@@ -521,6 +530,7 @@ impl RichText {
     }
 }
 /// A styled byte range with theme colors resolved, as passed to text measurement.
+///
 /// Unset attributes inherit the request's [`TextStyle`] and the element's color.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedSpan {

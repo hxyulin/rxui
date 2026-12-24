@@ -729,6 +729,7 @@ impl IntoElement for MenuPopover {
 
 /// Shows `menu` at `anchor` while the application includes it, for menus whose open
 /// state is application data, such as [`Dock::on_context_menu`](crate::Dock) requests.
+///
 /// Prefer [`menu_button`] and [`context_menu`], which keep that state themselves.
 ///
 /// ```
@@ -753,8 +754,9 @@ pub fn menu_popover<T>(
     MenuPopover::new(cx, local(cx, ()), anchor, menu)
 }
 
-/// Makes a [`button`](crate::button) open a menu below it. `menu` runs only while the
-/// menu is open.
+/// Makes a [`button`](crate::button) open a menu below it.
+///
+/// `menu` runs only while the menu is open.
 ///
 /// Enter, Space and Down open the menu with its first item highlighted. Up and Down
 /// move the highlight and wrap, Home and End reach the ends, typing finds an item,
@@ -815,7 +817,9 @@ pub fn menu_button<T>(
     root.child(popup)
 }
 
-/// Gives `target` a context menu. `menu` runs only while the menu is open.
+/// Gives `target` a context menu.
+///
+/// `menu` runs only while the menu is open.
 ///
 /// A secondary press opens it at the pointer. Shift+F10 and the Menu key open it at
 /// the focused element inside the target, with its first item highlighted. The menu
@@ -874,8 +878,10 @@ pub fn context_menu<T>(
 }
 
 /// A menu bar inside the window, for platforms without a native one and for windows
-/// that draw their own title bar. It takes the same [`MenuBar`] as
-/// `Application::menu_bar`; the application menu is left out.
+/// that draw their own title bar.
+///
+/// It takes the same [`MenuBar`] as `Application::menu_bar`; the application menu is
+/// left out.
 ///
 /// A press on a title opens its menu, and moving over the other titles then switches
 /// between them. F10 opens the first menu, as does pressing and releasing Alt alone

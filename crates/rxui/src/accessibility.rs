@@ -225,17 +225,17 @@ fn place_run(run: &mut Run, geometry: Option<LineGeometry>, scale: f32) {
         run.node = Arc::new(node);
     }
 }
-/// One placement's optional AccessKit translation/publication cache. Use alongside
-/// a platform adapter and call update only when accessibility is active. Stable
-/// element IDs survive compatible keys; a text run's ID changes whenever its
-/// paragraph's text does, so queued selections cannot address replacement text.
-/// No window/GPU is owned.
+/// Translates one [`Ui`] into AccessKit tree updates.
+///
+/// Use it with a platform adapter, and call [`Self::update`] only while accessibility is
+/// active. An element keeps its node ID while its key stays compatible. The ID of a text run
+/// changes with its paragraph's text, so a queued selection cannot apply to newer text.
 ///
 /// Bounds and parent-relative transforms compose into physical window coordinates.
 /// Scrolling moves content containers without republishing every descendant's position.
 /// Text runs expose grapheme selection units, one run per paragraph, or per line of an
 /// [`AccessibleText`], which can add character geometry. Character geometry of built-in
-/// text, soft-wrapped visual lines and rich text attributes are not yet exposed.
+/// text, soft-wrapped visual lines and rich text attributes are not exposed.
 /// Rich text links are Link children of their label, named by their text, with
 /// Focus and Click actions decoded to [`SemanticAction::FocusLink`] and
 /// [`SemanticAction::ActivateLink`].

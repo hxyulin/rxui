@@ -29,9 +29,11 @@ impl ColorScheme {
     }
 }
 
-/// One snapshot of the user's operating-system appearance and accessibility
-/// preferences. Unknown values keep their defaults: no scheme, no accent and all
-/// accessibility flags off. Platform support is documented in `docs/native-feel.md`.
+/// The user's appearance and accessibility settings from the operating system.
+///
+/// Unknown values keep their defaults: no scheme, no accent and all accessibility flags off.
+/// [System preferences](https://github.com/hxyulin/rxui/blob/main/docs/native-feel.md#system-preferences)
+/// lists what each platform reports.
 ///
 /// The native host refreshes the snapshot when the system appearance changes and
 /// when a window regains focus, and reports changes through
@@ -64,7 +66,9 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Themes a [`ThemeMode`] chooses between. The defaults are the built-in presets.
+/// Themes a [`ThemeMode`] chooses between.
+///
+/// The defaults are the built-in presets.
 ///
 /// ```
 /// use rxui::{ColorScheme, SystemPreferences, Theme, ThemeMode, ThemeSet};

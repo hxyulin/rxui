@@ -22,8 +22,10 @@ pub struct KeyBinding {
     pub context: Option<Arc<str>>,
 }
 
-/// The application's key bindings. Install one with [`AppContext::set_keymap`], and
-/// install a changed one at any time to rebind keys. Clones share their bindings.
+/// The application's key bindings.
+///
+/// Install one with [`AppContext::set_keymap`], and install a changed one at any time
+/// to rebind keys. Clones share their bindings.
 ///
 /// A shortcut has one command per context: binding it again replaces the command.
 /// Commands can have several shortcuts, and menus show the first.

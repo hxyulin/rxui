@@ -519,7 +519,7 @@ pub mod prelude {
     };
 }
 
-/// Pinned graphics integration dependency used by UiPainter.
+/// The `rxui-draw` types that custom painters and hosts use with `UiPainter`.
 #[cfg(feature = "rendering")]
 pub mod drawing {
     pub use rxui_draw::{

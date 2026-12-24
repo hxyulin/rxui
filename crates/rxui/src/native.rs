@@ -152,9 +152,10 @@ mod window_input;
 use window_input::HostInput;
 pub use window_input::{WindowInput, WindowInputResult};
 
-/// A native file-drag notification for one managed window. Multiple files produce
-/// separate events. Paths are OS payloads, not file contents or verified files.
-/// Winit supplies no reliable drop position or explicit batch-end notification.
+/// Files dragged from another application over a window or dropped on it.
+///
+/// Several files produce separate events, without a pointer position or an event at the end.
+/// The paths come from the operating system and are not checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileDropEvent {
     /// One file is hovering over the window. Some platforms omit hover events.
@@ -195,9 +196,27 @@ fn deliver_file_drop(
         runtime.update(|cx| hook(window, event, cx));
     }
 }
-/// Native window options, independent of a concrete component type.
-/// Creation is queued until the current update ends; platform/GPU creation errors
-/// are returned by Application::run, while invalid options are rejected immediately.
+/// Title, size and behavior of a window.
+///
+/// The defaults are the title "RXUI", 640×480 logical units, standard shortcuts and one
+/// sample per pixel. Invalid options fail [`AppContext::open_window`] at once. The window
+/// itself is created after the current update; if that fails, [`Application::run`] returns
+/// the error.
+///
+/// ```no_run
+/// use rxui::{Application, ApplicationError, WindowOptions, prelude::*};
+/// struct Page;
+/// impl View for Page {
+///     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement { label("Page") }
+/// }
+/// fn main() -> Result<(), ApplicationError> {
+///     Application::new().run(|cx| {
+///         let page = cx.new(|_| Page);
+///         cx.open_window(WindowOptions::new().title("Notes").size(900., 600.), page)?;
+///         Ok(())
+///     })
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct WindowOptions {
     attributes: WindowAttributes,
@@ -465,9 +484,10 @@ struct Life {
     pointer: Rc<RefCell<pointer::State>>,
     actions: window_actions::Actions,
 }
-/// Handle to one requested window. Dropping the handle does not close the window.
-/// Its state becomes closed on lifecycle removal; the handle retains no native
-/// window after close. Explicitly cloned native Arc handles follow winit ownership.
+/// Handle to a window opened by the application.
+///
+/// Dropping it does not close the window. After the window closes, the handle reports it as
+/// closed and keeps no native window alive.
 #[derive(Clone)]
 pub struct WindowHandle {
     life: Rc<Life>,
@@ -1054,8 +1074,9 @@ fn clipboard(
     }
     Ok(slot.as_mut().unwrap())
 }
-/// Graphics preparation data before surface acquisition. Hooks may create/resize
-/// resources and update models; no entity borrow or render pass spans this call.
+/// What a [`Application::prepare_graphics`] hook receives.
+///
+/// The hook can create and resize GPU resources and update entities.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct GraphicsPrepareContext<'a> {
@@ -1145,9 +1166,11 @@ fn error_action(
         ErrorAction::Exit
     }
 }
-/// Desktop host over rxui-host. It owns native wiring and on-demand scheduling;
-/// Runtime/Ui/UiPainter remain usable in custom hosts. Initialization runs once,
-/// model/task progression continues independently of surface availability.
+/// A desktop application: its windows, event loop and task executor.
+///
+/// [`Self::run`] calls its closure once to open the first windows, and returns when the
+/// application exits. Windows redraw only when something changed. A program with an event
+/// loop of its own can use [`Runtime`], [`Ui`] and [`UiPainter`] directly.
 ///
 /// # Hooks and plugins
 ///
@@ -1265,12 +1288,11 @@ impl Application {
             exiting: None,
         }
     }
-    /// Enables experimental native docking between this application's windows.
-    /// Requires explicitly bound dock surfaces with a shared transfer scope and
-    /// an application transfer listener. Native initialization/registration errors
-    /// are reported instead of falling back to geometric window guesses.
-    /// Currently supported by the adapter on macOS and Windows; interactive
-    /// platform validation is still required. Disabled by default.
+    /// Lets panels move between this application's windows. Experimental, and off by default.
+    ///
+    /// It works on macOS and Windows; [`Self::run`] fails with an error elsewhere. Each dock
+    /// needs a surface, a shared [`Dock::transfer_scope`](crate::Dock::transfer_scope) and an
+    /// [`Dock::on_transfer`](crate::Dock::on_transfer) listener that applies the move.
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
     #[must_use]
     pub fn multi_viewport_docking(mut self, enabled: bool) -> Self {
@@ -1351,13 +1373,16 @@ impl Application {
         self.app_id = Some(id.into());
         self
     }
-    /// Observes native failures and chooses whether to skip failed work or exit.
-    /// Defaults to continuing recoverable frame/surface/GPU errors and exiting
-    /// lifecycle/input errors. RXUI drawing logs failures through the log facade.
-    /// Runs in a fresh update without an implicit source window; mutations are not
-    /// rolled back. Device loss and out-of-memory always exit, even on Continue.
-    /// Any hook replaces the default policy, so a plugin should leave this one to the
-    /// application. With several hooks, one Exit exits.
+    /// Decides whether the application continues after a failure in a window.
+    ///
+    /// Without a hook, the application continues after errors in frame preparation and
+    /// rendering, surface, submission and graphics errors, and exits after others. A hook
+    /// replaces that policy, so a plugin should leave it to the application. With several
+    /// hooks, one [`ErrorAction::Exit`] exits.
+    ///
+    /// Device loss and running out of memory always exit. State changes made before the error
+    /// are kept. The hook runs in an application update without a source window. RXUI also logs
+    /// failures through the `log` crate.
     #[must_use]
     pub fn error(
         mut self,
@@ -1391,13 +1416,14 @@ impl Application {
         });
         self
     }
-    /// Records application GPU work before the UI pass in the same frame/encoder.
-    /// Prepare/resize sources in prepare_graphics; this hook gets no mutable model
-    /// context so recording cannot invalidate the prepared UI. It must not finish
-    /// the host frame or sample a texture while writing it in the same pass.
-    /// Several hooks record into the same frame in the order they were added, and an
-    /// error skips the later ones and the frame. Record into textures of your own: the
-    /// UI pass that follows clears the window's surface.
+    /// Records GPU work before the UI pass of each frame.
+    ///
+    /// Record into textures of your own: the UI pass that follows clears the window's surface.
+    /// Create or resize them in [`Self::prepare_graphics`]. The hook has no application context,
+    /// because the UI is already prepared. It must not finish the frame.
+    ///
+    /// Several hooks run in the order they were added. An error skips the later ones and the
+    /// frame.
     #[must_use]
     pub fn render_graphics(
         mut self,
@@ -1414,12 +1440,12 @@ impl Application {
         });
         self
     }
-    /// Observes a managed frame after submission and handoff to wgpu's present API.
-    /// The window and queue submission index identify the frame. Skipped frames,
-    /// updates that change nothing visible, and failures observed during frame
-    /// processing do not invoke the hook.
-    /// This boundary provides no GPU-completion or compositor-display feedback.
-    /// Runs in a fresh application update with no implicit source window.
+    /// Runs after a frame was submitted and handed to the presentation API.
+    ///
+    /// The window and submission index identify the frame. Skipped and failed frames, and
+    /// updates that change nothing visible, do not call it. It does not tell when the GPU
+    /// finished or when the frame reached the screen. It runs in an application update without a
+    /// source window.
     #[must_use]
     pub fn frame_submitted(
         mut self,
@@ -1796,9 +1822,10 @@ impl InstalledFonts {
         self.0.join().ok()
     }
 }
-/// Cloneable, `Send + Sync` event-loop wake handle for external producers.
-/// Use [`Application::woken`] to drain a channel into application state on the UI
-/// thread. The handle carries no entity or window ownership.
+/// Wakes the event loop from another thread.
+///
+/// Send data through a channel, wake, and read the channel in [`Application::woken`], which
+/// runs on the UI thread. The handle can be cloned and does not keep a window open.
 #[derive(Clone)]
 pub struct ApplicationWakeHandle {
     proxy: rxui_host::winit::event_loop::EventLoopProxy<Wake>,

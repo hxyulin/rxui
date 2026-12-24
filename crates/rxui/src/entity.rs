@@ -23,9 +23,21 @@ impl<T> Drop for EntityCell<T> {
     }
 }
 
-/// Strong UI-thread handle to one typed, persistent value.
-/// Clones share state. A runtime stores only weak references to entity values.
-/// Values may be models or, in later milestones, stateful views.
+/// A shared handle to one value that lives across view evaluations.
+///
+/// The value can be a model or a view. Clones share it, and it is dropped with the last
+/// clone: the runtime keeps only weak references. Entities stay on the UI thread. A view
+/// that reads an entity is evaluated again when it changes.
+///
+/// ```
+/// use rxui::Runtime;
+/// let mut runtime = Runtime::new();
+/// runtime.update(|cx| {
+///     let count = cx.new(|_| 1);
+///     count.update(cx, |count, _| *count += 1);
+///     assert_eq!(*count.read(cx), 2);
+/// });
+/// ```
 pub struct Entity<T: 'static> {
     pub(crate) cell: Rc<EntityCell<T>>,
 }

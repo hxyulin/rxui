@@ -16,9 +16,11 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-/// Accepted, application-owned list selection: the selected keys, the active
-/// row's key and the range anchor. [`ListView`] proposes changes as
-/// [`ListSelectionEvent`]s; store the proposed selection to accept it.
+/// Accepted, application-owned list selection: the selected keys, the active row's key
+/// and the range anchor.
+///
+/// [`ListView`] proposes changes as [`ListSelectionEvent`]s; store the proposed
+/// selection to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListSelection(pub(super) Selection);
 impl ListSelection {
@@ -59,7 +61,9 @@ impl ListSelection {
     }
 }
 
-/// Proposed selection from a [`ListView`]. Store it to accept it.
+/// Proposed selection from a [`ListView`].
+///
+/// Store it to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ListSelectionEvent {
@@ -172,8 +176,12 @@ pub struct ListView<'a> {
     open: Option<Listener<OpenEvent>>,
 }
 
-/// Creates a list view whose scrolling and type-ahead belong to this call site
-/// in the current placement. List views built in a loop need [`list_view_keyed`].
+/// Creates a list view whose scrolling and type-ahead belong to this call site in the
+/// current placement.
+///
+/// List views built in a loop need [`list_view_keyed`].
+///
+/// See [`ListView`] for an example.
 #[track_caller]
 pub fn list_view<'a, T>(cx: &ViewContext<'_, T>) -> ListView<'a> {
     list_view_keyed(cx, ())

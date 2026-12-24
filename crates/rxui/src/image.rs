@@ -1,7 +1,9 @@
 use crate::{Bounds, Color, StyleColor, UiError, id::next_runtime};
 use std::sync::Arc;
 
-/// Stable shared-image identity. Cloning a handle keeps this identity and its pixels.
+/// Stable shared-image identity.
+///
+/// Cloning a handle keeps this identity and its pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageId(u64);
 #[derive(Debug)]
@@ -26,9 +28,10 @@ struct Data {
     source: Source,
     alpha: ImageAlpha,
 }
-/// Immutable, cheaply cloned image source. RGBA pixels are uploaded once per painter
-/// cache; GPU sources remain application-owned. No decoding/I/O/upload occurs in a view.
-/// One source pixel is one intrinsic logical unit; explicit element sizing controls DPI.
+/// A shared image source, cheap to clone.
+///
+/// RGBA pixels are uploaded once per painter. A GPU texture stays owned by the application. One
+/// source pixel is one logical unit unless the element has a size.
 #[derive(Clone)]
 pub struct Image(Arc<Data>);
 impl std::fmt::Debug for Image {
@@ -175,9 +178,10 @@ impl Image {
         self.0.alpha
     }
 }
-/// An application-owned texture view which can be replaced without changing image identity.
-/// Update between UI preparation/recording steps, then request redraw. Pixel writes
-/// to the same view need no replacement. A suspended source paints nothing.
+/// A texture that the application can replace while elements keep showing it.
+///
+/// Replace it between preparing and recording the UI, then request a redraw. Writing new
+/// pixels to the same texture needs only the redraw. A suspended source paints nothing.
 #[cfg(feature = "rendering")]
 #[derive(Clone, Debug)]
 pub struct ExternalTexture(Arc<std::sync::RwLock<Option<ExternalTextureView>>>);
@@ -244,8 +248,10 @@ pub enum ImageFilter {
     /// Nearest texel; useful for pixel art and unfilterable float storage.
     Nearest,
 }
-/// Source RGB alpha encoding. Framebuffer output defaults to premultiplied;
-/// decoded/uploaded images default to straight. Custom shaders can override it.
+/// Source RGB alpha encoding.
+///
+/// Framebuffer output defaults to premultiplied; decoded/uploaded images default to
+/// straight. Custom shaders can override it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageAlpha {
     /// RGB is independent of alpha.
@@ -296,7 +302,9 @@ impl Properties {
         Ok(())
     }
 }
-/// Prepared image placement for custom painters. UVs are normalized source coordinates.
+/// Prepared image placement for custom painters.
+///
+/// UVs are normalized source coordinates.
 #[non_exhaustive]
 pub struct ImageInfo<'a> {
     /// Shared source, independent of placement.

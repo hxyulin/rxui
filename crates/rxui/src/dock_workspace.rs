@@ -5,7 +5,9 @@ use crate::{
 };
 use std::{error::Error, fmt, sync::atomic::AtomicU64};
 
-/// Stable opaque surface identity. Removed identities are never reused.
+/// Stable opaque surface identity.
+///
+/// Removed identities are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DockSurfaceId(u64);
 impl DockSurfaceId {
@@ -67,12 +69,12 @@ pub struct DockTransfer {
     pub source_empty: bool,
 }
 
-/// Collection of docking trees with workspace-wide unique application panel keys.
+/// Several dock trees that share one set of panel keys.
 ///
-/// A surface may represent a region in one window or a separate window. The
-/// application owns that association and all document/entity lifetimes. Trees
-/// are exposed read-only so checked edits cannot bypass panel-key uniqueness.
-/// Empty source surfaces remain until the application explicitly removes them.
+/// Each tree has a surface, which is a region of a window or a window of its own; the
+/// application decides which. A panel key exists at most once in the workspace, so the trees
+/// can be changed only through this type. An empty surface stays until the application
+/// removes it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DockWorkspace {
     surfaces: Vec<(DockSurfaceId, DockTree)>,

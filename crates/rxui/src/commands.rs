@@ -27,12 +27,23 @@ use std::{
     rc::{Rc, Weak},
 };
 
-/// Application-defined command identity/payload. Implement this marker for each
-/// distinct action type. Payloads need not implement Clone or Default.
+/// Marks a type as a command, such as Save or Find.
+///
+/// A command can carry data in its fields. [`CommandAction`] gives it a handler, and a
+/// [`Keymap`] binds keys to its type.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Save;
+/// impl Command for Save {}
+/// let keymap = Keymap::new().bind::<Save>(Shortcut::primary("s"));
+/// ```
 pub trait Command: 'static {}
 
-/// Erased command type identity. It stores no payload, callback or component.
-/// Resolve it afresh at invocation, so current focus and state choose the handler.
+/// Identifies a command type.
+///
+/// It holds no command value or handler. Focus and state choose the handler when the command
+/// runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CommandId(pub(crate) TypeId);
 impl CommandId {
@@ -63,8 +74,10 @@ pub enum MenuMark {
     /// One choice of a group; a dot while chosen.
     Radio(bool),
 }
-/// Standard desktop requests. Native hosts supply editing/lifecycle fallbacks;
-/// scoped application handlers can override any of these command types.
+/// Standard desktop requests.
+///
+/// Native hosts supply editing/lifecycle fallbacks; scoped application handlers can
+/// override any of these command types.
 pub mod standard_commands {
     use super::Command;
     /// Requests undo in the focused input; applications may override for document history.
@@ -99,8 +112,9 @@ pub mod standard_commands {
     #[cfg(feature = "devtools")]
     impl Command for ToggleInspector {}
 }
-/// One exact logical key chord. Character spelling matches ASCII case-insensitively;
-/// modifiers match exactly.
+/// A key pressed with exactly these modifiers. See [`Shortcut`] to create one.
+///
+/// Letters match without regard to ASCII case.
 #[derive(Clone, Debug)]
 pub struct KeyChord {
     /// Logical key, independent of text insertion and IME composition.
@@ -119,8 +133,7 @@ impl KeyChord {
         self.modifiers == event.modifiers && same_key(&self.key, &event.key)
     }
 }
-/// A key chord, or a sequence of chords pressed one after another, that a
-/// [`Keymap`] binds to a command.
+/// The keys that run a command: one chord, or several pressed in sequence.
 ///
 /// ```
 /// use rxui::prelude::*;
@@ -295,10 +308,29 @@ pub(crate) struct Action {
     /// Supplies the live keymap.
     pub runtime: Weak<RuntimeInner>,
 }
-/// Shared description of one typed action. Clone it into a scope, button or menu
-/// item to share callback, label and enabled state. Properties are immutable
-/// description snapshots; reevaluation supplies updated state. A [`Keymap`] binds
-/// keys to the command type.
+/// A command's handler, caption and enabled state.
+///
+/// Create it with `ViewContext::command`. Clone it to use the same action for
+/// `on_command`, a button and a menu item. The view supplies new values each time it is
+/// evaluated.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Save;
+/// impl Command for Save {}
+/// struct Editor { saves: usize, can_save: bool }
+/// impl View for Editor {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         let save = cx.command(Save, |s, _, _| s.saves += 1)
+///             .label("Save").enabled(self.can_save);
+///         column().on_command(save.clone()).child(save.button())
+///     }
+/// }
+/// let mut runtime = Runtime::new();
+/// runtime.update(|cx| {
+///     cx.set_keymap(Keymap::new().bind::<Save>(Shortcut::primary("s")));
+/// });
+/// ```
 pub struct CommandAction<C: Command> {
     pub(crate) action: Action,
     marker: PhantomData<fn() -> C>,
@@ -448,9 +480,11 @@ pub(crate) struct Registration {
     pub action: RefCell<Action>,
     runtime: u64,
 }
-/// Retained application fallback registration. The runtime stores a weak reference;
-/// dropping the last clone unregisters it. Later registrations override earlier
-/// ones, and source-window scopes always take precedence.
+/// Keeps an application-wide command handler registered.
+///
+/// Dropping the last clone removes the handler. A later registration for the same command
+/// takes precedence over an earlier one, and a handler in the window's focused scope takes
+/// precedence over both.
 #[derive(Clone)]
 pub struct CommandRegistration(Rc<Registration>);
 impl fmt::Debug for CommandRegistration {

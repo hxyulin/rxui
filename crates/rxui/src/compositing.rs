@@ -4,8 +4,10 @@ use rxui_draw::{
     TextureFilter, wgpu,
 };
 
-/// Offscreen composition counters. Allocations/passes/composites are cumulative;
-/// live layers/pixels describe currently cached resolved outputs (excluding MSAA storage).
+/// Counters for the offscreen layers of partly transparent elements.
+///
+/// Allocations, passes and composites count up. Live layers and pixels describe the layers
+/// cached now, without multisample storage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LayerStats {
@@ -42,9 +44,10 @@ pub(super) struct CompositionPlan {
     groups: Vec<LayerSpec>,
     starts: HashMap<usize, usize>,
 }
-/// Borrowed UI painting capability inside UiPainter::compose. Its layer recordings
-/// belong to the lent frame; use that frame for destination passes. This capability
-/// cannot be retained after the callback. It owns no submission/presentation policy.
+/// Paints the UI inside the callback of [`UiPainter::compose`].
+///
+/// Use it with passes of the frame that the callback receives. It cannot be kept after the
+/// callback.
 pub struct ComposedUi<'a> {
     painter: &'a mut UiPainter,
     ui: &'a Ui,
@@ -139,12 +142,13 @@ impl UiPainter {
             .sum();
         stats
     }
-    /// Records isolated opacity groups, then lends the frame and a UI painter to
-    /// the callback for caller-selected destination passes. Call prepare beforehand.
-    /// The callback must paint using passes from this frame. The host still chooses
-    /// clears/loads, viewport/scissor and finish/presentation. Dropping the frame
-    /// submits nothing; the next compose records all layers again, avoiding stale output.
-    /// This is an ordinary direct painting scope when no opacity groups exist.
+    /// Draws a UI that can contain partly transparent elements.
+    ///
+    /// It first records those elements into offscreen layers, then calls the callback with the
+    /// frame and a painter for them. Call [`Self::prepare`] beforehand. The callback opens its
+    /// passes on this frame and chooses the clear color, viewport and clip. Dropping the frame
+    /// submits nothing, and the next call records the layers again. Without partly transparent
+    /// elements this costs no extra pass.
     ///
     /// ```no_run
     /// # use rxui::{Ui, UiPainter, UiError, drawing::{Frame, wgpu}};

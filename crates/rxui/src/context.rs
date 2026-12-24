@@ -13,8 +13,10 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// Read capability supplied by RXUI contexts. External implementations are sealed.
-/// View reads register dependencies; application/update reads do not.
+/// Lets a context read entities. Every RXUI context implements it.
+///
+/// Reading in a view makes the view depend on the entity; reading in an update does not.
+/// Applications cannot implement this trait.
 pub trait ReadContext: sealed::Sealed {
     /// Internal handle validation used by Entity access.
     #[doc(hidden)]
@@ -37,8 +39,10 @@ pub trait ReadContext: sealed::Sealed {
     fn track_anchor(&self, _handle: &crate::AnchorHandle, _seen: Option<crate::AnchorBounds>) {}
 }
 
-/// Application mutation capability, valid during Runtime::update or effect flush.
-/// It creates entities/mounts and queues effects without owning a native loop.
+/// Access to entities, tasks and commands that can change application state.
+///
+/// It is valid during [`Runtime::update`](crate::Runtime::update), in listeners and while
+/// effects run. It owns no window and no event loop.
 pub struct AppContext<'a> {
     pub(crate) runtime: &'a Rc<RuntimeInner>,
     pub(crate) dispatch_mount: Option<MountId>,
@@ -63,9 +67,11 @@ impl AppContext<'_> {
     pub fn set_reduce_motion(&mut self, reduce: bool) {
         self.runtime.set_reduce_motion(reduce);
     }
-    /// Launches an application-scoped Send future. Retain its Task or detach explicitly.
-    /// Local futures and outputs belong on `spawn_local`; background bounds are
-    /// identical on native and wasm:
+    /// Starts a future that belongs to the application.
+    ///
+    /// Keep the returned [`Task`](crate::Task), because dropping it cancels the work, or call
+    /// [`Task::detach`](crate::Task::detach). The completion runs on the UI thread. The future
+    /// and its output must be `Send` on every platform; use [`Self::spawn_local`] otherwise:
     ///
     /// ```compile_fail
     /// use std::rc::Rc;
@@ -82,7 +88,11 @@ impl AppContext<'_> {
     ///     cx.spawn(async { std::rc::Rc::new(1) }, |_, _| {}).detach();
     /// });
     /// ```
-    /// Panics if execution is not configured/rejected; try_spawn provides fallible setup.
+    ///
+    /// # Panics
+    ///
+    /// If no task executor is configured or the executor rejects the work. [`Self::try_spawn`]
+    /// returns the error instead.
     #[cfg(feature = "tasks")]
     pub fn spawn<R: Send + 'static>(
         &mut self,
@@ -180,8 +190,9 @@ impl AppContext<'_> {
     }
 }
 
-/// Typed update/initialization context for the supplied mutable state reference.
-/// Dereferences to AppContext for operations on other entities.
+/// Access to one entity's state while it is created or updated.
+///
+/// It dereferences to [`AppContext`] for work on other entities.
 pub struct Context<'a, T: 'static> {
     app: AppContext<'a>,
     owner: WeakEntity<T>,
@@ -191,9 +202,11 @@ impl<'a, T> Context<'a, T> {
     pub(crate) fn bind_dispatch_mount(&mut self, mount: Option<MountId>) {
         self.app.dispatch_mount = mount;
     }
-    /// Launches an owner-scoped future with a weak completion binding to current T.
-    /// Keep the Task (usually in T) or detach it explicitly. Updates never cross awaits.
-    /// Owned snapshots can cross an await; borrowed component state cannot:
+    /// Starts a future whose completion receives this entity's current state.
+    ///
+    /// Keep the returned [`Task`](crate::Task), usually in the entity, or detach it. The
+    /// completion does not run if the entity is gone. The future cannot borrow the state:
+    /// copy what it needs first.
     ///
     /// ```compile_fail
     /// use rxui::Runtime;
@@ -203,6 +216,11 @@ impl<'a, T> Context<'a, T> {
     ///     cx.spawn(async { state.len() }, |_, _, _| {}).detach();
     /// }));
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If no task executor is configured or the executor rejects the work. [`Self::try_spawn`]
+    /// returns the error instead.
     #[cfg(feature = "tasks")]
     pub fn spawn<R: Send + 'static>(
         &mut self,
@@ -352,9 +370,11 @@ impl<T> ReadContext for Context<'_, T> {
     fn track(&self, _entity: EntityId) {}
 }
 
-/// Read-only evaluation capability for one mounted owner.
-/// It binds weak listeners and records entity dependencies. It deliberately has
-/// no application-mutation Deref, so evaluation cannot update state through it.
+/// What a view can use while it describes its UI.
+///
+/// It creates listeners, keeps per-placement state and records which entities the view
+/// reads, so a change to one evaluates the view again. It cannot change application
+/// state; do that in a listener.
 pub struct ViewContext<'a, T: 'static> {
     pub(crate) runtime: &'a Rc<RuntimeInner>,
     pub(crate) owner: WeakEntity<T>,
@@ -433,9 +453,10 @@ impl<'a, T> ViewContext<'a, T> {
     pub fn mount_id(&self) -> MountId {
         self.id
     }
-    /// Binds a reusable event callback to the live owner and this mount.
-    /// Events access current state through &mut T and automatically invalidate it.
-    /// This first milestone checks mount lifetime; element routing is later work.
+    /// Creates an event listener that receives this view's current state.
+    ///
+    /// The view is evaluated again after the callback. The listener does nothing once the
+    /// view or this placement of it is gone. Pass it to an `on_*` builder.
     pub fn listener<E: 'static>(
         &self,
         callback: impl Fn(&mut T, &E, &mut Context<'_, T>) + 'static,

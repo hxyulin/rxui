@@ -107,8 +107,10 @@ mod toolbar_overflow_tests;
 #[cfg(test)]
 mod toolbar_tests;
 
-/// Proposed state from a check box, switch, toggle button or disclosure. A mixed check
-/// box proposes `true`, matching the platform convention; store the value to accept it.
+/// Proposed state from a check box, switch, toggle button or disclosure.
+///
+/// A mixed check box proposes `true`, matching the platform convention; store the value
+/// to accept it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ToggleEvent {
@@ -116,8 +118,9 @@ pub struct ToggleEvent {
     pub checked: bool,
 }
 
-/// Proposed selection from a radio group, segmented control or select. Store
-/// the key to accept it.
+/// Proposed selection from a radio group, segmented control or select.
+///
+/// Store the key to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChoiceEvent {
@@ -135,8 +138,10 @@ pub struct Choice {
     pub(crate) disabled: bool,
     pub(crate) icon: Option<crate::Icon>,
 }
-/// Creates an enabled option. Keys must be unique within one group or select;
-/// duplicates fail preparation with [`crate::UiError::DuplicateKey`].
+/// Creates an enabled option.
+///
+/// Keys must be unique within one group or select; duplicates fail preparation with
+/// [`crate::UiError::DuplicateKey`].
 pub fn choice(key: impl Into<Key>, label: impl Into<String>) -> Choice {
     Choice {
         key: key.into(),

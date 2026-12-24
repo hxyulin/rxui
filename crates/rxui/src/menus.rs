@@ -322,9 +322,10 @@ pub(crate) fn shown_shortcut(info: &CommandInfo) -> Option<&Shortcut> {
     info.shortcuts.first()
 }
 
-/// System-managed macOS application menu roles. Editing, closing and quitting are
-/// [`standard_commands`](crate::standard_commands) instead, so controls and the
-/// application's close and quit hooks still decide.
+/// System-managed macOS application menu roles.
+///
+/// Editing, closing and quitting are [`standard_commands`](crate::standard_commands)
+/// instead, so controls and the application's close and quit hooks still decide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMenuRole {
     /// Standard About panel using native application metadata.

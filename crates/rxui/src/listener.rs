@@ -28,8 +28,10 @@ impl Dispatch {
 }
 type Callback<E> = dyn Fn(&E, &mut AppContext<'_>) -> Result<Dispatch, AccessError>;
 
-/// Typed event handler with weak component and mount ownership.
-/// Cloning a listener shares its callback without retaining the component/mount.
+/// A handler for one type of event, from [`ViewContext::listener`](crate::ViewContext::listener).
+///
+/// It does not keep the view alive, and does nothing once the view is gone. Clones share the
+/// handler.
 ///
 /// The `on_*` builders of elements and controls add a listener. Calling one again keeps
 /// the earlier listeners, and they run in the order they were added, in one application

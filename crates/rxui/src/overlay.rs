@@ -57,8 +57,10 @@ impl From<[f32; 2]> for OverlayAnchor {
         Self::Point(p)
     }
 }
-/// Preferred popover alignment. Placement flips along its main axis when the
-/// opposite side fits better, then clamps to the configured viewport margin.
+/// Preferred popover alignment.
+///
+/// Placement flips along its main axis when the opposite side fits better, then clamps
+/// to the configured viewport margin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PopoverPlacement {
     /// Below, aligned to the anchor's left edge.
@@ -75,8 +77,11 @@ pub enum PopoverPlacement {
     /// Left, aligned to the top edge.
     LeftStart,
 }
-/// Why an overlay requests closing. The application owns open state and may reject
-/// dismissal. Outside presses are consumed rather than activating content behind it.
+/// Why an overlay asks to close.
+///
+/// The application owns the open state and may keep the overlay open. An outside press
+/// that dismisses an overlay does not reach the content behind it. A passive popover
+/// ([`Overlay::passive`]) is not dismissed by outside presses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DismissReason {
     /// Unprevented Escape.
@@ -118,23 +123,70 @@ pub(crate) struct Properties {
     /// A passive drag preview, placed at the pointer.
     pub follow_drag: bool,
 }
-/// Owned overlay builder. Attach conditionally while open, with a stable key.
-/// Surface content retains its logical parent for state/theme/event routing while
-/// layout and paint are placed in the window's viewport overlay layer.
+/// Builder for a popover or modal, from [`popover`] or [`modal`].
+///
+/// Include it in a view only while it is open, with a stable key. It paints above the
+/// window's other content. Theme and event routing still follow the parent that it was
+/// added to.
 #[must_use]
 pub struct Overlay {
     surface: Element,
     props: Properties,
     transition: Option<crate::Transition>,
 }
-/// Creates a nonmodal anchored popover. Element anchors are window-local; point
-/// anchors use logical coordinates. Defaults to BottomStart with 4-unit gap/8-unit margin.
+/// Creates a popover beside an element or at a point.
+///
+/// Point anchors use logical window coordinates. By default the popover sits below the
+/// anchor, aligned to its left edge, with a gap of 4 units and a distance of 8 units from
+/// the window edges. It takes focus when it opens. The application stores whether it is
+/// open:
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Page { anchor: AnchorHandle, open: bool }
+/// impl View for Page {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         let mut root = column().child(button("Open")
+///             .anchor_handle(self.anchor.clone())
+///             .on_click(cx.listener(|s, _, _| s.open = true)));
+///         if self.open {
+///             root = root.child(popover(self.anchor.clone(), label("Content"))
+///                 .key("popover").width(240.)
+///                 .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.open = false)));
+///         }
+///         root
+///     }
+/// }
+/// ```
 pub fn popover(anchor: impl Into<OverlayAnchor>, content: impl IntoElement) -> Overlay {
     Overlay::new(Some(anchor.into()), content, false)
 }
-/// Creates a centered modal dialog. Background pointer/keyboard/assistive actions
-/// are unavailable while mounted; focus is contained and restored on removal.
-/// [`ThemeColor::Scrim`] dims the window behind it.
+/// Creates a modal dialog in the center of the window.
+///
+/// While it is mounted, the content behind it receives no pointer, keyboard or assistive
+/// input, and [`ThemeColor::Scrim`] dims it. Focus stays inside the dialog and returns to
+/// the earlier element when the dialog is removed.
+///
+/// ```
+/// use rxui::prelude::*;
+/// struct Page { confirm: bool }
+/// impl View for Page {
+///     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+///         let mut root = column().child(button("Delete")
+///             .on_click(cx.listener(|s, _, _| s.confirm = true)));
+///         if self.confirm {
+///             root = root.child(modal(column().gap(8.)
+///                 .child(label("Delete the file?"))
+///                 .child(button("Cancel")
+///                     .on_click(cx.listener(|s, _, _| s.confirm = false))))
+///                 .key("confirm")
+///                 .accessibility_label("Delete the file?")
+///                 .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.confirm = false)));
+///         }
+///         root
+///     }
+/// }
+/// ```
 pub fn modal(content: impl IntoElement) -> Overlay {
     Overlay::new(None, content, true)
 }

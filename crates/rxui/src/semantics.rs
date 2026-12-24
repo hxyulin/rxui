@@ -1,10 +1,11 @@
 use crate::{Bounds, ElementId, TextSelection};
 use std::sync::Arc;
 
-/// Cloneable reference to one semantic element per UI placement. Bind with
-/// [`crate::Element::accessibility_handle`]; references resolve only to a unique,
-/// visible semantic target in the same placement. Missing or ambiguous bindings
-/// publish no relationship. Sharing a handle between windows is safe.
+/// Refers to an element from another element's accessibility properties.
+///
+/// Bind it with [`crate::Element::accessibility_handle`] to exactly one visible element per
+/// UI. If it is bound to none or to several, no relationship is published. Windows can share a
+/// handle.
 #[derive(Clone, Debug, Default)]
 pub struct AccessibilityHandle(std::rc::Rc<()>);
 impl AccessibilityHandle {
@@ -16,9 +17,10 @@ impl AccessibilityHandle {
         std::rc::Rc::as_ptr(&self.0) as usize
     }
 }
-/// How assistive technology should announce changes to a live region. Keep the
-/// region mounted and change its text/value; delivery depends on the platform
-/// adapter and assistive technology. This does not move keyboard focus.
+/// How assistive technology announces changes to a live region.
+///
+/// Keep the region mounted and change its text or value. Whether and when it is announced
+/// depends on the platform and the assistive technology. Focus does not move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LivePoliteness {
     /// Announce when the user is idle.
@@ -26,8 +28,9 @@ pub enum LivePoliteness {
     /// Interrupt the current announcement for urgent information.
     Assertive,
 }
-/// Meaning of an element independent of its visual layout kind.
-/// Overriding a role changes metadata; it does not create new interaction behavior.
+/// What an element is, for assistive technology.
+///
+/// Setting a role adds no behavior to the element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SemanticRole {
@@ -182,8 +185,9 @@ pub struct LineGeometry {
     /// right-to-left line.
     pub boundaries: Vec<f32>,
 }
-/// The text of an editor that paints itself, for assistive technology. Pass it to
-/// [`crate::Element::accessibility_text`].
+/// The text of an editor that paints itself, for assistive technology.
+///
+/// Pass it to [`crate::Element::accessibility_text`].
 ///
 /// RXUI reads it only while assistive technology is active, and only the lines in
 /// [`Self::lines`]. It keeps what it read while [`Self::revision`] stays the same.
@@ -260,9 +264,10 @@ pub(crate) struct Properties {
     pub column_count: Option<usize>,
     pub sort_direction: Option<SortDirection>,
 }
-/// Borrowed semantic snapshot for one retained element. It includes offscreen
-/// scroll children, but excludes display:none and accessibility-hidden subtrees.
-/// Coordinates are logical; native adapters apply the window's scale factor.
+/// What assistive technology is told about one element.
+///
+/// Elements scrolled out of view are included. Hidden elements and subtrees hidden from
+/// accessibility are not. Coordinates are logical window units.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct SemanticNode<'a> {
@@ -367,10 +372,11 @@ pub struct SemanticNode<'a> {
     /// Number of Link children of rich text; see [`crate::Ui::semantic_links`].
     pub links: usize,
 }
-/// One link span of a rich text element, published to assistive technology as a
-/// Link child of the element's Label node. Links are not elements: address them
-/// with the element and index through [`SemanticAction::FocusLink`] and
-/// [`SemanticAction::ActivateLink`].
+/// One link span of a rich text element, published to assistive technology as a Link
+/// child of the element's Label node.
+///
+/// Links are not elements: address them with the element and index through
+/// [`SemanticAction::FocusLink`] and [`SemanticAction::ActivateLink`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SemanticLink<'a> {
@@ -395,8 +401,10 @@ pub struct SemanticLink<'a> {
     /// inert subtree.
     pub available: bool,
 }
-/// Backend-independent assistive action. Unsupported, disabled, hidden, removed,
-/// foreign-placement and stale text targets are ignored with Ok(false).
+/// An action requested by assistive technology.
+///
+/// `Ui` ignores an action, with `Ok(false)`, if its target is gone, hidden, disabled or in
+/// another UI, does not support the action, or has different text now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SemanticAction {
     /// Focus a control and reveal it through scroll ancestors.

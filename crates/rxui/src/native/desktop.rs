@@ -3,8 +3,9 @@ use super::*;
 use crate::{Context, Task, TaskError};
 use std::path::PathBuf;
 
-/// Failure after scheduling a desktop launch. Success means the OS accepted the
-/// launch request, not that a browser loaded a URL or another application read it.
+/// Why a desktop launch failed.
+///
+/// A successful launch means only that the operating system accepted the request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DesktopError {

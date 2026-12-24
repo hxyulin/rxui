@@ -59,7 +59,7 @@ impl CustomMeasure<'_> {
         }
     }
     /// Measures `text` as a label at this place in the tree would be, with the inherited
-    /// style and the same fonts. [`CustomPrepare::layout_text`](crate::CustomPrepare)
+    /// style and the same fonts. `CustomPrepare::layout_text`
     /// lays the same text out for painting.
     ///
     /// Shaped text is kept for the next measurement, by the order of the calls. Measure
@@ -131,9 +131,9 @@ fn text_revision(text: &str, font_size: f32, style: &crate::TextStyle) -> u64 {
 /// [`custom`] and style, position, listen to and describe it with the ordinary
 /// [`crate::Element`] builders, for example `.accessibility_role(...)`.
 ///
-/// Painting needs the `rendering` feature: [`Self::prepare`] runs in
+/// Painting needs the `rendering` feature: `CustomElement::prepare` runs in
 /// `UiPainter::prepare` with the RXUI drawing painter and fonts, outside any pass, and
-/// [`Self::paint`] records draws in logical window units on a session that is
+/// `CustomElement::paint` records draws in logical window units on a session that is
 /// already scaled, offset and clipped for this element. `State` is retained per
 /// placement by the painter and dropped with the element.
 ///
@@ -298,6 +298,8 @@ impl CustomPrepare<'_> {
 }
 
 /// Wraps a custom element in an ordinary leaf [`crate::Element`].
+///
+/// See [`CustomElement`] for an example.
 pub fn custom(element: impl CustomElement) -> crate::Element {
     crate::Element::new(crate::element::ElementKind::Custom(std::rc::Rc::new(
         element,

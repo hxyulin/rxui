@@ -2,9 +2,11 @@
 use crate::{Ui, UiError, UiPainter};
 use rxui_draw::{RenderFormat, wgpu};
 
-/// The destination for UI rendering. The application owns all attachments.
-/// View format and mip dimensions must match the supplied view. The view must
-/// support rendering. With MSAA, supply a matching single-sampled resolve view.
+/// The texture that a UI is rendered into.
+///
+/// The application owns it. The format and size must match the view, and the texture must be
+/// usable as a render attachment. With multisampling, also supply a single-sampled resolve
+/// view of the same size.
 pub struct UiRenderTarget<'a> {
     /// Render attachment.
     pub view: &'a wgpu::TextureView,

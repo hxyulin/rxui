@@ -44,8 +44,9 @@ impl Inspection {
         self.elements.iter().find(|element| element.id == id)
     }
 }
-/// One element in an [`Inspection`]. Edges are in top, right, bottom, left order, and
-/// lengths are logical.
+/// One element in an [`Inspection`].
+///
+/// Edges are in top, right, bottom, left order, and lengths are logical.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InspectedElement {
@@ -98,8 +99,9 @@ pub enum LayoutProblem {
     /// A container has no height, so its content cannot be seen.
     NoHeight,
 }
-/// CPU times of one painted frame, including the preparations for its input. The work
-/// of the inspector itself is left out.
+/// CPU times of one painted frame, including the preparations for its input.
+///
+/// The work of the inspector itself is left out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct FrameTimes {

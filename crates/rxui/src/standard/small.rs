@@ -3,9 +3,10 @@ use super::{Part, part, root_builders};
 use crate::{Element, FontWeight, SemanticRole, Shortcut, TextRole, ThemeColor};
 use taffy::prelude::{auto, length, percent};
 
-/// Semantic color of a status element, shared by badges, callouts,
-/// toasts and field errors. Each tone has a foreground and a subtle background
-/// token.
+/// Semantic color of a status element, shared by badges, callouts, toasts and field
+/// errors.
+///
+/// Each tone has a foreground and a subtle background token.
 ///
 /// | Tone | Foreground | Background |
 /// | --- | --- | --- |
@@ -64,8 +65,9 @@ pub struct Separator {
 }
 root_builders!(Separator);
 
-/// A 1-unit [`ThemeColor::Divider`] line with the [`SemanticRole::Separator`]
-/// role. It is not focusable.
+/// A 1-unit [`ThemeColor::Divider`] line with the [`SemanticRole::Separator`] role.
+///
+/// It is not focusable.
 ///
 /// Its orientation follows its flex parent: in a column it is a horizontal line
 /// across the column's width, and in a row it is a vertical line
@@ -128,9 +130,10 @@ pub struct Badge {
 }
 root_builders!(Badge);
 
-/// A small pill of medium-weight [`TextRole::Caption`] text, such as a count or
-/// a status. It is [`Tone::Neutral`] until [`Badge::tone`] changes it, and it is
-/// not focusable.
+/// A small pill of medium-weight [`TextRole::Caption`] text, such as a count or a
+/// status.
+///
+/// It is [`Tone::Neutral`] until [`Badge::tone`] changes it, and it is not focusable.
 ///
 /// A badge is a label, so a button or tab containing it includes its text in
 /// its accessible name: a tab captioned "Problems" with a badge "3" is named

@@ -78,8 +78,9 @@ pub enum FocusRingPolicy {
 }
 
 /// Font families, in preference order, that the target's own interface uses.
-/// The native host substitutes the first one it has loaded for the generic
-/// sans-serif default. Names that are not installed are skipped.
+///
+/// The native host substitutes the first one it has loaded for the generic sans-serif
+/// default. Names that are not installed are skipped.
 pub fn system_ui_font_families() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         // SF Pro ships as the hidden ".SF NS" system face; Helvetica Neue predates it.

@@ -24,8 +24,10 @@ pub enum SliderPhase {
     Accessibility,
 }
 
-/// Controlled value proposal. The value is clamped to the range and snapped to the
-/// step; store it in `on_change` to accept it.
+/// Controlled value proposal.
+///
+/// The value is clamped to the range and snapped to the step; store it in `on_change`
+/// to accept it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SliderEvent {
@@ -43,11 +45,11 @@ const PAD: f32 = 2.;
 const TRAVEL: f32 = 8.;
 const INSET: f32 = PAD + TRAVEL;
 
-/// Controlled slider builder. It is a focusable button with the Slider role and
-/// a numeric value: dragging captures the pointer, arrow keys move by the step,
-/// PageUp/PageDown by the page step and Home/End to the ends. Assistive
-/// SetValue/Increment/Decrement use the same listener. The range must be finite
-/// with `min <= max` and a positive step; invalid ranges fail preparation with
+/// Builder for a slider that chooses a number in a range, from [`slider`].
+///
+/// Dragging moves the value. Arrow keys move by the step, Page Up and Page Down by the page
+/// step, and Home and End to the ends. Assistive technology uses the same listener. The range
+/// must be finite with `min <= max` and a positive step; otherwise preparation fails with
 /// [`crate::UiError::InvalidStyle`].
 ///
 /// ```
@@ -74,6 +76,8 @@ pub struct Slider {
 }
 
 /// Creates a 0..=1 slider without snapping, 200 logical units wide.
+///
+/// See [`Slider`] for an example.
 pub fn slider(value: f32) -> Slider {
     Slider {
         root: button(row())

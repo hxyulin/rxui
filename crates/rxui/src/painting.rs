@@ -425,7 +425,9 @@ fn text_width(width: TextWidth) -> Option<f32> {
 /// Texts of one custom element that keep their shaping. Later ones share the last slot.
 const CUSTOM_TEXTS: usize = 64;
 
-/// Cumulative image preparation work. Placements share uploaded pixels and bindings.
+/// Cumulative image preparation work.
+///
+/// Placements share uploaded pixels and bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ImageStats {
@@ -457,13 +459,15 @@ fn image_key(image: &crate::ImageInfo<'_>) -> ImageKey {
         alpha: image.alpha,
     }
 }
-/// Explicit RXUI drawing text measurement and painting adapter for a retained Ui.
-/// It owns fonts and caches, but no window or application lifecycle. Call Ui::prepare
-/// using this as TextMeasure, then prepare GPU resources before frame acquisition.
-/// Painting uses caller-selected passes/clipping. No font discovery is implicit:
-/// register application fonts with [`Self::register_font`] or discover installed
-/// ones through [`Self::fonts_mut`]. The repository's `docs/fonts.md` describes
-/// family matching and fallback.
+/// Measures text for a [`Ui`] and paints it with `rxui-draw`.
+///
+/// It owns fonts and caches, but no window. In a custom host, pass it to [`Ui::prepare`] as
+/// the text measurer, call [`Self::prepare`] before acquiring the frame, and then
+/// [`Self::paint`] or [`Self::compose`].
+///
+/// It loads no system fonts by itself: call [`Self::register_font`], or find installed ones
+/// through [`Self::fonts_mut`]. See
+/// [Family matching and fallback](https://github.com/hxyulin/rxui/blob/main/docs/fonts.md#family-matching-and-fallback).
 pub struct UiPainter {
     fonts: TextSystem,
     families: FamilyMap,
@@ -557,12 +561,15 @@ impl UiPainter {
             .checked_add(1)
             .expect("RXUI font generation exhausted");
     }
-    /// Loads TrueType/OpenType data, including collections, retaining the bytes
-    /// without copying them. Returns the faces it added; select one with
-    /// `FontFamily::Named` and a family name it reports, or make it a generic
-    /// family's choice with [`Self::map_family`]. Invalid data returns
-    /// `UiError::Text` and changes nothing. Success re-measures every placement
-    /// using this painter on its next prepare. Registering is not expected per frame.
+    /// Adds the faces of a TrueType or OpenType file or collection, and returns them.
+    ///
+    /// Select one with `FontFamily::Named` and a family name that it reports, or use it for a
+    /// generic family with [`Self::map_family`]. The bytes are kept, not copied. Register a font
+    /// once, not per frame: every UI that uses this painter measures its text again.
+    ///
+    /// # Errors
+    ///
+    /// Returns `UiError::Text` for invalid data and changes nothing.
     pub fn register_font(
         &mut self,
         bytes: impl Into<Arc<[u8]>>,
@@ -1040,12 +1047,15 @@ impl UiPainter {
         self.images.retain(|id, _| ids.contains(id));
         self.image_bindings.retain(|key, _| keys.contains(key));
     }
-    /// Draws the prepared snapshot into an existing pass using one logical-to-physical
-    /// transform. The host supplies clipping and controls submission/presentation.
-    /// Elements whose own ink cannot reach the destination clip record no draws;
-    /// their prepared resources and independently visible descendants are retained.
-    /// Returns [`UiError::CompositionRequired`] for opacity below one; use
-    /// [`Self::compose`] to record isolated groups before opening the destination pass.
+    /// Draws the prepared UI into a render pass.
+    ///
+    /// `scale` converts logical units to physical pixels. The host sets the clip and submits the
+    /// frame. Elements outside the clip record no draws.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UiError::CompositionRequired`] if an element has an opacity between 0 and 1. Use
+    /// [`Self::compose`] then.
     pub fn paint(&mut self, ui: &Ui, pass: &mut RenderPass<'_>, scale: f32) -> Result<(), UiError> {
         profiling::scope!("rxui::UiPainter::paint");
         if ui.needs_composition() {
