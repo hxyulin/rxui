@@ -1017,8 +1017,11 @@ impl Node {
             })
     }
     fn text_request(&self) -> TextRequest<'_> {
+        self.request_for(self.displayed_text().unwrap_or(""))
+    }
+    fn request_for<'a>(&'a self, text: &'a str) -> TextRequest<'a> {
         TextRequest {
-            text: self.displayed_text().unwrap_or(""),
+            text,
             font_size: self.font_size,
             width: TextWidth::Available(self.content_bounds.width),
             single_line: self.single_line(),
@@ -3318,14 +3321,16 @@ impl Ui {
         Some(match &node.element.kind {
             ElementKind::Image(_) => VisibleContent::Image,
             ElementKind::Custom(_) => VisibleContent::Custom,
-            _ if node.displayed_text().is_some() => VisibleContent::Text(VisibleText {
-                request: node.text_request(),
-                origin: Self::node_text_origin(node, false),
-                clip: node.clip_bounds,
-                shadow: node.element.text_shadow,
-                editor: node.editor.is_some(),
-            }),
-            _ => VisibleContent::Other,
+            _ => match node.displayed_text() {
+                Some(text) => VisibleContent::Text(VisibleText {
+                    request: node.request_for(text),
+                    origin: Self::node_text_origin(node, false),
+                    clip: node.clip_bounds,
+                    shadow: node.element.text_shadow,
+                    editor: node.editor.is_some(),
+                }),
+                None => VisibleContent::Other,
+            },
         })
     }
     /// Final logical text origin, including an input's horizontal scroll.
@@ -3360,13 +3365,14 @@ impl Ui {
     #[cfg(feature = "rendering")]
     #[inline]
     fn node_text_shadow(node: &Node) -> Option<(crate::TextShadow, Color)> {
+        // Few elements have one, so this decides without looking at the kind.
+        let shadow = node.element.text_shadow?;
         if !matches!(
             node.element.kind,
             ElementKind::Label(_) | ElementKind::RichText(_)
         ) {
             return None;
         }
-        let shadow = node.element.text_shadow?;
         let color = shadow.color(&node.resolved_theme);
         (color[3] > 0.).then_some((shadow, color))
     }
@@ -3418,7 +3424,8 @@ impl Ui {
             border: node.border,
             paint: &node.paint,
             gradient: node.element.background_gradient.is_some(),
-            text: has_text.then(|| Self::node_text_origin(node, false)),
+            // Neither an editor, which scrolls its text, nor a button, which centers it.
+            text: has_text.then_some([node.content_bounds.x, node.content_bounds.y]),
             text_shadow: Self::node_text_shadow(node),
         })
     }

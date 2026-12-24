@@ -246,3 +246,66 @@ fn children_match_as_in_a_simple_reference() {
         "{kept} {created} {failed}"
     );
 }
+
+struct Items {
+    keys: Vec<usize>,
+    held: Option<std::rc::Rc<()>>,
+}
+impl View for Items {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let mut root = column().children(self.keys.iter().map(|key| label("text").key(*key)));
+        if let Some(held) = self.held.clone() {
+            root = root
+                .opacity(0.5)
+                .accessibility_label("Held")
+                .on_pointer_down(cx.listener(move |_, _, _| drop(held.clone())));
+        }
+        root
+    }
+}
+#[test]
+fn duplicate_keys_are_found_in_short_and_long_lists() {
+    for len in [2, 16, 17, 40] {
+        let mut runtime = Runtime::new();
+        let keys: Vec<_> = (0..len - 1).chain([0]).collect();
+        let root = runtime.update(|cx| cx.new(|_| Items { keys, held: None }));
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        assert!(matches!(
+            ui.prepare(&mut runtime, [400.; 2], &mut FixedMeasure),
+            Err(UiError::DuplicateKey(Key::Integer(0)))
+        ));
+        runtime.update(|cx| root.update(cx, |root, _| root.keys = (0..len).collect()));
+        ui.prepare(&mut runtime, [400.; 2], &mut FixedMeasure)
+            .unwrap();
+    }
+}
+#[test]
+fn replaced_descriptions_release_their_content() {
+    let held = std::rc::Rc::new(());
+    let mut runtime = Runtime::new();
+    let root = runtime.update(|cx| {
+        cx.new(|_| Items {
+            keys: vec![1, 2],
+            held: Some(held.clone()),
+        })
+    });
+    let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+    ui.prepare(&mut runtime, [400.; 2], &mut FixedMeasure)
+        .unwrap();
+    runtime.update(|cx| root.update(cx, |root, _| root.held = None));
+    ui.prepare(&mut runtime, [400.; 2], &mut FixedMeasure)
+        .unwrap();
+    // Only this test still holds it: neither the tree nor a kept allocation does.
+    assert_eq!(std::rc::Rc::strong_count(&held), 1);
+    // The next element gets that allocation and starts blank.
+    let ElementData {
+        key,
+        children,
+        opacity,
+        semantics,
+        input,
+        ..
+    } = *column().0;
+    assert!(key.is_none() && children.is_empty() && semantics.is_none() && input.is_none());
+    assert_eq!(opacity, 1.);
+}

@@ -66,6 +66,10 @@ version may contain breaking changes. The independently versioned
   offscreen takes 53% fewer instructions with a fixed size and 47% fewer without. With five
   words in each label it takes 63% fewer. See
   [docs/fonts.md](docs/fonts.md#text-without-the-shaper) for what needs the shaper.
+- Evaluating a view again costs about half as much. An `Element` is one pointer, so builder
+  calls no longer copy it, and RXUI reuses the memory of the descriptions it replaces. When
+  one value changes, `Ui::prepare` takes 51% fewer instructions for the gallery with 631
+  elements and 53% fewer for the dashboard with 215.
 - RXUI draws the backgrounds of several labels and buttons before their texts, as long as
   no box touches an earlier text. The pixels stay the same. Drawing a frame with 400
   labels with backgrounds offscreen takes 73% fewer instructions when none changes.
