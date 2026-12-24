@@ -56,7 +56,8 @@ version may contain breaking changes. The independently versioned
 - The first frame of the first launch on a machine is ready sooner. The desktop
   `Application` creates its GPU pipelines on three threads, on macOS while the window
   opens. Offscreen on an M5 Max, the first frame of one label takes 132 ms instead of
-  374 ms when macOS has not compiled the shaders yet. A real window was not measured. See [docs/performance/startup.md](docs/performance/startup.md#pipelines-at-the-first-launch).
+  374 ms when macOS has not compiled the shaders yet. A real window was not measured. See
+  [docs/performance/startup.md](docs/performance/startup.md#pipelines-at-the-first-launch).
 - `Painter::prepare` no longer creates the pipelines of text drawn as distance fields.
   They are created on first use, or by `painter.text().prepare(...)`.
 - Frames where little changes cost less. Painting reads boxes and labels without
