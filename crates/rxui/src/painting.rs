@@ -4,9 +4,9 @@ use crate::{
     ui::{VisibleContent, VisibleText},
 };
 use rxui_draw::{
-    CornerRadii, FontFamily, FontSlant, GraphicsContext, Painter, PreparedText, Rect, RenderFormat,
-    RenderPass, ShapeDraw, Stroke, TextAlign, TextBuffer, TextDraw, TextLayout, TextRasterOptions,
-    TextStyle, TextSystem, TextWrap, Transform2D,
+    CornerRadii, FontFamily, FontSlant, GraphicsContext, PaintSession, Painter, PreparedText, Rect,
+    RenderFormat, RenderPass, ShapeDraw, Stroke, TextAlign, TextBuffer, TextDraw, TextLayout,
+    TextRasterOptions, TextStyle, TextSystem, TextWrap, Transform2D,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -1116,82 +1116,6 @@ impl UiPainter {
         }
         Ok(())
     }
-    fn has_visible_ink(
-        texts: &IdMap<ElementId, TextResource>,
-        element: &crate::ElementInfo<'_>,
-        text_origin: [f32; 2],
-        shadow_origin: Option<[f32; 2]>,
-        scale: f32,
-        origin: [f32; 2],
-        scissor: [u32; 4],
-    ) -> bool {
-        let visible = |bounds: Bounds| {
-            let clip = physical_clip(
-                bounds.intersection(element.clip_bounds),
-                scale,
-                origin,
-                scissor,
-            );
-            clip[2] > 0 && clip[3] > 0
-        };
-        let b = element.bounds;
-        if let Some(shadow) = element.paint.shadow
-            && b.width > 0.
-            && b.height > 0.
-            && visible(shadow.extent(b))
-        {
-            return true;
-        }
-        if element.focus_visible
-            && let Some(ring) = element.paint.focus_extent(b)
-        {
-            let fringe = 1. / scale;
-            if visible(Bounds {
-                x: ring.x - fringe,
-                y: ring.y - fringe,
-                width: ring.width + 2. * fringe,
-                height: ring.height + 2. * fringe,
-            }) {
-                return true;
-            }
-        }
-        if (element.paint.background.is_some()
-            || element.paint.border_color.is_some()
-            || element.range.is_some()
-            || element.kind == crate::ElementType::Custom)
-            && b.width > 0.
-            && b.height > 0.
-        {
-            // UI shapes use an axis-aligned scale. One destination pixel bounds
-            // the analytic coverage fringe at every supported raster density.
-            let fringe = 1. / scale;
-            if visible(Bounds {
-                x: b.x - fringe,
-                y: b.y - fringe,
-                width: b.width + 2. * fringe,
-                height: b.height + 2. * fringe,
-            }) {
-                return true;
-            }
-        }
-        if let Some(image) = &element.image
-            && image.source.pixel_size().is_some()
-            && visible(image.destination.intersection(element.content_bounds))
-        {
-            return true;
-        }
-        if element.editing.is_some() {
-            // Selection, preedit and caret are all clipped to the editor's content.
-            return visible(element.content_bounds);
-        }
-        texts
-            .get(&element.id)
-            .and_then(|t| t.ink_bounds())
-            .is_some_and(|ink| {
-                visible(text_ink_at(ink, text_origin))
-                    || shadow_origin.is_some_and(|origin| visible(text_ink_at(ink, origin)))
-            })
-    }
     fn paint_scope(
         &mut self,
         ui: &Ui,
@@ -1224,637 +1148,60 @@ impl UiPainter {
         scale: f32,
         scope: composition::PaintScope<'_>,
     ) -> Result<(), UiError> {
-        let composition::PaintScope { shift, plan, group } = scope;
-        let original_scissor = pass.scissor_rect();
+        let [x, y, width, height] = pass.scissor_rect();
         let viewport = pass.viewport();
-        let result = (|| -> Result<(), UiError> {
-            let mut paint = self.painter.begin(pass)?;
-            let mut paint = paint.transformed(
-                Transform2D::scale(scale, scale).then(Transform2D::translation(shift[0], shift[1])),
-            )?;
-            let mut elements = composition::PaintCursor::new(ui, plan, group);
-            // A conservative form of `has_visible_ink` on retained node data skips
-            // elements such as rows scrolled out of view before building their
-            // ElementInfo: the border box with the shapes' fringe, any box shadow,
-            // and prepared text ink.
-            let texts = &self.texts;
-            let culled = |id| {
-                let Some(ink) = ui.ink_extent(id) else {
-                    return false;
-                };
-                let visible = |bounds: Bounds| {
-                    let clip = physical_clip(
-                        bounds.intersection(ink.clip),
-                        scale,
-                        [viewport[0] + shift[0], viewport[1] + shift[1]],
-                        original_scissor,
-                    );
-                    clip[2] > 0 && clip[3] > 0
-                };
-                let fringe = 1. / scale;
-                let b = ink.focus.unwrap_or(ink.bounds);
-                !(ink.shadow
-                    || visible(Bounds {
-                        x: b.x - fringe,
-                        y: b.y - fringe,
-                        width: b.width + 2. * fringe,
-                        height: b.height + 2. * fringe,
-                    })
-                    || texts
-                        .get(&id)
-                        .and_then(|t| t.ink_bounds())
-                        .is_some_and(|i| {
-                            let origin = [ink.content.x, ink.content.y];
-                            visible(text_ink_at(i, origin))
-                                || ui.text_shadow(id).is_some_and(|(shadow, _)| {
-                                    visible(text_ink_at(i, shadow.origin(origin)))
-                                })
-                        }))
-            };
-            while let Some((id, isolated)) = elements.next(ui, culled) {
-                // Borrowed where it was built: it is large, and most of a frame's elements
-                // are cheap to paint.
-                let element = &ui.element(id);
-                let Some(element) = element else {
-                    continue;
-                };
-                if let Some(layer) = isolated {
-                    if let Some(bounds) = layer.bounds {
-                        let destination = Bounds {
-                            // Whole physical pixels keep nearest sampling exact.
-                            x: (bounds[0] as f32 + (layer.offset[0] * scale).round()) / scale,
-                            y: (bounds[1] as f32 + (layer.offset[1] * scale).round()) / scale,
-                            width: bounds[2] as f32 / scale,
-                            height: bounds[3] as f32 / scale,
-                        };
-                        let clip = physical_clip(
-                            destination,
-                            scale,
-                            [viewport[0] + shift[0], viewport[1] + shift[1]],
-                            original_scissor,
-                        );
-                        if clip[2] > 0 && clip[3] > 0 {
-                            paint
-                                .pass()
-                                .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                            let mut paint = element_session(&mut paint, element)?;
-                            paint.draw_image(
-                                layer.binding.as_ref().ok_or(UiError::InvalidGeometry)?,
-                                rxui_draw::TextureDraw::new(Rect::new(
-                                    destination.x,
-                                    destination.y,
-                                    destination.width,
-                                    destination.height,
-                                ))
-                                .tint([1., 1., 1., layer.opacity]),
-                            )?;
-                            self.layer_stats.composites += 1;
-                        }
-                    }
-                    continue;
-                }
-                // Cull this element's own ink, never its descendants: visible
-                // overflow and absolute children can escape a parent's layout box.
-                // Keep the original clip for actual draws and conservatively include
-                // the shape shader's antialiasing fringe and prepared glyph quads.
-                // Prepared text, culling and drawing share one origin.
-                let text_origin = ui
-                    .text_origin(element.id, false)
-                    .ok_or(UiError::InvalidGeometry)?;
-                let text_shadow = ui
-                    .text_shadow(element.id)
-                    .map(|(shadow, color)| (shadow.origin(text_origin), color));
-                // The early cull already checked the gradient's box and fringe.
-                let gradient = ui
-                    .background_gradient(element.id)
-                    .map(|_| &self.gradients[&element.id].brush);
-                if gradient.is_none()
-                    && !Self::has_visible_ink(
-                        &self.texts,
-                        element,
-                        text_origin,
-                        text_shadow.map(|(origin, _)| origin),
-                        scale,
-                        [viewport[0] + shift[0], viewport[1] + shift[1]],
-                        original_scissor,
-                    )
-                {
-                    continue;
-                }
-                let clip = physical_clip(
-                    element.clip_bounds,
-                    scale,
-                    [viewport[0] + shift[0], viewport[1] + shift[1]],
-                    original_scissor,
-                );
-                if clip[2] == 0 || clip[3] == 0 {
-                    continue;
-                }
-                paint
-                    .pass()
-                    .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                // A rounded ancestor clip narrows this element's own painting; the
-                // child session restores the rectangular scissor state when dropped.
-                let mut paint = element_session(&mut paint, element)?;
-                let bounds = element.bounds;
-                let rect = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
-                let appearance = element.paint;
-                let radii = corner_radii(appearance.radii);
-                if bounds.width > 0. && bounds.height > 0. {
-                    if let Some(shadow) = appearance.shadow {
-                        paint.draw_box_shadow(
-                            rect,
-                            radii,
-                            rxui_draw::BoxShadow::new(shadow.color)
-                                .offset(shadow.offset[0], shadow.offset[1])
-                                .blur(shadow.blur)
-                                .spread(shadow.spread),
-                        )?;
-                    }
-                    if let Some(brush) = gradient {
-                        paint.draw_shape_with_relative_brush(
-                            brush,
-                            ShapeDraw::rounded_rect_corners(rect, radii, [1.; 4]),
-                        )?;
-                    } else if let Some(color) = appearance.background {
-                        paint.draw_shape(ShapeDraw::rounded_rect_corners(rect, radii, color))?;
-                    }
-                    let colors = appearance
-                        .border_colors
-                        .map(|c| c.or(appearance.border_color));
-                    if colors.iter().any(Option::is_some) {
-                        let [left, right, top, bottom] = element.border;
-                        if left == right
-                            && left == top
-                            && left == bottom
-                            && colors.iter().all(|c| *c == colors[0])
-                        {
-                            if left > 0. {
-                                paint.draw_shape(
-                                    ShapeDraw::rounded_rect_corners(
-                                        rect,
-                                        radii,
-                                        colors[0].unwrap(),
-                                    )
-                                    .stroke(Stroke::new(left).inside()),
-                                )?;
-                            }
-                        } else {
-                            // Unequal sides paint as edge strips. Rounded corners clip
-                            // the strips to the outer contour; the inner contour is square.
-                            let mut paint = if radii != CornerRadii::ZERO {
-                                paint.clipped_rounded(rect, radii)?
-                            } else {
-                                paint.transformed(Transform2D::IDENTITY)?
-                            };
-                            for (edge, color) in [
-                                Rect::new(
-                                    bounds.x,
-                                    bounds.y,
-                                    left.min(bounds.width),
-                                    bounds.height,
-                                ),
-                                Rect::new(
-                                    bounds.x + (bounds.width - right).max(0.),
-                                    bounds.y,
-                                    right.min(bounds.width),
-                                    bounds.height,
-                                ),
-                                Rect::new(bounds.x, bounds.y, bounds.width, top.min(bounds.height)),
-                                Rect::new(
-                                    bounds.x,
-                                    bounds.y + (bounds.height - bottom).max(0.),
-                                    bounds.width,
-                                    bottom.min(bounds.height),
-                                ),
-                            ]
-                            .into_iter()
-                            .zip([colors[3], colors[1], colors[0], colors[2]])
-                            {
-                                if edge.width > 0.
-                                    && edge.height > 0.
-                                    && let Some(color) = color
-                                {
-                                    paint.fill_rect(edge, color)?;
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(range) = element.range {
-                    if let Some(thumb) = range.thumb_bounds {
-                        // A slim translucent pill centered across the bar, stronger
-                        // while hovered or dragged.
-                        let vertical = range.axis == crate::Axis::Vertical;
-                        let cross = if vertical { thumb.width } else { thumb.height };
-                        let slim = (cross * 0.5).max(4.).min(cross);
-                        let inset = (cross - slim) / 2.;
-                        let pill = if vertical {
-                            Rect::new(thumb.x + inset, thumb.y, slim, thumb.height)
-                        } else {
-                            Rect::new(thumb.x, thumb.y + inset, thumb.width, slim)
-                        };
-                        let mut color = appearance.color;
-                        color[3] *= if element.hovered || element.pressed {
-                            0.75
-                        } else {
-                            0.45
-                        };
-                        paint.fill_rounded_rect(pill, slim / 2., color)?;
-                    } else {
-                        // A one-unit line on whole device pixels stays crisp.
-                        let snap = |v: f32| (v * scale).round() / scale;
-                        let line = if range.axis == crate::Axis::Horizontal {
-                            Rect::new(
-                                snap(bounds.x + (bounds.width - 1.) / 2.),
-                                bounds.y,
-                                1.,
-                                bounds.height,
-                            )
-                        } else {
-                            Rect::new(
-                                bounds.x,
-                                snap(bounds.y + (bounds.height - 1.) / 2.),
-                                bounds.width,
-                                1.,
-                            )
-                        };
-                        paint.fill_rect(line, appearance.color)?;
-                    }
-                }
-                if let Some(image) = &element.image
-                    && image.source.pixel_size().is_some()
-                    && image.destination.width > 0.
-                    && image.destination.height > 0.
-                {
-                    let key = image_key(image);
-                    let d = image.destination;
-                    let image_clip = physical_clip(
-                        element.clip_bounds.intersection(element.content_bounds),
-                        scale,
-                        [viewport[0] + shift[0], viewport[1] + shift[1]],
-                        original_scissor,
-                    );
-                    if image_clip[2] > 0 && image_clip[3] > 0 {
-                        paint.pass().set_scissor_rect(
-                            image_clip[0],
-                            image_clip[1],
-                            image_clip[2],
-                            image_clip[3],
-                        )?;
-                        paint.draw_image(
-                            &self.image_bindings[&key],
-                            rxui_draw::TextureDraw::new(Rect::new(d.x, d.y, d.width, d.height))
-                                .uv(rxui_draw::UvRect::new(
-                                    image.uv[0],
-                                    image.uv[1],
-                                    image.uv[2],
-                                    image.uv[3],
-                                ))
-                                .tint(image.tint),
-                        )?;
-                        paint
-                            .pass()
-                            .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                    }
-                }
-                if let Some(editing) = &element.editing {
-                    let content_clip = physical_clip(
-                        element.clip_bounds.intersection(element.content_bounds),
-                        scale,
-                        [viewport[0] + shift[0], viewport[1] + shift[1]],
-                        original_scissor,
-                    );
-                    if content_clip[2] == 0 || content_clip[3] == 0 {
-                        continue;
-                    }
-                    {
-                        paint.pass().set_scissor_rect(
-                            content_clip[0],
-                            content_clip[1],
-                            content_clip[2],
-                            content_clip[3],
-                        )?;
-                        let resource = &self.texts[&element.id];
-                        let origin = [
-                            element.content_bounds.x - editing.scroll_x,
-                            element.content_bounds.y,
-                        ];
-                        let selected = if let Some(cursor) = &editing.preedit_cursor {
-                            cursor.clone()
-                        } else if editing.preedit_range.is_some() {
-                            0..0
-                        } else {
-                            editing.display_selection.range()
-                        };
-                        for (rect, _) in resource.selection_rects(selected)? {
-                            paint.fill_rect(
-                                Rect::new(
-                                    origin[0] + rect.x,
-                                    origin[1] + rect.y,
-                                    rect.width,
-                                    rect.height,
-                                ),
-                                appearance.selection_color,
-                            )?;
-                        }
-                    }
-                }
-                if let Some(custom) = ui.custom_element(element.id) {
-                    let state = self
-                        .customs
-                        .get(&element.id)
-                        .ok_or(UiError::InvalidGeometry)?;
-                    custom.paint(state.as_ref(), element, &mut paint)?;
-                }
-                if element.text.is_some() {
-                    let resource = self
-                        .texts
-                        .get(&element.id)
-                        .ok_or(UiError::InvalidGeometry)?;
-                    let color = appearance.color;
-                    let origin = text_origin;
-                    if let Some(prepared) = &resource.prepared {
-                        if let Some((origin, color)) = text_shadow {
-                            paint.draw_text_mask(prepared, TextDraw::new(origin).color(color))?;
-                        }
-                        paint.draw_text(prepared, TextDraw::new(origin).color(color))?;
-                    } else if !resource.deferred {
-                        // Only chunks overlapping the clip record draws.
-                        let chunks = resource.chunks.as_ref().ok_or(UiError::InvalidGeometry)?;
-                        if let Some(([x, y], color)) = text_shadow {
-                            let top = element.clip_bounds.y - y;
-                            for (prepared, offset) in
-                                chunks.visible_ink(top, top + element.clip_bounds.height)
-                            {
-                                paint.draw_text_mask(
-                                    prepared,
-                                    TextDraw::new([x, y + offset]).color(color),
-                                )?;
-                            }
-                        }
-                        let top = element.clip_bounds.y - origin[1];
-                        for (prepared, offset) in
-                            chunks.visible(top, top + element.clip_bounds.height)
-                        {
-                            paint.draw_text(
-                                prepared,
-                                TextDraw::new([origin[0], origin[1] + offset]).color(color),
-                            )?;
-                        }
-                    }
-                    // An empty input's placeholder, inside the same content clip.
-                    if element.placeholder.is_some()
-                        && let Some(editing) = &element.editing
-                        && let Some(placeholder) = self
-                            .placeholders
-                            .get(&element.id)
-                            .and_then(|p| p.resource.prepared.as_ref())
-                    {
-                        paint.draw_text(
-                            placeholder,
-                            TextDraw::new([element.content_bounds.x, element.content_bounds.y])
-                                .color(editing.placeholder_color),
-                        )?;
-                    }
-                }
-                // The pressed or hovered link redraws its glyphs and decorations in
-                // the accent interaction color, clipped to its shaped rectangles:
-                // paint only, without reshaping, like the selection foreground.
-                if let Some(links) = &element.links
-                    && let Some(color) = links.active_color
-                    && let Some(range) = links.pressed.or(links.hovered).map(|i| &links.ranges[i])
-                    && let Some(resource) = self.texts.get(&element.id)
-                {
-                    let origin = [element.content_bounds.x, element.content_bounds.y];
-                    for (rect, part) in resource.selection_rects(range.clone())? {
-                        let link_bounds = Bounds {
-                            x: origin[0] + rect.x,
-                            y: origin[1] + rect.y,
-                            width: rect.width,
-                            height: rect.height,
-                        };
-                        let link_clip = physical_clip(
-                            link_bounds
-                                .intersection(element.clip_bounds)
-                                .intersection(element.content_bounds),
-                            scale,
-                            [viewport[0] + shift[0], viewport[1] + shift[1]],
-                            original_scissor,
-                        );
-                        if link_clip[2] > 0
-                            && link_clip[3] > 0
-                            && let Some((prepared, offset)) = resource.part(part)
-                        {
-                            paint.pass().set_scissor_rect(
-                                link_clip[0],
-                                link_clip[1],
-                                link_clip[2],
-                                link_clip[3],
-                            )?;
-                            paint.draw_text(
-                                prepared,
-                                TextDraw::new([origin[0], origin[1] + offset])
-                                    .color(color)
-                                    .span_colors(false),
-                            )?;
-                        }
-                    }
-                    paint
-                        .pass()
-                        .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                }
-                if let Some(editing) = &element.editing {
-                    let resource = &self.texts[&element.id];
-                    let origin = [
-                        element.content_bounds.x - editing.scroll_x,
-                        element.content_bounds.y,
-                    ];
-                    // Selection foreground reuses the same prepared text. Clip an
-                    // additional draw per visual selection rectangle; no reshaping/upload.
-                    if appearance.selection_text_color != appearance.color {
-                        let selected = if let Some(cursor) = &editing.preedit_cursor {
-                            cursor.clone()
-                        } else if editing.preedit_range.is_some() {
-                            0..0
-                        } else {
-                            editing.display_selection.range()
-                        };
-                        for (rect, part) in resource.selection_rects(selected)? {
-                            let selected_bounds = Bounds {
-                                x: origin[0] + rect.x,
-                                y: origin[1] + rect.y,
-                                width: rect.width,
-                                height: rect.height,
-                            };
-                            let selected_clip = physical_clip(
-                                selected_bounds
-                                    .intersection(element.clip_bounds)
-                                    .intersection(element.content_bounds),
-                                scale,
-                                [viewport[0] + shift[0], viewport[1] + shift[1]],
-                                original_scissor,
-                            );
-                            if selected_clip[2] > 0
-                                && selected_clip[3] > 0
-                                && let Some((prepared, offset)) = resource.part(part)
-                            {
-                                paint.pass().set_scissor_rect(
-                                    selected_clip[0],
-                                    selected_clip[1],
-                                    selected_clip[2],
-                                    selected_clip[3],
-                                )?;
-                                // Selected text takes one color, including rich spans.
-                                paint.draw_text(
-                                    prepared,
-                                    TextDraw::new([origin[0], origin[1] + offset])
-                                        .color(appearance.selection_text_color)
-                                        .span_colors(false),
-                                )?;
-                            }
-                        }
-                        let content_clip = physical_clip(
-                            element.clip_bounds.intersection(element.content_bounds),
-                            scale,
-                            [viewport[0] + shift[0], viewport[1] + shift[1]],
-                            original_scissor,
-                        );
-                        paint.pass().set_scissor_rect(
-                            content_clip[0],
-                            content_clip[1],
-                            content_clip[2],
-                            content_clip[3],
-                        )?;
-                    }
-                    if let Some(range) = &editing.preedit_range {
-                        for (rect, _) in resource.selection_rects(range.clone())? {
-                            paint.fill_rect(
-                                Rect::new(
-                                    origin[0] + rect.x,
-                                    origin[1] + rect.y + rect.height - 1.,
-                                    rect.width,
-                                    1.,
-                                ),
-                                appearance.preedit_color,
-                            )?;
-                        }
-                    }
-                    let cursor = editing
-                        .preedit_cursor
-                        .as_ref()
-                        .map(|r| crate::TextPosition::new(r.end))
-                        .or_else(|| {
-                            editing
-                                .preedit_range
-                                .is_none()
-                                .then_some(editing.display_selection.focus)
-                        });
-                    if editing.caret_visible
-                        && (editing.preedit_range.is_some()
-                            || editing.display_selection.is_collapsed())
-                        && let Some(caret) = cursor.and_then(|p| resource.caret(ast_position(p)))
-                    {
-                        paint.fill_rect(
-                            Rect::new(
-                                origin[0] + caret.origin[0],
-                                origin[1] + caret.origin[1],
-                                1.,
-                                caret.height,
-                            ),
-                            appearance.caret_color,
-                        )?;
-                    }
-                    paint
-                        .pass()
-                        .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                }
-                let focused_link = element
-                    .links
-                    .and_then(|links| Some(links.ranges[links.focused?].clone()));
-                if element.focus_visible
-                    && appearance.focus_width > 0.
-                    && let Some(range) = focused_link
-                {
-                    // A focused link's ring surrounds each line fragment of its text,
-                    // outset by the ring width so it does not cover the glyphs.
-                    if let Some(resource) = self.texts.get(&element.id) {
-                        let width = appearance.focus_width;
-                        for (rect, _) in resource.selection_rects(range)? {
-                            paint.draw_shape(
-                                ShapeDraw::rounded_rect(
-                                    Rect::new(
-                                        element.content_bounds.x + rect.x - width,
-                                        element.content_bounds.y + rect.y - width,
-                                        rect.width + 2. * width,
-                                        rect.height + 2. * width,
-                                    ),
-                                    2.,
-                                    appearance.focus_color,
-                                )
-                                .stroke(Stroke::new(width).inside()),
-                            )?;
-                        }
-                    }
-                } else if element.focus_visible && appearance.focus_extent(bounds).is_some() {
-                    // The ring surrounds the box at the offset, following its corners;
-                    // a negative offset moves it inside, as for list rows.
-                    let gap = appearance.focus_offset;
-                    let ring = Rect::new(
-                        bounds.x - gap,
-                        bounds.y - gap,
-                        bounds.width + 2. * gap,
-                        bounds.height + 2. * gap,
-                    );
-                    if ring.width > 0. && ring.height > 0. {
-                        let radii = corner_radii(
-                            appearance
-                                .radii
-                                .map(|r| if r > 0. { (r + gap).max(0.) } else { 0. }),
-                        );
-                        paint.draw_shape(
-                            ShapeDraw::rounded_rect_corners(ring, radii, appearance.focus_color)
-                                .stroke(Stroke::new(appearance.focus_width).outside()),
-                        )?;
-                    }
-                }
-            }
-            // Drag feedback is a destination overlay, recorded once after all
-            // ordinary/isolated content. It does not participate in hit testing.
-            if group.is_none()
-                && let Some((preview, bounds, color)) = ui.dock_preview_paint()
-            {
-                let clip = physical_clip(
-                    bounds,
-                    scale,
-                    [viewport[0] + shift[0], viewport[1] + shift[1]],
-                    original_scissor,
-                );
-                if clip[2] > 0 && clip[3] > 0 {
-                    paint
-                        .pass()
-                        .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                    let b = preview.bounds;
-                    let rect = Rect::new(b.x, b.y, b.width, b.height);
-                    if preview.insertion {
-                        paint.fill_rect(rect, color)?;
-                    } else {
-                        let mut fill = color;
-                        fill[3] *= 0.16;
-                        paint.fill_rect(rect, fill)?;
-                        paint.stroke_rounded_rect(rect, 0., Stroke::new(2.).inside(), color)?;
-                    }
-                }
-            }
-            Ok(())
-        })();
-        pass.set_scissor_rect(
-            original_scissor[0],
-            original_scissor[1],
-            original_scissor[2],
-            original_scissor[3],
-        )?;
+        let area = PassArea {
+            scale,
+            origin: [viewport[0] + scope.shift[0], viewport[1] + scope.shift[1]],
+            scissor: [x, y, width, height],
+        };
+        let result = self.paint_elements(ui, pass, &area, scope);
+        pass.set_scissor_rect(x, y, width, height)?;
         result
+    }
+    /// Paints a placement's elements in order. Leaves the pass's scissor changed.
+    fn paint_elements(
+        &mut self,
+        ui: &Ui,
+        pass: &mut RenderPass<'_>,
+        area: &PassArea,
+        scope: composition::PaintScope<'_>,
+    ) -> Result<(), UiError> {
+        let composition::PaintScope { shift, plan, group } = scope;
+        let mut paint = self.painter.begin(pass)?;
+        let mut paint = paint.transformed(
+            Transform2D::scale(area.scale, area.scale)
+                .then(Transform2D::translation(shift[0], shift[1])),
+        )?;
+        let resources = PaintResources {
+            texts: &self.texts,
+            placeholders: &self.placeholders,
+            gradients: &self.gradients,
+            image_bindings: &self.image_bindings,
+            customs: &self.customs,
+        };
+        let mut elements = composition::PaintCursor::new(ui, plan, group);
+        while let Some((id, isolated)) =
+            elements.next(ui, |id| culled(ui, id, resources.texts, area))
+        {
+            // Borrowed where it was built: it is large, and most of a frame's elements
+            // are cheap to paint.
+            let element = &ui.element(id);
+            let Some(element) = element else {
+                continue;
+            };
+            if let Some(layer) = isolated {
+                if draw_layer(&mut paint, element, layer, area)? {
+                    self.layer_stats.composites += 1;
+                }
+            } else {
+                resources.paint_element(&mut paint, ui, element, area)?;
+            }
+        }
+        if group.is_none() {
+            draw_dock_preview(&mut paint, ui, area)?;
+        }
+        Ok(())
     }
     /// Releases this placement's cached text, images and layers without disturbing other windows using
     /// the same painter. Previously recorded resources retain GPU completion leases.
@@ -1903,12 +1250,720 @@ fn ui_position(p: rxui_draw::TextPosition) -> crate::TextPosition {
         },
     }
 }
+/// Where one placement lands in a pass: maps logical bounds to physical scissors.
+struct PassArea {
+    scale: f32,
+    /// Physical position of the logical origin.
+    origin: [f32; 2],
+    /// The caller's scissor, which bounds every draw.
+    scissor: [u32; 4],
+}
+impl PassArea {
+    /// Scissor covering `bounds`, or None when no pixel of them can show.
+    #[inline]
+    fn clip(&self, bounds: Bounds) -> Option<[u32; 4]> {
+        let clip = physical_clip(bounds, self.scale, self.origin, self.scissor);
+        (clip[2] > 0 && clip[3] > 0).then_some(clip)
+    }
+    /// `bounds` with the shape shader's antialiasing fringe. UI shapes use an
+    /// axis-aligned scale, so one destination pixel bounds the analytic coverage
+    /// fringe at every supported raster density.
+    #[inline]
+    fn fringed(&self, bounds: Bounds) -> Bounds {
+        let fringe = 1. / self.scale;
+        Bounds {
+            x: bounds.x - fringe,
+            y: bounds.y - fringe,
+            width: bounds.width + 2. * fringe,
+            height: bounds.height + 2. * fringe,
+        }
+    }
+}
+fn set_scissor(
+    paint: &mut PaintSession<'_, '_>,
+    [x, y, width, height]: [u32; 4],
+) -> Result<(), UiError> {
+    Ok(paint.pass().set_scissor_rect(x, y, width, height)?)
+}
+/// A conservative form of [`has_visible_ink`] on retained node data. It skips elements
+/// such as rows scrolled out of view before their `ElementInfo` is built: the border
+/// box with the shapes' fringe, any box shadow, and prepared text ink.
+#[inline]
+fn culled(ui: &Ui, id: ElementId, texts: &IdMap<ElementId, TextResource>, area: &PassArea) -> bool {
+    let Some(ink) = ui.ink_extent(id) else {
+        return false;
+    };
+    let visible = |bounds: Bounds| area.clip(bounds.intersection(ink.clip)).is_some();
+    !(ink.shadow
+        || visible(area.fringed(ink.focus.unwrap_or(ink.bounds)))
+        || texts
+            .get(&id)
+            .and_then(|t| t.ink_bounds())
+            .is_some_and(|i| {
+                let origin = [ink.content.x, ink.content.y];
+                visible(text_ink_at(i, origin))
+                    || ui
+                        .text_shadow(id)
+                        .is_some_and(|(shadow, _)| visible(text_ink_at(i, shadow.origin(origin))))
+            }))
+}
+/// Whether this element's own ink can show, never its descendants': visible overflow
+/// and absolute children can escape a parent's layout box. Conservatively includes the
+/// antialiasing fringe and prepared glyph quads.
+fn has_visible_ink(
+    texts: &IdMap<ElementId, TextResource>,
+    element: &crate::ElementInfo<'_>,
+    text_origin: [f32; 2],
+    shadow_origin: Option<[f32; 2]>,
+    area: &PassArea,
+) -> bool {
+    let visible = |bounds: Bounds| {
+        area.clip(bounds.intersection(element.clip_bounds))
+            .is_some()
+    };
+    let b = element.bounds;
+    if let Some(shadow) = element.paint.shadow
+        && b.width > 0.
+        && b.height > 0.
+        && visible(shadow.extent(b))
+    {
+        return true;
+    }
+    if element.focus_visible
+        && let Some(ring) = element.paint.focus_extent(b)
+        && visible(area.fringed(ring))
+    {
+        return true;
+    }
+    if (element.paint.background.is_some()
+        || element.paint.border_color.is_some()
+        || element.range.is_some()
+        || element.kind == crate::ElementType::Custom)
+        && b.width > 0.
+        && b.height > 0.
+        && visible(area.fringed(b))
+    {
+        return true;
+    }
+    if let Some(image) = &element.image
+        && image.source.pixel_size().is_some()
+        && visible(image.destination.intersection(element.content_bounds))
+    {
+        return true;
+    }
+    if element.editing.is_some() {
+        // Selection, preedit and caret are all clipped to the editor's content.
+        return visible(element.content_bounds);
+    }
+    texts
+        .get(&element.id)
+        .and_then(|t| t.ink_bounds())
+        .is_some_and(|ink| {
+            visible(text_ink_at(ink, text_origin))
+                || shadow_origin.is_some_and(|origin| visible(text_ink_at(ink, origin)))
+        })
+}
+/// Draws an isolated group's finished layer. Returns whether any of it shows.
+fn draw_layer(
+    paint: &mut PaintSession<'_, '_>,
+    element: &crate::ElementInfo<'_>,
+    layer: &composition::LayerSpec,
+    area: &PassArea,
+) -> Result<bool, UiError> {
+    let Some(bounds) = layer.bounds else {
+        return Ok(false);
+    };
+    let scale = area.scale;
+    let destination = Bounds {
+        // Whole physical pixels keep nearest sampling exact.
+        x: (bounds[0] as f32 + (layer.offset[0] * scale).round()) / scale,
+        y: (bounds[1] as f32 + (layer.offset[1] * scale).round()) / scale,
+        width: bounds[2] as f32 / scale,
+        height: bounds[3] as f32 / scale,
+    };
+    let Some(clip) = area.clip(destination) else {
+        return Ok(false);
+    };
+    set_scissor(paint, clip)?;
+    element_session(paint, element)?.draw_image(
+        layer.binding.as_ref().ok_or(UiError::InvalidGeometry)?,
+        rxui_draw::TextureDraw::new(Rect::new(
+            destination.x,
+            destination.y,
+            destination.width,
+            destination.height,
+        ))
+        .tint([1., 1., 1., layer.opacity]),
+    )?;
+    Ok(true)
+}
+/// What elements draw with, borrowed from the painter while its drawing session is open.
+struct PaintResources<'a> {
+    texts: &'a IdMap<ElementId, TextResource>,
+    placeholders: &'a IdMap<ElementId, PlaceholderResource>,
+    gradients: &'a IdMap<ElementId, GradientResource>,
+    image_bindings: &'a HashMap<ImageKey, rxui_draw::TextureBinding>,
+    customs: &'a IdMap<ElementId, Box<dyn std::any::Any>>,
+}
+impl PaintResources<'_> {
+    /// Paints one element's own content, from its box up to its focus ring.
+    fn paint_element(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        ui: &Ui,
+        element: &crate::ElementInfo<'_>,
+        area: &PassArea,
+    ) -> Result<(), UiError> {
+        // Prepared text, culling and drawing share one origin.
+        let text_origin = ui
+            .text_origin(element.id, false)
+            .ok_or(UiError::InvalidGeometry)?;
+        let text_shadow = ui
+            .text_shadow(element.id)
+            .map(|(shadow, color)| (shadow.origin(text_origin), color));
+        // The early cull already checked the gradient's box and fringe.
+        let gradient = ui
+            .background_gradient(element.id)
+            .map(|_| &self.gradients[&element.id].brush);
+        let shadow_origin = text_shadow.map(|(origin, _)| origin);
+        if gradient.is_none()
+            && !has_visible_ink(self.texts, element, text_origin, shadow_origin, area)
+        {
+            return Ok(());
+        }
+        // Actual draws keep the original clip, without the fringe.
+        let Some(clip) = area.clip(element.clip_bounds) else {
+            return Ok(());
+        };
+        set_scissor(paint, clip)?;
+        // A rounded ancestor clip narrows this element's own painting; the
+        // child session restores the rectangular scissor state when dropped.
+        let paint = &mut element_session(paint, element)?;
+        draw_box(paint, element, gradient)?;
+        if let Some(range) = &element.range {
+            draw_range(paint, element, range, area.scale)?;
+        }
+        if let Some(image) = &element.image
+            && image.source.pixel_size().is_some()
+            && image.destination.width > 0.
+            && image.destination.height > 0.
+            && let Some(image_clip) =
+                area.clip(element.clip_bounds.intersection(element.content_bounds))
+        {
+            set_scissor(paint, image_clip)?;
+            draw_image(paint, image, &self.image_bindings[&image_key(image)])?;
+            set_scissor(paint, clip)?;
+        }
+        // An editor's text and decorations are clipped to its content.
+        let mut editor = None;
+        if let Some(editing) = &element.editing {
+            let Some(content_clip) =
+                area.clip(element.clip_bounds.intersection(element.content_bounds))
+            else {
+                return Ok(());
+            };
+            set_scissor(paint, content_clip)?;
+            let text = PlacedText {
+                element,
+                resource: &self.texts[&element.id],
+                origin: [
+                    element.content_bounds.x - editing.scroll_x,
+                    element.content_bounds.y,
+                ],
+            };
+            draw_selection(paint, &text, editing)?;
+            editor = Some((editing, text, content_clip));
+        }
+        if let Some(custom) = ui.custom_element(element.id) {
+            let state = self
+                .customs
+                .get(&element.id)
+                .ok_or(UiError::InvalidGeometry)?;
+            custom.paint(state.as_ref(), element, paint)?;
+        }
+        if element.text.is_some() {
+            let resource = self
+                .texts
+                .get(&element.id)
+                .ok_or(UiError::InvalidGeometry)?;
+            draw_text(paint, element, resource, text_origin, text_shadow)?;
+            self.draw_placeholder(paint, element)?;
+        }
+        if let Some(links) = &element.links
+            && let Some(resource) = self.texts.get(&element.id)
+            && draw_active_link(paint, element, links, resource, area)?
+        {
+            set_scissor(paint, clip)?;
+        }
+        if let Some((editing, text, content_clip)) = &editor {
+            // Selection foreground reuses the same prepared text. Clip an
+            // additional draw per visual selection rectangle; no reshaping/upload.
+            if element.paint.selection_text_color != element.paint.color {
+                let color = element.paint.selection_text_color;
+                text.recolor(paint, selected_range(editing), color, area)?;
+                set_scissor(paint, *content_clip)?;
+            }
+            draw_preedit_and_caret(paint, text, editing)?;
+            set_scissor(paint, clip)?;
+        }
+        if element.focus_visible {
+            self.draw_focus_ring(paint, element)?;
+        }
+        Ok(())
+    }
+    /// An empty input's placeholder, inside the same content clip as its text.
+    fn draw_placeholder(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        element: &crate::ElementInfo<'_>,
+    ) -> Result<(), UiError> {
+        if element.placeholder.is_some()
+            && let Some(editing) = &element.editing
+            && let Some(placeholder) = self
+                .placeholders
+                .get(&element.id)
+                .and_then(|p| p.resource.prepared.as_ref())
+        {
+            paint.draw_text(
+                placeholder,
+                TextDraw::new([element.content_bounds.x, element.content_bounds.y])
+                    .color(editing.placeholder_color),
+            )?;
+        }
+        Ok(())
+    }
+    /// Draws the ring of an element with visible focus, around its focused link if it
+    /// has one.
+    fn draw_focus_ring(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        element: &crate::ElementInfo<'_>,
+    ) -> Result<(), UiError> {
+        let appearance = &element.paint;
+        let bounds = element.bounds;
+        let focused_link = element
+            .links
+            .and_then(|links| Some(links.ranges[links.focused?].clone()));
+        if appearance.focus_width > 0.
+            && let Some(range) = focused_link
+        {
+            // A focused link's ring surrounds each line fragment of its text,
+            // outset by the ring width so it does not cover the glyphs.
+            let Some(resource) = self.texts.get(&element.id) else {
+                return Ok(());
+            };
+            let width = appearance.focus_width;
+            for (rect, _) in resource.selection_rects(range)? {
+                paint.draw_shape(
+                    ShapeDraw::rounded_rect(
+                        Rect::new(
+                            element.content_bounds.x + rect.x - width,
+                            element.content_bounds.y + rect.y - width,
+                            rect.width + 2. * width,
+                            rect.height + 2. * width,
+                        ),
+                        2.,
+                        appearance.focus_color,
+                    )
+                    .stroke(Stroke::new(width).inside()),
+                )?;
+            }
+        } else if appearance.focus_extent(bounds).is_some() {
+            // The ring surrounds the box at the offset, following its corners;
+            // a negative offset moves it inside, as for list rows.
+            let gap = appearance.focus_offset;
+            let ring = Rect::new(
+                bounds.x - gap,
+                bounds.y - gap,
+                bounds.width + 2. * gap,
+                bounds.height + 2. * gap,
+            );
+            if ring.width > 0. && ring.height > 0. {
+                let radii = corner_radii(
+                    appearance
+                        .radii
+                        .map(|r| if r > 0. { (r + gap).max(0.) } else { 0. }),
+                );
+                paint.draw_shape(
+                    ShapeDraw::rounded_rect_corners(ring, radii, appearance.focus_color)
+                        .stroke(Stroke::new(appearance.focus_width).outside()),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+/// Shadow, background and borders.
+fn draw_box(
+    paint: &mut PaintSession<'_, '_>,
+    element: &crate::ElementInfo<'_>,
+    gradient: Option<&rxui_draw::Brush>,
+) -> Result<(), UiError> {
+    let bounds = element.bounds;
+    if bounds.width <= 0. || bounds.height <= 0. {
+        return Ok(());
+    }
+    let rect = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
+    let appearance = &element.paint;
+    let radii = corner_radii(appearance.radii);
+    if let Some(shadow) = appearance.shadow {
+        paint.draw_box_shadow(
+            rect,
+            radii,
+            rxui_draw::BoxShadow::new(shadow.color)
+                .offset(shadow.offset[0], shadow.offset[1])
+                .blur(shadow.blur)
+                .spread(shadow.spread),
+        )?;
+    }
+    if let Some(brush) = gradient {
+        paint.draw_shape_with_relative_brush(
+            brush,
+            ShapeDraw::rounded_rect_corners(rect, radii, [1.; 4]),
+        )?;
+    } else if let Some(color) = appearance.background {
+        paint.draw_shape(ShapeDraw::rounded_rect_corners(rect, radii, color))?;
+    }
+    let colors = appearance
+        .border_colors
+        .map(|c| c.or(appearance.border_color));
+    if colors.iter().all(Option::is_none) {
+        return Ok(());
+    }
+    let [left, right, top, bottom] = element.border;
+    let uniform =
+        left == right && left == top && left == bottom && colors.iter().all(|c| *c == colors[0]);
+    if !uniform {
+        draw_border_strips(paint, element, colors)?;
+    } else if left > 0.
+        && let Some(color) = colors[0]
+    {
+        paint.draw_shape(
+            ShapeDraw::rounded_rect_corners(rect, radii, color).stroke(Stroke::new(left).inside()),
+        )?;
+    }
+    Ok(())
+}
+/// Unequal sides paint as edge strips. Rounded corners clip the strips to the outer
+/// contour; the inner contour is square. `colors` are top, right, bottom, left.
+fn draw_border_strips(
+    paint: &mut PaintSession<'_, '_>,
+    element: &crate::ElementInfo<'_>,
+    colors: [Option<crate::Color>; 4],
+) -> Result<(), UiError> {
+    let bounds = element.bounds;
+    let radii = corner_radii(element.paint.radii);
+    let [left, right, top, bottom] = element.border;
+    let mut paint = if radii != CornerRadii::ZERO {
+        let rect = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
+        paint.clipped_rounded(rect, radii)?
+    } else {
+        paint.transformed(Transform2D::IDENTITY)?
+    };
+    for (edge, color) in [
+        Rect::new(bounds.x, bounds.y, left.min(bounds.width), bounds.height),
+        Rect::new(
+            bounds.x + (bounds.width - right).max(0.),
+            bounds.y,
+            right.min(bounds.width),
+            bounds.height,
+        ),
+        Rect::new(bounds.x, bounds.y, bounds.width, top.min(bounds.height)),
+        Rect::new(
+            bounds.x,
+            bounds.y + (bounds.height - bottom).max(0.),
+            bounds.width,
+            bottom.min(bounds.height),
+        ),
+    ]
+    .into_iter()
+    .zip([colors[3], colors[1], colors[0], colors[2]])
+    {
+        if edge.width > 0.
+            && edge.height > 0.
+            && let Some(color) = color
+        {
+            paint.fill_rect(edge, color)?;
+        }
+    }
+    Ok(())
+}
+/// A scrollbar's thumb or a divider's line.
+fn draw_range(
+    paint: &mut PaintSession<'_, '_>,
+    element: &crate::ElementInfo<'_>,
+    range: &crate::RangeInfo,
+    scale: f32,
+) -> Result<(), UiError> {
+    if let Some(thumb) = range.thumb_bounds {
+        // A slim translucent pill centered across the bar, stronger
+        // while hovered or dragged.
+        let vertical = range.axis == crate::Axis::Vertical;
+        let cross = if vertical { thumb.width } else { thumb.height };
+        let slim = (cross * 0.5).max(4.).min(cross);
+        let inset = (cross - slim) / 2.;
+        let pill = if vertical {
+            Rect::new(thumb.x + inset, thumb.y, slim, thumb.height)
+        } else {
+            Rect::new(thumb.x, thumb.y + inset, thumb.width, slim)
+        };
+        let mut color = element.paint.color;
+        color[3] *= if element.hovered || element.pressed {
+            0.75
+        } else {
+            0.45
+        };
+        paint.fill_rounded_rect(pill, slim / 2., color)?;
+    } else {
+        // A one-unit line on whole device pixels stays crisp.
+        let snap = |v: f32| (v * scale).round() / scale;
+        let bounds = element.bounds;
+        let line = if range.axis == crate::Axis::Horizontal {
+            Rect::new(
+                snap(bounds.x + (bounds.width - 1.) / 2.),
+                bounds.y,
+                1.,
+                bounds.height,
+            )
+        } else {
+            Rect::new(
+                bounds.x,
+                snap(bounds.y + (bounds.height - 1.) / 2.),
+                bounds.width,
+                1.,
+            )
+        };
+        paint.fill_rect(line, element.paint.color)?;
+    }
+    Ok(())
+}
+fn draw_image(
+    paint: &mut PaintSession<'_, '_>,
+    image: &crate::ImageInfo<'_>,
+    binding: &rxui_draw::TextureBinding,
+) -> Result<(), UiError> {
+    let d = image.destination;
+    let [left, top, right, bottom] = image.uv;
+    paint.draw_image(
+        binding,
+        rxui_draw::TextureDraw::new(Rect::new(d.x, d.y, d.width, d.height))
+            .uv(rxui_draw::UvRect::new(left, top, right, bottom))
+            .tint(image.tint),
+    )?;
+    Ok(())
+}
+/// Draws the element's text over its shadow. `shadow` is the shadow's origin and color.
+fn draw_text(
+    paint: &mut PaintSession<'_, '_>,
+    element: &crate::ElementInfo<'_>,
+    resource: &TextResource,
+    origin: [f32; 2],
+    shadow: Option<([f32; 2], crate::Color)>,
+) -> Result<(), UiError> {
+    let color = element.paint.color;
+    if let Some(prepared) = &resource.prepared {
+        if let Some((origin, color)) = shadow {
+            paint.draw_text_mask(prepared, TextDraw::new(origin).color(color))?;
+        }
+        paint.draw_text(prepared, TextDraw::new(origin).color(color))?;
+    } else if !resource.deferred {
+        // Only chunks overlapping the clip record draws.
+        let chunks = resource.chunks.as_ref().ok_or(UiError::InvalidGeometry)?;
+        if let Some(([x, y], color)) = shadow {
+            let top = element.clip_bounds.y - y;
+            for (prepared, offset) in chunks.visible_ink(top, top + element.clip_bounds.height) {
+                paint.draw_text_mask(prepared, TextDraw::new([x, y + offset]).color(color))?;
+            }
+        }
+        let top = element.clip_bounds.y - origin[1];
+        for (prepared, offset) in chunks.visible(top, top + element.clip_bounds.height) {
+            paint.draw_text(
+                prepared,
+                TextDraw::new([origin[0], origin[1] + offset]).color(color),
+            )?;
+        }
+    }
+    Ok(())
+}
+/// An element's shaped text and the position its rectangles are relative to.
+struct PlacedText<'a> {
+    element: &'a crate::ElementInfo<'a>,
+    resource: &'a TextResource,
+    origin: [f32; 2],
+}
+impl PlacedText<'_> {
+    /// Draws the prepared text again in one color, including rich spans, clipped to the
+    /// rectangles of `range`. Leaves the scissor at the last rectangle drawn.
+    fn recolor(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        range: std::ops::Range<usize>,
+        color: crate::Color,
+        area: &PassArea,
+    ) -> Result<(), UiError> {
+        let origin = self.origin;
+        for (rect, part) in self.resource.selection_rects(range)? {
+            let bounds = Bounds {
+                x: origin[0] + rect.x,
+                y: origin[1] + rect.y,
+                width: rect.width,
+                height: rect.height,
+            };
+            let clip = area.clip(
+                bounds
+                    .intersection(self.element.clip_bounds)
+                    .intersection(self.element.content_bounds),
+            );
+            if let Some(clip) = clip
+                && let Some((prepared, offset)) = self.resource.part(part)
+            {
+                set_scissor(paint, clip)?;
+                paint.draw_text(
+                    prepared,
+                    TextDraw::new([origin[0], origin[1] + offset])
+                        .color(color)
+                        .span_colors(false),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+/// The pressed or hovered link redraws its glyphs and decorations in the accent
+/// interaction color, clipped to its shaped rectangles: paint only, without reshaping,
+/// like the selection foreground. Returns whether there is one, which moves the scissor.
+fn draw_active_link(
+    paint: &mut PaintSession<'_, '_>,
+    element: &crate::ElementInfo<'_>,
+    links: &crate::LinkInfo<'_>,
+    resource: &TextResource,
+    area: &PassArea,
+) -> Result<bool, UiError> {
+    let Some(color) = links.active_color else {
+        return Ok(false);
+    };
+    let Some(index) = links.pressed.or(links.hovered) else {
+        return Ok(false);
+    };
+    let text = PlacedText {
+        element,
+        resource,
+        origin: [element.content_bounds.x, element.content_bounds.y],
+    };
+    text.recolor(paint, links.ranges[index].clone(), color, area)?;
+    Ok(true)
+}
+/// Displayed text to paint as selected: the composition's own selection while composing.
+fn selected_range(editing: &crate::TextInputInfo) -> std::ops::Range<usize> {
+    if let Some(cursor) = &editing.preedit_cursor {
+        cursor.clone()
+    } else if editing.preedit_range.is_some() {
+        0..0
+    } else {
+        editing.display_selection.range()
+    }
+}
+/// Selection background, below the text.
+fn draw_selection(
+    paint: &mut PaintSession<'_, '_>,
+    text: &PlacedText<'_>,
+    editing: &crate::TextInputInfo,
+) -> Result<(), UiError> {
+    for (rect, _) in text.resource.selection_rects(selected_range(editing))? {
+        paint.fill_rect(
+            Rect::new(
+                text.origin[0] + rect.x,
+                text.origin[1] + rect.y,
+                rect.width,
+                rect.height,
+            ),
+            text.element.paint.selection_color,
+        )?;
+    }
+    Ok(())
+}
+/// Composition underline and caret, above the text.
+fn draw_preedit_and_caret(
+    paint: &mut PaintSession<'_, '_>,
+    text: &PlacedText<'_>,
+    editing: &crate::TextInputInfo,
+) -> Result<(), UiError> {
+    let PlacedText {
+        element,
+        resource,
+        origin,
+    } = text;
+    if let Some(range) = &editing.preedit_range {
+        for (rect, _) in resource.selection_rects(range.clone())? {
+            paint.fill_rect(
+                Rect::new(
+                    origin[0] + rect.x,
+                    origin[1] + rect.y + rect.height - 1.,
+                    rect.width,
+                    1.,
+                ),
+                element.paint.preedit_color,
+            )?;
+        }
+    }
+    let cursor = editing
+        .preedit_cursor
+        .as_ref()
+        .map(|r| crate::TextPosition::new(r.end))
+        .or_else(|| {
+            editing
+                .preedit_range
+                .is_none()
+                .then_some(editing.display_selection.focus)
+        });
+    if editing.caret_visible
+        && (editing.preedit_range.is_some() || editing.display_selection.is_collapsed())
+        && let Some(caret) = cursor.and_then(|p| resource.caret(ast_position(p)))
+    {
+        paint.fill_rect(
+            Rect::new(
+                origin[0] + caret.origin[0],
+                origin[1] + caret.origin[1],
+                1.,
+                caret.height,
+            ),
+            element.paint.caret_color,
+        )?;
+    }
+    Ok(())
+}
+/// Drag feedback is a destination overlay, recorded once after all
+/// ordinary/isolated content. It does not participate in hit testing.
+fn draw_dock_preview(
+    paint: &mut PaintSession<'_, '_>,
+    ui: &Ui,
+    area: &PassArea,
+) -> Result<(), UiError> {
+    let Some((preview, bounds, color)) = ui.dock_preview_paint() else {
+        return Ok(());
+    };
+    let Some(clip) = area.clip(bounds) else {
+        return Ok(());
+    };
+    set_scissor(paint, clip)?;
+    let b = preview.bounds;
+    let rect = Rect::new(b.x, b.y, b.width, b.height);
+    if preview.insertion {
+        paint.fill_rect(rect, color)?;
+    } else {
+        let mut fill = color;
+        fill[3] *= 0.16;
+        paint.fill_rect(rect, fill)?;
+        paint.stroke_rounded_rect(rect, 0., Stroke::new(2.).inside(), color)?;
+    }
+    Ok(())
+}
 /// A child session for one element's own painting, clipped to its rounded ancestor
 /// clip when it has one. Dropping it restores the parent's scissor and rounded clip.
 fn element_session<'a, 'frame>(
-    paint: &'a mut rxui_draw::PaintSession<'_, 'frame>,
+    paint: &'a mut PaintSession<'_, 'frame>,
     element: &crate::ElementInfo<'_>,
-) -> Result<rxui_draw::PaintSession<'a, 'frame>, UiError> {
+) -> Result<PaintSession<'a, 'frame>, UiError> {
     let Some((first, remaining)) = element.rounded_clips.split_first() else {
         return Ok(paint.transformed(Transform2D::IDENTITY)?);
     };
