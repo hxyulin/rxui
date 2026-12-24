@@ -401,7 +401,7 @@ fn an_error_does_not_leave_old_clips_behind() {
     let mut test = TestUi::with_measure([200, 100], Far(4., 0.), FixedMeasure).unwrap();
     test.settle().unwrap();
     let page = test.entity().clone();
-    let mut set = |test: &mut TestUi<Far, FixedMeasure>, radius, left| {
+    let set = |test: &mut TestUi<Far, FixedMeasure>, radius, left| {
         test.runtime()
             .update(|cx| page.update(cx, |page, _| *page = Far(radius, left)));
         test.settle()
