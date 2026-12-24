@@ -24,7 +24,7 @@ mod unsupported;
 )))]
 use unsupported as platform;
 
-/// Platform initialization, registration, or capture failure.
+/// A failure to initialize the platform, register a window or capture the pointer.
 #[derive(Debug, Clone)]
 pub struct Error(pub(crate) String);
 impl fmt::Display for Error {
@@ -34,61 +34,68 @@ impl fmt::Display for Error {
 }
 impl StdError for Error {}
 
-/// Native input destination, including foreign-window occlusion.
+/// What is under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
-    /// Native query or identity cannot be established.
+    /// Not known: the platform cannot tell, or the query failed.
     Unavailable,
-    /// No native window is hit.
+    /// No window is under the pointer.
     NoWindow,
-    /// A foreign/unregistered window or decoration is hit.
+    /// A window decoration, or a window that is not registered.
     Foreign,
-    /// Registered client content, in destination logical coordinates.
+    /// The content of a registered window.
     Window {
-        /// Registered native identity.
+        /// The registered window.
         window: WindowId,
-        /// Logical position within its content.
+        /// Position in the window's content, in logical units.
         position: [f64; 2],
     },
 }
-/// Lifecycle of the adapter's current primary-mouse gesture.
+/// The state of an adapter's primary-button drag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureState {
-    /// No gesture owned by the adapter.
+    /// No drag is running.
     Idle,
-    /// Native primary gesture is being tracked.
+    /// The button is held after a press in this window.
     Held(WindowId),
-    /// A native button-up was observed and its destination sampled.
+    /// The button was released, and the target at that moment was recorded.
     Released(WindowId),
-    /// Native cancellation/loss was observed; a drop cannot be accepted.
+    /// The system cancelled the drag. Do not accept a drop.
     Lost(WindowId),
 }
-/// Native input observations, latched before platform/winit defaults run.
+/// An event of a running drag, from [`Adapter::take_signals`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Signal {
-    /// Source physical content coordinates, including outside its bounds.
+    /// The pointer moved, possibly outside the source window.
     Motion {
-        /// Source native identity.
+        /// The window the drag started in.
         source: WindowId,
-        /// Source physical position.
+        /// Position from the source window's content origin, in physical pixels.
         position: [f64; 2],
     },
-    /// Primary native release; target is queried at the native release boundary.
+    /// The primary button was released. [`Adapter::target_at_pointer`] has the drop target.
     Released {
-        /// Source native identity.
+        /// The window the drag started in.
         source: WindowId,
-        /// Source physical position.
+        /// Position from the source window's content origin, in physical pixels.
         position: [f64; 2],
     },
-    /// The native gesture was cancelled or lost capture.
+    /// The system cancelled the drag.
     Lost {
-        /// Source native identity.
+        /// The window the drag started in.
         source: WindowId,
     },
 }
-/// OS adapter kept on its creation/event-loop thread. It is neither Send nor Sync.
+/// Drags between AppKit (macOS) or Win32 (Windows) windows.
 ///
-/// The native callbacks and registrations must never migrate to another thread:
+/// Create it on the event-loop thread and register windows before input arrives. Start a
+/// drag with [`Self::begin_capture`] after the primary press, and take its signals until
+/// it ends, even when no other input arrives. The signals describe the drag only. Take
+/// other input from winit.
+///
+/// On Linux, use `X11Adapter` or `WaylandAdapter`.
+///
+/// An adapter stays on its thread. It is neither `Send` nor `Sync`:
 ///
 /// ```compile_fail
 /// fn requires_send<T: Send>() {}
@@ -99,48 +106,51 @@ pub enum Signal {
 /// fn requires_sync<T: Sync>() {}
 /// requires_sync::<draglet::Adapter>();
 /// ```
-///
-/// Register on the window thread before input; begin only after the primary press.
-/// Poll signals during an active gesture, even when ordinary input is idle. Route
-/// UI input separately through winit; these signals supply drag mechanics only.
 pub struct Adapter {
     inner: platform::Adapter,
     _thread: PhantomData<Rc<()>>,
 }
 impl Adapter {
-    /// Installs the current platform hooks on the event-loop thread.
+    /// Installs the platform hooks. Call it on the event-loop thread.
+    ///
+    /// # Errors
+    ///
+    /// Fails on platforms other than macOS and Windows, without the `appkit` or `win32`
+    /// feature, and on macOS outside the main thread.
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
             inner: platform::Adapter::new()?,
             _thread: PhantomData,
         })
     }
-    /// Registers the winit window and installs native observation before input.
+    /// Makes a window a possible drag source and target. Call it before input arrives.
     pub fn register(&mut self, window: &Arc<Window>) -> Result<(), Error> {
         self.inner.register(window)
     }
-    /// Cancels/unregisters before application-controlled source/window removal.
+    /// Removes a window and cancels its drag. Call it before closing the window.
     pub fn unregister(&mut self, id: WindowId) -> Result<(), Error> {
         self.inner.unregister(id)
     }
-    /// Begins tracking a verified native primary press in a registered source.
+    /// Starts a drag after a primary press in a registered window.
     pub fn begin_capture(&mut self, id: WindowId) -> Result<(), Error> {
         self.inner.begin_capture(id)
     }
-    /// Ends this lease, preserving capture belonging to a newer/foreign gesture.
+    /// Ends the drag that started in this window. A newer drag is not affected.
     pub fn end_capture(&mut self, id: WindowId) {
         self.inner.end_capture(id);
     }
-    /// Refreshes native liveness/cancellation state without recording GPU work.
+    /// The state of the current drag, checked against the system.
     pub fn capture_state(&mut self) -> CaptureState {
         self.inner.capture_state()
     }
-    /// Takes pending observations. Call on the event-loop thread.
+    /// Takes the signals since the last call. Call it on the event-loop thread.
     pub fn take_signals(&mut self) -> Vec<Signal> {
         self.inner.take_signals()
     }
-    /// Native live hit test; after release returns that native release's snapshot,
-    /// validated against current registration liveness (never a cached hover).
+    /// What is under the pointer now.
+    ///
+    /// After the release it is the target at the moment of the release, if that window is
+    /// still registered. It is never an earlier hover position.
     pub fn target_at_pointer(&mut self) -> Target {
         self.inner.target_at_pointer()
     }
@@ -161,17 +171,19 @@ mod tests {
 #[cfg(all(feature = "wayland", unix, not(target_os = "macos")))]
 #[allow(unsafe_code)]
 pub mod wayland;
-/// Safe X11 protocol backend. Must be armed before the initiating press.
+/// Safe X11 protocol backend.
+///
+/// Must be armed before the initiating press.
 #[cfg(all(feature = "x11", unix, not(target_os = "macos")))]
 pub mod x11;
 
-/// Backend capabilities; unavailable guarantees must never be inferred from OS name.
+/// What an X11 or Wayland adapter can do on the current connection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
-    /// Can identify registered targets authoritatively during its drag session.
+    /// Can tell which registered window is under the pointer during a drag.
     pub authoritative_targeting: bool,
-    /// Can explicitly capture the pointer without confinement.
+    /// Can capture the pointer without confining it to a window.
     pub pointer_capture: bool,
-    /// Can report capture cancellation/loss.
+    /// Reports when the system cancels a drag.
     pub capture_loss_notification: bool,
 }

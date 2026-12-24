@@ -25,7 +25,9 @@ use winit::{
     window::{Window, WindowId},
 };
 
-/// A compositor-reported drag update. Positions in targets are logical surface-local units.
+/// A compositor-reported drag update.
+///
+/// Positions in targets are logical surface-local units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     /// The compositor entered, moved within, or left a registered destination.
@@ -146,8 +148,9 @@ impl State {
 }
 
 /// Thread-bound Wayland adapter using the application's existing display and surfaces.
-/// It retains registered windows until unregister/drop to keep borrowed native
-/// handles alive. Unregister before application-controlled window removal.
+///
+/// It retains registered windows until unregister/drop to keep borrowed native handles
+/// alive. Unregister before application-controlled window removal.
 ///
 /// This backend supports same-client compositor drag routing, not OS data transfer
 /// or unrestricted pointer capture. Winit's connection must use libwayland (its
