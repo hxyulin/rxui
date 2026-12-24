@@ -38,7 +38,8 @@ Saved outer-frame placement is applied after native creation and before showing
 and maximizing. This avoids macOS's content-area interpretation of creation
 position attributes, which would otherwise shift the saved origin on each launch.
 Position queries/setters are unavailable on Wayland; a live snapshot reports `None`
-there. Fullscreen selection remains an explicit winit/native-attributes decision.
+there. `WindowGeometry` does not record fullscreen. To reopen in fullscreen, save
+`WindowHandle::is_fullscreen` yourself and pass it to `WindowOptions::fullscreen`.
 
 `window.geometry()` returns the most recent persistable snapshot, including after
 close. Pending logical requests are available before native creation; requests that
@@ -63,7 +64,10 @@ native operation settles: on macOS, zoom can report enlarged bounds before the
 maximized flag changes. No timer polls geometry. Unchanged observations
 produce no callback. Native minimization, zero-size surfaces and fullscreen bounds
 do not overwrite normal bounds. Maximization changes the flag while retaining the
-normal size/position. Closing windows stop delivery but keep their last snapshot.
+normal size/position. The same holds for `WindowHandle::set_maximized`,
+`set_minimized` and `set_fullscreen`. `set_size` changes the normal size. If an X11
+window manager makes a window fullscreen itself, winit does not report that state, and
+the fullscreen size is recorded as normal bounds. Closing windows stop delivery but keep their last snapshot.
 
 RXUI does not pick a preferences directory, serialization format or global window
 identifier. Persist by a stable application key such as `workspace` or `inspector`;

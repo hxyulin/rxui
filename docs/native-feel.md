@@ -172,8 +172,14 @@ WindowOptions::new()
     .decorations(true)
     .always_on_top(false)
     .transparent(false)
+    .maximized(false)
+    .fullscreen(false)
     .custom_title_bar()            // see below
 ```
+
+[Changing an open window](application.md#changing-an-open-window) covers the title,
+size and state of a window that is open, and
+[the icon](application.md#icon-and-application-identifier) of every platform.
 
 macOS adds `titlebar_transparent`, `fullsize_content_view` and `title_hidden`.
 They are accepted, and ignored, on other platforms, so portable code needs no
@@ -183,7 +189,10 @@ They are accepted, and ignored, on other platforms, so portable code needs no
 transparent, untitled title bar with the content underneath (leave about 78
 logical units at the leading edge and 28 at the top), and removes decorations on
 Windows and Linux, where the application draws its own minimize, maximize and
-close buttons. Mark the bar with `.window_drag_region()`:
+close buttons, with `WindowHandle::set_minimized`, `set_maximized` and
+`cx.request_close`. In fullscreen, macOS hides the traffic lights, so the space for them
+is free while `WindowHandle::is_fullscreen` is true. Mark the bar with
+`.window_drag_region()`:
 
 ```rust
 row().window_drag_region().height(38.)
@@ -226,7 +235,7 @@ cargo run -p rxui --example native_feel_window --features native
 
 The standalone [native feel example](../crates/rxui/examples/native_feel_window.rs)
 shows the detected preferences, mode switching, a custom title bar with a drag
-region, the cursor set, platform dialog order and overlay scrollbars on macOS.
+region, window state buttons, the cursor set, platform dialog order and overlay scrollbars on macOS.
 
 ## Validation
 

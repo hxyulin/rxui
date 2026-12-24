@@ -25,6 +25,14 @@ version may contain breaking changes. The independently versioned
   viewport.
 - `Toolbar::overflow_menu` moves the buttons that do not fit into a menu behind a
   "More" button. See [docs/controls.md](docs/controls.md#toolbars).
+- `WindowHandle::set_title`, `title`, `set_size`, `set_minimized`, `set_maximized`,
+  `is_maximized`, `set_fullscreen`, `is_fullscreen`, `set_visible`, `focus` and
+  `request_attention` change an open window without winit types. See
+  [changing an open window](docs/application.md#changing-an-open-window).
+- `WindowOptions::icon`, `maximized`, `fullscreen` and `visible`.
+- `Application::app_id` sets the Wayland `app_id` and X11 `WM_CLASS`, with
+  `ApplicationError::InvalidAppId` for an invalid one.
+- `rxui::host::AppContext::set_visible` shows a hidden window with its content.
 - `PointerButton::Back` and `PointerButton::Forward`.
 - Expand and Collapse accessibility actions on every activatable element with an
   expanded state, including selects, comboboxes and disclosures.
@@ -218,6 +226,9 @@ version may contain breaking changes. The independently versioned
 
 - `PointerInput::click_count` starts again at 1 when another element is under the second
   press. Quick clicks on two list rows, or on a row that moved, counted as a double click.
+- A window opened maximized on X11 asks for it again once it is on screen. Window
+  managers ignore the request for a hidden window.
+- A NUL character in `WindowOptions::title` no longer panics on X11.
 - `AlignItems::BASELINE` aligns the first lines of labels, rich text, button captions
   and text inputs. It aligned the bottom edges of their boxes.
 - A link that an ellipsis shortened or hid no longer makes `Ui::prepare` fail.

@@ -13,7 +13,8 @@ runtime identity immediately, then queues native creation outside the entity upd
 scope. Its returned WindowHandle has a stable RXUI WindowId before the winit
 window exists. Platform/device creation failures propagate from Application::run.
 
-WindowOptions configures title, logical size, clear color and SurfaceSettings.
+WindowOptions configures title, icon, logical size, initial state, clear color and
+SurfaceSettings.
 `native_attributes(...)` exposes winit configuration, while `.graphics(...)` and
 `.runner_options(...)` customize the device and lifecycle policy. `.font(...)`
 selects application fonts instead of default system discovery; `.system_fonts(true)`
@@ -32,6 +33,65 @@ requests while closing are idempotent. A queued close before creation cancels th
 creation. `is_closed()` reports closing/removed state; `native_window()` returns
 an Arc only after creation and before closing. RXUI clears its native Arc on removal.
 An explicitly cloned native Arc follows winit ownership rules.
+
+### Changing an open window
+
+`WindowHandle` changes a window without winit types, for example from a listener:
+
+```rust
+if let Some(window) = cx.window() {
+    window.set_title(format!("{name} - Editor"));
+    window.set_fullscreen(!window.is_fullscreen());
+}
+```
+
+| Method | Effect |
+| --- | --- |
+| `set_title`, `title` | Changes and reads the title. |
+| `set_size(width, height)` | Sets the logical content size. An invalid size or a closed window is an error. |
+| `set_minimized(bool)` | Minimizes or restores. |
+| `set_maximized(bool)`, `is_maximized` | Maximizes (macOS zoom) or returns to the normal size. |
+| `set_fullscreen(bool)`, `is_fullscreen` | Borderless fullscreen on the window's monitor. |
+| `set_visible(bool)` | Shows or hides. |
+| `focus` | Restores a minimized window, brings it to the front and focuses it. |
+| `request_attention(Option<Attention>)` | Asks for the user while the window is in the background. |
+
+The changes apply in order when the current update or hook ends. Changes made between
+`open_window` and native creation apply as the window opens. A closed window ignores
+them. `title` returns the new title at once. `is_maximized` and `is_fullscreen` ask the
+platform, so they still report the old state in the update that requests a change:
+
+- macOS animates into and out of fullscreen. `is_fullscreen` is true for the whole time,
+  and false again if the system refuses, as it does on a locked screen. A window opened
+  with `fullscreen(true)` keeps trying and reports true meanwhile.
+- Windows applies changes at once.
+- X11 and Wayland report `is_maximized` once the window manager confirms it. On X11,
+  `is_fullscreen` is the last request. It misses fullscreen that the window manager
+  started itself.
+
+A fullscreen window ignores `set_size` and `set_maximized`. On macOS that includes the
+animation out of fullscreen.
+
+`WindowOptions::maximized`, `fullscreen` and `visible` set the state a window opens in.
+A window opened with `visible(false)` runs without a surface on screen until
+`set_visible(true)`. It counts as open, so it keeps the application running.
+
+Wayland leaves some of this to the compositor: a window cannot restore itself from
+minimized, take focus, or hide after it has appeared. Those requests do nothing.
+
+### Icon and application identifier
+
+`WindowOptions::icon` takes an `Image` with pixels in memory. Windows shows it in the
+title bar and taskbar, and X11 desktops where they show window icons. macOS uses the
+icon of the application bundle. Wayland uses the `.desktop` file whose name matches the
+application identifier:
+
+```rust
+Application::new().app_id("com.example.Editor") // com.example.Editor.desktop
+```
+
+`Application::app_id` sets the Wayland `app_id` and the X11 `WM_CLASS` of every window.
+Other platforms ignore it.
 
 With `native-dialogs`, an open native dialog delays physical parent destruction
 after a decided close, and delays decided app exit until the dialog responds.
