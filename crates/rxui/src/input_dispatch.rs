@@ -33,7 +33,9 @@ pub(super) struct State {
     route: Vec<ElementId>,
     pending: Vec<(crate::Listener<PointerInput>, PointerInput)>,
     pending_scroll: Option<(ElementId, [f32; 2])>,
-    pending_resize: Option<(crate::Listener<crate::ResizeEvent>, crate::ResizeEvent)>,
+    pending_resize: Vec<(crate::Listener<crate::ResizeEvent>, crate::ResizeEvent)>,
+    /// The drag of a dock divider; its capture is `capture`.
+    pub resize: Option<Box<super::dock_resize::Resize>>,
     pub drag: super::drag_dispatch::State,
     pub keys: super::command_dispatch::KeyState,
 }
@@ -42,7 +44,7 @@ impl State {
         !self.pending.is_empty()
             || !self.pending_hover.is_empty()
             || self.pending_scroll.is_some()
-            || self.pending_resize.is_some()
+            || !self.pending_resize.is_empty()
             || self.drag.pending()
             || self.keys.pending()
     }
@@ -206,7 +208,9 @@ impl Ui {
                 self.input.pending.push((listener, event));
             }
         }
-        if let Some(values) = capture.range {
+        if let Some(events) = self.cancel_dock_resize(reason == PointerCancelReason::Escape) {
+            self.input.pending_resize = events;
+        } else if let Some(values) = capture.range {
             if let Some((listener, mut event)) =
                 self.resize_event(capture.id, values[0], crate::ResizePhase::Cancel)
             {
@@ -228,7 +232,7 @@ impl Ui {
                         event.first_size = desired.clamp(info.min, info.max);
                     }
                 }
-                self.input.pending_resize = Some((listener, event));
+                self.input.pending_resize = vec![(listener, event)];
             } else if reason == PointerCancelReason::Escape
                 && let Some(info) = self.range_info(capture.id)
                 && let ElementKind::Scrollbar(p) = &self.nodes[&capture.id].element.kind
@@ -492,10 +496,10 @@ impl Ui {
                 break;
             }
         }
-        let resize = self.input.pending_resize.take();
+        let resize = std::mem::take(&mut self.input.pending_resize);
         let scroll = self.input.pending_scroll.take();
         if !prevented {
-            if let Some((listener, event)) = resize {
+            for (listener, event) in resize {
                 changed |= runtime.update(|cx| listener.dispatch(&event, cx))? == Dispatch::Handled;
             }
             if let Some((target, offset)) = scroll {
@@ -630,7 +634,10 @@ impl Ui {
                             });
                         }
                     }
-                    Some(false) if self.captured_pointer() == Some(id) => self.input.capture = None,
+                    Some(false) if self.captured_pointer() == Some(id) => {
+                        self.input.capture = None;
+                        self.input.resize = None;
+                    }
                     _ => {}
                 }
                 if requests.stop {
@@ -824,6 +831,7 @@ impl Ui {
             && self.input.capture.is_some_and(|c| button == Some(c.button))
         {
             self.input.capture = None;
+            self.input.resize = None;
         }
         result.changed |= self.flush_input_cancellations(runtime)?;
         Ok(result.changed

@@ -473,7 +473,8 @@ impl Dock {
                 .position(position)
                 .min_first(a[axis])
                 .min_second(b[axis])
-                .divider_size(self.props.divider_size);
+                .divider_size(self.props.divider_size)
+                .dock();
                 if let Some(listener) = &self.listener {
                     split =
                         split.on_resize(listener.map(move |e: &ResizeEvent| DockEvent::Resize {

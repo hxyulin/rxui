@@ -10,9 +10,10 @@ impl Ui {
         }) && self.range_info(id).is_none_or(|r| r.read_only)
     }
     pub(crate) fn range_info(&self, id: ElementId) -> Option<RangeInfo> {
-        self.node_range_info(self.nodes.get(&id)?)
+        self.dock_range_info(id)
+            .or_else(|| self.node_range_info(self.nodes.get(&id)?))
     }
-    pub(super) fn node_range_info(&self, n: &Node) -> Option<RangeInfo> {
+    fn node_range_info(&self, n: &Node) -> Option<RangeInfo> {
         match &n.element.kind {
             ElementKind::Scrollbar(p) => {
                 let state = p.handle.state_in(self.tree)?;
@@ -129,6 +130,9 @@ impl Ui {
         {
             return Ok(false);
         }
+        if let Some(changed) = self.dock_range_value(runtime, id, value, phase)? {
+            return Ok(changed);
+        }
         if let ElementKind::Scrollbar(p) = &self.nodes[&id].element.kind {
             let handle = p.handle.clone();
             let Some(viewport) = handle.element_in(self.tree) else {
@@ -198,11 +202,14 @@ impl Ui {
                 },
                 axis: Some(info.axis),
             });
-            if info.thumb_bounds.is_none() {
+            if info.thumb_bounds.is_none() && !self.begin_dock_resize(runtime, id)? {
                 self.range_value(runtime, id, start, ResizePhase::Begin)?;
             }
             Ok(Some(true))
         } else if let Some(c) = self.input.capture.filter(|c| c.id == id) {
+            if let Some(changed) = self.dock_resize_pointer(runtime, id, kind, button)? {
+                return Ok(Some(changed));
+            }
             if kind == 1 {
                 let delta = self.input.position[a] - c.position[a];
                 let start = c.range.unwrap()[1];

@@ -109,6 +109,20 @@ maximum across the other axis. Computation is linear in the node count.
 `Dock::min_size()` returns the combined minimum, for example to set a minimum window
 size.
 
+Dragging a divider shrinks the pane it moves toward. Once that pane has its minimum,
+the divider pushes the next pane along the same axis, and so on. The other panes keep
+their size. Panes get their space back when the pointer returns during the same drag,
+and Escape restores every split as it was at press. How the splits nest makes no
+difference: `A | (B | C)` and `(A | B) | C` behave the same. A divider does not push
+across a split of the other axis.
+
+Each split whose position changes sends its own `DockEvent::Resize`, so one motion can
+send several, and `DockTree::apply` for each is enough. A pushed split gets its own
+Begin before its first Drag, and End or Cancel at the end of the gesture. Arrow keys,
+Home, End and assistive values push too. The numeric range of a divider therefore
+covers the whole row of panes it can push, measured from the start of that row. The
+plain `split_row` and `split_column` do not push.
+
 A dock smaller than its combined minimum scrolls on the axes that do not fit. Panes
 keep their minima, and dividers without room to move are read-only. The wheel scrolls
 a panel's own content first and then the dock. Keyboard focus and accepted drops

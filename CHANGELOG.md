@@ -109,6 +109,10 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- Dragging a dock divider resizes only the panes next to it, and pushes the next pane
+  along the axis once one has its minimum. One motion can send a `DockEvent::Resize`
+  for several splits. The `RangeInfo` of a dock divider covers the row of panes it can
+  push. Nested panes no longer shrink in proportion during such a drag.
 - **Breaking:** the scroll viewport of a dock is now a child of its root element. Use
   `Dock::scroll_handle` instead of `scroll_handle` on the converted element.
 - A window draws no frame if nothing in it looks different, such as after an update to

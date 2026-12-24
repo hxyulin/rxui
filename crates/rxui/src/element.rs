@@ -267,6 +267,7 @@ impl ElementKind {
                     min_second,
                     divider,
                     resize,
+                    dock,
                 } = &**a;
                 *axis == b.axis
                     && *position == b.position
@@ -274,6 +275,7 @@ impl ElementKind {
                     && *min_second == b.min_second
                     && *divider == b.divider
                     && resize.is_some() == b.resize.is_some()
+                    && *dock == b.dock
             }
             (Self::Label(a), Self::Label(b)) => a == b,
             (Self::RichText(a), Self::RichText(b)) => {

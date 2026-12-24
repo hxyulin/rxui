@@ -151,6 +151,8 @@ pub(crate) struct SplitterProps {
     pub min_second: f32,
     pub divider: f32,
     pub resize: Option<Listener<ResizeEvent>>,
+    /// Whether this split of a dock pushes the dividers of directly nested ones.
+    pub dock: bool,
 }
 impl SplitterProps {
     pub fn valid(&self) -> bool {
@@ -399,6 +401,7 @@ fn split(axis: Axis, first: impl IntoElement, second: impl IntoElement) -> Split
             min_second: 0.,
             divider: 8.,
             resize: None,
+            dock: false,
         },
     }
 }
@@ -422,6 +425,10 @@ impl Split {
     /// divider's text color: Divider, or TextMuted while hovered.
     pub fn divider_size(mut self, size: f32) -> Self {
         self.props.divider = size;
+        self
+    }
+    pub(crate) fn dock(mut self) -> Self {
+        self.props.dock = true;
         self
     }
     /// Controlled resize listener; no listener makes the divider read-only.

@@ -567,6 +567,8 @@ mod text_client_tests;
 mod control_tests;
 
 #[cfg(all(test, feature = "layout"))]
+mod dock_resize_tests;
+#[cfg(all(test, feature = "layout"))]
 mod dock_surface_drag_tests;
 #[cfg(all(test, feature = "layout"))]
 mod dock_tests;

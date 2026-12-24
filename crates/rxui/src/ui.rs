@@ -3274,7 +3274,7 @@ impl Ui {
         if !node.visible {
             return None;
         }
-        let range = self.node_range_info(node);
+        let range = self.range_info(id);
         let disabled = match &node.element.kind {
             ElementKind::Button { disabled, .. } | ElementKind::TextInput { disabled, .. } => {
                 *disabled
@@ -5362,6 +5362,8 @@ mod scroll_motion;
 
 #[path = "dock_dispatch.rs"]
 pub(crate) mod dock_dispatch;
+#[path = "dock_resize.rs"]
+mod dock_resize;
 #[path = "focus.rs"]
 pub(crate) mod focus;
 #[path = "paint_state.rs"]
