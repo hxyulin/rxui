@@ -90,7 +90,8 @@ impl Palette {
     }
 }
 
-struct Gallery {
+/// The page. `tests/paint_revision.rs` drives it too.
+pub struct Gallery {
     palette: Palette,
     compact: bool,
     name: String,
@@ -123,8 +124,51 @@ struct Gallery {
     toasts: Vec<Toast>,
     next_toast: u64,
 }
+impl Default for Gallery {
+    fn default() -> Self {
+        Self {
+            palette: Palette::Dark,
+            compact: false,
+            name: "rxui".into(),
+            filter: "theme".into(),
+            tab: Key::from("Overview"),
+            tabs_open: vec!["Overview", "Layout", "Logs"],
+            wrap_menu: true,
+            zoom_menu: 1,
+            query: String::new(),
+            files: workspace_files(),
+            rows: ListSelection::new(SelectionMode::Multiple),
+            split: SplitPosition::default(),
+            dialog: false,
+            status: "Click anything; Primary+N/O/W run the menu commands.".into(),
+            email: true,
+            push: false,
+            wrap: true,
+            sync: false,
+            endings: Key::from("lf"),
+            zoom: 100.,
+            language: Key::from("rust"),
+            layout: Key::from("list"),
+            diff: Key::from("split"),
+            tab_width: 4.,
+            font: "Comic Code".into(),
+            indent: Key::from("spaces"),
+            trim: true,
+            final_newline: false,
+            callout: true,
+            toasts: Vec::new(),
+            next_toast: 0,
+        }
+    }
+}
 impl Gallery {
-    fn theme(&self) -> Theme {
+    fn apply_theme(&mut self, cx: &mut Context<'_, Self>) {
+        if let Err(error) = cx.set_theme(self.theme()) {
+            self.status = error.to_string();
+        }
+    }
+    /// The chosen theme and density.
+    pub fn theme(&self) -> Theme {
         let theme = match self.palette {
             Palette::Dark => Theme::dark(),
             Palette::Light => Theme::light(),
@@ -170,7 +214,7 @@ impl View for Gallery {
             .options(Palette::ALL.map(|(_, name)| choice(name, name)))
             .on_change(cx.listener(|s, e: &ChoiceEvent, cx| {
                 s.palette = Palette::from_key(&e.key);
-                cx.set_theme(s.theme()).unwrap();
+                s.apply_theme(cx);
             }));
         let densities = segmented()
             .selected(if self.compact { "compact" } else { "balanced" })
@@ -179,7 +223,7 @@ impl View for Gallery {
             .option(choice("compact", "Compact"))
             .on_change(cx.listener(|s, e: &ChoiceEvent, cx| {
                 s.compact = e.key == Key::from("compact");
-                cx.set_theme(s.theme()).unwrap();
+                s.apply_theme(cx);
             }));
         let window_toolbar = toolbar()
             .accessibility_label("Appearance")
@@ -936,39 +980,7 @@ fn main() -> Result<(), ApplicationError> {
                 .bind::<SaveFile>(Shortcut::primary("s"))
                 .bind::<CloseWindow>(Shortcut::primary("w")),
         );
-        let root = cx.new(|_| Gallery {
-            palette: Palette::Dark,
-            compact: false,
-            name: "rxui".into(),
-            filter: "theme".into(),
-            tab: Key::from("Overview"),
-            tabs_open: vec!["Overview", "Layout", "Logs"],
-            wrap_menu: true,
-            zoom_menu: 1,
-            query: String::new(),
-            files: workspace_files(),
-            rows: ListSelection::new(SelectionMode::Multiple),
-            split: SplitPosition::default(),
-            dialog: false,
-            status: "Click anything; Primary+N/O/W run the menu commands.".into(),
-            email: true,
-            push: false,
-            wrap: true,
-            sync: false,
-            endings: Key::from("lf"),
-            zoom: 100.,
-            language: Key::from("rust"),
-            layout: Key::from("list"),
-            diff: Key::from("split"),
-            tab_width: 4.,
-            font: "Comic Code".into(),
-            indent: Key::from("spaces"),
-            trim: true,
-            final_newline: false,
-            callout: true,
-            toasts: Vec::new(),
-            next_toast: 0,
-        });
+        let root = cx.new(|_| Gallery::default());
         cx.open_window(
             WindowOptions::new()
                 .title("RXUI — component gallery")

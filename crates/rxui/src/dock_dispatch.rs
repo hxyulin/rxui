@@ -755,7 +755,6 @@ impl Ui {
             default_prevented: drag.active,
         })
     }
-    #[cfg(feature = "rendering")]
     pub(crate) fn dock_preview_paint(&self) -> Option<(DockDropPreview, Bounds, Color)> {
         #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
         let external = self.dock_external_preview.as_deref();

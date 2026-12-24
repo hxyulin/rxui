@@ -272,7 +272,8 @@ no mutable model context and leaves finish/presentation to the host.
 `.frame_submitted(|window, submission, cx| ...)` observes the managed frame after
 queue submission and handoff to wgpu's present API. The `WindowHandle` identifies
 the window and the `wgpu::SubmissionIndex` identifies the queue submission on its
-device. Skips and failures observed during frame processing suppress the callback.
+device. Skips and failures observed during frame processing suppress the callback,
+and an update that changes nothing visible draws no frame.
 The runner checks submission validity without waiting for GPU completion.
 The callback runs on the event-loop thread with a fresh AppContext. GPU completion
 and compositor display happen separately, and wgpu does not expose compositor

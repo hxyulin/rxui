@@ -726,6 +726,8 @@ pub(crate) struct Node {
     rounded_clips: std::sync::Arc<[RoundedClip]>,
     pub(crate) scroll_offset: [f32; 2],
     pub(crate) scroll_range: [f32; 2],
+    /// `scroll_offset` when bounds were last computed.
+    painted_offset: [f32; 2],
     editor: Option<Box<Editor>>,
     /// What a component's view read during its last evaluation.
     reads: PlacementReads,
@@ -1031,6 +1033,7 @@ pub struct Ui {
     partial_tree: bool,
     geometry_revision: u64,
     needs_evaluation: bool,
+    paint: paint_state::State,
     input: input_dispatch::State,
     text_client: text_client_dispatch::State,
     pub(crate) scrolling: Option<Box<crate::scrolling::Scrolling>>,
@@ -1117,6 +1120,7 @@ impl Ui {
             partial_tree: false,
             geometry_revision: 0,
             needs_evaluation: true,
+            paint: paint_state::State::default(),
             input: input_dispatch::State::default(),
             text_client: text_client_dispatch::State::default(),
             scrolling: None,
@@ -1188,6 +1192,7 @@ impl Ui {
             self.needs_evaluation = true;
         }
         self.theme = theme;
+        self.paint.changed();
         if let Some(root) = self.root {
             self.style_roots.insert(root);
         }
@@ -1206,7 +1211,7 @@ impl Ui {
     #[cfg(feature = "rendering")]
     pub(crate) fn composition_key(&self) -> [u64; 5] {
         [
-            self.stats.component_evaluations,
+            self.paint.content,
             self.stats.layout_passes,
             self.stats.style_resolutions,
             self.geometry_revision,
@@ -1837,6 +1842,9 @@ impl Ui {
                 self.capture_paint(id, None);
             }
             let node = self.nodes.get_mut(&id).unwrap();
+            if !element.paints_like(&node.element) {
+                self.paint.content_changed();
+            }
             self.order_dirty |= node.element.z_index != element.z_index
                 || node
                     .element
@@ -2061,6 +2069,7 @@ impl Ui {
                     rounded_clips: Default::default(),
                     scroll_offset: [0.; 2],
                     scroll_range: [0.; 2],
+                    painted_offset: [0.; 2],
                     editor,
                     reads: PlacementReads::default(),
                     resolved_theme: Theme::default(),
@@ -2088,6 +2097,7 @@ impl Ui {
                 self.nodes.get_mut(&parent).unwrap().children.push(id);
             }
             self.stats.created_nodes += 1;
+            self.paint.content_changed();
             self.order_dirty = true;
             id
         };
@@ -2170,6 +2180,7 @@ impl Ui {
         }
         let node = self.nodes.get_mut(&parent).unwrap();
         if node.children != next {
+            self.paint.content_changed();
             node.semantic_revision += 1;
         }
         node.children = next;
@@ -2565,6 +2576,7 @@ impl Ui {
             capture = self.nodes.get(&current).and_then(|n| n.parent);
         }
         let exit = self.begin_exit(id);
+        self.paint.content_changed();
         let mut node = self.nodes.remove(&id).unwrap();
         if node.mounted.is_some() {
             self.mount_revision += 1;
@@ -2610,6 +2622,15 @@ impl Ui {
                 .unwrap_or_default()
         };
         let node = self.nodes.get_mut(&id).unwrap();
+        let geometry = |node: &Node| {
+            (
+                [node.bounds, node.content_bounds, node.clip_bounds],
+                [node.scroll_offset, node.scroll_range],
+                node.border,
+                node.visible,
+            )
+        };
+        let before = geometry(node);
         node.rounded_clip = rounded_clips.last().copied();
         node.rounded_clips = rounded_clips;
         let layout = self.taffy.layout(node.layout)?;
@@ -2680,6 +2701,11 @@ impl Ui {
         // A clipping element clips its descendants, not its own painting: its
         // shadow and outside focus ring extend beyond its box.
         node.clip_bounds = clip;
+        // The offset can already differ from the painted one: scrolling writes it first.
+        if before != geometry(node) || node.painted_offset != node.scroll_offset {
+            node.painted_offset = node.scroll_offset;
+            self.paint.changed();
+        }
         let child_clip = if node.element.clip {
             clip.intersection(node.descendant_clip_box())
         } else {
@@ -5074,6 +5100,8 @@ mod scroll_motion;
 pub(crate) mod dock_dispatch;
 #[path = "focus.rs"]
 pub(crate) mod focus;
+#[path = "paint_state.rs"]
+mod paint_state;
 #[path = "tab_dispatch.rs"]
 mod tab_dispatch;
 #[path = "visibility.rs"]

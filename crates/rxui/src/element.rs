@@ -179,6 +179,166 @@ pub struct Element {
     pub(crate) semantics: Option<Box<crate::semantics::Properties>>,
     pub(crate) input: Option<Box<crate::input::InputProperties>>,
 }
+impl Element {
+    /// Whether this description paints like `other`, a compatible one, apart from its
+    /// children and where layout puts it. Listeners and semantics do not paint.
+    ///
+    /// Every field is named, so that a new one cannot be forgotten here: a wrong `true`
+    /// leaves old pixels on the screen.
+    pub(crate) fn paints_like(&self, other: &Self) -> bool {
+        let Self {
+            key: _,
+            kind,
+            children: _,
+            style,
+            paint,
+            background_gradient,
+            states,
+            theme,
+            font_size,
+            text_style,
+            text_shadow,
+            layout_overrides,
+            button_variant,
+            surface,
+            z_index,
+            pointer_events: _,
+            inert,
+            opacity,
+            clip,
+            // Scrolling changes geometry, which is compared where it is written.
+            scroll: _,
+            scroll_behavior: _,
+            scroll_handle: _,
+            text_editing: _,
+            semantics: _,
+            input,
+        } = self;
+        // Selection makes a label an editor. Overlays, focus and docking show through
+        // geometry and interaction state.
+        let selectable = |input: &Option<Box<crate::input::InputProperties>>| {
+            input.as_ref().is_some_and(|p| p.selectable)
+        };
+        kind.paints_like(&other.kind)
+            && *style == other.style
+            && *paint == other.paint
+            && *background_gradient == other.background_gradient
+            && *states == other.states
+            && *theme == other.theme
+            && *font_size == other.font_size
+            && *text_style == other.text_style
+            && *text_shadow == other.text_shadow
+            && *layout_overrides == other.layout_overrides
+            && *button_variant == other.button_variant
+            && *surface == other.surface
+            && *z_index == other.z_index
+            && *inert == other.inert
+            && *opacity == other.opacity
+            && *clip == other.clip
+            && selectable(input) == selectable(&other.input)
+    }
+}
+impl ElementKind {
+    fn paints_like(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Row, Self::Row)
+            | (Self::Column, Self::Column)
+            | (Self::Stack, Self::Stack)
+            // The view's own content is compared when it is built.
+            | (Self::Component(_), Self::Component(_)) => true,
+            (Self::Scrollbar(a), Self::Scrollbar(b)) => {
+                let crate::controls::ScrollbarProps {
+                    handle,
+                    axis,
+                    min_thumb,
+                } = &**a;
+                handle.id() == b.handle.id() && *axis == b.axis && *min_thumb == b.min_thumb
+            }
+            (Self::Splitter(a), Self::Splitter(b)) => {
+                let crate::controls::SplitterProps {
+                    axis,
+                    position,
+                    min_first,
+                    min_second,
+                    divider,
+                    resize,
+                } = &**a;
+                *axis == b.axis
+                    && *position == b.position
+                    && *min_first == b.min_first
+                    && *min_second == b.min_second
+                    && *divider == b.divider
+                    && resize.is_some() == b.resize.is_some()
+            }
+            (Self::Label(a), Self::Label(b)) => a == b,
+            (Self::RichText(a), Self::RichText(b)) => {
+                let crate::typography::RichText {
+                    text,
+                    spans,
+                    link_ranges,
+                    links,
+                } = &**a;
+                *text == b.text
+                    && *spans == b.spans
+                    && *link_ranges == b.link_ranges
+                    && links.iter().map(|l| l.accent).eq(b.links.iter().map(|l| l.accent))
+            }
+            (Self::Image(a), Self::Image(b)) => a == b,
+            (
+                Self::Button {
+                    text,
+                    listener,
+                    disabled,
+                },
+                Self::Button {
+                    text: other_text,
+                    listener: other_listener,
+                    disabled: other_disabled,
+                },
+            ) => {
+                text == other_text
+                    && listener.is_some() == other_listener.is_some()
+                    && disabled == other_disabled
+            }
+            (
+                Self::TextInput {
+                    value,
+                    change,
+                    disabled,
+                    read_only,
+                    options,
+                },
+                Self::TextInput {
+                    value: other_value,
+                    change: other_change,
+                    disabled: other_disabled,
+                    read_only: other_read_only,
+                    options: other_options,
+                },
+            ) => {
+                let look = |options: &Option<Box<crate::editing::InputOptions>>| {
+                    options.as_deref().map(|o| {
+                        let crate::editing::InputOptions {
+                            on_submit: _,
+                            placeholder,
+                            password,
+                            multiline,
+                            shortcut: _,
+                        } = o;
+                        (placeholder.clone(), *password, *multiline)
+                    })
+                };
+                value == other_value
+                    && change.is_some() == other_change.is_some()
+                    && disabled == other_disabled
+                    && read_only == other_read_only
+                    && look(options) == look(other_options)
+            }
+            (Self::Custom(a), Self::Custom(b)) => a.paint_eq(&**b),
+            _ => false,
+        }
+    }
+}
 impl IntoElement for Element {
     fn into_element(self) -> Element {
         self

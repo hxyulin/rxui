@@ -142,6 +142,14 @@ Scenarios that never exceeded the budget are left out of the last table.
 `rows_100_few`, `rows_1000_few` and, without `Trace`, `workspace_unchanged` did not change
 beyond the spread.
 
+## Unchanged frames, 2026-12-24
+
+A window whose content looks the same no longer draws. `workspace_unchanged` evaluates
+the view and finds nothing to repaint. It takes 0.31 ms of CPU time instead of 1.58 ms,
+and no GPU time instead of 1.2 ms. `rows_1000_few` changes rows that are scrolled out of
+view, so it draws nothing either: 0.24 ms instead of 0.38 ms of CPU time. Each number is
+the p50 of one unpaced run of 300 frames.
+
 ## What made the difference
 
 - Generic monospace text resolved its font again for every word by scanning every

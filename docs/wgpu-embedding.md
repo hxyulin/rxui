@@ -24,6 +24,11 @@ IME and accessibility must wire those portable UI APIs or use the optional host.
 6. Call `painter.record(&ui, &mut encoder, &target, scale)`.
 7. Submit the encoder, call `resources.after_submit(&queue)`, then present if needed.
 
+To leave out frames that would look like the last one, compare `ui.paint_revision()`
+after step 3 with its value at the last submitted frame. Draw anyway if the size, the
+scale, the load operation or application passes changed, or if the painter reports a
+full text atlas. RXUI's own hosts do this.
+
 The target contains the raw color view, its format, physical mip dimensions, load
 operation and optional MSAA resolve view. `UiRenderTarget::new` defaults to `Load`
 so application content remains visible behind the UI. Choose `Clear` explicitly

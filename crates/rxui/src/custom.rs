@@ -74,6 +74,16 @@ pub trait CustomElement: PartialEq + 'static {
     fn measure_eq(&self, previous: &Self) -> bool {
         self == previous
     }
+    /// Whether this description paints the same as `previous`. RXUI draws no frame when
+    /// nothing in the window changed, so returning true for a different picture leaves
+    /// the old one on the screen. The default compares the entire description.
+    ///
+    /// Override it if `prepare` or `paint` reads content that `==` does not compare,
+    /// such as shared samples behind a pointer. Return false if in doubt: the frame is
+    /// then drawn whenever the view is evaluated.
+    fn paint_eq(&self, previous: &Self) -> bool {
+        self == previous
+    }
     /// Whether `point`, relative to the border box of `size`, hits this element.
     /// Consulted only where the element already takes pointer input (listeners,
     /// a cursor, focus or `PointerEvents::Block`) and for wheel targeting.
@@ -149,6 +159,7 @@ pub fn custom(element: impl CustomElement) -> crate::Element {
 pub(crate) trait AnyCustom {
     fn as_any(&self) -> &dyn Any;
     fn measure_eq(&self, other: &dyn AnyCustom) -> bool;
+    fn paint_eq(&self, other: &dyn AnyCustom) -> bool;
     fn measure(&self, request: CustomMeasure) -> [f32; 2];
     fn hit_test(&self, point: [f32; 2], size: [f32; 2]) -> bool;
     #[cfg(feature = "rendering")]
@@ -179,6 +190,12 @@ impl<E: CustomElement> AnyCustom for E {
             .as_any()
             .downcast_ref::<E>()
             .is_some_and(|previous| CustomElement::measure_eq(self, previous))
+    }
+    fn paint_eq(&self, other: &dyn AnyCustom) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<E>()
+            .is_some_and(|previous| CustomElement::paint_eq(self, previous))
     }
     fn measure(&self, request: CustomMeasure) -> [f32; 2] {
         CustomElement::measure(self, request)

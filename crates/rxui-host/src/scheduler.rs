@@ -98,6 +98,10 @@ impl Schedule {
         self.retry = None;
         self.blocked = false;
     }
+    /// Whether the driver requested the native redraw that is due.
+    pub(crate) fn queued(&self) -> bool {
+        self.queued
+    }
     pub(crate) fn unavailable(&mut self) {
         self.dirty = true;
         self.queued = false;

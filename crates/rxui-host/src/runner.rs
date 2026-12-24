@@ -57,6 +57,8 @@ struct ManagedWindow {
     closing: bool,
     was_eligible: bool,
     recovering: bool,
+    /// The surface shows the last submitted frame.
+    presented: bool,
     trace: Option<crate::trace::FrameTrace>,
 }
 enum Operation {
@@ -85,6 +87,7 @@ impl State {
             ManagedWindow {
                 was_eligible: context.can_present(),
                 recovering: false,
+                presented: false,
                 trace: crate::trace::FrameTrace::from_env(),
                 context,
                 schedule: Schedule::default(),
@@ -263,6 +266,7 @@ impl<Message: 'static> AppContext<'_, Message> {
             let window = self.state.windows.get_mut(&id).expect("staged window");
             window.context.install_graphics(replacement, target);
             window.recovering = false;
+            window.presented = false;
             window.schedule.recoveries = 0;
             window.schedule.availability_changed();
         }
@@ -572,6 +576,7 @@ impl<H: Handler> Driver<'_, H> {
         w.context.invalidated = false;
         w.context.availability_invalidated = false;
         w.was_eligible = true;
+        w.presented = false;
         w.schedule.begin_redraw();
         self.redraw(event_loop, id);
     }
@@ -584,6 +589,23 @@ impl<H: Handler> Driver<'_, H> {
                 .windows
                 .get(&id)
                 .is_some_and(|w| !w.closing && w.context.can_present())
+    }
+    /// Whether the window still shows its last submitted frame.
+    fn shows_last_frame(&self, id: WindowId, event_loop: &ActiveEventLoop) -> bool {
+        #[cfg(target_os = "linux")]
+        let keeps_contents = !winit::platform::x11::ActiveEventLoopExtX11::is_x11(event_loop);
+        #[cfg(not(target_os = "linux"))]
+        let keeps_contents = {
+            let _ = event_loop;
+            true
+        };
+        keeps_contents
+            && self.state.windows.get(&id).is_some_and(|w| {
+                w.presented
+                    && w.schedule.mode == RedrawMode::OnDemand
+                    && !w.context.invalidated
+                    && !w.context.availability_invalidated
+            })
     }
     fn retry_frame(&mut self, id: WindowId) {
         if let Some(w) = self.state.windows.get_mut(&id) {
@@ -652,6 +674,7 @@ impl<H: Handler> Driver<'_, H> {
                 return;
             }
             w.recovering = false;
+            w.presented = false;
             // Successful recreation must not erase the consecutive-loss count.
             w.context.invalidated = false;
             w.context.availability_invalidated = false;
@@ -673,6 +696,17 @@ impl<H: Handler> Driver<'_, H> {
             })
         };
         self.drain(event_loop);
+        let action = match action {
+            Some(PrepareAction::Unchanged) if self.shows_last_frame(id, event_loop) => {
+                let trace = (self.state.windows.get_mut(&id)).and_then(|w| w.trace.as_mut());
+                if let Some(trace) = trace {
+                    trace.unchanged();
+                }
+                return;
+            }
+            Some(PrepareAction::Unchanged) => Some(PrepareAction::Render),
+            action => action,
+        };
         if action != Some(PrepareAction::Render) {
             if action.is_none() {
                 self.retry_frame(id);
@@ -768,12 +802,9 @@ impl<H: Handler> Driver<'_, H> {
                     );
                 }
                 profiling::finish_frame!();
-                self.state
-                    .windows
-                    .get_mut(&id)
-                    .expect("recorded window")
-                    .schedule
-                    .submitted();
+                let window = self.state.windows.get_mut(&id).expect("recorded window");
+                window.schedule.submitted();
+                window.presented = true;
                 if self
                     .call(event_loop, Callback::Submitted, Some(id), |h, cx| {
                         h.submitted(cx, id, submission)
@@ -889,6 +920,7 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
         };
         if let Some(w) = self.state.windows.get_mut(&id).filter(|w| !w.closing) {
             if redraw {
+                w.presented &= w.schedule.queued();
                 if let Some(trace) = &mut w.trace {
                     trace.received(Instant::now());
                 }
@@ -990,12 +1022,14 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
             if std::mem::take(&mut w.context.availability_invalidated) || w.was_eligible != eligible
             {
                 w.was_eligible = eligible;
+                w.presented = false;
                 if let Some(trace) = &mut w.trace {
                     trace.availability_changed();
                 }
                 w.schedule.availability_changed();
             }
             if std::mem::take(&mut w.context.invalidated) {
+                w.presented = false;
                 w.schedule.invalidate();
             }
             w.schedule.advance(now);

@@ -349,6 +349,10 @@ impl Ui {
         };
         Ok(open.seen != Some(self.seen(open)) || open.ui.needs_prepare(&open.runtime)?)
     }
+    /// Paint revision of the open panel.
+    pub(super) fn panel_revision(&mut self) -> Option<u64> {
+        Some(self.inspector.open.as_mut()?.ui.paint_revision())
+    }
     /// Whether the inspector asks for a frame of its own.
     pub(super) fn inspector_pending(&self) -> bool {
         let open = self.inspector.open.as_ref();

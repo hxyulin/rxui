@@ -852,7 +852,7 @@ impl Bench {
         let mut times: [Vec<f64>; 7] = Default::default();
         let warmup = 60;
         let mut before = live.ui.stats();
-        let mut index = 0;
+        let (mut index, mut submitted, mut drawn) = (0, 0, None);
         while self.args.forever || index < warmup + self.args.frames {
             if self.args.paced {
                 std::thread::sleep(due.saturating_duration_since(Instant::now()));
@@ -870,30 +870,37 @@ impl Bench {
                 .prepare(&live.ui, &target.render_format(), SCALE)
                 .unwrap();
             marks[3] = Instant::now();
-            let mut frame = target.begin_frame().unwrap();
-            painter
-                .compose(&live.ui, &mut frame, SCALE, |frame, ui| {
-                    let mut pass = frame
-                        .render_pass()
-                        .clear_color(wgpu::Color::BLACK)
-                        .begin()?;
-                    ui.paint(&mut pass)
-                })
-                .unwrap();
-            marks[4] = Instant::now();
-            let submission = frame.finish().unwrap();
-            marks[5] = Instant::now();
-            self.graphics
-                .device()
-                .poll(wgpu::PollType::Wait {
-                    submission_index: submission,
-                    timeout: Some(Duration::from_secs(10)),
-                })
-                .unwrap();
+            // Like the hosts, draw nothing if the picture is the same.
+            let revision = live.ui.paint_revision();
+            (marks[4], marks[5]) = (marks[3], marks[3]);
+            if drawn.replace(revision) != Some(revision) {
+                submitted += 1;
+                let mut frame = target.begin_frame().unwrap();
+                painter
+                    .compose(&live.ui, &mut frame, SCALE, |frame, ui| {
+                        let mut pass = frame
+                            .render_pass()
+                            .clear_color(wgpu::Color::BLACK)
+                            .begin()?;
+                        ui.paint(&mut pass)
+                    })
+                    .unwrap();
+                marks[4] = Instant::now();
+                let submission = frame.finish().unwrap();
+                marks[5] = Instant::now();
+                self.graphics
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: submission,
+                        timeout: Some(Duration::from_secs(10)),
+                    })
+                    .unwrap();
+            }
             marks[6] = Instant::now();
             index += 1;
             if index <= warmup {
                 before = live.ui.stats();
+                submitted = 0;
                 continue;
             }
             if self.args.forever {
@@ -923,7 +930,7 @@ impl Bench {
         let stats = live.ui.stats();
         let per = |a: u64, b: u64| (b - a) as f64 / frames as f64;
         eprintln!(
-            "{name}: per frame {:.0} nodes reused, {:.1} created, {:.1} text measurements, {:.1} layout passes",
+            "{name}: {submitted} frames submitted; per frame {:.0} nodes reused, {:.1} created, {:.1} text measurements, {:.1} layout passes",
             per(before.reused_nodes, stats.reused_nodes),
             per(before.created_nodes, stats.created_nodes),
             per(before.measurements, stats.measurements),

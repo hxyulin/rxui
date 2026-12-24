@@ -58,7 +58,20 @@ pub struct LinkInfo<'a> {
     pub active_color: Option<Color>,
 }
 
+/// Link state that painting reads: hovered link, pressed link, focused link.
+pub(super) type Look = (
+    Option<(ElementId, usize)>,
+    Option<(ElementId, usize, bool)>,
+    Option<usize>,
+);
 impl Ui {
+    pub(super) fn link_look(&self) -> Look {
+        let Some(state) = self.links.as_deref() else {
+            return Look::default();
+        };
+        let press = state.press.as_ref().map(|p| (p.id, p.index, p.moved));
+        (state.hovered, press, state.focused)
+    }
     /// Rich text content of an element with at least one non-empty link.
     pub(super) fn rich_links(&self, id: ElementId) -> Option<&crate::typography::RichText> {
         match &self.nodes.get(&id)?.element.kind {

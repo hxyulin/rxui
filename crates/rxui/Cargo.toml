@@ -332,6 +332,10 @@ name = "wgpu_app"
 required-features = ["rendering"]
 
 [[test]]
+name = "paint_revision"
+required-features = ["native"]
+
+[[test]]
 name = "native_frame_events"
 harness = false
 required-features = ["native"]
@@ -340,6 +344,11 @@ required-features = ["native"]
 name = "native_devtools"
 harness = false
 required-features = ["native", "devtools"]
+
+[[test]]
+name = "native_unchanged_frames"
+harness = false
+required-features = ["native"]
 
 [[test]]
 name = "native_responsiveness"

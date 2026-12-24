@@ -78,6 +78,12 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- A window draws no frame if nothing in it looks different, such as after an update to
+  hidden state. `Application::frame_submitted` does not run for such an update.
+  `AppContext::request_redraw` always draws, and so do applications with a
+  `prepare_graphics` or `render_graphics` hook. A `CustomElement` whose `==` ignores
+  content that it paints needs a `paint_eq`. Custom hosts can do the same with
+  `Ui::paint_revision`, and handlers of `rxui-host` with `PrepareAction::Unchanged`.
 - `Ui` and `ComposedUi` no longer have a type parameter for the root view. Write `Ui`
   instead of `Ui<MyView>`, and drop `T: View` from functions that only pass a `Ui` on.
   `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.

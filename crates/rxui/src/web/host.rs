@@ -189,6 +189,7 @@ impl WebCanvas {
                 .iter()
                 .any(|p| platform.contains(p)),
             started: now(&window),
+            redraw: Cell::new(false),
             window,
             canvas,
             state: RefCell::new(State {
@@ -207,6 +208,7 @@ impl WebCanvas {
                 caret_visible: true,
                 blink_at: 0.,
                 cursor: "",
+                drawn: None,
             }),
             frame: Cell::new(None),
             timer: Cell::new(None),
@@ -275,6 +277,7 @@ impl<T: View> WebApp<T> {
     /// Schedules one frame, for content RXUI cannot observe, such as new pixels
     /// in an application texture.
     pub fn request_redraw(&self) {
+        self.host.redraw.set(true);
         self.host.request_frame();
     }
     /// Keeps the view mounted for the lifetime of the page.
@@ -333,6 +336,8 @@ struct Host {
     window: Window,
     canvas: HtmlCanvasElement,
     state: RefCell<State>,
+    /// The next frame is drawn even if RXUI sees no change.
+    redraw: Cell<bool>,
     /// Pending `requestAnimationFrame` handle.
     frame: Cell<Option<i32>>,
     /// Pending `setTimeout` handle and its deadline on the frame clock.
@@ -368,6 +373,9 @@ struct State {
     /// Frame-clock milliseconds of the next caret toggle.
     blink_at: f64,
     cursor: &'static str,
+    /// Paint revision and buffer size of the last drawn frame. The browser keeps the
+    /// canvas until the next one.
+    drawn: Option<(u64, [u32; 2])>,
 }
 
 /// What the host schedules after input or a frame.
@@ -554,6 +562,9 @@ impl Host {
             self.request_frame();
             return;
         };
+        if self.redraw.take() {
+            state.drawn = None;
+        }
         let rect = self.canvas.get_bounding_client_rect();
         let schedule = state.draw(
             [rect.width() as f32, rect.height() as f32],
@@ -761,6 +772,18 @@ impl State {
         self.text_focus = text_focus;
         self.ui
             .prepare(&mut self.runtime, self.logical, &mut self.painter)?;
+        let next = (self.ui.paint_revision(), [width, height]);
+        if self.drawn == Some(next)
+            && !self.painter.text_atlas_full(&self.ui)
+            && !self.runtime.animation_frame_requested()
+        {
+            let again = self
+                .ui
+                .needs_prepare(&self.runtime)
+                .map_err(UiError::from)?;
+            return Ok(self.schedule(again));
+        }
+        self.drawn = None;
         self.painter
             .prepare(&self.ui, &self.target.render_format(), scale)?;
         let mut frame = match self.target.begin_frame() {
@@ -780,6 +803,7 @@ impl State {
                 ui.paint(&mut pass)
             })?;
         frame.finish().map_err(UiError::from)?;
+        self.drawn = Some(next);
         let again = self.runtime.animation_frame_requested()
             || self
                 .ui

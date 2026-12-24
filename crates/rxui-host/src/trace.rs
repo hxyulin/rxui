@@ -84,15 +84,18 @@ impl FrameTrace {
             input_to_submit_ms: self.first_input.map(|at| ms(at, submitted)),
             last_input_to_submit_ms: self.last_input.map(|at| ms(at, submitted)),
         };
-        self.retries = 0;
-        self.availability_changes = 0;
-        self.first_input = None;
-        self.last_input = None;
-        self.inputs = 0;
-        self.event_cpu_ms = 0.;
-        self.queued = None;
-        self.received = None;
+        self.clear();
         report
+    }
+    fn clear(&mut self) {
+        *self = Self {
+            frame: self.frame,
+            ..Self::default()
+        };
+    }
+    /// The input before this redraw changed nothing, so no frame follows from it.
+    pub fn unchanged(&mut self) {
+        self.clear();
     }
     pub fn submitted(
         &mut self,

@@ -1005,7 +1005,8 @@ impl AppContext<'_> {
             .push_back(Command::RequestQuit);
         Ok(())
     }
-    /// Explicit visual invalidation for native/custom integration changes.
+    /// Draws a frame even if RXUI sees nothing to change, for content it cannot observe,
+    /// such as new pixels in a texture or shared data of a custom element.
     pub fn request_redraw(&mut self, window: &WindowHandle) -> Result<(), ApplicationError> {
         let commands = self.native_commands()?;
         if window.id().runtime != commands.runtime {
@@ -1304,8 +1305,9 @@ impl Application {
         self
     }
     /// Observes a managed frame after submission and handoff to wgpu's present API.
-    /// The window and queue submission index identify the frame. Skipped frames
-    /// and failures observed during frame processing do not invoke the hook.
+    /// The window and queue submission index identify the frame. Skipped frames,
+    /// updates that change nothing visible, and failures observed during frame
+    /// processing do not invoke the hook.
     /// This boundary provides no GPU-completion or compositor-display feedback.
     /// Runs in a fresh application update with no implicit source window.
     #[must_use]
@@ -1726,6 +1728,9 @@ struct HostedWindow {
     blink_at: Instant,
     text_retry_at: Option<Instant>,
     caret_visible: bool,
+    /// What the frame in progress and the last submitted one show.
+    drawing: Option<Drawn>,
+    drawn: Option<Drawn>,
     accessibility: Option<accesskit_winit::Adapter>,
     accesskit: AccessKitTree,
     accessibility_active: bool,
@@ -1735,6 +1740,13 @@ struct HostedWindow {
     sync_native_theme: bool,
     /// Native appearance last applied, None before the first sync.
     native_theme: Option<Option<NativeTheme>>,
+}
+/// Everything besides the surface that decides what a frame looks like.
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn {
+    ui: u64,
+    scale: f64,
+    clear: wgpu::Color,
 }
 impl HostedWindow {
     fn clear_color(&self) -> wgpu::Color {
@@ -2347,6 +2359,8 @@ impl Host<'_> {
                                 blink_at: Instant::now() + Duration::from_millis(500),
                                 text_retry_at: None,
                                 caret_visible: true,
+                                drawing: None,
+                                drawn: None,
                                 accessibility: None,
                                 accesskit: AccessKitTree::new(),
                                 accessibility_active: false,
@@ -2435,6 +2449,10 @@ impl Host<'_> {
                             .map(|(id, _)| *id)
                             && cx.window(native).is_some()
                         {
+                            // The application may have changed what RXUI cannot see.
+                            if let Some(window) = self.windows.get_mut(&native) {
+                                window.drawn = None;
+                            }
                             cx.request_redraw(native)
                                 .map_err(|e| ApplicationError::Native(Box::new(e)))?;
                         }
@@ -2979,6 +2997,8 @@ impl Handler for Host<'_> {
         // Capture readiness can change during this window's preparation, after
         // progress scanned the other windows. Schedule destinations before idle.
         self.request_dirty_windows(cx, Some(id))?;
+        // A view that asks for every frame gets it, at the pace of the display.
+        let mut animating = false;
         if self.runtime.animation_frame_requested() {
             for (native, window) in &self.windows {
                 if !window.life.closing.get()
@@ -2991,12 +3011,31 @@ impl Handler for Host<'_> {
                                 .any(|mount| self.runtime.inner.frame_requested(mount))
                     })
                 {
+                    animating |= *native == id;
                     cx.request_redraw(*native)
                         .map_err(|e| ApplicationError::Native(Box::new(e)))?;
                 }
             }
         }
-        Ok(PrepareAction::Render)
+        let hooks = self.prepare_graphics.is_some() || self.render_graphics.is_some();
+        let Some(native) = cx.window(id) else {
+            return Ok(PrepareAction::Skip);
+        };
+        let scale = native.metrics().scale_factor();
+        let window = self.windows.get_mut(&id).unwrap();
+        let next = Drawn {
+            ui: window.ui.as_mut().unwrap().paint_revision(),
+            scale,
+            clear: window.clear_color(),
+        };
+        window.drawing = Some(next);
+        Ok(
+            if window.drawn == Some(next) && !animating && !hooks && !atlas_full {
+                PrepareAction::Unchanged
+            } else {
+                PrepareAction::Render
+            },
+        )
     }
     fn render(
         &mut self,
@@ -3024,6 +3063,9 @@ impl Handler for Host<'_> {
         id: NativeWindowId,
         submission: wgpu::SubmissionIndex,
     ) -> Result<(), Self::Error> {
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.drawn = window.drawing.take();
+        }
         let Some(hook) = &mut self.frame_submitted else {
             return Ok(());
         };

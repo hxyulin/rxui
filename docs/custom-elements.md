@@ -46,6 +46,12 @@ custom(Meter { fraction: 0.4 })
   meter above can return `true` because `fraction` only affects painting.
   Constraints, styles and font changes still invalidate measurement independently.
   Painting, hit testing and semantics always use the latest description.
+- **Repainting.** RXUI draws a frame only if something in the window looks different.
+  `paint_eq(previous)` decides that for a new description, and also defaults to
+  `self == previous`. A value that shares its content, such as samples behind an `Rc`,
+  must not compare equal after that content changed: compare a revision number as well,
+  or return `false` from `paint_eq` to draw whenever the view is evaluated. If the
+  content changes without an evaluation, call `AppContext::request_redraw`.
 - **Measurement.** `measure` returns the content size in logical units, excluding
   padding and border. `CustomMeasure` carries the sizes layout already fixed
   (`known`), the space the parent offers (`available`, a Taffy `AvailableSpace`)

@@ -562,6 +562,8 @@ mod dock_workspace_tests;
 mod focus_tab_tests;
 
 #[cfg(all(test, feature = "layout"))]
+mod paint_state_tests;
+#[cfg(all(test, feature = "layout"))]
 mod virtual_list_tests;
 
 #[cfg(all(test, feature = "layout"))]

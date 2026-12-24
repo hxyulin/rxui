@@ -153,6 +153,11 @@ impl Image {
             _ => None,
         }
     }
+    /// Whether the pixels never change. The application can draw into other sources
+    /// without a new description.
+    pub(crate) fn is_constant(&self) -> bool {
+        matches!(self.source(), Source::Rgba { .. })
+    }
     pub(crate) fn is_live(&self) -> bool {
         #[cfg(feature = "rendering")]
         {

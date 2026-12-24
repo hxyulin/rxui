@@ -13,6 +13,10 @@ pub enum PrepareAction {
     Render,
     /// Acquire nothing; wait for the next invalidation, including in Continuous.
     Skip,
+    /// The frame would look like the last one submitted. It is drawn only if the window
+    /// needs it: after a resize or another change of the surface, when the window system
+    /// asked for it, in Continuous, and always on X11, which may drop window contents.
+    Unchanged,
 }
 
 /// Decision after a reported runner error.
