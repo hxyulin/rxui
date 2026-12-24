@@ -250,19 +250,17 @@ impl TextResource {
             visible(ink, origin) || shadow_origin.is_some_and(|origin| visible(ink, origin))
         })
     }
-    /// Physical pixels that prepared glyphs at `origin`, or their shadow, can touch.
-    fn ink(
-        &self,
-        origin: [f32; 2],
-        shadow_origin: Option<[f32; 2]>,
-        clip: Bounds,
-        area: &PassArea,
-    ) -> [u32; 4] {
+    /// Physical pixels that prepared glyphs at `origin`, or their shadow, touch without a
+    /// clip.
+    fn ink(&self, origin: [f32; 2], shadow_origin: Option<[f32; 2]>, area: &PassArea) -> [u32; 4] {
         let Some(ink) = self.ink_bounds() else {
             return [0; 4];
         };
-        let pixels = |origin| area.clip(text_ink_at(ink, origin).intersection(clip));
-        covering(pixels(origin), shadow_origin.and_then(pixels))
+        let pixels = |origin| area.clip(text_ink_at(ink, origin)).unwrap_or_default();
+        covering(
+            pixels(origin),
+            shadow_origin.map(pixels).unwrap_or_default(),
+        )
     }
     /// Whether the current layout has drawable geometry, or needs none off screen.
     fn ready(&self) -> bool {

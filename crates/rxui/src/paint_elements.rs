@@ -49,7 +49,11 @@ impl<'a> PaintResources<'a> {
             && let Some((resource, origin, shadow)) = text
         {
             // Text after text: the usual case in a list of labels.
-            set_scissor(paint, clip)?;
+            if waiting.clip != clip {
+                let ink = resource.ink(origin, shadow.map(|(o, _)| o), area);
+                waiting.clip = waiting.scissor(ink, clip, area);
+            }
+            set_scissor(paint, waiting.clip)?;
             let color = element.paint.color;
             if element.rounded_clips.is_empty() {
                 return draw_text(paint, element.clip, color, resource, origin, shadow);
@@ -77,18 +81,34 @@ impl<'a> PaintResources<'a> {
         let at_once = text.is_some_and(|(resource, ..)| resource.prepared.is_none());
         #[cfg(test)]
         let at_once = at_once || (waiting.in_order && text.is_some());
+        let box_ink = if boxed {
+            box_ink(element.bounds, element.paint, area)
+        } else {
+            [0; 4]
+        };
+        let text_ink = match text {
+            Some((resource, origin, shadow)) if !at_once => {
+                resource.ink(origin, shadow.map(|(o, _)| o), area)
+            }
+            _ => [0; 4],
+        };
+        let scissor = if at_once || waiting.clip == clip {
+            clip
+        } else {
+            waiting.scissor(covering(box_ink, text_ink), clip, area)
+        };
         if at_once
-            || waiting.clip != clip
+            || waiting.clip != scissor
             || waiting.rounded_clips != element.rounded_clips
-            || (boxed && waiting.meets(box_ink(element, area)))
+            || (boxed && waiting.meets(shared(box_ink, clip)))
         {
             waiting.draw(paint)?;
-            waiting.clip = clip;
+            waiting.clip = scissor;
             waiting.rounded_clips.clear();
             (waiting.rounded_clips).extend_from_slice(element.rounded_clips);
         }
         if boxed || at_once {
-            set_scissor(paint, clip)?;
+            set_scissor(paint, scissor)?;
             let paint = &mut clipped_session(paint, element.rounded_clips)?;
             if boxed {
                 draw_box(
@@ -118,7 +138,7 @@ impl<'a> PaintResources<'a> {
                 color: element.paint.color,
                 origin,
                 shadow,
-                ink: resource.ink(origin, shadow.map(|(o, _)| o), element.clip, area),
+                ink: shared(text_ink, clip),
             });
             if waiting.texts.len() == WaitingTexts::LIMIT {
                 waiting.draw(paint)?;
@@ -331,11 +351,12 @@ impl<'a> PaintResources<'a> {
 ///
 /// That shows the same pixels as long as no such box touches the ink of a waiting text.
 /// Texts keep their order among each other, and so do boxes. All that wait share one
-/// clip, because another one starts a new GPU draw anyway.
+/// scissor, because another one starts a new GPU draw anyway.
 #[derive(Default)]
 pub(super) struct WaitingTexts<'a> {
     texts: Vec<WaitingText<'a>>,
-    /// The scissor of all of them.
+    /// The scissor of all of them, which may differ from their own clips where that shows
+    /// the same pixels.
     clip: [u32; 4],
     rounded_clips: Vec<crate::RoundedClip>,
     /// Whether the last draw was a box, or texts wait. Otherwise a text gains nothing from
@@ -368,6 +389,23 @@ impl WaitingTexts<'_> {
             x < ink[0] + ink[2] && ink[0] < x + width && y < ink[1] + ink[3] && ink[1] < y + height
         })
     }
+    /// A scissor that shows the same of `ink` as `clip` does. Prefers the current one,
+    /// and then the widest, so that neighbours with clips of their own, such as the cells
+    /// of a table, share a GPU draw.
+    fn scissor(&self, ink: [u32; 4], clip: [u32; 4], area: &PassArea) -> [u32; 4] {
+        #[cfg(test)]
+        if self.in_order {
+            return clip;
+        }
+        let shown = shared(ink, clip);
+        if shared(ink, self.clip) == shown {
+            self.clip
+        } else if ink == shown {
+            area.scissor
+        } else {
+            clip
+        }
+    }
     /// Draws the texts that wait, before anything that could cover them.
     pub(super) fn draw(&mut self, paint: &mut PaintSession<'_, '_>) -> Result<(), UiError> {
         self.active = false;
@@ -394,21 +432,32 @@ impl WaitingTexts<'_> {
         Ok(())
     }
 }
-/// Physical pixels that the shadow, fill and border of an element can touch.
-fn box_ink(element: &crate::ui::StillElement<'_>, area: &PassArea) -> [u32; 4] {
-    let pixels = |ink: Bounds| area.clip(area.fringed(ink).intersection(element.clip));
-    let shadow = element.paint.shadow.map(|s| s.extent(element.bounds));
-    covering(pixels(element.bounds), shadow.and_then(pixels))
+/// Physical pixels that the shadow, fill and border of an element touch without its clip.
+fn box_ink(bounds: Bounds, paint: &crate::ResolvedPaint, area: &PassArea) -> [u32; 4] {
+    let pixels = |ink: Bounds| area.clip(area.fringed(ink)).unwrap_or_default();
+    let shadow = paint.shadow.map(|s| s.extent(bounds));
+    covering(pixels(bounds), shadow.map(pixels).unwrap_or_default())
 }
-/// The smallest rectangle around both, which is empty if there is none.
-pub(super) fn covering(a: Option<[u32; 4]>, b: Option<[u32; 4]>) -> [u32; 4] {
-    match (a, b) {
-        (Some([ax, ay, aw, ah]), Some([bx, by, bw, bh])) => {
-            let [x, y] = [ax.min(bx), ay.min(by)];
-            [x, y, (ax + aw).max(bx + bw) - x, (ay + ah).max(by + bh) - y]
-        }
-        (a, b) => a.or(b).unwrap_or_default(),
+/// The smallest rectangle around both. Empty rectangles do not count.
+pub(super) fn covering(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
+    let ([ax, ay, aw, ah], [bx, by, bw, bh]) = (a, b);
+    if aw == 0 || ah == 0 {
+        return b;
     }
+    if bw == 0 || bh == 0 {
+        return a;
+    }
+    let [x, y] = [ax.min(bx), ay.min(by)];
+    [x, y, (ax + aw).max(bx + bw) - x, (ay + ah).max(by + bh) - y]
+}
+/// What both have in common, or zeros.
+fn shared([ax, ay, aw, ah]: [u32; 4], [bx, by, bw, bh]: [u32; 4]) -> [u32; 4] {
+    let [x, y] = [ax.max(bx), ay.max(by)];
+    let [right, bottom] = [(ax + aw).min(bx + bw), (ay + ah).min(by + bh)];
+    if right <= x || bottom <= y {
+        return [0; 4];
+    }
+    [x, y, right - x, bottom - y]
 }
 /// Shadow, background and borders.
 fn draw_box(
