@@ -1,7 +1,8 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
 use super::{
-    buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
-    pinch_delta, pointer_button,
+    buffer_size, composing, css_cursor,
+    field::{Field, Holder, Mode, TextFocus},
+    logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button,
     services::{Services, read_clipboard_text},
     standard_shortcut, text_edit,
     theme::Themes,
@@ -36,7 +37,7 @@ const BLINK_MS: f64 = 500.;
 /// Presses this close in time and distance on one element count as a multi-click.
 const MULTI_CLICK_MS: f64 = 500.;
 const MULTI_CLICK_DISTANCE: f32 = 4.;
-const EVENTS: [&str; 17] = [
+const EVENTS: [&str; 18] = [
     "pointermove",
     "pointerdown",
     "pointerup",
@@ -48,12 +49,24 @@ const EVENTS: [&str; 17] = [
     "focus",
     "blur",
     "contextmenu",
+    "mousedown",
     "copy",
     "cut",
     "paste",
     "beforecopy",
     "beforecut",
     "beforepaste",
+];
+
+/// Events of the hidden text field that the canvas gets too while it has focus.
+const FIELD_KEYS: [&str; 7] = ["keydown", "keyup", "focus", "blur", "copy", "cut", "paste"];
+/// Events that edit text through the hidden field.
+const FIELD_EDITS: [&str; 5] = [
+    "compositionstart",
+    "compositionend",
+    "beforeinput",
+    "input",
+    "selectionchange",
 ];
 
 /// Why a canvas could not be mounted, updated or drawn.
@@ -260,6 +273,7 @@ impl WebCanvas {
         if let Some(theme) = services.themes.borrow_mut().take_changed() {
             ui.set_theme(theme)?;
         }
+        let field = Field::new(&canvas)?;
         let host = Rc::new_cyclic(|this| Host {
             this: this.clone(),
             mac: apple(),
@@ -267,6 +281,7 @@ impl WebCanvas {
             redraw: Cell::new(false),
             window,
             canvas,
+            field,
             state: RefCell::new(State {
                 runtime,
                 services,
@@ -409,6 +424,7 @@ struct Host {
     this: Weak<Host>,
     window: Window,
     canvas: HtmlCanvasElement,
+    field: Field,
     state: RefCell<State>,
     /// The next frame is drawn even if RXUI sees no change.
     redraw: Cell<bool>,
@@ -461,6 +477,7 @@ struct Schedule {
     /// Frame-clock milliseconds of the next timed wakeup.
     wake: Option<f64>,
     cursor: Option<&'static str>,
+    text: TextFocus,
 }
 
 fn now(window: &Window) -> f64 {
@@ -520,6 +537,22 @@ impl Host {
         for name in EVENTS {
             self.on(&self.canvas, name, move |host, event| {
                 if let Err(error) = host.event(name, event) {
+                    report(&error);
+                }
+            })?;
+        }
+        for name in FIELD_KEYS {
+            self.on(&self.field.input, name, move |host, event| {
+                if let Err(error) = host.event(name, event) {
+                    report(&error);
+                }
+            })?;
+        }
+        for name in FIELD_EDITS {
+            self.on(&self.field.input, name, move |host, event| {
+                if let Some(edit) = host.field.edit(name, event)
+                    && let Err(error) = host.edit(edit)
+                {
                     report(&error);
                 }
             })?;
@@ -685,6 +718,7 @@ impl Host {
             self.request_frame();
         }
         self.wake_at(schedule.wake);
+        self.field.sync(&schedule.text)?;
         Ok(())
     }
     fn frame(&self) {
@@ -716,14 +750,35 @@ impl Host {
         if name.starts_with("pointer") && !event.unchecked_ref::<DomPointerEvent>().is_primary() {
             return Ok(());
         }
-        // Focusing dispatches `focus` synchronously, so do it before borrowing.
-        if name == "pointerdown" {
-            self.canvas.focus()?;
-        }
-        if name == "contextmenu" {
-            // Secondary presses belong to the view.
-            event.prevent_default();
-            return Ok(());
+        let touch = name.starts_with("pointer")
+            && event.unchecked_ref::<DomPointerEvent>().pointer_type() == "touch";
+        let on_field = event.target().as_deref() == Some(self.field.input.as_ref());
+        match name {
+            "pointerdown" => {
+                self.field.touching.set(touch);
+                // Focusing dispatches `focus` synchronously, so do it before borrowing.
+                if self.field.holder.get() == Holder::Nothing {
+                    self.canvas.focus()?;
+                }
+            }
+            "pointerup" | "pointercancel" => self.field.touching.set(false),
+            "focus" | "blur" if self.field.moving.get() => return Ok(()),
+            "focus" => self.field.holder.set(if on_field {
+                Holder::Field
+            } else {
+                Holder::Canvas
+            }),
+            "blur" => {
+                self.field.holder.set(Holder::Nothing);
+                self.field.clear();
+            }
+            // Secondary presses belong to the view, and a press must not take the focus
+            // back from the text field.
+            "contextmenu" | "mousedown" => {
+                event.prevent_default();
+                return Ok(());
+            }
+            _ => {}
         }
         if name.starts_with("before") {
             // Chromium and WebKit then allow the Edit menu and `execCommand` to copy and
@@ -735,6 +790,7 @@ impl Host {
             return Err(WebError::Busy);
         };
         let time = self.elapsed_ms();
+        let mut tapped_text = false;
         let handled = if needs_geometry(name) {
             state.prepare_input().and_then(|ready| match name {
                 // A release that cannot be routed ends the gesture without
@@ -760,6 +816,12 @@ impl Host {
                     } else if name == "pointerup" {
                         // The browser releases capture after the last button.
                         self.capture.set(None);
+                        let at = [pointer.offset_x() as f32, pointer.offset_y() as f32];
+                        let target = state.ui.click_target(at);
+                        tapped_text = touch
+                            && self.field.holder.get() == Holder::Field
+                            && target.is_some()
+                            && target == state.ui.focused_element();
                     }
                     state.pointer(name, pointer, time)
                 }
@@ -783,7 +845,8 @@ impl Host {
         let changed = matches!(handled, Ok(true));
         let schedule = handled.and_then(|handled| {
             // What the view used must not also scroll the page or replace the clipboard.
-            if handled
+            // The field never takes pasted text or gives up its own.
+            if (handled || on_field && matches!(name, "cut" | "paste"))
                 && matches!(
                     name,
                     "wheel" | "keydown" | "keyup" | "copy" | "cut" | "paste"
@@ -795,7 +858,28 @@ impl Host {
         });
         drop(state);
         self.after_input(schedule)?;
+        if tapped_text {
+            self.field.refocus()?;
+        }
         self.menu_fallback()
+    }
+    /// Text from an input method or a software keyboard.
+    fn edit(&self, input: TextInputEvent) -> Result<(), WebError> {
+        let mut state = self.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+        if !state.prepare_input()? {
+            return Ok(());
+        }
+        let State {
+            ui,
+            runtime,
+            painter,
+            ..
+        } = &mut *state;
+        ui.text_input(runtime, input, painter)?;
+        state.show_caret(self.elapsed_ms());
+        let schedule = state.finish_input(true);
+        drop(state);
+        self.after_input(schedule)
     }
     /// Applies a standard command chosen in one of the view's own menus, such as Copy, when
     /// no action handled it.
@@ -899,9 +983,9 @@ impl State {
                 .ui
                 .needs_prepare(&self.runtime)
                 .map_err(UiError::from)?;
-        Ok(self.schedule(frame))
+        self.schedule(frame)
     }
-    fn schedule(&mut self, frame: bool) -> Schedule {
+    fn schedule(&mut self, frame: bool) -> Result<Schedule, WebError> {
         let cursor = css_cursor(self.ui.cursor());
         // A caret nobody can see must not wake the page.
         let caret = (!self.suspended && self.ui.has_text_focus()).then_some(self.blink_at);
@@ -911,14 +995,39 @@ impl State {
                 .map(|at| at.as_secs_f64() * 1000.),
             caret,
         );
-        Schedule {
+        let text = self.text_focus()?;
+        Ok(Schedule {
+            text,
             frame,
             wake,
             cursor: (cursor != self.cursor).then(|| {
                 self.cursor = cursor;
                 cursor
             }),
-        }
+        })
+    }
+    fn text_focus(&mut self) -> Result<TextFocus, WebError> {
+        let ui = &mut self.ui;
+        let mode = if self.suspended || ui.raw_keyboard() {
+            Mode::Keys
+        } else if ui.accepts_ime() {
+            Mode::Edit
+        } else if ui.accepts_text_input() {
+            Mode::Password
+        } else if ui.has_text_focus() {
+            Mode::Read
+        } else {
+            Mode::Keys
+        };
+        Ok(TextFocus {
+            mode,
+            session: (ui.focused_element(), ui.ime_reset_revision()),
+            caret: if mode == Mode::Edit {
+                ui.ime_cursor_area(&mut self.painter)?
+            } else {
+                None
+            },
+        })
     }
     fn draw(&mut self, css: [f32; 2], scale: f32, time: f64) -> Result<Schedule, WebError> {
         let scale = if scale.is_finite() && scale > 0. {
@@ -943,7 +1052,7 @@ impl State {
         if self.suspended {
             // The next drawn frame restarts the blink with the caret shown.
             self.text_focus = false;
-            return Ok(self.schedule(false));
+            return self.schedule(false);
         }
         let text_focus = self.ui.has_text_focus();
         if text_focus && !self.text_focus {
@@ -966,15 +1075,15 @@ impl State {
                 .ui
                 .needs_prepare(&self.runtime)
                 .map_err(UiError::from)?;
-            return Ok(self.schedule(again));
+            return self.schedule(again);
         }
         self.drawn = None;
         self.painter
             .prepare(&self.ui, &self.target.render_format(), scale)?;
         let mut frame = match self.target.begin_frame() {
             Ok(frame) => frame,
-            Err(FrameError::Retry) => return Ok(self.schedule(true)),
-            Err(FrameError::Suspended) => return Ok(self.schedule(false)),
+            Err(FrameError::Retry) => return self.schedule(true),
+            Err(FrameError::Suspended) => return self.schedule(false),
             Err(error) => return Err(WebError::Frame(error)),
         };
         // Theme colors are linear, as the clear color is.
@@ -994,7 +1103,7 @@ impl State {
                 .ui
                 .needs_prepare(&self.runtime)
                 .map_err(UiError::from)?;
-        Ok(self.schedule(again))
+        self.schedule(again)
     }
     /// Runs the view's handler of a standard command, or what the command does to the
     /// focused text. Returns whether the browser should leave the shortcut alone.
@@ -1254,9 +1363,9 @@ impl State {
         mac: bool,
         time: f64,
     ) -> Result<bool, WebError> {
-        // Composition is not supported yet. Its keys, including the Enter or
-        // Escape that ends it, belong to the browser and reach no listener,
-        // shortcut or control.
+        // Keys of a composition, including the Enter or Escape that ends it, belong to
+        // the input method and reach no listener, shortcut or control. Software keyboards
+        // send the same code for every key; their edits arrive through the text field.
         if composing(event.is_composing(), event.key_code()) {
             return Ok(false);
         }

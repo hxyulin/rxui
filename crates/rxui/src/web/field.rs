@@ -1,0 +1,235 @@
+//! A hidden text field beside the canvas. Browsers offer input methods and software
+//! keyboards only to an element that edits text, so it has the page's focus while text in
+//! the view has the view's focus. It stays empty except during a composition.
+use super::byte_offset;
+use crate::{Bounds, ElementId, TextInputEvent};
+use std::cell::{Cell, RefCell};
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{FocusOptions, HtmlCanvasElement, HtmlInputElement};
+
+/// What the view's focus needs from the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// Key events only, so no input method takes the keys of shortcuts.
+    #[default]
+    Keys,
+    /// Selectable text that takes no input, so no software keyboard opens.
+    Read,
+    /// Editable text without composition, which would show the secret.
+    Password,
+    Edit,
+}
+/// The view's text focus after input or a frame.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TextFocus {
+    pub mode: Mode,
+    /// Focused element and [`Ui::ime_reset_revision`](crate::Ui::ime_reset_revision): a
+    /// change ends the composition.
+    pub session: (Option<ElementId>, u64),
+    /// Caret in canvas units, where the browser shows candidates.
+    pub caret: Option<Bounds>,
+}
+/// Which of the host's elements has the page's focus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holder {
+    Nothing,
+    Canvas,
+    Field,
+}
+
+type Preedit = (String, Option<(usize, usize)>);
+
+pub(super) struct Field {
+    pub input: HtmlInputElement,
+    canvas: HtmlCanvasElement,
+    pub holder: Cell<Holder>,
+    /// The host itself moves focus, which is no focus change for the view.
+    pub moving: Cell<bool>,
+    /// A finger is down. Phones open the keyboard only for a focus change on release.
+    pub touching: Cell<bool>,
+    composing: Cell<bool>,
+    preedit: RefCell<Preedit>,
+    mode: Cell<Mode>,
+    session: Cell<(Option<ElementId>, u64)>,
+    /// Applied `left`, `top` and `height`.
+    place: Cell<[f64; 3]>,
+}
+impl Field {
+    /// Adds the field to the page, next to the canvas so it is reachable where that is.
+    pub(super) fn new(canvas: &HtmlCanvasElement) -> Result<Self, JsValue> {
+        let document = canvas
+            .owner_document()
+            .ok_or("the canvas has no document")?;
+        let input: HtmlInputElement = document.create_element("input")?.unchecked_into();
+        for (name, value) in [
+            ("type", "text"),
+            ("tabindex", "-1"),
+            ("autocomplete", "off"),
+            ("autocapitalize", "off"),
+            ("autocorrect", "off"),
+            ("spellcheck", "false"),
+            ("enterkeyhint", "enter"),
+        ] {
+            input.set_attribute(name, value)?;
+        }
+        let style = input.style();
+        for (name, value) in [
+            ("position", "fixed"),
+            ("width", "1px"),
+            ("min-width", "0"),
+            ("margin", "0"),
+            ("padding", "0"),
+            ("border", "0"),
+            ("outline", "none"),
+            ("opacity", "0"),
+            ("pointer-events", "none"),
+            // Phones zoom the page into a field with smaller text.
+            ("font-size", "16px"),
+        ] {
+            style.set_property_with_priority(name, value, "important")?;
+        }
+        canvas.after_with_node_1(&input)?;
+        Ok(Self {
+            input,
+            canvas: canvas.clone(),
+            holder: Cell::new(Holder::Nothing),
+            moving: Cell::new(false),
+            touching: Cell::new(false),
+            composing: Cell::new(false),
+            preedit: RefCell::default(),
+            mode: Cell::default(),
+            session: Cell::default(),
+            place: Cell::new([f64::NAN; 3]),
+        })
+    }
+    /// Gives the page's focus to the element that the view's focus needs. Leaves it alone
+    /// while it is elsewhere on the page.
+    pub(super) fn sync(&self, focus: &TextFocus) -> Result<(), JsValue> {
+        if self.holder.get() == Holder::Nothing || self.touching.get() {
+            return Ok(());
+        }
+        if self.session.replace(focus.session) != focus.session && self.composing.get() {
+            self.clear();
+            self.refocus()?;
+        }
+        if focus.mode == Mode::Keys {
+            return self.focus(Holder::Canvas);
+        }
+        if self.mode.replace(focus.mode) != focus.mode {
+            self.input.set_read_only(focus.mode == Mode::Read);
+            self.input.set_type(if focus.mode == Mode::Password {
+                "password"
+            } else {
+                "text"
+            });
+        }
+        if let Some(caret) = focus.caret {
+            let canvas = self.canvas.get_bounding_client_rect();
+            let place = [
+                canvas.left() + f64::from(caret.x),
+                canvas.top() + f64::from(caret.y),
+                f64::from(caret.height),
+            ];
+            if self.place.replace(place) != place {
+                let style = self.input.style();
+                for (name, value) in ["left", "top", "height"].into_iter().zip(place) {
+                    style.set_property(name, &format!("{value}px"))?;
+                }
+            }
+        }
+        self.focus(Holder::Field)
+    }
+    /// Focuses the field again where it already has focus: a tap opens a software keyboard
+    /// that the user has closed.
+    pub(super) fn refocus(&self) -> Result<(), JsValue> {
+        if self.holder.get() != Holder::Field {
+            return Ok(());
+        }
+        self.moving.set(true);
+        let blurred = self.input.blur();
+        self.moving.set(false);
+        blurred?;
+        self.holder.set(Holder::Canvas);
+        self.focus(Holder::Field)
+    }
+    fn focus(&self, holder: Holder) -> Result<(), JsValue> {
+        if self.holder.replace(holder) == holder {
+            return Ok(());
+        }
+        let options = FocusOptions::new();
+        options.set_prevent_scroll(true);
+        self.moving.set(true);
+        let focused = if holder == Holder::Field {
+            self.input.focus_with_options(&options)
+        } else {
+            self.canvas.focus_with_options(&options)
+        };
+        self.moving.set(false);
+        focused
+    }
+    /// Forgets the composition. Later events of it are ignored.
+    pub(super) fn clear(&self) {
+        self.composing.set(false);
+        self.preedit.take();
+        self.input.set_value("");
+    }
+    /// The edit that an event of the field asks for.
+    pub(super) fn edit(&self, name: &str, event: &web_sys::Event) -> Option<TextInputEvent> {
+        match name {
+            "compositionstart" => {
+                self.preedit.take();
+                self.composing.set(true);
+                None
+            }
+            "compositionend" => {
+                let active = self.composing.get();
+                self.clear();
+                let event: &web_sys::CompositionEvent = event.unchecked_ref();
+                active.then(|| match event.data() {
+                    Some(text) if !text.is_empty() => TextInputEvent::Commit(text),
+                    _ => TextInputEvent::CancelComposition,
+                })
+            }
+            // The caret inside the preedit moves after `input`.
+            "input" | "selectionchange" if self.composing.get() => {
+                let next = self.read_preedit();
+                if *self.preedit.borrow() == next {
+                    return None;
+                }
+                *self.preedit.borrow_mut() = next.clone();
+                let (text, cursor) = next;
+                Some(TextInputEvent::Preedit { text, cursor })
+            }
+            // Text the browser wrote without asking first, such as dictation.
+            "input" => {
+                let text = self.input.value();
+                self.clear();
+                (!text.is_empty()).then_some(TextInputEvent::Insert(text))
+            }
+            // Software keyboards report no usable key, only the edit.
+            "beforeinput" if !self.composing.get() && event.cancelable() => {
+                let input: &web_sys::InputEvent = event.unchecked_ref();
+                let edit = super::input_edit(&input.input_type(), input.data())?;
+                event.prevent_default();
+                Some(edit)
+            }
+            _ => None,
+        }
+    }
+    fn read_preedit(&self) -> Preedit {
+        let text = self.input.value();
+        // The view refuses control characters, which no input method shows.
+        if text.contains(char::is_control) {
+            return (text.replace(char::is_control, ""), None);
+        }
+        let offset = |at: Result<Option<u32>, JsValue>| Some(byte_offset(&text, at.ok()??));
+        let start = offset(self.input.selection_start());
+        let cursor = start.zip(offset(self.input.selection_end()));
+        (text, cursor)
+    }
+}
+impl Drop for Field {
+    fn drop(&mut self) {
+        self.input.remove();
+    }
+}

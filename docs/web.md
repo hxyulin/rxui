@@ -70,6 +70,29 @@ up to 4 ms to repeated short timers, and run the timers of a hidden page about o
 Results are delivered for at most 4 ms at a time, so a burst of them does not hold back
 input or frames.
 
+## Input methods and software keyboards
+
+Browsers offer these only to an element that edits text. The host therefore adds a hidden
+`<input>` after the canvas and gives it the page's focus while text in the view has the
+view's focus. Otherwise the canvas has the focus. Consequences for the page:
+
+- `document.activeElement` can be that `<input>`, and `:focus` then does not match the
+  canvas. Key events come from the element with focus and bubble from there.
+- The host moves focus between the two only while one of them has it, so it never takes focus
+  from the rest of the page. Unmounting removes the `<input>`.
+- A press on the canvas cancels the browser's `mousedown` default, which would move the
+  focus back.
+
+A composition shows its preedit in the view, with the candidate window at the caret, and
+follows the [rules of the desktop](text-input.md#ime-lifecycle). Its keys, including the
+Enter or Escape that ends it, reach no key listener or shortcut. One rule differs: when the
+page or window loses focus, the browser commits the text so far instead of dropping it.
+
+A tap on a text input opens the software keyboard, and a second tap opens it again after the
+user closed it. Edits of software keyboards arrive as edits, not as keys, so key listeners
+may not see them. Selectable labels and read-only inputs open no keyboard. For a password
+input the element has `type="password"`, and the browser may remark on that in its console.
+
 ## Clipboard
 
 Copy, cut, paste, undo, redo and select all work in text inputs, text areas and selectable
@@ -155,6 +178,7 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
 | Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
+| Input methods | Composition with preedit, and software keyboards. See [input methods](#input-methods-and-software-keyboards). |
 | Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
 | Theme | The view follows the browser's preferences until the application chooses a theme. See [theme](#theme). |
@@ -166,11 +190,6 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
   message, as `web_canvas.html` does.
 - **Accessibility.** No DOM mirror or AccessKit web adapter exists, so screen
   readers see an empty canvas.
-- **Input methods.** Composition events are not handled. Keys pressed during a
-  composition go to the browser, including the Enter or Escape that ends it. They
-  run no key listener, shortcut, overlay dismissal or control default, and the
-  host does not cancel their browser default. There is no hidden text field, so
-  composed text is not inserted and software keyboards on phones do not open.
 - **Windows and native services.** `cx.open_window`, `cx.set_window_theme`, native menus,
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.
@@ -187,4 +206,6 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 ## Tested browsers
 
 The example has been tried in headless Chromium 156 and in the WebKit 27.2 build of
-Playwright. Firefox, Safari, phones, and browsers on Windows and Linux are untested.
+Playwright. Composition was tested in Chromium with synthetic events only, and touch with
+emulated taps. Real input methods, Firefox, Safari, phones, and browsers on Windows and Linux
+are untested.

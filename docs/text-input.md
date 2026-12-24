@@ -1,7 +1,7 @@
 # Controlled text input and text areas
 
 Text input needs the default `layout` feature. `rendering` supplies the geometry of the text,
-and `native` or [`web`](web.md) connects the keyboard and clipboard. This page covers single-line inputs,
+and `native` or [`web`](web.md) connects the keyboard, clipboard and IME. This page covers single-line inputs,
 multiline text areas, placeholders, password masking and selectable labels. [Fonts](fonts.md)
 covers font registration and fallback, and [rich text](rich-text.md) covers styled spans and
 links. Applications that own their editor, such as a code editor with its own document model,
