@@ -2,8 +2,8 @@
 //! are enough of them.
 //!
 //! Preparation looks glyphs up, places them in the atlas and reports errors one by one, in
-//! the order of the texts. Only the generation of their images moves ahead of it, so the
-//! number of threads changes neither the atlas nor the picture.
+//! the order of the texts. Only the generation of their images moves ahead of it. Without
+//! errors, the number of threads changes neither the atlas nor the picture.
 use super::*;
 use std::collections::hash_map::Entry;
 
@@ -95,7 +95,7 @@ impl<'a> Jobs<'a> {
 
 pub(super) struct Ahead {
     /// One for each thread, starting with the calling one.
-    generators: Vec<GlyphGenerator>,
+    pub(super) generators: Vec<GlyphGenerator>,
     page_size: u32,
     glyphs: FxHashMap<Key, Result<CpuGlyph, TextRenderError>>,
     /// Whether a caller further up ends the batch.
@@ -147,7 +147,7 @@ impl Ahead {
                     .filter_map(|generator| {
                         std::thread::Builder::new()
                             .name("rxui-glyphs".into())
-                            .spawn_scoped(scope, || work(generator))
+                            .spawn_scoped(scope, crate::priority::inherit(|| work(generator)))
                             .ok()
                     })
                     .collect();
@@ -200,9 +200,10 @@ impl TextRenderer {
     /// Generates the glyphs that `texts` lack together, on several threads if that pays,
     /// and then runs `prepare`, which prepares these texts one by one.
     ///
-    /// The results are those of [`Self::prepare_text`] alone. It returns when everything is
-    /// generated and uploaded. Texts missing from `texts` can be prepared too. They
-    /// generate their own glyphs. Invalid texts are left for `prepare` to report.
+    /// Without errors, the results are those of [`Self::prepare_text`] alone. It returns when
+    /// everything is generated and uploaded. Submit draws of these texts only after this
+    /// returns. Texts missing from `texts` can be prepared too. They generate their own
+    /// glyphs. Invalid texts are left for `prepare` to report.
     pub fn prepare_together<R>(
         &mut self,
         texts: &[(Arc<TextLayout>, TextPreparation)],
@@ -223,7 +224,8 @@ impl TextRenderer {
         })
     }
     /// Prepares a text if no glyph has to be generated for it, and returns `None` otherwise.
-    /// Pass the others to [`Self::prepare_together`].
+    /// Pass the others to [`Self::prepare_together`]. For RXUI's painter.
+    #[doc(hidden)]
     pub fn prepare_cached_text(
         &mut self,
         layout: &TextLayout,
@@ -340,5 +342,7 @@ mod tests {
             let threads = threads(work, jobs);
             assert!((1..=MAX_THREADS.min(jobs)).contains(&threads));
         }
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        assert_eq!(threads(10_000, 5_000), MAX_THREADS.min(available));
     }
 }

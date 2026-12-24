@@ -24,8 +24,7 @@ version may contain breaking changes. The independently versioned
   that has the page's focus while text in the view is focused.
 - The browser host replaces a lost graphics device and draws again. Before, drawing stopped
   until the page was loaded again.
-- `TextRenderer::prepare_together` generates the glyphs that several texts lack together, and
-  `prepare_cached_text` prepares a text only if it needs no new glyph.
+- `TextRenderer::prepare_together` generates the glyphs that several texts lack together.
 - `cx.set_theme`, `cx.set_theme_mode`, `cx.set_theme_set` and the matching getters work in the
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
@@ -97,8 +96,10 @@ version may contain breaking changes. The independently versioned
 - Frames with many new glyphs are shorter, such as the first frame, a change of scale or the
   first Chinese text. RXUI generates the new glyphs of a frame on up to six threads when there
   are enough of them, and uploads them together. The text is complete in the same frame. On
-  an M5 Max, a new scale of the gallery prepares in 1.4 ms instead of 5.7 ms, and 500 Chinese
-  characters in 4.3 ms instead of 14 ms. The browser host stays on one thread.
+  macOS, these threads and those that prepare GPU pipelines run at the priority of the thread
+  that starts them, so that other programs do not delay the frame. On an M5 Max, a new scale
+  of the gallery prepares in 1.4 ms instead of 5.7 ms, and 500 Chinese characters in 4.3 ms
+  instead of 14 ms. The browser host stays on one thread.
 - The browser host keeps a key from the browser only if the key did something in the view or
   a listener called `prevent_default`. Before, any key listener that ran stopped the
   browser's own shortcuts and dead keys. Call `prevent_default` for keys that would scroll
