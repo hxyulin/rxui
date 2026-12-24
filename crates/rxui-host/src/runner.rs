@@ -67,6 +67,7 @@ struct ManagedWindow {
 }
 enum Operation {
     Created(WindowId),
+    Show(WindowId),
     Close(WindowId),
 }
 struct State {
@@ -232,6 +233,18 @@ impl<Message: 'static> AppContext<'_, Message> {
             .get_mut(&id)
             .filter(|w| !w.closing)
             .map(|w| &mut w.context)
+    }
+    /// Shows or hides a window. On macOS and Windows a window is drawn before it
+    /// appears, after the current callback returns, like a new window.
+    pub fn set_visible(&mut self, id: WindowId, visible: bool) -> Result<(), UnknownWindow> {
+        let context = &mut self.state.get_mut(id)?.context;
+        let appears = visible && !context.is_shown();
+        context.defer_show |= appears;
+        context.set_visible(visible);
+        if appears {
+            self.state.operations.push_back(Operation::Show(id));
+        }
+        Ok(())
     }
     /// Blocks all managed windows sharing `graphics`, including queued closes.
     /// Their dirty state is retained without acquisition/recovery retries. Call on
@@ -551,15 +564,10 @@ impl<H: Handler> Driver<'_, H> {
                         self.call(event_loop, Callback::WindowCreated, Some(id), |h, cx| {
                             h.window_created(cx, id)
                         });
-                        self.draw_before_showing(event_loop, id);
-                        if self.failure.is_none()
-                            && !event_loop.exiting()
-                            && let Some(w) = self.state.windows.get_mut(&id).filter(|w| !w.closing)
-                        {
-                            w.context.finish_creation();
-                        }
+                        self.show(event_loop, id);
                     }
                 }
+                Operation::Show(id) => self.show(event_loop, id),
                 Operation::Close(id) => {
                     if self.state.windows.remove(&id).is_some() {
                         self.call(event_loop, Callback::WindowClosed, Some(id), |h, cx| {
@@ -574,6 +582,16 @@ impl<H: Handler> Driver<'_, H> {
             && self.state.windows.is_empty()
         {
             event_loop.exit();
+        }
+    }
+    /// Applies the visibility that creation or `AppContext::set_visible` deferred.
+    fn show(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+        self.draw_before_showing(event_loop, id);
+        if self.failure.is_none()
+            && !event_loop.exiting()
+            && let Some(w) = self.state.windows.get_mut(&id).filter(|w| !w.closing)
+        {
+            w.context.finish_deferred_show();
         }
     }
     /// Presents a new window's first frame while it is still hidden, so it appears

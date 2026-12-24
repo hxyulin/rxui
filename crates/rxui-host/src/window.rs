@@ -395,7 +395,11 @@ impl WindowContext {
         }
     }
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub(crate) fn finish_creation(&mut self) {
+    pub(crate) fn is_shown(&self) -> bool {
+        self.visible
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) fn finish_deferred_show(&mut self) {
         if self.defer_show {
             self.defer_show = false;
             self.window.set_visible(self.visible);
