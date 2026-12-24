@@ -101,8 +101,16 @@ const STEPS: &[Step] = &[
         applied: |w| !w.is_fullscreen() && native_size(w) == SIZE,
     },
     Step {
-        name: "enter fullscreen while the window leaves it",
+        name: "enter fullscreen again",
         change: |w| w.set_fullscreen(true),
+        applied: |w| w.is_fullscreen() && native_size(w) != SIZE,
+    },
+    Step {
+        name: "leave fullscreen and enter at once",
+        change: |w| {
+            w.set_fullscreen(false);
+            w.set_fullscreen(true);
+        },
         applied: |w| w.is_fullscreen() && native_size(w) != SIZE,
     },
     Step {
