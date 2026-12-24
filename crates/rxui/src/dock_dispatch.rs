@@ -45,6 +45,11 @@ pub(super) struct Drag {
     pub(super) inside: bool,
     pub(super) preview: Option<DockDropPreview>,
 }
+/// Where a drop would go now, with the root of the dock that takes it.
+struct Destination {
+    root: ElementId,
+    preview: DockDropPreview,
+}
 /// Owned source description for a custom host coordinating separate `Ui`s.
 /// Obtain a preview snapshot with [`Ui::dock_drag_session`], then take the
 /// release token with [`Ui::take_dock_drag_session`]. The host chooses the actual
@@ -273,6 +278,13 @@ impl Ui {
         session: &DockDragSession,
         position: [f32; 2],
     ) -> Option<DockDropPreview> {
+        Some(self.external_dock_destination(session, position)?.preview)
+    }
+    fn external_dock_destination(
+        &self,
+        session: &DockDragSession,
+        position: [f32; 2],
+    ) -> Option<Destination> {
         if !self.is_prepared() || position.iter().any(|v| !v.is_finite()) {
             return None;
         }
@@ -291,14 +303,11 @@ impl Ui {
         if !session.released {
             return Ok(InputResult::default());
         }
-        let Some(preview) = self.external_dock_preview(&session, position) else {
+        let Some(Destination { root, preview }) =
+            self.external_dock_destination(&session, position)
+        else {
             return Ok(InputResult::default());
         };
-        let root = self
-            .dock_pointer_target(position)
-            .and_then(|hit| self.dock_location(hit))
-            .unwrap()
-            .0;
         let event = DockTransferEvent {
             source_surface: session.source_surface(),
             source_group: session.source_group(),
@@ -339,7 +348,7 @@ impl Ui {
             .and_then(|id| self.dock_source(id))
             .map(|_| Cursor::Grab)
     }
-    fn dock_destination(&self, drag: &Drag) -> Option<DockDropPreview> {
+    fn dock_destination(&self, drag: &Drag) -> Option<Destination> {
         self.dock_destination_at(
             drag,
             self.dock_config(drag.root)?,
@@ -390,7 +399,7 @@ impl Ui {
         source: &Properties,
         source_root: Option<ElementId>,
         point: [f32; 2],
-    ) -> Option<DockDropPreview> {
+    ) -> Option<Destination> {
         if source_root.is_some() && !drag.inside {
             return None;
         }
@@ -443,10 +452,13 @@ impl Ui {
                 return None;
             }
             let bounds = bounds.intersection(visible);
-            (bounds.width > 0. && bounds.height > 0.).then_some(DockDropPreview {
-                target,
-                bounds,
-                insertion,
+            (bounds.width > 0. && bounds.height > 0.).then_some(Destination {
+                root,
+                preview: DockDropPreview {
+                    target,
+                    bounds,
+                    insertion,
+                },
             })
         };
         if list.bounds.contains(point) && list.clip_bounds.contains(point) {
@@ -599,11 +611,11 @@ impl Ui {
             self.end_dock_drag();
             return;
         }
-        let preview = drag.active.then(|| self.dock_destination(drag)).flatten();
+        let destination = drag.active.then(|| self.dock_destination(drag)).flatten();
         let scroll = (drag.active && drag.inside)
             .then(|| self.edge_velocity(self.input.position, |id| self.dock_scrolls(drag, id)))
             .flatten();
-        self.dock_drag.as_mut().unwrap().preview = preview;
+        self.dock_drag.as_mut().unwrap().preview = destination.map(|d| d.preview);
         self.set_edge_scroll(scroll);
     }
     /// Ends the gesture and the scrolling it caused.
@@ -727,7 +739,7 @@ impl Ui {
         }
         if kind == 2 && button == Some(PointerButton::Primary) {
             // Hit-test again at release; motion can be coalesced by the platform.
-            let preview = drag.active.then(|| self.dock_destination(drag)).flatten();
+            let destination = drag.active.then(|| self.dock_destination(drag)).flatten();
             let drag = self.end_dock_drag().unwrap();
             // Normal release ends our capture before any application callback,
             // including callbacks that return an access error.
@@ -751,21 +763,16 @@ impl Ui {
                     default_prevented: true,
                 });
             }
-            if let Some(preview) = preview {
-                let destination = self
-                    .dock_pointer_target(self.input.position)
-                    .and_then(|hit| self.dock_location(hit))
-                    .map(|(root, _, _)| root)
-                    .unwrap();
-                let completion = (destination, drag.panel.clone());
+            if let Some(Destination { root, preview }) = destination {
+                let completion = (root, drag.panel.clone());
                 let config = self.dock_config(drag.root).unwrap();
-                let dispatched = if destination != drag.root {
+                let dispatched = if root != drag.root {
                     let listener = config.transfer.clone().unwrap();
                     let event = DockTransferEvent {
                         source_surface: config.surface.unwrap(),
                         source_group: drag.group,
                         panel: drag.panel,
-                        target_surface: self.dock_config(destination).unwrap().surface.unwrap(),
+                        target_surface: self.dock_config(root).unwrap().surface.unwrap(),
                         target: preview.target,
                     };
                     runtime.update(|cx| listener.dispatch(&event, cx))?

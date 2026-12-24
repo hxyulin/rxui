@@ -205,6 +205,8 @@ version may contain breaking changes. The independently versioned
 - A link that an ellipsis shortened or hid no longer makes `Ui::prepare` fail.
 - A text span at the start of a word no longer applies its font family to the rest of it.
 - A dock without room for all its panes scrolls instead of hiding the last ones.
+- Dropping a dock panel on the divider of a dock nested in another panel no longer panics.
+  The pane around the nested dock takes it, as the preview shows.
 - Polylines keep their width through sharp turns and short segments.
 - `url` 2.5.9 fixes a stack overflow, RUSTSEC-2026-0592.
 - A list, tree or other control scrolls the page to its highlighted row only while it

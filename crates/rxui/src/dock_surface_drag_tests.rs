@@ -855,3 +855,144 @@ fn native_preview_paints_destination_policy_and_clears_without_repeated_redraw()
     assert!(source.dock_preview_paint().is_none());
     assert!(runtime.update(|cx| entity.read(cx).transfers.is_empty()));
 }
+
+// A panel that contains another dock, whose divider belongs to no group of its own.
+mod nested_docks {
+    use super::*;
+
+    struct Page {
+        source: DockTree,
+        target: DockTree,
+        inner: DockTree,
+        surfaces: [DockSurfaceId; 2],
+        drops: Vec<DockDropTarget>,
+        transfers: Vec<DockDropTarget>,
+    }
+    impl View for Page {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let source = dock(&self.source, |key| {
+                dock_panel(format!("{key:?}"), label("Source"))
+            })
+            .size(300., 300.)
+            .surface(self.surfaces[0])
+            .transfer_scope("nested docks")
+            .on_transfer(cx.listener(|s, e: &DockTransferEvent, _| s.transfers.push(e.target)));
+            let target = dock(&self.target, |key| {
+                let inner = dock(&self.inner, |key| {
+                    dock_panel(format!("{key:?}"), label("Inner"))
+                })
+                .min_pane_size(20., 20.)
+                .on_event(cx.listener(|_, _: &DockEvent, _| {}));
+                dock_panel(format!("{key:?}"), inner)
+            })
+            .size(600., 300.)
+            .min_pane_size(20., 20.)
+            .surface(self.surfaces[1])
+            .transfer_scope("nested docks")
+            .on_event(cx.listener(|s, e: &DockEvent, _| {
+                if let DockEvent::Drop { target, .. } = e {
+                    s.drops.push(*target);
+                }
+            }));
+            row().size(900., 300.).child(source).child(target)
+        }
+    }
+    fn split(tree: &mut DockTree, beside: &str, panel: &str) {
+        let group = tree.group_for(&Key::from(beside)).unwrap();
+        tree.split(group, DockSide::Right, panel, SplitPosition::Fraction(0.5))
+            .unwrap();
+    }
+    fn setup() -> (Runtime, Entity<Page>, Ui) {
+        let mut r = Runtime::new();
+        let e = r.update(|cx| {
+            cx.new(|_| {
+                let mut workspace = DockWorkspace::new();
+                let source = DockTree::from_panels(["a"]).unwrap();
+                let mut target = DockTree::from_panels(["c"]).unwrap();
+                split(&mut target, "c", "d");
+                let mut inner = DockTree::from_panels(["x"]).unwrap();
+                split(&mut inner, "x", "y");
+                Page {
+                    surfaces: [&source, &target]
+                        .map(|tree| workspace.create_surface(tree.clone()).unwrap()),
+                    source,
+                    target,
+                    inner,
+                    drops: Vec::new(),
+                    transfers: Vec::new(),
+                }
+            })
+        });
+        let mut ui = Ui::new(&mut r, e.clone()).unwrap();
+        ui.prepare(&mut r, [900., 300.], &mut Measure).unwrap();
+        (r, e, ui)
+    }
+    /// Drags a panel's header to the middle of the nested dock's divider.
+    fn drag_to_inner_divider(r: &mut Runtime, ui: &mut Ui, panel: &str) -> [f32; 2] {
+        let middle = |b: Bounds| [b.x + b.width * 0.5, b.y + b.height * 0.5];
+        let name = format!("String({panel:?})");
+        let header = ui
+            .semantics()
+            .find(|n| n.role == SemanticRole::Tab && n.label == Some(&name))
+            .unwrap()
+            .id;
+        let from = middle(ui.element(header).unwrap().bounds);
+        // The outer divider is the other one, at the end of the first pane.
+        let divider = ui
+            .elements()
+            .filter(|e| e.kind == ElementType::Splitter)
+            .map(|e| middle(e.bounds))
+            .min_by(|a, b| a[0].total_cmp(&b[0]))
+            .unwrap();
+        ui.pointer(r, PointerEvent::Pressed(from)).unwrap();
+        ui.pointer(r, PointerEvent::Moved(divider)).unwrap();
+        divider
+    }
+    #[test]
+    fn a_drop_on_the_divider_of_a_nested_dock_goes_to_the_pane_around_it() {
+        // "d" comes from the same dock, "a" from another one.
+        for panel in ["d", "a"] {
+            let (mut r, e, mut ui) = setup();
+            let point = drag_to_inner_divider(&mut r, &mut ui, panel);
+            let target = ui.dock_drag().unwrap().preview.unwrap().target;
+            let group = r.update(|cx| e.read(cx).target.group_for(&Key::from("c")).unwrap());
+            assert_eq!(target, DockDropTarget::Tab { group, index: 1 });
+            ui.pointer(&mut r, PointerEvent::Released(point)).unwrap();
+            r.update(|cx| {
+                let page = e.read(cx);
+                let (drops, transfers) = if panel == "d" {
+                    (vec![target], vec![])
+                } else {
+                    (vec![], vec![target])
+                };
+                assert_eq!(page.drops, drops, "{panel}");
+                assert_eq!(page.transfers, transfers, "{panel}");
+            });
+        }
+    }
+    #[test]
+    fn an_external_drop_on_the_divider_of_a_nested_dock_goes_to_the_pane_around_it() {
+        let (mut r, e, mut source) = setup();
+        let mut destination = Ui::new(&mut r, e.clone()).unwrap();
+        destination
+            .prepare(&mut r, [900., 300.], &mut Measure)
+            .unwrap();
+        let point = drag_to_inner_divider(&mut r, &mut source, "a");
+        assert!(source.prepare_external_dock_release());
+        source
+            .pointer(&mut r, PointerEvent::Released(point))
+            .unwrap();
+        let release = source.take_dock_drag_session().unwrap();
+        let target = destination
+            .external_dock_preview(&release, point)
+            .unwrap()
+            .target;
+        assert!(
+            destination
+                .drop_external_dock(&mut r, release, point)
+                .unwrap()
+                .changed
+        );
+        r.update(|cx| assert_eq!(e.read(cx).transfers, [target]));
+    }
+}
