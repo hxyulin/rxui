@@ -192,6 +192,19 @@ fn retained(ui: &Ui, id: ElementId, broken: &Entity<Broken>) -> Retained {
             .collect(),
     }
 }
+/// Layout and the drawing order follow the children of every element.
+fn assert_order(ui: &Ui) {
+    let mut order = Vec::new();
+    let mut waiting = vec![ui.root.unwrap()];
+    while let Some(id) = waiting.pop() {
+        let node = &ui.nodes[&id];
+        let layouts: Vec<_> = node.children.iter().map(|c| ui.nodes[c].layout).collect();
+        assert_eq!(ui.taffy.children(node.layout), layouts);
+        waiting.extend(node.children.iter().rev());
+        order.push(id);
+    }
+    assert_eq!(ui.order, order);
+}
 fn count(children: &[Retained]) -> usize {
     children.iter().map(|c| 1 + count(&c.children)).sum()
 }
@@ -235,6 +248,9 @@ fn children_match_as_in_a_simple_reference() {
             assert_eq!(actual, expected, "seed {seed}, step {step}: {specs:#?}");
             assert_eq!(ui.nodes.len(), 1 + count(&expected));
             assert_eq!(ui.next_node, next);
+            if result.is_ok() {
+                assert_order(&ui);
+            }
             created += next - before;
             kept += count(&expected) as u64 - (next - before).min(count(&expected) as u64);
             failed += u64::from(result.is_err());
@@ -297,7 +313,7 @@ fn replaced_descriptions_release_their_content() {
         .unwrap();
     // Only this test still holds it: neither the tree nor a kept allocation does.
     assert_eq!(std::rc::Rc::strong_count(&held), 1);
-    // The next element gets that allocation and starts blank.
+    // Elements start blank, also in a kept allocation.
     let ElementData {
         key,
         children,
