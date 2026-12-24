@@ -614,6 +614,15 @@ impl Element {
         Listener::append(&mut self.input_mut().wheel, listener);
         self
     }
+    /// Registers a listener for trackpad pinches in the target/bubble route. Nothing
+    /// scrolls or zooms by default. See `PinchInput` for the zoom it asks for.
+    ///
+    /// macOS reports pinches, and browsers do on every platform. A browser reports
+    /// Ctrl with a mouse wheel in the same way.
+    pub fn on_pinch(mut self, listener: Listener<crate::PinchInput>) -> Self {
+        Listener::append(&mut self.input_mut().pinch, listener);
+        self
+    }
     /// Routes keys normally but suppresses keyboard defaults while focus is in
     /// this subtree (or this is the root with no focus). This includes shortcuts,
     /// control activation, focus traversal, Escape cancellation and text/IME input.

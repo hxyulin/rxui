@@ -11,7 +11,7 @@ use rxui_host::{
     WindowMetrics,
     winit::{
         dpi::{LogicalPosition, LogicalSize},
-        event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
+        event::{ElementState, Ime, MouseScrollDelta, TouchPhase, WindowEvent},
         keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
         window::Window,
     },
@@ -499,6 +499,18 @@ impl WindowInput {
                 changed = ui
                     .wheel_with_source(runtime, position, delta, modifiers, source)?
                     .changed;
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                // winit does not rule out NaN. The start or end still counts then.
+                let delta = if delta.is_finite() { *delta } else { 0. };
+                let gesture = match phase {
+                    TouchPhase::Started => crate::PinchPhase::Started,
+                    TouchPhase::Moved => crate::PinchPhase::Changed,
+                    TouchPhase::Ended => crate::PinchPhase::Ended,
+                    TouchPhase::Cancelled => crate::PinchPhase::Cancelled,
+                };
+                let position = self.cursor_position(scale);
+                changed = ui.pinch(runtime, position, delta as f32, gesture, modifiers)?;
             }
             WindowEvent::Focused(active) => {
                 let mut first_error = None;
@@ -1019,6 +1031,55 @@ mod tests {
         assert!(send(&mut input, WindowEvent::Focused(false)).changed);
         assert_eq!(input.cursor_position(2.), [0., 0.]);
         assert_eq!(test.read(|form| form.name.clone()), "Ada");
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU; run with --features native -- --ignored"]
+    fn routes_pinches_to_the_element_under_the_cursor() {
+        use crate::{IntoElement, PinchInput, PinchPhase, TestUi, View, ViewContext, column};
+        use rxui_host::winit::{dpi::PhysicalPosition, event::DeviceId};
+        struct Zoom(Vec<(PinchPhase, f32, [f32; 2])>);
+        impl View for Zoom {
+            fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+                let zoom = cx.listener(|s, e: &PinchInput, _| {
+                    s.0.push((e.gesture, e.delta, e.local_position));
+                });
+                column().size(100., 100.).on_pinch(zoom)
+            }
+        }
+        let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let mut test = TestUi::new(&graphics, [160, 120], Zoom(Vec::new())).unwrap();
+        test.prepare().unwrap();
+        let metrics = WindowMetrics::new(PhysicalSize::new(320, 240), 2.).unwrap();
+        let mut input = WindowInput::new();
+        let device_id = DeviceId::dummy();
+        let pinch = |delta, phase| WindowEvent::PinchGesture {
+            device_id,
+            delta,
+            phase,
+        };
+        let position = PhysicalPosition::new(40., 20.);
+        for (event, changed) in [
+            (
+                WindowEvent::CursorMoved {
+                    device_id,
+                    position,
+                },
+                false,
+            ),
+            (pinch(0.5, TouchPhase::Moved), true),
+            (pinch(f64::NAN, TouchPhase::Ended), true),
+        ] {
+            let (runtime, ui, painter) = test.parts();
+            let result = input.handle(runtime, ui, painter, metrics, &event);
+            assert_eq!(result.unwrap().changed, changed, "{event:?}");
+            test.prepare().unwrap();
+        }
+        let at = [20., 10.];
+        test.read(|s| {
+            let expected = [(PinchPhase::Changed, 0.5, at), (PinchPhase::Ended, 0., at)];
+            assert_eq!(s.0, expected);
+        });
     }
 
     #[test]

@@ -290,6 +290,18 @@ impl<T: View, M: TextMeasure> TestUi<T, M> {
         self.ui
             .wheel(&mut self.runtime, position, delta, Modifiers::default())
     }
+    /// Routes a trackpad pinch at a logical position. Returns whether a listener ran.
+    pub fn pinch(
+        &mut self,
+        position: [f32; 2],
+        delta: f32,
+        gesture: crate::PinchPhase,
+    ) -> Result<bool, UiError> {
+        self.prepare()?;
+        let modifiers = Modifiers::default();
+        self.ui
+            .pinch(&mut self.runtime, position, delta, gesture, modifiers)
+    }
     /// Routes a wheel event whose delta came from `source`, such as mouse-wheel steps.
     pub fn wheel_with_source(
         &mut self,

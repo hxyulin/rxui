@@ -3406,10 +3406,7 @@ impl Ui {
     /// The element wheel motion starts from: the topmost pointer target, or the
     /// viewport bound to a scrollbar under the pointer.
     fn wheel_target(&self, point: [f32; 2]) -> Option<ElementId> {
-        let current =
-            self.painting_order().iter().rev().copied().find(|id| {
-                Self::node_contains(&self.nodes[id], point) && self.pointer_allowed(*id)
-            });
+        let current = self.topmost_at(point);
         if let Some(id) = current
             && let ElementKind::Scrollbar(p) = &self.nodes[&id].element.kind
         {

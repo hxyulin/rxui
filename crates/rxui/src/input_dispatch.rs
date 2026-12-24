@@ -1,8 +1,8 @@
 use super::*;
 use crate::input::{
     Cursor, EventPhase, HoverEvent, InputResult, KeyEvent, KeyInput, KeyboardKey, Modifiers,
-    PointerButton, PointerButtons, PointerCancelReason, PointerInput, Requests, WheelInput,
-    WheelSource,
+    PinchInput, PinchPhase, PointerButton, PointerButtons, PointerCancelReason, PointerInput,
+    Requests, WheelInput, WheelSource,
 };
 use std::cell::Cell;
 
@@ -340,11 +340,7 @@ impl Ui {
         if !self.geometry_ready {
             return Ok(result);
         }
-        let target =
-            self.painting_order().iter().rev().copied().find(|id| {
-                Self::node_contains(&self.nodes[id], position) && self.pointer_allowed(*id)
-            });
-        if let Some(target) = target {
+        if let Some(target) = self.topmost_at(position) {
             let mut path = std::mem::take(&mut self.input.route);
             self.input_path(target, &mut path);
             let routed = (|| {
@@ -403,6 +399,78 @@ impl Ui {
             }
         }
         Ok(result)
+    }
+    /// Routes a trackpad pinch from the element under the pointer to the root. `delta` is
+    /// the relative change since the last event. Returns whether a listener ran; nothing
+    /// happens otherwise.
+    pub fn pinch(
+        &mut self,
+        runtime: &mut Runtime,
+        position: [f32; 2],
+        delta: f32,
+        gesture: PinchPhase,
+        modifiers: Modifiers,
+    ) -> Result<bool, UiError> {
+        #[cfg(feature = "devtools")]
+        if self.inspector_covers(position) {
+            return Ok(false);
+        }
+        if !position.iter().chain([&delta]).all(|v| v.is_finite()) {
+            return Err(UiError::InvalidGeometry);
+        }
+        self.owner.dirty(runtime)?;
+        if !self.geometry_ready {
+            return Ok(false);
+        }
+        let Some(target) = self.topmost_at(position) else {
+            return Ok(false);
+        };
+        let mut path = std::mem::take(&mut self.input.route);
+        self.input_path(target, &mut path);
+        let mut ran = false;
+        let routed = (|| {
+            for &id in &path {
+                if !self.input_available(id) {
+                    continue;
+                }
+                let node = &self.nodes[&id];
+                let Some(listener) = node.element.input.as_ref().and_then(|p| p.pinch.clone())
+                else {
+                    continue;
+                };
+                let event = PinchInput {
+                    target,
+                    current_target: id,
+                    phase: if id == target {
+                        EventPhase::Target
+                    } else {
+                        EventPhase::Bubble
+                    },
+                    gesture,
+                    delta,
+                    position,
+                    local_position: [position[0] - node.bounds.x, position[1] - node.bounds.y],
+                    modifiers,
+                    requests: Cell::new(Requests::default()),
+                };
+                ran |= runtime.update(|cx| listener.dispatch(&event, cx))? != Dispatch::TargetGone;
+                if event.requests.get().stop {
+                    break;
+                }
+            }
+            Ok::<_, UiError>(())
+        })();
+        self.input.route = path;
+        routed?;
+        Ok(ran)
+    }
+    /// The topmost element at a point that pointer policies allow.
+    pub(super) fn topmost_at(&self, point: [f32; 2]) -> Option<ElementId> {
+        self.painting_order()
+            .iter()
+            .rev()
+            .copied()
+            .find(|id| Self::node_contains(&self.nodes[id], point) && self.pointer_allowed(*id))
     }
     pub(super) fn flush_input_cancellations(
         &mut self,

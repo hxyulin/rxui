@@ -1,12 +1,12 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
 use super::{
     buffer_size, composing, css_cursor, logical_key, needs_geometry, next_wake, physical_key,
-    pointer_button, text_edit, wheel_delta,
+    pinch_delta, pointer_button, text_edit, wheel_delta,
 };
 use crate::{
-    AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PointerButton,
-    PointerButtons, PointerEvent, Runtime, TextInputEvent, TextMeasure, Theme, ThemeColor, Ui,
-    UiError, UiPainter, View,
+    AppContext, EffectCycle, ElementId, Entity, KeyEvent, KeyboardKey, Modifiers, PinchPhase,
+    PointerButton, PointerButtons, PointerEvent, Runtime, TextInputEvent, TextMeasure, Theme,
+    ThemeColor, Ui, UiError, UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -956,18 +956,27 @@ impl State {
             self.logical,
         );
         let position = [event.offset_x() as f32, event.offset_y() as f32];
-        let result = self.ui.wheel_with_source(
-            &mut self.runtime,
-            position,
-            delta,
-            modifiers(
-                event.shift_key(),
-                event.ctrl_key(),
-                event.alt_key(),
-                event.meta_key(),
-            ),
-            source,
-        )?;
+        let modifiers = modifiers(
+            event.shift_key(),
+            event.ctrl_key(),
+            event.alt_key(),
+            event.meta_key(),
+        );
+        // Browsers report a trackpad pinch as a wheel with Ctrl, which nobody holds.
+        if modifiers.control {
+            let (ui, runtime) = (&mut self.ui, &mut self.runtime);
+            let held = Modifiers {
+                control: false,
+                ..modifiers
+            };
+            let zoom = pinch_delta(delta[1]);
+            if ui.pinch(runtime, position, zoom, PinchPhase::Changed, held)? {
+                return Ok(true);
+            }
+        }
+        let result =
+            self.ui
+                .wheel_with_source(&mut self.runtime, position, delta, modifiers, source)?;
         Ok(result.changed || result.default_prevented)
     }
     fn key(

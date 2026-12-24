@@ -237,6 +237,13 @@ fn wheel_delta(delta: [f64; 2], mode: u32, page: [f32; 2]) -> ([f32; 2], WheelSo
     }
 }
 
+/// The relative zoom of a wheel event with Ctrl, which is how browsers report a trackpad
+/// pinch. Their delta is -100 times the logarithm of the zoom. The limit keeps a step of a
+/// real mouse wheel, often 100 or more, to a useful zoom.
+fn pinch_delta(delta: f32) -> f32 {
+    (-delta.clamp(-25., 25.) / 100.).exp_m1()
+}
+
 /// CSS `cursor` keyword for a portable cursor.
 fn css_cursor(cursor: Cursor) -> &'static str {
     use Cursor as C;
@@ -440,6 +447,16 @@ mod tests {
         // Not a letter position, despite the prefix.
         assert_eq!(physical_key("Keyé"), PhysicalKey::Code("Keyé".into()));
         assert_eq!(physical_key("Key["), PhysicalKey::Code("Key[".into()));
+    }
+
+    #[test]
+    fn a_wheel_with_control_becomes_a_relative_zoom() {
+        assert_eq!(pinch_delta(0.), 0.);
+        // Opposite motions cancel out.
+        let there_and_back = (1. + pinch_delta(-10.)) * (1. + pinch_delta(10.));
+        assert!(pinch_delta(-10.) > 0.1 && (there_and_back - 1.).abs() < 1e-6);
+        assert_eq!(pinch_delta(120.), pinch_delta(25.));
+        assert!(pinch_delta(f32::MAX) > -1.);
     }
 
     #[test]

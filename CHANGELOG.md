@@ -96,6 +96,9 @@ version may contain breaking changes. The independently versioned
   that paints itself, through the `AccessibleText` trait. Assistive technology can set the
   selection and the text. See
   [docs/semantics.md](docs/semantics.md#text-that-an-element-paints-itself).
+- `Element::on_pinch` receives trackpad pinches as `PinchInput`, on macOS and in browsers.
+  `Ui::pinch` and `TestUi::pinch` route them in custom hosts and tests. See
+  [docs/interaction.md](docs/interaction.md).
 - `rxui::drawing` has every type that its functions mention, such as `TextStyle`,
   `TextSpan`, `TextWrap`, `TextError` and `GradientStop`.
 

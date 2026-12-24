@@ -526,6 +526,54 @@ fn wheel_listeners_bubble_and_can_prevent_default_scrolling() {
         Err(UiError::InvalidGeometry)
     ));
 }
+#[derive(Default)]
+struct Pinching {
+    log: Vec<(&'static str, EventPhase, [f32; 2], f32)>,
+    stop: bool,
+}
+impl View for Pinching {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let listen = |name| {
+            cx.listener(move |s: &mut Self, e: &PinchInput, _| {
+                s.log.push((name, e.phase, e.local_position, e.delta));
+                if s.stop {
+                    e.stop_propagation();
+                }
+            })
+        };
+        let inner = column().absolute().left(20.).size(40., 40.);
+        let content = column().height(300.).child(inner.on_pinch(listen("inner")));
+        let outer = column().key("outer").size(100., 100.).scroll_y();
+        let outer = outer.on_pinch(listen("outer")).child(content);
+        row().size(200., 200.).child(outer)
+    }
+}
+#[test]
+fn a_pinch_bubbles_from_the_pointer_and_scrolls_nothing() {
+    let mut test = TestUi::with_measure([200, 200], Pinching::default(), Measure).unwrap();
+    let phase = PinchPhase::Changed;
+    assert!(test.pinch([30., 10.], 0.25, phase).unwrap());
+    let log = test.read(|s| s.log.clone());
+    let inner = ("inner", EventPhase::Target, [10., 10.], 0.25);
+    assert_eq!(
+        log,
+        [inner, ("outer", EventPhase::Bubble, [30., 10.], 0.25)]
+    );
+    let outer = test.element("outer").unwrap().unwrap();
+    assert_eq!(outer.scroll_offset, [0.; 2]);
+
+    let root = test.entity().clone();
+    test.runtime()
+        .update(|cx| root.update(cx, |s, _| s.stop = true));
+    assert!(test.pinch([30., 10.], 0.25, phase).unwrap());
+    assert_eq!(test.read(|s| s.log.len()), 3);
+    // Nobody listens there.
+    assert!(!test.pinch([150., 10.], 0.25, phase).unwrap());
+    for (position, delta) in [([f32::NAN, 0.], 0.), ([0.; 2], f32::INFINITY)] {
+        let error = test.pinch(position, delta, phase);
+        assert!(matches!(error, Err(UiError::InvalidGeometry)));
+    }
+}
 #[test]
 fn pointer_payloads_carry_the_host_click_count_on_primary_presses() {
     struct Measure2;

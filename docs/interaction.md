@@ -116,6 +116,20 @@ scrolling alone.
 
 Shift with a mouse wheel scrolls horizontally on every native platform.
 
+`on_pinch` receives `PinchInput` for a trackpad pinch, along the same route as the wheel.
+Multiply the zoom by `1. + delta` and keep the point under `local_position` in place.
+`gesture` is Started, Changed, Ended or Cancelled. Each event goes to the element under
+the pointer at that moment, so listen on the canvas and not on its moving content.
+Nothing zooms or scrolls by default.
+
+- winit reports pinches on macOS only, among the desktop platforms.
+- Browsers report them as wheel events with Ctrl, without a start or an end. A listener
+  under the pointer receives them as `PinchPhase::Changed`; otherwise they stay wheel
+  events. Ctrl with a mouse wheel looks the same there.
+- On other platforms, zoom on `on_wheel` with Ctrl as well.
+
+`Ui::pinch` routes the gesture in a custom host, and `TestUi::pinch` in a test.
+
 `PointerButton` covers the primary, secondary, middle, back and forward buttons.
 Back and forward presses route like the others and have no default action, so a
 root `on_pointer_down` listener can navigate history. The native host drops any

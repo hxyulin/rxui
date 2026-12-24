@@ -906,6 +906,7 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
                         | WindowEvent::Ime(_)
                         | WindowEvent::MouseInput { .. }
                         | WindowEvent::MouseWheel { .. }
+                        | WindowEvent::PinchGesture { .. }
                         | WindowEvent::CursorMoved { .. }
                 )
                 .then(|| (Instant::now(), w.schedule.invalidations))

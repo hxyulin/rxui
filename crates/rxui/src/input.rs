@@ -244,6 +244,49 @@ impl WheelInput {
         });
     }
 }
+/// Trackpad pinch payload, routed from the element under the pointer to the root. Each
+/// event is hit-tested on its own, as wheel events are.
+pub struct PinchInput {
+    /// Topmost element under the pointer.
+    pub target: ElementId,
+    /// Element whose listener is executing.
+    pub current_target: ElementId,
+    /// Target or bubble stage; pinch input has no capture stage.
+    pub phase: EventPhase,
+    /// Where the gesture is. Browsers report only [`PinchPhase::Changed`].
+    pub gesture: PinchPhase,
+    /// Change since the last event, above -1: multiply a zoom by `1. + delta`.
+    /// Positive values magnify.
+    pub delta: f32,
+    /// Window-local logical position of the pointer, which the zoom should keep in place.
+    pub position: [f32; 2],
+    /// Position relative to current_target's border box.
+    pub local_position: [f32; 2],
+    /// Source-window modifier state.
+    pub modifiers: Modifiers,
+    pub(crate) requests: Cell<Requests>,
+}
+/// Progress of a trackpad pinch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PinchPhase {
+    /// The fingers started to pinch.
+    Started,
+    /// The fingers moved.
+    Changed,
+    /// The fingers left the trackpad.
+    Ended,
+    /// The system took the gesture away.
+    Cancelled,
+}
+impl PinchInput {
+    /// Ends the remaining route.
+    pub fn stop_propagation(&self) {
+        self.requests.update(|mut r| {
+            r.stop = true;
+            r
+        });
+    }
+}
 /// Logical keyboard identity. Characters preserve the native logical key spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -716,6 +759,7 @@ pub(crate) struct InputProperties {
     pub hover: Option<Listener<HoverEvent>>,
     pub focus_change: Option<Listener<FocusEvent>>,
     pub wheel: Option<Listener<WheelInput>>,
+    pub pinch: Option<Listener<PinchInput>>,
     /// Text input client opt-in, listeners and IME area; see `Element::text_input_client`.
     pub text: Option<Box<TextClient>>,
     pub focusable: Option<bool>,

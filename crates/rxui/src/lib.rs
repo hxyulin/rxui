@@ -277,8 +277,9 @@ pub use image::{Image, ImageAlpha, ImageFilter, ImageFit, ImageId, ImageInfo};
 #[cfg(feature = "layout")]
 pub use input::{
     Cursor, EventPhase, FocusEvent, HoverEvent, ImeCancelReason, ImeEvent, ImeInput, InputResult,
-    KeyEvent, KeyInput, KeyboardKey, Modifiers, PhysicalKey, PointerButton, PointerButtons,
-    PointerCancelReason, PointerInput, TextInsertInput, TextInsertSource, WheelInput, WheelSource,
+    KeyEvent, KeyInput, KeyboardKey, Modifiers, PhysicalKey, PinchInput, PinchPhase, PointerButton,
+    PointerButtons, PointerCancelReason, PointerInput, TextInsertInput, TextInsertSource,
+    WheelInput, WheelSource,
 };
 #[cfg(feature = "layout")]
 pub use keymap::{KeyBinding, KeySequenceEvent, Keymap};
@@ -407,11 +408,11 @@ pub mod prelude {
         DragEndEvent, DragEvent, DragLeaveEvent, DragStartEvent, Elevation, Entity, FocusEvent,
         FontFamily, FontStyle, FontWeight, HoverEvent, Icon, Image, ImageAlpha, ImageFilter,
         ImageFit, InputResult, IntoElement, KeyEvent, KeyInput, KeyboardKey, LinearGradient,
-        Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey, PointerButton,
-        PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime, SemanticRole,
-        TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow, TextSubmitEvent, Theme,
-        ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button, column, drag_preview,
-        icon, icon_button, image, label, rgb8, rgba8, row, stack, text_input,
+        Listener, LivePoliteness, Modifiers, PaintStyle, PhysicalKey, PinchInput, PinchPhase,
+        PointerButton, PointerButtons, PointerCancelReason, PointerEvents, PointerInput, Runtime,
+        SemanticRole, TextAlign, TextChangeEvent, TextOverflow, TextRole, TextShadow,
+        TextSubmitEvent, Theme, ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button,
+        column, drag_preview, icon, icon_button, image, label, rgb8, rgba8, row, stack, text_input,
     };
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,

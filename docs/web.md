@@ -96,6 +96,7 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 | Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and, while the canvas has pixels, the 500 ms caret blink. |
 | Pointer | Pointer Events for mouse, pen and the primary touch: hover, press, release, drag with pointer capture, double and triple click, cancel. A lifted finger ends hover. |
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
+| Pinch | A wheel event with Ctrl, which is how browsers report a trackpad pinch, goes to an `on_pinch` listener under the pointer. Without one it is a wheel event with Ctrl. One event zooms by 28% at most, because a mouse wheel with Ctrl looks the same. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
 | Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
@@ -133,11 +134,11 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 - **Key state on blur.** Keys held while the canvas loses focus get no release.
 - **Pointer precision.** Positions come from integer `offsetX` and `offsetY`,
   measured from the padding edge. Give the canvas no border or padding.
-- **Secondary touches** and gestures such as pinch are ignored.
+- **Secondary touches** and gestures on a touch screen, such as pinch, are ignored.
 
 ## Checks
 
-Native tests cover the key, button, wheel, cursor and text-key translation in
+Native tests cover the key, button, wheel, pinch, cursor and text-key translation in
 `rxui::web`. They also cover the decisions the host takes from that module: the
 drawing buffer size, the wakeup deadline without a caret, which events skip
 geometry and which keys belong to a composition. CI builds the release example
