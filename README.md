@@ -116,14 +116,14 @@ per second on macOS:
 
 | | AppKit | SwiftUI | RXUI |
 | --- | ---: | ---: | ---: |
-| Idle | 0.3 | 0.3 | 0.2 |
-| One label changes | 274 | 584 | 572 |
-| All labels change | 13,156 | 13,389 | 5,775 |
+| Idle | 0.3 | 0.3 | 0.3 |
+| One label changes | 464 | 875 | 628 |
+| All labels change | 13,389 | 14,811 | 5,794 |
 
 A dashboard with live charts, tables and logs takes 1 ms of CPU time per frame when
 frames run back to back, and 3 to 5 ms at 120 frames per second, where the CPU slows down
-between frames. RXUI uses more memory than the native toolkits: 53 MB idle and about
-270 MB while animating.
+between frames. RXUI uses more memory than the native toolkits: 49 MB idle and
+167 MB while animating on an M3 Pro.
 [Performance](docs/performance/README.md) has the method, the limits and more measurements.
 
 ## Embedding in a wgpu application

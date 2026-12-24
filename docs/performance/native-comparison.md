@@ -10,8 +10,8 @@ Metal and presents it, which is the least that a program with its own renderer c
 | `one` | One of 400 labels changes, 120 times per second |
 | `all` | All 400 labels change, 120 times per second |
 
-Recorded on 2026-12-24 on an Apple M5 Max with macOS 27.2, on mains power and with other
-programs running. Active RXUI modes ran at `729e584`, idle ones at `83a64a9`.
+Recorded on 2026-12-24 on an Apple M3 Pro with macOS 27.2, on battery power, with RXUI at
+`c4f5762`. Each number is the median of three runs of four seconds.
 
 ## CPU work
 
@@ -20,15 +20,16 @@ load and on the CPU speed than time does.
 
 | Mode | AppKit | SwiftUI | RXUI | Metal alone |
 | --- | ---: | ---: | ---: | ---: |
-| `idle` | 0.3 | 0.3 | 0.2 | 0.2 |
-| `one` | 274 | 584 | 572 | 70 |
-| `all` | 13,156 | 13,389 | 5,775 | 70 |
+| `idle` | 0.3 | 0.3 | 0.3 | 0.2 |
+| `one` | 464 | 875 | 628 | 99 |
+| `all` | 13,389 | 14,811 | 5,794 | 99 |
 
 - An idle RXUI window does as little as an idle AppKit window.
-- AppKit does half the work of RXUI for one small change, because it redraws only that
-  label. RXUI paints the whole window again from prepared text.
-- RXUI does less than half the work when everything changes. AppKit and SwiftUI also spent
-  about 0.8 s of CPU time per second there, so they may have skipped changes.
+- For one small change AppKit does the least. It redraws only that label, while RXUI paints
+  the whole window again from prepared text. RXUI does 1.4 times the work of AppKit and 0.7
+  times that of SwiftUI.
+- When everything changes, RXUI does less than half the work of either. On a faster M5 Max
+  AppKit and SwiftUI spent 0.8 s of CPU time per second there, so they may skip changes.
 
 The system draws part of an AppKit or SwiftUI window in another process, which these numbers
 leave out.
@@ -39,12 +40,14 @@ Memory footprint in MB, as Activity Monitor shows it.
 
 | Mode | AppKit | SwiftUI | RXUI | Metal alone |
 | --- | ---: | ---: | ---: | ---: |
-| `idle` | 18 | 22 | 53 | 34 |
-| `one` | 37 | 42 | 267 | 228 |
-| `all` | 70 | 58 | 268 | 228 |
+| `idle` | 19 | 24 | 49 | 32 |
+| `one` | 41 | 45 | 167 | 149 |
+| `all` | 73 | 58 | 168 | 149 |
 
 Most of the memory of an animating RXUI window belongs to Metal and its window buffers: the
-program without labels needs 228 MB. RXUI reaches about 400 MB for a moment while it starts.
+program without labels needs 149 MB. The amount depends on the machine: on an M5 Max the
+program without labels needs 228 MB and RXUI 267 MB. RXUI reaches about 400 MB there for a
+moment while it starts.
 
 ## Repeating it
 
@@ -56,8 +59,7 @@ with the `native` feature, build it in release mode, and copy it beside the othe
 swiftc -O -parse-as-library appkit.swift -o appkit
 swiftc -O -parse-as-library swiftui.swift -o swiftui
 swiftc -O -parse-as-library metal.swift -o metal
-python3 bench.py appkit,swiftui,rxui,metal idle,one,all 5 3 > results.csv
+python3 bench.py appkit,swiftui,rxui,metal idle,one,all 4 3 > results.csv
 ```
 
-[results.csv](native-comparison/results.csv) has the numbers above. They are medians of one to
-three runs of an earlier version of `bench.py`, and `rxui.rs` had more modes then.
+[results.csv](native-comparison/results.csv) has the numbers above.

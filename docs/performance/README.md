@@ -10,7 +10,7 @@ All numbers come from macOS on Apple silicon. Windows and Linux are not measured
 | How long does a busy dashboard take per frame? | 1 ms of CPU time with live charts, tables and logs when frames run back to back, and 3 to 5 ms at 120 frames per second, where a frame has 8.33 ms | [Dashboard](dashboard.md) |
 | How soon does a window appear? | The first frame is submitted 98 ms after the start of `main`, most of it in AppKit | [Startup](startup.md) |
 | Does the length of a list matter? | Scrolling costs the same with 100 and 100,000 rows | [Virtual lists](virtual-lists.md) |
-| How much memory does it use? | 53 MB idle and about 270 MB while animating; a program that only clears its window with Metal uses 34 and 228 MB | [Comparison](native-comparison.md#memory) |
+| How much memory does it use? | 49 MB idle and 167 MB while animating on an M3 Pro; a program that only clears its window with Metal uses 32 and 149 MB | [Comparison](native-comparison.md#memory) |
 | How large is a program? | 9.0 MB for a minimal one, with thin LTO and stripped | [Build](build.md) |
 | How long does a build take after an edit? | About 0.5 s in debug | [Build](build.md) |
 
@@ -20,9 +20,9 @@ Millions of CPU instructions per second for a window with 400 labels, 120 update
 
 | | AppKit | SwiftUI | RXUI |
 | --- | ---: | ---: | ---: |
-| Idle | 0.3 | 0.3 | 0.2 |
-| One label changes | 274 | 584 | 572 |
-| All labels change | 13,156 | 13,389 | 5,775 |
+| Idle | 0.3 | 0.3 | 0.3 |
+| One label changes | 464 | 875 | 628 |
+| All labels change | 13,389 | 14,811 | 5,794 |
 
 RXUI does less work when much of a window changes, and AppKit when little does. Both native
 toolkits need less memory. The [comparison](native-comparison.md) has the details and the
