@@ -189,7 +189,8 @@ impl<Message: 'static> AppContext<'_, Message> {
     /// On macOS the runner creates the device while the application launches, so it is
     /// usually there before the first window. Work that needs only the device can then start
     /// while the window opens. Compare it with the window's own device in
-    /// [`Handler::window_created`]: a window that cannot use this one gets another.
+    /// [`Handler::window_created`]: a window that cannot use this one gets another. The device
+    /// may be lost; see [`GraphicsContext::is_device_lost`].
     pub fn graphics(&mut self) -> Option<&GraphicsContext> {
         self.state.available_graphics()
     }
@@ -226,10 +227,9 @@ impl<Message: 'static> AppContext<'_, Message> {
         let visible = attributes.visible;
         attributes.visible = false;
         let window = Arc::new(self.event_loop.create_window(attributes)?);
-        let pending = self.state.pending_graphics.take();
         let mut context = if let Some(graphics) = &self.state.graphics {
             WindowContext::with_graphics(graphics, window, settings)?
-        } else if let Some(context) = pending
+        } else if let Some(context) = (self.state.pending_graphics.take())
             .and_then(PendingGraphics::finish)
             // A device that cannot present here falls through to surface-first selection.
             .and_then(|g| WindowContext::with_graphics(&g, window.clone(), settings).ok())

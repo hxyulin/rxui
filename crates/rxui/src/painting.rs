@@ -676,6 +676,9 @@ impl UiPainter {
     #[cfg(feature = "native")]
     pub(crate) fn prepare_in_background(&mut self, format: &RenderFormat) -> Result<(), UiError> {
         if self.background.as_ref() != Some(format) {
+            if let Some(early) = &self.background {
+                log::debug!("early pipelines are for {early:?}, but the window has {format:?}");
+            }
             self.painter.prepare_in_background(format)?;
             self.background = Some(format.clone());
         }

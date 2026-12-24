@@ -2203,7 +2203,11 @@ fn repeated_rounded_bindings_restore_after_application_dynamic_offsets() {
 #[cfg(not(target_arch = "wasm32"))]
 mod background {
     use super::*;
-    use std::sync::{Arc, mpsc};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
 
     fn draw(g: &GraphicsContext, painter: &mut Painter) -> Vec<u8> {
         let mut t = target(g);
@@ -2275,9 +2279,9 @@ mod background {
     fn dropping_the_painter_ends_its_threads() {
         let g = pollster::block_on(GraphicsContext::headless()).unwrap();
         let mut painter = Painter::new(&g);
-        let ran = Arc::new(());
+        let held = Arc::new(AtomicBool::new(false));
         let (started, start) = mpsc::channel();
-        let (first, second) = (ran.clone(), ran.clone());
+        let (first, second) = (held.clone(), held.clone());
         painter.background.run(
             &g,
             vec![
@@ -2286,16 +2290,14 @@ mod background {
                     started.send(()).unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }),
-                Box::new(move || {
-                    let _second = second;
-                    panic!("started after the painter was dropped");
-                }),
+                Box::new(move || second.store(true, Ordering::Relaxed)),
             ],
         );
         start.recv().unwrap();
         drop(painter);
-        // The thread has ended and released everything it held.
-        assert_eq!(Arc::strong_count(&ran), 1);
+        // The thread has ended and released everything it held, without the second pipeline.
+        assert_eq!(Arc::strong_count(&held), 1);
+        assert!(!held.load(Ordering::Relaxed));
     }
 
     #[test]

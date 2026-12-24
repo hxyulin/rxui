@@ -30,7 +30,8 @@ executable name, because Metal keeps its cache per name.
   Linux shows the window first.
 - The desktop `Application` creates the pipelines for boxes, lines, paths and text on
   three threads. On macOS they start before the native window is created, elsewhere as soon
-  as the window has its surface. A frame waits for only the pipelines it draws with.
+  as the window has its surface. The first window waits for only the pipelines it draws
+  with. Opacity layers and later windows with another format create theirs on the main thread.
   An application that passes its own device with `.graphics(...)` gets no such threads.
 
 Most of the remaining time is AppKit launching and creating the window.
