@@ -295,7 +295,7 @@ impl Ui {
             return Ok(InputResult::default());
         };
         let root = self
-            .pointer_target(position)
+            .dock_pointer_target(position)
             .and_then(|hit| self.dock_location(hit))
             .unwrap()
             .0;
@@ -347,6 +347,23 @@ impl Ui {
             self.input.position,
         )
     }
+    /// The pointer target of a dragged header, which passes through the scrollbars of
+    /// docks to the panes they cover.
+    fn dock_pointer_target(&self, point: [f32; 2]) -> Option<ElementId> {
+        let hit = self.pointer_target(point)?;
+        let ElementKind::Scrollbar(bar) = &self.nodes[&hit].element.kind else {
+            return Some(hit);
+        };
+        if bar.overflow.is_none() {
+            return Some(hit);
+        }
+        let viewport = bar.handle.element_in(self.tree)?;
+        self.painting_order().iter().rev().copied().find(|id| {
+            matches!(self.dock_metadata(*id), Some(Metadata::Group(_)))
+                && Self::node_contains(&self.nodes[id], point)
+                && self.within(*id, viewport)
+        })
+    }
     fn dock_target_location(
         &self,
         mut hit: ElementId,
@@ -377,7 +394,7 @@ impl Ui {
         if source_root.is_some() && !drag.inside {
             return None;
         }
-        let hit = self.pointer_target(point)?;
+        let hit = self.dock_pointer_target(point)?;
         let (root, group, id) = self.dock_target_location(hit)?;
         let config = self.dock_config(root)?;
         let cross = Some(root) != source_root;
@@ -598,24 +615,20 @@ impl Ui {
     /// Whether `drag` scrolls `id` near its edge: the viewport or a header strip of a
     /// dock it can drop into. Panel content stays still.
     fn dock_scrolls(&self, drag: &Drag, id: ElementId) -> bool {
-        let root = match self.dock_metadata(id) {
-            Some(Metadata::Root(_)) => id,
-            _ => {
-                let strip = matches!(
-                    self.tab_properties(id),
-                    Some(crate::tabs::Properties::List { .. })
-                );
-                let Some(group) = self.nodes[&id].parent.filter(|_| strip) else {
-                    return false;
-                };
-                if !matches!(self.dock_metadata(group), Some(Metadata::Group(_))) {
-                    return false;
-                }
-                match self.dock_location(group) {
-                    Some((root, ..)) => root,
-                    None => return false,
-                }
-            }
+        let strip = matches!(
+            self.tab_properties(id),
+            Some(crate::tabs::Properties::List { .. })
+        );
+        let Some(parent) = self.nodes[&id].parent else {
+            return false;
+        };
+        let root = match self.dock_metadata(parent) {
+            Some(Metadata::Root(_)) => parent,
+            Some(Metadata::Group(_)) if strip => match self.dock_location(parent) {
+                Some((root, ..)) => root,
+                None => return false,
+            },
+            _ => return false,
         };
         root == drag.root
             || drag.scope.is_some()
@@ -740,7 +753,7 @@ impl Ui {
             }
             if let Some(preview) = preview {
                 let destination = self
-                    .pointer_target(self.input.position)
+                    .dock_pointer_target(self.input.position)
                     .and_then(|hit| self.dock_location(hit))
                     .map(|(root, _, _)| root)
                     .unwrap();
@@ -819,7 +832,7 @@ impl Ui {
             return None;
         }
         let root = self
-            .pointer_target(point)
+            .dock_pointer_target(point)
             .and_then(|hit| self.dock_target_location(hit))?
             .0;
         if !self.dock_config(root)?.show_preview {

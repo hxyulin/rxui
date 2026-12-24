@@ -9,6 +9,11 @@ fn group_bounds(ui: &Ui, id: DockNodeId) -> Bounds {
         .unwrap()
         .bounds
 }
+fn viewport(ui: &Ui) -> ElementInfo<'_> {
+    (ui.elements())
+        .find(|e| e.key == Some(&key("viewport")))
+        .unwrap()
+}
 fn body(ui: &Ui, name: &str) -> Bounds {
     let id = ui
         .semantics()
@@ -654,7 +659,7 @@ fn a_dock_below_its_minimum_scrolls_and_keeps_dividers_focus_and_drops_working()
         ui.prepare(r, VIEWPORT, &mut Measure).unwrap();
     };
     let offset = |ui: &Ui| {
-        let dock = ui.elements().find(|e| e.key == Some(&key("dock"))).unwrap();
+        let dock = viewport(ui);
         assert_eq!(dock.scroll_range, [0., 58.]);
         assert_eq!([dock.bounds.width, dock.bounds.height], VIEWPORT);
         dock.scroll_offset[1]
@@ -736,8 +741,7 @@ fn a_dock_below_its_minimum_scrolls_and_keeps_dividers_focus_and_drops_working()
 
     // With enough room, the dock fills its viewport and has nothing to scroll.
     prepare(&mut r, &mut ui);
-    let dock = ui.elements().find(|e| e.key == Some(&key("dock"))).unwrap();
-    assert_eq!(dock.scroll_range, [0., 0.]);
+    assert_eq!(viewport(&ui).scroll_range, [0., 0.]);
 }
 #[test]
 fn a_header_held_near_an_edge_scrolls_the_dock_and_retargets_until_the_end() {
@@ -750,12 +754,7 @@ fn a_header_held_near_an_edge_scrolls_the_dock_and_retargets_until_the_end() {
         r.begin_frame(Duration::from_millis(time));
         ui.prepare(r, VIEWPORT, &mut Measure).unwrap();
     };
-    let offset = |ui: &Ui| {
-        ui.elements()
-            .find(|e| e.key == Some(&key("dock")))
-            .unwrap()
-            .scroll_offset[1]
-    };
+    let offset = |ui: &Ui| viewport(ui).scroll_offset[1];
     frame(&mut r, &mut ui);
     let strip = middle(ui.element(header(&ui, "editor")).unwrap().bounds);
     // The held point is over the lower pane's header strip, and over the center of
@@ -793,7 +792,7 @@ fn a_header_held_near_an_edge_scrolls_the_dock_and_retargets_until_the_end() {
     );
     assert!(
         ui.elements()
-            .all(|e| e.key == Some(&key("dock")) || e.scroll_offset == [0.; 2])
+            .all(|e| e.key == Some(&key("viewport")) || e.scroll_offset == [0.; 2])
     );
     // Leaving the window, and Escape, stop scrolling back up.
     let top = [held[0], 4.];
@@ -865,4 +864,205 @@ fn a_header_held_near_the_end_of_an_overflowing_strip_scrolls_it() {
         r.update(|cx| e.read(cx).0.root().tabs().unwrap().panels().last().cloned()),
         Some(key("panel 0"))
     );
+}
+/// Two panes of at least 100 by 80 side by side: 208 by 80 with the divider.
+struct Pair {
+    tree: DockTree,
+    style: ScrollbarStyle,
+}
+impl View for Pair {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        dock(&self.tree, |key| {
+            dock_panel(format!("{key:?}"), label("Content"))
+        })
+        .min_pane_size(100., 80.)
+        .scrollbar_style(self.style)
+        .on_event(cx.listener(|s, e: &DockEvent, _| {
+            s.tree.apply(e).unwrap();
+        }))
+    }
+}
+fn pair(style: ScrollbarStyle) -> (Runtime, Entity<Pair>, Ui, DockNodeId) {
+    let mut tree = DockTree::from_panels(["left"]).unwrap();
+    let left = tree.root().id();
+    tree.split(left, DockSide::Right, "right", SplitPosition::Fraction(0.5))
+        .unwrap();
+    let mut r = Runtime::new();
+    let e = r.update(|cx| cx.new(|_| Pair { tree, style }));
+    let ui = Ui::new(&mut r, e.clone()).unwrap();
+    (r, e, ui, left)
+}
+/// Bounds of the vertical and horizontal scrollbar, where shown.
+fn bars(ui: &Ui) -> [Option<Bounds>; 2] {
+    [Axis::Vertical, Axis::Horizontal].map(|axis| {
+        ui.semantics()
+            .find(|n| n.role == SemanticRole::Scrollbar && n.range.unwrap().axis == axis)
+            .map(|n| ui.element(n.id).unwrap().bounds)
+    })
+}
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds {
+    Bounds {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+#[test]
+fn dock_scrollbars_show_only_on_the_axes_that_overflow() {
+    let (classic, overlay) = (ScrollbarStyle::Classic, ScrollbarStyle::Overlay);
+    for (style, size, content, vertical, horizontal) in [
+        (classic, [208., 80.], [208., 80.], None, None),
+        (
+            classic,
+            [220., 60.],
+            [208., 60.],
+            Some(rect(208., 0., 12., 60.)),
+            None,
+        ),
+        (
+            classic,
+            [150., 92.],
+            [150., 80.],
+            None,
+            Some(rect(0., 80., 150., 12.)),
+        ),
+        // The gutter of one bar makes the other axis overflow.
+        (
+            classic,
+            [210., 60.],
+            [198., 48.],
+            Some(rect(198., 0., 12., 48.)),
+            Some(rect(0., 48., 198., 12.)),
+        ),
+        (
+            classic,
+            [150., 85.],
+            [138., 73.],
+            Some(rect(138., 0., 12., 73.)),
+            Some(rect(0., 73., 138., 12.)),
+        ),
+        (overlay, [208., 80.], [208., 80.], None, None),
+        (
+            overlay,
+            [210., 60.],
+            [210., 60.],
+            Some(rect(202., 0., 8., 60.)),
+            None,
+        ),
+        (
+            overlay,
+            [150., 60.],
+            [150., 60.],
+            Some(rect(142., 0., 8., 60.)),
+            Some(rect(0., 52., 150., 8.)),
+        ),
+    ] {
+        let (mut r, _, mut ui, _) = pair(style);
+        // The same whether the dock starts at this size, shrinks or grows to it.
+        for before in [size, [600., 400.], [50., 50.]] {
+            ui.prepare(&mut r, before, &mut Measure).unwrap();
+            ui.prepare(&mut r, size, &mut Measure).unwrap();
+            let bounds = viewport(&ui).bounds;
+            assert_eq!([bounds.width, bounds.height], content, "{style:?} {size:?}");
+            assert_eq!(bars(&ui), [vertical, horizontal], "{style:?} {size:?}");
+            let passes = ui.stats().layout_passes;
+            ui.prepare(&mut r, size, &mut Measure).unwrap();
+            assert_eq!(ui.stats().layout_passes, passes, "idle");
+        }
+    }
+}
+#[test]
+fn an_evaluation_of_a_dock_that_fits_lays_out_once() {
+    let (mut r, e, mut ui, _) = pair(ScrollbarStyle::Classic);
+    ui.prepare(&mut r, [600., 400.], &mut Measure).unwrap();
+    let passes = ui.stats().layout_passes;
+    r.update(|cx| {
+        e.update(cx, |s, _| {
+            let split = s.tree.root().id();
+            s.tree.resize(split, SplitPosition::Pixels(200.)).unwrap();
+        })
+    });
+    ui.prepare(&mut r, [600., 400.], &mut Measure).unwrap();
+    assert_eq!(ui.stats().layout_passes, passes + 1);
+}
+#[test]
+fn dock_scrollbars_leave_dividers_header_drags_and_drop_zones_working() {
+    for style in [ScrollbarStyle::Classic, ScrollbarStyle::Overlay] {
+        let (mut r, e, mut ui, left) = pair(style);
+        const SIZE: [f32; 2] = [640., 60.];
+        let show = |r: &mut Runtime, ui: &mut Ui| {
+            ui.prepare(r, SIZE, &mut Measure).unwrap();
+        };
+        show(&mut r, &mut ui);
+        let [Some(bar), None] = bars(&ui) else {
+            panic!("{:?}", bars(&ui));
+        };
+        // The divider, up to the edge of the viewport.
+        let splitter = |ui: &Ui| {
+            let id = (ui.semantics())
+                .find(|n| n.role == SemanticRole::Splitter)
+                .unwrap()
+                .id;
+            ui.element(id).unwrap().bounds
+        };
+        let before = splitter(&ui);
+        let from = [before.x + 4., 58.];
+        ui.pointer(&mut r, PointerEvent::Pressed(from)).unwrap();
+        ui.pointer(&mut r, PointerEvent::Moved([from[0] + 30., 58.]))
+            .unwrap();
+        show(&mut r, &mut ui);
+        ui.pointer(&mut r, PointerEvent::Released([from[0] + 30., 58.]))
+            .unwrap();
+        show(&mut r, &mut ui);
+        assert!((splitter(&ui).x - before.x - 30.).abs() < 0.1);
+        // Dragging the bar scrolls, and its keys do.
+        let x = bar.x + bar.width * 0.5;
+        ui.pointer(&mut r, PointerEvent::Pressed([x, 10.])).unwrap();
+        ui.pointer(&mut r, PointerEvent::Moved([x, 59.])).unwrap();
+        ui.pointer(&mut r, PointerEvent::Released([x, 59.]))
+            .unwrap();
+        show(&mut r, &mut ui);
+        assert_eq!(viewport(&ui).scroll_offset, [0., 20.]);
+        ui.key(
+            &mut r,
+            KeyEvent {
+                key: KeyboardKey::Home,
+                physical_key: Default::default(),
+                modifiers: Modifiers::default(),
+                pressed: true,
+                repeat: false,
+            },
+        )
+        .unwrap();
+        show(&mut r, &mut ui);
+        assert_eq!(viewport(&ui).scroll_offset, [0., 0.]);
+        // A header drag reaches the pane under an overlay bar. A classic bar has no
+        // pane under it.
+        start(&mut r, &mut ui, "left");
+        ui.pointer(&mut r, PointerEvent::Moved([x, 50.])).unwrap();
+        let preview = ui.dock_drag().unwrap().preview;
+        assert_eq!(preview.is_some(), style == ScrollbarStyle::Overlay);
+        let beside = [viewport(&ui).bounds.width - 10., 50.];
+        let preview = move_to(&mut r, &mut ui, beside);
+        let DockDropTarget::Split { group, side, .. } = preview.target else {
+            panic!("{preview:?}");
+        };
+        assert_eq!(side, DockSide::Right);
+        assert_ne!(group, left);
+        ui.pointer(&mut r, PointerEvent::Released(beside)).unwrap();
+        show(&mut r, &mut ui);
+        assert_eq!(
+            r.update(|cx| e.read(cx).tree.group_for(&key("right"))),
+            Some(group)
+        );
+        // Growing again removes the bar, from focus traversal too.
+        ui.prepare(&mut r, [640., 200.], &mut Measure).unwrap();
+        assert_eq!(bars(&ui), [None, None]);
+        for _ in 0..12 {
+            ui.focus_next(false);
+            let focused = ui.focused_element().unwrap();
+            assert_ne!(ui.element(focused).unwrap().kind, ElementType::Scrollbar);
+        }
+    }
 }

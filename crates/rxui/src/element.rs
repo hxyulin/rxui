@@ -254,6 +254,8 @@ impl ElementKind {
                     handle,
                     axis,
                     min_thumb,
+                    // Decides layout, which is compared after it is computed.
+                    overflow: _,
                 } = &**a;
                 handle.id() == b.handle.id() && *axis == b.axis && *min_thumb == b.min_thumb
             }

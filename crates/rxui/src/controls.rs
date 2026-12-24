@@ -118,6 +118,30 @@ pub(crate) struct ScrollbarProps {
     pub handle: ScrollHandle,
     pub axis: Axis,
     pub min_thumb: f32,
+    /// Takes part in layout only while its viewport overflows.
+    pub overflow: Option<Overflow>,
+}
+/// When a viewport between bars overflows, from sizes known before layout. Bars that
+/// followed the laid-out scroll range could flip back and forth, because their own
+/// gutters change it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Overflow {
+    /// Smallest content size.
+    pub content: [f32; 2],
+    /// Space a bar takes from the other axis; zero for overlay bars.
+    pub gutter: f32,
+}
+impl Overflow {
+    /// Whether each axis needs a bar when viewport and gutters share `size`.
+    pub fn bars(&self, size: [f32; 2]) -> [bool; 2] {
+        // Rounding in layout must not show a bar.
+        let over = |axis: usize, other: bool| {
+            self.content[axis] > size[axis] - if other { self.gutter } else { 0. } + 0.01
+        };
+        let y = over(1, false);
+        let x = over(0, y);
+        [x, y || over(1, x)]
+    }
 }
 #[derive(Clone)]
 pub(crate) struct SplitterProps {
@@ -149,6 +173,7 @@ pub fn scrollbar(handle: ScrollHandle, axis: Axis) -> Element {
             handle,
             axis,
             min_thumb: 20.,
+            overflow: None,
         },
     )))
     .color(ThemeColor::TextMuted)
@@ -183,10 +208,31 @@ impl ScrollbarStyle {
             Self::Classic
         }
     }
-    fn default_thickness(self) -> f32 {
+    pub(crate) fn default_thickness(self) -> f32 {
         match self {
             Self::Classic => 12.,
             Self::Overlay => 8.,
+        }
+    }
+    /// Places a bar in the grid of its viewport, which is in the first cell. Overlay
+    /// bars share that cell, above the viewport, on a transparent track.
+    pub(crate) fn place(self, bar: Element, axis: Axis) -> Element {
+        let vertical = axis == Axis::Vertical;
+        let overlay = self == Self::Overlay;
+        let bar = bar.layout(|s| {
+            s.grid_column = line(if vertical && !overlay { 2 } else { 1 });
+            s.grid_row = line(if !vertical && !overlay { 2 } else { 1 });
+            if overlay && vertical {
+                s.justify_self = Some(AlignSelf::END);
+            } else if overlay {
+                s.align_self = Some(AlignSelf::END);
+            }
+        });
+        if overlay {
+            bar.z_index(1)
+                .paint_style(PaintStyle::new().no_background())
+        } else {
+            bar
         }
     }
 }
@@ -270,24 +316,6 @@ impl IntoElement for ScrollArea {
             self.style.default_thickness()
         };
         let overlay = self.style == ScrollbarStyle::Overlay;
-        // Overlay bars share the viewport's cell, above it, on a transparent track.
-        let place = |bar: Element, vertical: bool| {
-            let bar = bar.layout(|s| {
-                s.grid_column = line(if vertical && !overlay { 2 } else { 1 });
-                s.grid_row = line(if !vertical && !overlay { 2 } else { 1 });
-                if overlay && vertical {
-                    s.justify_self = Some(AlignSelf::END);
-                } else if overlay {
-                    s.align_self = Some(AlignSelf::END);
-                }
-            });
-            if overlay {
-                bar.z_index(1)
-                    .paint_style(PaintStyle::new().no_background())
-            } else {
-                bar
-            }
-        };
         let mut viewport = column()
             .fill_width()
             .fill_height()
@@ -321,15 +349,15 @@ impl IntoElement for ScrollArea {
             })
             .child(viewport);
         if self.bars && y {
-            root = root.child(place(
+            root = root.child(self.style.place(
                 scrollbar(self.handle.clone(), Axis::Vertical).width(thickness),
-                true,
+                Axis::Vertical,
             ));
         }
         if self.bars && x {
-            root = root.child(place(
+            root = root.child(self.style.place(
                 scrollbar(self.handle.clone(), Axis::Horizontal).height(thickness),
-                false,
+                Axis::Horizontal,
             ));
         }
         root

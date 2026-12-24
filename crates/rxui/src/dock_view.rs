@@ -1,10 +1,11 @@
 //! Dock tree composition using existing controlled tabs and split controls.
 use crate::{
-    DockEvent, DockNode, DockTree, Element, IntoElement, Key, Listener, ResizeEvent, TabActivation,
-    TabCloseEvent, TabContentPolicy, TabSelectEvent, dock::DockNodeId, split_column, split_row,
-    stack, tab, tabs,
+    Axis, DockEvent, DockNode, DockTree, Element, IntoElement, Key, Listener, ResizeEvent,
+    ScrollHandle, ScrollbarStyle, TabActivation, TabCloseEvent, TabContentPolicy, TabSelectEvent,
+    column, controls::Overflow, dock::DockNodeId, element::ElementKind, scrollbar, split_column,
+    split_row, stack, tab, tabs,
 };
-use taffy::prelude::{AlignItems, JustifyItems, TaffyAuto, fr, length, minmax};
+use taffy::prelude::{AlignItems, JustifyItems, TaffyAuto, auto, fr, length, line, minmax};
 
 /// Request to open an application-provided menu for a dock header.
 #[derive(Clone, Debug)]
@@ -135,32 +136,38 @@ pub struct Dock {
     listener: Option<Listener<DockEvent>>,
     policy: TabContentPolicy,
     activation: TabActivation,
+    handle: ScrollHandle,
+    bars: ScrollbarStyle,
     props: Properties,
 }
 /// Composes an application-owned tree with content supplied by stable panel key.
 /// Default panes have 96-unit minima and 8-unit dividers. Header dragging is enabled
 /// with an event listener and a 6-unit movement threshold. The dock fills its bounded
-/// parent. Below [`Dock::min_size`], panes keep their minima and the dock scrolls.
+/// parent. Below [`Dock::min_size`], panes keep their minima and the dock scrolls, with
+/// a scrollbar on each axis that overflows.
 pub fn dock(tree: &DockTree, mut resolve: impl FnMut(&Key) -> DockPanel) -> Dock {
     Dock {
-        root: stack()
+        root: column()
             .fill_width()
             .fill_height()
             .flex_grow(1.)
+            .flex_shrink(1.)
             .flex_basis(0.)
             .min_width(0.)
             .min_height(0.)
-            .scroll()
+            .clip()
             .layout(|s| {
-                s.grid_template_rows = vec![minmax(length(0.), fr(1.))];
-                s.grid_template_columns = vec![minmax(length(0.), fr(1.))];
-                s.align_items = AlignItems::STRETCH;
-                s.justify_items = JustifyItems::STRETCH;
+                s.display = taffy::Display::Grid;
+                // The second track of each axis is the gutter of a bar, if one shows.
+                s.grid_template_rows = vec![minmax(length(0.), fr(1.)), auto()];
+                s.grid_template_columns = vec![minmax(length(0.), fr(1.)), auto()];
             }),
         composition: Some(Composition::resolve(tree.root(), &mut resolve)),
         listener: None,
         policy: TabContentPolicy::KeepMounted,
         activation: TabActivation::Automatic,
+        handle: ScrollHandle::new(),
+        bars: ScrollbarStyle::platform(),
         props: Properties {
             surface: None,
             transfer_scope: None,
@@ -291,6 +298,18 @@ impl Dock {
     /// Nonfinite/negative values are rejected during Ui preparation.
     pub fn min_pane_size(mut self, width: f32, height: f32) -> Self {
         self.props.min_pane_size = [width, height];
+        self
+    }
+    /// How the dock places the scrollbars it shows when it is smaller than
+    /// [`Self::min_size`]; [`ScrollbarStyle::platform`] by default. A classic bar takes
+    /// its gutter only while it shows.
+    pub fn scrollbar_style(mut self, style: ScrollbarStyle) -> Self {
+        self.bars = style;
+        self
+    }
+    /// Uses an application-owned reference to the dock's scroll viewport.
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.handle = handle;
         self
     }
     /// Smallest size that shows every pane at its minimum: the pane minima and
@@ -474,7 +493,44 @@ impl IntoElement for Dock {
         self.props.listener = self.listener;
         self.root.input.get_or_insert_with(Default::default).dock =
             Some(Box::new(Metadata::Root(self.props)));
-        // Fills the viewport, or overflows it and scrolls.
-        self.root.child(content.min_width(width).min_height(height))
+        // The content fills the viewport, or overflows it and scrolls.
+        let viewport = stack()
+            .key("viewport")
+            .fill_width()
+            .fill_height()
+            .min_width(0.)
+            .min_height(0.)
+            .scroll()
+            .scroll_handle(self.handle.clone())
+            .layout(|s| {
+                s.grid_row = line(1);
+                s.grid_column = line(1);
+                s.grid_template_rows = vec![minmax(length(0.), fr(1.))];
+                s.grid_template_columns = vec![minmax(length(0.), fr(1.))];
+                s.align_items = AlignItems::STRETCH;
+                s.justify_items = JustifyItems::STRETCH;
+            })
+            .child(content.min_width(width).min_height(height));
+        let thickness = self.bars.default_thickness();
+        let overflow = Overflow {
+            content: [width, height],
+            gutter: match self.bars {
+                ScrollbarStyle::Classic => thickness,
+                ScrollbarStyle::Overlay => 0.,
+            },
+        };
+        let bar = |axis: Axis| {
+            let bar = scrollbar(self.handle.clone(), axis);
+            let mut bar = match axis {
+                Axis::Horizontal => bar.key("horizontal").height(thickness),
+                Axis::Vertical => bar.key("vertical").width(thickness),
+            };
+            if let ElementKind::Scrollbar(props) = &mut bar.kind {
+                props.overflow = Some(overflow);
+            }
+            self.bars.place(bar, axis)
+        };
+        let bars = [bar(Axis::Vertical), bar(Axis::Horizontal)];
+        self.root.child(viewport).children(bars)
     }
 }

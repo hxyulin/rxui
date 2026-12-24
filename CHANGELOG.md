@@ -20,6 +20,9 @@ version may contain breaking changes. The independently versioned
   and scrolling near the edge of a scroll area.
 - A dock header dragged near an edge scrolls an overflowing header strip, or a dock
   smaller than its panes, and the drop target follows.
+- A dock smaller than its panes shows a scrollbar on each axis that overflows.
+  `Dock::scrollbar_style` chooses the style and `Dock::scroll_handle` binds the
+  viewport.
 - `PointerButton::Back` and `PointerButton::Forward`.
 - Expand and Collapse accessibility actions on every activatable element with an
   expanded state, including selects, comboboxes and disclosures.
@@ -106,6 +109,8 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- **Breaking:** the scroll viewport of a dock is now a child of its root element. Use
+  `Dock::scroll_handle` instead of `scroll_handle` on the converted element.
 - A window draws no frame if nothing in it looks different, such as after an update to
   hidden state. `Application::frame_submitted` does not run for such an update.
   `AppContext::request_redraw` always draws, and so do applications with a

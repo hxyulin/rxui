@@ -741,6 +741,9 @@ pub(crate) struct Node {
     pub(crate) bounds: Bounds,
     pub(crate) content_bounds: Bounds,
     pub(crate) visible: bool,
+    /// Left out of layout as if its style were `Display::None`: a scrollbar whose
+    /// viewport does not overflow.
+    collapsed: bool,
     needs_evaluation: bool,
     ancestors: Vec<crate::EntityId>,
     text_revision: u64,
@@ -805,6 +808,10 @@ impl Node {
             ],
         };
         self.rounded_clips.iter().copied().chain([clip]).collect()
+    }
+    /// Whether the node itself has no box.
+    fn undisplayed(&self) -> bool {
+        self.collapsed || self.element.style.display == Display::None
     }
     fn is_overlay(&self) -> bool {
         (self.element.input.as_ref()).is_some_and(|input| input.overlay.is_some())
@@ -1135,6 +1142,8 @@ pub struct Ui {
     /// Containers, whose content is built after their size is known. A container is
     /// always listed after the containers around it.
     container_nodes: Vec<ElementId>,
+    /// Scrollbars laid out only while their viewport overflows.
+    overflow_bars: Vec<ElementId>,
     editor_nodes: Vec<ElementId>,
     editing_restore_nodes: Vec<ElementId>,
     editing_commands: std::rc::Rc<std::cell::RefCell<Vec<editing_transfer::CaptureCommand>>>,
@@ -1220,6 +1229,7 @@ impl Ui {
             active_views: Vec::new(),
             component_nodes: Vec::new(),
             container_nodes: Vec::new(),
+            overflow_bars: Vec::new(),
             editor_nodes: Vec::new(),
             editing_restore_nodes: Vec::new(),
             editing_commands: Default::default(),
@@ -1617,8 +1627,62 @@ impl Ui {
         self.needs_evaluation = false;
         Ok(())
     }
-    /// Lays out the root and every overlay whose layout is stale, or all of them.
+    /// Lays out the root and every overlay whose layout is stale, or all of them, with
+    /// the scrollbars that the resulting sizes need.
     fn layout_roots(
+        &mut self,
+        root: ElementId,
+        viewport: [f32; 2],
+        all: bool,
+        measurer: &mut impl TextMeasure,
+    ) -> Result<LaidOut, UiError> {
+        let mut laid_out = self.layout_stale_roots(root, viewport, all, measurer)?;
+        let mut pass = laid_out;
+        // Each pass settles at least the outermost of nested viewports.
+        while pass.any() && self.update_overflow_bars()? {
+            pass = self.layout_stale_roots(root, viewport, false, measurer)?;
+            laid_out.root |= pass.root;
+            laid_out.overlay |= pass.overlay;
+        }
+        Ok(laid_out)
+    }
+    /// Shows and hides overflow scrollbars for the sizes just laid out. Returns whether
+    /// that made a layout stale.
+    fn update_overflow_bars(&mut self) -> Result<bool, UiError> {
+        self.overflow_bars.retain(|id| self.nodes.contains_key(id));
+        let mut changed = false;
+        for &id in &self.overflow_bars {
+            let node = &self.nodes[&id];
+            let (ElementKind::Scrollbar(bar), Some(parent)) = (&node.element.kind, node.parent)
+            else {
+                continue;
+            };
+            let Some(overflow) = bar.overflow else {
+                continue;
+            };
+            let layout = self.taffy.layout(self.nodes[&parent].layout)?;
+            let size = [layout.content_box_width(), layout.content_box_height()];
+            // Hidden, such as in an inactive tab. It keeps its bars until shown.
+            if size[0] <= 0. || size[1] <= 0. {
+                continue;
+            }
+            let collapsed = !overflow.bars(size)[bar.axis.index()];
+            if collapsed == node.collapsed {
+                continue;
+            }
+            let mut style = self.taffy.style(node.layout)?.clone();
+            style.display = if collapsed {
+                Display::None
+            } else {
+                node.element.style.display
+            };
+            self.taffy.set_style(node.layout, style)?;
+            self.nodes.get_mut(&id).unwrap().collapsed = collapsed;
+            changed = true;
+        }
+        Ok(changed)
+    }
+    fn layout_stale_roots(
         &mut self,
         root: ElementId,
         viewport: [f32; 2],
@@ -1925,9 +1989,7 @@ impl Ui {
     }
     fn button_labels(&self, id: ElementId, labels: &mut Vec<String>) {
         let node = &self.nodes[&id];
-        if node.element.style.display == Display::None
-            || node.element.semantics.as_ref().is_some_and(|s| s.hidden)
-        {
+        if node.undisplayed() || node.element.semantics.as_ref().is_some_and(|s| s.hidden) {
             return;
         }
         if let ElementKind::Label(text) = &node.element.kind {
@@ -2187,6 +2249,11 @@ impl Ui {
             if element.scroll_handle.is_some() {
                 self.scroll_handle_nodes.push(id);
             }
+            let collapsed =
+                matches!(&element.kind, ElementKind::Scrollbar(p) if p.overflow.is_some());
+            if collapsed {
+                self.overflow_bars.push(id);
+            }
             self.style_roots.insert(id);
             self.opacity_count += usize::from(element.opacity < 1.);
             self.nodes.insert(
@@ -2200,6 +2267,7 @@ impl Ui {
                     bounds: Bounds::default(),
                     content_bounds: Bounds::default(),
                     visible: false,
+                    collapsed,
                     needs_evaluation: true,
                     ancestors,
                     text_revision: 1,
@@ -2555,6 +2623,9 @@ impl Ui {
             {
                 layout.flex_shrink = 1.;
             }
+            if node.collapsed {
+                layout.display = Display::None;
+            }
             Some(layout)
         } else {
             None
@@ -2772,7 +2843,7 @@ impl Ui {
             node.rounded_clips = rounded_clips.clone();
         }
         let layout = self.taffy.layout(node.layout)?;
-        let visible = visible && node.element.style.display != Display::None;
+        let visible = visible && !node.undisplayed();
         let bounds = Bounds {
             x: origin[0] + layout.location.x,
             y: origin[1] + layout.location.y,
@@ -3141,7 +3212,7 @@ impl Ui {
         let mut current = Some(id);
         while let Some(id) = current {
             let node = &self.nodes[&id];
-            if node.element.style.display == Display::None {
+            if node.undisplayed() {
                 return false;
             }
             current = node.parent;
@@ -4637,8 +4708,7 @@ impl Ui {
     }
     /// Whether this element removes its whole subtree from the semantic tree.
     fn hides_semantics(node: &Node) -> bool {
-        node.element.style.display == Display::None
-            || node.element.semantics.as_ref().is_some_and(|p| p.hidden)
+        node.undisplayed() || node.element.semantics.as_ref().is_some_and(|p| p.hidden)
     }
     /// Identities `semantics` yields, in the same order, in one tree walk.
     #[cfg(feature = "accessibility")]

@@ -112,7 +112,7 @@ impl Ui {
         let mut current = Some(id);
         while let Some(id) = current {
             let n = &self.nodes[&id];
-            if n.element.style.display == Display::None {
+            if n.undisplayed() {
                 return false;
             }
             current = n.parent;

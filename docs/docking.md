@@ -115,9 +115,17 @@ a panel's own content first and then the dock. Keyboard focus and accepted drops
 reveal their target. Dividers, header drags and drop zones use the scrolled positions,
 and a drop zone covers only the visible part of its pane. Scrolling during a header
 drag brings other panes under the pointer, and a drag held
-[near an edge](#scrolling-during-a-drag) scrolls by itself. The dock shows no scrollbars. Its root element is the scroll viewport, so
-`dock.into_element().scroll_handle(handle)` binds a `ScrollHandle` to add a
-`scrollbar` or to scroll from code. Invalid minima/thickness produce `UiError::InvalidDockConfiguration`
+[near an edge](#scrolling-during-a-drag) scrolls by itself.
+
+Each axis that overflows shows a [scrollbar](interaction.md). The bar disappears when
+the panes fit, and a dock that fits has no gutter. The style is
+`ScrollbarStyle::platform()`: overlay bars on macOS, which also let a dragged header
+drop on the pane under them, and classic bars with a gutter elsewhere.
+`.scrollbar_style(style)` chooses one. A gutter can make the other axis overflow, and
+then both bars show. `.scroll_handle(handle)` binds a `ScrollHandle` to the viewport to
+scroll from code.
+
+Invalid minima/thickness produce `UiError::InvalidDockConfiguration`
 during preparation, including for a single-group tree; the description can be
 corrected and retried. Root sizing and full Taffy customization are available.
 
