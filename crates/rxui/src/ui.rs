@@ -3957,6 +3957,20 @@ impl Ui {
             _ => Ok(false),
         }
     }
+    /// Whether [`Self::activate_focused`] has something to activate.
+    #[cfg(feature = "web")]
+    pub(crate) fn can_activate_focused(&self) -> bool {
+        self.focused.is_some_and(|id| {
+            self.enabled(id)
+                && matches!(
+                    self.nodes[&id].element.kind,
+                    ElementKind::Button {
+                        listener: Some(_),
+                        ..
+                    }
+                )
+        })
+    }
     fn change_focus(&mut self, next: Option<ElementId>) {
         if self.focused != next {
             // Outside preparation, only host input moves focus.

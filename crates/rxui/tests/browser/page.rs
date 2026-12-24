@@ -16,6 +16,8 @@ mod page {
     use wasm_bindgen::{JsCast, JsError, prelude::wasm_bindgen};
 
     struct Page {
+        /// Shows only the first input.
+        single: bool,
         first: String,
         second: String,
         keys: u32,
@@ -29,7 +31,7 @@ mod page {
         fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
             self.dark.set(cx.theme() == Theme::dark());
             // The script clicks in the middle of these rows, which are 40 px apart.
-            column()
+            let column = column()
                 .fill_width()
                 .padding(10.)
                 .gap(10.)
@@ -42,7 +44,11 @@ mod page {
                         .on_change(cx.listener(|page, event: &TextChangeEvent, _| {
                             page.first = event.value.clone();
                         })),
-                )
+                );
+            if self.single {
+                return column;
+            }
+            column
                 .child(
                     text_input(self.second.clone())
                         .key("second")
@@ -85,6 +91,11 @@ mod page {
                         .height(30.)
                         .on_click(cx.listener(|_, _, _| focus_outside())),
                 )
+                .child(
+                    label("Text that can be selected")
+                        .selectable(true)
+                        .height(30.),
+                )
                 .child(label(format!("Tasks: {} {}", self.shared, self.local)))
         }
     }
@@ -112,12 +123,13 @@ mod page {
     }
 
     #[wasm_bindgen]
-    pub async fn mount() -> Result<(), JsError> {
+    pub async fn mount(single: bool) -> Result<(), JsError> {
         rxui::web::log_panics();
         let app = WebCanvas::new("rxui")
             .font(include_bytes!("../fonts/SourceSans3-Regular.otf").as_slice())
             .mount(|cx| {
                 cx.new(|_| Page {
+                    single,
                     first: "first text".into(),
                     second: "second".into(),
                     keys: 0,
@@ -155,6 +167,11 @@ mod page {
     #[wasm_bindgen]
     pub fn leave_in_update() -> Result<(), JsError> {
         update(|_, _| focus_outside())
+    }
+    /// Asks for the clipboard and cancels before the answer.
+    #[wasm_bindgen]
+    pub fn cancel_paste() -> Result<(), JsError> {
+        update(|_, cx| drop(cx.request_clipboard_text()))
     }
     #[wasm_bindgen]
     pub fn choose_light() -> Result<(), JsError> {

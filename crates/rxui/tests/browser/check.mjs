@@ -54,11 +54,13 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 /** Runs in the page before its scripts: counts what the host does and can make it fail. */
 function instrument({ adapter }) {
   const seen = {
-    frameTime: 0, draws: [], devices: [], deviceTime: 0, contexts: [], pastes: 0,
+    frameTime: 0, draws: [], devices: [], deviceTime: 0, contexts: [], pastes: 0, kept: null,
     adapter, killNext: 0, loseInNextShader: false, webgl: null,
   };
   window.seen = seen;
   addEventListener("paste", () => seen.pastes++);
+  // The host has seen the key before it gets here.
+  addEventListener("keydown", (event) => { seen.kept = event.defaultPrevented; });
   const wrap = (type, name, make) => {
     if (type) type.prototype[name] = make(type.prototype[name]);
   };
@@ -108,7 +110,7 @@ function instrument({ adapter }) {
   });
 }
 
-const FIRST = 0, SECOND = 1, TASKS = 2, FOCUS_SECOND = 3, LEAVE = 4;
+const FIRST = 0, SECOND = 1, TASKS = 2, FOCUS_SECOND = 3, LEAVE = 4, LABEL = 5;
 
 /** One page with a mounted view, and what the checks do with it. */
 class Check {
@@ -142,6 +144,20 @@ class Check {
       }
       await this.pause(20);
     }
+  }
+  /** Holds a key for a press and three repeats. */
+  async hold(key) {
+    for (let i = 0; i < 4; i++) await this.page.keyboard.down(key);
+    await this.page.keyboard.up(key);
+  }
+  /** Checks whether the view keeps a key from the browser. */
+  async keeps(key, kept) {
+    await this.press(key);
+    equal(`${key} kept from the browser`, await this.run(() => seen.kept), kept);
+  }
+  async focusInView() {
+    const id = await this.run(() => document.activeElement.id);
+    if (id === "outside" || id === "after") throw new Error(`the focus moved to "${id}"`);
   }
   /** Checks that nothing changes the state for a moment. */
   async stays(values) {
@@ -303,6 +319,48 @@ const cases = [
       await t.works(text);
     }
   }],
+  ["held Tab and Space stay in the view", async (t) => {
+    await t.click(FIRST);
+    await t.hold("Tab");
+    await t.focusInView();
+    await t.click(TASKS);
+    await t.expect({ shared: 1 });
+    await t.hold("Space");
+    await t.expect({ shared: 2 });
+    await t.stays({ shared: 2 });
+    equal("scroll position", await t.run(() => scrollY), 0);
+  }],
+  ["Tab stays in a view with one control", async (t) => {
+    await t.click(FIRST);
+    for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+      await t.press(key);
+      await t.focusInView();
+    }
+    await t.works("first text");
+  }, { hash: "#single" }],
+  ["read-only text leaves the page its keys", async (t) => {
+    await t.click(LABEL);
+    for (const key of ["Escape", "Backspace", "Enter", "x"]) await t.keeps(key, false);
+    await t.keeps("ControlOrMeta+a", true);
+    // Chromium ignores keys that scroll until a new page has settled.
+    await t.pause(500);
+    for (const key of ["Space", "PageDown"]) {
+      await t.run(() => scrollTo(0, 0));
+      // Clicks on another row in between, or two fast clicks would select a word.
+      await t.click(FIRST);
+      await t.click(LABEL);
+      await t.press(key);
+      await t.until(`${key} scrolls the page`, () => scrollY > 0);
+    }
+  }],
+  ["cancelled clipboard request", async (t) => {
+    await t.run(() => {
+      navigator.clipboard.readText = () => Promise.reject(new Error("refused by the check"));
+      page.cancel_paste();
+    });
+    // The browser reports an unhandled rejection a little later.
+    await t.pause(200);
+  }],
   ["theme", async (t) => {
     await t.expect({ theme: "light" });
     const time = await t.now();
@@ -401,7 +459,7 @@ let failed = 0;
 async function check([name, steps, { adapter = true, clipboard, errors = [], hash = "" } = {}]) {
   const started = Date.now();
   const context = await browser.newContext({
-    viewport: { width: 500, height: 340 },
+    viewport: { width: 500, height: 400 },
     colorScheme: "light",
     permissions: clipboard ? ["clipboard-read", "clipboard-write"] : [],
   });

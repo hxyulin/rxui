@@ -360,8 +360,10 @@ fn route_key(
         return Ok((result, false));
     }
     let mut caret = false;
-    let acted = if key.key == KeyboardKey::Tab {
-        !key.repeat && ui.focus_next(key.modifiers.shift)
+    let used = if key.key == KeyboardKey::Tab {
+        // A held Tab moves once, but its repeats must not move the page's focus either.
+        result.changed |= !key.repeat && ui.focus_next(key.modifiers.shift);
+        ui.focused_element().is_some()
     } else if let Some(id) = standard_shortcut(key, mac) {
         let unhandled = ui.dispatch_command_id(runtime, id)? == CommandStatus::Unhandled;
         if unhandled
@@ -371,32 +373,71 @@ fn route_key(
             ui.native_text_input(runtime, edit, measure)?;
             caret = true;
         }
-        !unhandled || ui.has_text_focus() || ui.focused_text_client().is_some()
+        let selects = id == CommandId::of::<crate::standard_commands::SelectAll>();
+        !unhandled || ui.accepts_text_input() || selects && ui.has_text_focus()
     } else if ui.has_text_focus() {
         match text_edit(key, mac) {
             Some(edit) => {
-                ui.text_input(runtime, edit, measure)?;
                 caret = true;
-                true
+                edit_text(ui, runtime, measure, edit)?
             }
             None => false,
         }
     } else if ui.focused_text_client().is_some() {
         match text_edit(key, mac) {
-            Some(edit @ (TextInputEvent::Insert(_) | TextInputEvent::CancelComposition)) => {
+            Some(edit @ TextInputEvent::Insert(_)) => {
                 ui.text_input(runtime, edit, measure)?;
                 true
             }
+            // Nothing changes without a composition, and then the page may want the key.
+            Some(edit @ TextInputEvent::CancelComposition) => {
+                ui.text_input(runtime, edit, measure)?
+            }
             _ => false,
         }
-    } else if !key.repeat && matches!(key.key, KeyboardKey::Enter | KeyboardKey::Space) {
-        ui.activate_focused(runtime)?
+    } else if matches!(key.key, KeyboardKey::Enter | KeyboardKey::Space)
+        && ui.can_activate_focused()
+    {
+        // A held key activates once, but its repeats must not scroll the page.
+        if !key.repeat {
+            ui.activate_focused(runtime)?;
+        }
+        true
     } else {
         false
     };
-    result.changed |= acted;
-    result.default_prevented |= acted;
+    result.changed |= used;
+    result.default_prevented |= used;
     Ok((result, caret))
+}
+
+/// Applies the edit of a key press to the focused text. Returns whether the text has a use for
+/// the key; the browser gets the others, such as Space in read-only text, which scrolls.
+fn edit_text(
+    ui: &mut Ui,
+    runtime: &mut Runtime,
+    measure: &mut impl TextMeasure,
+    edit: TextInputEvent,
+) -> Result<bool, UiError> {
+    let id = ui.focused_element();
+    let before = id.and_then(|id| ui.text_input_info(id));
+    let editable = ui.accepts_text_input();
+    let kind = edit.clone();
+    let done = ui.text_input(runtime, edit, measure)?;
+    Ok(match kind {
+        TextInputEvent::CancelComposition => before.is_some_and(|b| b.preedit_range.is_some()),
+        _ if editable => true,
+        TextInputEvent::Move { extend, .. } => {
+            // A selectable label has no caret, so only a change of its selection shows. An
+            // input shows its caret after each edit.
+            let caret = id.and_then(|id| ui.text_input_info(id));
+            extend
+                || before.is_some_and(|b| !b.selection.is_collapsed())
+                || caret.is_some_and(|i| i.caret_visible)
+        }
+        // Read-only inputs still submit with Enter.
+        _ => done,
+    })
 }
 
 /// The edit that a standard command makes to the focused text. Copy and Cut need the
@@ -496,6 +537,12 @@ fn text_edit(event: &KeyEvent, mac: bool) -> Option<TextInputEvent> {
         })
     };
     match &event.key {
+        // Back, forward and the home page of browsers outside Apple systems.
+        KeyboardKey::ArrowLeft | KeyboardKey::ArrowRight | KeyboardKey::Home
+            if !mac && modifiers.alt && !modifiers.control =>
+        {
+            None
+        }
         KeyboardKey::ArrowLeft | KeyboardKey::ArrowRight => {
             let right = event.key == KeyboardKey::ArrowRight;
             movement(match (mac && primary, word, right) {
@@ -531,7 +578,7 @@ fn text_edit(event: &KeyEvent, mac: bool) -> Option<TextInputEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FixedMeasure, prelude::*};
+    use crate::{FixedMeasure, PointerEvent, prelude::*};
 
     fn press(key: &str, modifiers: Modifiers) -> KeyEvent {
         KeyEvent {
@@ -731,6 +778,158 @@ mod tests {
         assert_eq!(page.value(), "hello");
     }
 
+    /// Text that cannot change, or buttons, for keys that the page may want.
+    struct Controls {
+        label: bool,
+        buttons: usize,
+        clicks: usize,
+    }
+    impl View for Controls {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .children(self.label.then(|| label("read only").selectable(true)))
+                .children((0..self.buttons).map(|index| {
+                    button("Add")
+                        .key(index)
+                        .on_click(cx.listener(|this, _, _| this.clicks += 1))
+                }))
+        }
+    }
+    /// Presses keys, as on Windows and Linux, while the first control has the focus, if any.
+    struct Keys {
+        runtime: Runtime,
+        ui: Ui,
+        root: Entity<Controls>,
+    }
+    impl Keys {
+        fn new(label: bool, buttons: usize) -> Self {
+            let mut runtime = Runtime::new();
+            let root = runtime.update(|cx| {
+                cx.new(|_| Controls {
+                    label,
+                    buttons,
+                    clicks: 0,
+                })
+            });
+            let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+            ui.prepare(&mut runtime, [200., 100.], &mut FixedMeasure)
+                .unwrap();
+            if label {
+                // Tab skips labels. A click puts the caret at the start.
+                for event in [
+                    PointerEvent::Pressed([0., 5.]),
+                    PointerEvent::Released([0., 5.]),
+                ] {
+                    ui.pointer(&mut runtime, event).unwrap();
+                }
+            } else {
+                ui.focus_next(false);
+            }
+            Self { runtime, ui, root }
+        }
+        /// Whether the view keeps the key from the browser.
+        fn keeps(&mut self, key: &str, modifiers: Modifiers, repeat: bool) -> bool {
+            let key = KeyEvent {
+                repeat,
+                ..press(key, modifiers)
+            };
+            let (ui, runtime) = (&mut self.ui, &mut self.runtime);
+            ui.prepare(runtime, [200., 100.], &mut FixedMeasure)
+                .unwrap();
+            let (result, _) = route_key(ui, runtime, &mut FixedMeasure, &key, false).unwrap();
+            result.default_prevented
+        }
+        fn clicks(&mut self) -> usize {
+            self.runtime.update(|cx| self.root.read(cx).clicks)
+        }
+    }
+
+    #[test]
+    fn repeats_of_a_used_key_stay_in_the_view() {
+        let none = Modifiers::default();
+        let mut keys = Keys::new(false, 2);
+        let first = keys.ui.focused_element();
+        assert!(keys.keeps("Tab", none, false));
+        let second = keys.ui.focused_element();
+        assert!(second.is_some() && second != first);
+        assert!(keys.keeps("Tab", none, true));
+        assert_eq!(keys.ui.focused_element(), second);
+        for (index, key) in [" ", "Enter"].into_iter().enumerate() {
+            assert!(keys.keeps(key, none, false));
+            assert!(keys.keeps(key, none, true));
+            assert_eq!(keys.clicks(), index + 1);
+        }
+    }
+
+    #[test]
+    fn tab_stays_in_a_view_with_one_control_and_leaves_one_without() {
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let mut one = Keys::new(false, 1);
+        let mut none = Keys::new(false, 0);
+        for modifiers in [Modifiers::default(), shift] {
+            for repeat in [false, true] {
+                assert!(one.keeps("Tab", modifiers, repeat));
+                assert!(!none.keeps("Tab", modifiers, repeat));
+            }
+        }
+        // Nothing to activate, so Space can scroll the page.
+        assert!(!none.keeps(" ", Modifiers::default(), false));
+        assert!(!none.keeps(" ", Modifiers::default(), true));
+    }
+
+    #[test]
+    fn read_only_text_keeps_only_the_keys_that_select() {
+        let none = Modifiers::default();
+        let shift = Modifiers {
+            shift: true,
+            ..none
+        };
+        let control = Modifiers {
+            control: true,
+            ..none
+        };
+        let mut keys = Keys::new(true, 0);
+        assert!(keys.ui.has_text_focus() && !keys.ui.accepts_text_input());
+        for key in [
+            " ",
+            "x",
+            "Enter",
+            "Escape",
+            "Backspace",
+            "Delete",
+            "PageDown",
+            "ArrowDown",
+            "ArrowLeft",
+        ] {
+            assert!(!keys.keeps(key, none, false), "{key}");
+        }
+        assert!(!keys.keeps("z", control, false));
+        assert!(keys.keeps("ArrowRight", shift, false));
+        // This collapses the selection. The next press finds none.
+        assert!(keys.keeps("ArrowRight", none, false));
+        assert!(!keys.keeps("ArrowRight", none, false));
+        assert!(keys.keeps("a", control, false));
+    }
+
+    #[test]
+    fn escape_is_used_only_to_cancel_a_composition() {
+        let mut page = Page::new(false);
+        let escape = |page: &mut Page| page.press("Escape", Modifiers::default());
+        assert!(!escape(&mut page).default_prevented);
+        let preedit = TextInputEvent::Preedit {
+            text: "か".into(),
+            cursor: None,
+        };
+        page.ui
+            .text_input(&mut page.runtime, preedit, &mut FixedMeasure)
+            .unwrap();
+        assert!(escape(&mut page).default_prevented);
+        assert!(!escape(&mut page).default_prevented);
+    }
+
     #[test]
     fn a_paste_without_text_edits_nothing() {
         use crate::standard_commands::{Paste, Undo};
@@ -926,6 +1125,11 @@ mod tests {
         assert_eq!(text_edit(&press("r", control), false), None);
         assert_eq!(text_edit(&press("r", meta), true), None);
         assert_eq!(text_edit(&press("f", alt), false), None);
+        // Browser shortcuts, except on Apple systems.
+        for key in ["ArrowLeft", "ArrowRight", "Home"] {
+            assert_eq!(text_edit(&press(key, alt), false), None, "{key}");
+            assert!(text_edit(&press(key, alt), true).is_some(), "{key}");
+        }
         assert_eq!(
             text_edit(&press("ƒ", alt), true),
             Some(TextInputEvent::Insert("ƒ".into()))
