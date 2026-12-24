@@ -129,9 +129,11 @@
 
 mod buffer;
 mod distance_field;
+mod font_rules;
 mod interaction;
 mod layout;
 mod renderer;
+mod simple;
 mod span;
 mod style;
 mod system;
@@ -201,6 +203,9 @@ mod tests;
 
 #[cfg(test)]
 mod interaction_tests;
+
+#[cfg(test)]
+mod simple_tests;
 
 #[cfg(test)]
 mod viewport_tests;

@@ -2,6 +2,7 @@ use super::{
     FontFamily, FontId, TextAlign, TextDecoration, TextDecorationKind, TextError, TextFont,
     TextGlyph, TextLayout, TextLine, TextLineMetrics, TextShaping, TextSpan, TextStyle, TextSystem,
     TextWrap, cosmic,
+    simple::{self, Placement, SimpleText},
     span::{Segment, paragraph_attrs, segments, separate_features},
 };
 use crate::Rect;
@@ -36,7 +37,14 @@ pub struct TextBuffer {
     align: TextAlign,
     shaping: TextShaping,
     minimum_line_metrics: Option<TextLineMetrics>,
+    /// The shaped text if it needs no backend buffer.
+    simple: Option<SimpleText>,
     backend: cosmic::Buffer,
+    /// The fonts that the backend buffer used, and what it has missed since. It stays
+    /// behind while the text is simple.
+    backend_system: Option<(u64, u64)>,
+    backend_text_dirty: bool,
+    backend_dirty: bool,
     /// See [`Self::backend_wrap`].
     own_align: bool,
     evaluated_system: Option<(u64, u64)>,
@@ -78,6 +86,10 @@ impl TextBuffer {
             align: TextAlign::default(),
             shaping: TextShaping::default(),
             minimum_line_metrics: None,
+            simple: None,
+            backend_system: None,
+            backend_text_dirty: true,
+            backend_dirty: true,
             own_align: false,
             evaluated_system: None,
             text_dirty: true,
@@ -89,6 +101,10 @@ impl TextBuffer {
             viewport_cached: None,
             measured: Vec::new(),
         }
+    }
+    #[cfg(test)]
+    pub(super) fn is_simple(&self) -> bool {
+        self.simple.is_some()
     }
     #[cfg(test)]
     pub(super) fn has_full_snapshot(&self) -> bool {
@@ -177,6 +193,7 @@ impl TextBuffer {
         if self.shaping != shaping {
             self.shaping = shaping;
             self.evaluated_system = None;
+            self.backend_system = None;
             self.text_dirty = true;
             self.layout_dirty = true;
         }
@@ -297,6 +314,32 @@ impl TextBuffer {
         if system.backend.db().is_empty() && self.text.chars().any(|c| c != '\r' && c != '\n') {
             return Err(TextError::NoFonts);
         }
+        let reshape = self.text_dirty || self.evaluated_system != Some(source);
+        if reshape {
+            let old = self.simple.take();
+            if self.spans.is_empty() && self.shaping == TextShaping::Advanced {
+                self.simple = simple::shape(system, &self.text, &self.style, old);
+            }
+        }
+        self.backend_text_dirty |= reshape;
+        self.backend_dirty = true;
+        self.cached = None;
+        self.viewport_cached = None;
+        self.measured.clear();
+        self.evaluated_system = Some(source);
+        self.text_dirty = false;
+        self.layout_dirty = false;
+        if self.simple.is_none() {
+            self.prepare_backend(system);
+        }
+        Ok(())
+    }
+    /// Brings the backend buffer up to date with the content and style.
+    fn prepare_backend(&mut self, system: &mut TextSystem) {
+        if !self.backend_dirty {
+            return;
+        }
+        let source = (system.id, system.generation);
         self.backend.set_metrics(cosmic::Metrics::new(
             self.style.font_size,
             self.style.line_height,
@@ -307,7 +350,7 @@ impl TextBuffer {
         self.backend.set_wrap(wrap);
         // Shaping names a concrete monospace face; the snapshot keeps the caller's style.
         let mut style = std::borrow::Cow::Borrowed(&self.style);
-        if self.text_dirty || self.evaluated_system != Some(source) {
+        if self.backend_text_dirty || self.backend_system != Some(source) {
             self.segments = segments(self.text.len(), &self.style, &self.spans);
             if style.family == FontFamily::Monospace
                 && let Some((family, weight)) =
@@ -322,7 +365,7 @@ impl TextBuffer {
             }
             separate_features(&style, &mut self.segments, system.backend.db());
         }
-        if self.evaluated_system != Some(source) {
+        if self.backend_system != Some(source) {
             self.backend.set_text(
                 &self.text,
                 &style.attrs(),
@@ -339,7 +382,7 @@ impl TextBuffer {
                     &self.segments,
                 );
             }
-        } else if self.text_dirty {
+        } else if self.backend_text_dirty {
             update_paragraphs(
                 &mut self.backend,
                 &self.text,
@@ -348,19 +391,24 @@ impl TextBuffer {
                 self.shaping,
                 &self.segments,
             );
-        } else if changed {
+        } else {
             for line in &mut self.backend.lines {
                 line.set_align(self.align.backend());
             }
         }
-        self.cached = None;
-        self.viewport_cached = None;
-        self.measured.clear();
-        self.evaluated_system = Some(source);
-        self.text_dirty = false;
-        self.layout_dirty = false;
+        self.backend_system = Some(source);
+        self.backend_text_dirty = false;
+        self.backend_dirty = false;
         self.backend_layout_dirty = true;
-        Ok(())
+    }
+    fn placement(&self, width: Option<f32>) -> Placement<'_> {
+        Placement {
+            style: &self.style,
+            width,
+            wrap: self.wrap,
+            align: self.align,
+            minimum: self.minimum_line_metrics,
+        }
     }
     /// The wrapping and the width that the backend uses at a width.
     ///
@@ -379,6 +427,16 @@ impl TextBuffer {
         system: &mut TextSystem,
         visible: Option<Range<f32>>,
     ) -> Result<Arc<TextLayout>, TextError> {
+        if visible.is_none()
+            && let Some(simple) = &self.simple
+            && let Some(layout) = simple.layout(&self.text, &self.placement(self.width))
+        {
+            let layout = Arc::new(layout);
+            self.cached = Some(layout.clone());
+            self.last_layout_width = Some(self.width);
+            return Ok(layout);
+        }
+        self.prepare_backend(system);
         let options = SnapshotOptions {
             minimum: self.minimum_line_metrics,
             viewport: visible.clone(),
@@ -488,6 +546,12 @@ impl TextBuffer {
             return Ok(*unlimited);
         }
         profiling::scope!("rxui_draw::TextBuffer::measure");
+        let simple = self.simple.as_ref();
+        if let Some(measured) = simple.and_then(|s| s.measure(&self.placement(width))) {
+            self.remember(key, measured);
+            return Ok(measured);
+        }
+        self.prepare_backend(system);
         let tab_width = self.backend.tab_width();
         for line in &mut self.backend.lines {
             line.shape(&mut system.backend, tab_width);
@@ -534,12 +598,15 @@ impl TextBuffer {
                 );
             }
         }
+        let measured = (size, baseline.unwrap_or(metrics.line_height / 2.));
+        self.remember(key, measured);
+        Ok(measured)
+    }
+    fn remember(&mut self, width: Option<u32>, measured: LineMeasure) {
         if self.measured.len() == MEASURE_CACHE {
             self.measured.remove(0);
         }
-        let measured = (size, baseline.unwrap_or(metrics.line_height / 2.));
-        self.measured.push((key, measured));
-        Ok(measured)
+        self.measured.push((width, measured));
     }
     /// `[min_content, max_content]` widths: the narrowest width the wrap policy allows
     /// (the widest word, or widest glyph for [`TextWrap::WordOrGlyph`]) and the width
@@ -1050,7 +1117,7 @@ fn selected(viewport: &Option<Range<f32>>, top: f32, height: f32) -> bool {
         .is_none_or(|v| v.start < v.end && top < v.end && top + height > v.start)
 }
 
-fn adjusted_metrics(
+pub(super) fn adjusted_metrics(
     top: f32,
     baseline: f32,
     ascent: f32,

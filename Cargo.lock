@@ -2654,6 +2654,7 @@ dependencies = [
  "profiling",
  "rustc-hash 2.1.5",
  "swash",
+ "unicode-linebreak",
  "unicode-segmentation",
  "wgpu",
  "winit",

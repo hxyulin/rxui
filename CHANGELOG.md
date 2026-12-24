@@ -53,6 +53,12 @@ version may contain breaking changes. The independently versioned
   have moved, and skips the rest of the tree. With 400 labels of which one changes its
   width, preparing and drawing a frame offscreen takes 11% fewer instructions, and 16%
   fewer in nested boxes.
+- Short text in one style costs much less to measure and lay out. rxui-draw keeps the glyphs
+  and pair spacing of each font in a table, so most words no longer need the shaper. The
+  layouts are the same. With 400 labels that all change, preparing and drawing a frame
+  offscreen takes 53% fewer instructions with a fixed size and 47% fewer without. With five
+  words in each label it takes 63% fewer. See
+  [docs/fonts.md](docs/fonts.md#text-without-the-shaper) for what needs the shaper.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no

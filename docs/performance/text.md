@@ -122,3 +122,45 @@ unchanged (292–293 µs and 297–301 µs).
 - With accessibility active, each edit republishes the parent node and its list of
   paragraph runs, and a selection change rebuilds that list (45 µs at 5,000 lines).
   Runs are per paragraph, not per visual line, and carry no character geometry.
+
+## Short labels
+
+Recorded 2026-12-24 on macOS 27.2, Apple silicon, optimized build. These numbers describe
+the current code, unlike the report above. A frame changes all of 400 labels, then prepares,
+records and submits offscreen. The numbers are thousands of instructions per frame, before
+and after [text without the shaper](../fonts.md#text-without-the-shaper).
+
+| 400 labels | Font | Before | After |
+| --- | --- | ---: | ---: |
+| Number, fixed size | San Francisco | 25,714 | 11,978 |
+| Number, natural size | San Francisco | 36,311 | 19,062 |
+| Five words, natural size | San Francisco | 81,930 | 30,273 |
+| Number, natural size | Menlo | 33,748 | 25,375 |
+| Five words, natural size | Menlo | 72,423 | 56,237 |
+| Number, natural size | Helvetica Neue | 30,542 | 23,387 |
+| Five words, natural size | Helvetica Neue | 73,719 | 57,075 |
+
+When one of the 400 labels changes, a frame takes 2% fewer instructions.
+
+The table below uses the 182,792 lines of Rust and Markdown under `crates` and `docs` as
+labels. "Table only" is the share that needs no shaper once the table is warm. "No buffer"
+also counts lines where the shaper runs for single words. The rest uses cosmic-text as a
+whole. In every font, all lines had the same layout as with cosmic-text alone.
+
+| Font | Table only | No buffer |
+| --- | ---: | ---: |
+| San Francisco | 98.8% | 99.9% |
+| SF Mono, Noto Sans Mono, DejaVu Sans Mono | 99.9% | 99.9% |
+| Arial, Verdana, Tahoma, Times New Roman | 99.9% | 99.9% |
+| Source Sans 3 (the subset in the tests) | 96.6% | 99.9% |
+| Roboto, Noto Sans, DejaVu Sans | 93.3% | 99.9% |
+| JetBrains Mono | 66.5% | 96.3% |
+| Inter | 65.4% | 90.7% |
+| Fira Code | 63.4% | 95.6% |
+| Menlo, Helvetica Neue | 0% | 89.0% |
+
+Most of these lines are source code, whose operators form ligatures in Inter and the coding
+fonts. Of the 562 distinct texts in `label("…")` and similar calls, the table alone serves
+97.3% in Inter, 97.9% in JetBrains Mono and 91.1% in Fira Code.
+
+The first text in a font reads its rules. That usually took 0.02 to 0.6 ms.

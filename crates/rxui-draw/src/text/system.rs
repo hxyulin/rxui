@@ -51,6 +51,7 @@ pub struct TextSystem {
     pub(crate) id: u64,
     pub(crate) generation: u64,
     pub(crate) measure: MeasureScratch,
+    pub(super) simple: super::simple::SimpleFaces,
     monospace: Vec<(FaceRequest, Option<MonospaceFace>)>,
 }
 /// Weight, slope and width class asked of a family.
@@ -93,6 +94,7 @@ impl TextSystem {
             id: NEXT_SYSTEM.fetch_add(1, Ordering::Relaxed),
             generation: 0,
             measure: MeasureScratch::default(),
+            simple: Default::default(),
             monospace: Vec::new(),
         }
     }
@@ -167,6 +169,7 @@ impl TextSystem {
             return Vec::new();
         }
         self.backend = backend;
+        self.simple = Default::default();
         self.monospace.clear();
         self.generation += 1;
         accepted
