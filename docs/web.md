@@ -162,9 +162,9 @@ For deployment outside localhost, serve the page over HTTPS.
 
 The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,
 `codegen-units = 1` and `opt-level = "s"` in the release profile and run `wasm-opt -Os`
-on the output of `wasm-bindgen`. That gave 3.1 MB, or
-1.3 MB with gzip, when the example was 5.2 MB. Avoid
-`strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm features. See
+on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the example
+was 5.2 MB. Avoid `strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm
+features. See
 [build time and binary size](performance/build.md#browser).
 
 ## Browsers without WebGPU
