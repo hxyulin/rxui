@@ -99,17 +99,19 @@ driver also takes about 120 MB for some seconds after the first copy to the GPU.
 
 The three portable programs on a Ryzen 9 9950X3D with a GeForce RTX 5090, in a KDE session
 without a screen. All of them draw 60 frames per second. Each number is the median of three runs
-of three seconds, with the same versions.
+of three seconds. GPUI and Rune have the same versions as above. RXUI also ran at commit
+`1a91477`, which prepares and paints less when little changes. The macOS numbers above do not
+include that commit.
 
-| Millions of instructions per frame | RXUI | GPUI | Rune |
-| --- | ---: | ---: | ---: |
-| `one` | 3.4 | 2.2 | 4.2 |
-| `all` | 21.0 | 36.3 | 24.0 |
-| `one-resizes` | 4.4 | 2.4 | 4.2 |
-| `all-resize` | 48.3 | 42.6 | 48.7 |
+| Millions of instructions per frame | RXUI `1a91477` | RXUI 0.2.0 | GPUI | Rune |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 1.6 | 3.4 | 2.2 | 4.1 |
+| `all` | 19.5 | 21.0 | 36.3 | 24.0 |
+| `one-resizes` | 3.0 | 4.4 | 2.4 | 4.1 |
+| `all-resize` | 46.9 | 48.3 | 42.9 | 48.7 |
 
-RXUI does the least when all labels change and keep their size, because it does not lay out
-again. In the other modes GPUI does the least.
+RXUI at `1a91477` does the least when labels keep their size, because it does not lay out again.
+When labels resize, GPUI does the least.
 
 RXUI holds 45 MB of graphics memory, GPUI 62 MB and Rune 44 MB.
 
