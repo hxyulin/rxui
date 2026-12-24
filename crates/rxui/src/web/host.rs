@@ -1,17 +1,16 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
 use super::{
-    buffer_size, composing, css_cursor,
+    buffer_size, command_edit, composing, css_cursor,
     field::{Field, Holder, Mode, TextFocus},
-    logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button,
+    logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button, route_key,
     services::{Services, read_clipboard_text},
-    standard_shortcut, text_edit,
     theme::Themes,
     wheel_delta,
 };
 use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
     AppContext, ApplicationError, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId,
-    Entity, KeyEvent, KeyboardKey, Modifiers, PinchPhase, PointerButton, PointerButtons,
+    Entity, InputResult, KeyEvent, Modifiers, PinchPhase, PointerButton, PointerButtons,
     PointerEvent, Runtime, SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme,
     ThemeColor, Ui, UiError, UiPainter, View,
 };
@@ -871,17 +870,23 @@ impl Host {
         };
         let time = self.elapsed_ms();
         let mut tapped_text = false;
+        let used = |used| InputResult {
+            changed: used,
+            default_prevented: used,
+        };
         let handled = if needs_geometry(name) {
             state.prepare_input().and_then(|ready| match name {
                 // A release that cannot be routed ends the gesture without
                 // activating anything.
                 "pointerup" if !ready => {
                     self.release_capture();
-                    state.cancel_pointer()
+                    state.cancel_pointer().map(used)
                 }
-                _ if !ready => Ok(false),
-                "wheel" => state.wheel(event.unchecked_ref()),
-                "copy" | "cut" | "paste" => state.transfer(name, event.unchecked_ref(), time),
+                _ if !ready => Ok(used(false)),
+                "wheel" => state.wheel(event.unchecked_ref()).map(used),
+                "copy" | "cut" | "paste" => {
+                    state.transfer(name, event.unchecked_ref(), time).map(used)
+                }
                 "keydown" | "keyup" => {
                     state.key(event.unchecked_ref(), name == "keydown", self.mac, time)
                 }
@@ -903,7 +908,7 @@ impl Host {
                             && target.is_some()
                             && target == state.ui.focused_element();
                     }
-                    state.pointer(name, pointer, time)
+                    state.pointer(name, pointer, time).map(used)
                 }
             })
         } else {
@@ -921,12 +926,12 @@ impl Host {
                 }
                 _ => Ok(false),
             }
+            .map(used)
         };
-        let changed = matches!(handled, Ok(true));
         let schedule = handled.and_then(|handled| {
             // What the view used must not also scroll the page or replace the clipboard.
             // The field never takes pasted text or gives up its own.
-            if (handled || on_field && matches!(name, "cut" | "paste"))
+            if (handled.default_prevented || on_field && matches!(name, "cut" | "paste"))
                 && matches!(
                     name,
                     "wheel" | "keydown" | "keyup" | "copy" | "cut" | "paste"
@@ -934,7 +939,7 @@ impl Host {
             {
                 event.prevent_default();
             }
-            state.finish_input(changed)
+            state.finish_input(handled.changed)
         });
         drop(state);
         self.after_input(schedule)?;
@@ -1204,15 +1209,6 @@ impl State {
                 .map_err(UiError::from)?;
         self.schedule(again)
     }
-    /// Runs the view's handler of a standard command, or what the command does to the
-    /// focused text. Returns whether the browser should leave the shortcut alone.
-    fn command(&mut self, id: CommandId, time: f64) -> Result<bool, WebError> {
-        match self.ui.dispatch_command_id(&mut self.runtime, id)? {
-            CommandStatus::Unhandled => self.command_default(id, None, time)?,
-            _ => return Ok(true),
-        };
-        Ok(self.ui.has_text_focus() || self.ui.focused_text_client().is_some())
-    }
     /// What a standard command does to the focused text, as in the native host. `pasted` is
     /// the clipboard text for Paste. Returns whether it did something.
     fn command_default(
@@ -1221,7 +1217,7 @@ impl State {
         pasted: Option<String>,
         time: f64,
     ) -> Result<bool, WebError> {
-        use crate::standard_commands::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+        use crate::standard_commands::{Copy, Cut};
         if !self.ui.native_command_info(id).is_some_and(|i| i.enabled) {
             return Ok(false);
         }
@@ -1234,19 +1230,11 @@ impl State {
                 return Ok(true);
             }
             TextInputEvent::Insert(String::new())
-        } else if id == CommandId::of::<Paste>() {
-            let Some(text) = pasted else {
-                return Ok(false);
-            };
-            TextInputEvent::Paste(text)
-        } else if id == CommandId::of::<Undo>() {
-            TextInputEvent::Undo
-        } else if id == CommandId::of::<Redo>() {
-            TextInputEvent::Redo
-        } else if id == CommandId::of::<SelectAll>() {
-            TextInputEvent::SelectAll
         } else {
-            return Ok(false);
+            match command_edit(id, pasted) {
+                Some(edit) => edit,
+                None => return Ok(false),
+            }
         };
         self.ui
             .native_text_input(&mut self.runtime, input, &mut self.painter)?;
@@ -1461,12 +1449,12 @@ impl State {
         pressed: bool,
         mac: bool,
         time: f64,
-    ) -> Result<bool, WebError> {
+    ) -> Result<InputResult, WebError> {
         // Keys of a composition, including the Enter or Escape that ends it, belong to
         // the input method and reach no listener, shortcut or control. Software keyboards
         // send the same code for every key; their edits arrive through the text field.
         if composing(event.is_composing(), event.key_code()) {
-            return Ok(false);
+            return Ok(InputResult::default());
         }
         let key = KeyEvent {
             key: logical_key(&event.key()),
@@ -1480,39 +1468,16 @@ impl State {
                 event.meta_key(),
             ),
         };
-        let result = self.ui.key(&mut self.runtime, key.clone())?;
-        let mut handled = result.changed || result.default_prevented;
-        if !pressed || result.default_prevented {
-            return Ok(handled);
+        let (result, caret) = route_key(
+            &mut self.ui,
+            &mut self.runtime,
+            &mut self.painter,
+            &key,
+            mac,
+        )?;
+        if caret {
+            self.show_caret(time);
         }
-        if key.key == KeyboardKey::Tab {
-            if !key.repeat {
-                handled |= self.ui.focus_next(key.modifiers.shift);
-            }
-        } else if let Some(id) = standard_shortcut(&key, mac) {
-            handled |= self.command(id, time)?;
-        } else if self.ui.has_text_focus() {
-            if let Some(input) = text_edit(&key, mac) {
-                self.ui
-                    .text_input(&mut self.runtime, input, &mut self.painter)?;
-                self.show_caret(time);
-                handled = true;
-            }
-        } else if self.ui.focused_text_client().is_some() {
-            let input = match text_edit(&key, mac) {
-                Some(input @ (TextInputEvent::Insert(_) | TextInputEvent::CancelComposition)) => {
-                    Some(input)
-                }
-                _ => None,
-            };
-            if let Some(input) = input {
-                self.ui
-                    .text_input(&mut self.runtime, input, &mut self.painter)?;
-                handled = true;
-            }
-        } else if !key.repeat && matches!(key.key, KeyboardKey::Enter | KeyboardKey::Space) {
-            handled |= self.ui.activate_focused(&mut self.runtime)?;
-        }
-        Ok(handled)
+        Ok(result)
     }
 }

@@ -606,7 +606,7 @@ impl AppContext<'_> {
     }
 }
 
-#[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
+#[cfg(any(feature = "native", feature = "web"))]
 #[derive(Default)]
 pub(crate) struct StandardEditing {
     pub text: bool,
@@ -616,7 +616,7 @@ pub(crate) struct StandardEditing {
     pub redo: bool,
 }
 
-#[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
+#[cfg(any(feature = "native", feature = "web"))]
 pub(crate) fn standard_info(
     id: CommandId,
     window: bool,

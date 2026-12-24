@@ -108,7 +108,7 @@ text. These need no permission.
 | Call | When it can fail |
 | --- | --- |
 | `cx.write_clipboard_text` in a `Copy` or `Cut` handler started by the shortcut | Never |
-| `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text |
+| `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text. The default paste then changes nothing. |
 | `cx.write_clipboard_text` elsewhere, and Copy or Cut in one of the view's own menus | Without a click or key press just before it, or outside HTTPS and localhost |
 | `cx.read_clipboard_text` elsewhere | Always, because a browser makes the page wait |
 | `web::read_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, and when the user refuses. Browsers may ask first. |
@@ -194,7 +194,7 @@ on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
 | Pinch | A wheel event with Ctrl, which is how browsers report a trackpad pinch, goes to an `on_pinch` listener under the pointer. Without one it is a wheel event with Ctrl. One event zooms by 28% at most, because a mouse wheel with Ctrl looks the same. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
-| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
+| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Keys that did something in the view do not reach the browser. A key listener that only runs does not count; it calls `prevent_default` to keep a key, such as an arrow or Space that would scroll the page. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Input methods | Composition with preedit, and software keyboards. See [input methods](#input-methods-and-software-keyboards). |
 | Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |

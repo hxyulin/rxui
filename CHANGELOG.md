@@ -40,6 +40,10 @@ version may contain breaking changes. The independently versioned
   Taffy lays out the others, and the results are the same. With 400 labels without a
   fixed size, preparing and drawing a frame offscreen takes 30% fewer instructions when
   all change and 17% fewer when one does. In nested boxes it takes 41% and 12% fewer.
+- The browser host keeps a key from the browser only if the key did something in the view or
+  a listener called `prevent_default`. Before, any key listener that ran stopped the
+  browser's own shortcuts and dead keys. Call `prevent_default` for keys that would scroll
+  the page.
 - **Breaking:** Clipboard failures are `ApplicationError::Clipboard` instead of
   `ApplicationError::Native`.
 - `ApplicationError` no longer needs the `native` feature. The context methods of the browser
