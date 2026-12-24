@@ -1,0 +1,13 @@
+mode,app,million_instructions_per_second,footprint_mb
+idle,appkit,0.30,17.9
+idle,swiftui,0.27,21.7
+idle,rxui,0.24,53.1
+idle,metal,0.24,34.1
+one,appkit,273.58,37.0
+one,swiftui,583.56,42.2
+one,rxui,572.33,266.9
+one,metal,69.76,228.2
+all,appkit,13155.54,70.1
+all,swiftui,13389.05,57.6
+all,rxui,5774.81,268.2
+all,metal,70.19,228.2

@@ -8,7 +8,7 @@
 <p align="center">
   <a href="docs/guide.md">Guide</a> ·
   <a href="crates/rxui/examples">Examples</a> ·
-  <a href="docs/performance">Performance</a> ·
+  <a href="docs/performance/README.md">Performance</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -46,11 +46,7 @@ fn main() -> Result<(), ApplicationError> {
 ```
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/theme-dark-validation.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/theme-light-validation.png">
-    <img src="docs/images/theme-light-validation.png" alt="The RXUI theme gallery: dark, light and high-contrast previews of primary, default, quiet and disabled buttons and text fields, at balanced and compact density, with local style overrides below." width="640">
-  </picture>
+  <a href="crates/rxui/examples/dashboard_window.rs"><img src="docs/images/dashboard.png" alt="A live dashboard: a filterable list of signals on the left, four line charts above a table of current, low and high values, and settings with a slider and a password field on the right." width="840"></a>
 </p>
 
 | Area | What RXUI provides |
@@ -64,7 +60,8 @@ fn main() -> Result<(), ApplicationError> {
 | Animation | Implicit state and theme transitions, overlay enter/exit, springs and animated values, reduce motion |
 | Accessibility | Roles, names and actions, published through AccessKit only while assistive technology is active |
 | Graphics | Images, live framebuffers, group opacity and hooks to record your own wgpu passes |
-| Desktop | Multiple windows, native menus, file dialogs, clipboard, file drop and saved window geometry |
+| Desktop | Multiple windows that open, resize, hide and go fullscreen from code, native menus, file dialogs, clipboard, file drop and saved window geometry |
+| Tools | An inspector in the window, a command and MCP server that let scripts and coding agents see and drive an application, and hot reload |
 | Async | Scoped local and background futures, plus blocking jobs that finish into live state |
 
 ## Gallery
@@ -75,23 +72,29 @@ fn main() -> Result<(), ApplicationError> {
       <a href="crates/rxui/examples/gallery.rs"><picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
         <source media="(prefers-color-scheme: light)" srcset="docs/images/gallery-light.png">
-        <img src="docs/images/gallery-light.png" alt="The component gallery: buttons with icons, icon buttons, a toolbar with toggle buttons and segmented controls, text inputs, check boxes, switches, radios, a slider, progress bars, a select, a combobox, tabs, form fields with a number field and a validation error, a disclosure and callouts." width="420">
+        <img src="docs/images/gallery-light.png" alt="The component gallery: buttons with icons, a toolbar with toggle buttons and segmented controls, text inputs, check boxes, switches, radios, a slider, a progress bar, selects, a combobox, tabs, form fields with a validation error and callouts." width="420">
       </picture></a>
       <br><sub><a href="crates/rxui/examples/gallery.rs">Component gallery</a>: every built-in control, with live theme and density switching</sub>
     </td>
     <td width="50%" valign="top">
-      <a href="crates/rxui/examples/docking_window.rs"><img src="docs/images/docking-workspace.png" alt="An IDE-like docking layout with Files, Editor, Preview and Output panels in tab groups, a toolbar with a toggle button above and a status bar below." width="420"></a>
-      <br><sub><a href="crates/rxui/examples/docking_window.rs">Docking</a>: draggable tab groups over an application-owned layout tree</sub>
+      <a href="crates/rxui/examples/docking_window.rs"><img src="docs/images/docking-workspace.png" alt="A docking layout like an editor: a file list on the left, tabs with highlighted source code in the middle, and output and problems below." width="420"></a>
+      <br><sub><a href="crates/rxui/examples/docking_window.rs">Docking</a>: tab groups that drag, split and close over a layout tree the application owns</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="crates/rxui/examples/command_palette.rs"><img src="docs/images/command-palette.png" alt="A command palette with the query file: six matching commands with the matched letters in the accent color and each shortcut in a key cap." width="420"></a>
+      <a href="crates/rxui/examples/command_palette.rs"><img src="docs/images/command-palette.png" alt="A command palette with the query file: six matching commands with the matched letters highlighted and each shortcut in a key cap." width="420"></a>
       <br><sub><a href="crates/rxui/examples/command_palette.rs">Command palette</a>: fuzzy matching over commands, with their shortcuts</sub>
     </td>
     <td width="50%" valign="top">
-      <a href="crates/rxui/examples/tree_panel_window.rs"><img src="docs/images/virtual-tree.png" alt="A virtual tree of 100,100 nodes: an expanded folder with its records as indented rows, and a slim scrollbar." width="300"></a>
-      <br><sub><a href="crates/rxui/examples/tree_panel_window.rs">Virtual tree</a>: 100,100 nodes with keyboard navigation and multiple selection</sub>
+      <a href="crates/rxui/examples/tree_panel_window.rs"><img src="docs/images/virtual-tree.png" alt="A tree of folders and files with one row selected, and a short scrollbar thumb." width="420"></a>
+      <br><sub><a href="crates/rxui/examples/tree_panel_window.rs">Virtual tree</a>: 100,100 rows with keyboard navigation and multiple selection</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/inspector.md"><img src="docs/images/inspector.png" alt="The dashboard with the inspector open at its right edge, showing the tree of elements." width="420"></a>
+      <br><sub><a href="docs/inspector.md">Inspector</a>: the element tree, layout problems and frame times inside the running window</sub>
     </td>
   </tr>
 </table>
@@ -104,6 +107,24 @@ below 1.0.
 
 The native host runs on macOS, Windows and Linux. Native menu bars are
 macOS and Windows only; `menu_bar` shows the same menus in the window elsewhere.
+The browser host is experimental.
+
+## Performance
+
+Millions of CPU instructions per second for a window with 400 labels, with 120 updates
+per second on macOS:
+
+| | AppKit | SwiftUI | RXUI |
+| --- | ---: | ---: | ---: |
+| Idle | 0.3 | 0.3 | 0.2 |
+| One label changes | 274 | 584 | 572 |
+| All labels change | 13,156 | 13,389 | 5,775 |
+
+A dashboard with live charts, tables and logs takes 1 ms of CPU time per frame when
+frames run back to back, and 3 to 5 ms at 120 frames per second, where the CPU slows down
+between frames. RXUI uses more memory than the native toolkits: 53 MB idle and about
+270 MB while animating.
+[Performance](docs/performance/README.md) has the method, the limits and more measurements.
 
 ## Embedding in a wgpu application
 
@@ -135,13 +156,13 @@ rxui = { version = "0.2", features = ["native"] }
 | --- | --- |
 | `layout` (default) | Elements, layout and input, headless with host-supplied text measurement, and `TestUi` for tests |
 | `rendering` | `UiPainter` on your own wgpu device, encoder and render targets, and `TestUi` with real fonts, [without a GPU](docs/application.md#headless-testing) |
-| `gles` | Opt-in wgpu GLES backend; native runner supplies the display handle. See [backend selection](docs/application.md#native-backends-and-surface-latency) and [Linux verification](docs/native-host-followups.md) |
+| `gles` | The wgpu GLES backend; the native runner supplies the display handle. See [backend selection](docs/application.md#native-backends-and-surface-latency) |
 | `native` | The desktop `Application` host, AccessKit, clipboard and background tasks |
 | `native-docking` | Opt-in experimental cross-window dock dragging on macOS/Windows; see [docking](docs/docking.md#experimental-native-cross-window-dragging) |
 | `native-menus` | Menu bars and Close/Quit handling on macOS and Windows |
 | `native-dialogs` | Parent-bound file and message dialogs |
 | `desktop-services` | Opening URLs and files, and revealing files in the file manager |
-| `web` | Opt-in browser host that mounts one view on a WebGPU canvas on `wasm32`; see [what works and what is missing](docs/web.md) |
+| `web` | Experimental browser host that mounts one view on a WebGPU canvas on `wasm32`; see [what works and what is missing](docs/web.md) |
 | `image-decoding` | PNG and JPEG decoding |
 | `devtools` | An [inspector](docs/inspector.md) inside the window for layout, clipping, focus and frame times, and the connection for the [`rxui` command](docs/devtools-cli.md) and its MCP server |
 | `hot-reload` | Edits to a running application, which `rxui dev` turns on by itself; for development only, see [hot reload](docs/hot-reload.md) |
@@ -175,7 +196,8 @@ Run any of the [examples](crates/rxui/examples) with
 | [Inspector](docs/inspector.md) | Finding out why something is laid out, cut off, focused or slow |
 | [Devtools command](docs/devtools-cli.md) | Letting scripts and coding agents see, drive and measure an application |
 | [Hot reload](docs/hot-reload.md) | Editing the application while it runs with `rxui dev`, and the edits that restart it |
-| [Browser canvas host](docs/web.md) | Mounting a view on a WebGPU canvas, and the current limits |
+| [Browser canvas host](docs/web.md) (experimental) | Mounting a view on a WebGPU canvas, and the current limits |
+| [Performance](docs/performance/README.md) | Measurements, comparisons with AppKit, SwiftUI and Metal, and how to repeat them |
 | [Native menus](docs/native-menus.md), [services](docs/native-services.md), [window state](docs/window-state-and-files.md) and [native feel](docs/native-feel.md) | Desktop integration |
 
 `cargo doc -p rxui --all-features --open` builds the API reference.

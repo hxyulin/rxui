@@ -103,8 +103,7 @@ Native verification exposed missing unrelated glyphs at layer-to-direct transiti
 when retaining cached pass bindings. At the time of these runs RXUI worked around it by
 reapplying text pass state before retained text drawing, including the ordinary
 opacity-one path, so the text results include that rebind cost. The workaround was
-removed after a [native check](../native-host-followups.md#native-window-verification)
-on 2026-10-25 passed without it; these figures predate the removal.
+removed after a check in a native window on 2026-10-25 passed without it; these figures predate the removal.
 
 ## Behavior and native verification
 
