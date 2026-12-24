@@ -325,10 +325,21 @@ fn rounded_clipping_containers_round_descendant_painting() {
 
 struct Typography;
 struct NestedRoundedClips;
-struct BorderColors;
+struct BorderColors {
+    base: bool,
+}
 impl View for BorderColors {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        column().size(40., 40.).border(4., [1.; 4]).border_colors(
+        let sides = column().size(40., 40.);
+        let sides = match self.base {
+            true => sides.border(4., [1.; 4]),
+            false => sides
+                .border_top(4.)
+                .border_right(4.)
+                .border_bottom(4.)
+                .border_left(4.),
+        };
+        sides.border_colors(
             [1., 0., 0., 1.],
             [0., 1., 0., 1.],
             [0., 0., 1., 1.],
@@ -341,20 +352,23 @@ impl View for BorderColors {
 fn border_colors_paint_each_side_independently() {
     pollster::block_on(async {
         let graphics = GraphicsContext::headless().await.unwrap();
-        let mut runtime = Runtime::new();
-        let root = runtime.update(|cx| cx.new(|_| BorderColors));
-        let mut ui = Ui::new(&mut runtime, root).unwrap();
-        let mut painter = UiPainter::with_graphics(&graphics);
-        let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, [40, 40]);
-        for (x, y, color) in [
-            (20, 1, [255, 0, 0, 255]),
-            (38, 20, [0, 255, 0, 255]),
-            (20, 38, [0, 0, 255, 255]),
-            (1, 20, [255; 4]),
-        ] {
-            assert_eq!(pixel(&pixels, 40, x, y), color);
+        // The sides paint with and without a color for the whole border.
+        for base in [true, false] {
+            let mut runtime = Runtime::new();
+            let root = runtime.update(|cx| cx.new(|_| BorderColors { base }));
+            let mut ui = Ui::new(&mut runtime, root).unwrap();
+            let mut painter = UiPainter::with_graphics(&graphics);
+            let pixels = render(&graphics, &mut runtime, &mut ui, &mut painter, [40, 40]);
+            for (x, y, color) in [
+                (20, 1, [255, 0, 0, 255]),
+                (38, 20, [0, 255, 0, 255]),
+                (20, 38, [0, 0, 255, 255]),
+                (1, 20, [255; 4]),
+            ] {
+                assert_eq!(pixel(&pixels, 40, x, y), color);
+            }
+            assert_eq!(pixel(&pixels, 40, 20, 20), [0, 0, 0, 255]);
         }
-        assert_eq!(pixel(&pixels, 40, 20, 20), [0, 0, 0, 255]);
     });
 }
 impl View for NestedRoundedClips {

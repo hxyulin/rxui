@@ -102,13 +102,9 @@ impl<'a> PaintCursor<'a> {
             own_group: scope,
         }
     }
-    /// Next element to paint, and the isolated group it starts. Ordinary elements
-    /// for which `culled` holds are skipped.
-    pub fn next(
-        &mut self,
-        ui: &Ui,
-        culled: impl Fn(ElementId) -> bool,
-    ) -> Option<(ElementId, Option<&'a LayerSpec>)> {
+    /// Next element to paint, and the isolated group it starts. Only group starts are
+    /// known to be shown.
+    pub fn next(&mut self, ui: &Ui) -> Option<(ElementId, Option<&'a LayerSpec>)> {
         while self.index < self.end {
             let index = self.index;
             self.index += 1;
@@ -117,10 +113,10 @@ impl<'a> PaintCursor<'a> {
                 (Some(group) != self.own_group).then(|| &plan.groups[group])
             });
             let id = self.nodes[index];
-            if (group.is_none() && culled(id)) || !ui.is_shown(id) {
-                continue;
-            }
             if let Some(spec) = group {
+                if !ui.is_shown(id) {
+                    continue;
+                }
                 self.index = spec.end;
             }
             return Some((id, group));

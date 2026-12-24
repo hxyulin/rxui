@@ -234,6 +234,22 @@ impl TextResource {
             None => self.chunks.as_ref()?.ink,
         }
     }
+    /// Whether glyphs at `origin`, or their shadow, can show inside `clip`.
+    fn ink_visible(
+        &self,
+        origin: [f32; 2],
+        shadow_origin: Option<[f32; 2]>,
+        clip: Bounds,
+        area: &PassArea,
+    ) -> bool {
+        let visible = |ink: Rect, origin: [f32; 2]| {
+            area.clip(text_ink_at(ink, origin).intersection(clip))
+                .is_some()
+        };
+        self.ink_bounds().is_some_and(|ink| {
+            visible(ink, origin) || shadow_origin.is_some_and(|origin| visible(ink, origin))
+        })
+    }
     /// Whether the current layout has drawable geometry, or needs none off screen.
     fn ready(&self) -> bool {
         self.prepared.is_some()
@@ -495,6 +511,7 @@ pub struct UiPainter {
 /// What a text pass over one placement saw. While the placement's composition key
 /// and the raster scale are unchanged, its visible text is unchanged too, and the
 /// pass is skipped; image and custom elements are still prepared every time.
+#[derive(Default)]
 struct TextPass {
     key: [u64; 5],
     raster_scale: f32,
@@ -681,12 +698,21 @@ impl UiPainter {
             self.painter.prepare(format)?;
         }
         let key = ui.composition_key();
-        let pass = match self
-            .passes
-            .remove(&ui.tree_id())
-            .filter(|p| p.key == key && p.raster_scale == raster_scale && !p.atlas_full)
-        {
-            Some(pass) => pass,
+        let previous = (self.passes.remove(&ui.tree_id()))
+            .filter(|p| p.raster_scale == raster_scale && !p.atlas_full)
+            .and_then(|p| Some((ui.changed_since(p.key)?, p)));
+        let pass = match previous {
+            // The images and custom elements stay: only a new tree adds or removes them.
+            Some((changed, mut pass)) => {
+                let mut update = TextPass::default();
+                for &id in changed {
+                    self.prepare_content(ui, id, raster_scale, &mut update)?;
+                }
+                pass.key = key;
+                pass.has_gradients |= update.has_gradients;
+                pass.atlas_full |= update.atlas_full;
+                pass
+            }
             None => self.prepare_texts(ui, raster_scale)?,
         };
         self.prepare_images(ui, format, &pass.images)?;
@@ -710,190 +736,190 @@ impl UiPainter {
             .retain(|id, _| !ui.owns_element(*id) || ui.background_gradient(*id).is_some());
         // One pass over visible nodes, without building ElementInfo for each:
         // images and custom elements are rare and prepared from their full info.
-        let mut images = Vec::new();
-        let mut customs = Vec::new();
-        let mut atlas_full = false;
-        let mut has_gradients = false;
+        let mut pass = TextPass {
+            key: ui.composition_key(),
+            raster_scale,
+            ..TextPass::default()
+        };
         for &id in ui.painting_ids() {
-            if let Some(description) = ui.background_gradient(id) {
-                has_gradients = true;
-                if self
-                    .gradients
-                    .get(&id)
-                    .is_none_or(|r| &r.description != description)
-                {
-                    let brush = description.prepare(&self.graphics)?;
-                    self.gradients.insert(
-                        id,
-                        GradientResource {
-                            description: description.clone(),
-                            brush,
-                        },
-                    );
-                }
+            self.prepare_content(ui, id, raster_scale, &mut pass)?;
+        }
+        Ok(pass)
+    }
+    /// Prepares one element's gradient and text, and notes in `pass` what else it needs.
+    fn prepare_content(
+        &mut self,
+        ui: &Ui,
+        id: ElementId,
+        raster_scale: f32,
+        pass: &mut TextPass,
+    ) -> Result<(), UiError> {
+        if let Some(description) = ui.background_gradient(id) {
+            pass.has_gradients = true;
+            if self
+                .gradients
+                .get(&id)
+                .is_none_or(|r| &r.description != description)
+            {
+                let brush = description.prepare(&self.graphics)?;
+                self.gradients.insert(
+                    id,
+                    GradientResource {
+                        description: description.clone(),
+                        brush,
+                    },
+                );
             }
-            let VisibleText {
-                request,
+        } else {
+            self.gradients.remove(&id);
+        }
+        let VisibleText {
+            request,
+            origin,
+            clip,
+            shadow,
+            editor,
+        } = match ui.visible_content(id) {
+            None => return Ok(()),
+            Some(VisibleContent::Text(text)) => text,
+            Some(content) => {
+                match content {
+                    VisibleContent::Image => pass.images.push(id),
+                    VisibleContent::Custom => pass.customs.push(id),
+                    _ => {}
+                }
+                self.texts.remove(&id);
+                return Ok(());
+            }
+        };
+        let width = text_width(request.width).unwrap_or_default();
+        let phase = raster_phase(origin, raster_scale);
+        // Only an empty input shows a placeholder.
+        let placeholder = (request.text.is_empty())
+            .then(|| ui.placeholder_request(id))
+            .flatten();
+        if let Some(placeholder) = placeholder {
+            let entry = self.placeholders.entry(id).or_default();
+            let placeholder_origin = ui.text_origin(id, true).ok_or(UiError::InvalidGeometry)?;
+            let placeholder_phase = raster_phase(placeholder_origin, raster_scale);
+            if !entry.current(&placeholder, self.generation, raster_scale)
+                || entry.resource.atlas_full()
+                || (entry.resource.raster_phase != Some(placeholder_phase)
+                    && text_ink_visible(ui, id, &entry.resource, placeholder_origin, raster_scale))
+            {
+                let layout = entry
+                    .resource
+                    .layout(&mut self.fonts, &self.families, placeholder)?;
+                entry.resource.prepared = None;
+                entry.resource.prepared = Some(
+                    self.painter
+                        .prepare_text(&layout, raster_options(placeholder_origin, raster_scale))?,
+                );
+                entry.resource.prepared_layout = Some(layout);
+                entry.resource.raster_scale = raster_scale;
+                entry.resource.raster_phase = Some(placeholder_phase);
+                entry.resource.prepared_width = width;
+                entry.resource.prepared_revision = placeholder.revision;
+                entry.resource.font_generation = self.generation;
+                entry.text.clear();
+                entry.text.push_str(placeholder.text);
+            }
+            pass.atlas_full |= entry.resource.atlas_full();
+        } else {
+            self.placeholders.remove(&id);
+        }
+        let resource = self.texts.entry(id).or_default();
+        if resource.deferred
+            && resource.prepared_revision == request.revision
+            && resource.prepared_width == width
+            && resource.font_generation == self.generation
+            && text_out_of_reach(resource.deferred_height, &request, origin, clip, shadow)
+        {
+            return Ok(());
+        }
+        let phase_current = resource.raster_phase == Some(phase)
+            || !text_ink_visible(ui, id, resource, origin, raster_scale);
+        let current = resource.prepared_revision == request.revision
+            && resource.prepared_width == width
+            && resource.font_generation == self.generation
+            && resource.raster_scale == raster_scale
+            && phase_current;
+        // The common unchanged case reads only these fields; chunked text never
+        // holds whole-text geometry.
+        if current && resource.prepared.as_ref().is_some_and(|p| !p.atlas_full()) {
+            return Ok(());
+        }
+        if resource.chunked(&request) {
+            resource.deferred = false;
+            let chunks = resource.chunks.as_mut().unwrap();
+            chunks.layout(&mut self.fonts, &self.families, request, self.generation)?;
+            chunks.prepare(
+                &mut self.painter,
+                raster_scale,
+                &request,
                 origin,
                 clip,
                 shadow,
-                editor,
-            } = match ui.visible_content(id) {
-                None => continue,
-                Some(VisibleContent::Text(text)) => text,
-                Some(content) => {
-                    match content {
-                        VisibleContent::Image => images.push(id),
-                        VisibleContent::Custom => customs.push(id),
-                        _ => {}
-                    }
-                    self.texts.remove(&id);
-                    continue;
-                }
-            };
-            let width = text_width(request.width).unwrap_or_default();
-            let phase = raster_phase(origin, raster_scale);
-            // Only an empty input shows a placeholder.
-            if request.text.is_empty()
-                && let Some(placeholder) = ui.placeholder_request(id)
-            {
-                let entry = self.placeholders.entry(id).or_default();
-                let placeholder_origin =
-                    ui.text_origin(id, true).ok_or(UiError::InvalidGeometry)?;
-                let placeholder_phase = raster_phase(placeholder_origin, raster_scale);
-                if !entry.current(&placeholder, self.generation, raster_scale)
-                    || entry.resource.atlas_full()
-                    || (entry.resource.raster_phase != Some(placeholder_phase)
-                        && text_ink_visible(
-                            ui,
-                            id,
-                            &entry.resource,
-                            placeholder_origin,
-                            raster_scale,
-                        ))
-                {
-                    let layout =
-                        entry
-                            .resource
-                            .layout(&mut self.fonts, &self.families, placeholder)?;
-                    entry.resource.prepared = None;
-                    entry.resource.prepared =
-                        Some(self.painter.prepare_text(
-                            &layout,
-                            raster_options(placeholder_origin, raster_scale),
-                        )?);
-                    entry.resource.prepared_layout = Some(layout);
-                    entry.resource.raster_scale = raster_scale;
-                    entry.resource.raster_phase = Some(placeholder_phase);
-                    entry.resource.prepared_width = width;
-                    entry.resource.prepared_revision = placeholder.revision;
-                    entry.resource.font_generation = self.generation;
-                    entry.text.clear();
-                    entry.text.push_str(placeholder.text);
-                }
-                atlas_full |= entry.resource.atlas_full();
+            )?;
+            pass.atlas_full |= chunks.atlas_full();
+            resource.prepared_revision = request.revision;
+            resource.prepared_width = width;
+            resource.font_generation = self.generation;
+            resource.raster_scale = raster_scale;
+            resource.raster_phase = Some(phase);
+            return Ok(());
+        }
+        if !editor {
+            // Text that starts below its clip needs no height. Other text has
+            // usually been measured at this width already.
+            let mut height = f32::INFINITY;
+            if origin[1] < clip.y && !text_out_of_reach(height, &request, origin, clip, shadow) {
+                height = resource.measure(&mut self.fonts, &self.families, request)?[1];
             }
-            let resource = self.texts.entry(id).or_default();
-            if resource.deferred
-                && resource.prepared_revision == request.revision
-                && resource.prepared_width == width
-                && resource.font_generation == self.generation
-                && text_out_of_reach(resource.deferred_height, &request, origin, clip, shadow)
-            {
-                continue;
-            }
-            let phase_current = resource.raster_phase == Some(phase)
-                || !text_ink_visible(ui, id, resource, origin, raster_scale);
-            let current = resource.prepared_revision == request.revision
-                && resource.prepared_width == width
-                && resource.font_generation == self.generation
-                && resource.raster_scale == raster_scale
-                && phase_current;
-            // The common unchanged case reads only these fields; chunked text never
-            // holds whole-text geometry.
-            if current && resource.prepared.as_ref().is_some_and(|p| !p.atlas_full()) {
-                continue;
-            }
-            if resource.chunked(&request) {
-                resource.deferred = false;
-                let chunks = resource.chunks.as_mut().unwrap();
-                chunks.layout(&mut self.fonts, &self.families, request, self.generation)?;
-                chunks.prepare(
-                    &mut self.painter,
-                    raster_scale,
-                    &request,
-                    origin,
-                    clip,
-                    shadow,
-                )?;
-                atlas_full |= chunks.atlas_full();
+            if text_out_of_reach(height, &request, origin, clip, shadow) {
+                resource.defer(height, None);
                 resource.prepared_revision = request.revision;
                 resource.prepared_width = width;
                 resource.font_generation = self.generation;
-                resource.raster_scale = raster_scale;
-                resource.raster_phase = Some(phase);
-                continue;
+                return Ok(());
             }
-            if !editor {
-                // Text that starts below its clip needs no height. Other text has
-                // usually been measured at this width already.
-                let mut height = f32::INFINITY;
-                if origin[1] < clip.y && !text_out_of_reach(height, &request, origin, clip, shadow)
-                {
-                    height = resource.measure(&mut self.fonts, &self.families, request)?[1];
-                }
-                if text_out_of_reach(height, &request, origin, clip, shadow) {
-                    resource.defer(height, None);
-                    resource.prepared_revision = request.revision;
-                    resource.prepared_width = width;
-                    resource.font_generation = self.generation;
-                    continue;
-                }
-            }
-            let layout = resource.layout(&mut self.fonts, &self.families, request)?;
-            if request.single_line {
-                layout.prepare_interaction()?;
-            }
-            if resource
-                .prepared_layout
-                .as_ref()
-                .is_none_or(|old| !Arc::ptr_eq(old, &layout))
-                || resource.raster_scale != raster_scale
-                || !phase_current
-                || resource.prepared.as_ref().is_none_or(|p| p.atlas_full())
-            {
-                resource.prepared = None;
-                resource.prepared_layout = None;
-                resource.prepared_width = width;
-                if text_out_of_reach(layout.size()[1], &request, origin, clip, shadow) {
-                    resource.defer(layout.size()[1], Some(layout));
-                    resource.prepared_revision = request.revision;
-                    resource.font_generation = self.generation;
-                    continue;
-                }
-                let prepared = self
-                    .painter
-                    .prepare_text(&layout, raster_options(origin, raster_scale))?;
-                resource.deferred = false;
-                resource.prepared = Some(prepared);
-                resource.prepared_layout = Some(layout);
-                resource.raster_scale = raster_scale;
-                resource.raster_phase = Some(phase);
-            }
-            // Hidden text can change while the layout stays the same.
-            resource.prepared_cut = resource.cut;
-            resource.prepared_revision = request.revision;
-            resource.font_generation = self.generation;
-            atlas_full |= resource.atlas_full();
         }
-        Ok(TextPass {
-            key: ui.composition_key(),
-            raster_scale,
-            images,
-            customs,
-            has_gradients,
-            atlas_full,
-        })
+        let layout = resource.layout(&mut self.fonts, &self.families, request)?;
+        if request.single_line {
+            layout.prepare_interaction()?;
+        }
+        if resource
+            .prepared_layout
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, &layout))
+            || resource.raster_scale != raster_scale
+            || !phase_current
+            || resource.prepared.as_ref().is_none_or(|p| p.atlas_full())
+        {
+            resource.prepared = None;
+            resource.prepared_layout = None;
+            resource.prepared_width = width;
+            if text_out_of_reach(layout.size()[1], &request, origin, clip, shadow) {
+                resource.defer(layout.size()[1], Some(layout));
+                resource.prepared_revision = request.revision;
+                resource.font_generation = self.generation;
+                return Ok(());
+            }
+            let prepared = self
+                .painter
+                .prepare_text(&layout, raster_options(origin, raster_scale))?;
+            resource.deferred = false;
+            resource.prepared = Some(prepared);
+            resource.prepared_layout = Some(layout);
+            resource.raster_scale = raster_scale;
+            resource.raster_phase = Some(phase);
+        }
+        // Hidden text can change while the layout stays the same.
+        resource.prepared_cut = resource.cut;
+        resource.prepared_revision = request.revision;
+        resource.font_generation = self.generation;
+        pass.atlas_full |= resource.atlas_full();
+        Ok(())
     }
     fn prepare_customs(
         &mut self,
@@ -1068,6 +1094,14 @@ impl UiPainter {
         if !ui.is_prepared() || !scale.is_finite() || scale <= 0. {
             return Err(UiError::InvalidGeometry);
         }
+        // `prepare` has just made everything that the rest looks for.
+        if self.passes.get(&ui.tree_id()).is_some_and(|pass| {
+            pass.key == ui.composition_key()
+                && pass.raster_scale == scale
+                && ui.measurement_generation() == self.generation
+        }) {
+            return Ok(());
+        }
         for &id in ui.painting_ids() {
             if let Some(description) = ui.background_gradient(id)
                 && self
@@ -1192,9 +1226,16 @@ impl UiPainter {
             customs: &self.customs,
         };
         let mut elements = composition::PaintCursor::new(ui, plan, group);
-        while let Some((id, isolated)) =
-            elements.next(ui, |id| culled(ui, id, resources.texts, area))
-        {
+        while let Some((id, isolated)) = elements.next(ui) {
+            if isolated.is_none() {
+                if let Some(element) = ui.still_element(id) {
+                    resources.paint_still(&mut paint, id, &element, area)?;
+                    continue;
+                }
+                if culled(ui, id, resources.texts, area) {
+                    continue;
+                }
+            }
             // Borrowed where it was built: it is large, and most of a frame's elements
             // are cheap to paint.
             let element = &ui.element(id);
@@ -1333,11 +1374,7 @@ fn has_visible_ink(
             .is_some()
     };
     let b = element.bounds;
-    if let Some(shadow) = element.paint.shadow
-        && b.width > 0.
-        && b.height > 0.
-        && visible(shadow.extent(b))
-    {
+    if box_ink_visible(&element.paint, b, element.clip_bounds, area) {
         return true;
     }
     if element.focus_visible
@@ -1346,10 +1383,7 @@ fn has_visible_ink(
     {
         return true;
     }
-    if (element.paint.background.is_some()
-        || element.paint.border_color.is_some()
-        || element.range.is_some()
-        || element.kind == crate::ElementType::Custom)
+    if (element.range.is_some() || element.kind == crate::ElementType::Custom)
         && b.width > 0.
         && b.height > 0.
         && visible(area.fringed(b))
@@ -1368,11 +1402,23 @@ fn has_visible_ink(
     }
     texts
         .get(&element.id)
-        .and_then(|t| t.ink_bounds())
-        .is_some_and(|ink| {
-            visible(text_ink_at(ink, text_origin))
-                || shadow_origin.is_some_and(|origin| visible(text_ink_at(ink, origin)))
-        })
+        .is_some_and(|t| t.ink_visible(text_origin, shadow_origin, element.clip_bounds, area))
+}
+/// Whether a box's shadow, fill or border can show.
+fn box_ink_visible(
+    paint: &crate::ResolvedPaint,
+    bounds: Bounds,
+    clip: Bounds,
+    area: &PassArea,
+) -> bool {
+    let visible = |ink: Bounds| area.clip(ink.intersection(clip)).is_some();
+    bounds.width > 0.
+        && bounds.height > 0.
+        && (paint.shadow.is_some_and(|s| visible(s.extent(bounds)))
+            || ((paint.background.is_some()
+                || paint.border_color.is_some()
+                || paint.border_colors.iter().any(Option::is_some))
+                && visible(area.fringed(bounds))))
 }
 /// Draws an isolated group's finished layer. Returns whether any of it shows.
 fn draw_layer(
@@ -1396,7 +1442,7 @@ fn draw_layer(
         return Ok(false);
     };
     set_scissor(paint, clip)?;
-    element_session(paint, element)?.draw_image(
+    clipped_session(paint, element.rounded_clips)?.draw_image(
         layer.binding.as_ref().ok_or(UiError::InvalidGeometry)?,
         rxui_draw::TextureDraw::new(Rect::new(
             destination.x,
@@ -1417,6 +1463,61 @@ struct PaintResources<'a> {
     customs: &'a IdMap<ElementId, Box<dyn std::any::Any>>,
 }
 impl PaintResources<'_> {
+    /// Paints a box and its text, straight from the retained node.
+    fn paint_still(
+        &self,
+        paint: &mut PaintSession<'_, '_>,
+        id: ElementId,
+        element: &crate::ui::StillElement<'_>,
+        area: &PassArea,
+    ) -> Result<(), UiError> {
+        let gradient = match element.gradient {
+            true => {
+                let resource = self.gradients.get(&id).ok_or(UiError::InvalidGeometry)?;
+                Some(&resource.brush)
+            }
+            false => None,
+        };
+        let boxed = box_ink_visible(element.paint, element.bounds, element.clip, area)
+            || (gradient.is_some()
+                && (area.clip(area.fringed(element.bounds).intersection(element.clip))).is_some());
+        let mut text = None;
+        if let Some(origin) = element.text {
+            let shadow =
+                (element.text_shadow).map(|(shadow, color)| (shadow.origin(origin), color));
+            let resource = self.texts.get(&id).ok_or(UiError::InvalidGeometry)?;
+            let visible = resource.ink_visible(origin, shadow.map(|(o, _)| o), element.clip, area);
+            text = visible.then_some((resource, origin, shadow));
+        }
+        if !boxed && text.is_none() {
+            return Ok(());
+        }
+        let Some(clip) = area.clip(element.clip) else {
+            return Ok(());
+        };
+        set_scissor(paint, clip)?;
+        let paint = &mut clipped_session(paint, element.rounded_clips)?;
+        if boxed {
+            draw_box(
+                paint,
+                element.bounds,
+                element.border,
+                element.paint,
+                gradient,
+            )?;
+        }
+        if let Some((resource, origin, shadow)) = text {
+            draw_text(
+                paint,
+                element.clip,
+                element.paint.color,
+                resource,
+                origin,
+                shadow,
+            )?;
+        }
+        Ok(())
+    }
     /// Paints one element's own content, from its box up to its focus ring.
     fn paint_element(
         &self,
@@ -1449,8 +1550,14 @@ impl PaintResources<'_> {
         set_scissor(paint, clip)?;
         // A rounded ancestor clip narrows this element's own painting; the
         // child session restores the rectangular scissor state when dropped.
-        let paint = &mut element_session(paint, element)?;
-        draw_box(paint, element, gradient)?;
+        let paint = &mut clipped_session(paint, element.rounded_clips)?;
+        draw_box(
+            paint,
+            element.bounds,
+            element.border,
+            &element.paint,
+            gradient,
+        )?;
         if let Some(range) = &element.range {
             draw_range(paint, element, range, area.scale)?;
         }
@@ -1497,7 +1604,14 @@ impl PaintResources<'_> {
                 .texts
                 .get(&element.id)
                 .ok_or(UiError::InvalidGeometry)?;
-            draw_text(paint, element, resource, text_origin, text_shadow)?;
+            draw_text(
+                paint,
+                element.clip_bounds,
+                element.paint.color,
+                resource,
+                text_origin,
+                text_shadow,
+            )?;
             self.draw_placeholder(paint, element)?;
         }
         if let Some(links) = &element.links
@@ -1607,15 +1721,15 @@ impl PaintResources<'_> {
 /// Shadow, background and borders.
 fn draw_box(
     paint: &mut PaintSession<'_, '_>,
-    element: &crate::ElementInfo<'_>,
+    bounds: Bounds,
+    border: [f32; 4],
+    appearance: &crate::ResolvedPaint,
     gradient: Option<&rxui_draw::Brush>,
 ) -> Result<(), UiError> {
-    let bounds = element.bounds;
     if bounds.width <= 0. || bounds.height <= 0. {
         return Ok(());
     }
     let rect = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
-    let appearance = &element.paint;
     let radii = corner_radii(appearance.radii);
     if let Some(shadow) = appearance.shadow {
         paint.draw_box_shadow(
@@ -1641,11 +1755,11 @@ fn draw_box(
     if colors.iter().all(Option::is_none) {
         return Ok(());
     }
-    let [left, right, top, bottom] = element.border;
+    let [left, right, top, bottom] = border;
     let uniform =
         left == right && left == top && left == bottom && colors.iter().all(|c| *c == colors[0]);
     if !uniform {
-        draw_border_strips(paint, element, colors)?;
+        draw_border_strips(paint, bounds, border, radii, colors)?;
     } else if left > 0.
         && let Some(color) = colors[0]
     {
@@ -1659,12 +1773,11 @@ fn draw_box(
 /// contour; the inner contour is square. `colors` are top, right, bottom, left.
 fn draw_border_strips(
     paint: &mut PaintSession<'_, '_>,
-    element: &crate::ElementInfo<'_>,
+    bounds: Bounds,
+    [left, right, top, bottom]: [f32; 4],
+    radii: CornerRadii,
     colors: [Option<crate::Color>; 4],
 ) -> Result<(), UiError> {
-    let bounds = element.bounds;
-    let radii = corner_radii(element.paint.radii);
-    let [left, right, top, bottom] = element.border;
     let mut paint = if radii != CornerRadii::ZERO {
         let rect = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
         paint.clipped_rounded(rect, radii)?
@@ -1770,12 +1883,12 @@ fn draw_image(
 /// Draws the element's text over its shadow. `shadow` is the shadow's origin and color.
 fn draw_text(
     paint: &mut PaintSession<'_, '_>,
-    element: &crate::ElementInfo<'_>,
+    clip: Bounds,
+    color: crate::Color,
     resource: &TextResource,
     origin: [f32; 2],
     shadow: Option<([f32; 2], crate::Color)>,
 ) -> Result<(), UiError> {
-    let color = element.paint.color;
     if let Some(prepared) = &resource.prepared {
         if let Some((origin, color)) = shadow {
             paint.draw_text_mask(prepared, TextDraw::new(origin).color(color))?;
@@ -1785,13 +1898,13 @@ fn draw_text(
         // Only chunks overlapping the clip record draws.
         let chunks = resource.chunks.as_ref().ok_or(UiError::InvalidGeometry)?;
         if let Some(([x, y], color)) = shadow {
-            let top = element.clip_bounds.y - y;
-            for (prepared, offset) in chunks.visible_ink(top, top + element.clip_bounds.height) {
+            let top = clip.y - y;
+            for (prepared, offset) in chunks.visible_ink(top, top + clip.height) {
                 paint.draw_text_mask(prepared, TextDraw::new([x, y + offset]).color(color))?;
             }
         }
-        let top = element.clip_bounds.y - origin[1];
-        for (prepared, offset) in chunks.visible(top, top + element.clip_bounds.height) {
+        let top = clip.y - origin[1];
+        for (prepared, offset) in chunks.visible(top, top + clip.height) {
             paint.draw_text(
                 prepared,
                 TextDraw::new([origin[0], origin[1] + offset]).color(color),
@@ -1975,11 +2088,11 @@ fn draw_dock_preview(
 }
 /// A child session for one element's own painting, clipped to its rounded ancestor
 /// clip when it has one. Dropping it restores the parent's scissor and rounded clip.
-fn element_session<'a, 'frame>(
+fn clipped_session<'a, 'frame>(
     paint: &'a mut PaintSession<'_, 'frame>,
-    element: &crate::ElementInfo<'_>,
+    clips: &[crate::RoundedClip],
 ) -> Result<PaintSession<'a, 'frame>, UiError> {
-    let Some((first, remaining)) = element.rounded_clips.split_first() else {
+    let Some((first, remaining)) = clips.split_first() else {
         return Ok(paint.transformed(Transform2D::IDENTITY)?);
     };
     let mut child = paint.clipped_rounded(

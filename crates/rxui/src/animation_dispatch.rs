@@ -285,6 +285,11 @@ impl Ui {
     pub(super) fn motion_revision(&self) -> u64 {
         self.motion.revision
     }
+    /// Whether a paint transition of `id` itself runs.
+    #[cfg_attr(not(feature = "rendering"), allow(dead_code))]
+    pub(super) fn has_motion(&self, id: ElementId) -> bool {
+        (self.motion.active.as_ref()).is_some_and(|a| a.paints.contains_key(&id))
+    }
     /// Whether a paint transition of `id` started from a shadow.
     #[cfg_attr(not(feature = "rendering"), allow(dead_code))]
     pub(super) fn motion_shadow(&self, id: ElementId) -> bool {

@@ -4,6 +4,20 @@ RXUI follows [Semantic Versioning](https://semver.org). Below 1.0, a minor
 version may contain breaking changes. The independently versioned
 [draglet](crates/draglet/README.md) crate keeps its own version.
 
+## [Unreleased]
+
+### Changed
+
+- Frames where little changes cost less. Painting reads boxes and labels without
+  interaction state directly from the retained tree. When only descriptions change,
+  `UiPainter::prepare` visits only those elements. With 400 labels of which one
+  changes, preparing and drawing a frame offscreen takes half as many instructions.
+
+### Fixed
+
+- A box with `Element::border_colors` but no `border_color`, background or shadow now
+  paints its border.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
@@ -294,5 +308,6 @@ version may contain breaking changes. The independently versioned
 
 Initial release.
 
+[Unreleased]: https://github.com/hxyulin/rxui/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/hxyulin/rxui/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hxyulin/rxui/releases/tag/v0.1.0

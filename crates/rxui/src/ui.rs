@@ -821,6 +821,19 @@ pub(crate) struct InkExtent {
     /// Extent of a visible focus ring, which can reach outside `bounds`.
     pub(crate) focus: Option<Bounds>,
 }
+/// A visible node that paints exactly its resolved box and text; see [`Ui::still_element`].
+#[cfg(feature = "rendering")]
+pub(crate) struct StillElement<'a> {
+    pub(crate) bounds: Bounds,
+    pub(crate) clip: Bounds,
+    pub(crate) rounded_clips: &'a [RoundedClip],
+    pub(crate) border: [f32; 4],
+    pub(crate) paint: &'a ResolvedPaint,
+    pub(crate) gradient: bool,
+    /// Origin of its text, if it has any.
+    pub(crate) text: Option<[f32; 2]>,
+    pub(crate) text_shadow: Option<(crate::TextShadow, Color)>,
+}
 /// Text of one visible node with its placement, read in one lookup.
 #[cfg(feature = "rendering")]
 pub(crate) struct VisibleText<'a> {
@@ -1274,6 +1287,8 @@ pub struct Ui {
     accessibility_handle_evaluations: u64,
     /// Elements with an [`crate::AccessibleText`].
     accessible_texts: Vec<ElementId>,
+    /// Elements with an active descendant, in tree order.
+    active_sources: Vec<ElementId>,
     image_nodes: Vec<ElementId>,
     live_image_nodes: Vec<ElementId>,
     pub(crate) scroll_handle_nodes: Vec<ElementId>,
@@ -1363,6 +1378,7 @@ impl Ui {
             accessibility_handles: HashMap::new(),
             accessibility_handle_evaluations: 0,
             accessible_texts: Vec::new(),
+            active_sources: Vec::new(),
             image_nodes: Vec::new(),
             live_image_nodes: Vec::new(),
             scroll_handle_nodes: Vec::new(),
@@ -1419,12 +1435,20 @@ impl Ui {
     #[cfg(feature = "rendering")]
     pub(crate) fn composition_key(&self) -> [u64; 5] {
         [
-            self.paint.content,
+            self.paint.content(),
             self.stats.layout_passes,
             self.stats.style_resolutions,
             self.geometry_revision,
             self.measurement_generation,
         ]
+    }
+    /// The only elements whose content can differ since `key`, possibly repeated. `None`
+    /// if anything else changed, which can affect every element.
+    #[cfg(feature = "rendering")]
+    pub(crate) fn changed_since(&self, key: [u64; 5]) -> Option<&[ElementId]> {
+        (self.composition_key()[1..] == key[1..])
+            .then(|| self.paint.changed_since(key[0]))
+            .flatten()
     }
     /// [`Self::composition_key`] plus the overlay motion revision, which changes
     /// layer opacity and offsets without other preparation work.
@@ -1506,7 +1530,7 @@ impl Ui {
         for id in &self.component_nodes {
             if let Some(node) = self.nodes.get(id)
                 && let Some(mounted) = &node.mounted
-                && (node.needs_evaluation || mounted.dirty(runtime)?)
+                && (node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id()))
             {
                 return Ok(true);
             }
@@ -1720,7 +1744,7 @@ impl Ui {
         self.refresh_accessibility_handles();
         if self.active_reveal_evaluations != self.stats.component_evaluations || laid_out.any() {
             let active: IdMap<_, _> = self
-                .order
+                .active_sources
                 .iter()
                 .filter_map(|id| {
                     let handle = self.nodes[id]
@@ -2183,10 +2207,7 @@ impl Ui {
             .retain(|id| self.nodes.contains_key(id));
         let mut index = 0;
         while index < self.component_nodes.len() {
-            let id = self.component_nodes[index];
-            if self.nodes.contains_key(&id) {
-                self.refresh_component(runtime, id)?;
-            }
+            self.refresh_component(runtime, self.component_nodes[index])?;
             index += 1;
         }
         self.build_containers(runtime, builds)?;
@@ -2273,9 +2294,10 @@ impl Ui {
             if disabled_kind(&self.nodes[&id].element) != disabled_kind(&element) {
                 self.capture_paint(id, None);
             }
+            let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
             if !element.paints_like(&node.element) {
-                self.paint.content_changed();
+                self.paint.description_changed(id, elements);
             }
             self.order_dirty |= node.element.z_index != element.z_index
                 || node
@@ -2540,7 +2562,7 @@ impl Ui {
                 self.nodes.get_mut(&parent).unwrap().children.push(id);
             }
             self.stats.created_nodes += 1;
-            self.paint.content_changed();
+            self.paint.tree_changed();
             self.order_dirty = true;
             id
         };
@@ -2624,16 +2646,19 @@ impl Ui {
         }
         let node = self.nodes.get_mut(&parent).unwrap();
         if node.children != next {
-            self.paint.content_changed();
+            self.paint.tree_changed();
             node.semantic_revision += 1;
         }
         node.children = next;
         Ok(())
     }
     fn refresh_component(&mut self, runtime: &mut Runtime, id: ElementId) -> Result<(), UiError> {
-        let node = &self.nodes[&id];
+        // An earlier component's new description can remove a later one.
+        let Some(node) = self.nodes.get(&id) else {
+            return Ok(());
+        };
         let mounted = node.mounted.as_ref().unwrap();
-        if mounted.dirty(runtime)? || node.needs_evaluation {
+        if node.needs_evaluation || runtime.inner.mount_dirty(mounted.mount_id()) {
             let ElementKind::Component(component) = &node.element.kind else {
                 unreachable!()
             };
@@ -3028,7 +3053,7 @@ impl Ui {
             capture = self.nodes.get(&current).and_then(|n| n.parent);
         }
         let exit = self.begin_exit(id);
-        self.paint.content_changed();
+        self.paint.tree_changed();
         let mut node = self.nodes.remove(&id).unwrap();
         if node.mounted.is_some() {
             self.mount_revision += 1;
@@ -3284,7 +3309,10 @@ impl Ui {
     }
     #[cfg(feature = "rendering")]
     pub(crate) fn text_shadow(&self, id: ElementId) -> Option<(crate::TextShadow, Color)> {
-        let node = self.painted_node(id)?;
+        Self::node_text_shadow(self.painted_node(id)?)
+    }
+    #[cfg(feature = "rendering")]
+    fn node_text_shadow(node: &Node) -> Option<(crate::TextShadow, Color)> {
         if !matches!(
             node.element.kind,
             ElementKind::Label(_) | ElementKind::RichText(_)
@@ -3308,6 +3336,43 @@ impl Ui {
         Some(TextRequest {
             text: node.placeholder()?,
             ..node.text_request()
+        })
+    }
+    /// A visible container or label that nothing but its description changes: no
+    /// interaction state, focus, selection, links or running transition. Most elements
+    /// are like this, and reading them here is much cheaper than [`Self::element`].
+    #[cfg(feature = "rendering")]
+    #[inline]
+    pub(crate) fn still_element(&self, id: ElementId) -> Option<StillElement<'_>> {
+        let node = self.nodes.get(&id)?;
+        let has_text = match &node.element.kind {
+            ElementKind::Row
+            | ElementKind::Column
+            | ElementKind::Stack
+            | ElementKind::Component(_) => false,
+            ElementKind::Label(_) => true,
+            ElementKind::RichText(rich) if !rich.has_links() => true,
+            _ => return None,
+        };
+        if !node.visible
+            || node.editor.is_some()
+            || node.state_paints.is_some()
+            || (node.control_color && node.button_owner.is_some())
+            || matches!(node.element.surface, crate::element::Surface::Row { .. })
+            || self.focused == Some(id)
+            || self.has_motion(id)
+        {
+            return None;
+        }
+        Some(StillElement {
+            bounds: node.bounds,
+            clip: node.clip_bounds,
+            rounded_clips: &node.rounded_clips,
+            border: node.border,
+            paint: &node.paint,
+            gradient: node.element.background_gradient.is_some(),
+            text: has_text.then(|| Self::node_text_origin(node, false)),
+            text_shadow: Self::node_text_shadow(node),
         })
     }
     /// Where a visible node's own ink can appear, without building its
@@ -5191,16 +5256,19 @@ impl Ui {
         }
         self.accessibility_handles.clear();
         self.accessible_texts.clear();
+        self.active_sources.clear();
         for id in &self.order {
-            if self.nodes[id].accessible_text().is_some() {
+            let node = &self.nodes[id];
+            let Some(semantics) = &node.element.semantics else {
+                continue;
+            };
+            if node.accessible_text().is_some() {
                 self.accessible_texts.push(*id);
             }
-            if let Some(handle) = self.nodes[id]
-                .element
-                .semantics
-                .as_ref()
-                .and_then(|p| p.handle.as_ref())
-            {
+            if semantics.active_descendant.is_some() {
+                self.active_sources.push(*id);
+            }
+            if let Some(handle) = &semantics.handle {
                 self.accessibility_handles
                     .entry(handle.identity())
                     .or_default()

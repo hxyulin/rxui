@@ -11,7 +11,10 @@ use crate::{Bounds, Color, DockDropPreview, TextSelection};
 pub(super) struct State {
     revision: u64,
     /// Changes of descriptions and of the tree.
-    pub(super) content: u64,
+    content: u64,
+    /// The elements whose descriptions made the latest changes, one for each. A change of
+    /// the tree clears it.
+    changed: Vec<ElementId>,
     interaction: Interaction,
     editors: Vec<EditorLook>,
     #[cfg(feature = "devtools")]
@@ -21,9 +24,31 @@ impl State {
     pub(super) fn changed(&mut self) {
         self.revision += 1;
     }
-    pub(super) fn content_changed(&mut self) {
+    pub(super) fn tree_changed(&mut self) {
         self.content += 1;
         self.revision += 1;
+        self.changed.clear();
+    }
+    /// Records that `id` got a description which paints something else. `elements` limits
+    /// the record: preparing all of them is as good as following a longer one.
+    pub(super) fn description_changed(&mut self, id: ElementId, elements: usize) {
+        if self.changed.len() >= elements {
+            self.changed.clear();
+        }
+        self.content += 1;
+        self.revision += 1;
+        self.changed.push(id);
+    }
+    #[cfg(feature = "rendering")]
+    pub(super) fn content(&self) -> u64 {
+        self.content
+    }
+    /// The elements whose descriptions changed after `content`, possibly repeated, or
+    /// `None` if the tree changed too or the record does not reach back that far.
+    #[cfg(feature = "rendering")]
+    pub(super) fn changed_since(&self, content: u64) -> Option<&[ElementId]> {
+        let count = usize::try_from(self.content.checked_sub(content)?).ok()?;
+        self.changed.get(self.changed.len().checked_sub(count)?..)
     }
 }
 /// Interaction state that painting reads.

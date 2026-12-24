@@ -46,7 +46,6 @@ pub(crate) struct MountRecord {
     scroll_reads: Option<Box<crate::scrolling::ScrollReads>>,
     #[cfg(feature = "layout")]
     anchor_reads: Option<Box<crate::anchors::AnchorReads>>,
-    dirty: bool,
     pub(crate) motion_read: bool,
     evaluating: bool,
 }
@@ -56,6 +55,8 @@ pub(crate) struct Bookkeeping {
     next_mount: u64,
     next_observer: u64,
     pub(crate) mounts: IdMap<MountId, MountRecord>,
+    /// Live mounts whose view has to be evaluated.
+    dirty: IdSet<MountId>,
     dependents: IdMap<EntityId, IdSet<MountId>>,
     observers: IdMap<EntityId, Vec<(u64, Weak<Observer>)>>,
     scheduled: IdSet<EntityId>,
@@ -147,6 +148,7 @@ impl Runtime {
                     next_mount: 1,
                     next_observer: 1,
                     mounts: IdMap::default(),
+                    dirty: IdSet::default(),
                     dependents: IdMap::default(),
                     observers: IdMap::default(),
                     scheduled: IdSet::default(),
@@ -204,15 +206,13 @@ impl Runtime {
         self.inner.validate(mount.owner.id())?;
         let scratch = {
             let mut state = self.inner.state.borrow_mut();
-            let record = state
-                .mounts
-                .get_mut(&mount.id())
-                .ok_or(AccessError::Disposed)?;
+            let Bookkeeping { mounts, dirty, .. } = &mut *state;
+            let record = mounts.get_mut(&mount.id()).ok_or(AccessError::Disposed)?;
             if record.evaluating {
                 return Err(AccessError::Evaluating.into());
             }
             record.evaluating = true;
-            record.dirty = true;
+            dirty.insert(mount.id());
             std::mem::take(&mut record.scratch)
         };
         let evaluation = EvaluationLease {
@@ -274,10 +274,8 @@ impl Runtime {
         let mut state = self.inner.state.borrow_mut();
         let mut invalidated = false;
         for id in requested {
-            if let Some(record) = state.mounts.get_mut(&id)
-                && record.life.strong_count() != 0
-            {
-                record.dirty = true;
+            if (state.mounts.get(&id)).is_some_and(|record| record.life.strong_count() != 0) {
+                state.dirty.insert(id);
                 invalidated = true;
             }
         }
@@ -346,25 +344,19 @@ impl Runtime {
             return Err(AccessError::WrongRuntime);
         }
         self.inner.synchronize();
-        self.inner
-            .state
-            .borrow()
-            .mounts
-            .get(&mount.id())
-            .map(|r| r.dirty)
-            .ok_or(AccessError::Disposed)
+        let state = self.inner.state.borrow();
+        if !state.mounts.contains_key(&mount.id()) {
+            return Err(AccessError::Disposed);
+        }
+        Ok(state.dirty.contains(&mount.id()))
     }
     /// Collects live dirty mount identities for a host's evaluation phase.
     pub fn dirty_mounts(&self) -> Vec<MountId> {
         self.inner.synchronize();
-        self.inner
-            .state
-            .borrow()
-            .mounts
-            .iter()
-            .filter(|(_, r)| r.dirty && r.life.strong_count() != 0)
-            .map(|(id, _)| *id)
-            .collect()
+        let state = self.inner.state.borrow();
+        let live =
+            |id: &MountId| (state.mounts.get(id)).is_some_and(|r| r.life.strong_count() != 0);
+        state.dirty.iter().copied().filter(live).collect()
     }
     /// Monotonic entity update revision, useful for retained preparation caches.
     /// It increments once per update scope, not once per changed field, and not
@@ -627,11 +619,13 @@ impl RuntimeInner {
         }
         clock.reduce_motion = reduce;
         self.motion.set(clock);
-        for record in self.state.borrow_mut().mounts.values_mut() {
-            if record.motion_read {
-                record.dirty = true;
-            }
-        }
+        let mut state = self.state.borrow_mut();
+        let Bookkeeping { mounts, dirty, .. } = &mut *state;
+        dirty.extend(
+            (mounts.iter())
+                .filter(|(_, record)| record.motion_read)
+                .map(|(id, _)| *id),
+        );
     }
     pub(crate) fn mount<T: 'static>(
         self: &Rc<Self>,
@@ -656,7 +650,9 @@ impl RuntimeInner {
             initialized: Cell::new(false),
             unmount: RefCell::new(None),
         });
-        self.state.borrow_mut().mounts.insert(
+        let mut state = self.state.borrow_mut();
+        state.dirty.insert(id);
+        state.mounts.insert(
             id,
             MountRecord {
                 life: Rc::downgrade(&life),
@@ -667,7 +663,6 @@ impl RuntimeInner {
                 scroll_reads: None,
                 #[cfg(feature = "layout")]
                 anchor_reads: None,
-                dirty: true,
                 motion_read: false,
                 evaluating: false,
             },
@@ -679,15 +674,24 @@ impl RuntimeInner {
     }
     #[cfg(feature = "layout")]
     pub(crate) fn invalidate_mount(&self, id: MountId) {
-        if let Some(record) = self.state.borrow_mut().mounts.get_mut(&id) {
-            record.dirty = true;
+        let mut state = self.state.borrow_mut();
+        if state.mounts.contains_key(&id) {
+            state.dirty.insert(id);
         }
     }
     #[cfg(feature = "layout")]
     pub(crate) fn invalidate_mounts(&self) {
-        for record in self.state.borrow_mut().mounts.values_mut() {
-            record.dirty = true;
-        }
+        let mut state = self.state.borrow_mut();
+        let Bookkeeping { mounts, dirty, .. } = &mut *state;
+        dirty.extend(mounts.keys());
+    }
+    /// [`Runtime::is_dirty`] for a mount that its caller keeps alive in this runtime.
+    #[cfg(feature = "layout")]
+    #[inline]
+    pub(crate) fn mount_dirty(&self, id: MountId) -> bool {
+        self.synchronize();
+        let state = self.state.borrow();
+        !state.dirty.is_empty() && state.dirty.contains(&id)
     }
     pub(crate) fn mount_live(&self, id: MountId) -> bool {
         id.runtime == self.id
@@ -702,14 +706,10 @@ impl RuntimeInner {
         let mut state = self.state.borrow_mut();
         state.slots[source.slot].revision = state.slots[source.slot].revision.saturating_add(1);
         let Bookkeeping {
-            mounts, dependents, ..
+            dirty, dependents, ..
         } = &mut *state;
         if let Some(ids) = dependents.get(&source) {
-            for id in ids {
-                if let Some(record) = mounts.get_mut(id) {
-                    record.dirty = true;
-                }
-            }
+            dirty.extend(ids);
         }
         if state.observers.contains_key(&source) && state.scheduled.insert(source) {
             state.effects.push_back(Effect::Changed(source));
@@ -822,9 +822,15 @@ impl RuntimeInner {
         let record = state.mounts.get_mut(&mount).expect("evaluating mount");
         record.dependencies = next;
         record.scratch = old;
-        record.dirty = false;
+        state.dirty.remove(&mount);
     }
+    #[inline]
     pub(crate) fn synchronize(&self) {
+        if !self.releases.borrow().is_empty() {
+            self.release();
+        }
+    }
+    fn release(&self) {
         // Dropping local state or cancelled callbacks can release more mounts.
         // Finish the cascade before exposing lifecycle or scheduling queries.
         loop {
@@ -861,7 +867,7 @@ impl RuntimeInner {
                             for mount in ids {
                                 if let Some(r) = state.mounts.get_mut(&mount) {
                                     r.dependencies.remove(&id);
-                                    r.dirty = true;
+                                    state.dirty.insert(mount);
                                 }
                             }
                         }
@@ -872,6 +878,7 @@ impl RuntimeInner {
                     Release::Mount(id) => {
                         self.wakeups.borrow_mut().remove(&id);
                         self.key_timeouts.borrow_mut().remove(&id);
+                        state.dirty.remove(&id);
                         if let Some(record) = state.mounts.remove(&id) {
                             local.push(record.local);
                             for source in record.dependencies {

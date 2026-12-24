@@ -216,3 +216,140 @@ fn a_new_text_paints_like_a_new_tree() {
         before = after;
     }
 }
+
+/// Every kind of content whose description can change without a new layout.
+struct Mixed {
+    step: usize,
+    page: [String; 4],
+}
+impl Mixed {
+    fn new() -> Self {
+        Self {
+            step: 0,
+            page: std::array::from_fn(|i| format!("{i}00")),
+        }
+    }
+    fn change(&mut self, step: usize) {
+        self.step = step;
+        self.page[step % 4] = format!("{}{}", step % 10, step * 7 % 90 + 10);
+    }
+}
+impl View for Mixed {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let [plain, rich, caption, value] = self.page.clone();
+        let mut shadowed = label("shadow").size(80., 20.);
+        if self.step % 3 == 1 {
+            shadowed = shadowed.text_shadow(TextShadow::new([1., 0., 0., 1.]).offset(2., 2.));
+        }
+        let mut panel = column().size(80., 20.).radius(4.);
+        if !self.step.is_multiple_of(3) {
+            let end = [0., 0., (self.step % 5) as f32 / 4., 1.];
+            panel = panel.background_gradient(LinearGradient::new(
+                [0., 0.],
+                [1., 0.],
+                [(0., [1., 0., 0., 1.]), (1., end)],
+            ));
+        }
+        column()
+            .padding(4.)
+            .gap(4.)
+            .color([1.; 4])
+            .font_size(12.)
+            .child(label(plain).size(80., 20.))
+            .child(rich_text([span(rich), span("!").color([0., 1., 0., 1.])]).size(80., 20.))
+            .child(button(caption).key("button").size(80., 24.))
+            .child(
+                text_input(value)
+                    .key("input")
+                    .placeholder(format!("hint {}", self.step % 4))
+                    .size(80., 24.),
+            )
+            .child(shadowed)
+            .child(panel)
+            .child(
+                row()
+                    .size(80., 20.)
+                    .list_row(self.step % 8 < 4)
+                    .child(label(format!("row {}", self.step % 7)).size(60., 16.)),
+            )
+    }
+}
+fn mixed(graphics: &GraphicsContext, root: Mixed) -> TestUi<Mixed> {
+    let mut test = TestUi::new(graphics, [100, 220], root).unwrap();
+    test.painter_mut()
+        .register_font(&include_bytes!("../tests/fonts/SourceSans3-Regular.otf")[..])
+        .unwrap();
+    test
+}
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn changed_descriptions_paint_like_a_new_painter() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut test = mixed(&graphics, Mixed::new());
+    test.render().unwrap();
+    let entity = test.entity().clone();
+    let passes = test.ui().stats().layout_passes;
+    let mut previous = Vec::new();
+    for step in 1..40 {
+        // Several descriptions can change before the painter prepares.
+        for step in [step, step + 40].into_iter().take(1 + step % 2) {
+            test.runtime()
+                .update(|cx| entity.update(cx, |mixed, _| mixed.change(step)));
+            test.prepare().unwrap();
+        }
+        let changed = test.read(|mixed| (mixed.step, mixed.page.clone()));
+        let retained = test.render().unwrap();
+        let gradients = test.painter_mut().gradients.len();
+        assert_eq!(
+            gradients,
+            usize::from(!test.read(|m| m.step).is_multiple_of(3))
+        );
+        assert!(retained != previous, "step {step} painted nothing new");
+        let (step, page) = changed;
+        let mut fresh = mixed(&graphics, Mixed { step, page });
+        assert!(retained == fresh.render().unwrap(), "step {step} differs");
+        previous = retained;
+    }
+    assert!(test.ui().stats().layout_passes < passes + 40);
+}
+#[test]
+#[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
+fn still_elements_agree_with_their_full_information() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut test = mixed(&graphics, Mixed::new());
+    let mut still = 0;
+    for step in 0..6 {
+        let entity = test.entity().clone();
+        test.runtime()
+            .update(|cx| entity.update(cx, |mixed, _| mixed.change(step)));
+        test.prepare().unwrap();
+        match step {
+            1 => test.pointer(PointerEvent::Moved([20., 65.])).map(drop),
+            2 => test.click("button").map(drop),
+            3 => test.click("input").map(drop),
+            _ => Ok(()),
+        }
+        .unwrap();
+        test.prepare().unwrap();
+        let ui = test.ui();
+        for &id in ui.painting_ids() {
+            let Some(found) = ui.still_element(id) else {
+                continue;
+            };
+            let full = ui.element(id).unwrap();
+            assert_eq!(*found.paint, full.paint);
+            assert_eq!(found.bounds, full.bounds);
+            assert_eq!(found.clip, full.clip_bounds);
+            assert_eq!(found.rounded_clips, full.rounded_clips);
+            assert_eq!(found.border, full.border);
+            assert_eq!(found.text.is_some(), full.text.is_some());
+            assert_eq!(found.text, full.text.and(ui.text_origin(id, false)));
+            assert_eq!(found.text_shadow, ui.text_shadow(id));
+            assert_eq!(found.gradient, ui.background_gradient(id).is_some());
+            assert!(full.editing.is_none() && full.image.is_none() && full.range.is_none());
+            assert!(full.links.is_none() && !full.focus_visible);
+            still += 1;
+        }
+    }
+    assert!(still > 6 * 4);
+}
