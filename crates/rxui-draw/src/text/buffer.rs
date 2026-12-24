@@ -866,6 +866,12 @@ fn snapshot(
             let glyphs = &run.glyphs[span.glyph_range.clone()];
             // Split by span metadata so each color keeps its own line.
             for group in glyphs.chunk_by(|a, b| a.metadata == b.metadata) {
+                // cosmic-text 0.19 joins equal decorations across undecorated text. Fixed
+                // after it by https://github.com/pop-os/cosmic-text/pull/540.
+                let attrs = buffer.lines[run.line_i].attrs_list();
+                if attrs.get_span(group[0].start).text_decoration != data.text_decoration {
+                    continue;
+                }
                 let left = group.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
                 let right = group
                     .iter()

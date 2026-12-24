@@ -257,6 +257,8 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- Text between two underlined or struck-through spans of one line, such as the comma between
+  two links, is no longer underlined or struck through itself.
 - `PointerInput::click_count` starts again at 1 when another element is under the second
   press. Quick clicks on two list rows, or on a row that moved, counted as a double click.
 - A window opened maximized on X11 asks for it again once it is on screen. Window

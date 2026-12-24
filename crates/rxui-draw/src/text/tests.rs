@@ -580,6 +580,24 @@ fn rich_text_spans_cross_paragraphs_survive_edits_and_reject_invalid_ranges() {
 }
 
 #[test]
+fn text_between_equal_decorations_stays_plain() {
+    let mut system = system();
+    let mut buffer = TextBuffer::new();
+    let spans = vec![
+        TextSpan::new(0..4).underline(),
+        TextSpan::new(6..10).underline(),
+    ];
+    buffer.set_rich_text("push, with", style(), spans).unwrap();
+    let layout = buffer.layout(&mut system).unwrap();
+    let glyphs = layout.glyphs();
+    let [first, second] = layout.decorations() else {
+        panic!("{:?}", layout.decorations());
+    };
+    near(first.rect.right(), glyphs[4].advance_origin[0]);
+    near(second.rect.x, glyphs[6].advance_origin[0]);
+}
+
+#[test]
 fn decorations_use_font_metrics_and_split_by_span_color() {
     let mut system = system();
     let mut buffer = TextBuffer::new();
