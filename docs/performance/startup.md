@@ -62,7 +62,17 @@ Before, the first frame created 7 pipelines one after another. Now it creates 5:
 text drawn as distance fields wait for their first use. Of the 5, the gallery draws with
 all, the dashboard with 3 and the label with 1.
 
-A real window was not measured.
+In a real window, recorded on the same Mac while its screen was locked: medians of 6 launches
+in milliseconds, from `Application::run` to the submission of the first frame. "After" also
+contains the other changes since `8ced77b`, such as generating glyphs on several threads.
+
+| Example | First launch, before | First launch, after | Later launch, before | Later launch, after |
+| --- | ---: | ---: | ---: | ---: |
+| `gallery` | 260 | 188 | 82 | 75 |
+| `counter_window` | 261 | 184 | 77 | 71 |
+
+The native window was created after 60 to 63 ms in all cases, so creating pipelines at the
+same time did not delay it.
 
 ## Shutdown
 
