@@ -55,6 +55,8 @@ pub enum ApplicationError {
     Exited,
     /// Window dimensions/background/settings are invalid.
     InvalidWindowOptions,
+    /// The [`Application::app_id`] is empty or has a NUL character.
+    InvalidAppId,
     /// Requested window has already closed.
     ClosedWindow,
     /// A dialog requires an explicit managed parent when no source window exists.
@@ -81,6 +83,7 @@ impl fmt::Display for ApplicationError {
             Self::NoHost => f.write_str("RXUI runtime has no native application host"),
             Self::Exited => f.write_str("RXUI application has exited"),
             Self::InvalidWindowOptions => f.write_str("invalid RXUI window options"),
+            Self::InvalidAppId => f.write_str("invalid RXUI application identifier"),
             #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
             Self::NoSourceWindow => f.write_str("a native dialog requires a managed parent window"),
             #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
@@ -143,6 +146,8 @@ mod devtools;
 mod docking;
 #[cfg(all(feature = "hot-reload", unix))]
 mod hot_reload;
+mod window_actions;
+pub use window_actions::Attention;
 mod window_input;
 use window_input::HostInput;
 pub use window_input::{WindowInput, WindowInputResult};
@@ -201,6 +206,7 @@ pub struct WindowOptions {
     surface: SurfaceSettings,
     restore_geometry: bool,
     standard_shortcuts: bool,
+    icon: Option<crate::Image>,
 }
 impl Default for WindowOptions {
     fn default() -> Self {
@@ -219,6 +225,7 @@ impl WindowOptions {
             surface: SurfaceSettings::new(),
             restore_geometry: false,
             standard_shortcuts: true,
+            icon: None,
         }
     }
     /// Enables the standard editing and close/quit keyboard shortcuts (default true).
@@ -228,10 +235,12 @@ impl WindowOptions {
         self.standard_shortcuts = enabled;
         self
     }
-    /// Native window title.
+    /// Native window title. Change it later with [`WindowHandle::set_title`].
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
-        self.attributes = self.attributes.with_title(title);
+        self.attributes = self
+            .attributes
+            .with_title(window_actions::native_title(title.into()));
         self
     }
     /// Initial logical inner dimensions, finite and positive.
@@ -416,6 +425,10 @@ impl WindowOptions {
             || invalid_position
             || invalid_limits
             || self
+                .icon
+                .as_ref()
+                .is_some_and(|icon| icon.rgba8_pixels().is_none())
+            || self
                 .background
                 .iter()
                 .flatten()
@@ -450,6 +463,7 @@ struct Life {
     geometry: Cell<Option<WindowGeometry>>,
     active: Cell<bool>,
     pointer: Rc<RefCell<pointer::State>>,
+    actions: window_actions::Actions,
 }
 /// Handle to one requested window. Dropping the handle does not close the window.
 /// Its state becomes closed on lifecycle removal; the handle retains no native
@@ -806,6 +820,7 @@ impl AppContext<'_> {
             },
             active: Cell::new(false),
             pointer: Rc::default(),
+            actions: window_actions::Actions::new(&options.attributes),
             native: RefCell::new(None),
             closing: Cell::new(false),
             alive: Cell::new(true),
@@ -1180,6 +1195,7 @@ pub struct Application {
     #[cfg(feature = "devtools")]
     inspector: bool,
     system_ui_font: bool,
+    app_id: Option<String>,
     fonts: Vec<Arc<[u8]>>,
     families: Vec<(crate::FontFamily, Arc<str>)>,
     system_fonts: bool,
@@ -1222,6 +1238,7 @@ impl Application {
             #[cfg(feature = "devtools")]
             inspector: false,
             system_ui_font: true,
+            app_id: None,
             fonts: Vec::new(),
             families: Vec::new(),
             system_fonts: true,
@@ -1320,6 +1337,17 @@ impl Application {
     #[must_use]
     pub fn system_ui_font(mut self, enabled: bool) -> Self {
         self.system_ui_font = enabled;
+        self
+    }
+    /// Names the application to a Linux desktop, for example `com.example.Editor`:
+    /// the Wayland `app_id` and the X11 `WM_CLASS` of every window. Use the name of
+    /// your `.desktop` file without its extension, so the desktop can show that file's
+    /// icon and name. Ignored on other platforms. It replaces a name set through
+    /// [`WindowOptions::native_attributes`]. An empty identifier, or one with a NUL
+    /// character, fails [`Self::run`] with [`ApplicationError::InvalidAppId`].
+    #[must_use]
+    pub fn app_id(mut self, id: impl Into<String>) -> Self {
+        self.app_id = Some(id.into());
         self
     }
     /// Observes native failures and chooses whether to skip failed work or exit.
@@ -1623,6 +1651,11 @@ impl Application {
         self.run_host(Box::new(initialize))
     }
     fn run_host(self, initialize: Box<Initialize<'_>>) -> Result<(), ApplicationError> {
+        if let Some(id) = &self.app_id
+            && !window_actions::valid_app_id(id)
+        {
+            return Err(ApplicationError::InvalidAppId);
+        }
         self.theme.validate()?;
         for theme in [
             &self.themes.light,
@@ -1723,6 +1756,7 @@ impl Application {
             #[cfg(all(feature = "devtools", unix))]
             devtools: devtools::Devtools::from_environment(runner.proxy()),
             system_ui_font: self.system_ui_font,
+            app_id: self.app_id,
             close: self.close,
             quit: self.quit,
             focused_window: None,
@@ -1806,6 +1840,8 @@ enum Wake {
     #[cfg(all(feature = "hot-reload", unix))]
     HotReload(hot_reload::Change),
     Geometry(NativeWindowId),
+    /// The window appeared, unless it is hidden.
+    Shown(NativeWindowId),
     /// Pushed preference snapshot (the Linux/BSD portal watcher).
     Preferences(SystemPreferences),
     #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
@@ -1975,6 +2011,7 @@ struct Host<'a> {
     #[cfg(all(feature = "devtools", unix))]
     devtools: Option<Box<devtools::Devtools>>,
     system_ui_font: bool,
+    app_id: Option<String>,
     close: Option<Box<CloseHook>>,
     quit: Option<Box<QuitHook>>,
     exiting: Option<Box<ExitHook>>,
@@ -2374,6 +2411,9 @@ impl Host<'_> {
                 life: self.windows[&id].life.clone(),
             };
             handle.life.active.set(active);
+            if active {
+                handle.life.withdraw_attention();
+            }
             if let Some(hook) = &mut self.active_changed {
                 self.runtime.update(|cx| hook(&handle, active, cx));
             }
@@ -2462,6 +2502,7 @@ impl Host<'_> {
                             });
                             continue;
                         }
+                        options.prepare_actions(&life, self.app_id.as_deref())?;
                         if options.restore_geometry {
                             options.attributes = geometry::restore_attributes(
                                 options.attributes,
@@ -2655,6 +2696,7 @@ impl Host<'_> {
         if cx.event_loop().exiting() {
             return Ok(());
         }
+        self.apply_window_actions(cx)?;
         // Queue visual work before accessibility preparation consumes component
         // dirtiness. Semantic publication may prepare CPU snapshots for every active
         // adapter; it must not erase another window's shared-model redraw request.
@@ -2814,6 +2856,7 @@ impl Handler for Host<'_> {
         }
         self.observe_geometry(id, true);
         self.sync_mounts(id);
+        Self::wake_when_shown(cx, id)?;
         self.progress(cx, None)
     }
     fn window_event(
@@ -2909,6 +2952,12 @@ impl Handler for Host<'_> {
                     window.geometry_pending = false;
                 }
                 self.observe_geometry(id, false);
+                self.progress(cx, None)
+            }
+            Wake::Shown(id) => {
+                if let Some(window) = self.windows.get(&id) {
+                    window.life.actions.shown();
+                }
                 self.progress(cx, None)
             }
             #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
@@ -3217,7 +3266,8 @@ impl Handler for Host<'_> {
             window.drawn = window.drawing.take();
         }
         let Some(hook) = &mut self.frame_submitted else {
-            return Ok(());
+            // `render_graphics` can change windows too.
+            return self.apply_window_actions(cx);
         };
         let handle = WindowHandle {
             life: self.windows[&id].life.clone(),

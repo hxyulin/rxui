@@ -358,6 +358,11 @@ harness = false
 required-features = ["native"]
 
 [[test]]
+name = "native_window_actions"
+harness = false
+required-features = ["native"]
+
+[[test]]
 name = "native_responsiveness"
 harness = false
 required-features = ["native"]

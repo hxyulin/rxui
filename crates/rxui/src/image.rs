@@ -210,6 +210,11 @@ impl ExternalTexture {
         *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some((view, size));
         Ok(())
     }
+    /// A source without a view, which needs no GPU.
+    #[cfg(all(test, feature = "native"))]
+    pub(crate) fn suspended() -> Self {
+        Self(Arc::default())
+    }
     /// Suspends painting until another view is supplied.
     pub fn suspend(&self) {
         *self.0.write().unwrap_or_else(|e| e.into_inner()) = None;

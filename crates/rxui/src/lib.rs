@@ -288,8 +288,8 @@ pub use listener::{Dispatch, Listener};
 pub use menus::{Menu, MenuBar, MenuItem, NativeMenuRole};
 #[cfg(feature = "native")]
 pub use native::{
-    Application, ApplicationError, ApplicationWakeHandle, GraphicsPrepareContext, PointerLock,
-    PointerLockState, WindowHandle, WindowId, WindowOptions,
+    Application, ApplicationError, ApplicationWakeHandle, Attention, GraphicsPrepareContext,
+    PointerLock, PointerLockState, WindowHandle, WindowId, WindowOptions,
 };
 #[cfg(feature = "native")]
 pub use native::{FileDropEvent, WindowGeometry, WindowInput, WindowInputResult};
@@ -424,8 +424,8 @@ pub mod prelude {
     pub use crate::{Animated, Easing, Interpolate, Spring, Transition};
     #[cfg(feature = "native")]
     pub use crate::{
-        Application, ApplicationError, ApplicationWakeHandle, CloseResponse, FileDropEvent,
-        PointerLock, PointerLockState, WindowGeometry, WindowHandle, WindowOptions,
+        Application, ApplicationError, ApplicationWakeHandle, Attention, CloseResponse,
+        FileDropEvent, PointerLock, PointerLockState, WindowGeometry, WindowHandle, WindowOptions,
     };
     pub use crate::{
         Axis, RangeInfo, ResizeEvent, ResizePhase, ScrollArea, ScrollAxes, ScrollBehavior,
