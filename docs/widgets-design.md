@@ -1,86 +1,44 @@
-# Standard widgets: design
+# Rules for standard widgets
 
-Status: implemented. Icons are in [icons.md](icons.md), small parts, toolbars
-and choices in [controls.md](controls.md), menu items in
-[overlays-and-commands.md](overlays-and-commands.md), comboboxes and list views
-in [search-and-lists.md](search-and-lists.md), and forms and feedback in
-[forms-and-feedback.md](forms-and-feedback.md).
-This file keeps the choices that differ from the agreed sketch, the open items
-and the widgets planned for later.
+This page is for people who add or change a widget in RXUI. The widgets themselves are
+described in [controls](controls.md), [search and lists](search-and-lists.md),
+[tables](tables.md), [forms and feedback](forms-and-feedback.md) and
+[overlays and commands](overlays-and-commands.md).
 
 ## Principles
 
-- **Controlled.** The application owns every value and receives typed
-  proposals through a `Listener`, like `select`, `slider` and `tabs`. Transient
-  interaction state that is not application data (open, highlight, timers)
-  belongs to the placement through `ViewContext::use_keyed_state`, so those
-  builders take `cx` and have a `_keyed` variant for loops.
-- **One rule for event names.** `on_change` proposes a new value for state the
-  application owns, such as the selected tab, a list's selection or whether a
-  disclosure is expanded. `on_open` asks the application to open an item, such as
-  a file, and proposes no value. Any other verb names a
-  different thing that happens, or the part of a control that it happens to:
-  `on_query`, `on_choose`, `on_sort`, `on_resize`, `on_close`, `on_dismiss`, `on_submit`, `on_action`.
-- **Composed from existing primitives.** Buttons supply focus, Tab stops,
-  activation and hover/pressed/disabled paint. Popovers supply placement and
-  dismissal. `list_row`, theme tokens, text roles, elevation and density supply
-  the look. A new widget should not need new painting code unless it draws
-  vector content.
-- **Themed and density-aware.** Sizes come from `ThemeMetrics`; colors from
-  `ThemeColor` tokens. Nothing hard-codes a color, and compact density shrinks
-  everything consistently.
-- **Accessible.** Every widget has a real `SemanticRole`, an accessible name,
-  and the platform keyboard pattern for that role.
-- **General-purpose.** RXUI is used by a Rust IDE, but IDE features (editor,
-  command palette, quick open) live in the application and are composed from
-  these widgets.
+- **Controlled.** The application owns every value and receives typed proposals through a
+  `Listener`, as with `select`, `slider` and `tabs`. Interaction state that is not
+  application data, such as open, highlight and timers, belongs to the placement through
+  `ViewContext::use_keyed_state`. Builders with such state take `cx` and have a `_keyed`
+  variant for loops.
+- **One rule for event names.** `on_change` proposes a new value for state the application
+  owns, such as the selected tab, a list's selection or whether a disclosure is expanded.
+  `on_open` asks the application to open an item, such as a file, and proposes no value. Any
+  other verb names a different thing that happens, or the part of a control that it happens
+  to: `on_query`, `on_choose`, `on_sort`, `on_resize`, `on_close`, `on_dismiss`,
+  `on_submit`, `on_action`.
+- **Composed from existing parts.** Buttons supply focus, Tab stops, activation and the
+  hover, pressed and disabled paint. Popovers supply placement and dismissal. `list_row`,
+  theme tokens, text roles, elevation and density supply the look. A new widget should not
+  need new painting code unless it draws vector content.
+- **Themed.** Sizes come from `ThemeMetrics` and colors from `ThemeColor` tokens, so that a
+  compact theme shrinks everything consistently. Nothing hard-codes a color.
+- **Accessible.** Every widget has a `SemanticRole`, an accessible name and the platform's
+  keyboard pattern for that role.
+- **General-purpose.** An editor, a command palette or quick open belongs in the application
+  and is composed from these widgets.
 
-## Batch 1: foundations
+## Reasons for some choices
 
-Implemented. The contracts are in [icons.md](icons.md) (icons, icon placement
-and icon buttons), [controls.md](controls.md#separators) (`Tone`, `separator`,
-`badge` and `kbd`) and
-[overlays-and-commands.md](overlays-and-commands.md#menus)
-(menu item icons, shortcuts, danger items and separators).
-
-## Batch 2: toolbar and choices
-
-Implemented. The contracts are in [controls.md](controls.md#segmented-controls)
-(`segmented` and `Choice::icon`), [controls.md](controls.md#toggle-buttons)
-(`toggle_button`) and [controls.md](controls.md#toolbars) (`toolbar`). Two
-choices differ from the agreed sketch: `segmented()` takes no view context,
-because it holds no placement-local state, and its arrow keys stop at the ends
-so a toolbar around it receives them.
-
-## Batch 3: search and lists
-
-Implemented. The contracts are in [search-and-lists.md](search-and-lists.md)
-(`combobox`, matchers and `list_view`), and `SelectionMode` is shared with
-[virtual trees](virtual-trees.md). Three choices differ from the agreed sketch.
-The built-in matchers are unit structs, `FuzzyMatcher`, `SubstringMatcher` and
-`PassthroughMatcher`, because `Matcher` is a trait and cannot carry
-constructors. Matched text uses `Focus` rather than `Accent`, which is not
-readable as text. The highlight follows an item's index, since items have no
-keys.
-
-## Batch 4: forms and feedback
-
-Implemented. The contracts are in [forms-and-feedback.md](forms-and-feedback.md)
-(`field`, `number_field`, `disclosure`, `callout` and `toasts`), and
-`accessibility_invalid` is in [semantics.md](semantics.md). Four choices differ
-from the agreed sketch. `number_field` and `toasts` take the view context,
-because the draft text, stepper repeats and toast clocks are placement-local.
-Number fields propose a `NumberPhase` of their own rather than `SliderPhase`,
-whose drag phases do not apply. A toast's action is a caption reported through
-`Toasts::on_action`, so the application's list holds data rather than elements.
-Callouts take `Listener<ClickEvent>` for `on_dismiss`.
-
-Open items:
-
-- A field shows its error as the control's description; AccessKit's
-  `error_message` relation is not published.
-- A toast card is 360 units wide even in a narrower window.
-
-## Later
-
-Color picker, breadcrumbs, date picker.
+- `segmented` takes no `cx`, because it holds no state of its own. Its arrow keys stop at the
+  ends, so that a toolbar around it receives them.
+- The matchers of a combobox are unit structs, because `Matcher` is a trait and applications
+  can supply their own. Matched text uses the `Focus` color, because `Accent` is not readable
+  as text. The highlight follows the index of an item, because items have no keys.
+- `number_field` and `toasts` take `cx`, because the draft text, the repeat of the stepper
+  and the clocks of the toasts belong to the placement.
+- Number fields have their own `NumberPhase`. The drag phases of `SliderPhase` do not apply
+  to them.
+- The action of a toast is a caption that `Toasts::on_action` reports. The list of the
+  application then holds data and no elements.
