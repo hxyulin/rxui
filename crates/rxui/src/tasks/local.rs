@@ -5,7 +5,7 @@ use crate::{AppContext, EntityId, Runtime, runtime::RuntimeInner};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     fmt,
     future::Future,
     pin::Pin,
@@ -136,7 +136,10 @@ impl LocalTasks {
     pub(super) fn len(&self) -> usize {
         self.records.len()
     }
-    pub(crate) fn cancel_disposed(&mut self, owners: &HashSet<EntityId>) -> Vec<Box<Completion>> {
+    pub(crate) fn cancel_disposed(
+        &mut self,
+        owners: &crate::id::IdSet<EntityId>,
+    ) -> Vec<Box<Completion>> {
         let ids: Vec<_> = self
             .records
             .iter()

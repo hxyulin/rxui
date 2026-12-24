@@ -4,7 +4,6 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
     ops::{Deref, DerefMut},
     rc::{Rc, Weak},
 };
@@ -380,7 +379,7 @@ pub struct ViewContext<'a, T: 'static> {
     pub(crate) owner: WeakEntity<T>,
     mount: Weak<MountLife>,
     id: MountId,
-    pub(crate) dependencies: RefCell<HashSet<EntityId>>,
+    pub(crate) dependencies: RefCell<crate::id::IdSet<EntityId>>,
     #[cfg(feature = "layout")]
     scroll_dependencies: RefCell<crate::scrolling::ScrollDependencies>,
     #[cfg(feature = "layout")]
@@ -423,7 +422,7 @@ impl<'a, T> ViewContext<'a, T> {
         owner: WeakEntity<T>,
         mount: Weak<MountLife>,
         id: MountId,
-        mut dependencies: HashSet<EntityId>,
+        mut dependencies: crate::id::IdSet<EntityId>,
     ) -> Self {
         dependencies.clear();
         dependencies.insert(owner.id());

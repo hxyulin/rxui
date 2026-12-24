@@ -1,11 +1,12 @@
 use crate::{
     AccessError, AppContext, Context, EffectCycle, Entity, EntityId, MountId, ViewContext,
-    entity::EntityCell, id::next_runtime,
+    entity::EntityCell,
+    id::{IdMap, IdSet, next_runtime},
 };
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     fmt,
     rc::{Rc, Weak},
 };
@@ -39,8 +40,8 @@ pub(crate) struct MountRecord {
     life: Weak<MountLife>,
     /// Placement-local state entities, released with the mount.
     pub(crate) local: HashMap<LocalKey, Box<dyn Any>>,
-    pub(crate) dependencies: HashSet<EntityId>,
-    pub(crate) scratch: HashSet<EntityId>,
+    pub(crate) dependencies: IdSet<EntityId>,
+    pub(crate) scratch: IdSet<EntityId>,
     #[cfg(feature = "layout")]
     scroll_reads: Option<Box<crate::scrolling::ScrollReads>>,
     #[cfg(feature = "layout")]
@@ -54,10 +55,10 @@ pub(crate) struct Bookkeeping {
     free: Vec<usize>,
     next_mount: u64,
     next_observer: u64,
-    pub(crate) mounts: HashMap<MountId, MountRecord>,
-    dependents: HashMap<EntityId, HashSet<MountId>>,
-    observers: HashMap<EntityId, Vec<(u64, Weak<Observer>)>>,
-    scheduled: HashSet<EntityId>,
+    pub(crate) mounts: IdMap<MountId, MountRecord>,
+    dependents: IdMap<EntityId, IdSet<MountId>>,
+    observers: IdMap<EntityId, Vec<(u64, Weak<Observer>)>>,
+    scheduled: IdSet<EntityId>,
     effects: VecDeque<Effect>,
 }
 #[cfg(feature = "layout")]
@@ -93,13 +94,13 @@ pub(crate) struct RuntimeInner {
     #[cfg(feature = "native")]
     pub(crate) native: RefCell<Option<std::rc::Rc<crate::native::Commands>>>,
     /// Mounts that asked to be evaluated on the next frame, and the current frame time.
-    pub(crate) frames: RefCell<(HashSet<MountId>, std::time::Duration)>,
+    pub(crate) frames: RefCell<(IdSet<MountId>, std::time::Duration)>,
     /// Frame clock and reduce-motion preference for animations.
     pub(crate) motion: Cell<crate::animation::Clock>,
     /// One committed deadline per requesting mount; empty on the idle path.
-    pub(crate) wakeups: RefCell<HashMap<MountId, std::time::Duration>>,
+    pub(crate) wakeups: RefCell<IdMap<MountId, std::time::Duration>>,
     /// Timeout of each placement's pending key sequence, by its root mount.
-    pub(crate) key_timeouts: RefCell<HashMap<MountId, std::time::Duration>>,
+    pub(crate) key_timeouts: RefCell<IdMap<MountId, std::time::Duration>>,
     /// Ui placements with retained motion in flight; each needs further frames.
     pub(crate) animating: Cell<usize>,
     /// Theme of the placement whose view is being evaluated, and whether it was read.
@@ -145,10 +146,10 @@ impl Runtime {
                     free: Vec::new(),
                     next_mount: 1,
                     next_observer: 1,
-                    mounts: HashMap::new(),
-                    dependents: HashMap::new(),
-                    observers: HashMap::new(),
-                    scheduled: HashSet::new(),
+                    mounts: IdMap::default(),
+                    dependents: IdMap::default(),
+                    observers: IdMap::default(),
+                    scheduled: IdSet::default(),
                     effects: VecDeque::new(),
                 }),
                 releases: RefCell::new(Vec::new()),
@@ -159,10 +160,10 @@ impl Runtime {
                 local_tasks: RefCell::new(None),
                 #[cfg(feature = "native")]
                 native: RefCell::new(None),
-                frames: RefCell::new((HashSet::new(), std::time::Duration::ZERO)),
+                frames: RefCell::new((IdSet::default(), std::time::Duration::ZERO)),
                 motion: Cell::new(Default::default()),
-                wakeups: RefCell::new(HashMap::new()),
-                key_timeouts: RefCell::new(HashMap::new()),
+                wakeups: RefCell::new(IdMap::default()),
+                key_timeouts: RefCell::new(IdMap::default()),
                 animating: Cell::new(0),
                 #[cfg(feature = "layout")]
                 view_theme: RefCell::new(None),
@@ -660,8 +661,8 @@ impl RuntimeInner {
             MountRecord {
                 life: Rc::downgrade(&life),
                 local: HashMap::new(),
-                dependencies: HashSet::new(),
-                scratch: HashSet::new(),
+                dependencies: IdSet::default(),
+                scratch: IdSet::default(),
                 #[cfg(feature = "layout")]
                 scroll_reads: None,
                 #[cfg(feature = "layout")]
@@ -797,7 +798,7 @@ impl RuntimeInner {
             set(Some(Box::new(reads)));
         }
     }
-    pub(crate) fn commit_dependencies(&self, mount: MountId, next: HashSet<EntityId>) {
+    pub(crate) fn commit_dependencies(&self, mount: MountId, next: IdSet<EntityId>) {
         let mut state = self.state.borrow_mut();
         let mut old = std::mem::take(
             &mut state
@@ -835,7 +836,7 @@ impl RuntimeInner {
             // Local state values run user Drop code; release them after the borrow ends.
             let mut local = Vec::new();
             #[cfg(feature = "tasks")]
-            let mut disposed_owners = HashSet::new();
+            let mut disposed_owners = IdSet::default();
             for release in releases {
                 match release {
                     Release::Unmount(callback) => {

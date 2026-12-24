@@ -12,8 +12,8 @@ pub use preparation::{
     GeneratedGlyphs, GlyphPreparationLimits, GlyphPreparationRequest, GlyphUploadBudget,
     GlyphUploadProgress, TextUpload,
 };
+use rustc_hash::FxHashMap;
 use std::{
-    collections::HashMap,
     ops::Range,
     sync::{
         Arc, Mutex,
@@ -695,7 +695,7 @@ pub struct TextRenderer {
     recent: [[Option<RecentPipeline>; 2]; 2],
     generator: GlyphGenerator,
     preparation_epoch: Arc<()>,
-    cache: HashMap<Key, Cached>,
+    cache: FxHashMap<Key, Cached>,
     pages: Vec<Shelf>,
     budget: Arc<Budget>,
     clock: u64,
@@ -832,7 +832,7 @@ impl TextRenderer {
             recent: Default::default(),
             generator: GlyphGenerator::new(options.page_size),
             preparation_epoch: Arc::new(()),
-            cache: HashMap::new(),
+            cache: FxHashMap::default(),
             pages: Vec::new(),
             geometry_pool: Arc::default(),
             solid: None,
@@ -1063,7 +1063,7 @@ impl TextRenderer {
         &mut self,
         layout: &TextLayout,
         preparation: TextPreparation,
-        resolved: Option<&HashMap<Key, GlyphSource>>,
+        resolved: Option<&FxHashMap<Key, GlyphSource>>,
     ) -> Result<TextDraft, TextRenderError> {
         validate_preparation(preparation)?;
         let scale = preparation.raster_scale();
@@ -1536,7 +1536,7 @@ impl TextRenderer {
         &mut self,
         key: Key,
         font: &TextFont,
-        resolved: Option<&HashMap<Key, GlyphSource>>,
+        resolved: Option<&FxHashMap<Key, GlyphSource>>,
     ) -> Result<GlyphSource, TextRenderError> {
         match resolved {
             Some(images) => images

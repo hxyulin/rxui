@@ -87,7 +87,7 @@ impl GeneratedGlyphs {
 #[derive(Debug)]
 pub struct TextUpload {
     generated: GeneratedGlyphs,
-    resolved: HashMap<Key, GlyphSource>,
+    resolved: FxHashMap<Key, GlyphSource>,
 }
 impl TextUpload {
     /// Uncommitted keys. Finalization requires zero.
@@ -134,14 +134,14 @@ impl CpuGlyph {
 }
 pub(super) struct GlyphGenerator {
     scale: ScaleContext,
-    fonts: HashMap<FontId, swash::CacheKey>,
+    fonts: FxHashMap<FontId, swash::CacheKey>,
     page_size: u32,
 }
 impl GlyphGenerator {
     pub(super) fn new(page_size: u32) -> Self {
         Self {
             scale: ScaleContext::new(),
-            fonts: HashMap::new(),
+            fonts: FxHashMap::default(),
             page_size,
         }
     }
@@ -277,7 +277,7 @@ impl GlyphPreparationRequest {
     pub fn generate(self) -> Result<GeneratedGlyphs, TextRenderError> {
         let mut generator = GlyphGenerator::new(self.options.page_size);
         let mut entries = VecDeque::new();
-        let mut indexes = HashMap::new();
+        let mut indexes = FxHashMap::default();
         let mut bytes = 0usize;
         let mut ensure = |key: Key, font: &TextFont| -> Result<(bool, bool), TextRenderError> {
             if let Some(&index) = indexes.get(&key) {
@@ -453,7 +453,7 @@ impl TextRenderer {
         self.check_preparation(&generated)?;
         Ok(TextUpload {
             generated,
-            resolved: HashMap::new(),
+            resolved: FxHashMap::default(),
         })
     }
     fn check_preparation(&self, generated: &GeneratedGlyphs) -> Result<(), TextRenderError> {

@@ -2652,6 +2652,7 @@ dependencies = [
  "lyon_tessellation",
  "pollster",
  "profiling",
+ "rustc-hash 2.1.5",
  "swash",
  "unicode-segmentation",
  "wgpu",

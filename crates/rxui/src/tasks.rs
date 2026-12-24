@@ -251,7 +251,7 @@ impl Tasks {
     /// Cancels the tasks of all disposed owners in one pass over the records.
     pub(crate) fn cancel_owners(
         &mut self,
-        owners: &std::collections::HashSet<EntityId>,
+        owners: &crate::id::IdSet<EntityId>,
     ) -> Vec<Box<Completion>> {
         let ids: Vec<_> = self
             .records
