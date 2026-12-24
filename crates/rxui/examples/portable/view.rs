@@ -8,6 +8,7 @@ pub struct Notes {
     status: String,
     saving: Option<Task>,
     reminder: Option<LocalTask>,
+    pasting: Option<LocalTask>,
 }
 impl Notes {
     /// Creates the view, and starts work before the first frame.
@@ -21,6 +22,7 @@ impl Notes {
             status: "Ready".into(),
             saving: None,
             reminder: Some(Self::remind(cx)),
+            pasting: None,
         }
     }
     /// An `Rc` stays on the UI thread, so this needs `spawn_local`.
@@ -57,9 +59,24 @@ impl Notes {
     }
     fn paste(&mut self, cx: &mut Context<'_, Self>) -> Result<(), ApplicationError> {
         let text = cx.read_clipboard_text()?;
+        self.add(&text);
+        Ok(())
+    }
+    /// Outside a paste, a browser makes the view wait for the clipboard.
+    fn request_paste(&mut self, cx: &mut Context<'_, Self>) {
+        let text = cx.request_clipboard_text();
+        self.pasting = Some(cx.spawn_local(text, |this, text, _| {
+            this.pasting = None;
+            match text {
+                Ok(Ok(text)) => this.add(&text),
+                Ok(Err(error)) => this.status = error.to_string(),
+                Err(panic) => this.status = panic.to_string(),
+            }
+        }));
+    }
+    fn add(&mut self, text: &str) {
         self.lines.extend(text.lines().map(String::from));
         self.status = "Pasted".into();
-        Ok(())
     }
     fn set_dark(&mut self, dark: bool, cx: &mut Context<'_, Self>) -> Result<(), ApplicationError> {
         cx.set_theme_mode(if dark {
@@ -88,6 +105,10 @@ impl View for Notes {
                 let result = this.copy(cx);
                 this.show(result);
             }));
+        let paste = button("Paste")
+            .key("paste")
+            .disabled(self.pasting.is_some())
+            .on_click(cx.listener(|this, _, cx| this.request_paste(cx)));
         let dark = checkbox(self.dark, "Dark theme")
             .key("dark")
             .on_change(cx.listener(|this, event: &ToggleEvent, cx| {
@@ -113,7 +134,14 @@ impl View for Notes {
             .padding(24.)
             .gap(12.)
             .child(label("Notes").text_role(TextRole::Title))
-            .child(row().gap(8.).child(save).child(copy).child(dark))
+            .child(
+                row()
+                    .gap(8.)
+                    .child(save)
+                    .child(copy)
+                    .child(paste)
+                    .child(dark),
+            )
             .child(lines)
             .child(label(self.status.clone()).color(ThemeColor::TextMuted))
     }

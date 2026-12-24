@@ -900,6 +900,14 @@ impl AppContext<'_> {
         let result = commands.read_clipboard();
         result.map_err(|e| ApplicationError::Clipboard(Box::new(e)))
     }
+    /// Reads the clipboard text for shared code that also runs in a browser, which makes the
+    /// application wait. Here the read is over when this returns. Run the future with
+    /// [`Self::spawn_local`]. It returns the errors of [`Self::read_clipboard_text`].
+    pub fn request_clipboard_text(
+        &self,
+    ) -> impl Future<Output = Result<String, ApplicationError>> + use<> {
+        std::future::ready(self.read_clipboard_text())
+    }
     /// Replaces system clipboard text. The host retains clipboard ownership until
     /// shutdown, including on platforms that require the owner to remain alive.
     pub fn write_clipboard_text(
@@ -4370,6 +4378,18 @@ mod tests {
         assert_eq!(r.update(|cx| first.read(cx).0), Some(handle.id()));
     }
 
+    #[test]
+    fn requested_clipboard_text_is_a_future_that_reports_a_missing_host() {
+        let mut r = Runtime::new();
+        let text = r.update(|cx| cx.request_clipboard_text());
+        // The future borrows nothing, so it can outlive the call and the runtime.
+        drop(r);
+        assert!(matches!(
+            std::pin::pin!(text)
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop())),
+            std::task::Poll::Ready(Err(ApplicationError::NoHost))
+        ));
+    }
     #[test]
     fn lifecycle_requests_are_vetoable_intents_and_validate_before_queueing() {
         let mut r = Runtime::new();

@@ -56,6 +56,8 @@ impl Services {
     }
 }
 
+const NO_TEXT: &str = "it has no text";
+
 fn refused(error: wasm_bindgen::JsValue) -> ApplicationError {
     ApplicationError::Clipboard(format!("{error:?}").into())
 }
@@ -69,18 +71,13 @@ fn clipboard() -> Result<Clipboard, ApplicationError> {
     }
     Ok(navigator.clipboard())
 }
-/// Reads the clipboard outside a paste, for example for a Paste button. Run it with
-/// [`AppContext::spawn_local`](crate::AppContext::spawn_local).
-///
-/// # Errors
-///
-/// Returns [`ApplicationError::Clipboard`] when the page has no clipboard, or when the browser or the
-/// user refuses. Browsers ask the user, or need a click or key press just before the call.
-pub async fn read_clipboard_text() -> Result<String, ApplicationError> {
-    let text = JsFuture::from(clipboard()?.read_text())
-        .await
-        .map_err(refused)?;
-    Ok(text.as_string().unwrap_or_default())
+/// Starts to read the clipboard. The text is empty if there is none.
+pub(super) fn read_text() -> impl Future<Output = Result<String, ApplicationError>> + 'static {
+    let read = clipboard().map(|clipboard| clipboard.read_text());
+    async {
+        let text = JsFuture::from(read?).await.map_err(refused)?;
+        Ok(text.as_string().unwrap_or_default())
+    }
 }
 
 impl AppContext<'_> {
@@ -157,16 +154,48 @@ impl AppContext<'_> {
     ///
     /// Returns [`ApplicationError::Clipboard`] for a paste without text, and at any other time:
     /// browsers only let a page wait for the clipboard there, with
-    /// [`web::read_clipboard_text`](crate::web::read_clipboard_text).
+    /// [`Self::request_clipboard_text`].
     pub fn read_clipboard_text(&self) -> Result<String, ApplicationError> {
         let services = self.web_services()?;
         let transfer = services.transfer.borrow();
         let problem = match &*transfer {
             Transfer::In(text) if !text.is_empty() => return Ok(text.clone()),
-            Transfer::In(_) => "it has no text",
-            _ => "outside a paste, use rxui::web::read_clipboard_text",
+            Transfer::In(_) => NO_TEXT,
+            _ => "outside a paste, use request_clipboard_text",
         };
         Err(ApplicationError::Clipboard(problem.into()))
+    }
+    /// Reads the clipboard text at any time, for example for a Paste button. The read starts
+    /// with this call. Run the future with [`Self::spawn_local`]. The desktop has the same
+    /// method, so shared code can use it.
+    ///
+    /// # Errors
+    ///
+    /// The future returns [`ApplicationError::Clipboard`] when the clipboard has no text, the
+    /// page has no clipboard, or the browser or the user refuses. Browsers ask the user, or
+    /// need a click or key press just before the call. It returns
+    /// [`ApplicationError::NoHost`] without a canvas host.
+    pub fn request_clipboard_text(
+        &self,
+    ) -> impl Future<Output = Result<String, ApplicationError>> + use<> {
+        // A paste carries its text, which needs no permission.
+        let pasted = self
+            .web_services()
+            .map(|services| match &*services.transfer.borrow() {
+                Transfer::In(text) => Some(text.clone()),
+                _ => None,
+            });
+        let read = matches!(pasted, Ok(None)).then(read_text);
+        async {
+            let text = match read {
+                Some(read) => read.await?,
+                None => pasted?.unwrap_or_default(),
+            };
+            if text.is_empty() {
+                return Err(ApplicationError::Clipboard(NO_TEXT.into()));
+            }
+            Ok(text)
+        }
     }
     /// Replaces the clipboard text.
     ///

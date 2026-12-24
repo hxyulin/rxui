@@ -39,8 +39,6 @@ pub(crate) use host::apple;
 pub use host::{WebApp, WebCanvas, WebError, log_panics};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use services::Services;
-#[cfg(target_arch = "wasm32")]
-pub use services::read_clipboard_text;
 
 use crate::{
     CommandId, CommandStatus, Cursor, InputResult, KeyEvent, KeyboardKey, Modifiers, PhysicalKey,

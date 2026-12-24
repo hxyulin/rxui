@@ -112,11 +112,11 @@ text. These need no permission.
 | `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text. The default paste then changes nothing. |
 | `cx.write_clipboard_text` elsewhere, and Copy or Cut in one of the view's own menus | Without a click or key press just before it, or outside HTTPS and localhost |
 | `cx.read_clipboard_text` elsewhere | Always, because a browser makes the page wait |
-| `web::read_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, and when the user refuses. Browsers may ask first. |
+| `cx.request_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, without text, and when the user refuses. Browsers may ask first. |
 
 A browser reports a refused write only later. `cx.write_clipboard_text` returns `Ok` then,
-and the host writes the refusal to `console.error`. Start `read_clipboard_text` with
-`cx.spawn_local`, because its future is not `Send`.
+and the host writes the refusal to `console.error`. Run the future of
+`cx.request_clipboard_text` with `cx.spawn_local`, because it is not `Send`.
 
 A keymap that binds the platform's paste shortcut to `Paste` itself runs the handler before
 the browser sends the event, so the text is not there yet. Leave copy, cut and paste out of
@@ -145,8 +145,9 @@ CI compiles it for both.
 feature. `WebError` covers what only a canvas has: mounting, drawing and calls through
 `WebApp`. A failed context method becomes `WebError::Application` there.
 
-What still differs is a paste button. `cx.read_clipboard_text` works in a `Paste` handler on
-both platforms, but at other times only on the desktop. See [clipboard](#clipboard).
+For a paste button, use `cx.request_clipboard_text`, which works in both hosts.
+`cx.read_clipboard_text` works in a `Paste` handler in both, but at other times only on the
+desktop. See [clipboard](#clipboard).
 
 ## Running the example
 

@@ -3,7 +3,7 @@ use super::{
     Recovery, buffer_size, command_edit, composing, css_cursor,
     field::{Field, Holder, Mode, TextFocus},
     logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button, route_key,
-    services::{Services, read_clipboard_text},
+    services::{Services, read_text},
     theme::Themes,
     wheel_delta,
 };
@@ -1059,8 +1059,9 @@ impl Host {
             // perhaps for the user's permission. The focus can move meanwhile.
             let target = state.ui.focused_element();
             let host = self.this.clone();
+            let text = read_text();
             wasm_bindgen_futures::spawn_local(async move {
-                let text = read_clipboard_text().await;
+                let text = text.await;
                 let Some(host) = host.upgrade() else { return };
                 let pasted = text.map_err(WebError::from).and_then(|text| {
                     let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;

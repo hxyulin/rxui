@@ -13,7 +13,9 @@ version may contain breaking changes. The independently versioned
 - `rxui::sleep` works in the browser host too.
 - The browser host copies, cuts, pastes, selects all, undoes and redoes in text, through the
   shortcuts and the view's own menus. Views can call `cx.write_clipboard_text`, and
-  `cx.read_clipboard_text` during a paste. `web::read_clipboard_text` reads at other times.
+  `cx.read_clipboard_text` during a paste.
+- `cx.request_clipboard_text` reads the clipboard in a future, in the browser host and on the
+  desktop. A browser needs it outside a paste, for example for a Paste button.
 - Input methods and software keyboards work in the browser host, through a hidden `<input>`
   that has the page's focus while text in the view is focused.
 - The browser host replaces a lost graphics device and draws again. Before, drawing stopped
