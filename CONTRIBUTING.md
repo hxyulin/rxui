@@ -66,10 +66,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 
 If you change the browser host, also run its [browser check](docs/web.md#checking-the-host-in-a-browser).
 
-Public items need documentation (`missing_docs` is on). `rxui-draw`
-forbids unsafe code. RXUI denies it except in the Windows menu backend and in hot reload, and
-`rxui-host` except in the macOS display link; draglet
-isolates native interop in its AppKit, Win32 and Wayland modules.
+Public items need documentation (`missing_docs` is on). The
+workspace denies unsafe code with these exceptions: thread priorities on macOS in
+`rxui-draw`, the Windows menu backend and hot reload in `rxui`, the macOS display link and
+fullscreen notifications in `rxui-host`, and the AppKit, Win32 and Wayland modules of draglet.
 RXUI is unstable, so prefer a breaking release over forcing fallback arms on
 applications. Use `#[non_exhaustive]` only on enums that grow regularly: error enums
 and open vocabularies such as semantic roles, element types, keys, cursors and theme
