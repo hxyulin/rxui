@@ -168,7 +168,7 @@ fn images_and_their_draw_records_match() {
                     i * 16,
                     255 - i * 16,
                     80,
-                    if i % 3 == 0 { 0 } else { 90 + i * 11 },
+                    if i.is_multiple_of(3) { 0 } else { 90 + i * 11 },
                 ]
             })
             .collect();

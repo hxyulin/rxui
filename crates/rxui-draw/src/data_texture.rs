@@ -116,7 +116,7 @@ fn regions(width: u32, start: u32, count: u32) -> impl Iterator<Item = [u32; 4]>
 
 fn write_texels(queue: &wgpu::Queue, texture: &wgpu::Texture, offset: u64, bytes: &[u8]) {
     let texel = texel_bytes(texture.format());
-    debug_assert!(offset % texel == 0 && bytes.len() as u64 % texel == 0);
+    debug_assert!(offset.is_multiple_of(texel) && (bytes.len() as u64).is_multiple_of(texel));
     let mut rest = bytes;
     let (start, count) = (offset / texel, bytes.len() as u64 / texel);
     for [x, y, width, height] in regions(texture.width(), start as u32, count as u32) {
