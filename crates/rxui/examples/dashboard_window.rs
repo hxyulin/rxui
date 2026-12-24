@@ -159,7 +159,6 @@ fn panel(title: &'static str) -> Element {
 
 impl View for Dashboard {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        let height = cx.theme().sizes().row_height;
         let run = cx
             .command(ToggleRun, |s, _, cx| s.toggle(cx))
             .label(if self.running { "Pause" } else { "Resume" });
@@ -185,33 +184,37 @@ impl View for Dashboard {
             )
             .child(label(format!("{} samples", self.ticks)).key("samples"));
 
-        let shown: Vec<_> = (0..SIGNALS)
-            .filter(|signal| name(*signal).contains(&self.filter))
-            .collect();
-        let signals = panel("Signals")
-            .width(180.)
-            .child(
-                text_input(self.filter.clone())
-                    .fill_width()
-                    .accessibility_label("Filter")
-                    .placeholder("Filter")
-                    .on_change(cx.listener(|s, e: &TextChangeEvent, _| {
-                        s.filter.clone_from(&e.value);
-                    })),
-            )
-            .child(virtual_list(
-                shown.len(),
-                height,
-                &self.signals,
-                cx,
-                |index| {
-                    let signal = shown[index];
-                    button(name(signal))
-                        .key(signal)
-                        .list_row(self.selected == signal)
-                        .on_click(cx.listener(move |s, _, _| s.selected = signal))
-                },
-            ));
+        // A new sample changes nothing here, so this part is not built again.
+        let signals = cx.memo((self.filter.clone(), self.selected), |this, _, cx| {
+            let height = cx.theme().sizes().row_height;
+            let shown: Vec<_> = (0..SIGNALS)
+                .filter(|signal| name(*signal).contains(&this.filter))
+                .collect();
+            panel("Signals")
+                .width(180.)
+                .child(
+                    text_input(this.filter.clone())
+                        .fill_width()
+                        .accessibility_label("Filter")
+                        .placeholder("Filter")
+                        .on_change(cx.listener(|s, e: &TextChangeEvent, _| {
+                            s.filter.clone_from(&e.value);
+                        })),
+                )
+                .child(virtual_list(
+                    shown.len(),
+                    height,
+                    &this.signals,
+                    cx,
+                    |index| {
+                        let signal = shown[index];
+                        button(name(signal))
+                            .key(signal)
+                            .list_row(this.selected == signal)
+                            .on_click(cx.listener(move |s, _, _| s.selected = signal))
+                    },
+                ))
+        });
 
         let mut charts = column()
             .fill_width()
@@ -324,7 +327,7 @@ impl View for Dashboard {
                     .flex_grow(1.)
                     .flex_basis(0.)
                     .min_height(0.)
-                    .child(signals)
+                    .child(signals.fill_height())
                     .child(
                         split_column(charts, table)
                             .position(self.split)

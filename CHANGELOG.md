@@ -28,6 +28,11 @@ version may contain breaking changes. The independently versioned
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
 - `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
+- `cx.memo(value, build)` makes a part of a view that is built again only when `value` or
+  something else that it read changes. Debug builds build it anyway and log a warning if
+  the value misses something. See
+  [parts](docs/declarative-core.md#parts-content-that-follows-a-value).
+- The inspector and `rxui inspect` show how often a part was built.
 - `CustomElement::paint_bounds` states the area that a custom element paints in, so that
   the texts around it can share GPU draws.
 - The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only

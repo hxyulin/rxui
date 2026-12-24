@@ -199,7 +199,9 @@ container.
 
 An owner that changes on every step of a splitter drag rebuilds its containers on
 every step. `build` reads the owner and may capture data, so RXUI cannot tell that the
-content would stay the same. Put the panes or rows in their own entities to avoid that.
+content would stay the same. Put the panes or rows in their own entities to avoid that,
+or in a [part](declarative-core.md#parts-content-that-follows-a-value): a container in a
+part is built for a change of the owner only when the part is.
 The [performance report](performance/containers.md) has the cost of both.
 
 ```sh

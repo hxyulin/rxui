@@ -79,6 +79,61 @@ RXUI compares each new description with the retained elements:
 - A component cannot contain itself or one of its ancestors. RXUI reports this as an error
   before it builds the tree.
 
+## Parts: content that follows a value
+
+A change to a view builds and compares the whole view. `cx.memo(value, build)` makes a part
+that is built again only when `value` differs from the last one:
+
+```rust
+let table = cx.memo((self.revision, self.selected), |this, _, cx| {
+    table(cx)
+        .columns([TableColumn::new("name", "Name").fill()])
+        .rows(this.rows.len(), |row| [label(this.rows[row].clone())])
+        .into_element()
+});
+column().child(label(self.status.clone())).child(table.fill_width().flex_grow(1.))
+```
+
+`build` gets the current state of the view, the value and a context of its own. A builder
+that borrows from the view, such as a table, needs `.into_element()` at the end. A part is
+also built when:
+
+- it is new, or its last build failed,
+- another entity, a `use_state` of its own, the theme, the window size, or a scroll or
+  anchor handle that `build` read changes,
+- a frame or wakeup that `build` asked for is due.
+
+Listeners from `cx.listener` reach the current state of the view, also in a part that was
+not built again.
+
+**The value must contain everything that `build` reads from the view or captures.** RXUI
+cannot see a read of a single field. If something is missing, a release build keeps showing
+the old content until the part is built for another reason. For a long list or a history, use
+a number that the view increases with each change.
+
+Debug builds find most of these mistakes. They build a part each time its view is evaluated,
+so they always show the current content and gain no speed. If the result looks different
+although the value is equal, they log one warning through the `log` facade, with the file and
+line of the `memo` call. They cannot compare listeners. They also do not warn about a part
+that reads the frame time or has an animation running, or about a custom element or image
+that differs in every build. In those parts, check the value yourself.
+
+If `build` reads the view through its own `Entity` handle, the part follows every change of
+the view, as it would follow another entity.
+
+Layout treats a part as a child view in the same place. The returned element is a box around
+the content, and the sizing builders on it set its size, for example `.fill_width()` or
+`.flex_grow(1.)`.
+
+| Use | When |
+| --- | --- |
+| A part | The state belongs to this view, and the content follows from a few of its values. |
+| A child view | The content has state of its own, appears in several places, or changes much more often than the view around it. The compiler and the tracked reads then rule out old content, but you have to split the state. |
+| Neither | The content is small, so there is little to save. |
+
+A part does not keep the rest of the view from being evaluated. Content that changes with
+every sample or pointer move belongs in a child view, so that only that view is evaluated.
+
 ## State of one placement
 
 `cx.use_state(|_| initial)` returns an `Entity<S>` for presentation state, such as an open
@@ -140,8 +195,9 @@ rxui-host `Handler`. See also [embedding in a wgpu application](wgpu-embedding.m
 - An idle `prepare` checks the root and each mounted component for changes. It does not
   build descriptions or run layout.
 - A dirty component builds and compares its whole description. A component that describes
-  1,000 children does that work for a change to one of them. Split it into child views, or
-  use a [virtual list](virtual-lists.md).
+  1,000 children does that work for a change to one of them. Split it into child views, put
+  what stays the same into [parts](#parts-content-that-follows-a-value), or use a
+  [virtual list](virtual-lists.md).
 - Changes of color, position, hover and focus reuse layout and prepared text. A change of
   text or font measures that element again.
 - Prepared text is kept by element, text, width, font generation and raster scale.
