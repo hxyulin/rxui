@@ -169,6 +169,7 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 | --- | --- |
 | Rendering | WebGPU through `rxui-draw`'s managed surface, with an sRGB view of the canvas format. The clear color is the theme background. |
 | Size and scale | The CSS size and `devicePixelRatio` are read each frame. A `ResizeObserver` and the window `resize` event request that frame. The buffer is clamped to the device's texture limit. |
+| Device loss | The host requests a new device, builds its surface and painter again and draws. The view keeps its state and takes input meanwhile. While the browser has no device, the host tries again after 0.5 s, then waits twice as long each time, up to 30 s. The first failure goes to `console.error`. Custom painters start with a new state, as `UiPainter` owns it. |
 | Redraw on demand | One `requestAnimationFrame` per change. An idle page requests none. Animations request frames until they settle. |
 | Collapsed canvas | A drawing buffer with a zero side draws nothing and routes no pointer, wheel or key input. That includes a nonzero CSS size that rounds to zero device pixels. Blur and pointer cancellation still apply, and a pointer release cancels the gesture without activating anything. The caret blink stops and restarts with the caret shown when the canvas has pixels again. |
 | Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and, while the canvas has pixels, the 500 ms caret blink. |
@@ -194,8 +195,6 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.
 - **Accent color.** Browsers do not report the system accent, so the theme keeps its own.
-- **Device loss.** A lost device or surface is reported to `console.error` and
-  drawing stops until the page reloads.
 - **Focus leaving the canvas.** Tab wraps inside the view and never moves to the
   next page element.
 - **Key state on blur.** Keys held while the canvas loses focus get no release.

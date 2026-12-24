@@ -32,6 +32,9 @@ use web_sys::{
 
 /// Longest run of task results before frames and input get their turn, as natively.
 const TASK_BUDGET: Duration = Duration::from_millis(4);
+/// Waits between attempts to get a new graphics device; each one doubles.
+const RECOVERY_FIRST: Duration = Duration::from_millis(500);
+const RECOVERY_LAST: Duration = Duration::from_secs(30);
 /// Half of the caret blink period.
 const BLINK_MS: f64 = 500.;
 /// Presses this close in time and distance on one element count as a multi-click.
@@ -81,7 +84,7 @@ pub enum WebError {
     WebGpuUnavailable,
     /// The surface, adapter or device could not be created.
     Graphics(rxui_draw::Error),
-    /// The surface could not provide a frame and needs to be recreated.
+    /// The surface could not provide a frame.
     Frame(FrameError),
     /// Preparing, routing input to or painting the view failed.
     Ui(UiError),
@@ -241,21 +244,10 @@ impl WebCanvas {
         if gpu.is_undefined() || gpu.is_null() {
             return Err(WebError::WebGpuUnavailable);
         }
-        // Zero-sized targets are suspended; the first frame applies the real size
-        // once the device limit is known.
-        let (graphics, target) = GraphicsContext::with_surface(
-            wgpu::SurfaceTarget::Canvas(canvas.clone()),
-            SurfaceOptions::new(0, 0),
-        )
-        .await
-        .map_err(WebError::Graphics)?;
-        let mut painter = UiPainter::with_graphics(&graphics);
-        for font in self.fonts {
-            painter.register_font(font)?;
-        }
-        let mut runtime = Runtime::new();
         // The capacity of one merges wakes that arrive before the host has run.
         let (signal, signals) = async_channel::bounded(1);
+        let gpu = Gpu::new(&canvas, &self.fonts, &signal).await?;
+        let mut runtime = Runtime::new();
         let wake = {
             let signal = signal.clone();
             move || {
@@ -286,9 +278,10 @@ impl WebCanvas {
                 runtime,
                 services,
                 ui,
-                painter,
-                target,
-                graphics,
+                painter: gpu.painter,
+                target: gpu.target,
+                graphics: gpu.graphics,
+                surface_lost: false,
                 logical: [0.; 2],
                 scale: 1.,
                 position: [0.; 2],
@@ -307,6 +300,8 @@ impl WebCanvas {
             callbacks: RefCell::new(None),
             claimed: RefCell::new(Claimed::default()),
             signal,
+            fonts: self.fonts,
+            recovering: Cell::new(false),
         });
         host.attach()?;
         host.listen(signals);
@@ -438,9 +433,49 @@ struct Host {
     claimed: RefCell<Claimed>,
     /// Asks [`Host::listen`] for a turn.
     signal: async_channel::Sender<()>,
+    /// Registered again with the painter of a new device.
+    fonts: Vec<Arc<[u8]>>,
+    recovering: Cell<bool>,
     /// `performance.now()` at mount; the origin of the frame clock.
     started: f64,
     mac: bool,
+}
+
+/// Everything that belongs to one graphics device.
+struct Gpu {
+    graphics: GraphicsContext,
+    target: RenderTarget<'static>,
+    painter: UiPainter,
+}
+impl Gpu {
+    /// `signal` wakes the host when the device is lost.
+    async fn new(
+        canvas: &HtmlCanvasElement,
+        fonts: &[Arc<[u8]>],
+        signal: &async_channel::Sender<()>,
+    ) -> Result<Self, WebError> {
+        // Zero-sized targets are suspended; the first frame applies the real size
+        // once the device limit is known.
+        let (graphics, target) = GraphicsContext::with_surface(
+            wgpu::SurfaceTarget::Canvas(canvas.clone()),
+            SurfaceOptions::new(0, 0),
+        )
+        .await
+        .map_err(WebError::Graphics)?;
+        let signal = signal.clone();
+        graphics.set_device_lost_callback(move |_, _| {
+            let _ = signal.try_send(());
+        });
+        let mut painter = UiPainter::with_graphics(&graphics);
+        for font in fonts {
+            painter.register_font(font.clone())?;
+        }
+        Ok(Self {
+            graphics,
+            target,
+            painter,
+        })
+    }
 }
 
 struct State {
@@ -450,6 +485,8 @@ struct State {
     painter: UiPainter,
     target: RenderTarget<'static>,
     graphics: GraphicsContext,
+    /// The canvas gave no texture and needs a new surface.
+    surface_lost: bool,
     /// Canvas size in CSS pixels.
     logical: [f32; 2],
     scale: f32,
@@ -621,10 +658,50 @@ impl Host {
             while signals.recv().await.is_ok() {
                 let Some(host) = weak.upgrade() else { return };
                 let behind = host.run_tasks();
+                host.recover();
                 drop(host);
                 if behind {
                     // A wake alone would run before the browser draws or reads input.
                     sleep(Duration::ZERO).await;
+                }
+            }
+        });
+    }
+    /// Starts to replace a lost device or surface. The view keeps its state and takes input,
+    /// and the canvas shows the next frame once the browser provides a device again.
+    fn recover(&self) {
+        let lost = self.state.try_borrow().is_ok_and(|state| state.lost());
+        if !lost || self.recovering.replace(true) {
+            return;
+        }
+        let weak = self.this.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut wait = Duration::ZERO;
+            loop {
+                sleep(wait).await;
+                let Some(host) = weak.upgrade() else { return };
+                let (canvas, fonts) = (host.canvas.clone(), host.fonts.clone());
+                let signal = host.signal.clone();
+                drop(host);
+                let gpu = Gpu::new(&canvas, &fonts, &signal).await;
+                let Some(host) = weak.upgrade() else { return };
+                match gpu {
+                    // No callback runs across an await, so nothing else borrows the state.
+                    Ok(gpu) => {
+                        host.state.borrow_mut().replace_gpu(gpu);
+                        host.recovering.set(false);
+                        host.request_frame();
+                        // The new device can be lost already.
+                        let _ = signal.try_send(());
+                        return;
+                    }
+                    Err(error) => {
+                        if wait.is_zero() {
+                            report(&error);
+                        }
+                        // After a crash the browser may have no adapter for a while.
+                        wait = (wait * 2).clamp(RECOVERY_FIRST, RECOVERY_LAST);
+                    }
                 }
             }
         });
@@ -738,6 +815,7 @@ impl Host {
             self.elapsed_ms(),
         );
         drop(state);
+        self.recover();
         if let Err(error) = self.after_input(schedule) {
             // No further frame is scheduled, so a persistent error is reported once
             // per input or resize instead of sixty times a second.
@@ -948,6 +1026,18 @@ impl Drop for Host {
 }
 
 impl State {
+    fn lost(&self) -> bool {
+        self.surface_lost || self.graphics.is_device_lost()
+    }
+    fn replace_gpu(&mut self, gpu: Gpu) {
+        self.graphics = gpu.graphics;
+        self.target = gpu.target;
+        self.painter = gpu.painter;
+        self.surface_lost = false;
+        self.drawn = None;
+        // The new painter has shaped no text yet.
+        self.ui.invalidate_geometry();
+    }
     /// Brings geometry up to date so input is routed against what is on screen.
     /// Returns false while the drawing buffer has no pixels.
     fn prepare_input(&mut self) -> Result<bool, WebError> {
@@ -1035,6 +1125,9 @@ impl State {
         } else {
             1.
         };
+        if self.lost() {
+            return self.schedule(false);
+        }
         let limit = self.graphics.device().limits().max_texture_dimension_2d;
         let [width, height] = buffer_size(css, scale, limit);
         self.target.resize(width, height).map_err(UiError::from)?;
@@ -1084,6 +1177,10 @@ impl State {
             Ok(frame) => frame,
             Err(FrameError::Retry) => return self.schedule(true),
             Err(FrameError::Suspended) => return self.schedule(false),
+            Err(FrameError::SurfaceLost) => {
+                self.surface_lost = true;
+                return self.schedule(false);
+            }
             Err(error) => return Err(WebError::Frame(error)),
         };
         // Theme colors are linear, as the clear color is.

@@ -16,6 +16,8 @@ version may contain breaking changes. The independently versioned
   `cx.read_clipboard_text` during a paste. `web::read_clipboard_text` reads at other times.
 - Input methods and software keyboards work in the browser host, through a hidden `<input>`
   that has the page's focus while text in the view is focused.
+- The browser host replaces a lost graphics device and draws again. Before, drawing stopped
+  until the page was loaded again.
 - `cx.set_theme`, `cx.set_theme_mode`, `cx.set_theme_set` and the matching getters work in the
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
