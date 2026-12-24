@@ -2,7 +2,8 @@
 //! A builder that becomes private again fails to compile here.
 #![cfg(feature = "layout")]
 use rxui::{
-    Dispatch, Element, FixedMeasure, NumericValue, PointerEvent, SemanticAction, TestUi, prelude::*,
+    CustomElement, CustomMeasure, Dispatch, Element, FixedMeasure, NumericValue, PointerEvent,
+    SemanticAction, TestUi, custom, prelude::*,
 };
 
 struct LevelEvent {
@@ -299,4 +300,40 @@ fn a_second_listener_of_a_control_keeps_the_first() {
         assert_eq!((s.volume, s.wrap, s.open), (0.5, true, false));
         assert_eq!(s.log, ["wrap", "volume", "dismiss"]);
     });
+}
+
+/// A gauge with its caption's baseline 6 units above its bottom edge.
+#[derive(PartialEq)]
+struct Gauge;
+impl CustomElement for Gauge {
+    type State = ();
+    fn measure(&self, _: CustomMeasure) -> [f32; 2] {
+        [40., 50.]
+    }
+    fn baseline(&self, size: [f32; 2]) -> Option<f32> {
+        Some(size[1] - 6.)
+    }
+}
+struct Baselines;
+impl View for Baselines {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        row()
+            .align_items(rxui::taffy::AlignItems::BASELINE)
+            .child(custom(Gauge).key("gauge").padding(3.))
+            .child(label("load").key("label"))
+            .child(column().key("nested").padding(4.).child(label("%")))
+            .child(column().key("box").size(10., 10.))
+    }
+}
+
+#[test]
+fn a_custom_element_shares_a_baseline_with_labels() {
+    let mut test = TestUi::with_measure([400, 400], Baselines, FixedMeasure).unwrap();
+    let mut top = |key: &str| test.element(key).unwrap().unwrap().bounds.y;
+    assert_eq!(top("gauge"), 0.);
+    // 3 of padding, then 44 to the baseline. FixedMeasure puts a label's at 15.
+    assert_eq!(top("label"), 32.);
+    assert_eq!(top("nested"), 28.);
+    // Without text, the bottom edge.
+    assert_eq!(top("box"), 37.);
 }

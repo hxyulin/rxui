@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const SETTLE_LIMIT: usize = 32;
 
 /// Text measurement without fonts: every grapheme is 8 logical units wide and every
-/// line 20 high, whatever the style.
+/// line 20 high with its baseline at 15, whatever the style.
 ///
 /// Text breaks only at line feeds. There is no wrapping, hit testing or caret
 /// geometry, so a click in a text input puts the caret at the end. It needs only the
@@ -27,6 +27,9 @@ impl TextMeasure for FixedMeasure {
         let lines = request.text.split('\n');
         let columns = lines.clone().map(|line| line.graphemes(true).count()).max();
         Ok([columns.unwrap_or(0) as f32 * 8., lines.count() as f32 * 20.])
+    }
+    fn text_baseline(&mut self, _: ElementId, _: TextRequest<'_>) -> Result<Option<f32>, UiError> {
+        Ok(Some(15.))
     }
 }
 

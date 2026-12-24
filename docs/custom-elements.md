@@ -42,7 +42,7 @@ custom(Meter { fraction: 0.4 })
   stays the same. `measure_eq(previous)` decides whether a description change invalidates
   measurement. It defaults to `self == previous`, preserving `PartialEq` behavior.
   Override it to ignore paint-only fields: returning true promises identical
-  `measure` output for every identical `CustomMeasure` input. For example the
+  `measure` and `baseline` output for every identical input. For example the
   meter above can return `true` because `fraction` only affects painting.
   Constraints, styles and font changes still invalidate measurement independently.
   Painting, hit testing and semantics always use the latest description.
@@ -58,6 +58,9 @@ custom(Meter { fraction: 0.4 })
   and the inherited font size. Explicit sizes from `width`, `height` and friends
   win over the measurement. Non-finite or negative results fail preparation with
   `UiError::InvalidGeometry`. Font size and typography changes measure it again.
+- **Baseline.** `baseline` returns the distance from the top of the content box to the
+  first line's baseline, for a row with [baseline alignment](layout.md#sizing-and-flex-distribution).
+  Without one, the bottom edge aligns.
 - **Hit testing.** `hit_test` receives a point relative to the border box. It
   narrows targeting for elements that already take pointer input (pointer
   listeners, a cursor, `focusable(true)` or `PointerEvents::Block`) and for wheel

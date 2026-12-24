@@ -58,6 +58,8 @@ struct TextResource {
     chunks: Option<Box<chunks::Chunks>>,
     /// Text revision the chunking decision was made for.
     chunked_revision: Option<u64>,
+    /// First baseline of the last measurement.
+    baseline: f32,
 }
 /// Families resolved to other loaded families before shaping; see
 /// [`UiPainter::map_family`] and [`UiPainter::set_sans_serif_family`].
@@ -286,7 +288,10 @@ impl TextResource {
         let shown = self.shorten(fonts, families, request)?;
         let request = shown.as_ref().map_or(request, |s| s.request(request));
         self.configure(request, families, offset)?;
-        Ok(self.buffer.measure(fonts, text_width(request.width))?)
+        let width = text_width(request.width);
+        let size = self.buffer.measure(fonts, width)?;
+        self.baseline = self.buffer.first_baseline(fonts, width)?;
+        Ok(size)
     }
     /// Size of whole or chunked text at the requested width.
     fn measure_text(
@@ -297,11 +302,10 @@ impl TextResource {
         generation: u64,
     ) -> Result<[f32; 2], UiError> {
         if self.chunked(&request) {
-            return self
-                .chunks
-                .as_mut()
-                .unwrap()
-                .measure(fonts, families, request, generation);
+            let chunks = self.chunks.as_mut().unwrap();
+            let (size, baseline) = chunks.measure(fonts, families, request, generation)?;
+            self.baseline = baseline;
+            return Ok(size);
         }
         self.measure(fonts, families, request)
     }
@@ -446,6 +450,8 @@ pub struct UiPainter {
     generation: u64,
     painter: Painter,
     texts: IdMap<ElementId, TextResource>,
+    /// Measures a letter for the baseline of an empty line.
+    letter: TextResource,
     gradients: IdMap<ElementId, GradientResource>,
     graphics: GraphicsContext,
     images: HashMap<crate::ImageId, ImageResource>,
@@ -491,6 +497,7 @@ impl UiPainter {
             generation: 0,
             painter: Painter::new(graphics),
             texts: IdMap::default(),
+            letter: TextResource::default(),
             gradients: IdMap::default(),
             graphics: graphics.clone(),
             images: HashMap::new(),
@@ -2089,6 +2096,25 @@ impl TextMeasure for UiPainter {
             self.generation,
         )
     }
+    fn text_baseline(
+        &mut self,
+        id: ElementId,
+        request: TextRequest<'_>,
+    ) -> Result<Option<f32>, UiError> {
+        // An empty line has no glyphs. It sits where a letter would.
+        if request.text.is_empty() || request.text.starts_with('\n') {
+            let letter = TextRequest {
+                text: "x",
+                width: TextWidth::MaxContent,
+                spans: &[],
+                ..request
+            };
+            self.letter
+                .measure(&mut self.fonts, &self.families, letter)?;
+            return Ok(Some(self.letter.baseline));
+        }
+        Ok(self.texts.get(&id).map(|resource| resource.baseline))
+    }
     fn generation(&self) -> u64 {
         self.generation
     }
@@ -2096,6 +2122,61 @@ impl TextMeasure for UiPainter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_baseline_row_aligns_the_text_that_is_painted() {
+        use crate::*;
+        struct Row;
+        impl View for Row {
+            fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+                let rows = (0..40).map(|i| format!("row {i}")).collect::<Vec<_>>();
+                row()
+                    .align_items(taffy::AlignItems::BASELINE)
+                    .child(label("Large").font_size(32.))
+                    .child(label("small").font_size(12.).line_height(2.))
+                    .child(label("framed").padding(9.).border(2., ThemeColor::Accent))
+                    .child(label("two lines of text").font_size(15.).width(60.))
+                    .child(rich_text([span("rich "), span("big").font_size(24.)]))
+                    .child(button("Tall").height(70.))
+                    .child(text_input("value").width(60.))
+                    .child(
+                        text_area(rows.join("\n"))
+                            .font_size(18.)
+                            .width(80.)
+                            .height(90.),
+                    )
+                    .child(text_input("").placeholder("Empty").width(60.))
+                    .child(column().padding(5.).child(label("nested").font_size(9.)))
+            }
+        }
+        let font = include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice();
+        let mut test = TestUi::with_fonts([900, 300], Row, &[font]).unwrap();
+        test.prepare().unwrap();
+        let (_, ui, painter) = test.parts();
+        let mut baselines = Vec::new();
+        for id in ui.painting_ids().to_vec() {
+            let (request, placeholder) = match ui.placeholder_request(id) {
+                Some(request) => (request, true),
+                None => match ui.visible_content(id) {
+                    Some(VisibleContent::Text(text)) => (text.request, false),
+                    _ => continue,
+                },
+            };
+            let mut resource = super::TextResource::default();
+            let layout = resource
+                .layout(&mut painter.fonts, &painter.families, request)
+                .unwrap();
+            let top = ui.text_origin(id, placeholder).unwrap()[1];
+            baselines.push((request.text, top + layout.lines()[0].baseline));
+        }
+        assert_eq!(baselines.len(), 10);
+        for (text, baseline) in &baselines {
+            // Layout rounds boxes to whole units.
+            assert!(
+                (baseline - baselines[0].1).abs() <= 1.,
+                "{text}: {baselines:?}"
+            );
+        }
+    }
     #[test]
     #[ignore = "requires a native GPU; run with --features rendering -- --ignored"]
     fn narrow_tree_paints_one_line_and_clips_fractional_scroll_at_both_edges() {

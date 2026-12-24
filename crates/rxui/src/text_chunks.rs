@@ -73,7 +73,7 @@ pub(super) struct Chunks {
     pub list: Vec<Chunk>,
     laid_out: Option<LayoutKey>,
     /// Recent measurements, so layout probes do not revisit every chunk.
-    measured: Vec<(LayoutKey, [f32; 2])>,
+    measured: Vec<(LayoutKey, ([f32; 2], f32))>,
     /// Union of prepared glyph ink in whole-text local units.
     pub ink: Option<Rect>,
 }
@@ -159,18 +159,19 @@ impl Chunks {
         self.laid_out = None;
         self.measured.clear();
     }
-    /// Size at the requested width: the widest chunk and the sum of their heights.
+    /// Size and first baseline at the requested width: the widest chunk and the sum of
+    /// their heights.
     pub fn measure(
         &mut self,
         fonts: &mut TextSystem,
         families: &FamilyMap,
         request: TextRequest<'_>,
         generation: u64,
-    ) -> Result<[f32; 2], UiError> {
+    ) -> Result<([f32; 2], f32), UiError> {
         self.sync(request.text, request.revision);
         let key = (request.revision, text_width(request.width), generation);
-        if let Some((_, size)) = self.measured.iter().find(|(k, _)| *k == key) {
-            return Ok(*size);
+        if let Some((_, measured)) = self.measured.iter().find(|(k, _)| *k == key) {
+            return Ok(*measured);
         }
         let mut size = [0f32, 0f32];
         for chunk in &mut self.list {
@@ -185,8 +186,9 @@ impl Chunks {
         if self.measured.len() == 4 {
             self.measured.remove(0);
         }
-        self.measured.push((key, size));
-        Ok(size)
+        let baseline = self.list.first().map_or(0., |c| c.resource.baseline);
+        self.measured.push((key, (size, baseline)));
+        Ok((size, baseline))
     }
     /// Lays out every chunk at the request width and stacks them. Unchanged chunks
     /// return their retained snapshots; an unchanged request does no work.

@@ -7,6 +7,9 @@ use super::{
 use crate::Rect;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
+/// Size of the text and the baseline of its first line.
+type LineMeasure = ([f32; 2], f32);
+
 /// Retained UTF-8 text and paragraph constraints, evaluated explicitly on the CPU.
 ///
 /// Setters do no shaping. [`Self::layout`] applies validated changes and returns a
@@ -45,7 +48,7 @@ pub struct TextBuffer {
     backend_layout_dirty: bool,
     viewport_cached: Option<Arc<TextLayout>>,
     // Sizes at other widths for the current snapshot, most recent last.
-    measured: Vec<(Option<u32>, [f32; 2])>,
+    measured: Vec<(Option<u32>, LineMeasure)>,
 }
 // Layout engines usually ask for min-content, max-content and one available width.
 const MEASURE_CACHE: usize = 4;
@@ -421,16 +424,34 @@ impl TextBuffer {
         system: &mut TextSystem,
         width: Option<f32>,
     ) -> Result<[f32; 2], TextError> {
+        Ok(self.measure_lines(system, width)?.0)
+    }
+    /// Baseline of the first line at `width`, from the top of the text. It shares the
+    /// work and the cache of [`Self::measure`]. An empty line has no glyphs, so its
+    /// baseline is the middle of the line box.
+    pub fn first_baseline(
+        &mut self,
+        system: &mut TextSystem,
+        width: Option<f32>,
+    ) -> Result<f32, TextError> {
+        Ok(self.measure_lines(system, width)?.1)
+    }
+    fn measure_lines(
+        &mut self,
+        system: &mut TextSystem,
+        width: Option<f32>,
+    ) -> Result<LineMeasure, TextError> {
         if width.is_some_and(|w| !w.is_finite() || w < 0.) {
             return Err(TextError::InvalidWidth);
         }
         self.prepare(system)?;
-        if system.backend.db().is_empty() {
-            // Blank snapshots have no shaped runs; their size does not depend on width.
-            return Ok(self.layout(system)?.size());
-        }
-        if width == self.width && self.last_layout_width == Some(width) {
-            return Ok(self.layout(system)?.size());
+        // Blank snapshots have no shaped runs; their size does not depend on width.
+        if system.backend.db().is_empty()
+            || (width == self.width && self.last_layout_width == Some(width))
+        {
+            let layout = self.layout(system)?;
+            let baseline = layout.lines().first().map_or(0., |line| line.baseline);
+            return Ok((layout.size(), baseline));
         }
         let key = width.map(f32::to_bits);
         if let Some(index) = self.measured.iter().position(|(k, _)| *k == key) {
@@ -446,6 +467,7 @@ impl TextBuffer {
         let metrics = self.backend.metrics();
         let scratch = &mut system.measure;
         let mut size = [0f32, 0f32];
+        let mut baseline = None;
         for line in &self.backend.lines {
             let Some(shape) = line.shape_opt() else {
                 size[1] += self
@@ -468,6 +490,13 @@ impl TextBuffer {
                 self.backend.hinting(),
             );
             for laid in &scratch.lines {
+                baseline.get_or_insert_with(|| {
+                    let height = laid.line_height_opt.unwrap_or(metrics.line_height);
+                    let (ascent, descent) = (laid.max_ascent, laid.max_descent);
+                    let natural = (height - ascent - descent) / 2. + ascent;
+                    let minimum = self.minimum_line_metrics;
+                    adjusted_metrics(0., natural, ascent, descent, height, minimum).0
+                });
                 size[0] = size[0].max(laid.w);
                 size[1] += laid.line_height_opt.unwrap_or(metrics.line_height).max(
                     self.minimum_line_metrics
@@ -478,8 +507,9 @@ impl TextBuffer {
         if self.measured.len() == MEASURE_CACHE {
             self.measured.remove(0);
         }
-        self.measured.push((key, size));
-        Ok(size)
+        let measured = (size, baseline.unwrap_or(metrics.line_height / 2.));
+        self.measured.push((key, measured));
+        Ok(measured)
     }
     /// `[min_content, max_content]` widths: the narrowest width the wrap policy allows
     /// (the widest word, or widest glyph for [`TextWrap::WordOrGlyph`]) and the width

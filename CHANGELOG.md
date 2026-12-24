@@ -86,6 +86,8 @@ version may contain breaking changes. The independently versioned
   items. `FocusHandle::focus_bound` moves focus from a listener without a component.
 - `Element::accessibility_position_in_set`, `accessibility_set_size`,
   `accessibility_multiselectable` and `accessibility_orientation`.
+- `CustomElement::baseline` and `TextMeasure::text_baseline` for rows that align
+  baselines.
 
 ### Changed
 
@@ -158,6 +160,8 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- `AlignItems::BASELINE` aligns the first lines of labels, rich text, button captions
+  and text inputs. It aligned the bottom edges of their boxes.
 - A link that an ellipsis shortened or hid no longer makes `Ui::prepare` fail.
 - A text span at the start of a word no longer applies its font family to the rest of it.
 - A dock without room for all its panes scrolls instead of hiding the last ones.

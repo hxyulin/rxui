@@ -15,7 +15,7 @@ use std::{
     error::Error,
     fmt,
 };
-use taffy::{TaffyTree, prelude::*};
+use taffy::{ResolveOrZero, TaffyTree, prelude::*};
 
 /// Failure during description preparation, measurement, or input dispatch.
 #[derive(Debug)]
@@ -310,6 +310,17 @@ pub struct TextRequest<'a> {
 pub trait TextMeasure {
     /// Measures text content, excluding node padding/border.
     fn measure(&mut self, id: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError>;
+    /// Baseline of the first line, from the top of the text, for
+    /// `AlignItems::BASELINE`. RXUI calls it right after [`Self::measure`] with the same
+    /// arguments, so an adapter can return what it kept. The default None aligns the
+    /// bottom edge of the element.
+    fn text_baseline(
+        &mut self,
+        _id: ElementId,
+        _request: TextRequest<'_>,
+    ) -> Result<Option<f32>, UiError> {
+        Ok(None)
+    }
     /// Whether missing geometry denotes a real edge rather than an unsupported adapter.
     fn supports_text_geometry(&self) -> bool {
         false
@@ -1591,7 +1602,10 @@ impl Ui {
             layout_root,
             viewport,
             &mut |inputs, _, context, style| {
-                taffy::compute_leaf_layout(
+                let leaf = context.as_deref().copied();
+                // From the top of the content box.
+                let mut baseline = None;
+                let mut output = taffy::compute_leaf_layout(
                     inputs,
                     style,
                     |_, _| 0.,
@@ -1678,21 +1692,30 @@ impl Ui {
                                 }
                             });
                         *measurements += 1;
-                        match measurer.measure(
-                            *id,
-                            TextRequest {
-                                text,
-                                font_size: node.font_size,
-                                width,
-                                single_line: node.single_line(),
-                                style: &node.text_style,
-                                spans: &node.spans,
-                                revision: node.text_revision,
-                            },
-                        ) {
+                        let request = TextRequest {
+                            text,
+                            font_size: node.font_size,
+                            width,
+                            single_line: node.single_line(),
+                            style: &node.text_style,
+                            spans: &node.spans,
+                            revision: node.text_revision,
+                        };
+                        match measurer.measure(*id, request) {
                             Ok(size) if size.iter().all(|v| v.is_finite() && *v >= 0.) => {
                                 if caption {
                                     captions.push((*id, size[1]));
+                                }
+                                // Taffy reads baselines of final layouts only.
+                                if inputs.run_mode == taffy::RunMode::PerformLayout {
+                                    match measurer.text_baseline(*id, request) {
+                                        Ok(first) => {
+                                            baseline = first.map(|first| (first, size[1]));
+                                        }
+                                        Err(e) => {
+                                            error.get_or_insert(e);
+                                        }
+                                    }
                                 }
                                 Size {
                                     width: known.width.unwrap_or(size[0]),
@@ -1709,7 +1732,37 @@ impl Ui {
                             }
                         }
                     },
-                )
+                );
+                if inputs.run_mode != taffy::RunMode::PerformLayout {
+                    return output;
+                }
+                let Some(node) = leaf.map(|id| &nodes[&id]) else {
+                    return output;
+                };
+                let edges = style
+                    .padding
+                    .resolve_or_zero(inputs.parent_size.width, |_, _| 0.)
+                    + style
+                        .border
+                        .resolve_or_zero(inputs.parent_size.width, |_, _| 0.);
+                let content = [
+                    (output.size.width - edges.horizontal_axis_sum()).max(0.),
+                    (output.size.height - edges.vertical_axis_sum()).max(0.),
+                ];
+                let first = match &node.element.kind {
+                    ElementKind::Custom(custom) => custom.baseline(content),
+                    // The caption is centered; see `node_text_origin`.
+                    ElementKind::Button { .. } => {
+                        baseline.map(|(first, height)| first + ((content[1] - height) / 2.).max(0.))
+                    }
+                    _ => baseline.map(|(first, _)| first),
+                };
+                if first.is_some_and(|v| !v.is_finite()) {
+                    error.get_or_insert(UiError::InvalidGeometry);
+                } else {
+                    output.baselines.first = first.map(|v| edges.top + v);
+                }
+                output
             },
         )?;
         for (id, height) in captions {

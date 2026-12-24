@@ -65,9 +65,16 @@ pub trait CustomElement: PartialEq + 'static {
         let _ = request;
         [0.; 2]
     }
+    /// Distance from the top of the content box to the baseline of the first line, for a
+    /// content box of `size`. A row with `AlignItems::BASELINE` aligns it with the
+    /// baselines of its other children. The default None aligns the bottom edge.
+    fn baseline(&self, size: [f32; 2]) -> Option<f32> {
+        let _ = size;
+        None
+    }
     /// Whether this description has identical measurement behavior to `previous`.
-    /// Returning true promises identical `measure` output for every identical
-    /// [`CustomMeasure`] input. The default compares the entire description.
+    /// Returning true promises identical `measure` and `baseline` output for every
+    /// identical input. The default compares the entire description.
     /// Override to ignore paint-only fields, such as color or animation phase.
     /// Styles, constraints and font changes still invalidate layout independently;
     /// painting, hit testing and semantics always use the latest description.
@@ -161,6 +168,7 @@ pub(crate) trait AnyCustom {
     fn measure_eq(&self, other: &dyn AnyCustom) -> bool;
     fn paint_eq(&self, other: &dyn AnyCustom) -> bool;
     fn measure(&self, request: CustomMeasure) -> [f32; 2];
+    fn baseline(&self, size: [f32; 2]) -> Option<f32>;
     fn hit_test(&self, point: [f32; 2], size: [f32; 2]) -> bool;
     #[cfg(feature = "rendering")]
     fn state_type(&self) -> TypeId;
@@ -199,6 +207,9 @@ impl<E: CustomElement> AnyCustom for E {
     }
     fn measure(&self, request: CustomMeasure) -> [f32; 2] {
         CustomElement::measure(self, request)
+    }
+    fn baseline(&self, size: [f32; 2]) -> Option<f32> {
+        CustomElement::baseline(self, size)
     }
     fn hit_test(&self, point: [f32; 2], size: [f32; 2]) -> bool {
         CustomElement::hit_test(self, point, size)

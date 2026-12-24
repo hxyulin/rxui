@@ -260,6 +260,13 @@ impl TextMeasure for Measurer<'_> {
     fn measure(&mut self, id: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
         self.0.measure(id, request)
     }
+    fn text_baseline(
+        &mut self,
+        id: ElementId,
+        request: TextRequest<'_>,
+    ) -> Result<Option<f32>, UiError> {
+        self.0.text_baseline(id, request)
+    }
     fn generation(&self) -> u64 {
         self.0.generation()
     }

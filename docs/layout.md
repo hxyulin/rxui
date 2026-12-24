@@ -34,7 +34,17 @@ negative margins are supported. All numeric sizes/factors must be finite and siz
 padding and flex factors must be nonnegative. Insets/margins may be negative.
 
 `align_items`/`justify_content` retain their flex meanings. `align_self` overrides
-cross-axis alignment on a child. `.layout(...)` exposes the full Taffy Style,
+cross-axis alignment on a child.
+
+`align_items(AlignItems::BASELINE)` on a row puts the first lines of its children on one
+baseline, whatever their font size, padding and border. Labels, rich text, button
+captions and text inputs have a baseline. A row or column takes the one of its first
+child, or of its first child with baseline alignment. A
+[custom element](custom-elements.md#contract) can report its own. Images and other
+elements without text align their bottom edge. Taffy aligns baselines across a row
+only: in a column, `BASELINE` acts like the start.
+
+`.layout(...)` exposes the full Taffy Style,
 including flex wrapping, aspect ratios, percentages, per-edge spacing and grid
 configuration. A row/column can select Display::Grid through that escape hatch;
 `stack` itself manages its direct in-flow children's cell placement.
