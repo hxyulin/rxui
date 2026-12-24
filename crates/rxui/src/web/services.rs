@@ -78,9 +78,11 @@ fn clipboard() -> Result<Clipboard, ApplicationError> {
 }
 /// Starts to read the clipboard. The text is empty if there is none.
 pub(super) fn read_text() -> impl Future<Output = Result<String, ApplicationError>> + 'static {
-    let read = clipboard().map(|clipboard| clipboard.read_text());
+    // `JsFuture` takes a refusal. Made only at the first poll, it would leave that of a
+    // cancelled read to the page, as an unhandled rejection.
+    let read = clipboard().map(|clipboard| JsFuture::from(clipboard.read_text()));
     async {
-        let text = JsFuture::from(read?).await.map_err(refused)?;
+        let text = read?.await.map_err(refused)?;
         Ok(text.as_string().unwrap_or_default())
     }
 }
