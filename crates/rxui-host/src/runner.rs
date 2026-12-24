@@ -65,6 +65,7 @@ struct ManagedWindow {
     /// Paces frames that follow each other, where the platform needs it.
     /// Declared first so that it stops before the window closes.
     display: Option<DisplayLink>,
+    fullscreen: crate::fullscreen::Requests,
     context: WindowContext,
     schedule: Schedule,
     closing: bool,
@@ -110,6 +111,7 @@ impl State {
             id,
             ManagedWindow {
                 display,
+                fullscreen: crate::fullscreen::Requests::new(context.window()),
                 was_eligible: context.can_present(),
                 recovering: false,
                 presented: false,
@@ -265,6 +267,15 @@ impl<Message: 'static> AppContext<'_, Message> {
         if appears {
             self.state.operations.push_back(Operation::Show(id));
         }
+        Ok(())
+    }
+    /// Covers the window's monitor, or returns to the state before.
+    ///
+    /// Prefer this to winit's own method. While macOS animates a window into or out of
+    /// fullscreen, it waits with the last request until the animation has ended.
+    pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) -> Result<(), UnknownWindow> {
+        let window = self.state.get_mut(id)?;
+        window.fullscreen.set(window.context.window(), fullscreen);
         Ok(())
     }
     /// Stops drawing in every window that uses `graphics`, after its device was lost.
@@ -1088,6 +1099,7 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
             wake = Some(now);
         }
         for w in self.state.windows.values_mut().filter(|w| !w.closing) {
+            w.fullscreen.apply(w.context.window());
             let eligible = self.state.active
                 && (w.context.can_present() || (w.recovering && w.context.can_recover()));
             if std::mem::take(&mut w.context.availability_invalidated) || w.was_eligible != eligible

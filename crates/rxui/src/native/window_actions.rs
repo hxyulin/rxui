@@ -261,7 +261,8 @@ impl WindowHandle {
         self.native_window().is_some_and(|w| w.is_maximized())
     }
     /// Covers the monitor the window is on, or returns to the state before. The display
-    /// mode stays. macOS moves the window to its own space with an animation.
+    /// mode stays. macOS moves the window to its own space with an animation. A request
+    /// during it takes effect when it ends.
     /// [`Self::geometry`] keeps the normal bounds meanwhile.
     pub fn set_fullscreen(&self, fullscreen: bool) {
         self.change(Change::Fullscreen(fullscreen));
@@ -364,7 +365,9 @@ impl Host<'_> {
             }
             Change::Maximized(maximized) => native.set_maximized(maximized),
             Change::Minimized(minimized) => native.set_minimized(minimized),
-            Change::Fullscreen(fullscreen) => native.set_fullscreen(borderless(fullscreen)),
+            Change::Fullscreen(fullscreen) => cx
+                .set_fullscreen(id, fullscreen)
+                .map_err(|error| ApplicationError::Native(Box::new(error)))?,
             Change::Visible(visible) => {
                 // Only Wayland cannot tell. A mapped window would stay there, frozen.
                 let cannot_hide = life.actions.shown.get() && native.is_visible().is_none();

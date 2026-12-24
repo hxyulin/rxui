@@ -93,6 +93,24 @@ const STEPS: &[Step] = &[
         applied: |w| !w.is_fullscreen() && native_size(w) == SIZE,
     },
     Step {
+        name: "enter fullscreen and leave at once",
+        change: |w| {
+            w.set_fullscreen(true);
+            w.set_fullscreen(false);
+        },
+        applied: |w| !w.is_fullscreen() && native_size(w) == SIZE,
+    },
+    Step {
+        name: "enter fullscreen while the window leaves it",
+        change: |w| w.set_fullscreen(true),
+        applied: |w| w.is_fullscreen() && native_size(w) != SIZE,
+    },
+    Step {
+        name: "leave fullscreen again",
+        change: |w| w.set_fullscreen(false),
+        applied: |w| !w.is_fullscreen() && native_size(w) == SIZE,
+    },
+    Step {
         name: "hide",
         change: |w| w.set_visible(false),
         applied: |w| visible(w) == Some(false),
@@ -115,7 +133,7 @@ fn main() -> Result<(), ApplicationError> {
         return Ok(());
     }
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(50));
+        std::thread::sleep(Duration::from_secs(90));
         eprintln!("timed out waiting for the window actions");
         std::process::exit(1);
     });
@@ -125,6 +143,7 @@ fn main() -> Result<(), ApplicationError> {
     let failed = failures.clone();
     let mut next = 0;
     let mut started: Option<Instant> = None;
+    let mut since: Option<Instant> = None;
     Application::new()
         .accessibility(false)
         .system_fonts(false)
@@ -150,7 +169,11 @@ fn main() -> Result<(), ApplicationError> {
                 return;
             };
             let applied = (step.applied)(&window);
-            if !applied && start.elapsed() < Duration::from_secs(4) {
+            // Fullscreen animates, and a request can be lost on the way. The state has to last.
+            let lasts = Duration::from_millis(if step.name.contains("fullscreen") { 1500 } else { 0 });
+            since = applied.then(|| since.unwrap_or_else(Instant::now));
+            let applied = since.is_some_and(|since| since.elapsed() >= lasts);
+            if !applied && start.elapsed() < Duration::from_secs(8) {
                 return;
             }
             eprintln!(
@@ -167,7 +190,7 @@ fn main() -> Result<(), ApplicationError> {
                 failed.borrow_mut().push(step.name);
             }
             next += 1;
-            started = None;
+            (started, since) = (None, None);
             if next == STEPS.len() {
                 cx.exit().unwrap();
             }

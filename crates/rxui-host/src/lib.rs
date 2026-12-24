@@ -15,6 +15,8 @@ mod display_link;
 pub mod drag;
 mod error;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod fullscreen;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod handler;
 mod policy;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

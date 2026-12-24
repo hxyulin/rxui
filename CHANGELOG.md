@@ -90,6 +90,8 @@ version may contain breaking changes. The independently versioned
 - In the browser host, a held Tab no longer moves the focus out of the canvas, a held Space on
   a button no longer scrolls the page, and Tab stays in a view with one control. Text that
   cannot change leaves the page the keys that do nothing in it, such as Space and Page Down.
+- On macOS, `WindowHandle::set_fullscreen` works while the window still animates into or out
+  of fullscreen. Before, the window could stay fullscreen while `is_fullscreen` was false.
 - A box with `Element::border_colors` but no `border_color`, background or shadow now
   paints its border.
 - Text that does not wrap no longer loses its first word when that word runs against the
