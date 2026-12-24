@@ -94,6 +94,8 @@ zbus = { version = "6.1.0", default-features = false, features = ["default-rt", 
 winit.workspace = true
 pollster = "1.0.1"
 accesskit_consumer = "0.39.1"
+# The tests compare the layout with the one of `TaffyTree`.
+taffy = { workspace = true, features = ["taffy_tree"] }
 
 # Muda's Win32 attachment/message APIs require three narrowly scoped unsafe
 # operations in native/menu_backend/windows.rs. native/hot_reload.rs needs five, to take

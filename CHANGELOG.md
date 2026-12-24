@@ -16,6 +16,14 @@ version may contain breaking changes. The independently versioned
   a label three times instead of five, and `UiPainter::prepare` visits only the
   elements that moved or resized. With 400 such labels, preparing and drawing a frame
   offscreen takes 12% fewer instructions when one label changes and 5% fewer when all do.
+- Layout places rows and columns itself when their children keep their natural size.
+  Taffy lays out the others, and the results are the same. With 400 labels without a
+  fixed size, preparing and drawing a frame offscreen takes 30% fewer instructions when
+  all change and 17% fewer when one does. In nested boxes it takes 41% and 12% fewer.
+- **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
+- The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
+  dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no
+  effect in RXUI: such elements are rows or columns.
 
 ### Fixed
 

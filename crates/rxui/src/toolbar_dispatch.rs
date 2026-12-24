@@ -86,13 +86,13 @@ impl Ui {
     pub(super) fn set_collapsed(&mut self, id: ElementId, collapsed: bool) -> Result<(), UiError> {
         let node = self.nodes.get_mut(&id).unwrap();
         node.collapsed = collapsed;
-        let mut style = self.taffy.style(node.layout)?.clone();
+        let mut style = self.taffy.style(node.layout).clone();
         style.position = if collapsed {
             taffy::Position::Absolute
         } else {
             node.element.style.position
         };
-        self.taffy.set_style(node.layout, style)?;
+        self.taffy.set_style(node.layout, style);
         Ok(())
     }
     /// Before layout: puts hidden items whose content changed back in the row, which
@@ -106,7 +106,7 @@ impl Ui {
             let keep = self.toolbar_overflow(toolbar.root).is_some();
             for &id in &children {
                 let node = &self.nodes[&id];
-                if node.collapsed && (!keep || self.taffy.dirty(node.layout)?) {
+                if node.collapsed && (!keep || self.taffy.dirty(node.layout)) {
                     self.set_collapsed(id, false)?;
                 }
             }
@@ -127,13 +127,13 @@ impl Ui {
                 continue;
             };
             let axis = props.axis.index();
-            let layout = self.taffy.layout(node.layout)?;
+            let layout = self.taffy.layout(node.layout);
             let space = [layout.content_box_width(), layout.content_box_height()][axis];
             // Hidden, such as in an inactive tab.
             if layout.size.width <= 0. || layout.size.height <= 0. {
                 continue;
             }
-            let gap = self.taffy.style(node.layout)?.gap;
+            let gap = self.taffy.style(node.layout).gap;
             let gap = [gap.width, gap.height][axis].resolve_or_zero(Some(space), |_, _| 0.);
             let children = node.children.clone();
             let mut sizes = Vec::with_capacity(children.len());
@@ -161,7 +161,7 @@ impl Ui {
     /// counts with the size it starts from.
     fn natural_size(&self, id: ElementId, axis: usize, space: f32) -> Result<f32, UiError> {
         let layout_id = self.nodes[&id].layout;
-        let (layout, style) = (self.taffy.layout(layout_id)?, self.taffy.style(layout_id)?);
+        let (layout, style) = (self.taffy.layout(layout_id), self.taffy.style(layout_id));
         let margin = [
             layout.margin.left + layout.margin.right,
             layout.margin.top + layout.margin.bottom,

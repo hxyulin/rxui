@@ -231,8 +231,8 @@ impl Ui {
             };
             style.align_self = Some(AlignSelf::START);
             style.justify_self = Some(AlignSelf::START);
-            if self.taffy.style(self.nodes[&surface].layout)? != &style {
-                self.taffy.set_style(self.nodes[&surface].layout, style)?;
+            if self.taffy.style(self.nodes[&surface].layout) != &style {
+                self.taffy.set_style(self.nodes[&surface].layout, style);
             }
         }
         Ok(())
@@ -252,7 +252,7 @@ impl Ui {
             };
             offsets.insert(root, stacked[corner as usize]);
             let surface = self.nodes[&root].children[0];
-            let height = self.taffy.layout(self.nodes[&surface].layout)?.size.height;
+            let height = self.taffy.layout(self.nodes[&surface].layout).size.height;
             let gap = self.overlay_properties(root).unwrap().gap;
             stacked[corner as usize] += height + gap;
         }
@@ -331,7 +331,7 @@ impl Ui {
             ),
             None => place(anchor, [size.width, size.height], viewport, &props),
         };
-        let layout = self.taffy.layout(self.nodes[&surface].layout)?;
+        let layout = self.taffy.layout(self.nodes[&surface].layout);
         self.update_bounds(
             surface,
             [

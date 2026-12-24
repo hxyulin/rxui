@@ -322,7 +322,7 @@ impl Ui {
             // None for elements that are not displayed.
             let info = self.element(*id)?;
             let node = self.nodes.get(id)?;
-            let layout = self.taffy.layout(node.layout).ok()?;
+            let layout = self.taffy.layout(node.layout);
             Some(InspectedElement::new(
                 &info,
                 self.semantic_node(*id).as_ref(),

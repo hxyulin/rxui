@@ -321,7 +321,7 @@ impl Ui {
             if hidden || covered {
                 continue;
             }
-            let layout = self.taffy.layout(node.layout)?;
+            let layout = self.taffy.layout(node.layout);
             let size = [
                 layout.content_box_width().max(0.),
                 layout.content_box_height().max(0.),

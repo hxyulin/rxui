@@ -1,3 +1,4 @@
+use crate::layout_tree::LayoutTree;
 use crate::{
     AccessError, Dispatch, Entity, Mount, ResolvedPaint, Runtime, StyleColor, TextChangeEvent,
     TextInputEvent, TextInputInfo, TextMovement, TextPosition, TextSelection, TextSubmitEvent,
@@ -16,7 +17,7 @@ use std::{
     error::Error,
     fmt,
 };
-use taffy::{ResolveOrZero, TaffyTree, prelude::*};
+use taffy::{ResolveOrZero, prelude::*};
 
 /// Failure during description preparation, measurement, or input dispatch.
 #[derive(Debug)]
@@ -80,8 +81,6 @@ pub enum UiError {
     CompositionRequired,
     /// Host text measurement failed.
     Measurement(Box<dyn Error>),
-    /// Internal Taffy operation failed.
-    Layout(taffy::TaffyError),
     /// RXUI drawing pipeline/recording failure.
     #[cfg(feature = "rendering")]
     Graphics(rxui_draw::Error),
@@ -95,11 +94,6 @@ pub enum UiError {
 impl From<AccessError> for UiError {
     fn from(value: AccessError) -> Self {
         Self::Access(value)
-    }
-}
-impl From<taffy::TaffyError> for UiError {
-    fn from(value: taffy::TaffyError) -> Self {
-        Self::Layout(value)
     }
 }
 impl fmt::Display for UiError {
@@ -117,7 +111,6 @@ impl fmt::Display for UiError {
             Self::DuplicateTabKey => f.write_str("duplicate key in tab group"),
             Self::InvalidTabSelection => f.write_str("selected tab must exist and be enabled"),
             Self::Access(e) => e.fmt(f),
-            Self::Layout(e) => e.fmt(f),
             Self::Measurement(e) => e.fmt(f),
             Self::DuplicateKey(key) => write!(f, "duplicate sibling key: {key:?}"),
             Self::RecursiveComponent(id) => write!(f, "recursive component placement: {id:?}"),
@@ -165,7 +158,6 @@ impl Error for UiError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Access(e) => Some(e),
-            Self::Layout(e) => Some(e),
             Self::Measurement(e) => Some(e.as_ref()),
             #[cfg(feature = "image-decoding")]
             Self::ImageDecode(e) => Some(e.as_ref()),
@@ -184,7 +176,7 @@ impl Error for UiError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ElementId {
     pub(crate) tree: u64,
-    serial: u64,
+    pub(crate) serial: u64,
 }
 #[cfg(all(feature = "devtools", feature = "native", unix))]
 impl ElementId {
@@ -755,24 +747,21 @@ fn is_label(element: &Element) -> bool {
 /// The content width and height of a label, where they are set and cannot shrink. Texts that
 /// fit in one have the same layout. Without a set size, or in other containers, the
 /// measured size also decides how the label grows, shrinks or sizes a track.
-fn fixed_axes(
-    taffy: &TaffyTree<ElementId>,
-    node: &Node,
-) -> Result<[Option<f32>; 2], taffy::TaffyError> {
-    let style = taffy.style(node.layout)?;
+fn fixed_axes(taffy: &LayoutTree, node: &Node) -> [Option<f32>; 2] {
+    let style = taffy.style(node.layout);
     let fixed = style.flex_shrink == 0.
         && style.flex_basis.is_auto()
         && style.aspect_ratio.is_none()
         && match taffy.parent(node.layout) {
-            Some(parent) => taffy.style(parent)?.display == Display::Flex,
+            Some(parent) => taffy.style(parent).display == Display::Flex,
             None => false,
         };
-    let content = taffy.layout(node.layout)?;
-    Ok([
+    let content = taffy.layout(node.layout);
+    [
         (style.size.width, content.content_box_width()),
         (style.size.height, content.content_box_height()),
     ]
-    .map(|(set, content)| (fixed && set.into_option().is_some()).then_some(content)))
+    .map(|(set, content)| (fixed && set.into_option().is_some()).then_some(content))
 }
 fn rich_spans(
     element: &Element,
@@ -1173,29 +1162,6 @@ struct ActiveReveal {
     // Border and content boxes in layout coordinates, independent of scrolling.
     path: Vec<(ElementId, Bounds, Bounds)>,
 }
-type MeasureLeaf<'a> = dyn FnMut(taffy::LayoutInput, NodeId, Option<&mut ElementId>, &taffy::Style) -> taffy::LayoutOutput
-    + 'a;
-/// Taffy's layout code is generic over the measure function. A closure type names
-/// its view, so passing one directly compiles all of Taffy again for every view, with
-/// debug info that can outgrow an object file. Keep this function free of generics.
-///
-/// Taffy 0.17 can reuse a stale size after a resize, so elements are rarely misplaced
-/// until their own layout changes. Its cache ignores the parent's height for some sizes
-/// (<https://github.com/DioxusLabs/taffy/issues/1499>) and the sign of a parent size
-/// below zero (avoided by <https://github.com/DioxusLabs/taffy/pull/1532>).
-fn compute_layout(
-    taffy: &mut TaffyTree<ElementId>,
-    root: NodeId,
-    viewport: [f32; 2],
-    measure: &mut MeasureLeaf<'_>,
-) -> Result<(), taffy::TaffyError> {
-    let available = Size {
-        width: AvailableSpace::Definite(viewport[0]),
-        height: AvailableSpace::Definite(viewport[1]),
-    };
-    taffy.compute_layout_with_measure(root, available, measure)
-}
-
 /// Which layout roots a pass computed.
 #[derive(Clone, Copy, Default)]
 struct LaidOut {
@@ -1230,7 +1196,7 @@ pub struct Ui {
     order: Vec<ElementId>,
     paint_order: Option<Vec<ElementId>>,
     opacity_count: usize,
-    taffy: TaffyTree<ElementId>,
+    taffy: LayoutTree,
     viewport: Option<[f32; 2]>,
     measurement_generation: u64,
     geometry_ready: bool,
@@ -1314,8 +1280,7 @@ impl Ui {
     }
     fn mounted(runtime: &mut Runtime, root: Box<dyn Component>) -> Result<Self, UiError> {
         let owner = root.mount(runtime)?;
-        let mut taffy = TaffyTree::new();
-        taffy.disable_rounding();
+        let taffy = LayoutTree::default();
         Ok(Self {
             owner,
             root_entity: root.entity_id(),
@@ -1695,7 +1660,7 @@ impl Ui {
         if generation != self.measurement_generation {
             for node in self.nodes.values() {
                 if text(&node.element).is_some() {
-                    self.taffy.mark_dirty(node.layout)?;
+                    self.taffy.mark_dirty(node.layout);
                 }
             }
         }
@@ -1780,7 +1745,7 @@ impl Ui {
     }
     /// Whether the next preparation may lay out the root again.
     fn layout_stale(&self, root: ElementId) -> Result<bool, UiError> {
-        Ok(!self.changed_labels.is_empty() || self.taffy.dirty(self.nodes[&root].layout)?)
+        Ok(!self.changed_labels.is_empty() || self.taffy.dirty(self.nodes[&root].layout))
     }
     /// Marks the layout of the labels with a new text stale, except where the text measures
     /// the same as the old one in everything that layout used.
@@ -1792,10 +1757,10 @@ impl Ui {
                 continue;
             };
             // Layout measures the text anyway, or the label is hidden.
-            if self.taffy.dirty(node.layout)? {
+            if self.taffy.dirty(node.layout) {
                 continue;
             }
-            let fixed = fixed_axes(&self.taffy, node)?;
+            let fixed = fixed_axes(&self.taffy, node);
             // A measurer that unwinds leaves a record that asks for a new layout.
             let unknown = Measured {
                 incomplete: true,
@@ -1835,7 +1800,7 @@ impl Ui {
                 }) && (!old.baseline_used || first == baseline);
             }
             if !same {
-                self.taffy.mark_dirty(node.layout)?;
+                self.taffy.mark_dirty(node.layout);
                 // Layout asks again, and can use what the new text already answered.
                 measured.answers.truncate(renewed);
                 for answer in &mut measured.answers {
@@ -1890,7 +1855,7 @@ impl Ui {
             let Some(overflow) = bar.overflow else {
                 continue;
             };
-            let layout = self.taffy.layout(self.nodes[&parent].layout)?;
+            let layout = self.taffy.layout(self.nodes[&parent].layout);
             let size = [layout.content_box_width(), layout.content_box_height()];
             // Hidden, such as in an inactive tab. It keeps its bars until shown.
             if size[0] <= 0. || size[1] <= 0. {
@@ -1914,7 +1879,7 @@ impl Ui {
     ) -> Result<LaidOut, UiError> {
         let mut laid_out = LaidOut::default();
         let layout = self.nodes[&root].layout;
-        if all || self.taffy.dirty(layout)? {
+        if all || self.taffy.dirty(layout) {
             laid_out.root = true;
             self.layout_subtree(layout, viewport, measurer)?;
         }
@@ -1925,7 +1890,7 @@ impl Ui {
             .unwrap_or_default();
         for id in portals {
             let layout = self.nodes[&id].layout;
-            if all || self.taffy.dirty(layout)? {
+            if all || self.taffy.dirty(layout) {
                 laid_out.overlay = true;
                 self.layout_subtree(layout, viewport, measurer)?;
             }
@@ -1946,12 +1911,12 @@ impl Ui {
         let measurements = &mut self.stats.measurements;
         let generation = measurer.generation();
         let mut captions = Vec::new();
-        compute_layout(
-            &mut self.taffy,
-            layout_root,
-            viewport,
-            &mut |inputs, _, context, style| {
-                let leaf = context.as_deref().copied();
+        let available = Size {
+            width: AvailableSpace::Definite(viewport[0]),
+            height: AvailableSpace::Definite(viewport[1]),
+        };
+        self.taffy
+            .compute(layout_root, available, &mut |inputs, id, style| {
                 // From the top of the content box.
                 let mut baseline = None;
                 let mut output = taffy::compute_leaf_layout(
@@ -1959,9 +1924,6 @@ impl Ui {
                     style,
                     |_, _| 0.,
                     |known, available| {
-                        let Some(id) = context.as_deref() else {
-                            return Size::ZERO;
-                        };
                         // Taffy passes the border-box known size but expects a
                         // content-box measurement; its available space already
                         // excludes padding and border, so known axes take it.
@@ -1975,7 +1937,7 @@ impl Ui {
                                 .and(available.height.into_option())
                                 .map(|height| height.max(0.)),
                         };
-                        let node = &nodes[id];
+                        let node = &nodes[&id];
                         if let ElementKind::Image(props) = &node.element.kind {
                             let [w, h] = [
                                 node.image_size[0] * props.uv[2],
@@ -2004,7 +1966,7 @@ impl Ui {
                                 font_size: node.font_size,
                                 text_style: &node.text_style,
                                 text: crate::custom::MeasureText {
-                                    id: *id,
+                                    id,
                                     measurer: &mut *measurer,
                                     error: &mut error,
                                     measurements: &mut *measurements,
@@ -2074,7 +2036,7 @@ impl Ui {
                             width,
                             ..node.text_request()
                         };
-                        let answer = measurer.measure(*id, request).and_then(|size| {
+                        let answer = measurer.measure(id, request).and_then(|size| {
                             if size.iter().any(|v| !v.is_finite() || *v < 0.) {
                                 return Err(UiError::InvalidGeometry);
                             }
@@ -2082,7 +2044,7 @@ impl Ui {
                                 width,
                                 size,
                                 used,
-                                baseline: measurer.text_baseline(*id, request)?,
+                                baseline: measurer.text_baseline(id, request)?,
                                 baseline_used: wants_baseline,
                             })
                         });
@@ -2101,7 +2063,7 @@ impl Ui {
                             baseline = answer.baseline.map(|first| (first, size[1]));
                         }
                         if caption {
-                            captions.push((*id, size[1]));
+                            captions.push((id, size[1]));
                         }
                         if let Some(measured) = &mut measured {
                             measured.add(answer);
@@ -2115,9 +2077,6 @@ impl Ui {
                 if inputs.run_mode != taffy::RunMode::PerformLayout {
                     return output;
                 }
-                let Some(id) = leaf else {
-                    return output;
-                };
                 let node = &nodes[&id];
                 let edges = style
                     .padding
@@ -2158,8 +2117,7 @@ impl Ui {
                     output.baselines.first = first.map(|v| edges.top + v);
                 }
                 output
-            },
-        )?;
+            });
         for (id, height) in captions {
             let elements = self.nodes.len();
             if let Some(node) = self.nodes.get_mut(&id)
@@ -2173,13 +2131,13 @@ impl Ui {
         #[cfg(feature = "devtools")]
         self.inspector.record(inspection::Phase::Layout, started);
         if let Some(error) = error {
-            self.taffy.mark_dirty(layout_root)?;
+            self.taffy.mark_dirty(layout_root);
             // The leaves that failed keep an empty size until they are measured again.
             for node in self.nodes.values() {
                 if text(&node.element).is_some()
                     || matches!(node.element.kind, ElementKind::Custom(_))
                 {
-                    self.taffy.mark_dirty(node.layout)?;
+                    self.taffy.mark_dirty(node.layout);
                 }
             }
             return Err(error);
@@ -2344,20 +2302,20 @@ impl Ui {
                 && (old.uv[2..] != new.uv[2..])
                 && (element.style.size.width.is_auto() || element.style.size.height.is_auto())
             {
-                self.taffy.mark_dirty(node.layout)?;
+                self.taffy.mark_dirty(node.layout);
             }
             if let (ElementKind::Custom(old), ElementKind::Custom(new)) =
                 (&node.element.kind, &element.kind)
                 && !new.measure_eq(old.as_ref())
             {
-                self.taffy.mark_dirty(node.layout)?;
+                self.taffy.mark_dirty(node.layout);
             }
             if rich_spans(&node.element) != rich_spans(&element) {
                 self.style_roots.insert(id);
             }
             if text(&node.element) != text(&element) {
                 if !is_label(&element) {
-                    self.taffy.mark_dirty(node.layout)?;
+                    self.taffy.mark_dirty(node.layout);
                 } else {
                     self.changed_labels.insert(id);
                 }
@@ -2408,7 +2366,7 @@ impl Ui {
                         .text_revision
                         .checked_add(1)
                         .expect("RXUI text revision exhausted");
-                    self.taffy.mark_dirty(node.layout)?;
+                    self.taffy.mark_dirty(node.layout);
                 }
                 // Equal bytes do not establish document identity. A new document
                 // starts a fresh editing session; accepted version increments do not.
@@ -2431,7 +2389,7 @@ impl Ui {
                             .text_revision
                             .checked_add(1)
                             .expect("RXUI text revision exhausted");
-                        self.taffy.mark_dirty(node.layout)?;
+                        self.taffy.mark_dirty(node.layout);
                         self.paint.element_changed(id, elements);
                     }
                     let ime_reset_revision = editor.ime_reset_revision;
@@ -2493,9 +2451,11 @@ impl Ui {
             } else {
                 Vec::new()
             };
-            let layout = self
-                .taffy
-                .new_leaf_with_context(element.style.clone(), id)?;
+            let layout = self.taffy.insert(
+                element.style.clone(),
+                id,
+                matches!(element.kind, ElementKind::Image(_) | ElementKind::Custom(_)),
+            );
             let editor = if has_editor(&element) {
                 self.editor_nodes.push(id);
                 Some(Box::new(Editor::new(
@@ -2650,8 +2610,8 @@ impl Ui {
             .filter(|id| !self.is_overlay(**id))
             .map(|id| self.nodes[id].layout)
             .collect();
-        if self.taffy.children(layout)? != children {
-            self.taffy.set_children(layout, &children)?;
+        if self.taffy.children(layout) != children {
+            self.taffy.set_children(layout, &children);
             self.order_dirty = true;
         }
         let node = self.nodes.get_mut(&parent).unwrap();
@@ -2922,15 +2882,15 @@ impl Ui {
         let children = node.children.clone();
         let layout_id = node.layout;
         if let Some(layout) = layout
-            && self.taffy.style(layout_id)? != &layout
+            && self.taffy.style(layout_id) != &layout
         {
             // A grid also uses sizes of labels that did not matter before; see `fixed_axes`.
-            if self.taffy.style(layout_id)?.display != layout.display {
-                for child in self.taffy.children(layout_id)? {
-                    self.taffy.mark_dirty(child)?;
+            if self.taffy.style(layout_id).display != layout.display {
+                for child in self.taffy.children(layout_id).to_vec() {
+                    self.taffy.mark_dirty(child);
                 }
             }
-            self.taffy.set_style(layout_id, layout)?;
+            self.taffy.set_style(layout_id, layout);
         }
         let (button_owner, control_color) = self.nodes[&id]
             .parent
@@ -2975,7 +2935,7 @@ impl Ui {
                         || a.features != b.features
                 });
             if metrics {
-                self.taffy.mark_dirty(layout_id)?;
+                self.taffy.mark_dirty(layout_id);
             }
             node.spans = spans;
             node.text_revision = node
@@ -2991,7 +2951,7 @@ impl Ui {
             && (node.displayed_text().is_some()
                 || matches!(node.element.kind, ElementKind::Custom(_)))
         {
-            self.taffy.mark_dirty(layout_id)?;
+            self.taffy.mark_dirty(layout_id);
             node.text_revision = node
                 .text_revision
                 .checked_add(1)
@@ -3044,9 +3004,9 @@ impl Ui {
                 let size = [size[0] as f32, size[1] as f32];
                 if size != node.image_size {
                     node.image_size = size;
-                    let style = self.taffy.style(node.layout)?;
+                    let style = self.taffy.style(node.layout);
                     if style.size.width.is_auto() || style.size.height.is_auto() {
-                        self.taffy.mark_dirty(node.layout)?;
+                        self.taffy.mark_dirty(node.layout);
                     }
                 }
             }
@@ -3075,7 +3035,7 @@ impl Ui {
         for child in std::mem::take(&mut node.children) {
             self.remove(child)?;
         }
-        self.taffy.remove(node.layout)?;
+        self.taffy.remove(node.layout);
         self.changed_labels.remove(&id);
         self.stats.removed_nodes += 1;
         self.order_dirty = true;
@@ -3119,7 +3079,7 @@ impl Ui {
             node.rounded_clip = rounded_clips.last().copied();
             node.rounded_clips = rounded_clips.clone();
         }
-        let layout = self.taffy.layout(node.layout)?;
+        let layout = self.taffy.layout(node.layout);
         let visible = visible && !node.undisplayed();
         let bounds = Bounds {
             x: origin[0] + layout.location.x,
@@ -4050,9 +4010,7 @@ impl Ui {
                 .text_revision
                 .checked_add(1)
                 .expect("RXUI text revision exhausted");
-            self.taffy
-                .mark_dirty(node.layout)
-                .expect("retained layout node");
+            self.taffy.mark_dirty(node.layout);
             self.paint.element_changed(id, elements);
             self.geometry_ready = false;
         }
@@ -5309,7 +5267,7 @@ impl Ui {
         let mut current = Some(target);
         while let Some(id) = current {
             let node = &self.nodes[&id];
-            let layout = self.taffy.layout(node.layout).expect("prepared layout");
+            let layout = self.taffy.layout(node.layout);
             let bounds = Bounds {
                 x: layout.location.x,
                 y: layout.location.y,
@@ -5364,7 +5322,7 @@ impl Ui {
         let origin = if overlay {
             [f64::from(node.bounds.x), f64::from(node.bounds.y)]
         } else {
-            let layout = self.taffy.layout(node.layout)?;
+            let layout = self.taffy.layout(node.layout);
             let scroll = parent.map_or([0.; 2], |p| p.scroll_offset);
             // Derive parent-relative coordinates from stable layout, not by subtracting
             // accumulated window bounds. Fractional scrolling must not introduce tiny
@@ -5750,7 +5708,7 @@ impl crate::Ui {
             let Some(child) = node.children.first().and_then(|id| self.nodes.get(id)) else {
                 continue;
             };
-            let height = self.taffy.layout(child.layout)?.size.height;
+            let height = self.taffy.layout(child.layout).size.height;
             if !height.is_finite()
                 || height <= 0.
                 || f64::from(height) > crate::virtual_rows::MAX_EXTENT
