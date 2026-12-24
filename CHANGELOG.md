@@ -21,6 +21,8 @@ version may contain breaking changes. The independently versioned
 
 - A box with `Element::border_colors` but no `border_color`, background or shadow now
   paints its border.
+- Text that does not wrap no longer loses its first word when that word runs against the
+  direction of the paragraph, such as a number before Hebrew or Arabic.
 
 ## [0.2.0] - 2026-12-24
 

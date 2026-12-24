@@ -37,6 +37,8 @@ pub struct TextBuffer {
     shaping: TextShaping,
     minimum_line_metrics: Option<TextLineMetrics>,
     backend: cosmic::Buffer,
+    /// See [`Self::backend_wrap`].
+    own_align: bool,
     evaluated_system: Option<(u64, u64)>,
     text_dirty: bool,
     layout_dirty: bool,
@@ -76,6 +78,7 @@ impl TextBuffer {
             align: TextAlign::default(),
             shaping: TextShaping::default(),
             minimum_line_metrics: None,
+            own_align: false,
             evaluated_system: None,
             text_dirty: true,
             layout_dirty: true,
@@ -298,8 +301,10 @@ impl TextBuffer {
             self.style.font_size,
             self.style.line_height,
         ));
-        self.backend.set_size(self.width, None);
-        self.backend.set_wrap(self.wrap.backend());
+        self.own_align = self.wrap == TextWrap::None && has_rtl(&self.text);
+        let (wrap, width) = self.backend_wrap(self.width);
+        self.backend.set_size(width, None);
+        self.backend.set_wrap(wrap);
         // Shaping names a concrete monospace face; the snapshot keeps the caller's style.
         let mut style = std::borrow::Cow::Borrowed(&self.style);
         if self.text_dirty || self.evaluated_system != Some(source) {
@@ -357,6 +362,18 @@ impl TextBuffer {
         self.backend_layout_dirty = true;
         Ok(())
     }
+    /// The wrapping and the width that the backend uses at a width.
+    ///
+    /// Without wrapping, cosmic-text drops or miscounts the first word of a line that starts
+    /// against the direction of its paragraph, such as a number before Hebrew. It handles
+    /// that word when it wraps at an unlimited width, but then does not align the line.
+    fn backend_wrap(&self, width: Option<f32>) -> (cosmic::Wrap, Option<f32>) {
+        if self.own_align {
+            (cosmic::Wrap::Word, None)
+        } else {
+            (self.wrap.backend(), width)
+        }
+    }
     fn snapshot(
         &mut self,
         system: &mut TextSystem,
@@ -365,6 +382,8 @@ impl TextBuffer {
         let options = SnapshotOptions {
             minimum: self.minimum_line_metrics,
             viewport: visible.clone(),
+            width: self.width,
+            own_align: self.own_align,
             glyph_capacity: if visible.is_none() {
                 self.glyph_capacity.min(self.text.len())
             } else {
@@ -474,6 +493,7 @@ impl TextBuffer {
             line.shape(&mut system.backend, tab_width);
         }
         let metrics = self.backend.metrics();
+        let (wrap, limit) = self.backend_wrap(width);
         let scratch = &mut system.measure;
         let mut size = [0f32, 0f32];
         let mut baseline = None;
@@ -490,8 +510,8 @@ impl TextBuffer {
             shape.layout_to_buffer(
                 &mut scratch.shape,
                 metrics.font_size,
-                width,
-                self.wrap.backend(),
+                limit,
+                wrap,
                 self.backend.ellipsize(),
                 line.align(),
                 &mut scratch.lines,
@@ -620,6 +640,9 @@ struct SnapshotOptions {
     glyph_capacity: usize,
     minimum: Option<TextLineMetrics>,
     viewport: Option<Range<f32>>,
+    width: Option<f32>,
+    /// The backend laid the lines out without a width; see `TextBuffer::backend_wrap`.
+    own_align: bool,
 }
 
 fn blank_snapshot(
@@ -704,6 +727,8 @@ fn snapshot(
         minimum,
         viewport,
         glyph_capacity,
+        width,
+        own_align,
     } = options;
     // Glyph metadata is the index of its segment plus one; zero is the buffer style.
     let color = |metadata: usize| metadata.checked_sub(1).and_then(|i| segments.get(i)?.color);
@@ -791,6 +816,11 @@ fn snapshot(
         let glyph_start = output.glyphs.len();
         let mut left = f32::INFINITY;
         let paragraph = &paragraphs[run.line_i];
+        let align = buffer.lines[run.line_i].align();
+        let shift = match width {
+            Some(width) if own_align => aligned(align, run.rtl, width - run.line_w),
+            _ => 0.,
+        };
         for glyph in run.glyphs {
             let key = (glyph.font_id, glyph.font_weight.0);
             let font_index = if let Some((last, index)) = last_font
@@ -836,14 +866,15 @@ fn snapshot(
                 glyph.font_size * glyph.x_offset,
                 -glyph.font_size * glyph.y_offset,
             ];
-            let advance_origin = [glyph.x, baseline + glyph.y];
-            left = left.min(glyph.x.min(glyph.x + glyph.w));
+            let x = glyph.x + shift;
+            let advance_origin = [x, baseline + glyph.y];
+            left = left.min(x.min(x + glyph.w));
             let position = [advance_origin[0] + offset[0], advance_origin[1] + offset[1]];
             if position
                 .into_iter()
                 .chain(advance_origin)
                 .chain(offset)
-                .chain([glyph.w, glyph.font_size, glyph.x + glyph.w])
+                .chain([glyph.w, glyph.font_size, x + glyph.w])
                 .any(|v| !v.is_finite())
             {
                 return Err(TextError::LayoutOverflow);
@@ -905,7 +936,7 @@ fn snapshot(
                 for (enabled, kind, metrics) in lines {
                     // Offsets are the top of the line above the baseline, in EM.
                     let rect = Rect::new(
-                        left,
+                        left + shift,
                         baseline - metrics.offset * size,
                         right - left,
                         metrics.thickness * size,
@@ -955,16 +986,14 @@ fn snapshot(
                 left
             } else {
                 empty_anchor(
-                    buffer.lines[run.line_i]
-                        .align()
-                        .map_or(TextAlign::Start, |a| match a {
-                            cosmic::Align::Left => TextAlign::Left,
-                            cosmic::Align::Right => TextAlign::Right,
-                            cosmic::Align::Center => TextAlign::Center,
-                            cosmic::Align::End => TextAlign::End,
-                            cosmic::Align::Justified => TextAlign::Justified,
-                        }),
-                    buffer.size().0,
+                    align.map_or(TextAlign::Start, |a| match a {
+                        cosmic::Align::Left => TextAlign::Left,
+                        cosmic::Align::Right => TextAlign::Right,
+                        cosmic::Align::Center => TextAlign::Center,
+                        cosmic::Align::End => TextAlign::End,
+                        cosmic::Align::Justified => TextAlign::Justified,
+                    }),
+                    width,
                     run.rtl,
                 )
             },
@@ -974,6 +1003,34 @@ fn snapshot(
     output.missing.sort_by_key(|range| (range.start, range.end));
     output.missing.dedup();
     Ok(output)
+}
+
+/// Where a line starts when `room` is left beside it, which is below zero for a line that
+/// does not fit. Such a line keeps its start in view, as in cosmic-text.
+fn aligned(align: Option<cosmic::Align>, rtl: bool, room: f32) -> f32 {
+    let start = if rtl { room } else { 0. };
+    if room <= 0. {
+        return start;
+    }
+    match align {
+        Some(cosmic::Align::Left) => 0.,
+        Some(cosmic::Align::Right) => room,
+        Some(cosmic::Align::Center) => room / 2.,
+        Some(cosmic::Align::End) => room - start,
+        // Only lines that wrap are justified.
+        Some(cosmic::Align::Justified) | None => start,
+    }
+}
+
+/// Whether a text can have a paragraph that runs from right to left.
+fn has_rtl(text: &str) -> bool {
+    !text.is_ascii()
+        && text.chars().any(|c| {
+            matches!(c,
+                '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202b}' | '\u{202e}' | '\u{2067}'
+                | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+                | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+        })
 }
 
 fn empty_anchor(align: TextAlign, width: Option<f32>, rtl: bool) -> f32 {

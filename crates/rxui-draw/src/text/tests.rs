@@ -1013,3 +1013,91 @@ fn a_width_that_holds_the_text_gives_its_unlimited_size() {
         );
     }
 }
+
+#[test]
+fn unwrapped_lines_keep_a_first_word_against_the_paragraph_direction() {
+    let mut system = system();
+    for text in [
+        "123 العربية",
+        "123 45 العربية",
+        "العربية 123",
+        "123 العربية\nabc",
+    ] {
+        for align in [
+            TextAlign::Start,
+            TextAlign::End,
+            TextAlign::Left,
+            TextAlign::Right,
+            TextAlign::Center,
+            TextAlign::Justified,
+        ] {
+            let mut buffer = TextBuffer::new();
+            buffer.set_text(text, style()).unwrap();
+            buffer.set_align(align);
+            for width in [None, Some(500.)] {
+                buffer.set_width(width).unwrap();
+                buffer.set_wrap(TextWrap::Word);
+                let expected = buffer.layout(&mut system).unwrap();
+                buffer.set_wrap(TextWrap::None);
+                let measured = buffer.measure(&mut system, width).unwrap();
+                let layout = buffer.layout(&mut system).unwrap();
+                assert_eq!(measured, layout.size());
+                assert_eq!(layout.glyphs().len(), expected.glyphs().len());
+                // Without a width, each paragraph is as wide as itself.
+                near(layout.size()[0], expected.size()[0]);
+                for (a, b) in layout.glyphs().iter().zip(expected.glyphs()) {
+                    assert_eq!((a.glyph_id, &a.cluster), (b.glyph_id, &b.cluster));
+                    near(a.position[0], b.position[0]);
+                }
+                for (a, b) in layout.lines().iter().zip(expected.lines()) {
+                    near(a.left, b.left);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unwrapped_right_to_left_lines_align_as_in_the_backend() {
+    let mut system = system();
+    let text = "العربية مرحبا";
+    for align in [
+        TextAlign::Start,
+        TextAlign::End,
+        TextAlign::Left,
+        TextAlign::Right,
+        TextAlign::Center,
+        TextAlign::Justified,
+    ] {
+        // The line fits in the second width only.
+        for width in [40., 400.] {
+            let mut buffer = TextBuffer::new();
+            buffer
+                .set_rich_text(
+                    text,
+                    style(),
+                    vec![TextSpan::new(0..text.len()).underline()],
+                )
+                .unwrap();
+            buffer.set_align(align);
+            buffer.set_wrap(TextWrap::None);
+            buffer.set_width(Some(width)).unwrap();
+            let layout = buffer.layout(&mut system).unwrap();
+
+            // This text has no word against its direction, so the backend is right too.
+            let metrics = cosmic::Metrics::new(20., 28.);
+            let mut backend = cosmic::Buffer::new(&mut system.backend, metrics);
+            backend.set_wrap(cosmic::Wrap::None);
+            backend.set_size(Some(width), None);
+            let (style, shaping) = (style(), cosmic::Shaping::Advanced);
+            backend.set_text(text, &style.attrs(), shaping, align.backend());
+            backend.shape_until_scroll(&mut system.backend, false);
+            let run = backend.layout_runs().next().unwrap();
+            assert_eq!(layout.glyphs().len(), run.glyphs.len());
+            for (glyph, expected) in layout.glyphs().iter().zip(run.glyphs) {
+                near(glyph.advance_origin[0], expected.x);
+            }
+            near(layout.decorations()[0].rect.x, layout.lines()[0].left);
+        }
+    }
+}
