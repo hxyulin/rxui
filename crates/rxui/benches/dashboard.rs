@@ -1085,6 +1085,10 @@ fn main() {
     bench.run("workspace_unchanged", 120, workspace(), |live, _| {
         live.edit(|_| {})
     });
+    // Moves between two rows of the signal tree. Nothing else changes.
+    bench.run("workspace_hover", 120, workspace(), |live, i| {
+        live.move_to([60., 120. + (i % 2) as f32 * 60.]);
+    });
     // Drags the divider beside the signals 100 units each way.
     let drag = |live: &mut Live, i: usize| {
         live.tick(TICK);

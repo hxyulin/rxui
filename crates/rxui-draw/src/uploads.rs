@@ -3,7 +3,34 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-type IdlePage = (wgpu::Buffer, Vec<u8>, Vec<(u64, wgpu::BindGroup)>);
+type IdlePage = (wgpu::Buffer, Staging, Vec<(u64, wgpu::BindGroup)>);
+
+/// CPU side of a page.
+#[derive(Debug, Default)]
+pub(crate) struct Staging {
+    pub(crate) bytes: Vec<u8>,
+    /// What the buffer starts with.
+    pub(crate) uploaded: Vec<u8>,
+}
+impl Staging {
+    /// The range of `bytes` that the buffer does not hold yet, aligned for a copy.
+    fn changed(&self) -> std::ops::Range<usize> {
+        const ALIGN: usize = wgpu::COPY_BUFFER_ALIGNMENT as usize;
+        // Slices compare much faster than single bytes.
+        const BLOCK: usize = 256;
+        let new = &self.bytes[..];
+        let old = &self.uploaded[..new.len().min(self.uploaded.len())];
+        let same = |(a, b): &(&[u8], &[u8])| a == b;
+        let blocks = || new.chunks(BLOCK).zip(old.chunks(BLOCK));
+        let start = (blocks().take_while(same).count() * BLOCK).min(new.len());
+        if start == new.len() || new.len() > old.len() {
+            return start..new.len();
+        }
+        let equal = (new.rchunks(BLOCK)).zip(old.rchunks(BLOCK));
+        let end = new.len() - equal.take_while(same).count() * BLOCK;
+        start..end.next_multiple_of(ALIGN).min(new.len())
+    }
+}
 
 pub(crate) type UploadPool = Arc<Mutex<IdlePages>>;
 
@@ -15,7 +42,7 @@ pub(crate) const IDLE_RECORDINGS: u64 = 120;
 /// Completed upload pages with their CPU staging, most recently returned last.
 #[derive(Debug, Default)]
 pub(crate) struct IdlePages {
-    pages: Vec<(wgpu::Buffer, Vec<u8>)>,
+    pages: Vec<(wgpu::Buffer, Staging)>,
     // Parallel to pages; binding retention follows the same lease and expiry.
     clip_bindings: Vec<Vec<(u64, wgpu::BindGroup)>>,
     created: u64,
@@ -28,7 +55,7 @@ pub(crate) struct IdlePages {
     recordings: u64,
 }
 impl std::ops::Deref for IdlePages {
-    type Target = [(wgpu::Buffer, Vec<u8>)];
+    type Target = [(wgpu::Buffer, Staging)];
     fn deref(&self) -> &Self::Target {
         &self.pages
     }
@@ -71,7 +98,7 @@ impl IdlePages {
 #[derive(Debug)]
 struct Page {
     buffer: wgpu::Buffer,
-    bytes: Vec<u8>,
+    staging: Staging,
     clip_bindings: Vec<(u64, wgpu::BindGroup)>,
     pool: UploadPool,
 }
@@ -79,6 +106,33 @@ struct Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_uploads_only_what_differs() {
+        let held: Vec<u8> = (0..1200).map(|i| (i / 7) as u8).collect();
+        let changed = |bytes: &[u8], uploaded: &[u8]| {
+            let staging = Staging {
+                bytes: bytes.to_vec(),
+                uploaded: uploaded.to_vec(),
+            };
+            staging.changed()
+        };
+        assert!(changed(&held, &held).is_empty());
+        // Shorter content leaves the rest of the buffer alone.
+        assert!(changed(&held[..300], &held).is_empty());
+        assert_eq!(changed(&held, &[]), 0..1200);
+        assert_eq!(changed(&held, &held[..600]), 512..1200);
+        for at in [0, 3, 255, 256, 700, 1199] {
+            let mut bytes = held.clone();
+            bytes[at] ^= 1;
+            let range = changed(&bytes, &held);
+            assert!(
+                range.contains(&at) && range.len() <= 512,
+                "{at} in {range:?}"
+            );
+            assert!(range.start % 4 == 0 && range.end % 4 == 0);
+        }
+    }
 
     #[test]
     fn recording_leases_deduplicate_small_and_large_collections() {
@@ -183,7 +237,7 @@ impl Drop for Page {
     fn drop(&mut self) {
         self.pool.lock().unwrap_or_else(|e| e.into_inner()).push((
             self.buffer.clone(),
-            std::mem::take(&mut self.bytes),
+            std::mem::take(&mut self.staging),
             std::mem::take(&mut self.clip_bindings),
         ));
     }
@@ -201,7 +255,9 @@ pub(crate) struct DrawUploads {
 }
 impl Drop for DrawUploads {
     fn drop(&mut self) {
-        self.pages.clear();
+        // The first page returns last and is taken first, so a recording like this one
+        // finds its content in the same buffers.
+        while self.pages.pop().is_some() {}
         if let Some(pool) = &self.pool {
             pool.lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -271,7 +327,8 @@ impl DrawUploads {
     ) -> (wgpu::Buffer, std::ops::Range<u64>) {
         let length = bytes.len() as u64;
         if self.pages.last().is_none_or(|p| {
-            (p.bytes.len() as u64).div_ceil(alignment) * alignment + length > p.buffer.size()
+            (p.staging.bytes.len() as u64).div_ceil(alignment) * alignment + length
+                > p.buffer.size()
         }) {
             let mut pool = graphics
                 .upload_pool
@@ -289,12 +346,15 @@ impl DrawUploads {
                         | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
-                let bytes = Vec::with_capacity(buffer.size() as usize);
-                (buffer, bytes, Vec::new())
+                let staging = Staging {
+                    bytes: Vec::with_capacity(buffer.size() as usize),
+                    uploaded: Vec::with_capacity(buffer.size() as usize),
+                };
+                (buffer, staging, Vec::new())
             });
-            storage.clear();
+            storage.bytes.clear();
             self.pages.push(Page {
-                bytes: storage,
+                staging: storage,
                 clip_bindings,
                 buffer,
                 pool: graphics.upload_pool.clone(),
@@ -303,9 +363,9 @@ impl DrawUploads {
         let page = self.pages.last_mut().unwrap();
         // Renderers with different instance strides can share a page. Callers
         // using first_instance offsets must align starts to their record stride.
-        let start = (page.bytes.len() as u64).div_ceil(alignment) * alignment;
-        page.bytes.resize(start as usize, 0);
-        page.bytes.extend_from_slice(bytes);
+        let start = (page.staging.bytes.len() as u64).div_ceil(alignment) * alignment;
+        page.staging.bytes.resize(start as usize, 0);
+        page.staging.bytes.extend_from_slice(bytes);
         (page.buffer.clone(), start..start + length)
     }
     // Cache immutable bindings with their leased page. The binding range never
@@ -337,10 +397,19 @@ impl DrawUploads {
         }
         group
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue) {
+    /// Writes what differs from the last recording that used the same page.
+    pub(crate) fn upload(&mut self, queue: &wgpu::Queue) {
         profiling::scope!("rxui_draw::upload_instances");
-        for page in &self.pages {
-            queue.write_buffer(&page.buffer, 0, &page.bytes);
+        for page in &mut self.pages {
+            let staging = &mut page.staging;
+            let changed = staging.changed();
+            if changed.is_empty() {
+                continue;
+            }
+            let bytes = &staging.bytes[changed.clone()];
+            queue.write_buffer(&page.buffer, changed.start as u64, bytes);
+            // The next recording clears `bytes`.
+            std::mem::swap(&mut staging.bytes, &mut staging.uploaded);
         }
     }
 }
@@ -384,7 +453,11 @@ impl crate::GraphicsContext {
             clip_bindings_created: pool.clip_bindings_created,
             idle_pages: pool.pages.len(),
             idle_buffer_bytes: pool.pages.iter().map(|(buffer, _)| buffer.size()).sum(),
-            idle_staging_capacity_bytes: pool.pages.iter().map(|(_, bytes)| bytes.capacity()).sum(),
+            idle_staging_capacity_bytes: pool
+                .pages
+                .iter()
+                .map(|(_, s)| s.bytes.capacity() + s.uploaded.capacity())
+                .sum(),
             idle_clip_bindings: pool.clip_bindings.iter().map(Vec::len).sum(),
         }
     }

@@ -51,7 +51,7 @@ impl<'a> Recording<'a> {
 
     /// Uploads recording-exclusive draw parameters, without submitting commands.
     /// Keep the returned resources alive until this encoder has been submitted or discarded.
-    pub fn finish(self) -> Result<RecordingResources, Error> {
+    pub fn finish(mut self) -> Result<RecordingResources, Error> {
         self.writes.validate_submission()?;
         self.uploads.upload(self.graphics.queue());
         Ok(RecordingResources {

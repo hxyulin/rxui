@@ -610,7 +610,7 @@ fn fixed_workload_reuses_upload_pages_and_prepared_pipeline_after_warmup() {
             .lock()
             .unwrap()
             .iter()
-            .map(|(buffer, bytes)| (buffer.clone(), bytes.capacity()))
+            .map(|(buffer, staging)| (buffer.clone(), staging.bytes.capacity()))
             .collect();
         assert_eq!(pages.len(), 3);
         let scratch_capacity = renderer.parameters.capacity();
@@ -631,9 +631,9 @@ fn fixed_workload_reuses_upload_pages_and_prepared_pipeline_after_warmup() {
             } // Abandonment also returns leased pages.
             let pool = graphics.upload_pool.lock().unwrap();
             assert_eq!(pool.len(), pages.len());
-            for (buffer, bytes) in pool.iter() {
+            for (buffer, staging) in pool.iter() {
                 let original = pages.iter().find(|(old, _)| old == buffer).unwrap();
-                assert_eq!(bytes.capacity(), original.1);
+                assert_eq!(staging.bytes.capacity(), original.1);
                 assert_eq!(buffer.size(), 64 * 1024);
             }
             assert_eq!(renderer.parameters.capacity(), scratch_capacity);

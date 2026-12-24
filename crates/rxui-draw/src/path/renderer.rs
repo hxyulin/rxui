@@ -651,7 +651,9 @@ mod tests {
                 let pool = g.upload_pool.lock().unwrap();
                 assert!(pool.iter().all(|(b, _)| buffers.contains(b)));
                 assert_eq!(
-                    pool.iter().map(|(_, bytes)| bytes.len()).sum::<usize>(),
+                    pool.iter()
+                        .map(|(_, staging)| staging.uploaded.len())
+                        .sum::<usize>(),
                     draws.len() * 64
                 );
             }

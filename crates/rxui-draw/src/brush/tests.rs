@@ -570,7 +570,9 @@ fn brush_storage_and_parameter_pages_are_retained_across_frames_and_owner_drop()
             let pool = g.upload_pool.lock().unwrap();
             assert!(pool.iter().all(|(b, _)| pages.contains(b)));
             assert_eq!(
-                pool.iter().map(|(_, bytes)| bytes.len()).sum::<usize>(),
+                pool.iter()
+                    .map(|(_, staging)| staging.uploaded.len())
+                    .sum::<usize>(),
                 draws.len() * 64
             );
         }
