@@ -52,6 +52,20 @@ pub(super) struct Geometry {
     pub bounds: Option<Rect>,
     pub coordinate_extent: [f64; 2],
 }
+impl Geometry {
+    fn empty() -> Self {
+        Self {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            interior_indices: 0,
+            bounds: None,
+            coordinate_extent: [0.; 2],
+        }
+    }
+}
+/// How often to join triangles that still overlap, each time on a coarser grid. Two
+/// retries were enough for 21,000 circles.
+const UNION_RETRIES: i32 = 3;
 fn failed(message: impl ToString) -> Error {
     Error::PathTessellation {
         message: message.to_string(),
@@ -80,7 +94,7 @@ impl Tessellators {
         scratch.triangles.vertices.clear();
         scratch.triangles.indices.clear();
         if path.is_empty() || options.stroke.is_some_and(|stroke| stroke.width == 0.) {
-            return fringe(scratch);
+            return Ok(Geometry::empty());
         }
         if let Some(stroke) = options.stroke {
             let mut settings = StrokeOptions::default()
@@ -113,21 +127,7 @@ impl Tessellators {
             // Stroke tessellation can overlap at crossings and tight joins. Fill
             // the union of its consistently oriented triangles before shading so
             // translucent strokes blend once, not once per overlapping segment.
-            let union = stroke_outline(scratch)?;
-            scratch.triangles.vertices.clear();
-            scratch.triangles.indices.clear();
-            self.fill
-                .tessellate_path(
-                    &union,
-                    &fill_options(PathOptions {
-                        fill_rule: FillRule::NonZero,
-                        ..options
-                    }),
-                    &mut BuffersBuilder::new(&mut scratch.triangles, |v: FillVertex<'_>| {
-                        v.position().to_array()
-                    }),
-                )
-                .map_err(failed)?;
+            fill_union(&mut self.fill, scratch, options)?;
         } else {
             self.fill
                 .tessellate_path(
@@ -139,7 +139,21 @@ impl Tessellators {
                 )
                 .map_err(failed)?;
         }
-        fringe(scratch)
+        // Where an outline shrinks to a point, as inside a dot stroked as wide as it is,
+        // rounding makes the fill return slivers that fold over each other. They are far
+        // smaller than the tolerance, so moving points to a fine grid removes them, and
+        // another union joins what still overlaps.
+        for retry in 0..UNION_RETRIES {
+            if let Some(geometry) = fringe(scratch)? {
+                return Ok(geometry);
+            }
+            let grid = options.tolerance / 64. * 4_f32.powi(retry);
+            for position in &mut scratch.triangles.vertices {
+                *position = position.map(|v| (v / grid).round() * grid);
+            }
+            fill_union(&mut self.fill, scratch, options)?;
+        }
+        fringe(scratch)?.ok_or_else(|| failed("overlapping tessellation boundary"))
     }
     /// Returns a prepared geometry's storage for the next preparation.
     pub fn recycle(&mut self, geometry: Geometry) {
@@ -176,6 +190,29 @@ fn reset_lists(lists: &mut Vec<Vec<u32>>, count: usize) {
     for list in &mut lists[..count] {
         list.clear();
     }
+}
+
+/// Replaces the triangles with a fill of their union.
+fn fill_union(
+    fill: &mut FillTessellator,
+    scratch: &mut Scratch,
+    options: PathOptions,
+) -> Result<(), Error> {
+    let union = stroke_outline(scratch)?;
+    scratch.triangles.vertices.clear();
+    scratch.triangles.indices.clear();
+    let options = PathOptions {
+        fill_rule: FillRule::NonZero,
+        ..options
+    };
+    fill.tessellate_path(
+        &union,
+        &fill_options(options),
+        &mut BuffersBuilder::new(&mut scratch.triangles, |v: FillVertex<'_>| {
+            v.position().to_array()
+        }),
+    )
+    .map_err(failed)
 }
 
 fn stroke_outline(scratch: &mut Scratch) -> Result<lyon_tessellation::path::Path, Error> {
@@ -276,7 +313,8 @@ fn direction(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [(x / length) as f32, (y / length) as f32]
 }
 
-fn fringe(scratch: &mut Scratch) -> Result<Geometry, Error> {
+/// Boundary and coverage band of the triangles. None if triangles overlap.
+fn fringe(scratch: &mut Scratch) -> Result<Option<Geometry>, Error> {
     // Exact welding removes duplicated tessellator vertices, including -0.0.
     weld_positions(scratch)?;
     let Scratch {
@@ -326,13 +364,7 @@ fn fringe(scratch: &mut Scratch) -> Result<Geometry, Error> {
     sum_edges(edges);
     let interior_indices = u32::try_from(indices.len()).map_err(|_| Error::PathTooLarge)?;
     if indices.is_empty() {
-        return Ok(Geometry {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            interior_indices: 0,
-            bounds: None,
-            coordinate_extent: [0.; 2],
-        });
+        return Ok(Some(Geometry::empty()));
     }
     let mut minimum = [f32::INFINITY; 2];
     let mut maximum = [f32::NEG_INFINITY; 2];
@@ -360,7 +392,7 @@ fn fringe(scratch: &mut Scratch) -> Result<Geometry, Error> {
             continue;
         }
         if count.abs() != 1 {
-            return Err(failed("overlapping tessellation boundary"));
+            return Ok(None);
         }
         let (a, b) = if count > 0 { (a, b) } else { (b, a) };
         boundary.push((a, b));
@@ -412,7 +444,7 @@ fn fringe(scratch: &mut Scratch) -> Result<Geometry, Error> {
     if indices.len() > u32::MAX as usize {
         return Err(Error::PathTooLarge);
     }
-    Ok(Geometry {
+    Ok(Some(Geometry {
         vertices: std::mem::take(vertices),
         indices: std::mem::take(indices),
         interior_indices,
@@ -421,5 +453,5 @@ fn fringe(scratch: &mut Scratch) -> Result<Geometry, Error> {
             f64::from(minimum[0]).abs().max(f64::from(maximum[0]).abs()),
             f64::from(minimum[1]).abs().max(f64::from(maximum[1]).abs()),
         ],
-    })
+    }))
 }
