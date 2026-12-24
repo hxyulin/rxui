@@ -31,7 +31,8 @@ impl Default for GlyphPreparationLimits {
 pub struct GlyphUploadBudget {
     /// Maximum keys processed, including cache hits, blanks and fallback classifications.
     pub max_glyphs: usize,
-    /// Maximum pixel bytes passed to queue writes; no oversized-first-item exception.
+    /// Maximum image bytes to upload; no oversized-first-item exception. Queue writes are
+    /// larger, because they cover whole blocks of the atlas.
     pub max_bytes: usize,
 }
 /// Work performed by a commit call, and remaining keys.
@@ -122,13 +123,13 @@ impl std::fmt::Debug for CpuGlyph {
     }
 }
 impl CpuGlyph {
-    fn bytes(&self) -> usize {
+    pub(super) fn bytes(&self) -> usize {
         match self {
             Self::Image(i, _) => i.data.len(),
             _ => 0,
         }
     }
-    fn outline_mask(&self) -> bool {
+    pub(super) fn outline_mask(&self) -> bool {
         matches!(self, Self::Image(i, Kind::Mask) if matches!(i.source, Source::Outline))
     }
 }
@@ -472,6 +473,13 @@ impl TextRenderer {
         budget: GlyphUploadBudget,
     ) -> Result<GlyphUploadProgress, TextRenderError> {
         self.check_preparation(&upload.generated)?;
+        self.batch(|text| text.commit(upload, budget))
+    }
+    fn commit(
+        &mut self,
+        upload: &mut TextUpload,
+        budget: GlyphUploadBudget,
+    ) -> Result<GlyphUploadProgress, TextRenderError> {
         let mut progress = GlyphUploadProgress::default();
         while progress.glyphs < budget.max_glyphs {
             let Some((key, generated)) = upload.generated.entries.front() else {
