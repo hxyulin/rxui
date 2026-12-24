@@ -92,6 +92,10 @@ version may contain breaking changes. The independently versioned
   `CustomPrepare::layout_text` and `text_style` give the matching layout and style for
   painting. `CustomMeasure` has the inherited `text_style`. See
   [text in custom elements](docs/custom-elements.md#text).
+- `Element::accessibility_text` publishes the lines, caret and selection of an editor
+  that paints itself, through the `AccessibleText` trait. Assistive technology can set the
+  selection and the text. See
+  [docs/semantics.md](docs/semantics.md#text-that-an-element-paints-itself).
 - `rxui::drawing` has every type that its functions mention, such as `TextStyle`,
   `TextSpan`, `TextWrap`, `TextError` and `GradientStop`.
 
@@ -116,6 +120,7 @@ version may contain breaking changes. The independently versioned
   [routed listeners](docs/interaction.md#routed-listeners).
 - **Breaking:** `CustomMeasure` has a lifetime and is no longer `Copy`, `Clone` or
   `PartialEq`, because it lends the text measurement.
+- **Breaking:** `SemanticAction` has a `SetLineSelection` variant, for `Element::accessibility_text`.
 - **Breaking:** calling an `Application` hook builder again adds a hook instead of
   replacing the earlier one, so a plugin can be a function from `Application` to
   `Application`. One veto of `close_requested` or `quit_requested` wins. See

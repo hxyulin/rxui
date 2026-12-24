@@ -804,6 +804,10 @@ impl Node {
             .map(|e| e.display.as_str())
             .or_else(|| text(&self.element))
     }
+    fn accessible_text(&self) -> Option<&dyn crate::AccessibleText> {
+        let text = self.element.semantics.as_ref()?.text.as_deref()?;
+        self.displayed_text().is_none().then_some(text)
+    }
     fn input_options(&self) -> Option<&InputOptions> {
         match &self.element.kind {
             ElementKind::TextInput { options, .. } => options.as_deref(),
@@ -1100,6 +1104,8 @@ pub struct Ui {
     active_reveal_evaluations: u64,
     accessibility_handles: HashMap<usize, Vec<ElementId>>,
     accessibility_handle_evaluations: u64,
+    /// Elements with an [`crate::AccessibleText`].
+    accessible_texts: Vec<ElementId>,
     image_nodes: Vec<ElementId>,
     live_image_nodes: Vec<ElementId>,
     pub(crate) scroll_handle_nodes: Vec<ElementId>,
@@ -1183,6 +1189,7 @@ impl Ui {
             active_reveal_evaluations: 0,
             accessibility_handles: HashMap::new(),
             accessibility_handle_evaluations: 0,
+            accessible_texts: Vec::new(),
             image_nodes: Vec::new(),
             live_image_nodes: Vec::new(),
             scroll_handle_nodes: Vec::new(),
@@ -4660,7 +4667,9 @@ impl Ui {
         }
         let node = &self.nodes[&id];
         let properties = node.element.semantics.as_deref();
+        let text = node.accessible_text();
         let inferred = match node.element.kind {
+            _ if text.is_some() => crate::SemanticRole::MultilineTextInput,
             ElementKind::Row
             | ElementKind::Column
             | ElementKind::Stack
@@ -4704,10 +4713,11 @@ impl Ui {
                 ..
             } | ElementKind::TextInput { change: None, .. }
         );
+        let action = properties.is_some_and(|p| p.action.is_some());
+        let read_only = read_only || text.is_some_and(|t| !action || t.read_only());
         // Rich text that is focusable only through its links publishes focus on
         // the link nodes rather than the label.
         let focusable = self.enabled(id) && !self.link_only_focus(id);
-        let action = properties.is_some_and(|p| p.action.is_some());
         let activatable = !disabled
             && (action
                 || matches!(
@@ -4717,8 +4727,9 @@ impl Ui {
                         ..
                     }
                 ));
-        let editable =
-            !disabled && !read_only && matches!(node.element.kind, ElementKind::TextInput { .. });
+        let editable = !disabled
+            && !read_only
+            && (text.is_some() || matches!(node.element.kind, ElementKind::TextInput { .. }));
         // Published offsets index the displayed (masked) value.
         let selection = node
             .editor
@@ -4755,9 +4766,10 @@ impl Ui {
                 ElementKind::Label(_)
                 | ElementKind::RichText(_)
                 | ElementKind::TextInput { .. } => node.displayed_text(),
+                _ if text.is_some() => None,
                 _ => properties.and_then(|p| p.value.as_deref()),
             },
-            text_revision: node.text_revision,
+            text_revision: text.map_or(node.text_revision, |t| t.revision()),
             selection,
             disabled,
             invalid: properties.is_some_and(|p| p.invalid),
@@ -4798,6 +4810,24 @@ impl Ui {
             links: self.semantic_link_count(id),
         })
     }
+    /// The [`crate::AccessibleText`] of a semantic element, for hosts that publish it
+    /// themselves. Its [`crate::SemanticNode::value`] is None.
+    pub fn accessible_text(&self, id: ElementId) -> Option<&dyn crate::AccessibleText> {
+        self.nodes
+            .get(&id)
+            .filter(|_| self.semantic_visible(id))?
+            .accessible_text()
+    }
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn text_version(&self, id: ElementId) -> Option<crate::semantics::TextVersion> {
+        let text = self.nodes.get(&id)?.accessible_text()?;
+        Some(crate::semantics::TextVersion {
+            id,
+            revision: text.revision(),
+            lines: text.lines(),
+            selection: text.selection(),
+        })
+    }
     fn semantic_disabled(&self, id: ElementId) -> bool {
         let node = &self.nodes[&id];
         self.range_unavailable(id)
@@ -4815,7 +4845,11 @@ impl Ui {
             return;
         }
         self.accessibility_handles.clear();
+        self.accessible_texts.clear();
         for id in &self.order {
+            if self.nodes[id].accessible_text().is_some() {
+                self.accessible_texts.push(*id);
+            }
             if let Some(handle) = self.nodes[id]
                 .element
                 .semantics
@@ -4912,7 +4946,10 @@ impl Ui {
             _ => true,
         };
         let related = node.element.semantics.as_ref().is_some_and(|p| {
-            p.labelled_by.is_some() || p.controls.is_some() || p.active_descendant.is_some()
+            p.labelled_by.is_some()
+                || p.controls.is_some()
+                || p.active_descendant.is_some()
+                || p.text.is_some()
         });
         let tabs = node
             .element
@@ -4944,6 +4981,9 @@ impl Ui {
             text_revision: focused.map(|n| n.text_revision),
             selection: editor.map(|e| e.selection),
             composing: editor.is_some_and(|e| e.composition.is_some()),
+            texts: (self.accessible_texts.iter())
+                .filter_map(|id| self.text_version(*id))
+                .collect(),
         }
     }
     /// Applies an assistive action through existing focus/activation/controlled-edit
@@ -4988,11 +5028,29 @@ impl Ui {
         {
             self.change_focus(Some(id));
         }
-        if let crate::SemanticAction::Activate(_)
-        | crate::SemanticAction::Expand(_)
-        | crate::SemanticAction::Collapse(_)
-        | crate::SemanticAction::Select(_)
-        | crate::SemanticAction::SetNumericValue { .. } = action
+        let listens = match &action {
+            crate::SemanticAction::Activate(_)
+            | crate::SemanticAction::Expand(_)
+            | crate::SemanticAction::Collapse(_)
+            | crate::SemanticAction::Select(_)
+            | crate::SemanticAction::SetNumericValue { .. } => true,
+            crate::SemanticAction::SetValue { .. } => {
+                (self.nodes[&id].accessible_text()).is_some_and(|text| !text.read_only())
+            }
+            crate::SemanticAction::SetLineSelection {
+                text_revision,
+                anchor,
+                focus,
+                ..
+            } => self.nodes[&id].accessible_text().is_some_and(|text| {
+                let valid = |p: &crate::LinePosition| {
+                    text.lines().contains(&p.line) && text.line(p.line).is_char_boundary(p.byte)
+                };
+                text.revision() == *text_revision && valid(anchor) && valid(focus)
+            }),
+            _ => false,
+        };
+        if listens
             && let Some(listener) = self.nodes[&id]
                 .element
                 .semantics
@@ -5007,8 +5065,18 @@ impl Ui {
             {
                 return Ok(false);
             }
+            // As in a text input, a new selection takes the focus.
+            let mut focused = false;
+            if let crate::SemanticAction::SetLineSelection { .. } = action
+                && self.enabled(id)
+                && self.focused != Some(id)
+            {
+                self.change_focus(Some(id));
+                focused = true;
+                self.flush_focus_notifications(runtime)?;
+            }
             let changed = runtime.update(|cx| listener.dispatch(&action, cx))? == Dispatch::Handled;
-            return Ok(self.run_menu_command(runtime)? | changed);
+            return Ok(self.run_menu_command(runtime)? | changed | focused);
         }
         match action {
             crate::SemanticAction::Focus(_) => {
@@ -5027,7 +5095,9 @@ impl Ui {
             crate::SemanticAction::Activate(_)
             | crate::SemanticAction::Expand(_)
             | crate::SemanticAction::Collapse(_) => self.activate(runtime, id),
-            crate::SemanticAction::Select(_) => Ok(false),
+            crate::SemanticAction::Select(_) | crate::SemanticAction::SetLineSelection { .. } => {
+                Ok(false)
+            }
             crate::SemanticAction::SetValue {
                 value: proposed, ..
             } => {

@@ -1,13 +1,17 @@
 use crate::{
-    ElementId, SemanticAction, SemanticNode, SemanticRole, TextPosition, TextSelection, Ui,
-    UiError,
+    AccessibleText, ElementId, LineGeometry, LinePosition, SemanticAction, SemanticNode,
+    SemanticRole, TextPosition, TextSelection, Ui, UiError,
     id::{IdMap, IdSet},
-    semantics::Base,
+    semantics::{Base, TextVersion},
 };
 use accesskit::{
     Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate,
 };
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    ops::Range,
+    sync::Arc,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Cumulative publication counters; warm unchanged snapshots do no node/text work.
@@ -33,6 +37,7 @@ struct NodeVersion {
     flags: [bool; 8],
     relationships: [Option<ElementId>; 3],
     link_geometry: [u64; 2],
+    text: Option<TextVersion>,
 }
 /// Published text of one element: one AccessKit run per paragraph, each ending
 /// with its line break, so consumers derive line and paragraph boundaries.
@@ -54,6 +59,10 @@ struct Run {
 impl Run {
     fn len(&self) -> usize {
         *self.boundaries.last().unwrap()
+    }
+    /// Length without a line break at the end.
+    fn text_len(&self) -> usize {
+        self.len() - usize::from(self.node.value().is_some_and(|v| v.ends_with('\n')))
     }
 }
 impl TextRun {
@@ -92,6 +101,9 @@ fn encode_run(value: &str, start: usize, end: usize, id: NodeId) -> Option<Run> 
     {
         return None;
     }
+    Some(run_node(text, start, boundaries, id))
+}
+fn run_node(text: &str, start: usize, boundaries: Vec<usize>, id: NodeId) -> Run {
     let mut node = Node::new(Role::TextRun);
     node.set_value(text);
     node.set_character_lengths(
@@ -100,12 +112,117 @@ fn encode_run(value: &str, start: usize, end: usize, id: NodeId) -> Option<Run> 
             .map(|p| (p[1] - p[0]) as u8)
             .collect::<Vec<_>>(),
     );
-    Some(Run {
+    Run {
         id,
         node: Arc::new(node),
         start,
         boundaries,
-    })
+    }
+}
+/// Published lines of an [`AccessibleText`], one run each. All but the last published
+/// line end with a line break.
+struct LineRuns {
+    revision: u64,
+    lines: Range<usize>,
+    runs: Vec<Run>,
+}
+impl LineRuns {
+    /// Both ends of a selection. An end outside the lines moves to the nearest one,
+    /// unless the whole selection is on that side.
+    fn selection(&self, [anchor, focus]: [LinePosition; 2]) -> Option<accesskit::TextSelection> {
+        let above = |p: LinePosition| p.line < self.lines.start;
+        let below = |p: LinePosition| p.line >= self.lines.end;
+        if (above(anchor) && above(focus)) || (below(anchor) && below(focus)) {
+            return None;
+        }
+        Some(accesskit::TextSelection {
+            anchor: self.position(anchor)?,
+            focus: self.position(focus)?,
+        })
+    }
+    fn position(&self, position: LinePosition) -> Option<accesskit::TextPosition> {
+        let (run, byte) = if position.line < self.lines.start {
+            (self.runs.first()?, 0)
+        } else {
+            match self.runs.get(position.line - self.lines.start) {
+                Some(run) => (run, position.byte.min(run.text_len())),
+                None => (self.runs.last()?, usize::MAX),
+            }
+        };
+        Some(accesskit::TextPosition {
+            node: run.id,
+            // The boundary at or before the byte.
+            character_index: run.boundaries.partition_point(|b| *b <= byte) - 1,
+        })
+    }
+    fn line_position(&self, position: accesskit::TextPosition) -> Option<LinePosition> {
+        let index = self.runs.iter().position(|r| r.id == position.node)?;
+        let run = &self.runs[index];
+        let byte = *run.boundaries.get(position.character_index)?;
+        let line = self.lines.start + index;
+        // The end of the line break is the start of the next line.
+        Some(if byte > run.text_len() {
+            LinePosition::new(line + 1, 0)
+        } else {
+            LinePosition::new(line, byte)
+        })
+    }
+}
+/// Run of one line. A grapheme longer than AccessKit allows is split between characters.
+fn encode_line(line: &str, id: NodeId) -> Run {
+    if let Some(run) = encode_run(line, 0, line.len(), id) {
+        return run;
+    }
+    let mut boundaries = vec![0];
+    for (start, grapheme) in line.grapheme_indices(true) {
+        for (i, c) in grapheme.char_indices() {
+            if start + i + c.len_utf8() - boundaries.last().unwrap() > u8::MAX as usize {
+                boundaries.push(start + i);
+            }
+        }
+        boundaries.push(start + grapheme.len());
+    }
+    run_node(line, 0, boundaries, id)
+}
+/// Sets where a line's run is, in the coordinates of its element.
+fn place_run(run: &mut Run, geometry: Option<LineGeometry>, scale: f32) {
+    let mut node = run.node.as_ref().clone();
+    node.clear_bounds();
+    node.clear_character_positions();
+    node.clear_character_widths();
+    node.clear_text_direction();
+    if let Some(LineGeometry { bounds, boundaries }) = geometry {
+        node.set_bounds(rect(bounds, scale));
+        let breaks = usize::from(run.len() > run.text_len());
+        if boundaries.len() + breaks == run.boundaries.len() {
+            let (start, end) = (boundaries[0], boundaries[boundaries.len() - 1]);
+            let rtl = end < start;
+            // AccessKit measures from the edge where the line starts.
+            let position = |a: f32, b: f32| {
+                scale
+                    * if rtl {
+                        bounds.width - a.max(b)
+                    } else {
+                        a.min(b)
+                    }
+            };
+            let ends = boundaries.windows(2).map(|b| (b[0], b[1]));
+            let characters = ends.chain((breaks > 0).then_some((end, end)));
+            let (positions, widths): (Vec<_>, Vec<_>) = characters
+                .map(|(a, b)| (position(a, b), scale * (b - a).abs()))
+                .unzip();
+            node.set_character_positions(positions);
+            node.set_character_widths(widths);
+            node.set_text_direction(if rtl {
+                accesskit::TextDirection::RightToLeft
+            } else {
+                accesskit::TextDirection::LeftToRight
+            });
+        }
+    }
+    if node != *run.node {
+        run.node = Arc::new(node);
+    }
 }
 /// One placement's optional AccessKit translation/publication cache. Use alongside
 /// a platform adapter and call update only when accessibility is active. Stable
@@ -115,8 +232,9 @@ fn encode_run(value: &str, start: usize, end: usize, id: NodeId) -> Option<Run> 
 ///
 /// Bounds and parent-relative transforms compose into physical window coordinates.
 /// Scrolling moves content containers without republishing every descendant's position.
-/// Text runs expose grapheme selection units, one run per paragraph; character
-/// geometry, soft-wrapped visual lines and rich text attributes are not yet exposed.
+/// Text runs expose grapheme selection units, one run per paragraph, or per line of an
+/// [`AccessibleText`], which can add character geometry. Character geometry of built-in
+/// text, soft-wrapped visual lines and rich text attributes are not yet exposed.
 /// Rich text links are Link children of their label, named by their text, with
 /// Focus and Click actions decoded to [`SemanticAction::FocusLink`] and
 /// [`SemanticAction::ActivateLink`].
@@ -129,6 +247,7 @@ pub struct AccessKitTree {
     link_ids: IdMap<ElementId, Vec<NodeId>>,
     link_reverse: IdMap<NodeId, (ElementId, usize)>,
     runs: IdMap<ElementId, TextRun>,
+    line_runs: IdMap<ElementId, LineRuns>,
     value_only_revisions: IdMap<ElementId, u64>,
     nodes: IdMap<NodeId, Arc<Node>>,
     versions: IdMap<ElementId, NodeVersion>,
@@ -157,6 +276,7 @@ impl AccessKitTree {
             link_ids: IdMap::default(),
             link_reverse: IdMap::default(),
             runs: IdMap::default(),
+            line_runs: IdMap::default(),
             value_only_revisions: IdMap::default(),
             nodes: IdMap::default(),
             versions: IdMap::default(),
@@ -188,6 +308,7 @@ impl AccessKitTree {
     pub fn deactivate(&mut self) {
         self.reset();
         self.runs.clear();
+        self.line_runs.clear();
         self.value_only_revisions.clear();
     }
     /// Splits a value into paragraph runs, each ending with its line break; a
@@ -243,6 +364,66 @@ impl AccessKitTree {
             value: value.to_owned(),
             runs,
         })
+    }
+    /// Reads the lines to publish. A line with the same text as before keeps its run and
+    /// identity, in order, so an edit or a scroll encodes only lines that are new.
+    fn encode_lines(
+        &mut self,
+        old: Option<LineRuns>,
+        text: &dyn AccessibleText,
+        version: &TextVersion,
+    ) -> LineRuns {
+        let lines = version.lines.clone();
+        let mut runs = Vec::with_capacity(lines.len());
+        let (mut old_runs, old_lines, same_text) = match old {
+            Some(old) => (
+                old.runs.into_iter().map(Some).collect::<Vec<_>>(),
+                old.lines,
+                old.revision == version.revision,
+            ),
+            None => (Vec::new(), 0..0, false),
+        };
+        // Outside `old_runs`, so that taking a run leaves the keys alone.
+        let nodes: Vec<_> = (old_runs.iter().flatten().map(|r| r.node.clone())).collect();
+        let mut by_text: HashMap<&str, VecDeque<usize>> = HashMap::new();
+        if !same_text {
+            for (index, node) in nodes.iter().enumerate() {
+                let text = node.value().unwrap_or_default();
+                by_text.entry(text).or_default().push_back(index);
+            }
+        }
+        let mut next = 0;
+        for index in lines.clone() {
+            let breaks = index + 1 < lines.end;
+            if same_text && old_lines.contains(&index) && breaks == (index + 1 < old_lines.end) {
+                runs.extend(old_runs[index - old_lines.start].take());
+                continue;
+            }
+            let mut line = text.line(index).into_owned();
+            line.truncate(line.trim_end_matches(['\n', '\r']).len());
+            if breaks {
+                line.push('\n');
+            }
+            let found = by_text.get_mut(line.as_str()).and_then(|found| {
+                while found.front().is_some_and(|i| *i < next) {
+                    found.pop_front();
+                }
+                found.pop_front()
+            });
+            if let Some(found) = found {
+                next = found + 1;
+                runs.extend(old_runs[found].take());
+            } else {
+                self.stats.prepared_text_runs += 1;
+                let id = self.allocate();
+                runs.push(encode_line(&line, id));
+            }
+        }
+        LineRuns {
+            revision: version.revision,
+            lines,
+            runs,
+        }
     }
     fn allocate(&mut self) -> NodeId {
         let id = NodeId(self.next_id);
@@ -355,6 +536,7 @@ impl AccessKitTree {
                 } else {
                     [0; 2]
                 },
+                text: ui.text_version(element),
             };
             if same_scale
                 && self.versions.get(&element) == Some(&version)
@@ -549,6 +731,26 @@ impl AccessKitTree {
             if !has_runs(&semantic) {
                 self.runs.remove(&element);
             }
+            let old_lines = self.line_runs.remove(&element);
+            if let Some(text) = ui.accessible_text(element)
+                && let Some(version) = self.versions[&element].text.clone()
+            {
+                let mut lines = self.encode_lines(old_lines, text, &version);
+                for (run, line) in lines.runs.iter_mut().zip(lines.lines.clone()) {
+                    place_run(run, text.line_geometry(line), scale);
+                }
+                let mut children: Vec<_> = lines.runs.iter().map(|r| r.id).collect();
+                children.extend_from_slice(node.children());
+                node.set_children(children);
+                publish_runs(&mut self.nodes, &mut changed, &lines.runs);
+                if let Some(selection) = version.selection.and_then(|s| lines.selection(s)) {
+                    node.set_text_selection(selection);
+                }
+                if semantic.activatable {
+                    node.add_action(Action::SetTextSelection);
+                }
+                self.line_runs.insert(element, lines);
+            }
             if let Some(value) = semantic.value {
                 if has_runs(&semantic) {
                     let stale = self
@@ -573,16 +775,7 @@ impl AccessKitTree {
                     }
                     if let Some(run) = self.runs.get(&semantic.id) {
                         node.set_children(run.runs.iter().map(|r| r.id).collect::<Vec<_>>());
-                        for run in &run.runs {
-                            if self
-                                .nodes
-                                .get(&run.id)
-                                .is_none_or(|old| !Arc::ptr_eq(old, &run.node))
-                            {
-                                changed.push((run.id, run.node.as_ref().clone()));
-                                self.nodes.insert(run.id, run.node.clone());
-                            }
-                        }
+                        publish_runs(&mut self.nodes, &mut changed, &run.runs);
                         if !semantic.disabled
                             && let Some(selection) = semantic.selection
                             && let (Some(anchor), Some(focus)) = (
@@ -711,6 +904,7 @@ impl AccessKitTree {
         self.ids.retain(|id, _| ui.contains_element(*id));
         self.link_ids.retain(|id, _| ui.contains_element(*id));
         self.runs.retain(|id, _| ui.contains_element(*id));
+        self.line_runs.retain(|id, _| ui.contains_element(*id));
         self.value_only_revisions
             .retain(|id, _| ui.contains_element(*id));
     }
@@ -724,9 +918,11 @@ impl AccessKitTree {
     fn children_current(&self, ui: &Ui, element: ElementId) -> bool {
         self.runs.contains_key(&element)
             || self.nodes.get(&self.ids[&element]).is_some_and(|old| {
+                let lines = self.line_runs.get(&element).map_or(0, |l| l.runs.len());
                 old.children()
                     .iter()
                     .copied()
+                    .skip(lines)
                     .take_while(|id| !self.link_reverse.contains_key(id))
                     .eq(ui
                         .semantic_children(element)
@@ -806,6 +1002,14 @@ impl AccessKitTree {
                 let ActionData::SetTextSelection(selection) = request.data? else {
                     return None;
                 };
+                if let Some(lines) = self.line_runs.get(&target) {
+                    return Some(SemanticAction::SetLineSelection {
+                        target,
+                        text_revision: lines.revision,
+                        anchor: lines.line_position(selection.anchor)?,
+                        focus: lines.line_position(selection.focus)?,
+                    });
+                }
                 let run = self.runs.get(&target)?;
                 let decode = |p: accesskit::TextPosition| run.byte_offset(p).map(TextPosition::new);
                 SemanticAction::SetSelection {
@@ -869,6 +1073,20 @@ fn has_runs(semantic: &SemanticNode<'_>) -> bool {
                     | SemanticRole::PasswordInput
                     | SemanticRole::SpinButton
             ))
+}
+/// Stores text runs and queues the ones that are not published yet.
+fn publish_runs(
+    nodes: &mut IdMap<NodeId, Arc<Node>>,
+    changed: &mut Vec<(NodeId, Node)>,
+    runs: &[Run],
+) {
+    for run in runs {
+        let old = nodes.get(&run.id);
+        if old.is_none_or(|old| !Arc::ptr_eq(old, &run.node)) {
+            changed.push((run.id, run.node.as_ref().clone()));
+            nodes.insert(run.id, run.node.clone());
+        }
+    }
 }
 /// Stores a node and queues it for publication if it differs from the last one.
 fn publish(

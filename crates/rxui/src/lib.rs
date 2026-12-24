@@ -308,8 +308,8 @@ pub use scrolling::{ScrollBehavior, ScrollError, ScrollHandle, ScrollPlacement, 
 pub use selection::SelectionMode;
 #[cfg(feature = "layout")]
 pub use semantics::{
-    AccessibilityHandle, Checked, LivePoliteness, NumericValue, SemanticAction, SemanticLink,
-    SemanticNode, SemanticRole,
+    AccessibilityHandle, AccessibleText, Checked, LineGeometry, LinePosition, LivePoliteness,
+    NumericValue, SemanticAction, SemanticLink, SemanticNode, SemanticRole,
 };
 #[cfg(feature = "layout")]
 pub use standard::{

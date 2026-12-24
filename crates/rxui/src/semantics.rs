@@ -150,8 +150,79 @@ pub struct NumericValue {
     /// Increment and decrement step; assistive technology uses 1 when absent.
     pub step: Option<f32>,
 }
+/// A place in an [`AccessibleText`]: a line and a UTF-8 byte offset into it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LinePosition {
+    /// Line index, as in [`AccessibleText::line`].
+    pub line: usize,
+    /// Byte offset in the line's text, at a grapheme boundary.
+    pub byte: usize,
+}
+impl LinePosition {
+    /// Creates a position.
+    pub const fn new(line: usize, byte: usize) -> Self {
+        Self { line, byte }
+    }
+}
+/// Where a line of an [`AccessibleText`] is drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineGeometry {
+    /// Line box in logical units, relative to the element's border box.
+    pub bounds: Bounds,
+    /// Distance of each grapheme boundary from the left edge of `bounds`: one more value
+    /// than the line has graphemes, from the start of the line to its end. They fall in a
+    /// right-to-left line.
+    pub boundaries: Vec<f32>,
+}
+/// The text of an editor that paints itself, for assistive technology. Pass it to
+/// [`crate::Element::accessibility_text`].
+///
+/// RXUI reads it only while assistive technology is active, and only the lines in
+/// [`Self::lines`]. It keeps what it read while [`Self::revision`] stays the same.
+pub trait AccessibleText {
+    /// Changes whenever the text of a line or the number of lines changes. A selection
+    /// from assistive technology for an older revision is dropped.
+    fn revision(&self) -> u64;
+    /// The lines to publish. Give a long document's visible lines and some around them,
+    /// with the line of the caret if possible, so that only those are copied. An empty
+    /// document has one empty line.
+    fn lines(&self) -> std::ops::Range<usize>;
+    /// Text of one line of [`Self::lines`], without its line break.
+    fn line(&self, index: usize) -> std::borrow::Cow<'_, str>;
+    /// The selection as `[anchor, focus]`. Both are the caret if nothing is selected,
+    /// and the focus comes first in a selection made backwards. An end outside
+    /// [`Self::lines`] is published at their nearest end. A selection completely above
+    /// or below them is left out.
+    fn selection(&self) -> Option<[LinePosition; 2]>;
+    /// Whether the text cannot be changed. Assistive technology is then not offered
+    /// [`SemanticAction::SetValue`].
+    fn read_only(&self) -> bool {
+        false
+    }
+    /// Where a line is drawn, for highlights and magnifiers that follow the text. The
+    /// default None publishes no geometry, as for the built-in inputs. Return None for a
+    /// line that wraps.
+    ///
+    /// It is read when the view around the element is evaluated, when the element moves
+    /// or changes its size, and when the text, lines or selection change. That happens
+    /// before `CustomElement::prepare`, so compute it from application state.
+    fn line_geometry(&self, index: usize) -> Option<LineGeometry> {
+        let _ = index;
+        None
+    }
+}
+/// What decides whether an [`AccessibleText`] has to be read again.
+#[cfg(feature = "accessibility")]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TextVersion {
+    pub id: ElementId,
+    pub revision: u64,
+    pub lines: std::ops::Range<usize>,
+    pub selection: Option<[LinePosition; 2]>,
+}
 #[derive(Clone, Default)]
 pub(crate) struct Properties {
+    pub text: Option<std::rc::Rc<dyn AccessibleText>>,
     pub handle: Option<AccessibilityHandle>,
     pub labelled_by: Option<AccessibilityHandle>,
     pub active_descendant: Option<AccessibilityHandle>,
@@ -248,7 +319,8 @@ pub struct SemanticNode<'a> {
     /// Static text or the displayed input value, including transient preedit.
     /// Password inputs expose one mask character per grapheme.
     pub value: Option<&'a str>,
-    /// Current text revision for rejecting stale text-position requests.
+    /// Current text revision for rejecting stale text-position requests; the
+    /// [`AccessibleText::revision`] of an element that has one.
     pub text_revision: u64,
     /// Committed directional selection, omitted while composing. Offsets index
     /// `value`, so a password input's selection addresses its mask.
@@ -263,7 +335,7 @@ pub struct SemanticNode<'a> {
     pub focusable: bool,
     /// Whether activation is supported by the underlying control.
     pub activatable: bool,
-    /// Whether controlled SetValue is supported.
+    /// Whether SetValue is supported.
     pub editable: bool,
     /// Retained content offset on container axes.
     pub scroll_offset: [f32; 2],
@@ -319,7 +391,8 @@ pub enum SemanticAction {
     Collapse(ElementId),
     /// Select a mounted collection item (distinct from text SetSelection).
     Select(ElementId),
-    /// Propose a complete controlled input value through its on_change listener.
+    /// Propose a complete controlled input value through its on_change listener, or a new
+    /// text for the lines of an [`AccessibleText`] through `on_semantic_action`.
     SetValue {
         /// Input to update.
         target: ElementId,
@@ -334,6 +407,18 @@ pub enum SemanticAction {
         text_revision: u64,
         /// Byte/grapheme endpoints in that snapshot.
         selection: TextSelection,
+    },
+    /// Set the selection of an [`AccessibleText`], through the element's
+    /// `on_semantic_action` listener.
+    SetLineSelection {
+        /// Element with the text.
+        target: ElementId,
+        /// Expected [`AccessibleText::revision`], rejecting out-of-date positions.
+        text_revision: u64,
+        /// Where the selection starts.
+        anchor: LinePosition,
+        /// Where the caret goes. It comes before `anchor` in a backwards selection.
+        focus: LinePosition,
     },
     /// Set container offsets, clamped to currently reachable ranges.
     Scroll {
@@ -378,6 +463,7 @@ impl SemanticAction {
             | Self::ScrollIntoView(id) => id,
             Self::SetValue { target, .. }
             | Self::SetSelection { target, .. }
+            | Self::SetLineSelection { target, .. }
             | Self::Scroll { target, .. }
             | Self::SetNumericValue { target, .. }
             | Self::FocusLink { target, .. }
@@ -398,6 +484,7 @@ pub(crate) struct Key {
     pub text_revision: Option<u64>,
     pub selection: Option<TextSelection>,
     pub composing: bool,
+    pub texts: Vec<TextVersion>,
 }
 /// The part of an element's published semantics that is cheap to read. For a
 /// `plain` element nothing else can change without changing one of these fields,

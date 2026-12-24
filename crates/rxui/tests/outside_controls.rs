@@ -2,9 +2,10 @@
 //! A builder that becomes private again fails to compile here.
 #![cfg(feature = "layout")]
 use rxui::{
-    CustomElement, CustomMeasure, Dispatch, Element, FixedMeasure, NumericValue, PointerEvent,
-    SemanticAction, TestUi, TextWidth, custom, prelude::*,
+    AccessibleText, CustomElement, CustomMeasure, Dispatch, Element, FixedMeasure, LinePosition,
+    NumericValue, PointerEvent, SemanticAction, TestUi, TextWidth, custom, prelude::*,
 };
+use std::rc::Rc;
 
 struct LevelEvent {
     value: f32,
@@ -369,4 +370,64 @@ fn a_custom_element_measures_its_text() {
     let b = test.element("reading").unwrap().unwrap().content_bounds;
     assert_eq!([b.width, b.height], [5. * 8., 20.]);
     assert_eq!(test.element("label").unwrap().unwrap().bounds.y, 6.);
+}
+
+/// A log that selects through assistive technology without an editor widget.
+struct Log(Vec<String>, Option<[LinePosition; 2]>);
+impl AccessibleText for Log {
+    fn revision(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn lines(&self) -> std::ops::Range<usize> {
+        0..self.0.len()
+    }
+    fn line(&self, index: usize) -> std::borrow::Cow<'_, str> {
+        self.0[index].as_str().into()
+    }
+    fn selection(&self) -> Option<[LinePosition; 2]> {
+        self.1
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+}
+struct LogView {
+    lines: Vec<String>,
+    selection: Option<[LinePosition; 2]>,
+}
+impl View for LogView {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column()
+            .key("log")
+            .accessibility_text(Rc::new(Log(self.lines.clone(), self.selection)))
+            .on_semantic_action(cx.listener(|s, action: &SemanticAction, _| {
+                if let SemanticAction::SetLineSelection { anchor, focus, .. } = *action {
+                    s.selection = Some([anchor, focus]);
+                }
+            }))
+    }
+}
+
+#[test]
+fn a_custom_text_takes_a_selection_from_assistive_technology() {
+    let log = LogView {
+        lines: vec!["one".into(), "two".into()],
+        selection: None,
+    };
+    let mut test = TestUi::with_measure([400, 400], log, FixedMeasure).unwrap();
+    let node = test.semantics("log").unwrap().unwrap();
+    assert_eq!(node.role, SemanticRole::MultilineTextInput);
+    assert!(node.read_only && !node.editable);
+    let (target, text_revision) = (node.id, node.text_revision);
+    let (anchor, focus) = (LinePosition::new(1, 2), LinePosition::new(0, 1));
+    let action = SemanticAction::SetLineSelection {
+        target,
+        text_revision,
+        anchor,
+        focus,
+    };
+    assert!(test.semantic_action(action).unwrap());
+    test.read(|s| assert_eq!(s.selection, Some([anchor, focus])));
+    let text = test.ui().accessible_text(target).unwrap();
+    assert_eq!(text.line(1), "two");
 }

@@ -107,6 +107,54 @@ action and, when it has a numeric value, SetValue/Increment/Decrement. Pointer a
 keyboard input keep using the ordinary listeners, so a custom check box usually
 binds the same toggle to `on_pointer_up`, a key listener and `on_semantic_action`.
 
+### Text that an element paints itself
+
+An editor or log that paints its own text publishes it with
+`accessibility_text(Rc<dyn AccessibleText>)`. The role defaults to
+MultilineTextInput. RXUI asks the source for a range of lines, the text of each line,
+the selection and a revision:
+
+```rust
+use rxui::{AccessibleText, LinePosition};
+use std::{borrow::Cow, ops::Range, rc::Rc};
+
+/// A snapshot that is cheap to clone, such as a rope.
+struct Document {
+    lines: Rc<Vec<String>>,
+    revision: u64,
+    visible: Range<usize>,
+    selection: [LinePosition; 2],
+}
+impl AccessibleText for Document {
+    fn revision(&self) -> u64 { self.revision }
+    fn lines(&self) -> Range<usize> { self.visible.clone() }
+    fn line(&self, index: usize) -> Cow<'_, str> { self.lines[index].as_str().into() }
+    fn selection(&self) -> Option<[LinePosition; 2]> { Some(self.selection) }
+}
+```
+
+- RXUI reads the source only while assistive technology is active, and only the lines in
+  `lines()`. For a long document return the visible lines and some around them, so the
+  rest is never copied. Assistive technology does not see the lines outside the range.
+- Change `revision` with every edit of the text. RXUI reads lines again only when the
+  revision or the range changes. It is separate from painting: a changed revision alone
+  draws no frame.
+- The selection is `[anchor, focus]`, each a line and a UTF-8 byte offset. The focus comes
+  first in a selection made backwards.
+- With `on_semantic_action`, assistive technology can also set the selection
+  (`SemanticAction::SetLineSelection`) and, unless `read_only()`, replace the text
+  (`SemanticAction::SetValue`), whose value is a new text for the lines in `lines()`.
+  RXUI drops a selection for an older revision. A selection focuses the element first.
+- `line_geometry(index)` is optional. It gives the box of a line and the position of each
+  grapheme boundary, for magnifiers and highlights that follow the text. A range that
+  touches a line without geometry has no boxes at all. Lines that wrap cannot be described,
+  and a line that mixes directions is described only roughly.
+- RXUI reads the geometry before `CustomElement::prepare`, so compute it from application
+  state.
+
+Changes are published after the view that holds the element is evaluated. The text is not
+part of `Ui::semantics()`; a custom host reads it with `Ui::accessible_text`.
+
 `accessibility_hidden(true)` excludes the whole subtree from assistive navigation
 and assistive actions, without changing paint or ordinary pointer/keyboard input.
 Display:none also excludes a subtree. Children outside a scroll viewport remain
@@ -134,6 +182,7 @@ remain independent. Removed IDs are never reassigned to new elements.
 | Activate | Dispatch the same button listener as pointer/keyboard activation. |
 | SetValue | Propose a complete value through the existing on_change listener, normalized as typed input. |
 | SetSelection | Apply directional byte/grapheme endpoints to the expected text revision. |
+| SetLineSelection | Send directional line/byte endpoints of an [accessible text](#text-that-an-element-paints-itself) to `on_semantic_action`. |
 | Scroll | Clamp absolute logical offsets to reachable container ranges. |
 | ScrollIntoView | Reveal a retained element even when it is outside the current clip. |
 
@@ -241,8 +290,8 @@ matches the state is ignored. Expanding or activating a combo box also focuses i
 so arrow keys reach the open list. An inline combobox has no actions because its
 list cannot close.
 
-Per-character bounds/advances, text-range geometry, rich text attributes and runs per
-soft-wrapped visual line are not implemented yet. Shaped pointer/caret/selection geometry used
+For the built-in controls, per-character bounds/advances, text-range geometry, rich text
+attributes and runs per soft-wrapped visual line are not implemented yet. Shaped pointer/caret/selection geometry used
 for rendering remains available through UiPainter, but it is not yet exported as
 AccessKit character geometry. Exporting it requires revision-aligned shaped runs,
 visual-line mapping, coordinate transforms and range hit-testing contracts.

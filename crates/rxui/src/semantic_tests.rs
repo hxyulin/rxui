@@ -493,6 +493,10 @@ fn custom_widget_semantics_expose_state_and_route_assistive_actions() {
 mod accesskit_tests {
     use super::*;
     use accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
     #[test]
     fn changed_leaf_reuses_unrelated_accesskit_nodes_and_matches_a_fresh_tree() {
         struct Rows;
@@ -574,6 +578,338 @@ mod accesskit_tests {
             assert_eq!(row.1.row_index(), index);
             assert_eq!(row.1.column_index(), None);
         }
+    }
+    /// A document whose lines count how often they are read.
+    struct Source {
+        text: Vec<String>,
+        revision: u64,
+        lines: std::ops::Range<usize>,
+        selection: Option<[LinePosition; 2]>,
+        read_only: bool,
+        reads: Rc<Cell<usize>>,
+    }
+    impl AccessibleText for Source {
+        fn revision(&self) -> u64 {
+            self.revision
+        }
+        fn lines(&self) -> std::ops::Range<usize> {
+            self.lines.clone()
+        }
+        fn line(&self, index: usize) -> std::borrow::Cow<'_, str> {
+            self.reads.set(self.reads.get() + 1);
+            self.text[index].as_str().into()
+        }
+        fn selection(&self) -> Option<[LinePosition; 2]> {
+            self.selection
+        }
+        fn read_only(&self) -> bool {
+            self.read_only
+        }
+        fn line_geometry(&self, index: usize) -> Option<LineGeometry> {
+            use unicode_segmentation::UnicodeSegmentation;
+            // Eight units per grapheme, from the first line in view.
+            let characters = self.text[index].graphemes(true).count();
+            let line = index - self.lines.start;
+            Some(LineGeometry {
+                bounds: Bounds {
+                    x: 10.,
+                    y: line as f32 * 20.,
+                    width: characters as f32 * 8.,
+                    height: 20.,
+                },
+                boundaries: (0..=characters).map(|i| i as f32 * 8.).collect(),
+            })
+        }
+    }
+    struct Editor {
+        source: Rc<RefCell<Source>>,
+        actions: Vec<SemanticAction>,
+        listens: bool,
+    }
+    struct Shared(Rc<RefCell<Source>>);
+    impl AccessibleText for Shared {
+        fn revision(&self) -> u64 {
+            self.0.borrow().revision()
+        }
+        fn lines(&self) -> std::ops::Range<usize> {
+            self.0.borrow().lines()
+        }
+        fn line(&self, index: usize) -> std::borrow::Cow<'_, str> {
+            self.0.borrow().line(index).into_owned().into()
+        }
+        fn selection(&self) -> Option<[LinePosition; 2]> {
+            self.0.borrow().selection()
+        }
+        fn read_only(&self) -> bool {
+            self.0.borrow().read_only()
+        }
+        fn line_geometry(&self, index: usize) -> Option<LineGeometry> {
+            self.0.borrow().line_geometry(index)
+        }
+    }
+    impl View for Editor {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let mut editor = column()
+                .size(200., 100.)
+                .focusable(true)
+                .accessibility_label("Source")
+                .accessibility_text(Rc::new(Shared(self.source.clone())));
+            if self.listens {
+                editor = editor.on_semantic_action(cx.listener(|s, action, _| {
+                    s.actions.push(SemanticAction::clone(action));
+                }));
+            }
+            column().padding(5.).child(editor)
+        }
+    }
+    #[test]
+    fn an_accessible_text_publishes_its_lines_selection_and_actions() {
+        let reads = Rc::new(Cell::new(0));
+        let mut text: Vec<String> = (0..10_000).map(|i| format!("line {i}")).collect();
+        text[100] = "naïve 日本".into();
+        text[101] = String::new();
+        text[102] = String::new();
+        text[103] = "e\u{301}nd".into();
+        let source = Rc::new(RefCell::new(Source {
+            text,
+            revision: 1,
+            lines: 100..105,
+            selection: None,
+            read_only: false,
+            reads: reads.clone(),
+        }));
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| {
+            cx.new(|_| Editor {
+                source: source.clone(),
+                actions: Vec::new(),
+                listens: true,
+            })
+        });
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        let prepare = |ui: &mut Ui, runtime: &mut Runtime| {
+            runtime.update(|cx| root.update(cx, |_, _| {}));
+            ui.prepare(runtime, [400., 400.], &mut Measure).unwrap();
+        };
+        prepare(&mut ui, &mut runtime);
+        assert_eq!(reads.get(), 0, "inactive accessibility reads nothing");
+
+        let mut cache = AccessKitTree::new();
+        let first = cache.update(&ui, "Test", 2.).unwrap().unwrap();
+        assert_eq!(reads.get(), 5);
+        let editor = named(&first, "Source");
+        let mut consumer = accesskit_consumer::Tree::new(first, true);
+        fn node(tree: &accesskit_consumer::Tree, id: NodeId) -> accesskit_consumer::NodeRef<'_> {
+            tree.state()
+                .node_by_tree_local_id(id, TreeId::ROOT)
+                .unwrap()
+        }
+        let data = node(&consumer, editor);
+        assert_eq!(data.role(), accesskit::Role::MultilineTextInput);
+        assert!(data.supports_text_ranges() && data.text_selection().is_none());
+        assert_eq!(
+            data.document_range().text(),
+            "naïve 日本\n\n\ne\u{301}nd\nline 104"
+        );
+        let runs = data.data().children().to_vec();
+        assert_eq!(runs.len(), 5);
+        assert!(data.data().supports_action(Action::SetTextSelection));
+        assert!(data.data().supports_action(Action::SetValue));
+
+        // Both directions, over multi-byte text and empty lines. Nothing is read again.
+        let (a, b) = (LinePosition::new(100, 7), LinePosition::new(103, 3));
+        for (anchor, focus) in [(a, b), (b, a)] {
+            source.borrow_mut().selection = Some([anchor, focus]);
+            prepare(&mut ui, &mut runtime);
+            let delta = cache.update(&ui, "Test", 2.).unwrap().unwrap();
+            assert_eq!(delta.nodes.len(), 1);
+            consumer.update_and_process_changes(delta, &mut Changes);
+            let data = node(&consumer, editor);
+            assert_eq!(data.text_selection().unwrap().text(), "日本\n\n\ne\u{301}");
+            let ends = data.data().text_selection().unwrap();
+            let expect = [(runs[0], 6), (runs[3], 1)];
+            let ends = [ends.anchor, ends.focus].map(|p| (p.node, p.character_index));
+            assert_eq!(ends == expect, anchor == a);
+            assert_eq!(ends[1] == expect[0], anchor == b);
+        }
+        assert_eq!(reads.get(), 5);
+        // 5 of padding, then the geometry of the lines, at two pixels per unit.
+        let boxes = node(&consumer, editor)
+            .text_selection()
+            .unwrap()
+            .bounding_boxes();
+        let first = boxes[0];
+        assert_eq!(
+            [first.x0, first.y0, first.x1, first.y1],
+            [15. + 6. * 8., 5., 15. + 8. * 8., 25.].map(|v: f64| v * 2.)
+        );
+        assert_eq!(boxes.len(), 4);
+
+        // Requests come back as lines and bytes, in both directions.
+        let select = |a: (NodeId, usize), b: (NodeId, usize)| {
+            let at = |(node, character_index)| accesskit::TextPosition {
+                node,
+                character_index,
+            };
+            let selection = accesskit::TextSelection {
+                anchor: at(a),
+                focus: at(b),
+            };
+            let data = ActionData::SetTextSelection(selection);
+            request(editor, Action::SetTextSelection, Some(data))
+        };
+        let target = ui
+            .semantics()
+            .find(|n| n.label == Some("Source"))
+            .unwrap()
+            .id;
+        let selection = |anchor, focus| SemanticAction::SetLineSelection {
+            target,
+            text_revision: 1,
+            anchor,
+            focus,
+        };
+        let forward = cache.action(select((runs[0], 7), (runs[2], 0))).unwrap();
+        assert_eq!(
+            forward,
+            selection(LinePosition::new(100, 10), LinePosition::new(102, 0))
+        );
+        // Behind a line break, which is the start of the next line.
+        let backward = cache.action(select((runs[4], 8), (runs[1], 1))).unwrap();
+        assert_eq!(
+            backward,
+            selection(LinePosition::new(104, 8), LinePosition::new(102, 0))
+        );
+        let value = Some(ActionData::Value("new".into()));
+        let replace = cache
+            .action(request(editor, Action::SetValue, value))
+            .unwrap();
+        let all = [forward.clone(), backward, replace];
+        for action in all.clone() {
+            assert!(
+                ui.semantic_action(&mut runtime, action, &mut Measure)
+                    .unwrap()
+            );
+        }
+        runtime.update(|cx| assert_eq!(root.read(cx).actions, all));
+        assert_eq!(ui.focused_element(), Some(target));
+        for invalid in [
+            selection(LinePosition::new(100, 3), LinePosition::new(100, 0)),
+            selection(LinePosition::new(99, 0), LinePosition::new(100, 0)),
+        ] {
+            assert!(
+                !ui.semantic_action(&mut runtime, invalid, &mut Measure)
+                    .unwrap()
+            );
+        }
+
+        // An inserted line and a scroll encode only what is new.
+        let encoded = cache.stats().prepared_text_runs;
+        {
+            let mut source = source.borrow_mut();
+            source.text.insert(102, "new".into());
+            source.revision = 2;
+            source.lines = 101..107;
+            source.selection = Some([LinePosition::new(90, 2), LinePosition::new(102, 1)]);
+        }
+        assert!(
+            !ui.semantic_action(&mut runtime, forward, &mut Measure)
+                .unwrap()
+        );
+        prepare(&mut ui, &mut runtime);
+        let delta = cache.update(&ui, "Test", 2.).unwrap().unwrap();
+        consumer.update_and_process_changes(delta, &mut Changes);
+        let data = node(&consumer, editor);
+        assert_eq!(
+            data.document_range().text(),
+            "\nnew\n\ne\u{301}nd\nline 104\nline 105"
+        );
+        let next = data.data().children();
+        assert_eq!([next[0], next[2], next[3]], [runs[1], runs[2], runs[3]]);
+        // The new line, the former last line with its break, and the new last line.
+        assert_eq!(cache.stats().prepared_text_runs - encoded, 3);
+        // The part above the lines is cut off.
+        assert_eq!(data.text_selection().unwrap().text(), "\nn");
+
+        // A selection elsewhere is left out, and a viewer cannot be edited.
+        source.borrow_mut().selection = Some([LinePosition::new(5, 0); 2]);
+        source.borrow_mut().read_only = true;
+        prepare(&mut ui, &mut runtime);
+        let delta = cache.update(&ui, "Test", 2.).unwrap().unwrap();
+        consumer.update_and_process_changes(delta, &mut Changes);
+        let data = node(&consumer, editor).data();
+        assert!(data.text_selection().is_none() && data.is_read_only());
+        assert!(!data.supports_action(Action::SetValue));
+        assert!(data.supports_action(Action::SetTextSelection));
+        runtime.update(|cx| root.update(cx, |s, _| s.listens = false));
+        prepare(&mut ui, &mut runtime);
+        let delta = cache.update(&ui, "Test", 2.).unwrap().unwrap();
+        consumer.update_and_process_changes(delta, &mut Changes);
+        let data = node(&consumer, editor).data();
+        assert!(!data.supports_action(Action::SetTextSelection));
+
+        // Off again: nothing is read.
+        cache.deactivate();
+        let before = reads.get();
+        prepare(&mut ui, &mut runtime);
+        assert_eq!(reads.get(), before);
+    }
+    #[test]
+    fn line_geometry_measures_a_right_to_left_line_from_its_right_edge() {
+        let source = Source {
+            text: vec!["אבג".into()],
+            revision: 1,
+            lines: 0..1,
+            selection: Some([LinePosition::new(0, 0), LinePosition::new(0, 2)]),
+            read_only: true,
+            reads: Rc::default(),
+        };
+        struct Hebrew(Source);
+        impl AccessibleText for Hebrew {
+            fn revision(&self) -> u64 {
+                1
+            }
+            fn lines(&self) -> std::ops::Range<usize> {
+                0..1
+            }
+            fn line(&self, index: usize) -> std::borrow::Cow<'_, str> {
+                self.0.line(index)
+            }
+            fn selection(&self) -> Option<[LinePosition; 2]> {
+                self.0.selection
+            }
+            fn line_geometry(&self, index: usize) -> Option<LineGeometry> {
+                let mut geometry = self.0.line_geometry(index)?;
+                geometry.boundaries.reverse();
+                Some(geometry)
+            }
+        }
+        struct Page(Rc<Hebrew>);
+        impl View for Page {
+            fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+                let text = self.0.clone();
+                column()
+                    .accessibility_label("Source")
+                    .accessibility_text(text)
+            }
+        }
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| Page(Rc::new(Hebrew(source)))));
+        let mut ui = Ui::new(&mut runtime, root).unwrap();
+        ui.prepare(&mut runtime, [400., 400.], &mut Measure)
+            .unwrap();
+        let tree = AccessKitTree::new()
+            .update(&ui, "Test", 1.)
+            .unwrap()
+            .unwrap();
+        let id = named(&tree, "Source");
+        let consumer = accesskit_consumer::Tree::new(tree, true);
+        let node = consumer
+            .state()
+            .node_by_tree_local_id(id, TreeId::ROOT)
+            .unwrap();
+        let boxes = node.text_selection().unwrap().bounding_boxes();
+        assert_eq!([boxes[0].x0, boxes[0].x1], [26., 34.]);
     }
     struct Changes;
     impl accesskit_consumer::TreeChangeHandler for Changes {

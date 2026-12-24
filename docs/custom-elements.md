@@ -353,9 +353,9 @@ element, but a custom element painting its own text is the intended client.
   client unless it registers its own handlers with `.on_command::<C>(...)`; read
   and write the clipboard through `AppContext::read_clipboard_text` and
   `write_clipboard_text`.
-- **Accessibility.** A client publishes only its ordinary semantics; describe it
-  with `accessibility_role` and `accessibility_label`. Its text, caret and
-  selection are not exposed to assistive technology yet.
+- **Accessibility.** Name the client with `accessibility_label`, and publish its text,
+  caret and selection with `accessibility_text`. See
+  [text that an element paints itself](semantics.md#text-that-an-element-paints-itself).
 
 The native host enables the platform IME while a client is focused (it does not,
 as it does for password inputs, refuse composition), places the candidate window

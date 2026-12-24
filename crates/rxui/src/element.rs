@@ -1595,6 +1595,18 @@ impl Element {
         self.semantics.get_or_insert_with(Default::default).value = Some(value.into());
         self
     }
+    /// The text, caret and selection of an editor that paints itself, for assistive
+    /// technology. The role defaults to [`crate::SemanticRole::MultilineTextInput`], and
+    /// the text takes the place of [`Self::accessibility_value`].
+    ///
+    /// With [`Self::on_semantic_action`], assistive technology can also move the caret and
+    /// replace the text: the listener receives `SemanticAction::SetLineSelection` and
+    /// `SemanticAction::SetValue`. Labels, captions and text inputs publish their own text
+    /// and ignore this.
+    pub fn accessibility_text(mut self, text: Rc<dyn crate::AccessibleText>) -> Self {
+        self.semantics.get_or_insert_with(Default::default).text = Some(text);
+        self
+    }
     /// Check state for a check box, radio button or switch role.
     pub fn accessibility_checked(mut self, checked: impl Into<crate::Checked>) -> Self {
         self.semantics.get_or_insert_with(Default::default).checked = Some(checked.into());
@@ -1669,7 +1681,8 @@ impl Element {
     /// `SemanticAction::SetNumericValue` for a new value, including increments by the
     /// numeric step. It replaces the built-in handling of those two actions here.
     /// Mounted collection items also receive `Select`, and disclosures receive
-    /// `Expand`/`Collapse` when their selected/expanded properties support them.
+    /// `Expand`/`Collapse` when their selected/expanded properties support them, and
+    /// elements with [`Self::accessibility_text`] receive `SetLineSelection` and `SetValue`.
     /// Pointer and keyboard input still use the ordinary listeners.
     pub fn on_semantic_action(mut self, listener: Listener<crate::SemanticAction>) -> Self {
         Listener::append(
