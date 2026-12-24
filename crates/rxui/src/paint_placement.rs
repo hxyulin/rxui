@@ -150,6 +150,13 @@ impl<'a> PaintResources<'a> {
         }
         let state = self.customs.get(&element.id)?;
         let bounds = (ui.custom_element(element.id)?).paint_bounds(state.as_ref(), element)?;
+        let [right, bottom] = [bounds.x + bounds.width, bounds.y + bounds.height];
+        if ![bounds.x, bounds.y, right, bottom]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return None;
+        }
         let own = area.clip(area.fringed(bounds)).unwrap_or_default();
         Some(covering(own, box_ink(element.bounds, &element.paint, area)))
     }

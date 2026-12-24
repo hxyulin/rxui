@@ -361,6 +361,47 @@ fn icons_beside_texts_do_not_separate_the_texts() {
     };
     assert_eq!(text_runs(grid(entry)), [400, 400usize.div_ceil(32)]);
 }
+/// States `bounds`, wherever it paints.
+#[derive(Clone, PartialEq)]
+struct Stated(Option<Bounds>);
+impl CustomElement for Stated {
+    type State = ();
+    fn paint_bounds(&self, _: &(), _: &ElementInfo<'_>) -> Option<Bounds> {
+        self.0
+    }
+}
+#[test]
+fn paint_bounds_that_are_not_finite_make_no_promise() {
+    let runs = |bounds: Option<[f32; 4]>| {
+        let bounds = bounds.map(|[x, y, width, height]| Bounds {
+            x,
+            y,
+            width,
+            height,
+        });
+        let marked = |i| {
+            let mark = custom(Stated(bounds)).size(4., 4.);
+            let text = label(format!("{i}"));
+            row().size(42., 18.).gap(4.).child(text).child(mark)
+        };
+        text_runs(grid(marked))[1]
+    };
+    let [inf, nan] = [f32::INFINITY, f32::NAN];
+    let elsewhere = runs(Some([-50., -50., 10., 10.]));
+    assert_eq!(elsewhere, 400usize.div_ceil(32));
+    let anywhere = runs(None);
+    assert_ne!(anywhere, elsewhere);
+    for bounds in [
+        [-inf, -inf, inf, inf],
+        [nan; 4],
+        [0., 0., 5., nan],
+        [0., 0., inf, inf],
+        [f32::MAX, 0., f32::MAX, 5.],
+    ] {
+        assert_eq!(runs(Some(bounds)), anywhere, "{bounds:?}");
+    }
+}
+
 /// The antialiased edge of a sharp tip reaches farther than one pixel.
 #[test]
 #[ignore = "requires a native GPU; run with --features rendering -- --ignored"]

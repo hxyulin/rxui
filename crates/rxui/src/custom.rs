@@ -236,7 +236,8 @@ pub trait CustomElement: PartialEq + 'static {
     ///
     /// RXUI may then paint this element before earlier text that lies outside the area,
     /// which saves GPU draws. If `paint` draws outside it, such text can cover the drawing.
-    /// The default None makes no promise, so everything earlier is drawn first.
+    /// The default None makes no promise, so everything earlier is drawn first. The same
+    /// holds if an edge of the area, such as `x + width`, is not finite.
     ///
     /// The antialiased edge of a filled path, or of a stroke with sharp corners, reaches
     /// farther at such corners: up to four physical pixels beyond
