@@ -62,7 +62,11 @@ impl View for Tree {
                 .on_open(cx.listener(|s, e: &OpenEvent, _| s.opened = Some(e.key.clone())))
                 .accessibility_label("Files")
                 .fill_width()
-                .fill_height(),
+                .fill_height()
+                // Leaves room for the labels above.
+                .into_element()
+                .flex_shrink(1.)
+                .min_height(0.),
             )
     }
 }
