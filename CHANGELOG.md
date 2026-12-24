@@ -17,7 +17,9 @@ version may contain breaking changes. The independently versioned
 - `rxui::sleep` works in the browser host too.
 - The browser host copies, cuts, pastes, selects all, undoes and redoes in text, through the
   shortcuts and the view's own menus. Views can call `cx.write_clipboard_text`, and
-  `cx.read_clipboard_text` during a paste. `web::read_clipboard_text` reads at other times.
+  `cx.read_clipboard_text` during a paste.
+- `cx.request_clipboard_text` reads the clipboard in a future, in the browser host and on the
+  desktop. A browser needs it outside a paste, for example for a Paste button.
 - Input methods and software keyboards work in the browser host, through a hidden `<input>`
   that has the page's focus while text in the view is focused.
 - The browser host replaces a lost graphics device and draws again. Before, drawing stopped
@@ -28,6 +30,9 @@ version may contain breaking changes. The independently versioned
 - `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
 - `CustomElement::paint_bounds` states the area that a custom element paints in, so that
   the texts around it can share GPU draws.
+- The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only
+  custom hosts could, and the call panicked in an `Application`.
+- The `portable` example is one view that runs on the desktop and in a browser.
 
 ### Changed
 
@@ -67,6 +72,14 @@ version may contain breaking changes. The independently versioned
 - Texts and boxes with clips of their own share GPU draws where the clips cut nothing, as
   in the cells of a table. Stroked icons no longer separate the texts around them. The
   dashboard example needs 31 GPU draws instead of 70, and the gallery 15% to 36% fewer.
+- The browser host keeps a key from the browser only if the key did something in the view or
+  a listener called `prevent_default`. Before, any key listener that ran stopped the
+  browser's own shortcuts and dead keys. Call `prevent_default` for keys that would scroll
+  the page.
+- **Breaking:** Clipboard failures are `ApplicationError::Clipboard` instead of
+  `ApplicationError::Native`.
+- `ApplicationError` no longer needs the `native` feature. The context methods of the browser
+  host return it too, so shared code names one error type.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no

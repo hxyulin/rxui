@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>RXUI browser check</title>
+    <link rel="icon" href="data:," />
+    <style>
+      canvas {
+        display: block;
+        width: 400px;
+        height: 260px;
+        outline: none;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="outside">Outside</button>
+    <canvas id="rxui" tabindex="0"></canvas>
+    <script type="module">
+      import * as page from "./browser_check.js";
+      await page.default();
+      if (location.hash === "#focused") document.getElementById("rxui").focus();
+      await page.mount();
+      window.page = page;
+    </script>
+  </body>
+</html>

@@ -3,6 +3,7 @@ use super::*;
 use draglet::{Adapter, CaptureState, Signal, Target};
 use rxui_host::winit::event::{ElementState, MouseButton};
 use std::{
+    error::Error,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc,

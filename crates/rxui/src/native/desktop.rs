@@ -30,7 +30,7 @@ impl fmt::Display for DesktopError {
         }
     }
 }
-impl Error for DesktopError {}
+impl std::error::Error for DesktopError {}
 /// Completion of a desktop launch request.
 pub type DesktopResult = Result<(), DesktopError>;
 enum Operation {

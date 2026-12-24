@@ -1,6 +1,6 @@
 use crate::{
-    AccessKitTree, AppContext, Color, ColorScheme, EffectCycle, ElementId, Entity, FocusRingPolicy,
-    PointerEvent, ReadContext, Runtime, SemanticAction, SpawnError, SystemPreferences,
+    AccessKitTree, AppContext, ApplicationError, Color, ColorScheme, ElementId, Entity,
+    FocusRingPolicy, PointerEvent, ReadContext, Runtime, SemanticAction, SystemPreferences,
     TaskExecutor, TextInputEvent, TextMeasure, Theme, ThemeMode, ThemeSet, ThreadPoolExecutor, Ui,
     UiError, UiPainter, View,
 };
@@ -35,108 +35,19 @@ use rxui_host::{
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
-    error::Error,
     fmt,
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
 
-/// Failure in native hosting, initialization or a queued application operation.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum ApplicationError {
-    /// This runtime is not attached to a native Application.
-    NoHost,
-    /// The application host has shut down.
-    Exited,
-    /// Window dimensions/background/settings are invalid.
-    InvalidWindowOptions,
-    /// The [`Application::app_id`] is empty or has a NUL character.
-    InvalidAppId,
-    /// Requested window has already closed.
-    ClosedWindow,
-    /// A dialog requires an explicit managed parent when no source window exists.
-    #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-    NoSourceWindow,
-    /// This parent already owns a pending/open native dialog.
-    #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-    DialogBusy,
-    /// Dialog text/filter options contain invalid native values.
-    #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-    InvalidDialogOptions,
-    /// UI state/layout/painting failed.
-    Ui(UiError),
-    /// Deferred effects exceeded their callback budget.
-    Effects(EffectCycle),
-    /// Task execution could not be configured.
-    Tasks(SpawnError),
-    /// Native lifecycle/window/loop failed.
-    Native(Box<dyn Error>),
-}
-impl fmt::Display for ApplicationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoHost => f.write_str("RXUI runtime has no native application host"),
-            Self::Exited => f.write_str("RXUI application has exited"),
-            Self::InvalidWindowOptions => f.write_str("invalid RXUI window options"),
-            Self::InvalidAppId => f.write_str("invalid RXUI application identifier"),
-            #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-            Self::NoSourceWindow => f.write_str("a native dialog requires a managed parent window"),
-            #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-            Self::DialogBusy => f.write_str("this window already owns a native dialog"),
-            #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-            Self::InvalidDialogOptions => f.write_str("invalid native dialog options"),
-            Self::ClosedWindow => f.write_str("RXUI window has closed"),
-            Self::Ui(e) => e.fmt(f),
-            Self::Effects(e) => e.fmt(f),
-            Self::Tasks(e) => e.fmt(f),
-            Self::Native(e) => e.fmt(f),
-        }
-    }
-}
-impl Error for ApplicationError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Ui(e) => Some(e),
-            Self::Effects(e) => Some(e),
-            Self::Tasks(e) => Some(e),
-            Self::Native(e) => Some(e.as_ref()),
-            _ => None,
-        }
-    }
-}
-impl From<UiError> for ApplicationError {
-    fn from(e: UiError) -> Self {
-        Self::Ui(e)
-    }
-}
-impl From<rxui_draw::Error> for ApplicationError {
-    fn from(e: rxui_draw::Error) -> Self {
-        Self::Ui(e.into())
-    }
-}
-impl From<crate::AccessError> for ApplicationError {
-    fn from(e: crate::AccessError) -> Self {
-        Self::Ui(e.into())
-    }
-}
-impl From<EffectCycle> for ApplicationError {
-    fn from(e: EffectCycle) -> Self {
-        Self::Effects(e)
-    }
-}
-impl From<SpawnError> for ApplicationError {
-    fn from(e: SpawnError) -> Self {
-        Self::Tasks(e)
-    }
-}
-
 mod geometry;
+mod local_executor;
 pub use geometry::WindowGeometry;
+use local_executor::LocalExecutor;
 mod pointer;
 mod preferences;
 pub use pointer::{PointerLock, PointerLockState};
@@ -983,11 +894,19 @@ impl AppContext<'_> {
         Ok(())
     }
     /// Reads system clipboard text using the host's persistent clipboard owner.
-    /// Empty/non-text content and platform failures are returned as native errors.
+    /// Empty/non-text content and platform failures return [`ApplicationError::Clipboard`].
     pub fn read_clipboard_text(&self) -> Result<String, ApplicationError> {
         let commands = self.native_commands()?;
         let result = commands.read_clipboard();
-        result.map_err(|e| ApplicationError::Native(Box::new(e)))
+        result.map_err(|e| ApplicationError::Clipboard(Box::new(e)))
+    }
+    /// Reads the clipboard text for shared code that also runs in a browser, which makes the
+    /// application wait. Here the read is over when this returns. Run the future with
+    /// [`Self::spawn_local`]. It returns the errors of [`Self::read_clipboard_text`].
+    pub fn request_clipboard_text(
+        &self,
+    ) -> impl Future<Output = Result<String, ApplicationError>> + use<> {
+        std::future::ready(self.read_clipboard_text())
     }
     /// Replaces system clipboard text. The host retains clipboard ownership until
     /// shutdown, including on platforms that require the owner to remain alive.
@@ -997,7 +916,7 @@ impl AppContext<'_> {
     ) -> Result<(), ApplicationError> {
         let commands = self.native_commands()?;
         let result = commands.write_clipboard(text.into());
-        result.map_err(|e| ApplicationError::Native(Box::new(e)))
+        result.map_err(|e| ApplicationError::Clipboard(Box::new(e)))
     }
     /// Requests close, idempotently while already closing. No acquisition follows a
     /// queued close; shared entities/jobs survive if other strong owners remain.
@@ -1732,9 +1651,23 @@ impl Application {
             proxy: proxy.clone(),
             state: wake_state.clone(),
         };
-        runtime.configure_tasks(executor, move || {
-            let _ = proxy.send_event(Wake::Tasks);
+        runtime.configure_tasks(executor, {
+            let proxy = proxy.clone();
+            move || {
+                let _ = proxy.send_event(Wake::Tasks);
+            }
         })?;
+        let local_queued = Arc::new(AtomicBool::new(false));
+        let wake_local = {
+            let queued = local_queued.clone();
+            move || {
+                if !queued.swap(true, Ordering::AcqRel) {
+                    let _ = proxy.send_event(Wake::LocalTasks);
+                }
+            }
+        };
+        let local_executor = Rc::new(LocalExecutor::new(wake_local.clone()));
+        runtime.configure_local_tasks(local_executor.clone(), wake_local)?;
         let commands = Rc::new(Commands::new(runtime.inner.id));
         *commands.wake.borrow_mut() = Some(wake);
         *commands.theme.borrow_mut() = self.theme;
@@ -1762,6 +1695,8 @@ impl Application {
             system_fonts: self.system_fonts,
             installed_fonts,
             wake_state,
+            local_executor,
+            local_queued,
             tasks_behind: false,
             active: false,
             error: self.error,
@@ -1855,7 +1790,7 @@ const WAKE_IDLE: u8 = 0;
 /// Sent, and the callback has not started.
 const WAKE_QUEUED: u8 = 1;
 const WAKE_EXITED: u8 = 2;
-/// UI-thread time for one batch of task results, under half a 120 Hz frame.
+/// UI-thread time for one batch of local futures or of task results, under half a 120 Hz frame.
 const TASK_BUDGET: Duration = Duration::from_millis(4);
 enum Wake {
     #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
@@ -1879,7 +1814,10 @@ enum Wake {
         any(target_os = "macos", target_os = "windows")
     ))]
     Menu(muda::MenuEvent),
+    /// Results of tasks are ready.
     Tasks,
+    /// Futures of `cx.spawn_local` can continue, or have results.
+    LocalTasks,
     Accessibility(accesskit_winit::Event),
 }
 impl From<accesskit_winit::Event> for Wake {
@@ -2016,6 +1954,9 @@ struct Host<'a> {
     installed_fonts: Option<InstalledFonts>,
     /// Shared with every `ApplicationWakeHandle`.
     wake_state: Arc<AtomicU8>,
+    local_executor: Rc<LocalExecutor>,
+    /// A `Wake::LocalTasks` is on its way.
+    local_queued: Arc<AtomicBool>,
     /// The last batch of task results ran out of time; its wake is queued.
     tasks_behind: bool,
     active: bool,
@@ -3042,6 +2983,14 @@ impl Handler for Host<'_> {
                 self.tasks_behind = false;
                 self.progress(cx, None)
             }
+            Wake::LocalTasks => {
+                // Cleared first: a wake from here on sends another event.
+                self.local_queued.swap(false, Ordering::AcqRel);
+                if !self.commands.exited.get() {
+                    self.local_executor.run(TASK_BUDGET);
+                }
+                self.progress(cx, None)
+            }
             Wake::Preferences(preferences) => {
                 let preferences = SystemPreferences {
                     // Keep winit's appearance where the portal has none.
@@ -3378,6 +3327,7 @@ impl Handler for Host<'_> {
             self.runtime.update(hook);
             self.runtime.flush()?;
         }
+        self.local_executor.close();
         self.runtime.synchronize();
         Ok(())
     }
@@ -4428,6 +4378,18 @@ mod tests {
         assert_eq!(r.update(|cx| first.read(cx).0), Some(handle.id()));
     }
 
+    #[test]
+    fn requested_clipboard_text_is_a_future_that_reports_a_missing_host() {
+        let mut r = Runtime::new();
+        let text = r.update(|cx| cx.request_clipboard_text());
+        // The future borrows nothing, so it can outlive the call and the runtime.
+        drop(r);
+        assert!(matches!(
+            std::pin::pin!(text)
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop())),
+            std::task::Poll::Ready(Err(ApplicationError::NoHost))
+        ));
+    }
     #[test]
     fn lifecycle_requests_are_vetoable_intents_and_validate_before_queueing() {
         let mut r = Runtime::new();

@@ -1,3 +1,4 @@
 /target/
+/crates/rxui/tests/browser/node_modules/
 /.cargo/config.toml
 /.cargo/local.toml

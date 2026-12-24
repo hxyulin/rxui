@@ -39,13 +39,12 @@ pub(crate) use host::apple;
 pub use host::{WebApp, WebCanvas, WebError, log_panics};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use services::Services;
-#[cfg(target_arch = "wasm32")]
-pub use services::read_clipboard_text;
 
 use crate::{
-    CommandId, Cursor, KeyEvent, KeyboardKey, Modifiers, PhysicalKey, PointerButton,
-    TextInputEvent, TextMovement, WheelSource,
+    CommandId, CommandStatus, Cursor, InputResult, KeyEvent, KeyboardKey, Modifiers, PhysicalKey,
+    PointerButton, Runtime, TextInputEvent, TextMeasure, TextMovement, Ui, UiError, WheelSource,
 };
+use std::time::Duration;
 
 /// Logical pixels scrolled by one `DOM_DELTA_LINE` step, as the native host uses.
 const LINE: f32 = 40.;
@@ -60,6 +59,35 @@ fn buffer_size(css: [f32; 2], scale: f32, limit: u32) -> [u32; 2] {
 /// milliseconds. The host passes no caret deadline while nothing is drawn.
 fn next_wake(runtime: Option<f64>, caret: Option<f64>) -> Option<f64> {
     runtime.into_iter().chain(caret).reduce(f64::min)
+}
+
+/// When to try for a new graphics device after a loss.
+#[derive(Default)]
+struct Recovery {
+    wait: Duration,
+    reported: bool,
+}
+impl Recovery {
+    const FIRST: Duration = Duration::from_millis(500);
+    const LAST: Duration = Duration::from_secs(30);
+    /// How long a device must have drawn before its loss counts as a new problem. The first
+    /// frame alone proves little, because drawing it may be what loses the device.
+    const STABLE: Duration = Duration::from_secs(5);
+
+    /// The wait before the next attempt: none at first, then twice as long each time. `drew`
+    /// is how long the last device has been drawing, if it did.
+    fn next(&mut self, drew: Option<Duration>) -> Duration {
+        if drew.is_some_and(|drew| drew >= Self::STABLE) {
+            *self = Self::default();
+        }
+        let wait = self.wait;
+        self.wait = (wait * 2).clamp(Self::FIRST, Self::LAST);
+        wait
+    }
+    /// Whether to tell the developer. True once until a device is stable.
+    fn report(&mut self) -> bool {
+        !std::mem::replace(&mut self.reported, true)
+    }
 }
 
 /// Whether routing a DOM event needs prepared geometry. Focus changes and
@@ -315,6 +343,80 @@ fn standard_shortcut(event: &KeyEvent, mac: bool) -> Option<CommandId> {
     }
 }
 
+/// Routes a key press or release to the view, then does what the key does to the focused text
+/// or control. `default_prevented` tells the host to keep the key from the browser: the view
+/// asked for that, or the key did something here. A listener that only ran is no reason, or
+/// one that watches keys would stop copy, paste and dead keys. The flag beside it asks for a
+/// visible caret.
+fn route_key(
+    ui: &mut Ui,
+    runtime: &mut Runtime,
+    measure: &mut impl TextMeasure,
+    key: &KeyEvent,
+    mac: bool,
+) -> Result<(InputResult, bool), UiError> {
+    let mut result = ui.key(runtime, key.clone())?;
+    if !key.pressed || result.default_prevented {
+        return Ok((result, false));
+    }
+    let mut caret = false;
+    let acted = if key.key == KeyboardKey::Tab {
+        !key.repeat && ui.focus_next(key.modifiers.shift)
+    } else if let Some(id) = standard_shortcut(key, mac) {
+        let unhandled = ui.dispatch_command_id(runtime, id)? == CommandStatus::Unhandled;
+        if unhandled
+            && ui.native_command_info(id).is_some_and(|i| i.enabled)
+            && let Some(edit) = command_edit(id, None)
+        {
+            ui.native_text_input(runtime, edit, measure)?;
+            caret = true;
+        }
+        !unhandled || ui.has_text_focus() || ui.focused_text_client().is_some()
+    } else if ui.has_text_focus() {
+        match text_edit(key, mac) {
+            Some(edit) => {
+                ui.text_input(runtime, edit, measure)?;
+                caret = true;
+                true
+            }
+            None => false,
+        }
+    } else if ui.focused_text_client().is_some() {
+        match text_edit(key, mac) {
+            Some(edit @ (TextInputEvent::Insert(_) | TextInputEvent::CancelComposition)) => {
+                ui.text_input(runtime, edit, measure)?;
+                true
+            }
+            _ => false,
+        }
+    } else if !key.repeat && matches!(key.key, KeyboardKey::Enter | KeyboardKey::Space) {
+        ui.activate_focused(runtime)?
+    } else {
+        false
+    };
+    result.changed |= acted;
+    result.default_prevented |= acted;
+    Ok((result, caret))
+}
+
+/// The edit that a standard command makes to the focused text. Copy and Cut need the
+/// clipboard first. `pasted` is its text for Paste; without any, such as for an image, there
+/// is nothing to paste and the selection stays.
+fn command_edit(id: CommandId, pasted: Option<String>) -> Option<TextInputEvent> {
+    use crate::standard_commands::{Paste, Redo, SelectAll, Undo};
+    if id == CommandId::of::<Paste>() {
+        pasted.filter(|t| !t.is_empty()).map(TextInputEvent::Paste)
+    } else if id == CommandId::of::<Undo>() {
+        Some(TextInputEvent::Undo)
+    } else if id == CommandId::of::<Redo>() {
+        Some(TextInputEvent::Redo)
+    } else if id == CommandId::of::<SelectAll>() {
+        Some(TextInputEvent::SelectAll)
+    } else {
+        None
+    }
+}
+
 /// The edit that a cancelable `beforeinput` event asks for. Physical keyboards reach
 /// [`text_edit`] first; this serves software keyboards and the system's own editing keys.
 fn input_edit(kind: &str, data: Option<String>) -> Option<TextInputEvent> {
@@ -429,6 +531,7 @@ fn text_edit(event: &KeyEvent, mac: bool) -> Option<TextInputEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{FixedMeasure, prelude::*};
 
     fn press(key: &str, modifiers: Modifiers) -> KeyEvent {
         KeyEvent {
@@ -460,6 +563,24 @@ mod tests {
         assert_eq!(next_wake(None, Some(500.)), Some(500.));
         assert_eq!(next_wake(Some(900.), Some(500.)), Some(500.));
         assert_eq!(next_wake(Some(100.), Some(500.)), Some(100.));
+    }
+
+    #[test]
+    fn devices_that_keep_failing_are_replaced_ever_more_slowly() {
+        let ms = Duration::from_millis;
+        let mut recovery = Recovery::default();
+        assert_eq!(recovery.next(Some(Duration::from_secs(60))), ms(0));
+        assert!(recovery.report());
+        // No frame, or a loss right after the first ones.
+        assert_eq!(recovery.next(None), ms(500));
+        assert_eq!(recovery.next(Some(ms(16))), ms(1000));
+        assert!(!recovery.report());
+        for _ in 0..10 {
+            recovery.next(None);
+        }
+        assert_eq!(recovery.next(None), Recovery::LAST);
+        assert_eq!(recovery.next(Some(Recovery::STABLE)), ms(0));
+        assert!(recovery.report());
     }
 
     #[test]
@@ -513,6 +634,117 @@ mod tests {
                 assert_eq!(find(key, primary, mac), None);
             }
         }
+    }
+
+    /// A text input that holds "hello", inside a view that watches every key.
+    struct Watched {
+        value: String,
+        seen: usize,
+        prevent: bool,
+    }
+    impl View for Watched {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .on_key_down(cx.listener(|this, key: &KeyInput, _| {
+                    this.seen += 1;
+                    if this.prevent {
+                        key.prevent_default();
+                    }
+                }))
+                .child(text_input(self.value.clone()).key("name").on_change(
+                    cx.listener(|this, edit: &TextChangeEvent, _| this.value = edit.value.clone()),
+                ))
+        }
+    }
+    struct Page {
+        runtime: Runtime,
+        ui: Ui,
+        root: Entity<Watched>,
+    }
+    impl Page {
+        /// Focuses the input.
+        fn new(prevent: bool) -> Self {
+            let mut runtime = Runtime::new();
+            let root = runtime.update(|cx| {
+                cx.new(|_| Watched {
+                    value: "hello".into(),
+                    seen: 0,
+                    prevent,
+                })
+            });
+            let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+            ui.prepare(&mut runtime, [200., 100.], &mut FixedMeasure)
+                .unwrap();
+            ui.focus_next(false);
+            assert!(ui.has_text_focus());
+            Self { runtime, ui, root }
+        }
+        fn press(&mut self, key: &str, modifiers: Modifiers) -> InputResult {
+            let key = press(key, modifiers);
+            self.ui
+                .prepare(&mut self.runtime, [200., 100.], &mut FixedMeasure)
+                .unwrap();
+            route_key(
+                &mut self.ui,
+                &mut self.runtime,
+                &mut FixedMeasure,
+                &key,
+                true,
+            )
+            .unwrap()
+            .0
+        }
+        fn value(&mut self) -> String {
+            self.runtime.update(|cx| self.root.read(cx).value.clone())
+        }
+    }
+
+    #[test]
+    fn a_listener_that_watches_keys_leaves_the_browser_its_defaults() {
+        let command = Modifiers {
+            meta: true,
+            ..Modifiers::default()
+        };
+        let mut page = Page::new(false);
+        for (key, modifiers) in [
+            ("c", command),
+            ("x", command),
+            ("v", command),
+            ("Dead", Modifiers::default()),
+            ("Meta", command),
+            ("F5", Modifiers::default()),
+        ] {
+            let result = page.press(key, modifiers);
+            assert!(result.changed && !result.default_prevented, "{key}");
+        }
+        assert_eq!(page.value(), "hello");
+        // What the key did here must not happen again in the page.
+        for (key, modifiers) in [("a", command), ("ArrowLeft", Modifiers::default())] {
+            assert!(page.press(key, modifiers).default_prevented, "{key}");
+        }
+        assert!(page.press("!", Modifiers::default()).default_prevented);
+        assert_eq!(page.value().len(), 6);
+
+        let mut page = Page::new(true);
+        assert!(page.press("v", command).default_prevented);
+        assert!(page.press("!", Modifiers::default()).default_prevented);
+        assert_eq!(page.value(), "hello");
+    }
+
+    #[test]
+    fn a_paste_without_text_edits_nothing() {
+        use crate::standard_commands::{Paste, Undo};
+        let paste = CommandId::of::<Paste>();
+        assert_eq!(command_edit(paste, None), None);
+        assert_eq!(command_edit(paste, Some(String::new())), None);
+        assert_eq!(
+            command_edit(paste, Some("x".into())),
+            Some(TextInputEvent::Paste("x".into()))
+        );
+        assert_eq!(
+            command_edit(CommandId::of::<Undo>(), None),
+            Some(TextInputEvent::Undo)
+        );
     }
 
     #[test]

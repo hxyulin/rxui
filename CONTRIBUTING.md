@@ -64,6 +64,8 @@ cargo test --workspace --no-default-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 ```
 
+If you change the browser host, also run its [browser check](docs/web.md#checking-the-host-in-a-browser).
+
 Public items need documentation (`missing_docs` is on). `rxui-draw`
 forbids unsafe code. RXUI denies it except in the Windows menu backend and in hot reload, and
 `rxui-host` except in the macOS display link; draglet

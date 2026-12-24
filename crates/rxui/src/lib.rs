@@ -151,6 +151,8 @@ mod accessibility;
 mod animation;
 #[cfg(feature = "layout")]
 mod appearance;
+#[cfg(all(feature = "rendering", feature = "tasks"))]
+mod application_error;
 #[cfg(feature = "layout")]
 mod commands;
 mod context;
@@ -246,6 +248,8 @@ pub use anchors::{AnchorBounds, AnchorHandle};
 pub use animation::{Animated, Easing, Interpolate, Spring, ThemeMotion, Transition};
 #[cfg(feature = "layout")]
 pub use appearance::{ColorScheme, SystemPreferences, ThemeMode, ThemeSet};
+#[cfg(all(feature = "rendering", feature = "tasks"))]
+pub use application_error::ApplicationError;
 #[cfg(feature = "layout")]
 pub use commands::{
     Command, CommandAction, CommandId, CommandInfo, CommandRegistration, CommandStatus, KeyChord,
@@ -319,8 +323,8 @@ pub use listener::{Dispatch, Listener};
 pub use menus::{Menu, MenuBar, MenuItem, NativeMenuRole};
 #[cfg(feature = "native")]
 pub use native::{
-    Application, ApplicationError, ApplicationWakeHandle, Attention, GraphicsPrepareContext,
-    PointerLock, PointerLockState, WindowHandle, WindowId, WindowOptions,
+    Application, ApplicationWakeHandle, Attention, GraphicsPrepareContext, PointerLock,
+    PointerLockState, WindowHandle, WindowId, WindowOptions,
 };
 #[cfg(feature = "native")]
 pub use native::{FileDropEvent, WindowGeometry, WindowInput, WindowInputResult};
@@ -439,6 +443,8 @@ pub use native::{DesktopError, DesktopResult};
 /// Common declarative application imports.
 #[cfg(feature = "layout")]
 pub mod prelude {
+    #[cfg(all(feature = "rendering", feature = "tasks"))]
+    pub use crate::ApplicationError;
     pub use crate::{
         AccessibilityHandle, BoxShadow, ButtonVariant, Checked, ClickEvent, Context, Cursor,
         DragEndEvent, DragEvent, DragLeaveEvent, DragStartEvent, Elevation, Entity, FocusEvent,
@@ -460,8 +466,8 @@ pub mod prelude {
     pub use crate::{Animated, Easing, Interpolate, Spring, Transition};
     #[cfg(feature = "native")]
     pub use crate::{
-        Application, ApplicationError, ApplicationWakeHandle, Attention, CloseResponse,
-        FileDropEvent, PointerLock, PointerLockState, WindowGeometry, WindowHandle, WindowOptions,
+        Application, ApplicationWakeHandle, Attention, CloseResponse, FileDropEvent, PointerLock,
+        PointerLockState, WindowGeometry, WindowHandle, WindowOptions,
     };
     pub use crate::{
         Axis, RangeInfo, ResizeEvent, ResizePhase, ScrollArea, ScrollAxes, ScrollBehavior,

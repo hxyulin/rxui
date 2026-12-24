@@ -1,19 +1,18 @@
 //! The `wasm32` canvas host: WebGPU surface, DOM listeners and frame scheduling.
 use super::{
-    buffer_size, composing, css_cursor,
+    Recovery, buffer_size, command_edit, composing, css_cursor,
     field::{Field, Holder, Mode, TextFocus},
-    logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button,
-    services::{Services, read_clipboard_text},
-    standard_shortcut, text_edit,
+    logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button, route_key,
+    services::{Services, read_text},
     theme::Themes,
     wheel_delta,
 };
 use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
-    AppContext, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId, Entity, KeyEvent,
-    KeyboardKey, Modifiers, PinchPhase, PointerButton, PointerButtons, PointerEvent, Runtime,
-    SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme, ThemeColor, Ui, UiError,
-    UiPainter, View,
+    AppContext, ApplicationError, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId,
+    Entity, InputResult, KeyEvent, Modifiers, PinchPhase, PointerButton, PointerButtons,
+    PointerEvent, Runtime, SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme,
+    ThemeColor, Ui, UiError, UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -32,9 +31,6 @@ use web_sys::{
 
 /// Longest run of task results before frames and input get their turn, as natively.
 const TASK_BUDGET: Duration = Duration::from_millis(4);
-/// Waits between attempts to get a new graphics device; each one doubles.
-const RECOVERY_FIRST: Duration = Duration::from_millis(500);
-const RECOVERY_LAST: Duration = Duration::from_secs(30);
 /// Half of the caret blink period.
 const BLINK_MS: f64 = 500.;
 /// Presses this close in time and distance on one element count as a multi-click.
@@ -62,7 +58,18 @@ const EVENTS: [&str; 18] = [
 ];
 
 /// Events of the hidden text field that the canvas gets too while it has focus.
-const FIELD_KEYS: [&str; 7] = ["keydown", "keyup", "focus", "blur", "copy", "cut", "paste"];
+const FIELD_KEYS: [&str; 10] = [
+    "keydown",
+    "keyup",
+    "focus",
+    "blur",
+    "copy",
+    "cut",
+    "paste",
+    "beforecopy",
+    "beforecut",
+    "beforepaste",
+];
 /// Events that edit text through the hidden field.
 const FIELD_EDITS: [&str; 5] = [
     "compositionstart",
@@ -94,10 +101,8 @@ pub enum WebError {
     Tasks(SpawnError),
     /// The host is already running a listener, an update or a frame.
     Busy,
-    /// No canvas host runs this application.
-    NoHost,
-    /// The clipboard is missing, empty or refused by the browser.
-    Clipboard(String),
+    /// A request through the application's context failed.
+    Application(ApplicationError),
     /// A DOM call failed.
     Dom(String),
 }
@@ -117,8 +122,7 @@ impl fmt::Display for WebError {
             Self::Effects(error) => write!(f, "{error}"),
             Self::Tasks(error) => write!(f, "{error}"),
             Self::Busy => f.write_str("the canvas host is already running a callback"),
-            Self::NoHost => f.write_str("no canvas host runs this application"),
-            Self::Clipboard(message) => write!(f, "clipboard: {message}"),
+            Self::Application(error) => write!(f, "{error}"),
             Self::Dom(message) => write!(f, "DOM call failed: {message}"),
         }
     }
@@ -137,6 +141,11 @@ impl From<EffectCycle> for WebError {
 impl From<SpawnError> for WebError {
     fn from(error: SpawnError) -> Self {
         Self::Tasks(error)
+    }
+}
+impl From<ApplicationError> for WebError {
+    fn from(error: ApplicationError) -> Self {
+        Self::Application(error)
     }
 }
 impl From<JsValue> for WebError {
@@ -297,6 +306,7 @@ impl WebCanvas {
                 painter: gpu.painter,
                 target: gpu.target,
                 graphics: gpu.graphics,
+                first_frame: None,
                 surface_lost: false,
                 logical: [0.; 2],
                 scale: 1.,
@@ -313,13 +323,16 @@ impl WebCanvas {
             frame: Cell::new(None),
             timer: Cell::new(None),
             capture: Cell::new(None),
+            late_focus: Cell::new(None),
             callbacks: RefCell::new(None),
             claimed: RefCell::new(Claimed::default()),
             signal,
             fonts: self.fonts,
             backend,
             context_lost: Cell::new(false),
+            parked: Cell::new(false),
             recovering: Cell::new(false),
+            recovery: RefCell::default(),
         });
         host.attach()?;
         host.listen(signals);
@@ -371,10 +384,10 @@ impl<T: View> WebApp<T> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::Busy`] inside a view listener, and [`WebError::Ui`]
-    /// for an invalid theme.
+    /// Returns [`WebError::Busy`] inside a view listener, and
+    /// [`WebError::Application`] for an invalid theme.
     pub fn set_theme(&self, theme: Theme) -> Result<(), WebError> {
-        self.update(|cx| cx.set_theme(theme))?
+        Ok(self.update(|cx| cx.set_theme(theme))??)
     }
     /// Schedules one frame, for content RXUI cannot observe, such as new pixels
     /// in an application texture.
@@ -398,8 +411,8 @@ struct Callbacks {
     /// Held for `observer`, which calls it.
     _resize: TimerCallback,
     observer: ResizeObserver,
-    /// Listeners added so far. `Drop` removes exactly these.
-    events: Vec<(EventTarget, &'static str, EventCallback)>,
+    /// Listeners added so far, and whether they capture. `Drop` removes exactly these.
+    events: Vec<(EventTarget, &'static str, EventCallback, bool)>,
 }
 
 /// Canvas attributes the host changed, and the inline values they replaced.
@@ -447,6 +460,9 @@ struct Host {
     timer: Cell<Option<(i32, f64)>>,
     /// Pointer id the canvas captured on the last primary press.
     capture: Cell<Option<i32>>,
+    /// The page's focus came or went while the view was in use, as when a listener focuses
+    /// a page element. Holds whether it went.
+    late_focus: Cell<Option<bool>>,
     callbacks: RefCell<Option<Callbacks>>,
     claimed: RefCell<Claimed>,
     /// Asks [`Host::listen`] for a turn.
@@ -457,7 +473,10 @@ struct Host {
     backend: wgpu::Backends,
     /// The browser took the WebGL2 context away and has not given it back.
     context_lost: Cell<bool>,
+    /// Recovery has stopped until the browser gives the context back.
+    parked: Cell<bool>,
     recovering: Cell<bool>,
+    recovery: RefCell<Recovery>,
     /// `performance.now()` at mount; the origin of the frame clock.
     started: f64,
     mac: bool,
@@ -538,6 +557,8 @@ struct State {
     painter: UiPainter,
     target: RenderTarget<'static>,
     graphics: GraphicsContext,
+    /// Frame-clock milliseconds of the first frame of this device.
+    first_frame: Option<f64>,
     /// The canvas gave no texture and needs a new surface.
     surface_lost: bool,
     /// Canvas size in CSS pixels.
@@ -573,7 +594,7 @@ struct Schedule {
 fn now(window: &Window) -> f64 {
     window.performance().map_or(0., |p| p.now())
 }
-pub(super) fn report(error: &WebError) {
+pub(super) fn report(error: &dyn fmt::Display) {
     console::error_1(&format!("rxui: {error}").into());
 }
 fn modifiers(shift: bool, control: bool, alt: bool, meta: bool) -> Modifiers {
@@ -639,20 +660,24 @@ impl Host {
             if let Ok(mut state) = host.state.try_borrow_mut() {
                 state.surface_lost = true;
             }
+            // Now, because how long the device has drawn sets the wait.
+            host.recover();
         })?;
         self.on(&self.canvas, "webglcontextrestored", |host, _| {
             host.context_lost.set(false);
-            host.recover();
+            if host.parked.take() {
+                host.retry_gpu(Duration::ZERO);
+            }
         })?;
         for name in FIELD_KEYS {
-            self.on(&self.field.input, name, move |host, event| {
+            self.on_field(name, move |host, event| {
                 if let Err(error) = host.event(name, event) {
                     report(&error);
                 }
             })?;
         }
         for name in FIELD_EDITS {
-            self.on(&self.field.input, name, move |host, event| {
+            self.on_field(name, move |host, event| {
                 if let Some(edit) = host.field.edit(name, event)
                     && let Err(error) = host.edit(edit)
                 {
@@ -670,6 +695,10 @@ impl Host {
         if let Some(callbacks) = self.callbacks.borrow().as_ref() {
             callbacks.observer.observe(&self.canvas);
         }
+        // A canvas that already has the focus gets no event for it.
+        if self.canvas.matches(":focus")? {
+            self.field.holder.set(Holder::Canvas);
+        }
         Ok(())
     }
     /// Adds a listener that `Drop` removes.
@@ -677,6 +706,23 @@ impl Host {
         &self,
         target: &EventTarget,
         name: &'static str,
+        run: impl Fn(&Self, &Event) + 'static,
+    ) -> Result<(), WebError> {
+        self.listen_to(target, name, false, run)
+    }
+    /// Listens to the hidden input, whichever it is. Focus events only capture.
+    fn on_field(
+        &self,
+        name: &'static str,
+        run: impl Fn(&Self, &Event) + 'static,
+    ) -> Result<(), WebError> {
+        self.listen_to(&self.field.frame, name, true, run)
+    }
+    fn listen_to(
+        &self,
+        target: &EventTarget,
+        name: &'static str,
+        capture: bool,
         run: impl Fn(&Self, &Event) + 'static,
     ) -> Result<(), WebError> {
         let host = self.this.clone();
@@ -688,13 +734,16 @@ impl Host {
         // Wheel and touch defaults can only be cancelled by non-passive listeners.
         let options = AddEventListenerOptions::new();
         options.set_passive(false);
+        options.set_capture(capture);
         target.add_event_listener_with_callback_and_add_event_listener_options(
             name,
             callback.as_ref().unchecked_ref(),
             &options,
         )?;
         if let Some(callbacks) = self.callbacks.borrow_mut().as_mut() {
-            callbacks.events.push((target.clone(), name, callback));
+            callbacks
+                .events
+                .push((target.clone(), name, callback, capture));
         }
         Ok(())
     }
@@ -736,19 +785,34 @@ impl Host {
     /// Starts to replace a lost device or surface. The view keeps its state and takes input,
     /// and the canvas shows the next frame once the browser provides a device again.
     fn recover(&self) {
-        let lost = self.state.try_borrow().is_ok_and(|state| state.lost());
-        // `webglcontextrestored` calls this again.
-        if !lost || self.context_lost.get() || self.recovering.replace(true) {
+        let Ok(state) = self.state.try_borrow() else {
+            return;
+        };
+        if !state.lost() || self.recovering.replace(true) {
             return;
         }
+        let drew = state
+            .first_frame
+            .map(|at| Duration::from_secs_f64((self.elapsed_ms() - at).max(0.) / 1000.));
+        drop(state);
+        let mut recovery = self.recovery.borrow_mut();
+        let wait = recovery.next(drew);
+        if !wait.is_zero() && recovery.report() {
+            report(&"the graphics device was lost again, so the next attempts wait longer");
+        }
+        drop(recovery);
+        self.retry_gpu(wait);
+    }
+    /// Tries for a new device after `wait`, and again until there is one.
+    fn retry_gpu(&self, mut wait: Duration) {
         let weak = self.this.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let mut wait = Duration::ZERO;
             loop {
                 sleep(wait).await;
                 let Some(host) = weak.upgrade() else { return };
                 if host.context_lost.get() {
-                    host.recovering.set(false);
+                    // Nothing works before `webglcontextrestored`, which goes on from here.
+                    host.parked.set(true);
                     return;
                 }
                 let (canvas, fonts) = (host.canvas.clone(), host.fonts.clone());
@@ -768,11 +832,12 @@ impl Host {
                         return;
                     }
                     Err(error) => {
-                        if wait.is_zero() {
+                        // After a crash the browser may have no adapter for a while.
+                        let mut recovery = host.recovery.borrow_mut();
+                        if recovery.report() {
                             report(&error);
                         }
-                        // After a crash the browser may have no adapter for a while.
-                        wait = (wait * 2).clamp(RECOVERY_FIRST, RECOVERY_LAST);
+                        wait = recovery.next(None);
                     }
                 }
             }
@@ -826,7 +891,7 @@ impl Host {
             .request_animation_frame(callbacks.frame.as_ref().unchecked_ref())
         {
             Ok(handle) => self.frame.set(Some(handle)),
-            Err(error) => report(&error.into()),
+            Err(error) => report(&WebError::from(error)),
         }
     }
     /// Keeps one timer armed for the earliest wakeup.
@@ -855,10 +920,30 @@ impl Host {
                 delay,
             ) {
             Ok(handle) => self.timer.set(Some((handle, deadline))),
-            Err(error) => report(&error.into()),
+            Err(error) => report(&WebError::from(error)),
         }
     }
+    /// Applies what the view needs from the page, and focus changes that had to wait for the
+    /// view. Call it whenever the state has been used and is free again.
     fn after_input(&self, schedule: Result<Schedule, WebError>) -> Result<(), WebError> {
+        let applied = self.apply(schedule);
+        let Some(left) = self.late_focus.take() else {
+            return applied;
+        };
+        let mut state = self.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+        let mut changed = false;
+        if left {
+            self.release_capture();
+            changed |= state.deactivate()?;
+        }
+        changed |= state
+            .ui
+            .set_active(self.field.holder.get() != Holder::Nothing);
+        let schedule = state.finish_input(changed);
+        drop(state);
+        applied.and(self.apply(schedule))
+    }
+    fn apply(&self, schedule: Result<Schedule, WebError>) -> Result<(), WebError> {
         let schedule = schedule?;
         if let Some(cursor) = schedule.cursor {
             self.canvas.style().set_property("cursor", cursor)?;
@@ -902,7 +987,7 @@ impl Host {
         }
         let touch = name.starts_with("pointer")
             && event.unchecked_ref::<DomPointerEvent>().pointer_type() == "touch";
-        let on_field = event.target().as_deref() == Some(self.field.input.as_ref());
+        let on_field = event.target().as_deref() == Some(self.field.input().as_ref());
         match name {
             "pointerdown" => {
                 self.field.touching.set(touch);
@@ -937,21 +1022,32 @@ impl Host {
             return Ok(());
         }
         let Ok(mut state) = self.state.try_borrow_mut() else {
+            if matches!(name, "focus" | "blur") {
+                let left = name == "blur" || self.late_focus.get() == Some(true);
+                self.late_focus.set(Some(left));
+                return Ok(());
+            }
             return Err(WebError::Busy);
         };
         let time = self.elapsed_ms();
         let mut tapped_text = false;
+        let used = |used| InputResult {
+            changed: used,
+            default_prevented: used,
+        };
         let handled = if needs_geometry(name) {
             state.prepare_input().and_then(|ready| match name {
                 // A release that cannot be routed ends the gesture without
                 // activating anything.
                 "pointerup" if !ready => {
                     self.release_capture();
-                    state.cancel_pointer()
+                    state.cancel_pointer().map(used)
                 }
-                _ if !ready => Ok(false),
-                "wheel" => state.wheel(event.unchecked_ref()),
-                "copy" | "cut" | "paste" => state.transfer(name, event.unchecked_ref(), time),
+                _ if !ready => Ok(used(false)),
+                "wheel" => state.wheel(event.unchecked_ref()).map(used),
+                "copy" | "cut" | "paste" => {
+                    state.transfer(name, event.unchecked_ref(), time).map(used)
+                }
                 "keydown" | "keyup" => {
                     state.key(event.unchecked_ref(), name == "keydown", self.mac, time)
                 }
@@ -973,7 +1069,7 @@ impl Host {
                             && target.is_some()
                             && target == state.ui.focused_element();
                     }
-                    state.pointer(name, pointer, time)
+                    state.pointer(name, pointer, time).map(used)
                 }
             })
         } else {
@@ -991,12 +1087,12 @@ impl Host {
                 }
                 _ => Ok(false),
             }
+            .map(used)
         };
-        let changed = matches!(handled, Ok(true));
         let schedule = handled.and_then(|handled| {
             // What the view used must not also scroll the page or replace the clipboard.
             // The field never takes pasted text or gives up its own.
-            if (handled || on_field && matches!(name, "cut" | "paste"))
+            if (handled.default_prevented || on_field && matches!(name, "cut" | "paste"))
                 && matches!(
                     name,
                     "wheel" | "keydown" | "keyup" | "copy" | "cut" | "paste"
@@ -1004,7 +1100,7 @@ impl Host {
             {
                 event.prevent_default();
             }
-            state.finish_input(changed)
+            state.finish_input(handled.changed)
         });
         drop(state);
         self.after_input(schedule)?;
@@ -1042,13 +1138,19 @@ impl Host {
         };
         let time = self.elapsed_ms();
         if id == CommandId::of::<crate::standard_commands::Paste>() {
-            // The browser gives a menu no paste event, so this waits for the clipboard.
+            // The browser gives a menu no paste event, so this waits for the clipboard, and
+            // perhaps for the user's permission. The focus can move meanwhile.
+            let target = state.ui.focused_element();
             let host = self.this.clone();
+            let text = read_text();
             wasm_bindgen_futures::spawn_local(async move {
-                let text = read_clipboard_text().await;
+                let text = text.await;
                 let Some(host) = host.upgrade() else { return };
-                let pasted = text.and_then(|text| {
+                let pasted = text.map_err(WebError::from).and_then(|text| {
                     let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+                    if state.ui.focused_element() != target || !host.field.keeps_focus() {
+                        return Ok(());
+                    }
                     state.command_default(id, Some(text), time)?;
                     let schedule = state.finish_input(true);
                     drop(state);
@@ -1089,9 +1191,12 @@ impl Drop for Host {
         }
         if let Some(callbacks) = self.callbacks.get_mut().take() {
             callbacks.observer.disconnect();
-            for (target, name, callback) in &callbacks.events {
-                let _ = target
-                    .remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
+            for (target, name, callback, capture) in &callbacks.events {
+                let _ = target.remove_event_listener_with_callback_and_bool(
+                    name,
+                    callback.as_ref().unchecked_ref(),
+                    *capture,
+                );
             }
         }
     }
@@ -1106,6 +1211,7 @@ impl State {
         self.target = gpu.target;
         self.painter = gpu.painter;
         self.surface_lost = false;
+        self.first_frame = None;
         self.drawn = None;
         // The new painter has shaped no text yet.
         self.ui.invalidate_geometry();
@@ -1150,7 +1256,8 @@ impl State {
     fn schedule(&mut self, frame: bool) -> Result<Schedule, WebError> {
         let cursor = css_cursor(self.ui.cursor());
         // A caret nobody can see must not wake the page.
-        let caret = (!self.suspended && self.ui.has_text_focus()).then_some(self.blink_at);
+        let caret =
+            (!self.suspended && !self.lost() && self.ui.has_text_focus()).then_some(self.blink_at);
         let wake = next_wake(
             self.runtime
                 .next_wakeup()
@@ -1197,12 +1304,13 @@ impl State {
         } else {
             1.
         };
-        if self.lost() {
-            return self.schedule(false);
-        }
+        // Views and their timers go on without a device. Only drawing waits for one.
+        let lost = self.lost();
         let limit = self.graphics.device().limits().max_texture_dimension_2d;
         let [width, height] = buffer_size(css, scale, limit);
-        self.target.resize(width, height).map_err(UiError::from)?;
+        if !lost {
+            self.target.resize(width, height).map_err(UiError::from)?;
+        }
         if css != self.logical || scale != self.scale {
             self.logical = css;
             self.scale = scale;
@@ -1231,6 +1339,10 @@ impl State {
         self.text_focus = text_focus;
         self.ui
             .prepare(&mut self.runtime, self.logical, &mut self.painter)?;
+        if lost {
+            // The new device requests a frame, which continues any animation.
+            return self.schedule(false);
+        }
         let next = (self.ui.paint_revision(), [width, height]);
         if self.drawn == Some(next)
             && !self.painter.text_atlas_full(&self.ui)
@@ -1267,21 +1379,13 @@ impl State {
             })?;
         frame.finish().map_err(UiError::from)?;
         self.drawn = Some(next);
+        self.first_frame.get_or_insert(time);
         let again = self.runtime.animation_frame_requested()
             || self
                 .ui
                 .needs_prepare(&self.runtime)
                 .map_err(UiError::from)?;
         self.schedule(again)
-    }
-    /// Runs the view's handler of a standard command, or what the command does to the
-    /// focused text. Returns whether the browser should leave the shortcut alone.
-    fn command(&mut self, id: CommandId, time: f64) -> Result<bool, WebError> {
-        match self.ui.dispatch_command_id(&mut self.runtime, id)? {
-            CommandStatus::Unhandled => self.command_default(id, None, time)?,
-            _ => return Ok(true),
-        };
-        Ok(self.ui.has_text_focus() || self.ui.focused_text_client().is_some())
     }
     /// What a standard command does to the focused text, as in the native host. `pasted` is
     /// the clipboard text for Paste. Returns whether it did something.
@@ -1291,7 +1395,7 @@ impl State {
         pasted: Option<String>,
         time: f64,
     ) -> Result<bool, WebError> {
-        use crate::standard_commands::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+        use crate::standard_commands::{Copy, Cut};
         if !self.ui.native_command_info(id).is_some_and(|i| i.enabled) {
             return Ok(false);
         }
@@ -1304,19 +1408,11 @@ impl State {
                 return Ok(true);
             }
             TextInputEvent::Insert(String::new())
-        } else if id == CommandId::of::<Paste>() {
-            let Some(text) = pasted else {
-                return Ok(false);
-            };
-            TextInputEvent::Paste(text)
-        } else if id == CommandId::of::<Undo>() {
-            TextInputEvent::Undo
-        } else if id == CommandId::of::<Redo>() {
-            TextInputEvent::Redo
-        } else if id == CommandId::of::<SelectAll>() {
-            TextInputEvent::SelectAll
         } else {
-            return Ok(false);
+            match command_edit(id, pasted) {
+                Some(edit) => edit,
+                None => return Ok(false),
+            }
         };
         self.ui
             .native_text_input(&mut self.runtime, input, &mut self.painter)?;
@@ -1531,12 +1627,12 @@ impl State {
         pressed: bool,
         mac: bool,
         time: f64,
-    ) -> Result<bool, WebError> {
+    ) -> Result<InputResult, WebError> {
         // Keys of a composition, including the Enter or Escape that ends it, belong to
         // the input method and reach no listener, shortcut or control. Software keyboards
         // send the same code for every key; their edits arrive through the text field.
         if composing(event.is_composing(), event.key_code()) {
-            return Ok(false);
+            return Ok(InputResult::default());
         }
         let key = KeyEvent {
             key: logical_key(&event.key()),
@@ -1550,39 +1646,16 @@ impl State {
                 event.meta_key(),
             ),
         };
-        let result = self.ui.key(&mut self.runtime, key.clone())?;
-        let mut handled = result.changed || result.default_prevented;
-        if !pressed || result.default_prevented {
-            return Ok(handled);
+        let (result, caret) = route_key(
+            &mut self.ui,
+            &mut self.runtime,
+            &mut self.painter,
+            &key,
+            mac,
+        )?;
+        if caret {
+            self.show_caret(time);
         }
-        if key.key == KeyboardKey::Tab {
-            if !key.repeat {
-                handled |= self.ui.focus_next(key.modifiers.shift);
-            }
-        } else if let Some(id) = standard_shortcut(&key, mac) {
-            handled |= self.command(id, time)?;
-        } else if self.ui.has_text_focus() {
-            if let Some(input) = text_edit(&key, mac) {
-                self.ui
-                    .text_input(&mut self.runtime, input, &mut self.painter)?;
-                self.show_caret(time);
-                handled = true;
-            }
-        } else if self.ui.focused_text_client().is_some() {
-            let input = match text_edit(&key, mac) {
-                Some(input @ (TextInputEvent::Insert(_) | TextInputEvent::CancelComposition)) => {
-                    Some(input)
-                }
-                _ => None,
-            };
-            if let Some(input) = input {
-                self.ui
-                    .text_input(&mut self.runtime, input, &mut self.painter)?;
-                handled = true;
-            }
-        } else if !key.repeat && matches!(key.key, KeyboardKey::Enter | KeyboardKey::Space) {
-            handled |= self.ui.activate_focused(&mut self.runtime)?;
-        }
-        Ok(handled)
+        Ok(result)
     }
 }

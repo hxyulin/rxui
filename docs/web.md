@@ -60,7 +60,7 @@ result wakes the page and draws a frame if it changed something.
   unchanged.
 - `cx.spawn_local` takes any future. Use it for one that holds a JavaScript value, such as
   a `fetch` through `wasm_bindgen_futures::JsFuture`, because those are not `Send`. The
-  desktop `Application` does not install an executor for it.
+  desktop `Application` runs these futures too, on its UI thread.
 - `cx.spawn_blocking` runs the job in a later turn of the event loop. The page cannot draw
   or take input until the job ends, so split long work or make it a future. A job that
   waits for another thread never ends, and `std::fs` and `std::net` return errors.
@@ -74,13 +74,13 @@ input or frames.
 ## Input methods and software keyboards
 
 Browsers offer these only to an element that edits text. The host therefore adds a hidden
-`<input>` after the canvas and gives it the page's focus while text in the view has the
+`<input>` after the canvas, inside a `<span>` without a box, and gives it the page's focus while text in the view has the
 view's focus. Otherwise the canvas has the focus. Consequences for the page:
 
 - `document.activeElement` can be that `<input>`, and `:focus` then does not match the
   canvas. Key events come from the element with focus and bubble from there.
 - The host moves focus between the two only while one of them has it, so it never takes focus
-  from the rest of the page. Unmounting removes the `<input>`.
+  from the rest of the page. Unmounting removes the `<span>`.
 - A press on the canvas cancels the browser's `mousedown` default, which would move the
   focus back.
 
@@ -93,6 +93,7 @@ A tap on a text input opens the software keyboard, and a second tap opens it aga
 user closed it. Edits of software keyboards arrive as edits, not as keys, so key listeners
 may not see them. Selectable labels and read-only inputs open no keyboard. For a password
 input the element has `type="password"`, and the browser may remark on that in its console.
+A password manager can fill that control while it has the focus, and no other one.
 
 ## Clipboard
 
@@ -109,14 +110,14 @@ text. These need no permission.
 | Call | When it can fail |
 | --- | --- |
 | `cx.write_clipboard_text` in a `Copy` or `Cut` handler started by the shortcut | Never |
-| `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text |
+| `cx.read_clipboard_text` in a `Paste` handler started by the shortcut | The clipboard has no text. The default paste then changes nothing. |
 | `cx.write_clipboard_text` elsewhere, and Copy or Cut in one of the view's own menus | Without a click or key press just before it, or outside HTTPS and localhost |
 | `cx.read_clipboard_text` elsewhere | Always, because a browser makes the page wait |
-| `web::read_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, and when the user refuses. Browsers may ask first. |
+| `cx.request_clipboard_text().await`, and Paste in one of the view's own menus | As for writing, without text, and when the user refuses. Browsers may ask first. |
 
 A browser reports a refused write only later. `cx.write_clipboard_text` returns `Ok` then,
-and the host writes the refusal to `console.error`. Start `read_clipboard_text` with
-`cx.spawn_local`, because its future is not `Send`.
+and the host writes the refusal to `console.error`. Run the future of
+`cx.request_clipboard_text` with `cx.spawn_local`, because it is not `Send`.
 
 A keymap that binds the platform's paste shortcut to `Paste` itself runs the handler before
 the browser sends the event, so the text is not there yet. Leave copy, cut and paste out of
@@ -132,7 +133,22 @@ The view starts in `ThemeMode::System`: it follows `prefers-color-scheme`,
 Views change it as on the desktop, with `cx.set_theme`, `cx.set_theme_mode` and
 `cx.set_theme_set`, and read it with `cx.theme`, `cx.theme_mode` and
 `cx.system_preferences`. A theme from `cx.set_theme` stays until `cx.set_theme_mode`. These
-methods return `WebError` here and `ApplicationError` on the desktop.
+methods and the clipboard ones return `ApplicationError`, as on the desktop.
+
+## One application for the desktop and the browser
+
+A view that uses tasks, `rxui::sleep`, the clipboard and the theme needs no `cfg`. The
+[`portable`](../crates/rxui/examples/portable/view.rs) example is one, and
+[its `main.rs`](../crates/rxui/examples/portable/main.rs) starts a host for each platform.
+CI compiles it for both.
+
+`ApplicationError` is the error of the context methods in both hosts and needs no `native`
+feature. `WebError` covers what only a canvas has: mounting, drawing and calls through
+`WebApp`. A failed context method becomes `WebError::Application` there.
+
+For a paste button, use `cx.request_clipboard_text`, which works in both hosts.
+`cx.read_clipboard_text` works in a `Paste` handler in both, but at other times only on the
+desktop. See [clipboard](#clipboard).
 
 ## Running the example
 
@@ -157,7 +173,9 @@ python3 -m http.server --directory target/web_canvas --bind 127.0.0.1 8000
 ```
 
 Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled. Build with
-`--features webgl` instead of `--features web` for browsers without it.
+`--features webgl` instead of `--features web` for browsers without it. For the `portable`
+example, build and convert `portable` instead and add `--out-name web_canvas` to
+`wasm-bindgen`, because the page loads that name.
 For deployment outside localhost, serve the page over HTTPS.
 
 The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,
@@ -206,7 +224,7 @@ These limits remain with WebGL2:
 | --- | --- |
 | Rendering | WebGPU, or WebGL2 with the `webgl` feature, through `rxui-draw`'s managed surface. Colors are sRGB in both. The clear color is the theme background. |
 | Size and scale | The CSS size and `devicePixelRatio` are read each frame. A `ResizeObserver` and the window `resize` event request that frame. The buffer is clamped to the device's texture limit. |
-| Device loss | The host requests a new device, builds its surface and painter again and draws. The view keeps its state and takes input meanwhile. While the browser has no device, the host tries again after 0.5 s, then waits twice as long each time, up to 30 s. The first failure goes to `console.error`. Custom painters start with a new state, as `UiPainter` owns it. The canvas stays with WebGPU or WebGL2 as chosen at mount. With WebGL2 the host waits until the browser restores the context; it then deletes the old objects, for which browsers log warnings once. |
+| Device loss | The host requests a new device, builds its surface and painter again and draws. The view keeps its state and takes input meanwhile. If the browser has no device, or the new one is lost before it has drawn for 5 s, the host tries again after 0.5 s, then waits twice as long each time, up to 30 s. The first of these failures goes to `console.error`. Custom painters start with a new state, as `UiPainter` owns it. The canvas stays with WebGPU or WebGL2 as chosen at mount. With WebGL2 the host also waits until the browser restores the context; it then deletes the old objects, for which browsers log warnings once. |
 | Redraw on demand | One `requestAnimationFrame` per change. An idle page requests none. Animations request frames until they settle. |
 | Collapsed canvas | A drawing buffer with a zero side draws nothing and routes no pointer, wheel or key input. That includes a nonzero CSS size that rounds to zero device pixels. Blur and pointer cancellation still apply, and a pointer release cancels the gesture without activating anything. The caret blink stops and restarts with the caret shown when the canvas has pixels again. |
 | Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and, while the canvas has pixels, the 500 ms caret blink. |
@@ -214,7 +232,7 @@ These limits remain with WebGL2:
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
 | Pinch | A wheel event with Ctrl, which is how browsers report a trackpad pinch, goes to an `on_pinch` listener under the pointer. Without one it is a wheel event with Ctrl. One event zooms by 28% at most, because a mouse wheel with Ctrl looks the same. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
-| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Handled keys do not reach the browser. Keys of an input method composition reach none of these. |
+| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Keys that did something in the view do not reach the browser. A key listener that only runs does not count; it calls `prevent_default` to keep a key, such as an arrow or Space that would scroll the page. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Input methods | Composition with preedit, and software keyboards. See [input methods](#input-methods-and-software-keyboards). |
 | Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
@@ -253,6 +271,23 @@ own work and the GPU.
 
 Headless Chromium runs at 60 Hz, and no animation frame came late. An idle page drew none in
 1.5 s.
+
+## Checking the host in a browser
+
+```sh
+npm test --prefix crates/rxui/tests/browser
+```
+
+This builds a [page](../crates/rxui/tests/browser/page.rs) with the `webgl` feature, drives it
+in headless Chromium with a [script](../crates/rxui/tests/browser/check.mjs) and compares the
+state of the view. It covers tasks, the clipboard, composition, focus, the theme, and lost
+devices with WebGPU and WebGL2. An unexpected error in the console fails it too. CI runs the
+same command on Linux.
+
+It needs Node.js 20 or later and the `wasm32-unknown-unknown` target. The first run downloads
+the pinned `playwright-core` with its Chromium, and installs the matching `wasm-bindgen` under
+`target/web-tools`. Chromium draws with SwiftShader, so no GPU is needed, and real graphics
+drivers stay untested.
 
 ## Tested browsers
 

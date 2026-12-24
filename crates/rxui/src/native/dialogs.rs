@@ -25,7 +25,7 @@ impl fmt::Display for DialogError {
         }
     }
 }
-impl Error for DialogError {}
+impl std::error::Error for DialogError {}
 /// Native dialog completion, separate from request validation errors.
 pub type DialogResult<T> = Result<T, DialogError>;
 const RUNNING: u8 = 0;

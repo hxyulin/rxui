@@ -446,7 +446,7 @@ const CONSUMED: InputResult = InputResult {
     default_prevented: true,
 };
 
-#[cfg(any(feature = "native", all(feature = "web", target_arch = "wasm32")))]
+#[cfg(any(feature = "native", feature = "web"))]
 impl Ui {
     pub(crate) fn native_command_info(&self, id: CommandId) -> Option<CommandInfo> {
         let mut info = self.declared_command_info(id)?;
