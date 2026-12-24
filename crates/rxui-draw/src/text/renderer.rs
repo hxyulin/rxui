@@ -320,15 +320,17 @@ pub struct TextRendererStats {
     pub cache_misses: u64,
     /// Atlas upload payload bytes, excluding implicit texture initialization.
     pub uploaded_bytes: u64,
-    /// Glyph geometry payload bytes uploaded during preparation, excluding allocation padding.
+    /// Glyph geometry payload bytes made during preparation, excluding allocation padding.
     pub geometry_bytes: u64,
-    /// New glyph geometry buffer allocations. Empty preparations allocate nothing.
+    /// New glyph geometry buffer allocations. Empty and short texts have no buffer.
     pub geometry_buffer_allocations: u64,
     /// Geometry uploads that reused a buffer released by its last text/recording/completion owner.
     pub geometry_buffer_reuses: u64,
-    /// Recording-owned placement/color payload bytes, 48 per nonempty text draw.
+    /// Recording-owned payload bytes: 96 per glyph of a short text, which each draw uploads
+    /// again, and 48 of placement and color for a longer one.
     pub parameter_bytes: u64,
-    /// GPU draws recorded, one per consecutive atlas-page batch.
+    /// Batches drawn, one per consecutive atlas page of a text. Neighboring short texts can
+    /// share one GPU draw.
     pub draw_calls: u64,
     /// Live atlas page allocations, including recording and GPU completion leases.
     pub live_pages: usize,
@@ -541,10 +543,20 @@ struct Batch {
     page: Arc<Page>,
     range: Range<u32>,
 }
-/// Texts up to this size share buffers, so many changed labels upload in one write.
+/// Texts up to this size have no buffer. Every draw uploads their glyphs again, so that
+/// neighboring texts become one draw.
 const SMALL_TEXT_BYTES: u64 = 2 * 1024;
-/// A label that never changes keeps its whole shared buffer alive.
-const SHARED_GEOMETRY_BYTES: u64 = 8 * 1024;
+/// A pipeline and the color format, sample count and depth format it draws to.
+type RecentPipeline = (
+    (wgpu::TextureFormat, u32, Option<wgpu::TextureFormat>),
+    wgpu::RenderPipeline,
+);
+#[derive(Debug)]
+enum TextGlyphs {
+    Empty,
+    Small(Box<[[u8; 48]]>),
+    Buffer(GeometryBuffer, Range<u64>),
+}
 #[derive(Debug)]
 enum GeometryBuffer {
     Dedicated(Geometry),
@@ -562,23 +574,38 @@ impl std::ops::Deref for GeometryBuffer {
 
 #[derive(Debug)]
 struct PreparedData {
-    buffer: Option<GeometryBuffer>,
-    buffer_range: Range<u64>,
+    glyphs: TextGlyphs,
     batches: Vec<Batch>,
     raster_pipeline: bool,
     field_pipeline: bool,
     lease: Option<Arc<TextLease>>,
+}
+#[cfg(test)]
+impl PreparedData {
+    fn buffer(&self) -> Option<&GeometryBuffer> {
+        match &self.glyphs {
+            TextGlyphs::Buffer(buffer, _) => Some(buffer),
+            _ => None,
+        }
+    }
+    fn buffer_range(&self) -> Range<u64> {
+        match &self.glyphs {
+            TextGlyphs::Buffer(_, range) => range.clone(),
+            _ => 0..0,
+        }
+    }
 }
 // GPU completion callbacks require Send even on WebGPU, whose buffer/texture
 // handles are not Send. Retain only ownership tokens in the callback; wgpu owns
 // the actual resources referenced by recorded commands.
 #[derive(Debug)]
 struct TextLease {
-    _geometry: Option<Arc<()>>,
+    _geometry: Arc<()>,
     _pages: Vec<Arc<Allocation>>,
 }
 /// Immutable glyph geometry and atlas leases, independent of later preparation/cache clearing.
-/// Clones share GPU storage. Draws upload only a 48-byte placement/color record, not glyph geometry.
+/// Clones share storage. A draw uploads a 48-byte placement/color record. Texts of up to 42
+/// glyphs upload their glyphs too, so that neighboring ones become one GPU draw.
 #[derive(Clone, Debug)]
 pub struct PreparedText {
     graphics: GraphicsContext,
@@ -650,9 +677,12 @@ pub struct TextRenderer {
     options: TextRendererOptions,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    material: Material,
-    field_material: Material,
+    /// For coverage and distance fields, each for glyphs in a buffer of their own and for
+    /// [`TextGlyphs::Small`].
+    materials: [[Material; 2]; 2],
     pipelines: crate::pipelines::Pipelines,
+    /// The last pipeline of each material, without the cost of looking it up for every text.
+    recent: [[Option<RecentPipeline>; 2]; 2],
     generator: GlyphGenerator,
     preparation_epoch: Arc<()>,
     cache: HashMap<Key, Cached>,
@@ -662,8 +692,6 @@ pub struct TextRenderer {
     atlas_full: bool,
     stats: TextRendererStats,
     geometry_pool: Arc<Mutex<GeometryPool>>,
-    /// Receives the glyphs of small texts until it is full.
-    open_geometry: Option<Arc<Geometry>>,
     solid: Option<Arc<Page>>,
 }
 impl std::fmt::Debug for TextRenderer {
@@ -749,73 +777,54 @@ impl TextRenderer {
                     crate::clip::shader(g, include_str!("text.wgsl")).into(),
                 ),
             });
-        let layouts = [
-            VertexLayout {
-                stride: 48,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Uint32x4]
-                    .to_vec(),
-            },
-            VertexLayout {
-                stride: 0,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4]
-                    .to_vec(),
-            },
-            crate::clip::layout(6),
-        ];
-        let material = g.create_material(
-            options.pipeline.mesh(
-                MaterialOptions::new(&shader)
-                    .vertex_layouts(&layouts)
-                    .bind_group_layouts(&crate::clip::layouts(
-                        g,
-                        Some(&layout),
-                        &g.rounded_clip_layout(),
-                    ))
-                    .entry_points(
-                        "vertex_main",
-                        if options.pipeline.writes_attachment() {
-                            "fragment_covered"
-                        } else {
-                            "fragment_main"
-                        },
-                    ),
-            ),
-        );
-        let field_material = g.create_material(
-            options.pipeline.mesh(
-                MaterialOptions::new(&shader)
-                    .vertex_layouts(&layouts)
-                    .bind_group_layouts(&crate::clip::layouts(
-                        g,
-                        Some(&layout),
-                        &g.rounded_clip_layout(),
-                    ))
-                    .entry_points(
-                        "vertex_main",
-                        if options.pipeline.writes_attachment() {
-                            "fragment_mtsdf_covered"
-                        } else {
-                            "fragment_mtsdf"
-                        },
-                    ),
-            ),
-        );
+        let covered = options.pipeline.writes_attachment();
+        let material = |fragment, draw_stride| {
+            let layouts = [
+                VertexLayout {
+                    stride: 48,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Uint32x4]
+                        .to_vec(),
+                },
+                VertexLayout {
+                    stride: draw_stride,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4]
+                        .to_vec(),
+                },
+                crate::clip::layout(6),
+            ];
+            g.create_material(
+                options.pipeline.mesh(
+                    MaterialOptions::new(&shader)
+                        .vertex_layouts(&layouts)
+                        .bind_group_layouts(&crate::clip::layouts(
+                            g,
+                            Some(&layout),
+                            &g.rounded_clip_layout(),
+                        ))
+                        .entry_points("vertex_main", fragment),
+                ),
+            )
+        };
+        let materials = [
+            ["fragment_main", "fragment_covered"],
+            ["fragment_mtsdf", "fragment_mtsdf_covered"],
+        ]
+        .map(|fragments| [0, 48].map(|stride| material(fragments[usize::from(covered)], stride)));
         Self {
             graphics: g.clone(),
             options: options.clone(),
             layout,
             sampler,
-            material,
-            field_material,
+            materials,
             pipelines: Default::default(),
+            recent: Default::default(),
             generator: GlyphGenerator::new(options.page_size),
             preparation_epoch: Arc::new(()),
             cache: HashMap::new(),
             pages: Vec::new(),
             geometry_pool: Arc::default(),
-            open_geometry: None,
             solid: None,
             budget: Arc::new(Budget {
                 pages: AtomicUsize::new(0),
@@ -885,7 +894,6 @@ impl TextRenderer {
         self.generator = GlyphGenerator::new(self.options.page_size);
         self.preparation_epoch = Arc::new(());
         self.geometry_pool = Arc::default();
-        self.open_geometry = None;
     }
     fn pipeline(
         &mut self,
@@ -893,15 +901,19 @@ impl TextRenderer {
         sample_count: u32,
         depth_stencil: Option<wgpu::TextureFormat>,
         field: bool,
+        small: bool,
     ) -> Result<wgpu::RenderPipeline, Error> {
-        Ok(crate::pipelines::pipeline(
+        let target = (color, sample_count, depth_stencil);
+        let recent = &mut self.recent[usize::from(field)][usize::from(small)];
+        if let Some((last, pipeline)) = recent
+            && *last == target
+        {
+            return Ok(pipeline.clone());
+        }
+        let pipeline = crate::pipelines::pipeline(
             &self.graphics,
             &mut self.pipelines,
-            if field {
-                &self.field_material
-            } else {
-                &self.material
-            },
+            &self.materials[usize::from(field)][usize::from(small)],
             color,
             sample_count,
             depth_stencil,
@@ -911,18 +923,17 @@ impl TextRenderer {
             Error::UnsupportedMeshFormat { format } => Error::UnsupportedTextFormat { format },
             other => other,
         })?
-        .clone())
+        .clone();
+        *recent = Some((target, pipeline.clone()));
+        Ok(pipeline)
     }
     /// Prepares coverage and MTSDF pipelines without shaping or uploading glyphs.
     pub fn prepare(&mut self, format: &RenderFormat) -> Result<(), Error> {
         let color = format.single_color()?;
-        {
-            profiling::scope!("rxui_draw::prepare_coverage_text_pipeline");
-            self.pipeline(color, format.sample_count, format.depth_stencil, false)?;
-        }
-        {
-            profiling::scope!("rxui_draw::prepare_mtsdf_text_pipeline");
-            self.pipeline(color, format.sample_count, format.depth_stencil, true)?;
+        for (field, small) in [(false, false), (false, true), (true, false), (true, true)] {
+            profiling::scope!("rxui_draw::prepare_text_pipeline");
+            let (samples, depth) = (format.sample_count, format.depth_stencil);
+            self.pipeline(color, samples, depth, field, small)?;
         }
         Ok(())
     }
@@ -952,20 +963,8 @@ impl TextRenderer {
     ) -> Result<PreparedText, TextRenderError> {
         profiling::scope!("rxui_draw::prepare_text");
         let draft = self.prepare_geometry(layout, preparation.into(), None)?;
-        let bytes = draft.glyphs.len() as u64 * 48;
-        let shares = self.graphics.device().limits().max_buffer_size >= SHARED_GEOMETRY_BYTES;
-        if shares && (1..=SMALL_TEXT_BYTES).contains(&bytes) {
-            let (geometry, range) = self.append_geometry(&draft.glyphs);
-            return Ok(self.finish_text(
-                draft,
-                Some(GeometryBuffer::Shared(geometry)),
-                range,
-                false,
-            ));
-        }
-        let geometry = (!draft.glyphs.is_empty())
-            .then(|| GeometryBuffer::Dedicated(self.upload_geometry(&draft.glyphs)));
-        Ok(self.finish_text(draft, geometry, 0..bytes, false))
+        let glyphs = self.store_glyphs(&draft.glyphs);
+        Ok(self.finish_text(draft, glyphs, false))
     }
     /// Prepares layouts in input order, sharing geometry uploads for consecutive small texts.
     ///
@@ -1017,8 +1016,7 @@ impl TextRenderer {
                 let geometry = self.upload_geometry(&draft.glyphs);
                 result.push(self.finish_text(
                     draft,
-                    Some(GeometryBuffer::Dedicated(geometry)),
-                    0..bytes,
+                    TextGlyphs::Buffer(GeometryBuffer::Dedicated(geometry), 0..bytes),
                     true,
                 ));
                 continue;
@@ -1041,9 +1039,13 @@ impl TextRenderer {
     ) {
         let geometry = (!glyphs.is_empty()).then(|| Arc::new(self.upload_geometry(glyphs)));
         for (draft, range) in pending.drain(..) {
-            let buffer = (!range.is_empty())
-                .then(|| GeometryBuffer::Shared(geometry.as_ref().unwrap().clone()));
-            result.push(self.finish_text(draft, buffer, range, true));
+            let glyphs = if range.is_empty() {
+                TextGlyphs::Empty
+            } else {
+                let geometry = geometry.as_ref().unwrap().clone();
+                TextGlyphs::Buffer(GeometryBuffer::Shared(geometry), range)
+            };
+            result.push(self.finish_text(draft, glyphs, true));
         }
         glyphs.clear();
     }
@@ -1338,35 +1340,24 @@ impl TextRenderer {
                 ],
             })
     }
-    /// Adds a small text to the open buffer, which the first draw using it uploads.
-    fn append_geometry(&mut self, glyphs: &[GlyphData]) -> (Arc<Geometry>, Range<u64>) {
-        let bytes = bytemuck::cast_slice(glyphs);
-        self.stats.geometry_bytes += bytes.len() as u64;
-        if let Some(open) = &self.open_geometry
-            && let Some(range) = open.append(bytes)
-        {
-            return (open.clone(), range);
-        }
-        let (geometry, reused) = GeometryPool::open(
-            &self.geometry_pool,
-            &self.graphics,
-            "RXUI drawing prepared small texts",
-            wgpu::BufferUsages::VERTEX,
-            SHARED_GEOMETRY_BYTES,
-        );
-        self.count_geometry(reused);
-        let geometry = Arc::new(geometry);
-        self.open_geometry = Some(geometry.clone());
-        let range = geometry
-            .append(bytes)
-            .expect("small texts fit a new buffer");
-        (geometry, range)
-    }
     fn count_geometry(&mut self, reused: bool) {
         if reused {
             self.stats.geometry_buffer_reuses += 1;
         } else {
             self.stats.geometry_buffer_allocations += 1;
+        }
+    }
+    fn store_glyphs(&mut self, glyphs: &[GlyphData]) -> TextGlyphs {
+        let bytes = glyphs.len() as u64 * 48;
+        let pages = self.graphics.device().limits().max_buffer_size >= crate::uploads::PAGE_BYTES;
+        if glyphs.is_empty() {
+            TextGlyphs::Empty
+        } else if pages && bytes <= SMALL_TEXT_BYTES {
+            self.stats.geometry_bytes += bytes;
+            TextGlyphs::Small(bytemuck::cast_slice(glyphs).into())
+        } else {
+            let geometry = GeometryBuffer::Dedicated(self.upload_geometry(glyphs));
+            TextGlyphs::Buffer(geometry, 0..bytes)
         }
     }
     fn upload_geometry(&mut self, glyphs: &[GlyphData]) -> Geometry {
@@ -1381,31 +1372,28 @@ impl TextRenderer {
         self.stats.geometry_bytes += glyphs.len() as u64 * 48;
         geometry
     }
-    fn finish_text(
-        &self,
-        draft: TextDraft,
-        buffer: Option<GeometryBuffer>,
-        buffer_range: Range<u64>,
-        shared: bool,
-    ) -> PreparedText {
-        let glyph_count = (buffer_range.end - buffer_range.start) as usize / 48;
-        let lease = (!shared).then(|| {
-            Arc::new(TextLease {
-                _geometry: buffer.as_ref().map(|geometry| geometry.lease.clone()),
-                _pages: draft
-                    .batches
-                    .iter()
+    fn finish_text(&self, draft: TextDraft, glyphs: TextGlyphs, batched: bool) -> PreparedText {
+        let glyph_count = match &glyphs {
+            TextGlyphs::Empty => 0,
+            TextGlyphs::Small(glyphs) => glyphs.len(),
+            TextGlyphs::Buffer(_, range) => (range.end - range.start) as usize / 48,
+        };
+        // Other draws retain each part, which neighboring texts share.
+        let lease = match &glyphs {
+            TextGlyphs::Buffer(geometry, _) if !batched => Some(Arc::new(TextLease {
+                _geometry: geometry.lease.clone(),
+                _pages: (draft.batches.iter())
                     .map(|batch| batch.page.allocation.clone())
                     .collect(),
-            })
-        });
+            })),
+            _ => None,
+        };
         PreparedText {
             graphics: self.graphics.clone(),
             data: Arc::new(PreparedData {
                 raster_pipeline: draft.batches.iter().any(|b| b.page.kind != Kind::Mtsdf),
                 field_pipeline: draft.batches.iter().any(|b| b.page.kind == Kind::Mtsdf),
-                buffer,
-                buffer_range,
+                glyphs,
                 batches: draft.batches,
                 lease,
             }),
@@ -1451,9 +1439,11 @@ impl TextRenderer {
         }
         let parameters =
             draw_parameters(text.bounds, draw, pass.viewport_size(), mask_color_glyphs)?;
-        crate::pipelines::validate_aspects(pass, &self.material)?;
-        let Some(buffer) = &text.data.buffer else {
-            return Ok(());
+        crate::pipelines::validate_aspects(pass, &self.materials[0][0])?;
+        let small = match &text.data.glyphs {
+            TextGlyphs::Empty => return Ok(()),
+            TextGlyphs::Small(_) => true,
+            TextGlyphs::Buffer(..) => false,
         };
         let color = pass.single_color_format()?;
         // Validate/create every required variant before recording commands.
@@ -1463,6 +1453,7 @@ impl TextRenderer {
                 pass.sample_count(),
                 pass.depth_stencil_format(),
                 false,
+                small,
             )?)
         } else {
             None
@@ -1473,30 +1464,42 @@ impl TextRenderer {
                 pass.sample_count(),
                 pass.depth_stencil_format(),
                 true,
+                small,
             )?)
         } else {
             None
         };
-        let (draw_buffer, range) = pass.upload_instances(bytemuck::bytes_of(&parameters), 4);
-        self.stats.parameter_bytes += 48;
         // Keep both atlas and geometry immutable through recording and GPU completion.
         if let Some(lease) = &text.data.lease {
-            pass.retain_resource(lease.clone());
+            pass.retain_resource_ref(lease);
         } else {
             // Shared geometry needs one token per buffer, not one per label.
             // Atlas ownership stays specific to the text's actual page batches.
-            pass.retain_resource(buffer.lease.clone());
+            if let TextGlyphs::Buffer(geometry, _) = &text.data.glyphs {
+                pass.retain_resource_ref(&geometry.lease);
+            }
             for batch in &text.data.batches {
-                pass.retain_resource(batch.page.allocation.clone());
+                pass.retain_resource_ref(&batch.page.allocation);
             }
         }
-        buffer.send(self.graphics.queue());
         pass.apply_raster_state();
-        // Bind the whole geometry buffer so labels sharing it keep one binding;
-        // the text's offset into it moves to the first instance.
-        pass.set_vertex_buffer(0, &buffer.buffer, 0..buffer.buffer.size());
-        pass.set_vertex_buffer(1, &draw_buffer, range);
-        let base = (text.data.buffer_range.start / 48) as u32;
+        let base = match &text.data.glyphs {
+            TextGlyphs::Small(glyphs) => {
+                self.stats.parameter_bytes += glyphs.len() as u64 * 96;
+                pass.bind_text(glyphs, bytemuck::cast_ref(&parameters))
+            }
+            TextGlyphs::Buffer(geometry, glyphs) => {
+                self.stats.parameter_bytes += 48;
+                let (draw_buffer, range) =
+                    pass.upload_instances(bytemuck::bytes_of(&parameters), 4);
+                // Bind the whole geometry buffer so labels sharing it keep one binding;
+                // the text's offset into it moves to the first instance.
+                pass.set_vertex_buffer(0, &geometry.buffer, 0..geometry.buffer.size());
+                pass.set_vertex_buffer(1, &draw_buffer, range);
+                (glyphs.start / 48) as u32
+            }
+            TextGlyphs::Empty => unreachable!("returned above"),
+        };
         pass.bind_clip(2);
         pass.bind_rounded_clips();
         let mut previous = None;
@@ -1511,7 +1514,10 @@ impl TextRenderer {
                 previous = Some(field);
             }
             pass.set_bind_group(0, &batch.page.group, &[]);
-            pass.draw(0..6, base + batch.range.start..base + batch.range.end);
+            pass.draw_instances(
+                crate::pass::DrawGeometry::Vertices(0..6),
+                base + batch.range.start..base + batch.range.end,
+            );
             self.stats.draw_calls += 1;
         }
         Ok(())

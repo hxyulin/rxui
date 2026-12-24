@@ -337,6 +337,14 @@ struct Parts {
     /// Show this many values as cards in place of the charts. Each card is a container
     /// that drops its detail when narrow.
     cards: usize,
+    /// Show this many texts, each a view of its own.
+    cells: usize,
+}
+struct Cell(String);
+impl View for Cell {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        label(self.0.clone()).size(52., 20.)
+    }
 }
 struct Frame {
     time: u64,
@@ -362,6 +370,7 @@ struct Dashboard {
     console_scroll: ScrollHandle,
     frame_scroll: ScrollHandle,
     dock: DockTree,
+    cells: Vec<Entity<Cell>>,
 }
 impl Dashboard {
     fn new(parts: Parts, seconds: u64, span: u64) -> Self {
@@ -393,6 +402,7 @@ impl Dashboard {
             console_scroll: ScrollHandle::new(),
             frame_scroll: ScrollHandle::new(),
             dock,
+            cells: Vec::new(),
         };
         this.traces
             .resize_with(parts.charts * parts.traces, Shared::default);
@@ -759,6 +769,11 @@ impl View for Dashboard {
                 })),
             );
         }
+        if self.parts.cells > 0 {
+            root = root.child(column().padding(10.).gap(5.).children(
+                (self.cells.chunks(20)).map(|cells| row().gap(2.).children(cells.iter().cloned())),
+            ));
+        }
         if self.parts.charts > 0 {
             root = root.child(self.charts(cx));
         }
@@ -838,7 +853,12 @@ impl Bench {
             painter.fonts_mut().load_system_fonts();
         }
         let mut runtime = Runtime::new();
-        let root = runtime.update(|cx| cx.new(|_| dashboard));
+        let root = runtime.update(|cx| {
+            dashboard.cells = (0..dashboard.parts.cells)
+                .map(|i| cx.new(|_| Cell(format!("{i}.00"))))
+                .collect();
+            cx.new(|_| dashboard)
+        });
         let ui = Ui::new(&mut runtime, root.clone()).unwrap();
         let mut live = Live {
             runtime,
@@ -1027,6 +1047,22 @@ fn main() {
             live.tick(TICK)
         });
     }
+    // Grids of short texts, of which one or all change per frame.
+    for (name, cells, changing) in [("cells_400_one", 400, 1), ("cells_400_all", 400, 400)] {
+        let parts = Parts {
+            cells,
+            ..Parts::default()
+        };
+        bench.run(name, 120, Dashboard::new(parts, 0, SECOND), |live, i| {
+            let cells = (live.runtime).update(|cx| live.root.read(cx).cells.clone());
+            for n in 0..changing {
+                live.runtime.update(|cx| {
+                    let text = format!("{}.25", (i + n) % 1000);
+                    cells[(i + n) % cells.len()].update(cx, |cell, _| cell.0 = text)
+                });
+            }
+        });
+    }
     let logs = Parts {
         logs: true,
         ..Parts::default()
@@ -1068,6 +1104,7 @@ fn main() {
                 logs: true,
                 docked: true,
                 cards,
+                cells: 0,
             },
             10,
             2 * SECOND,

@@ -39,6 +39,8 @@ Raw data: [before](dashboard/before.csv), after [with charts](dashboard/after-se
 - `history_zoom`, `history_pan`: a long history that zooms or pans.
 - `crosshair`: a cursor moves over the charts.
 - `rows_*`: 100 or 1,000 values, of which a few or all change.
+- `cells_400_one`, `cells_400_all`: 400 labels, each a view of its own, of which one or
+  all change.
 - `logs_tail`, `logs_back`: a growing log, followed or scrolled back.
 - `workspace`: four charts, 32 changing values and a log in docked panels. `_burst`
   sends four batches of samples per frame. `_unchanged` redraws without new data.
@@ -165,6 +167,46 @@ A drawn frame still repaints the whole window. With `Trace` that takes 0.1 ms to
 and 0.1 ms to submit. Repainting only a part would need a copy of every window's content
 in GPU memory.
 
+## Small changes and memory, 2026-12-24
+
+A frame that changes one label still draws the whole window, so its cost depends on how
+cheaply everything else is drawn again. Three changes help:
+
+- Neighboring labels of up to 42 glyphs become one GPU draw.
+- Painting an element looks it up once instead of about ten times.
+- On GPUs that share memory with the CPU, such as those of Apple silicon, RXUI writes
+  vertices directly into buffers the GPU reads. Before, wgpu copied each upload with a
+  GPU command.
+
+CPU time per frame, as the lowest p50 of three interleaved runs of 400 frames, and
+instructions per frame:
+
+| Scenario | CPU before (ms) | CPU after (ms) | Instructions before (M) | After (M) |
+| --- | --- | --- | --- | --- |
+| `cells_400_one` | 0.26 | 0.17 | 6.4 | 3.8 |
+| `cells_400_all` | 0.53 | 0.44 | 12.7 | 10.1 |
+| `workspace_hover` | 0.89 | 0.84 | 23.5 | 21.4 |
+| `workspace` | 2.29 | 1.80 | 98.5 | 84.5 |
+
+184 frames from all scenarios have the same pixels before and after.
+
+The direct writes also save memory, because the Metal driver keeps about 130 MB for as
+long as an application copies uploads. The table has the memory footprint of a release
+build with a 1100×520 window at scale 2, from one run each:
+
+| Window | Before (MB) | After (MB) |
+| --- | --- | --- |
+| 400 labels, one changes 120 times per second | 402 | 267 |
+| 400 labels, all change 120 times per second | 403 | 268 |
+| Idle for 14 seconds | 65 | 48 |
+
+A window of the same size drawn with Metal alone takes 228 MB while it animates. Idle
+memory is lower because RXUI no longer keeps the shaping data of every installed font.
+All builds still reach about 410 MB for a moment while they start.
+
+`Trace` and `PointBuffer` still copy new samples, since the GPU can be reading the same
+buffer. An application that updates them on every frame does not save the 130 MB.
+
 ## What made the difference
 
 - Generic monospace text resolved its font again for every word by scanning every
@@ -173,8 +215,8 @@ in GPU memory.
   from 8.5–10.4 ms to 4.6–5.0 ms.
 - A list with a fixed row height was described again for each appended row. Logs gain
   most from this and the font change.
-- Changed labels each created their own buffer and staging copy. Small labels now share
-  a buffer and upload in one write.
+- Changed labels each created their own buffer and staging copy. Small labels now upload
+  in one write.
 - Round line joins use three triangles instead of eight.
 - `Trace` keeps reduced points on the GPU and uploads only new ones.
 

@@ -524,9 +524,7 @@ impl TextRenderer {
         }
         let draft =
             self.prepare_geometry(layout, upload.generated.preparation, Some(&upload.resolved))?;
-        let bytes = draft.glyphs.len() as u64 * 48;
-        let geometry = (!draft.glyphs.is_empty())
-            .then(|| GeometryBuffer::Dedicated(self.upload_geometry(&draft.glyphs)));
-        Ok(self.finish_text(draft, geometry, 0..bytes, false))
+        let glyphs = self.store_glyphs(&draft.glyphs);
+        Ok(self.finish_text(draft, glyphs, false))
     }
 }

@@ -525,7 +525,7 @@ fn warm_recording_reuses_resources_and_updates_have_queue_not_snapshot_semantics
                     .lock()
                     .unwrap()
                     .iter()
-                    .map(|(_, staging)| staging.uploaded.len())
+                    .map(|(_, staging)| staging.sent())
                     .sum::<usize>(),
                 160
             );

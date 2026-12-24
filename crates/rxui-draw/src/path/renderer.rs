@@ -652,7 +652,7 @@ mod tests {
                 assert!(pool.iter().all(|(b, _)| buffers.contains(b)));
                 assert_eq!(
                     pool.iter()
-                        .map(|(_, staging)| staging.uploaded.len())
+                        .map(|(_, staging)| staging.sent())
                         .sum::<usize>(),
                     draws.len() * 64
                 );
@@ -736,9 +736,7 @@ mod tests {
             assert_eq!(&bytes[(4 * 64 + 4) * 4..(4 * 64 + 5) * 4], &[255; 4]);
             assert_eq!(&bytes[(20 * 64 + 20) * 4..(20 * 64 + 21) * 4], &[0; 4]);
             // After completion the idle buffer is reused.
-            g.device()
-                .poll(wgpu::PollType::wait_indefinitely())
-                .unwrap();
+            GeometryPool::settle(&renderer.geometry_pool, &g);
             let again = renderer
                 .prepare_path(&square(8.), PathOptions::new())
                 .unwrap();

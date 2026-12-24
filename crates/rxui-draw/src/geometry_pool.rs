@@ -14,8 +14,15 @@ const MAX_POOLED_BUFFER: u64 = 64 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct GeometryPool {
-    buffers: Vec<(wgpu::Buffer, Weak<()>)>,
+    buffers: Vec<IdleBuffer>,
     bytes: u64,
+}
+#[derive(Debug)]
+struct IdleBuffer {
+    buffer: wgpu::Buffer,
+    lease: Weak<()>,
+    /// Set when a buffer that is written in place maps again: whether it has.
+    mapped: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Debug)]
@@ -23,9 +30,6 @@ pub(crate) struct Geometry {
     pub buffer: wgpu::Buffer,
     pub lease: Arc<()>,
     pool: Weak<Mutex<GeometryPool>>,
-    /// Bytes for the buffer that no draw has needed yet, and where they start.
-    unsent: Mutex<(u64, Vec<u8>)>,
-    has_unsent: AtomicBool,
 }
 
 impl Geometry {
@@ -34,33 +38,7 @@ impl Geometry {
             buffer,
             lease: Arc::new(()),
             pool: Arc::downgrade(pool),
-            unsent: Mutex::default(),
-            has_unsent: AtomicBool::new(false),
         }
-    }
-    /// Adds bytes after all earlier ones, or returns `None` when they do not fit.
-    /// Every draw must call [`Self::send`] first.
-    pub fn append(&self, bytes: &[u8]) -> Option<std::ops::Range<u64>> {
-        let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
-        let start = unsent.0 + unsent.1.len() as u64;
-        let end = start + bytes.len() as u64;
-        if end > self.buffer.size() {
-            return None;
-        }
-        unsent.1.extend_from_slice(bytes);
-        self.has_unsent.store(true, Ordering::Release);
-        Some(start..end)
-    }
-    /// Queues appended bytes in one write. Each queue write costs a staging buffer.
-    pub fn send(&self, queue: &wgpu::Queue) {
-        if !self.has_unsent.load(Ordering::Acquire) {
-            return;
-        }
-        let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
-        queue.write_buffer(&self.buffer, unsent.0, &unsent.1);
-        unsent.0 += unsent.1.len() as u64;
-        unsent.1.clear();
-        self.has_unsent.store(false, Ordering::Release);
     }
 }
 
@@ -75,9 +53,10 @@ impl GeometryPool {
         parts: &[&[u8]],
     ) -> (Geometry, bool) {
         let size = parts.iter().map(|part| part.len() as u64).sum::<u64>();
-        let reusable = Self::take(pool, size);
+        let in_place = graphics.writes_in_place();
+        let reusable = Self::take(pool, size, in_place);
         let reused = reusable.is_some();
-        let buffer = if let Some(buffer) = reusable {
+        let buffer = if !in_place && let Some(buffer) = reusable {
             let mut offset = 0;
             for part in parts {
                 graphics.queue().write_buffer(&buffer, offset, part);
@@ -92,11 +71,18 @@ impl GeometryPool {
                 size
             }
             .min(graphics.device().limits().max_buffer_size & !3);
-            let buffer = graphics.device().create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: capacity,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: true,
+            let write = if in_place {
+                wgpu::BufferUsages::MAP_WRITE
+            } else {
+                wgpu::BufferUsages::COPY_DST
+            };
+            let buffer = reusable.unwrap_or_else(|| {
+                graphics.device().create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: capacity,
+                    usage: usage | write,
+                    mapped_at_creation: true,
+                })
             });
             {
                 let mut mapped = buffer.slice(..).get_mapped_range_mut().unwrap();
@@ -113,39 +99,44 @@ impl GeometryPool {
         };
         (Geometry::new(buffer, pool), reused)
     }
-    /// An empty buffer of `size` bytes for [`Geometry::append`].
-    pub fn open(
-        pool: &Arc<Mutex<Self>>,
-        graphics: &GraphicsContext,
-        label: &'static str,
-        usage: wgpu::BufferUsages,
-        size: u64,
-    ) -> (Geometry, bool) {
-        let reusable = Self::take(pool, size);
-        let reused = reusable.is_some();
-        let buffer = reusable.unwrap_or_else(|| {
-            graphics.device().create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        });
-        (Geometry::new(buffer, pool), reused)
+    /// Waits until idle buffers can be written again.
+    #[cfg(test)]
+    pub fn settle(pool: &Mutex<Self>, graphics: &GraphicsContext) {
+        let poll = || (graphics.device()).poll(wgpu::PollType::wait_indefinitely());
+        poll().unwrap();
+        assert!(Self::take(pool, u64::MAX, graphics.writes_in_place()).is_none());
+        poll().unwrap();
     }
     /// Removes the smallest idle buffer that holds `size` bytes and no submission uses.
-    fn take(pool: &Mutex<Self>, size: u64) -> Option<wgpu::Buffer> {
+    /// It is mapped if it is written in place.
+    fn take(pool: &Mutex<Self>, size: u64, in_place: bool) -> Option<wgpu::Buffer> {
         let mut idle = pool.lock().unwrap_or_else(|e| e.into_inner());
-        let index = idle
-            .buffers
-            .iter()
-            .enumerate()
-            .filter(|(_, (b, lease))| b.size() >= size && lease.strong_count() == 0)
-            .min_by_key(|(_, (b, _))| b.size())
-            .map(|(i, _)| i)?;
-        let (buffer, _) = idle.buffers.swap_remove(index);
-        idle.bytes -= buffer.size();
-        Some(buffer)
+        let mut best: Option<(usize, u64)> = None;
+        for (index, entry) in idle.buffers.iter_mut().enumerate() {
+            if entry.lease.strong_count() > 0 {
+                continue;
+            }
+            if in_place {
+                let mapped = entry.mapped.get_or_insert_with(|| {
+                    let mapped = Arc::new(AtomicBool::new(false));
+                    let done = mapped.clone();
+                    (entry.buffer).map_async(wgpu::MapMode::Write, .., move |result| {
+                        done.store(result.is_ok(), Ordering::Release);
+                    });
+                    mapped
+                });
+                if !mapped.load(Ordering::Acquire) {
+                    continue;
+                }
+            }
+            let found = entry.buffer.size();
+            if found >= size && best.is_none_or(|(_, best)| found < best) {
+                best = Some((index, found));
+            }
+        }
+        let (index, size) = best?;
+        idle.bytes -= size;
+        Some(idle.buffers.swap_remove(index).buffer)
     }
 }
 
@@ -159,8 +150,11 @@ impl Drop for Geometry {
             let mut idle = pool.lock().unwrap_or_else(|e| e.into_inner());
             if idle.buffers.len() < MAX_IDLE_BUFFERS && idle.bytes + size <= MAX_IDLE_BYTES {
                 idle.bytes += size;
-                idle.buffers
-                    .push((self.buffer.clone(), Arc::downgrade(&self.lease)));
+                idle.buffers.push(IdleBuffer {
+                    buffer: self.buffer.clone(),
+                    lease: Arc::downgrade(&self.lease),
+                    mapped: None,
+                });
             }
         }
     }
@@ -196,6 +190,7 @@ mod tests {
             assert!(!reused);
             drop(large);
             assert_eq!(pool.lock().unwrap().bytes, MAX_IDLE_BYTES);
+            GeometryPool::settle(&pool, &graphics);
             let (small, reused) = upload(&pool, &graphics, &[0; 1024]);
             assert!(reused);
             assert_eq!(pool.lock().unwrap().bytes, MAX_IDLE_BYTES - 16 * 1024);

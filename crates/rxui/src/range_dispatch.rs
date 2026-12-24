@@ -10,7 +10,9 @@ impl Ui {
         }) && self.range_info(id).is_none_or(|r| r.read_only)
     }
     pub(crate) fn range_info(&self, id: ElementId) -> Option<RangeInfo> {
-        let n = self.nodes.get(&id)?;
+        self.node_range_info(self.nodes.get(&id)?)
+    }
+    pub(super) fn node_range_info(&self, n: &Node) -> Option<RangeInfo> {
         match &n.element.kind {
             ElementKind::Scrollbar(p) => {
                 let state = p.handle.state_in(self.tree)?;

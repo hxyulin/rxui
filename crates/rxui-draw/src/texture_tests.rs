@@ -605,6 +605,7 @@ fn fixed_workload_reuses_upload_pages_and_prepared_pipeline_after_warmup() {
             }
             frame.finish().unwrap();
         }
+        (graphics.device().poll(wgpu::PollType::wait_indefinitely())).unwrap();
         let pages: Vec<_> = graphics
             .upload_pool
             .lock()
@@ -629,6 +630,8 @@ fn fixed_workload_reuses_upload_pages_and_prepared_pipeline_after_warmup() {
             } else {
                 drop(frame);
             } // Abandonment also returns leased pages.
+            // Pages that are written in place wait for the GPU.
+            (graphics.device().poll(wgpu::PollType::wait_indefinitely())).unwrap();
             let pool = graphics.upload_pool.lock().unwrap();
             assert_eq!(pool.len(), pages.len());
             for (buffer, staging) in pool.iter() {

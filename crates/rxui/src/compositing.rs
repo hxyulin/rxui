@@ -99,12 +99,12 @@ impl<'a> PaintCursor<'a> {
         }
     }
     /// Next element to paint, and the isolated group it starts. Ordinary elements
-    /// for which `culled` holds are skipped before their `ElementInfo` is built.
-    pub fn next<'u>(
+    /// for which `culled` holds are skipped.
+    pub fn next(
         &mut self,
-        ui: &'u Ui,
+        ui: &Ui,
         culled: impl Fn(ElementId) -> bool,
-    ) -> Option<(crate::ElementInfo<'u>, Option<&'a LayerSpec>)> {
+    ) -> Option<(ElementId, Option<&'a LayerSpec>)> {
         while self.index < self.end {
             let index = self.index;
             self.index += 1;
@@ -112,15 +112,14 @@ impl<'a> PaintCursor<'a> {
                 let group = *plan.starts.get(&index)?;
                 (Some(group) != self.own_group).then(|| &plan.groups[group])
             });
-            if group.is_none() && culled(self.nodes[index]) {
+            let id = self.nodes[index];
+            if (group.is_none() && culled(id)) || !ui.is_shown(id) {
                 continue;
             }
-            if let Some(element) = ui.element(self.nodes[index]) {
-                if let Some(spec) = group {
-                    self.index = spec.end;
-                }
-                return Some((element, group));
+            if let Some(spec) = group {
+                self.index = spec.end;
             }
+            return Some((id, group));
         }
         None
     }

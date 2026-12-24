@@ -829,6 +829,17 @@ impl<'frame> RenderPass<'frame> {
         (range.start / stride) as u32
     }
 
+    /// Uploads and binds the glyphs of a small text at slot 0 and its draw record at
+    /// slot 1. Returns the first instance, which continues the text before it.
+    pub(crate) fn bind_text<const N: usize>(&mut self, glyphs: &[[u8; N]], draw: &[u8; N]) -> u32 {
+        let uploads = (self.uploads.as_mut()).expect("text uploads require a frame-owned pass");
+        let (buffers, first) = uploads.append_text(self.graphics, glyphs, draw);
+        for (slot, buffer) in buffers.iter().enumerate() {
+            self.set_vertex_buffer(slot as u32, buffer, 0..buffer.size());
+        }
+        first
+    }
+
     pub(crate) fn viewport_size(&self) -> [f32; 2] {
         [self.viewport[2], self.viewport[3]]
     }
@@ -841,16 +852,6 @@ impl<'frame> RenderPass<'frame> {
             .expect("resource leases require a frame-owned pass")
             .retain_ref(resource);
     }
-    pub(crate) fn retain_resource(
-        &mut self,
-        resource: std::sync::Arc<dyn crate::uploads::ResourceLease>,
-    ) {
-        self.uploads
-            .as_mut()
-            .expect("resource leases require a frame-owned pass")
-            .retain(resource);
-    }
-
     /// Binds application resources without invalidating tracked raster state.
     /// Dynamic offsets follow wgpu alignment and layout validation.
     pub fn set_bind_group(

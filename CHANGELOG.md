@@ -159,6 +159,12 @@ version may contain breaking changes. The independently versioned
   macOS and Windows, where they never worked.
 - `FocusHandle::focus` and `blur` take effect at the next layout, so a change can focus
   an element that it adds.
+- Frames with small changes take less CPU time: 33% less for one changed label among 400.
+  Neighboring short texts become one GPU draw.
+- Windows that change on every frame take about 130 MB less memory on Apple silicon, and
+  idle ones about 17 MB less. `GraphicsContext::request` enables
+  `wgpu::Features::MAPPABLE_PRIMARY_BUFFERS` on GPUs that share memory with the CPU. Enable
+  it on a device you pass to `GraphicsContext::from_wgpu` for the same effect.
 - Applications start faster. Fonts load on their own thread, and macOS creates the GPU
   device while the application launches. A window appears with its first frame drawn on
   macOS and Windows. The first frame of `counter_window` came after 98 ms, before 183 ms.

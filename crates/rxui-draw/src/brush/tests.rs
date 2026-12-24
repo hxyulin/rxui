@@ -571,7 +571,7 @@ fn brush_storage_and_parameter_pages_are_retained_across_frames_and_owner_drop()
             assert!(pool.iter().all(|(b, _)| pages.contains(b)));
             assert_eq!(
                 pool.iter()
-                    .map(|(_, staging)| staging.uploaded.len())
+                    .map(|(_, staging)| staging.sent())
                     .sum::<usize>(),
                 draws.len() * 64
             );

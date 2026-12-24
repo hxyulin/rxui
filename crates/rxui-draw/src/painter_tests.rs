@@ -515,7 +515,7 @@ fn painter_text_matches_direct_layers_nested_transforms_and_pass_state() {
             assert_eq!(before.cache_misses, after.cache_misses);
             assert_eq!(before.uploaded_bytes, after.uploaded_bytes);
             assert_eq!(before.geometry_bytes, after.geometry_bytes);
-            assert_eq!(after.parameter_bytes - before.parameter_bytes, 3 * 48);
+            assert_eq!(after.parameter_bytes - before.parameter_bytes, 4 * 96);
             assert_eq!(after.draw_calls - before.draw_calls, 3);
         }
         assert!(errors.pop().await.is_none());
@@ -573,7 +573,7 @@ fn rejected_painter_text_draws_leave_session_and_cached_resources_usable() {
         assert_eq!(pixel(&bytes, 5, 10), [0; 4]);
         assert_eq!(pixel(&bytes, 29, 10), [0, 255, 0, 255]);
         let after = painter.text().stats();
-        assert_eq!(after.parameter_bytes - before.parameter_bytes, 48);
+        assert_eq!(after.parameter_bytes - before.parameter_bytes, 96);
         assert_eq!(after.draw_calls - before.draw_calls, 1);
         assert_eq!(after.uploaded_bytes, before.uploaded_bytes);
         assert_eq!(after.geometry_bytes, before.geometry_bytes);

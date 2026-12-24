@@ -1271,7 +1271,13 @@ impl UiPainter {
                                 })
                         }))
             };
-            while let Some((element, isolated)) = elements.next(ui, culled) {
+            while let Some((id, isolated)) = elements.next(ui, culled) {
+                // Borrowed where it was built: it is large, and most of a frame's elements
+                // are cheap to paint.
+                let element = &ui.element(id);
+                let Some(element) = element else {
+                    continue;
+                };
                 if let Some(layer) = isolated {
                     if let Some(bounds) = layer.bounds {
                         let destination = Bounds {
@@ -1291,7 +1297,7 @@ impl UiPainter {
                             paint
                                 .pass()
                                 .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
-                            let mut paint = element_session(&mut paint, &element)?;
+                            let mut paint = element_session(&mut paint, element)?;
                             paint.draw_image(
                                 layer.binding.as_ref().ok_or(UiError::InvalidGeometry)?,
                                 rxui_draw::TextureDraw::new(Rect::new(
@@ -1325,7 +1331,7 @@ impl UiPainter {
                 if gradient.is_none()
                     && !Self::has_visible_ink(
                         &self.texts,
-                        &element,
+                        element,
                         text_origin,
                         text_shadow.map(|(origin, _)| origin),
                         scale,
@@ -1349,7 +1355,7 @@ impl UiPainter {
                     .set_scissor_rect(clip[0], clip[1], clip[2], clip[3])?;
                 // A rounded ancestor clip narrows this element's own painting; the
                 // child session restores the rectangular scissor state when dropped.
-                let mut paint = element_session(&mut paint, &element)?;
+                let mut paint = element_session(&mut paint, element)?;
                 let bounds = element.bounds;
                 let rect = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
                 let appearance = element.paint;
@@ -1559,7 +1565,7 @@ impl UiPainter {
                         .customs
                         .get(&element.id)
                         .ok_or(UiError::InvalidGeometry)?;
-                    custom.paint(state.as_ref(), &element, &mut paint)?;
+                    custom.paint(state.as_ref(), element, &mut paint)?;
                 }
                 if element.text.is_some() {
                     let resource = self

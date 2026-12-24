@@ -782,6 +782,45 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    /// The rounded clips of its children: its own, and when it clips with corner radii,
+    /// its content box with the inset radii.
+    fn descendant_rounded_clips(&self) -> std::sync::Arc<[RoundedClip]> {
+        if !self.element.clip || self.paint.radii.iter().all(|r| *r <= 0.) {
+            return self.rounded_clips.clone();
+        }
+        let (b, c) = (self.bounds, self.descendant_clip_box());
+        let [left, top] = [c.x - b.x, c.y - b.y];
+        let [right, bottom] = [
+            b.x + b.width - c.x - c.width,
+            b.y + b.height - c.y - c.height,
+        ];
+        let [tl, tr, br, bl] = self.paint.radii;
+        let clip = RoundedClip {
+            bounds: c,
+            radii: [
+                (tl - left.max(top)).max(0.),
+                (tr - right.max(top)).max(0.),
+                (br - right.max(bottom)).max(0.),
+                (bl - left.max(bottom)).max(0.),
+            ],
+        };
+        self.rounded_clips.iter().copied().chain([clip]).collect()
+    }
+    fn is_overlay(&self) -> bool {
+        (self.element.input.as_ref()).is_some_and(|input| input.overlay.is_some())
+    }
+    /// Whether the element takes focus when nothing disables or hides it.
+    fn may_focus(&self) -> bool {
+        let chosen = self.element.input.as_ref().and_then(|p| p.focusable);
+        chosen.unwrap_or_else(|| match &self.element.kind {
+            ElementKind::Button { .. }
+            | ElementKind::TextInput { .. }
+            | ElementKind::Scrollbar(_)
+            | ElementKind::Splitter(_) => true,
+            ElementKind::RichText(rich) => rich.has_links(),
+            _ => false,
+        })
+    }
     /// The box a clipping element clips its descendants to. Like a CSS scrollport, a
     /// scroll container clips at its padding box, so content scrolls under the
     /// padding; other clipping elements clip at their content box.
@@ -2703,26 +2742,21 @@ impl Ui {
         visible: bool,
         clip: Bounds,
     ) -> Result<(), UiError> {
-        let rounded_clips = if self.is_overlay(id) {
-            std::sync::Arc::default()
-        } else {
-            self.nodes[&id]
-                .parent
-                .map(|p| {
-                    let parent = &self.nodes[&p];
-                    if parent.element.clip
-                        && parent.paint.radii.iter().any(|r| *r > 0.)
-                        && let Some(clip) = self.descendant_rounded_clip(p)
-                    {
-                        let mut clips = parent.rounded_clips.to_vec();
-                        clips.push(clip);
-                        clips.into()
-                    } else {
-                        parent.rounded_clips.clone()
-                    }
-                })
-                .unwrap_or_default()
+        let node = &self.nodes[&id];
+        let rounded_clips = match node.parent {
+            Some(parent) if !node.is_overlay() => self.nodes[&parent].descendant_rounded_clips(),
+            _ => Default::default(),
         };
+        self.update_node_bounds(id, origin, visible, clip, &rounded_clips)
+    }
+    fn update_node_bounds(
+        &mut self,
+        id: ElementId,
+        origin: [f32; 2],
+        visible: bool,
+        clip: Bounds,
+        rounded_clips: &std::sync::Arc<[RoundedClip]>,
+    ) -> Result<(), UiError> {
         let node = self.nodes.get_mut(&id).unwrap();
         let geometry = |node: &Node| {
             (
@@ -2734,7 +2768,9 @@ impl Ui {
         };
         let before = geometry(node);
         node.rounded_clip = rounded_clips.last().copied();
-        node.rounded_clips = rounded_clips;
+        if !std::sync::Arc::ptr_eq(&node.rounded_clips, rounded_clips) {
+            node.rounded_clips = rounded_clips.clone();
+        }
         let layout = self.taffy.layout(node.layout)?;
         let visible = visible && node.element.style.display != Display::None;
         let bounds = Bounds {
@@ -2817,37 +2853,25 @@ impl Ui {
             bounds.x - node.scroll_offset[0],
             bounds.y - node.scroll_offset[1],
         ];
-        for child in node.children.clone() {
+        if node.children.is_empty() {
+            return Ok(());
+        }
+        let child_rounded_clips = node.descendant_rounded_clips();
+        let children = std::mem::take(&mut node.children);
+        let result = children.iter().try_for_each(|&child| {
             if self.is_overlay(child) {
-                continue;
+                return Ok(());
             }
-            self.update_bounds(child, child_origin, visible, child_clip)?;
-        }
-        Ok(())
-    }
-    /// The rounded clip a clipping node applies to its descendants: its own content
-    /// box and inset radii when it has corner radii, otherwise its inherited clip.
-    fn descendant_rounded_clip(&self, id: ElementId) -> Option<RoundedClip> {
-        let node = &self.nodes[&id];
-        if !node.element.clip || node.paint.radii.iter().all(|r| *r <= 0.) {
-            return node.rounded_clip;
-        }
-        let (b, c) = (node.bounds, node.descendant_clip_box());
-        let [left, top] = [c.x - b.x, c.y - b.y];
-        let [right, bottom] = [
-            b.x + b.width - c.x - c.width,
-            b.y + b.height - c.y - c.height,
-        ];
-        let [tl, tr, br, bl] = node.paint.radii;
-        Some(RoundedClip {
-            bounds: c,
-            radii: [
-                (tl - left.max(top)).max(0.),
-                (tr - right.max(top)).max(0.),
-                (br - right.max(bottom)).max(0.),
-                (bl - left.max(bottom)).max(0.),
-            ],
-        })
+            self.update_node_bounds(
+                child,
+                child_origin,
+                visible,
+                child_clip,
+                &child_rounded_clips,
+            )
+        });
+        self.nodes.get_mut(&id).unwrap().children = children;
+        result
     }
     fn collect_order(&mut self, id: ElementId) {
         self.order.push(id);
@@ -3103,14 +3127,6 @@ impl Ui {
         if self.range_unavailable(id) {
             return false;
         }
-        let control = match &node.element.kind {
-            ElementKind::Button { .. }
-            | ElementKind::TextInput { .. }
-            | ElementKind::Scrollbar(_)
-            | ElementKind::Splitter(_) => true,
-            ElementKind::RichText(rich) => rich.has_links(),
-            _ => false,
-        };
         if !node.visible
             || node.inert
             || matches!(
@@ -3118,12 +3134,7 @@ impl Ui {
                 ElementKind::Button { disabled: true, .. }
                     | ElementKind::TextInput { disabled: true, .. }
             )
-            || !node
-                .element
-                .input
-                .as_ref()
-                .and_then(|p| p.focusable)
-                .unwrap_or(control)
+            || !node.may_focus()
         {
             return false;
         }
@@ -3173,6 +3184,14 @@ impl Ui {
     pub fn is_prepared(&self) -> bool {
         self.geometry_ready && self.style_roots.is_empty()
     }
+    /// Whether [`Self::element`] finds this element.
+    #[cfg(feature = "rendering")]
+    pub(crate) fn is_shown(&self, id: ElementId) -> bool {
+        match self.nodes.get(&id) {
+            Some(node) => node.visible && self.is_prepared(),
+            None => self.element(id).is_some(),
+        }
+    }
     /// Looks up one visible element from the current prepared snapshot.
     pub fn element(&self, id: ElementId) -> Option<ElementInfo<'_>> {
         if !self.is_prepared() {
@@ -3184,12 +3203,16 @@ impl Ui {
         if !node.visible {
             return None;
         }
-        let disabled = self.range_unavailable(id)
-            || matches!(
-                node.element.kind,
-                ElementKind::Button { disabled: true, .. }
-                    | ElementKind::TextInput { disabled: true, .. }
-            );
+        let range = self.node_range_info(node);
+        let disabled = match &node.element.kind {
+            ElementKind::Button { disabled, .. } | ElementKind::TextInput { disabled, .. } => {
+                *disabled
+            }
+            ElementKind::Scrollbar(_) | ElementKind::Splitter(_) => {
+                range.as_ref().is_none_or(|r| r.read_only)
+            }
+            _ => false,
+        };
         let paint = self.state_paint(
             id,
             node,
@@ -3198,7 +3221,7 @@ impl Ui {
         );
         let paint = self.motion_paint(id, paint);
         Some(ElementInfo {
-            viewport_overlay: self.is_overlay(id),
+            viewport_overlay: node.is_overlay(),
             id,
             parent: node.parent,
             opacity: node.element.opacity * self.overlay_opacity(id),
@@ -3230,7 +3253,7 @@ impl Ui {
             } else {
                 None
             },
-            editing: self.text_input_info(id),
+            editing: self.node_text_input_info(id, node),
             font_size: node.font_size,
             text_style: &node.text_style,
             text_revision: node.text_revision,
@@ -3243,9 +3266,12 @@ impl Ui {
             pressed: self.pressed == Some(id) || self.captured_pointer() == Some(id),
             focused: self.focused == Some(id),
             focus_visible: self.focus_visible(id),
-            focusable: self.enabled(id),
-            range: self.range_info(id),
-            links: self.link_info(id),
+            focusable: !disabled && node.may_focus() && self.enabled(id),
+            range,
+            links: match node.element.kind {
+                ElementKind::RichText(_) => self.link_info(id),
+                _ => None,
+            },
         })
     }
     /// Target paint of `node` for the given hovered, pressed and captured elements,
@@ -3663,7 +3689,9 @@ impl Ui {
     /// the most recent reconciliation. Returns None for foreign/removed identities
     /// and other kinds. Selectable labels report read-only state and no caret.
     pub fn text_input_info(&self, id: ElementId) -> Option<TextInputInfo> {
-        let node = self.nodes.get(&id)?;
+        self.node_text_input_info(id, self.nodes.get(&id)?)
+    }
+    fn node_text_input_info(&self, id: ElementId, node: &Node) -> Option<TextInputInfo> {
         let editor = node.editor.as_ref()?;
         let (read_only, disabled, caret) = match &node.element.kind {
             ElementKind::TextInput {

@@ -159,7 +159,7 @@ fn dpi_clipping_msaa_transforms_and_interleaving_preserve_order() {
         assert_eq!(renderer.stats().geometry_bytes, before.geometry_bytes);
         assert_eq!(
             renderer.stats().parameter_bytes - before.parameter_bytes,
-            96
+            192
         );
         assert_eq!(renderer.stats().draw_calls - before.draw_calls, 2);
     });
@@ -571,7 +571,7 @@ fn mtsdf_and_intrinsic_artwork_preserve_order_color_opacity_and_msaa() {
             assert_eq!(renderer.stats().geometry_bytes, before.geometry_bytes);
             assert_eq!(
                 renderer.stats().parameter_bytes - before.parameter_bytes,
-                48
+                5 * 96
             );
             assert_eq!(renderer.stats().draw_calls - before.draw_calls, 5);
             let bytes = pixels(&g, &mut t, |frame| {
@@ -897,6 +897,7 @@ fn geometry_reuse_preserves_clones_recordings_and_submitted_draws() {
             actual, expected,
             "later preparation changed an earlier draw"
         );
+        GeometryPool::settle(&renderer.geometry_pool, &g);
         let reused = renderer
             .prepare_text(&layout("😀"), TextRasterOptions::new())
             .unwrap();
@@ -936,49 +937,40 @@ fn geometry_reuse_preserves_clones_recordings_and_submitted_draws() {
 
 #[test]
 #[ignore = "requires a GPU; run with -- --ignored"]
-fn small_texts_share_a_buffer_and_upload_with_the_first_draw() {
+fn neighboring_small_texts_become_one_draw_with_the_same_pixels() {
     let g = pollster::block_on(GraphicsContext::headless()).unwrap();
     let mut target = target(&g, 1);
     let mut renderer = TextRenderer::new(&g);
     renderer.prepare(&target.render_format()).unwrap();
     let options = TextRasterOptions::new();
-    let expected = ["M", "😀"].map(|text| {
-        let text = renderer.prepare_text(&layout(text), options).unwrap();
-        pixels(&g, &mut target, |frame| {
+    let layouts = ["M", "ab", "x"].map(layout);
+    let draws = [
+        TextDraw::default(),
+        TextDraw::new([7., 5.]).color([1., 0., 0., 0.5]),
+        TextDraw::new([3., 11.]).color([0., 1., 0., 1.]),
+    ];
+    // Texts prepared together have a buffer, and draw one by one.
+    let buffered = renderer.prepare_texts(&layouts, options).unwrap();
+    assert!(buffered.iter().all(|t| t.data.buffer().is_some()));
+    let small = layouts.map(|l| renderer.prepare_text(&l, options).unwrap());
+    assert!(small.iter().all(|t| t.data.buffer().is_none()));
+    let mut render = |texts: &[PreparedText]| {
+        let mut recorded = 0;
+        let image = pixels(&g, &mut target, |frame| {
             let mut pass = frame.render_pass().begin().unwrap();
-            renderer
-                .draw(&mut pass, &text, TextDraw::default())
-                .unwrap();
-        })
-    });
-    assert!(expected[0] != expected[1]);
-    // Text prepared after a recorded draw, and drawn by another renderer.
-    let first = renderer.prepare_text(&layout("M"), options).unwrap();
-    let mut frame = target.begin_frame().unwrap();
-    renderer
-        .draw(
-            &mut frame.render_pass().begin().unwrap(),
-            &first,
-            TextDraw::default(),
-        )
-        .unwrap();
-    let second = renderer.prepare_text(&layout("😀"), options).unwrap();
-    assert!(same_geometry(
-        first.data.buffer.as_ref().unwrap(),
-        second.data.buffer.as_ref().unwrap()
-    ));
-    frame.finish().unwrap();
-    assert!(pixels(&g, &mut target, |_| {}) == expected[0]);
-    assert_eq!(renderer.stats().geometry_buffer_allocations, 1);
-    drop(renderer);
-    let mut other = TextRenderer::new(&g);
-    for (text, expected) in [(&second, &expected[1]), (&first, &expected[0])] {
-        let actual = pixels(&g, &mut target, |frame| {
-            let mut pass = frame.render_pass().begin().unwrap();
-            other.draw(&mut pass, text, TextDraw::default()).unwrap();
+            for (text, draw) in texts.iter().zip(draws) {
+                renderer.draw(&mut pass, text, draw).unwrap();
+            }
+            pass.flush();
+            recorded = pass.recorded_draws;
         });
-        assert!(&actual == expected);
-    }
+        (image, recorded)
+    };
+    let (expected, separate) = render(&buffered);
+    let (actual, merged) = render(&small);
+    assert!(expected.iter().any(|byte| *byte != expected[0]));
+    assert_eq!([separate, merged], [3, 1]);
+    assert!(actual == expected);
 }
 
 #[test]
@@ -1015,13 +1007,10 @@ fn batched_text_matches_individual_metadata_pixels_and_order() {
                 1
             );
             assert_eq!(batched.len(), layouts.len());
-            let shared = batched[1].data.buffer.as_ref().unwrap();
-            assert_eq!(batched[1].data.buffer_range.start, 0);
-            assert_eq!(batched[2].data.buffer_range.start, 48);
-            assert!(same_geometry(
-                shared,
-                batched[2].data.buffer.as_ref().unwrap()
-            ));
+            let shared = batched[1].data.buffer().unwrap();
+            assert_eq!(batched[1].data.buffer_range().start, 0);
+            assert_eq!(batched[2].data.buffer_range().start, 48);
+            assert!(same_geometry(shared, batched[2].data.buffer().unwrap()));
             for (a, b) in individual.iter().zip(&batched) {
                 assert_eq!(a.size(), b.size());
                 assert_eq!(a.ink_bounds(), b.ink_bounds());
@@ -1029,8 +1018,8 @@ fn batched_text_matches_individual_metadata_pixels_and_order() {
                 assert_eq!(a.glyph_count(), b.glyph_count());
                 assert_eq!(a.preparation(), b.preparation());
             }
-            assert!(batched[0].data.buffer.is_none());
-            assert!(batched[4].data.buffer.is_none());
+            assert!(batched[0].data.buffer().is_none());
+            assert!(batched[4].data.buffer().is_none());
             for samples in [1, 4] {
                 let mut t = target(&g, samples);
                 let render =
@@ -1078,15 +1067,15 @@ fn batch_chunks_keep_storage_and_atlas_ownership_independent() {
             2
         );
         assert!(same_geometry(
-            texts[0].data.buffer.as_ref().unwrap(),
-            texts[1364].data.buffer.as_ref().unwrap()
+            texts[0].data.buffer().unwrap(),
+            texts[1364].data.buffer().unwrap()
         ));
         assert!(!same_geometry(
-            texts[0].data.buffer.as_ref().unwrap(),
-            texts[1365].data.buffer.as_ref().unwrap()
+            texts[0].data.buffer().unwrap(),
+            texts[1365].data.buffer().unwrap()
         ));
         let kept = texts.remove(1000);
-        let GeometryBuffer::Shared(storage) = kept.data.buffer.as_ref().unwrap() else {
+        let GeometryBuffer::Shared(storage) = kept.data.buffer().unwrap() else {
             panic!("expected shared geometry");
         };
         let shared = Arc::downgrade(storage);
@@ -1094,7 +1083,7 @@ fn batch_chunks_keep_storage_and_atlas_ownership_independent() {
         assert!(shared.upgrade().is_some());
         let mut target = target(&g, 1);
         let mut frame = target.begin_frame().unwrap();
-        let token = Arc::downgrade(&kept.data.buffer.as_ref().unwrap().lease);
+        let token = Arc::downgrade(&kept.data.buffer().unwrap().lease);
         {
             let mut pass = frame.render_pass().begin().unwrap();
             renderer
@@ -1128,14 +1117,11 @@ fn batch_chunks_keep_storage_and_atlas_ownership_independent() {
             )
             .unwrap();
         assert_eq!(mixed[1].glyph_count(), 1400);
-        assert_eq!(
-            mixed[1].data.buffer.as_ref().unwrap().buffer.size(),
-            1400 * 48
-        );
-        assert!(mixed[2].data.buffer.is_none());
+        assert_eq!(mixed[1].data.buffer().unwrap().buffer.size(), 1400 * 48);
+        assert!(mixed[2].data.buffer().is_none());
         assert!(!same_geometry(
-            mixed[0].data.buffer.as_ref().unwrap(),
-            mixed[3].data.buffer.as_ref().unwrap()
+            mixed[0].data.buffer().unwrap(),
+            mixed[3].data.buffer().unwrap()
         ));
     });
 }
@@ -1240,7 +1226,7 @@ fn shared_geometry_is_reused_only_after_submitted_work_completes() {
         let texts = renderer
             .prepare_texts(&layouts, TextRasterOptions::new())
             .unwrap();
-        let token = Arc::downgrade(&texts[0].data.buffer.as_ref().unwrap().lease);
+        let token = Arc::downgrade(&texts[0].data.buffer().unwrap().lease);
         let mut target = target(&g, 1);
         let expected = pixels(&g, &mut target, |frame| {
             let mut pass = frame.render_pass().begin().unwrap();
@@ -1272,6 +1258,7 @@ fn shared_geometry_is_reused_only_after_submitted_work_completes() {
         assert!(token.upgrade().is_none());
         let actual = pixels(&g, &mut target, |_| {});
         assert_eq!(actual, expected);
+        GeometryPool::settle(&renderer.geometry_pool, &g);
         let reused = renderer
             .prepare_texts(&layouts, TextRasterOptions::new())
             .unwrap();
@@ -1322,14 +1309,14 @@ fn batching_and_capacity_buckets_respect_application_device_limits() {
         assert_eq!(texts.len(), 3);
         assert_eq!(renderer.stats().geometry_buffer_allocations, 3);
         for text in &texts {
-            let buffer = &text.data.buffer.as_ref().unwrap().buffer;
+            let buffer = &text.data.buffer().unwrap().buffer;
             assert!(buffer.size() <= 1000);
-            assert!(text.data.buffer_range.end <= buffer.size());
+            assert!(text.data.buffer_range().end <= buffer.size());
         }
         let individual = renderer
             .prepare_text(&inputs[1], TextRasterOptions::new())
             .unwrap();
-        assert_eq!(individual.data.buffer.as_ref().unwrap().buffer.size(), 1000);
+        assert_eq!(individual.data.buffer().unwrap().buffer.size(), 1000);
         g.device()
             .poll(wgpu::PollType::Wait {
                 submission_index: g.queue().submit([]),
@@ -1366,7 +1353,6 @@ fn caret_and_selection_updates_reuse_prepared_glyphs_and_geometry() {
         let prepared = renderer
             .prepare_text(&layout, TextRasterOptions::new())
             .unwrap();
-        let geometry = prepared.data.buffer.as_ref().unwrap();
         let before = renderer.stats();
         let mut shapes = ShapeRenderer::new(&g);
         shapes.prepare(&t.render_format()).unwrap();
@@ -1393,10 +1379,6 @@ fn caret_and_selection_updates_reuse_prepared_glyphs_and_geometry() {
                     .unwrap();
             });
             assert!(bytes.iter().any(|&b| b != 0));
-            assert!(same_geometry(
-                geometry,
-                prepared.data.buffer.as_ref().unwrap()
-            ));
             let stats = renderer.stats();
             assert_eq!(stats.uploaded_bytes, before.uploaded_bytes);
             assert_eq!(stats.geometry_bytes, before.geometry_bytes);
