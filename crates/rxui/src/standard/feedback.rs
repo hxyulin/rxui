@@ -293,7 +293,7 @@ pub struct ToastAction {
 ///
 /// Attach the result anywhere in the window; it takes no space.
 ///
-/// Each toast is a raised card at most 360 units wide, with the tone's icon,
+/// Each toast is a raised card 360 units wide, with the tone's icon,
 /// title, description, an optional action button and a close button. Toasts
 /// enter and exit with the theme's overlay motion, rising from the window edge,
 /// and appear at once with reduced motion. They never take focus or block the

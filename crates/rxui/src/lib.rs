@@ -96,6 +96,12 @@
 //! [guide]: https://github.com/hxyulin/rxui/blob/main/docs/guide.md
 //! [examples]: https://github.com/hxyulin/rxui/tree/main/crates/rxui/examples
 
+// The front page links to items of optional features.
+#![cfg_attr(
+    not(all(feature = "native", feature = "rendering")),
+    allow(rustdoc::broken_intra_doc_links)
+)]
+
 /// Checks that the borrow rules of contexts hold at compile time.
 ///
 /// Read access cannot overlap a subsequent mutable context operation:
