@@ -11,6 +11,7 @@ mod app {
         count: i32,
         level: f32,
         locked: bool,
+        dark: bool,
         name: String,
         selected: Option<u32>,
         report: String,
@@ -51,7 +52,19 @@ mod app {
                                 .on_change(cx.listener(|this, event: &ToggleEvent, _| {
                                     this.locked = event.checked;
                                 })),
-                        ),
+                        )
+                        .child(checkbox(self.dark, "Dark theme").key("dark").on_change(
+                            cx.listener(|this, event: &ToggleEvent, cx| {
+                                this.dark = event.checked;
+                                let mode = match event.checked {
+                                    true => ThemeMode::Dark,
+                                    false => ThemeMode::Light,
+                                };
+                                if let Err(error) = cx.set_theme_mode(mode) {
+                                    this.report = error.to_string();
+                                }
+                            }),
+                        )),
                 )
                 .child(
                     row()
@@ -125,10 +138,15 @@ mod app {
         WebCanvas::new("rxui")
             .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice())
             .spawn(|cx| {
+                // The view follows the browser until someone uses the check box.
+                let dark = cx
+                    .system_preferences()
+                    .is_ok_and(|p| p.color_scheme == Some(ColorScheme::Dark));
                 cx.new(|_| Demo {
                     count: 0,
                     level: 0.4,
                     locked: false,
+                    dark,
                     name: "browser".into(),
                     selected: None,
                     report: "Nothing loaded".into(),

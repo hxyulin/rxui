@@ -157,7 +157,7 @@ A panic always aborts on this target.
 | `"s"`, fat LTO, 1 unit, then `wasm-opt -Os` | 3.06 | 1.29 | 0.99 | 30.6 + 1.3 |
 
 `strip = true` makes `wasm-bindgen` warn that it cannot see the enabled Wasm
-features. Use `wasm-opt` instead. Frame time in a browser was not measured.
+features. Use `wasm-opt` instead. The web guide has the [frame time](../web.md#frame-time).
 
 ## What fills the binary
 

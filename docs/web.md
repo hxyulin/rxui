@@ -135,8 +135,9 @@ methods return `WebError` here and `ApplicationError` on the desktop.
 
 ## Running the example
 
-[`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, a check
-box, a slider driving an animated meter, a text field and a scrolling list.
+[`web_canvas.rs`](../crates/rxui/examples/web_canvas.rs) shows buttons, check
+boxes, a task, a theme change, a slider driving an animated meter, a text field and a
+scrolling list.
 
 Run these commands from the RXUI workspace root. The `wasm-bindgen` CLI
 must match the crate in `Cargo.lock`. This installs the matching version
@@ -157,9 +158,9 @@ python3 -m http.server --directory target/web_canvas --bind 127.0.0.1 8000
 Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled.
 For deployment outside localhost, serve the page over HTTPS.
 
-The example is 5.2 MB, or 1.7 MB with gzip. For a smaller download, set `lto = "fat"`,
+The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,
 `codegen-units = 1` and `opt-level = "s"` in the release profile and run `wasm-opt -Os`
-on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
+on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the example was 5.2 MB. Avoid
 `strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm features. See
 [build time and binary size](performance/build.md#browser).
 
@@ -201,6 +202,21 @@ on the output of `wasm-bindgen`. That gives 3.1 MB, or 1.3 MB with gzip. Avoid
 - **Pointer precision.** Positions come from integer `offsetX` and `offsetY`,
   measured from the padding edge. Give the canvas no border or padding.
 - **Secondary touches** and gestures on a touch screen, such as pinch, are ignored.
+
+## Frame time
+
+Measured once on 24 December 2026 with the release build of the example in headless Chromium
+156, on an M5 Max that was also running other builds, at 1280 × 820 and a pixel ratio of 2.
+The numbers are the time inside the animation frame callback, so they leave out the browser's
+own work and the GPU.
+
+| Case | Frames | Median | 95th percentile | Longest |
+| --- | ---: | ---: | ---: | ---: |
+| Meter animation after a slider change | 508 | 0.41 ms | 0.59 ms | 0.91 ms |
+| Scrolling the list | 823 | 0.27 ms | 0.32 ms | 0.85 ms |
+
+Headless Chromium runs at 60 Hz, and no animation frame came late. An idle page drew none in
+1.5 s.
 
 ## Tested browsers
 
