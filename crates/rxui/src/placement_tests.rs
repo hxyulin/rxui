@@ -177,8 +177,6 @@ fn positions(ui: &Ui) -> HashMap<ElementId, Position> {
         .collect()
 }
 fn check(ui: &mut Ui, seed: u64, step: usize) {
-    // Preparing visits nothing if only hidden boxes changed.
-    ui.refresh_geometry().unwrap();
     let skipped = positions(ui);
     let boxes: Vec<_> = ui.nodes.values().map(|node| node.layout).collect();
     for layout in boxes {
@@ -299,4 +297,125 @@ fn a_change_leaves_the_elements_in_other_rows_alone() {
     test.settle().unwrap();
     assert_ne!(test.ui().nodes[&ids[0]].border, wrong);
     assert_eq!(test.ui().nodes[&ids[1]].border, wrong);
+}
+
+#[test]
+fn a_new_radius_alone_reaches_the_descendants() {
+    struct Round(f32);
+    impl View for Round {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .clip()
+                .radius(self.0)
+                .size(100., 50.)
+                .child(label("inside").key("inside"))
+        }
+    }
+    let mut test = TestUi::with_measure([200, 100], Round(4.), FixedMeasure).unwrap();
+    test.settle().unwrap();
+    let page = test.entity().clone();
+    test.runtime()
+        .update(|cx| page.update(cx, |page, _| page.0 = 20.));
+    test.settle().unwrap();
+    let radius = |test: &TestUi<Round, FixedMeasure>| {
+        let nodes = &test.ui().nodes;
+        let inside = (nodes.values())
+            .find(|node| node.element.key == Some("inside".into()))
+            .unwrap();
+        inside.rounded_clip.unwrap()
+    };
+    let changed = radius(&test);
+    let mut fresh = TestUi::with_measure([200, 100], Round(20.), FixedMeasure).unwrap();
+    fresh.settle().unwrap();
+    assert_eq!(changed, radius(&fresh));
+}
+
+struct Popover {
+    text: &'static str,
+    shown: bool,
+}
+impl View for Popover {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let anchor = AnchorHandle::new();
+        let mut target = row().size(20., 20.).anchor_handle(anchor.clone());
+        if !self.shown {
+            target.style.display = Display::None;
+        }
+        column()
+            .child(label(self.text))
+            .child(target)
+            .child(popover(
+                anchor,
+                column().child(label("content").key("content")),
+            ))
+    }
+}
+
+/// Scrolling or changing a page must not repaint an open popover.
+#[test]
+fn an_open_popover_is_visited_only_if_it_changes() {
+    let page = Popover {
+        text: "a",
+        shown: true,
+    };
+    let mut test = TestUi::with_measure([200, 200], page, FixedMeasure).unwrap();
+    test.settle().unwrap();
+    let content = |ui: &Ui| {
+        *(ui.nodes.iter())
+            .find(|(_, node)| node.element.key == Some("content".into()))
+            .unwrap()
+            .0
+    };
+    let id = content(test.ui());
+    assert!(test.ui().nodes[&id].visible);
+    let wrong = [7.; 4];
+    test.parts().1.nodes.get_mut(&id).unwrap().border = wrong;
+    let page = test.entity().clone();
+    test.runtime()
+        .update(|cx| page.update(cx, |page, _| page.text = "b"));
+    test.settle().unwrap();
+    assert_eq!(test.ui().nodes[&id].border, wrong);
+    // It also hides with its anchor, which moves nothing.
+    test.runtime()
+        .update(|cx| page.update(cx, |page, _| page.shown = false));
+    test.settle().unwrap();
+    assert!(!test.ui().nodes[&id].visible);
+}
+
+#[test]
+fn an_error_does_not_leave_old_clips_behind() {
+    struct Far(f32, f32);
+    impl View for Far {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let inner = column()
+                .absolute()
+                .left(3e38)
+                .child(row().size(5., 5.).key("inside"));
+            column()
+                .clip()
+                .radius(self.0)
+                .size(100., 50.)
+                .child(column().absolute().left(self.1).child(inner))
+        }
+    }
+    let mut test = TestUi::with_measure([200, 100], Far(4., 0.), FixedMeasure).unwrap();
+    test.settle().unwrap();
+    let page = test.entity().clone();
+    let mut set = |test: &mut TestUi<Far, FixedMeasure>, radius, left| {
+        test.runtime()
+            .update(|cx| page.update(cx, |page, _| *page = Far(radius, left)));
+        test.settle()
+    };
+    assert!(set(&mut test, 8., 3e38).is_err());
+    set(&mut test, 8., 0.).unwrap();
+    let nodes = &test.ui().nodes;
+    let inside = (nodes.values()).find(|node| node.element.key == Some("inside".into()));
+    let mut fresh = TestUi::with_measure([200, 100], Far(8., 0.), FixedMeasure).unwrap();
+    fresh.settle().unwrap();
+    let nodes = &fresh.ui().nodes;
+    let expected = (nodes.values()).find(|node| node.element.key == Some("inside".into()));
+    assert_eq!(
+        inside.unwrap().rounded_clip.unwrap(),
+        expected.unwrap().rounded_clip.unwrap()
+    );
 }

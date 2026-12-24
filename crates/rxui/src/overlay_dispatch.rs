@@ -341,6 +341,8 @@ impl Ui {
             visible,
             clip,
         )?;
+        // Moving the surface marked the root again, although both are placed now.
+        self.taffy.set_placed(self.nodes[&root].layout);
         if let Some(placed) = &props.placed {
             placed.set(self.nodes[&surface].bounds);
         }

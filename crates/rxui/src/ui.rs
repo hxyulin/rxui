@@ -1681,7 +1681,8 @@ impl Ui {
             laid_out =
                 self.settle_containers(runtime, root, viewport, before_focus, laid_out, measurer)?;
         }
-        if laid_out.root {
+        // A new corner radius moves the clips of descendants without a layout.
+        if laid_out.root || self.taffy.moved(self.nodes[&root].layout) {
             self.update_bounds(
                 root,
                 [0., 0.],
@@ -3113,6 +3114,7 @@ impl Ui {
             .iter()
             .any(|v| !v.is_finite())
         {
+            self.taffy.mark_moved(node.layout);
             return Err(UiError::InvalidGeometry);
         }
         if !clips_differ
