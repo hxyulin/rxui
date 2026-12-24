@@ -1035,13 +1035,18 @@ impl Host {
         };
         let time = self.elapsed_ms();
         if id == CommandId::of::<crate::standard_commands::Paste>() {
-            // The browser gives a menu no paste event, so this waits for the clipboard.
+            // The browser gives a menu no paste event, so this waits for the clipboard, and
+            // perhaps for the user's permission. The focus can move meanwhile.
+            let target = state.ui.focused_element();
             let host = self.this.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let text = read_clipboard_text().await;
                 let Some(host) = host.upgrade() else { return };
                 let pasted = text.map_err(WebError::from).and_then(|text| {
                     let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+                    if state.ui.focused_element() != target || !host.field.keeps_focus() {
+                        return Ok(());
+                    }
                     state.command_default(id, Some(text), time)?;
                     let schedule = state.finish_input(true);
                     drop(state);

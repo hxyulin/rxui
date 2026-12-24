@@ -5,7 +5,7 @@ use super::byte_offset;
 use crate::{Bounds, ElementId, TextInputEvent};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{FocusOptions, HtmlCanvasElement, HtmlInputElement};
+use web_sys::{FocusOptions, HtmlCanvasElement, HtmlInputElement, js_sys};
 
 /// What the view's focus needs from the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,6 +183,16 @@ impl Field {
         };
         self.moving.set(false);
         focused
+    }
+    /// Whether the page's focus is on the canvas or the field, also while the window itself
+    /// has none, as during a permission prompt.
+    pub(super) fn keeps_focus(&self) -> bool {
+        let root = self.canvas.get_root_node();
+        js_sys::Reflect::get(&root, &"activeElement".into()).is_ok_and(|active| {
+            [self.canvas.as_ref(), self.input.as_ref()]
+                .iter()
+                .any(|own: &&JsValue| js_sys::Object::is(&active, own))
+        })
     }
     /// Forgets the composition. Later events of it are ignored.
     pub(super) fn clear(&self) {
