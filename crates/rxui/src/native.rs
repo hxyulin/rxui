@@ -1,6 +1,6 @@
 use crate::{
-    AccessKitTree, AppContext, Color, ColorScheme, EffectCycle, ElementId, Entity, FocusRingPolicy,
-    PointerEvent, ReadContext, Runtime, SemanticAction, SpawnError, SystemPreferences,
+    AccessKitTree, AppContext, ApplicationError, Color, ColorScheme, ElementId, Entity,
+    FocusRingPolicy, PointerEvent, ReadContext, Runtime, SemanticAction, SystemPreferences,
     TaskExecutor, TextInputEvent, TextMeasure, Theme, ThemeMode, ThemeSet, ThreadPoolExecutor, Ui,
     UiError, UiPainter, View,
 };
@@ -44,96 +44,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-
-/// Failure in native hosting, initialization or a queued application operation.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum ApplicationError {
-    /// This runtime is not attached to a native Application.
-    NoHost,
-    /// The application host has shut down.
-    Exited,
-    /// Window dimensions/background/settings are invalid.
-    InvalidWindowOptions,
-    /// The [`Application::app_id`] is empty or has a NUL character.
-    InvalidAppId,
-    /// Requested window has already closed.
-    ClosedWindow,
-    /// A dialog requires an explicit managed parent when no source window exists.
-    #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-    NoSourceWindow,
-    /// This parent already owns a pending/open native dialog.
-    #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-    DialogBusy,
-    /// Dialog text/filter options contain invalid native values.
-    #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-    InvalidDialogOptions,
-    /// UI state/layout/painting failed.
-    Ui(UiError),
-    /// Deferred effects exceeded their callback budget.
-    Effects(EffectCycle),
-    /// Task execution could not be configured.
-    Tasks(SpawnError),
-    /// Native lifecycle/window/loop failed.
-    Native(Box<dyn Error>),
-}
-impl fmt::Display for ApplicationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoHost => f.write_str("RXUI runtime has no native application host"),
-            Self::Exited => f.write_str("RXUI application has exited"),
-            Self::InvalidWindowOptions => f.write_str("invalid RXUI window options"),
-            Self::InvalidAppId => f.write_str("invalid RXUI application identifier"),
-            #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-            Self::NoSourceWindow => f.write_str("a native dialog requires a managed parent window"),
-            #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-            Self::DialogBusy => f.write_str("this window already owns a native dialog"),
-            #[cfg(all(feature = "native-dialogs", not(target_arch = "wasm32")))]
-            Self::InvalidDialogOptions => f.write_str("invalid native dialog options"),
-            Self::ClosedWindow => f.write_str("RXUI window has closed"),
-            Self::Ui(e) => e.fmt(f),
-            Self::Effects(e) => e.fmt(f),
-            Self::Tasks(e) => e.fmt(f),
-            Self::Native(e) => e.fmt(f),
-        }
-    }
-}
-impl Error for ApplicationError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Ui(e) => Some(e),
-            Self::Effects(e) => Some(e),
-            Self::Tasks(e) => Some(e),
-            Self::Native(e) => Some(e.as_ref()),
-            _ => None,
-        }
-    }
-}
-impl From<UiError> for ApplicationError {
-    fn from(e: UiError) -> Self {
-        Self::Ui(e)
-    }
-}
-impl From<rxui_draw::Error> for ApplicationError {
-    fn from(e: rxui_draw::Error) -> Self {
-        Self::Ui(e.into())
-    }
-}
-impl From<crate::AccessError> for ApplicationError {
-    fn from(e: crate::AccessError) -> Self {
-        Self::Ui(e.into())
-    }
-}
-impl From<EffectCycle> for ApplicationError {
-    fn from(e: EffectCycle) -> Self {
-        Self::Effects(e)
-    }
-}
-impl From<SpawnError> for ApplicationError {
-    fn from(e: SpawnError) -> Self {
-        Self::Tasks(e)
-    }
-}
 
 mod geometry;
 pub use geometry::WindowGeometry;
@@ -983,11 +893,11 @@ impl AppContext<'_> {
         Ok(())
     }
     /// Reads system clipboard text using the host's persistent clipboard owner.
-    /// Empty/non-text content and platform failures are returned as native errors.
+    /// Empty/non-text content and platform failures return [`ApplicationError::Clipboard`].
     pub fn read_clipboard_text(&self) -> Result<String, ApplicationError> {
         let commands = self.native_commands()?;
         let result = commands.read_clipboard();
-        result.map_err(|e| ApplicationError::Native(Box::new(e)))
+        result.map_err(|e| ApplicationError::Clipboard(Box::new(e)))
     }
     /// Replaces system clipboard text. The host retains clipboard ownership until
     /// shutdown, including on platforms that require the owner to remain alive.
@@ -997,7 +907,7 @@ impl AppContext<'_> {
     ) -> Result<(), ApplicationError> {
         let commands = self.native_commands()?;
         let result = commands.write_clipboard(text.into());
-        result.map_err(|e| ApplicationError::Native(Box::new(e)))
+        result.map_err(|e| ApplicationError::Clipboard(Box::new(e)))
     }
     /// Requests close, idempotently while already closing. No acquisition follows a
     /// queued close; shared entities/jobs survive if other strong owners remain.

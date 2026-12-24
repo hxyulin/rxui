@@ -10,10 +10,10 @@ use super::{
 };
 use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
-    AppContext, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId, Entity, KeyEvent,
-    KeyboardKey, Modifiers, PinchPhase, PointerButton, PointerButtons, PointerEvent, Runtime,
-    SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme, ThemeColor, Ui, UiError,
-    UiPainter, View,
+    AppContext, ApplicationError, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId,
+    Entity, KeyEvent, KeyboardKey, Modifiers, PinchPhase, PointerButton, PointerButtons,
+    PointerEvent, Runtime, SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme,
+    ThemeColor, Ui, UiError, UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -94,10 +94,8 @@ pub enum WebError {
     Tasks(SpawnError),
     /// The host is already running a listener, an update or a frame.
     Busy,
-    /// No canvas host runs this application.
-    NoHost,
-    /// The clipboard is missing, empty or refused by the browser.
-    Clipboard(String),
+    /// A request through the application's context failed.
+    Application(ApplicationError),
     /// A DOM call failed.
     Dom(String),
 }
@@ -113,8 +111,7 @@ impl fmt::Display for WebError {
             Self::Effects(error) => write!(f, "{error}"),
             Self::Tasks(error) => write!(f, "{error}"),
             Self::Busy => f.write_str("the canvas host is already running a callback"),
-            Self::NoHost => f.write_str("no canvas host runs this application"),
-            Self::Clipboard(message) => write!(f, "clipboard: {message}"),
+            Self::Application(error) => write!(f, "{error}"),
             Self::Dom(message) => write!(f, "DOM call failed: {message}"),
         }
     }
@@ -133,6 +130,11 @@ impl From<EffectCycle> for WebError {
 impl From<SpawnError> for WebError {
     fn from(error: SpawnError) -> Self {
         Self::Tasks(error)
+    }
+}
+impl From<ApplicationError> for WebError {
+    fn from(error: ApplicationError) -> Self {
+        Self::Application(error)
     }
 }
 impl From<JsValue> for WebError {
@@ -353,10 +355,10 @@ impl<T: View> WebApp<T> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::Busy`] inside a view listener, and [`WebError::Ui`]
-    /// for an invalid theme.
+    /// Returns [`WebError::Busy`] inside a view listener, and
+    /// [`WebError::Application`] for an invalid theme.
     pub fn set_theme(&self, theme: Theme) -> Result<(), WebError> {
-        self.update(|cx| cx.set_theme(theme))?
+        Ok(self.update(|cx| cx.set_theme(theme))??)
     }
     /// Schedules one frame, for content RXUI cannot observe, such as new pixels
     /// in an application texture.
@@ -520,7 +522,7 @@ struct Schedule {
 fn now(window: &Window) -> f64 {
     window.performance().map_or(0., |p| p.now())
 }
-pub(super) fn report(error: &WebError) {
+pub(super) fn report(error: &dyn fmt::Display) {
     console::error_1(&format!("rxui: {error}").into());
 }
 fn modifiers(shift: bool, control: bool, alt: bool, meta: bool) -> Modifiers {
@@ -754,7 +756,7 @@ impl Host {
             .request_animation_frame(callbacks.frame.as_ref().unchecked_ref())
         {
             Ok(handle) => self.frame.set(Some(handle)),
-            Err(error) => report(&error.into()),
+            Err(error) => report(&WebError::from(error)),
         }
     }
     /// Keeps one timer armed for the earliest wakeup.
@@ -783,7 +785,7 @@ impl Host {
                 delay,
             ) {
             Ok(handle) => self.timer.set(Some((handle, deadline))),
-            Err(error) => report(&error.into()),
+            Err(error) => report(&WebError::from(error)),
         }
     }
     fn after_input(&self, schedule: Result<Schedule, WebError>) -> Result<(), WebError> {
@@ -975,7 +977,7 @@ impl Host {
             wasm_bindgen_futures::spawn_local(async move {
                 let text = read_clipboard_text().await;
                 let Some(host) = host.upgrade() else { return };
-                let pasted = text.and_then(|text| {
+                let pasted = text.map_err(WebError::from).and_then(|text| {
                     let mut state = host.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
                     state.command_default(id, Some(text), time)?;
                     let schedule = state.finish_input(true);

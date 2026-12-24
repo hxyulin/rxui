@@ -1,6 +1,6 @@
 //! What views ask the browser host for through their context: the clipboard and the theme.
-use super::{WebError, theme::Themes};
-use crate::{AppContext, SystemPreferences, Theme, ThemeMode, ThemeSet};
+use super::theme::Themes;
+use crate::{AppContext, ApplicationError, SystemPreferences, Theme, ThemeMode, ThemeSet};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Clipboard, js_sys};
@@ -41,7 +41,7 @@ impl Services {
             Transfer::None | Transfer::In(_) => None,
         }
     }
-    pub(super) fn write_text(&self, text: String) -> Result<(), WebError> {
+    pub(super) fn write_text(&self, text: String) -> Result<(), ApplicationError> {
         if let Transfer::Out(slot) = &mut *self.transfer.borrow_mut() {
             *slot = Some(text);
             return Ok(());
@@ -56,15 +56,16 @@ impl Services {
     }
 }
 
-fn refused(error: wasm_bindgen::JsValue) -> WebError {
-    WebError::Clipboard(format!("{error:?}"))
+fn refused(error: wasm_bindgen::JsValue) -> ApplicationError {
+    ApplicationError::Clipboard(format!("{error:?}").into())
 }
 /// `navigator.clipboard`, which pages outside HTTPS and localhost do not have.
-fn clipboard() -> Result<Clipboard, WebError> {
-    let navigator = web_sys::window().ok_or(WebError::NoWindow)?.navigator();
-    let clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into())?;
+fn clipboard() -> Result<Clipboard, ApplicationError> {
+    let missing = || ApplicationError::Clipboard("the page has no clipboard".into());
+    let navigator = web_sys::window().ok_or_else(missing)?.navigator();
+    let clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into()).map_err(refused)?;
     if clipboard.is_undefined() {
-        return Err(WebError::Clipboard("the page has no clipboard".into()));
+        return Err(missing());
     }
     Ok(navigator.clipboard())
 }
@@ -73,9 +74,9 @@ fn clipboard() -> Result<Clipboard, WebError> {
 ///
 /// # Errors
 ///
-/// Returns [`WebError::Clipboard`] when the page has no clipboard, or when the browser or the
+/// Returns [`ApplicationError::Clipboard`] when the page has no clipboard, or when the browser or the
 /// user refuses. Browsers ask the user, or need a click or key press just before the call.
-pub async fn read_clipboard_text() -> Result<String, WebError> {
+pub async fn read_clipboard_text() -> Result<String, ApplicationError> {
     let text = JsFuture::from(clipboard()?.read_text())
         .await
         .map_err(refused)?;
@@ -83,15 +84,19 @@ pub async fn read_clipboard_text() -> Result<String, WebError> {
 }
 
 impl AppContext<'_> {
-    fn web_services(&self) -> Result<Rc<Services>, WebError> {
-        self.runtime.web.borrow().clone().ok_or(WebError::NoHost)
+    fn web_services(&self) -> Result<Rc<Services>, ApplicationError> {
+        self.runtime
+            .web
+            .borrow()
+            .clone()
+            .ok_or(ApplicationError::NoHost)
     }
     /// Current application theme.
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::NoHost`] without a canvas host, as the other theme methods do.
-    pub fn theme(&self) -> Result<Theme, WebError> {
+    /// Returns [`ApplicationError::NoHost`] without a canvas host, as the other theme methods do.
+    pub fn theme(&self) -> Result<Theme, ApplicationError> {
         Ok(self.web_services()?.themes.borrow().current().clone())
     }
     /// Changes the application theme. It stops following the browser until
@@ -99,8 +104,8 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::Ui`] for an invalid theme.
-    pub fn set_theme(&mut self, theme: Theme) -> Result<(), WebError> {
+    /// Returns [`ApplicationError::Ui`] for an invalid theme.
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), ApplicationError> {
         theme.validate()?;
         self.web_services()?.themes.borrow_mut().choose(theme);
         Ok(())
@@ -109,8 +114,8 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::NoHost`] without a canvas host.
-    pub fn theme_mode(&self) -> Result<Option<ThemeMode>, WebError> {
+    /// Returns [`ApplicationError::NoHost`] without a canvas host.
+    pub fn theme_mode(&self) -> Result<Option<ThemeMode>, ApplicationError> {
         Ok(self.web_services()?.themes.borrow().mode())
     }
     /// Chooses the theme by mode from the [`ThemeSet`]. System follows the browser's color
@@ -118,8 +123,8 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::NoHost`] without a canvas host.
-    pub fn set_theme_mode(&mut self, mode: ThemeMode) -> Result<(), WebError> {
+    /// Returns [`ApplicationError::NoHost`] without a canvas host.
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) -> Result<(), ApplicationError> {
         self.web_services()?.themes.borrow_mut().set_mode(mode);
         Ok(())
     }
@@ -127,8 +132,8 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::Ui`] for an invalid theme.
-    pub fn set_theme_set(&mut self, themes: ThemeSet) -> Result<(), WebError> {
+    /// Returns [`ApplicationError::Ui`] for an invalid theme.
+    pub fn set_theme_set(&mut self, themes: ThemeSet) -> Result<(), ApplicationError> {
         for theme in [&themes.light, &themes.dark, &themes.high_contrast] {
             theme.validate()?;
         }
@@ -140,8 +145,8 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::NoHost`] without a canvas host.
-    pub fn system_preferences(&self) -> Result<SystemPreferences, WebError> {
+    /// Returns [`ApplicationError::NoHost`] without a canvas host.
+    pub fn system_preferences(&self) -> Result<SystemPreferences, ApplicationError> {
         Ok(self.web_services()?.themes.borrow().preferences().clone())
     }
     /// Reads the text that the user pastes. It works while the browser delivers a paste,
@@ -150,10 +155,10 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::Clipboard`] for a paste without text, and at any other time:
+    /// Returns [`ApplicationError::Clipboard`] for a paste without text, and at any other time:
     /// browsers only let a page wait for the clipboard there, with
     /// [`web::read_clipboard_text`](crate::web::read_clipboard_text).
-    pub fn read_clipboard_text(&self) -> Result<String, WebError> {
+    pub fn read_clipboard_text(&self) -> Result<String, ApplicationError> {
         let services = self.web_services()?;
         let transfer = services.transfer.borrow();
         let problem = match &*transfer {
@@ -161,7 +166,7 @@ impl AppContext<'_> {
             Transfer::In(_) => "it has no text",
             _ => "outside a paste, use rxui::web::read_clipboard_text",
         };
-        Err(WebError::Clipboard(problem.into()))
+        Err(ApplicationError::Clipboard(problem.into()))
     }
     /// Replaces the clipboard text.
     ///
@@ -171,9 +176,12 @@ impl AppContext<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`WebError::Clipboard`] when the page has no clipboard, as outside HTTPS and
-    /// localhost, and [`WebError::NoHost`] without a canvas host.
-    pub fn write_clipboard_text(&mut self, text: impl Into<String>) -> Result<(), WebError> {
+    /// Returns [`ApplicationError::Clipboard`] when the page has no clipboard, as outside HTTPS and
+    /// localhost, and [`ApplicationError::NoHost`] without a canvas host.
+    pub fn write_clipboard_text(
+        &mut self,
+        text: impl Into<String>,
+    ) -> Result<(), ApplicationError> {
         self.web_services()?.write_text(text.into())
     }
 }
