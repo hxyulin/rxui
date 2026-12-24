@@ -31,6 +31,9 @@ accessibility = ["layout", "dep:accesskit"]
 # Built-in inspector and, with `native`, the connection for the `rxui` command; see
 # docs/inspector.md and docs/devtools-cli.md.
 devtools = ["layout", "dep:rustix", "dep:serde", "dep:serde_json"]
+# Development only: `rxui dev` turns it on to change a running application. See
+# docs/hot-reload.md.
+hot-reload = ["native", "dep:rustix", "dep:serde_json", "dep:subsecond", "rustix/net"]
 layout = ["dep:log", "dep:taffy", "dep:unicode-segmentation"]
 tasks = ["dep:async-executor", "dep:async-channel", "dep:futures-lite", "dep:futures-timer"]
 # Browser canvas host; its dependencies and host exist on wasm32 only. See docs/web.md.
@@ -62,6 +65,8 @@ opener = { version = "0.9.0", features = ["reveal"], optional = true }
 rustix = { version = "1.1.7", default-features = false, features = ["process", "std"], optional = true }
 serde = { version = "1.0.230", features = ["derive"], optional = true }
 serde_json = { version = "1.0.140", optional = true }
+# Hot reload, which also uses rustix and serde_json.
+subsecond = { version = "0.7.10", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 muda = { version = "0.22.3", default-features = false, optional = true }
@@ -91,7 +96,9 @@ pollster = "1.0.1"
 accesskit_consumer = "0.39.1"
 
 # Muda's Win32 attachment/message APIs require three narrowly scoped unsafe
-# operations in native/menu_backend/windows.rs. All other RXUI code denies unsafe.
+# operations in native/menu_backend/windows.rs. native/hot_reload.rs needs five, to take
+# over the connection of `rxui dev` and to load changed code. All other RXUI code denies
+# unsafe.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"

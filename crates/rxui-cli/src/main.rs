@@ -1,9 +1,12 @@
-//! The `rxui` command: inspects, drives and measures a running RXUI application.
+//! The `rxui` command: runs an RXUI application for development, and
+//! inspects, drives and measures a running one.
 
 #[cfg(unix)]
 mod arguments;
 #[cfg(unix)]
 mod client;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod dev;
 #[cfg(unix)]
 mod mcp;
 #[cfg(unix)]
@@ -13,6 +16,10 @@ mod text;
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Some(code) = dev::wrapper::run() {
+        return code;
+    }
     run::main()
 }
 #[cfg(not(unix))]

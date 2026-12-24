@@ -141,6 +141,8 @@ pub use pointer::{PointerLock, PointerLockState};
 mod devtools;
 #[cfg(all(feature = "native-docking", not(target_arch = "wasm32")))]
 mod docking;
+#[cfg(all(feature = "hot-reload", unix))]
+mod hot_reload;
 mod window_input;
 use window_input::HostInput;
 pub use window_input::{WindowInput, WindowInputResult};
@@ -1656,6 +1658,8 @@ impl Application {
             runner = runner.with_graphics(graphics);
         }
         let proxy = runner.proxy();
+        #[cfg(all(feature = "hot-reload", unix))]
+        hot_reload::connect(runner.proxy());
         let mut runtime = Runtime::new();
         let executor = match self.executor {
             Some(executor) => executor,
@@ -1729,6 +1733,8 @@ impl Application {
             menus,
             exiting: self.exiting,
             accessibility_enabled: self.accessibility,
+            #[cfg(all(feature = "hot-reload", unix))]
+            patches: Default::default(),
             started: Instant::now(),
         };
         runner
@@ -1796,6 +1802,9 @@ enum Wake {
     /// A client of the devtools connection has a job.
     #[cfg(all(feature = "devtools", unix))]
     Devtools,
+    /// `rxui dev` has changed code or ends.
+    #[cfg(all(feature = "hot-reload", unix))]
+    HotReload(hot_reload::Change),
     Geometry(NativeWindowId),
     /// Pushed preference snapshot (the Linux/BSD portal watcher).
     Preferences(SystemPreferences),
@@ -1970,6 +1979,8 @@ struct Host<'a> {
     quit: Option<Box<QuitHook>>,
     exiting: Option<Box<ExitHook>>,
     accessibility_enabled: bool,
+    #[cfg(all(feature = "hot-reload", unix))]
+    patches: hot_reload::Patches,
     /// Origin of animation frame times.
     started: Instant,
 }
@@ -2936,6 +2947,20 @@ impl Handler for Host<'_> {
             }
             #[cfg(all(feature = "devtools", unix))]
             Wake::Devtools => self.run_devtools_job(cx),
+            #[cfg(all(feature = "hot-reload", unix))]
+            Wake::HotReload(change) => {
+                match change {
+                    hot_reload::Change::Patch(table, answer) => {
+                        if self.patches.apply(table, answer) {
+                            self.runtime.inner.invalidate_mounts();
+                        }
+                    }
+                    hot_reload::Change::Exit => {
+                        self.commands.queue.borrow_mut().push_back(Command::Exit);
+                    }
+                }
+                self.progress(cx, None)
+            }
             Wake::Tasks => {
                 self.tasks_behind = false;
                 self.progress(cx, None)

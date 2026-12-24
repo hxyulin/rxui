@@ -5,7 +5,7 @@ Status: implemented with `native`; the portable pieces (`ThemeSet`, `ThemeMode`,
 hit testing) are part of `layout` and work headlessly. Detection uses safe
 bindings only: winit, AppKit through `objc2-app-kit`, the Windows registry through
 `windows-registry`, and the XDG desktop portal through `zbus`. The `rxui` crate has
-no `unsafe` code outside the Windows menu backend.
+no `unsafe` code outside the Windows menu backend and the optional hot reload.
 
 ## Following the system appearance
 

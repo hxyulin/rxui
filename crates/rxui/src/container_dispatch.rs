@@ -37,12 +37,6 @@ pub(crate) trait Container {
     /// Whether the height follows the content, so that zero can mean no content.
     #[cfg(any(feature = "devtools", debug_assertions))]
     fn height_follows_content(&self) -> bool;
-    fn evaluate(
-        &self,
-        mounted: &dyn MountedView,
-        state: &State,
-        runtime: &mut Runtime,
-    ) -> Result<Element, UiError>;
 }
 
 struct Query<T: 'static, S, B> {
@@ -67,7 +61,24 @@ where
     }
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError> {
         let owner = self.owner.upgrade().ok_or(AccessError::Disposed)?;
-        Ok(Box::new(ContainerMount(runtime.inner.mount(&owner)?)))
+        Ok(Box::new(runtime.inner.mount(&owner)?))
+    }
+    fn evaluate(
+        &self,
+        mounted: &dyn MountedView,
+        state: Option<&State>,
+        runtime: &mut Runtime,
+    ) -> Result<Element, UiError> {
+        let selected = state
+            .and_then(|state| state.selected.as_ref())
+            .and_then(|s| s.downcast_ref::<K>())
+            .expect("a container is built after selecting from its size");
+        runtime.evaluate_checked(mount_of::<T>(mounted), |value, cx| {
+            let content = (self.build)(value, selected, cx);
+            let slot = slot(self.containment).child(content);
+            slot.validate()?;
+            Ok(slot)
+        })
     }
     fn container(&self) -> Option<&dyn Container> {
         Some(self)
@@ -88,44 +99,6 @@ where
     #[cfg(any(feature = "devtools", debug_assertions))]
     fn height_follows_content(&self) -> bool {
         matches!(self.containment, Containment::Width)
-    }
-    fn evaluate(
-        &self,
-        mounted: &dyn MountedView,
-        state: &State,
-        runtime: &mut Runtime,
-    ) -> Result<Element, UiError> {
-        let mount = mounted
-            .as_any()
-            .downcast_ref::<Mount<T>>()
-            .expect("a container is mounted on its owner");
-        let selected = state
-            .selected
-            .as_ref()
-            .and_then(|s| s.downcast_ref::<K>())
-            .expect("a container is built after selecting from its size");
-        runtime.evaluate_checked(mount, |value, cx| {
-            let content = (self.build)(value, selected, cx);
-            let slot = slot(self.containment).child(content);
-            slot.validate()?;
-            Ok(slot)
-        })
-    }
-}
-/// A mount whose description comes from the element's builder, not from `View`.
-struct ContainerMount<T: 'static>(Mount<T>);
-impl<T: 'static> MountedView for ContainerMount<T> {
-    fn mount_id(&self) -> crate::MountId {
-        self.0.id()
-    }
-    fn dirty(&self, runtime: &Runtime) -> Result<bool, AccessError> {
-        runtime.is_dirty(&self.0)
-    }
-    fn evaluate(&self, _: &mut Runtime) -> Result<Element, UiError> {
-        unreachable!("containers are evaluated by their builder")
-    }
-    fn as_any(&self) -> &dyn Any {
-        &self.0
     }
 }
 /// Holds the content so that it does not contribute to the container's size. A zero

@@ -29,6 +29,13 @@ pub(crate) fn main() -> ExitCode {
         Action::Help => return print(arguments::HELP.trim_end()),
         Action::Version => return print(concat!("rxui ", env!("CARGO_PKG_VERSION"))),
         Action::Mcp => return mcp::main(),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Action::Dev(options) => return crate::dev::main(options),
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        Action::Dev(_) => {
+            eprintln!("rxui: dev works on macOS on Apple silicon only");
+            return ExitCode::from(2);
+        }
         Action::Windows => windows(arguments.app.as_deref()).map(|reply| ("windows", reply)),
         Action::Send(command) => send(&arguments, command).map(|reply| (command.name, reply)),
     };

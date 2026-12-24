@@ -569,6 +569,14 @@ pub(crate) trait Component {
     #[cfg(any(feature = "devtools", debug_assertions))]
     fn view_name(&self) -> &'static str;
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError>;
+    /// Describes the content of its mount. `state` is that of a container. The mount has
+    /// no code of its own for this: after a hot reload, it would be older than this.
+    fn evaluate(
+        &self,
+        mounted: &dyn MountedView,
+        state: Option<&container_dispatch::State>,
+        runtime: &mut Runtime,
+    ) -> Result<Element, UiError>;
     /// Set when the content is built from the element's own laid-out size.
     fn container(&self) -> Option<&dyn container_dispatch::Container> {
         None
@@ -586,12 +594,26 @@ impl<T: View> Component for ViewEntity<T> {
     fn mount(&self, runtime: &mut Runtime) -> Result<Box<dyn MountedView>, AccessError> {
         Ok(Box::new(runtime.update(|cx| cx.mount(&self.0))?))
     }
+    fn evaluate(
+        &self,
+        mounted: &dyn MountedView,
+        _: Option<&container_dispatch::State>,
+        runtime: &mut Runtime,
+    ) -> Result<Element, UiError> {
+        runtime.evaluate_checked(mount_of::<T>(mounted), describe)
+    }
 }
 pub(crate) trait MountedView {
     fn mount_id(&self) -> crate::MountId;
     fn dirty(&self, runtime: &Runtime) -> Result<bool, AccessError>;
-    fn evaluate(&self, runtime: &mut Runtime) -> Result<Element, UiError>;
     fn as_any(&self) -> &dyn std::any::Any;
+}
+/// The mount of a component that belongs to a `T`.
+fn mount_of<T: 'static>(mounted: &dyn MountedView) -> &Mount<T> {
+    mounted
+        .as_any()
+        .downcast_ref()
+        .expect("a component is mounted on its owner")
 }
 /// Placement values a view read during its last evaluation.
 #[derive(Default)]
@@ -627,19 +649,19 @@ fn placed<R>(
     (result, reads)
 }
 fn describe<T: View>(value: &T, cx: &mut ViewContext<'_, T>) -> Result<Element, UiError> {
+    #[cfg(all(feature = "hot-reload", unix))]
+    let element = subsecond::call(|| value.view(cx).into_element());
+    #[cfg(not(all(feature = "hot-reload", unix)))]
     let element = value.view(cx).into_element();
     element.validate()?;
     Ok(element)
 }
-impl<T: View> MountedView for Mount<T> {
+impl<T: 'static> MountedView for Mount<T> {
     fn mount_id(&self) -> crate::MountId {
         self.id()
     }
     fn dirty(&self, runtime: &Runtime) -> Result<bool, AccessError> {
         runtime.is_dirty(self)
-    }
-    fn evaluate(&self, runtime: &mut Runtime) -> Result<Element, UiError> {
-        runtime.evaluate_checked(self, describe)
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -1088,6 +1110,7 @@ impl LaidOut {
 /// geometry-based input, and flush Runtime effects at the host's update boundary.
 pub struct Ui {
     owner: Box<dyn MountedView>,
+    root_component: Box<dyn Component>,
     root_entity: crate::EntityId,
     /// Type name of the root view.
     #[cfg(all(feature = "devtools", feature = "native", unix))]
@@ -1176,9 +1199,9 @@ pub struct Ui {
 impl Ui {
     /// Mounts a root view. Preparing evaluates it for the first time.
     pub fn new<T: View>(runtime: &mut Runtime, root: Entity<T>) -> Result<Self, UiError> {
-        Self::mounted(runtime, &ViewEntity(root))
+        Self::mounted(runtime, Box::new(ViewEntity(root)))
     }
-    fn mounted(runtime: &mut Runtime, root: &dyn Component) -> Result<Self, UiError> {
+    fn mounted(runtime: &mut Runtime, root: Box<dyn Component>) -> Result<Self, UiError> {
         let owner = root.mount(runtime)?;
         let mut taffy = TaffyTree::new();
         taffy.disable_rounding();
@@ -1187,6 +1210,7 @@ impl Ui {
             root_entity: root.entity_id(),
             #[cfg(all(feature = "devtools", feature = "native", unix))]
             root_name: root.view_name(),
+            root_component: root,
             tree: next_runtime(),
             next_node: 1,
             mount_revision: 0,
@@ -1949,7 +1973,8 @@ impl Ui {
         if self.owner.dirty(runtime)? || force_evaluation {
             let (description, reads) =
                 placed(runtime, self.theme.clone(), self.window_size, |runtime| {
-                    self.owner.evaluate(runtime)
+                    self.root_component
+                        .evaluate(self.owner.as_ref(), None, runtime)
                 });
             let description = description?;
             self.root_reads = reads;
@@ -2419,12 +2444,7 @@ impl Ui {
                 let (description, reads) = placed(runtime, theme, self.window_size, |runtime| {
                     let node = &self.nodes[&id];
                     let mounted = node.mounted.as_deref().unwrap();
-                    match (component.container(), &node.container) {
-                        (Some(container), Some(state)) => {
-                            container.evaluate(mounted, state, runtime)
-                        }
-                        _ => mounted.evaluate(runtime),
-                    }
+                    component.evaluate(mounted, node.container.as_deref(), runtime)
                 });
                 let description = description?;
                 let node = self.nodes.get_mut(&id).unwrap();

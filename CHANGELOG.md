@@ -73,6 +73,11 @@ version may contain breaking changes. The independently versioned
 - `rxui mcp`: the same commands as tools of a Model Context Protocol server over standard
   input and output, for coding agents. See
   [docs/devtools-cli.md](docs/devtools-cli.md#coding-agents).
+- `rxui dev` builds and runs an application and applies edits to it while it runs.
+  Entities and statics keep their values. It builds and restarts by itself when an edit
+  cannot apply, such as a changed field of a type, and says why. macOS on Apple silicon
+  only. It uses the new `hot-reload` feature of `rxui`. See
+  [docs/hot-reload.md](docs/hot-reload.md).
 - `dashboard_window` example: charts, a table and side panels with live values.
 - `TextOverflow::Lines` wraps text to a number of lines and ends the last one with an
   ellipsis. `EllipsisStart` and `EllipsisMiddle` shorten one line at its start or

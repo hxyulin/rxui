@@ -42,6 +42,11 @@ Usage: rxui [--json] [--app <name or pid>] [--window <number>] <command>
   frames                       Show the times of recent frames
       --for <seconds>          Measure the frames of the coming seconds instead
       --all                    List every frame
+  dev [-- <arguments>]         Build and run an application, and apply edits to its code
+                               while it runs (macOS on Apple silicon)
+      -p, --package <name>     Package to run, if there are several
+      --bin <name>, --example <name>
+      --features <names>       Turn on features; `--no-default-features` works too
   mcp                          Serve these commands to a coding agent over standard
                                input and output, with the Model Context Protocol
 
@@ -71,6 +76,8 @@ pub(crate) enum Action {
     /// Serves an agent until it closes standard input.
     Mcp,
     Windows,
+    /// Runs an application and applies edits.
+    Dev(Dev),
     /// One request to one application.
     Send(Command),
 }
@@ -86,8 +93,29 @@ pub(crate) struct Command {
     pub(crate) reads_text: bool,
 }
 
-/// Options that take a value, and flags.
-const VALUED: [&str; 11] = [
+/// What `dev` runs.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Dev {
+    pub(crate) package: Option<String>,
+    pub(crate) target: Option<Target>,
+    pub(crate) features: Vec<String>,
+    pub(crate) default_features: bool,
+    /// For the application.
+    pub(crate) arguments: Vec<String>,
+}
+#[derive(Debug, PartialEq)]
+pub(crate) enum Target {
+    Binary(String),
+    Example(String),
+}
+
+/// Options that take a value. The others are flags.
+const VALUED: [&str; 16] = [
+    "--package",
+    "-p",
+    "--bin",
+    "--example",
+    "--features",
     "--app",
     "--window",
     "--output",
@@ -103,6 +131,8 @@ const VALUED: [&str; 11] = [
 
 struct Parsed {
     words: Vec<String>,
+    /// How many of the words came after `--`.
+    literal: usize,
     options: Vec<(String, Option<String>)>,
 }
 impl Parsed {
@@ -111,7 +141,9 @@ impl Parsed {
         let mut options = Vec::new();
         let mut arguments = arguments.into_iter();
         let mut only_words = false;
+        let mut literal = 0;
         while let Some(argument) = arguments.next() {
+            literal += usize::from(only_words);
             if only_words || argument == "-" || !argument.starts_with('-') {
                 words.push(argument);
             } else if argument == "--" {
@@ -131,7 +163,11 @@ impl Parsed {
                 options.push((name, value));
             }
         }
-        Ok(Self { words, options })
+        Ok(Self {
+            words,
+            literal,
+            options,
+        })
     }
     fn value(&mut self, name: &str) -> Result<Option<String>, String> {
         let Some(index) = self.options.iter().position(|(option, _)| option == name) else {
@@ -242,6 +278,28 @@ fn action(name: &str, words: Vec<String>, options: &mut Parsed) -> Result<Action
         "windows" => {
             none(&words)?;
             return Ok(Action::Windows);
+        }
+        "dev" => {
+            if options.literal < words.len() {
+                return Err(format!("unexpected {:?}; put -- before it", words[0]));
+            }
+            let (binary, example) = (options.value("--bin")?, options.value("--example")?);
+            let mut features = Vec::new();
+            while let Some(names) = options.value("--features")? {
+                features.extend(names.split([',', ' ']).map(str::to_owned));
+            }
+            features.retain(|name| !name.is_empty());
+            return Ok(Action::Dev(Dev {
+                package: options.value("--package")?.or(options.value("-p")?),
+                target: match (binary, example) {
+                    (Some(_), Some(_)) => return Err("choose --bin or --example".into()),
+                    (Some(name), None) => Some(Target::Binary(name)),
+                    (None, name) => name.map(Target::Example),
+                },
+                features,
+                default_features: !options.flag("--no-default-features"),
+                arguments: words,
+            }));
         }
         "tree" => {
             set("element", json!(element(words)?));
@@ -410,6 +468,21 @@ mod tests {
         assert_eq!(parsed(&[]).unwrap().action, Action::Help);
         assert_eq!(parsed(&["tree", "--help"]).unwrap().action, Action::Help);
         assert_eq!(parsed(&["--version"]).unwrap().action, Action::Version);
+    }
+    #[test]
+    fn dev_passes_on_only_what_follows_the_dashes() {
+        let line = "dev -p app --features a,b --features=c --example small -- --app x -v";
+        let Action::Dev(dev) = parsed(&line.split(' ').collect::<Vec<_>>()).unwrap().action else {
+            panic!()
+        };
+        assert_eq!(dev.package.as_deref(), Some("app"));
+        assert_eq!(dev.target, Some(Target::Example("small".into())));
+        assert_eq!(dev.features, ["a", "b", "c"]);
+        assert!(dev.default_features);
+        assert_eq!(dev.arguments, ["--app", "x", "-v"]);
+        assert!(parsed(&["dev", "app"]).is_err());
+        assert!(parsed(&["dev", "--bin", "a", "--example", "b"]).is_err());
+        assert!(parsed(&["dev", "--release"]).is_err());
     }
     #[test]
     fn mcp_has_no_options_of_its_own() {

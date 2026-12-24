@@ -423,6 +423,12 @@ layout, clipping, focus and frame times of a running window. Primary+Shift+I ope
 See [the inspector](inspector.md). The [`rxui` command](devtools-cli.md) drives and
 measures the application from a shell.
 
+## Hot reload
+
+`rxui dev` runs an application and applies your edits to it when you save, and the
+application keeps its state. See [hot reload](hot-reload.md) for the edits that restart
+it. It works on macOS on Apple silicon.
+
 ## Rendering and embedding
 
 RXUI's drawing and host implementations live in this workspace. Enable `rendering`
