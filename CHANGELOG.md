@@ -33,6 +33,10 @@ version may contain breaking changes. The independently versioned
 - The desktop `Application` runs `cx.spawn_local` futures on the UI thread. Before, only
   custom hosts could, and the call panicked in an `Application`.
 - The `portable` example is one view that runs on the desktop and in a browser.
+- `Painter::prepare_in_background` creates the pipelines of `Painter::prepare` on up to
+  three threads.
+- `AppContext::graphics` in `rxui-host` returns the device of new windows, on macOS
+  usually before the first window.
 
 ### Changed
 
@@ -44,6 +48,12 @@ version may contain breaking changes. The independently versioned
   innermost rounded clip at locations 7 to 9. Use `GraphicsContext::rounded_clip_shader`,
   which covers nested clips too. No built-in shader read this record, so drawing now binds
   one vertex buffer less.
+- The first launch on a machine shows its window sooner. The desktop `Application` creates
+  its GPU pipelines on three threads while the window opens. Offscreen on an M5 Max, the
+  first frame takes 136 ms instead of 381 ms when macOS has not compiled the shaders yet.
+  See [docs/performance/startup.md](docs/performance/startup.md#pipelines-at-the-first-launch).
+- `Painter::prepare` no longer creates the pipelines of text drawn as distance fields.
+  They are created on first use, or by `painter.text().prepare(...)`.
 - Frames where little changes cost less. Painting reads boxes and labels without
   interaction state directly from the retained tree. When only descriptions change,
   `UiPainter::prepare` visits only those elements. With 400 labels of which one
