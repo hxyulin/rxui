@@ -357,6 +357,9 @@ impl GraphicsContext {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("RXUI drawing device"),
                 required_features,
+                // The default reserves blocks for games: 254 MB for a window with one button
+                // on an Intel GPU.
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
                 ..Default::default()
             })
             .await

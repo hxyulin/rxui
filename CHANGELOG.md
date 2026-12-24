@@ -144,6 +144,8 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- `GraphicsContext` asks wgpu for low memory use. With Vulkan on an Intel GPU, a window with
+  one button holds 52 MB of graphics memory instead of 254 MB.
 - **Breaking:** `on_change` always proposes a new value, and `on_open` asks the application
   to open an item. See [the rule](docs/widgets-design.md#principles).
   - `Tabs::on_select` is `Tabs::on_change`, and `TabSelectEvent` is `TabChangeEvent`.
