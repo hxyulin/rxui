@@ -361,6 +361,44 @@ fn icons_beside_texts_do_not_separate_the_texts() {
     };
     assert_eq!(text_runs(grid(entry)), [400, 400usize.div_ceil(32)]);
 }
+/// Leaves each container with a text that fits and one that is cut, or only one of them.
+#[test]
+fn clips_that_cut_only_some_texts_cost_no_more_than_their_own_scissors() {
+    let text = |text: &str| label(text).background(BLUE);
+    let cell = |texts: &[&str]| {
+        let texts: Vec<_> = texts.iter().map(|t| text(t)).collect();
+        row()
+            .clip()
+            .size(40., 28.)
+            .child(row().padding(2.).gap(4.).children(texts))
+    };
+    const FITS: &str = "1";
+    const CUT: &str = "a long text";
+    let runs = |cell: &dyn Fn(usize) -> Element| text_runs(grid(cell))[1];
+    // Of one scissor for each container, a few more at the start.
+    assert!(runs(&|_| cell(&[FITS, CUT])) <= 402);
+    assert!(runs(&|_| cell(&[FITS, CUT, FITS])) <= 402);
+    let mixed = |i: usize| match i % 2 {
+        0 => cell(&[FITS, CUT]),
+        _ => cell(&[FITS]),
+    };
+    assert!(runs(&mixed) <= 402);
+    let mixed_later = |i: usize| match i {
+        ..40 => cell(&[FITS, CUT]),
+        _ => mixed(i),
+    };
+    assert!(runs(&mixed_later) <= 405);
+    // One column of a table is cut, and the other three share a scissor.
+    let table = |i: usize| cell(&[if i.is_multiple_of(4) { CUT } else { FITS }]);
+    assert!(runs(&table) <= 202);
+    // Afterwards, clips that cut nothing share one again.
+    let later = |i: usize| match i {
+        ..200 => cell(&[FITS, CUT]),
+        _ => cell(&[FITS]),
+    };
+    assert!(runs(&later) <= 210 + 200usize.div_ceil(32));
+}
+
 /// States `bounds`, wherever it paints.
 #[derive(Clone, PartialEq)]
 struct Stated(Option<Bounds>);

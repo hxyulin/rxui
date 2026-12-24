@@ -49,7 +49,7 @@ impl<'a> PaintResources<'a> {
             && let Some((resource, origin, shadow)) = text
         {
             // Text after text: the usual case in a list of labels.
-            if waiting.clip != clip {
+            if !waiting.settled(clip) {
                 let ink = resource.ink(origin, shadow.map(|(o, _)| o), area);
                 waiting.clip = waiting.scissor(ink, clip, area);
             }
@@ -92,7 +92,7 @@ impl<'a> PaintResources<'a> {
             }
             _ => [0; 4],
         };
-        let scissor = if at_once || waiting.clip == clip {
+        let scissor = if at_once || waiting.settled(clip) {
             clip
         } else {
             waiting.scissor(covering(box_ink, text_ink), clip, area)
@@ -359,6 +359,15 @@ pub(super) struct WaitingTexts<'a> {
     /// the same pixels.
     clip: [u32; 4],
     rounded_clips: Vec<crate::RoundedClip>,
+    /// The own clip of the last element.
+    own: [u32; 4],
+    /// The scissor that always widening would have now.
+    wide: [u32; 4],
+    /// How many more scissor changes always widening has cost lately than always taking
+    /// the own clip, up to two.
+    behind: i8,
+    /// Whether to take the own clip instead of widening.
+    narrow: bool,
     /// Whether the last draw was a box, or texts wait. Otherwise a text gains nothing from
     /// waiting.
     active: bool,
@@ -389,18 +398,44 @@ impl WaitingTexts<'_> {
             x < ink[0] + ink[2] && ink[0] < x + width && y < ink[1] + ink[3] && ink[1] < y + height
         })
     }
+    /// Whether another element with this clip needs no call of [`Self::scissor`].
+    #[inline]
+    fn settled(&self, clip: [u32; 4]) -> bool {
+        self.clip == clip && self.own == clip && self.wide == clip
+    }
     /// A scissor that shows the same of `ink` as `clip` does. Prefers the current one,
     /// and then the widest, so that neighbours with clips of their own, such as the cells
     /// of a table, share a GPU draw.
-    fn scissor(&self, ink: [u32; 4], clip: [u32; 4], area: &PassArea) -> [u32; 4] {
+    ///
+    /// Containers with one element that fits and one that is cut would then change the
+    /// scissor twice each. So it counts what widening costs, stops when that is two changes
+    /// more than the own clips, and starts again when it has caught up. The gap between
+    /// the two keeps it from paying for a change of mind in every container.
+    fn scissor(&mut self, ink: [u32; 4], clip: [u32; 4], area: &PassArea) -> [u32; 4] {
         #[cfg(test)]
         if self.in_order {
             return clip;
         }
         let shown = shared(ink, clip);
+        let fits = ink == shown;
+        let mut behind = self.behind;
+        if self.own != clip {
+            self.own = clip;
+            behind -= 1;
+        }
+        if self.wide != clip && !(fits && self.wide == area.scissor) {
+            self.wide = if fits { area.scissor } else { clip };
+            behind += 1;
+        }
+        self.behind = behind.clamp(0, 2);
+        match self.behind {
+            0 => self.narrow = false,
+            2 => self.narrow = true,
+            _ => {}
+        }
         if shared(ink, self.clip) == shown {
             self.clip
-        } else if ink == shown {
+        } else if fits && !self.narrow {
             area.scissor
         } else {
             clip

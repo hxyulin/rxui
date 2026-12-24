@@ -119,8 +119,11 @@ These also end the waiting:
 - an opacity layer, and the end of one
 - 32 waiting texts, which bounds the comparisons for each box
 
-A clip that cuts nothing does not count, so the cells of a table share draws. Icons state
-where they paint. Each icon still takes one draw, but the texts around it stay together.
+A clip that cuts nothing does not count, so the cells of a table share draws. If many
+containers hold both a text that fits and one that is cut, sharing would change the
+scissor twice for each. RXUI counts these changes, and uses the own clip of each container
+while that is cheaper. Stroked icons state where they paint. Each icon still takes one
+draw, but the texts around it stay together. Filled icons end the waiting.
 
 | Labels that change | Rows | Text right after its box | Boxes before texts |
 | --- | --- | ---: | ---: |
@@ -153,3 +156,15 @@ scrolling. A frame without changes stands for one that only a caret or a pointer
 | Dashboard | New samples | 70 → 31 | 1,524 → 1,541 | 817 → 691 | 6,078 → 5,970 |
 
 Preparation is the rest of a frame and stays the same.
+
+Cells that clip their texts are the hardest case. Each of these frames has 400 cells of
+40 × 18 without a background, and nothing changes. Cells that all cut their text gain
+nothing and pay 2% for the comparison.
+
+| Texts in each cell | GPU draws | Whole frame |
+| --- | ---: | ---: |
+| One that fits | 400 → 1 | 2,528 → 1,319 |
+| One, cut in every fourth cell | 400 → 201 | 2,578 → 2,022 |
+| One that is cut | 400 → 400 | 2,714 → 2,780 |
+| One that fits and one that is cut | 403 → 405 | 3,430 → 3,528 |
+| Two that fit around one that is cut | 403 → 405 | 3,549 → 3,686 |
