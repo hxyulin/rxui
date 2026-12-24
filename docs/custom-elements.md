@@ -16,7 +16,7 @@ use rxui::drawing::{PaintSession, Rect};
 struct Meter { fraction: f32 }
 impl CustomElement for Meter {
     type State = ();
-    fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+    fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
         [request.known[0].unwrap_or(120.), 8.]
     }
     fn paint(&self, _: &(), element: &ElementInfo<'_>, paint: &mut PaintSession<'_, '_>)
@@ -55,7 +55,7 @@ custom(Meter { fraction: 0.4 })
 - **Measurement.** `measure` returns the content size in logical units, excluding
   padding and border. `CustomMeasure` carries the sizes layout already fixed
   (`known`), the space the parent offers (`available`, a Taffy `AvailableSpace`)
-  and the inherited font size. Explicit sizes from `width`, `height` and friends
+  and the inherited font size and text style. It also [measures text](#text). Explicit sizes from `width`, `height` and friends
   win over the measurement. Non-finite or negative results fail preparation with
   `UiError::InvalidGeometry`. Font size and typography changes measure it again.
 - **Baseline.** `baseline` returns the distance from the top of the content box to the
@@ -86,6 +86,58 @@ custom(Meter { fraction: 0.4 })
 
 Custom elements are leaves and reject children. Compose them with containers to
 mix them with labels and images.
+
+## Text
+
+`CustomMeasure::measure_text` measures as a label at the same place would: with the
+inherited style, the fonts and family mapping of the window, and its shaping kept for the
+next layout. `CustomPrepare::layout_text` lays the same text out for painting, so both
+agree, including wrapping, alignment and an ellipsis:
+
+```rust
+use rxui::{CustomElement, CustomMeasure, CustomPrepare, ElementInfo, TextWidth, UiError};
+use rxui::drawing::{PaintSession, PreparedText, TextDraw};
+
+#[derive(PartialEq)]
+struct Caption(String);
+impl CustomElement for Caption {
+    type State = Option<PreparedText>;
+    fn measure(&self, mut request: CustomMeasure<'_>) -> [f32; 2] {
+        request.measure_text(&self.0, request.text_width()).size
+    }
+    fn baseline(&self, size: [f32; 2], mut request: CustomMeasure<'_>) -> Option<f32> {
+        request.measure_text(&self.0, TextWidth::Available(size[0])).baseline
+    }
+    fn prepare(&self, state: &mut Self::State, element: &ElementInfo<'_>,
+        cx: &mut CustomPrepare<'_>) -> Result<(), UiError> {
+        let b = element.content_bounds;
+        // A real element does this only when the text, width, style or density changed.
+        let width = TextWidth::Available(b.width);
+        let layout = cx.layout_text(&self.0, width, element.font_size, element.text_style)?;
+        let options = cx.text_raster_options([b.x, b.y]);
+        *state = Some(cx.painter.prepare_text(&layout, options)?);
+        Ok(())
+    }
+    fn paint(&self, state: &Self::State, element: &ElementInfo<'_>,
+        paint: &mut PaintSession<'_, '_>) -> Result<(), UiError> {
+        let b = element.content_bounds;
+        if let Some(text) = state {
+            paint.draw_text(text, TextDraw::new([b.x, b.y]).color(element.color))?;
+        }
+        Ok(())
+    }
+}
+```
+
+- `measure_text_with` and `layout_text` take a font size and style, for a smaller unit
+  behind a value. `cx.text_style(font_size, style)` returns only the drawing style, for
+  an element that fills its own `TextBuffer`.
+- One element can measure several texts. The first 64 keep their shaping, by the order
+  of the calls, so measure them in the same order each time. For a long document,
+  measure the lines in view, or compute the size from the line height.
+- `FixedMeasure` answers `measure_text` too, so such an element works in tests with the
+  `layout` feature alone. Your own `TextMeasure` does without a change; implement
+  `measure_custom_text` to cache by the index of the text.
 
 ## Controls in your own crate
 

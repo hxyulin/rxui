@@ -7,7 +7,7 @@ use crate::FixedMeasure as Measure;
 struct Surface;
 impl CustomElement for Surface {
     type State = ();
-    fn measure(&self, _: CustomMeasure) -> [f32; 2] {
+    fn measure(&self, _: CustomMeasure<'_>) -> [f32; 2] {
         [200., 40.]
     }
 }

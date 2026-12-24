@@ -3,7 +3,7 @@
 #![cfg(feature = "layout")]
 use rxui::{
     CustomElement, CustomMeasure, Dispatch, Element, FixedMeasure, NumericValue, PointerEvent,
-    SemanticAction, TestUi, custom, prelude::*,
+    SemanticAction, TestUi, TextWidth, custom, prelude::*,
 };
 
 struct LevelEvent {
@@ -307,10 +307,10 @@ fn a_second_listener_of_a_control_keeps_the_first() {
 struct Gauge;
 impl CustomElement for Gauge {
     type State = ();
-    fn measure(&self, _: CustomMeasure) -> [f32; 2] {
+    fn measure(&self, _: CustomMeasure<'_>) -> [f32; 2] {
         [40., 50.]
     }
-    fn baseline(&self, size: [f32; 2]) -> Option<f32> {
+    fn baseline(&self, size: [f32; 2], _: CustomMeasure<'_>) -> Option<f32> {
         Some(size[1] - 6.)
     }
 }
@@ -336,4 +336,37 @@ fn a_custom_element_shares_a_baseline_with_labels() {
     assert_eq!(top("nested"), 28.);
     // Without text, the bottom edge.
     assert_eq!(top("box"), 37.);
+}
+
+/// A value with a smaller unit after it, both in the inherited font.
+#[derive(PartialEq)]
+struct Reading(&'static str);
+impl CustomElement for Reading {
+    type State = ();
+    fn measure(&self, mut request: CustomMeasure<'_>) -> [f32; 2] {
+        let value = request.measure_text(self.0, TextWidth::MaxContent).size;
+        let size = request.font_size / 2.;
+        let unit = request.measure_text_with("V", TextWidth::MaxContent, size, request.text_style);
+        [value[0] + unit.size[0], value[1].max(unit.size[1])]
+    }
+    fn baseline(&self, _: [f32; 2], mut request: CustomMeasure<'_>) -> Option<f32> {
+        request.measure_text(self.0, TextWidth::MaxContent).baseline
+    }
+}
+struct Readings;
+impl View for Readings {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        row()
+            .align_items(rxui::taffy::AlignItems::BASELINE)
+            .child(custom(Reading("12.5")).key("reading").padding(6.))
+            .child(label("supply").key("label"))
+    }
+}
+
+#[test]
+fn a_custom_element_measures_its_text() {
+    let mut test = TestUi::with_measure([400, 400], Readings, FixedMeasure).unwrap();
+    let b = test.element("reading").unwrap().unwrap().content_bounds;
+    assert_eq!([b.width, b.height], [5. * 8., 20.]);
+    assert_eq!(test.element("label").unwrap().unwrap().bounds.y, 6.);
 }

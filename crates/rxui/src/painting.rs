@@ -64,7 +64,7 @@ struct TextResource {
 /// Families resolved to other loaded families before shaping; see
 /// [`UiPainter::map_family`] and [`UiPainter::set_sans_serif_family`].
 #[derive(Default)]
-struct FamilyMap {
+pub(crate) struct FamilyMap {
     mapped: HashMap<crate::FontFamily, Arc<str>>,
     /// Family used for an unmapped generic sans-serif default, such as the system UI font.
     sans_serif: Option<Arc<str>>,
@@ -92,6 +92,29 @@ fn family(family: &crate::FontFamily, families: &FamilyMap) -> FontFamily {
             crate::FontFamily::Monospace => FontFamily::Monospace,
         },
     }
+}
+/// Drawing style of text in `style`.
+pub(crate) fn drawing_style(
+    font_size: f32,
+    style: &crate::TextStyle,
+    families: &FamilyMap,
+) -> TextStyle {
+    let mut font = TextStyle::new()
+        .family(family(&style.family, families))
+        .font_size(font_size)
+        .line_height(font_size * style.line_height)
+        .weight(style.weight.0)
+        .slant(slant(style.style));
+    font.features.clone_from(&style.features);
+    font
+}
+/// Lays text out as a label does, without retaining anything.
+pub(crate) fn layout_once(
+    fonts: &mut TextSystem,
+    families: &FamilyMap,
+    request: TextRequest<'_>,
+) -> Result<Arc<TextLayout>, UiError> {
+    TextResource::default().layout(fonts, families, request)
 }
 fn slant(style: crate::FontStyle) -> FontSlant {
     match style {
@@ -136,16 +159,9 @@ impl TextResource {
         offset: usize,
     ) -> Result<(), UiError> {
         let style = request.style;
-        let mut font = TextStyle::new()
-            .family(family(&style.family, families))
-            .font_size(request.font_size)
-            .line_height(request.font_size * style.line_height)
-            .weight(style.weight.0)
-            .slant(slant(style.style));
-        font.features.clone_from(&style.features);
         self.buffer.set_rich_text(
             request.text,
-            font,
+            drawing_style(request.font_size, style, families),
             spans(request.spans, offset..offset + request.text.len(), families),
         )?;
         // Editors scroll horizontally from the start edge, so they ignore alignment.
@@ -406,6 +422,9 @@ fn text_width(width: TextWidth) -> Option<f32> {
     }
 }
 
+/// Texts of one custom element that keep their shaping. Later ones share the last slot.
+const CUSTOM_TEXTS: usize = 64;
+
 /// Cumulative image preparation work. Placements share uploaded pixels and bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImageStats {
@@ -450,6 +469,8 @@ pub struct UiPainter {
     generation: u64,
     painter: Painter,
     texts: IdMap<ElementId, TextResource>,
+    /// Texts that custom elements measure, in the order of their calls.
+    custom_texts: IdMap<ElementId, Vec<TextResource>>,
     /// Measures a letter for the baseline of an empty line.
     letter: TextResource,
     gradients: IdMap<ElementId, GradientResource>,
@@ -497,6 +518,7 @@ impl UiPainter {
             generation: 0,
             painter: Painter::new(graphics),
             texts: IdMap::default(),
+            custom_texts: IdMap::default(),
             letter: TextResource::default(),
             gradients: IdMap::default(),
             graphics: graphics.clone(),
@@ -671,6 +693,8 @@ impl UiPainter {
     fn prepare_texts(&mut self, ui: &Ui, raster_scale: f32) -> Result<TextPass, UiError> {
         profiling::scope!("rxui::prepare_texts");
         self.texts
+            .retain(|id, _| !ui.owns_element(*id) || ui.contains_element(*id));
+        self.custom_texts
             .retain(|id, _| !ui.owns_element(*id) || ui.contains_element(*id));
         self.placeholders
             .retain(|id, _| !ui.owns_element(*id) || ui.placeholder_request(*id).is_some());
@@ -914,6 +938,7 @@ impl UiPainter {
                     fonts: &mut self.fonts,
                     format: &custom_format,
                     raster_scale,
+                    families: &self.families,
                 },
             )?;
         }
@@ -1834,6 +1859,7 @@ impl UiPainter {
         self.prune_images();
         self.layers.retain(|id, _| !ui.owns_element(*id));
         self.customs.retain(|id, _| !ui.owns_element(*id));
+        self.custom_texts.retain(|id, _| !ui.owns_element(*id));
         self.placeholders.retain(|id, _| !ui.owns_element(*id));
         self.compositions.remove(&ui.tree_id());
         self.passes.remove(&ui.tree_id());
@@ -2004,6 +2030,21 @@ impl Query<'_> {
     }
 }
 impl UiPainter {
+    /// Baseline of a first line without glyphs: where a letter would sit.
+    fn empty_line_baseline(&mut self, request: TextRequest<'_>) -> Result<Option<f32>, UiError> {
+        if !request.text.is_empty() && !request.text.starts_with('\n') {
+            return Ok(None);
+        }
+        let letter = TextRequest {
+            text: "x",
+            width: TextWidth::MaxContent,
+            spans: &[],
+            ..request
+        };
+        self.letter
+            .measure(&mut self.fonts, &self.families, letter)?;
+        Ok(Some(self.letter.baseline))
+    }
     fn interaction_layout(
         &mut self,
         id: ElementId,
@@ -2101,19 +2142,30 @@ impl TextMeasure for UiPainter {
         id: ElementId,
         request: TextRequest<'_>,
     ) -> Result<Option<f32>, UiError> {
-        // An empty line has no glyphs. It sits where a letter would.
-        if request.text.is_empty() || request.text.starts_with('\n') {
-            let letter = TextRequest {
-                text: "x",
-                width: TextWidth::MaxContent,
-                spans: &[],
-                ..request
-            };
-            self.letter
-                .measure(&mut self.fonts, &self.families, letter)?;
-            return Ok(Some(self.letter.baseline));
+        if let Some(baseline) = self.empty_line_baseline(request)? {
+            return Ok(Some(baseline));
         }
         Ok(self.texts.get(&id).map(|resource| resource.baseline))
+    }
+    fn measure_custom_text(
+        &mut self,
+        id: ElementId,
+        index: usize,
+        request: TextRequest<'_>,
+    ) -> Result<crate::TextMetrics, UiError> {
+        let texts = self.custom_texts.entry(id).or_default();
+        let index = index.min(CUSTOM_TEXTS - 1);
+        if texts.len() <= index {
+            texts.resize_with(index + 1, TextResource::default);
+        }
+        let text = &mut texts[index];
+        let size = text.measure(&mut self.fonts, &self.families, request)?;
+        let baseline = text.baseline;
+        let empty = self.empty_line_baseline(request)?;
+        Ok(crate::TextMetrics {
+            size,
+            baseline: Some(empty.unwrap_or(baseline)),
+        })
     }
     fn generation(&self) -> u64 {
         self.generation
@@ -2122,6 +2174,96 @@ impl TextMeasure for UiPainter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_custom_element_measures_and_lays_text_out_as_a_label() {
+        use crate::*;
+        const TEXT: &str = "a caption that wraps over a few lines";
+        #[derive(PartialEq)]
+        struct Caption;
+        impl CustomElement for Caption {
+            type State = ();
+            fn measure(&self, mut request: CustomMeasure<'_>) -> [f32; 2] {
+                let title = request.measure_text(TEXT, request.text_width()).size;
+                let unit = request.measure_text_with(
+                    "ms",
+                    TextWidth::MaxContent,
+                    9.,
+                    &TextStyle::default(),
+                );
+                assert!(unit.size[0] > 0. && unit.size[1] < title[1]);
+                title
+            }
+            fn baseline(&self, size: [f32; 2], mut request: CustomMeasure<'_>) -> Option<f32> {
+                request
+                    .measure_text(TEXT, TextWidth::Available(size[0]))
+                    .baseline
+            }
+        }
+        struct Page {
+            size: f32,
+            overflow: TextOverflow,
+        }
+        impl View for Page {
+            fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+                column()
+                    .width(130.)
+                    .font_size(self.size)
+                    .font_family("Alias")
+                    .line_height(1.7)
+                    .text_overflow(self.overflow)
+                    .text_align(TextAlign::Center)
+                    .child(label(TEXT).key("label"))
+                    .child(custom(Caption).key("custom"))
+            }
+        }
+        let font = include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice();
+        let page = Page {
+            size: 17.,
+            overflow: TextOverflow::Wrap,
+        };
+        let mut test = TestUi::with_fonts([400, 400], page, &[font]).unwrap();
+        test.painter_mut().map_family("Alias", "Source Sans 3");
+        for (size, overflow) in [
+            (17., TextOverflow::Wrap),
+            (21., TextOverflow::Wrap),
+            (21., TextOverflow::Lines(2)),
+            (21., TextOverflow::EllipsisMiddle),
+        ] {
+            let page = test.entity().clone();
+            test.runtime().update(|cx| {
+                page.update(cx, |page, _| *page = Page { size, overflow });
+            });
+            let label = test.element("label").unwrap().unwrap().bounds;
+            let bounds = test.element("custom").unwrap().unwrap().bounds;
+            assert_eq!([bounds.width, bounds.height], [label.width, label.height]);
+            let (_, ui, painter) = test.parts();
+            let element = ui
+                .elements()
+                .find(|e| e.key == Some(&"custom".into()))
+                .unwrap();
+            let format = RenderFormat::color(wgpu::TextureFormat::Rgba8Unorm, 1);
+            let mut cx = CustomPrepare {
+                device: painter.graphics.device(),
+                queue: painter.graphics.queue(),
+                painter: &mut painter.painter,
+                fonts: &mut painter.fonts,
+                format: &format,
+                raster_scale: 1.,
+                families: &painter.families,
+            };
+            let width = TextWidth::Available(element.content_bounds.width);
+            let layout = cx
+                .layout_text(TEXT, width, element.font_size, element.text_style)
+                .unwrap();
+            assert!((layout.size()[1] - bounds.height).abs() <= 1.);
+            let style = cx.text_style(element.font_size, element.text_style);
+            assert_eq!(
+                style.family,
+                rxui_draw::FontFamily::Named("Source Sans 3".into())
+            );
+            assert_eq!(layout.style(), &style);
+        }
+    }
     #[test]
     fn a_baseline_row_aligns_the_text_that_is_painted() {
         use crate::*;

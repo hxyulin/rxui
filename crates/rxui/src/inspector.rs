@@ -267,6 +267,14 @@ impl TextMeasure for Measurer<'_> {
     ) -> Result<Option<f32>, UiError> {
         self.0.text_baseline(id, request)
     }
+    fn measure_custom_text(
+        &mut self,
+        id: ElementId,
+        index: usize,
+        request: TextRequest<'_>,
+    ) -> Result<crate::TextMetrics, UiError> {
+        self.0.measure_custom_text(id, index, request)
+    }
     fn generation(&self) -> u64 {
         self.0.generation()
     }

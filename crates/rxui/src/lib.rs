@@ -233,7 +233,7 @@ pub use conventions::{
 #[cfg(feature = "rendering")]
 pub use custom::CustomPrepare;
 #[cfg(feature = "layout")]
-pub use custom::{CustomElement, CustomMeasure, custom};
+pub use custom::{CustomElement, CustomMeasure, TextMetrics, custom};
 #[cfg(feature = "layout")]
 pub use dock::{
     DockDropTarget, DockError, DockEvent, DockNode, DockNodeId, DockSide, DockSplit, DockTabs,
@@ -491,19 +491,29 @@ pub mod prelude {
 #[cfg(feature = "rendering")]
 pub mod drawing {
     pub use rxui_draw::{
-        BoxShadow, Brush, BrushKind, BrushOptions, CornerRadii, DrawSpace, EdgeAntialiasing,
-        FillRule, LineCap, LineDraw, LineJoin, PaintSession, Painter, Path, PathBuilder, PathDraw,
-        PathOptions, PathStroke, PreparedPath, PreparedText, Rect, RenderFormat, Shape, ShapeDraw,
-        Stroke, StrokePlacement, TextBuffer, TextDraw, TextLayout, TextRasterOptions, TextRenderer,
-        TextRendererOptions, TextRendererStats, TextSystem, TextureAlpha, TextureBinding,
-        TextureBindingOptions, TextureDraw, TextureFilter, Trace, TraceSample, TraceSource,
-        TraceView, Transform2D, UvRect, wgpu,
-    };
-    // Optional managed rendering conveniences used by the native host.
-    pub use rxui_draw::{
-        Error, Frame, FrameError, Framebuffer, FramebufferOptions, GraphicsContext,
-        PipelineOptions, Point2D, PointBuffer, PointBufferOptions, PolylineDraw, PolylineRenderer,
-        RenderPass, RenderTarget, SurfaceOptions, Texture, TextureOptions,
+        BoxShadow, Brush, BrushKind, BrushOptions, CornerRadii, DrawSpace, EdgeAntialiasing, Error,
+        FillRule, FontFamily, FontId, FontInfo, FontSlant, FontStretch, Frame, FrameError,
+        Framebuffer, FramebufferOptions, GeneratedGlyphs, GlyphPreparationLimits,
+        GlyphPreparationRequest, GlyphUploadBudget, GlyphUploadProgress, GpuEvent, GradientSpread,
+        GradientStop, GraphicsContext, LineCap, LineDraw, LineDrawSession, LineJoin, LineRenderer,
+        MAX_ROUNDED_CLIPS, MarkerDraw, MarkerDrawSession, MarkerRenderer, MarkerShape, Material,
+        MaterialOptions, MtsdfOptions, PaintSession, Painter, Path, PathBuilder, PathDraw,
+        PathDrawSession, PathOptions, PathRenderer, PathStroke, PipelineCacheStats,
+        PipelineOptions, Point2D, PointAppend, PointBuffer, PointBufferOptions, PolylineDraw,
+        PolylineDrawSession, PolylineRenderer, PreparedPath, PreparedText, PreparedTextureDraw,
+        PreparedTextureDrawSession, Recording, RecordingResources, Rect, RenderColorAttachment,
+        RenderDepthStencilAttachment, RenderFormat, RenderPass, RenderPassBuilder,
+        RenderPassDescriptor, RenderTarget, RoundedClip, SampledColor, SelectionRects, Shape,
+        ShapeDraw, ShapeDrawSession, ShapeRenderer, Stroke, StrokePlacement, SurfaceOptions,
+        SurfaceTarget, TextAffinity, TextAlign, TextBuffer, TextCaret, TextDecoration,
+        TextDecorationKind, TextDraw, TextError, TextFont, TextGlyph, TextLayout, TextLine,
+        TextLineMetrics, TextPosition, TextPreparation, TextRasterOptions, TextRenderError,
+        TextRenderer, TextRendererOptions, TextRendererStats, TextShaping, TextSpan, TextStyle,
+        TextSystem, TextTrim, TextUpload, TextWrap, Texture, TextureAlpha, TextureBinding,
+        TextureBindingOptions, TextureBlend, TextureDraw, TextureDrawSession, TextureFilter,
+        TextureMaterial, TextureMaterialOptions, TextureOptions, TextureRenderer, Trace,
+        TraceSample, TraceSource, TraceView, Transform2D, UploadStats, UvRect, Vertex,
+        VertexLayout, wgpu,
     };
 }
 /// Optional RXUI native lifecycle helpers used by Application and custom hosts.

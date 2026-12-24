@@ -809,7 +809,7 @@ fn custom_leaves_measure_hit_test_and_describe_themselves() {
     }
     impl CustomElement for Disc {
         type State = ();
-        fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+        fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
             self.measured.set(self.measured.get() + 1);
             assert!(request.font_size > 0.);
             [self.diameter; 2]
@@ -1150,7 +1150,7 @@ fn custom_measure_equality_skips_layout_but_keeps_latest_description() {
         fn measure_eq(&self, previous: &Self) -> bool {
             self.size == previous.size
         }
-        fn measure(&self, r: CustomMeasure) -> [f32; 2] {
+        fn measure(&self, r: CustomMeasure<'_>) -> [f32; 2] {
             self.calls.set(self.calls.get() + 1);
             [self.size + r.font_size; 2]
         }
@@ -1162,7 +1162,7 @@ fn custom_measure_equality_skips_layout_but_keeps_latest_description() {
     struct Other;
     impl CustomElement for Other {
         type State = ();
-        fn measure(&self, _: CustomMeasure) -> [f32; 2] {
+        fn measure(&self, _: CustomMeasure<'_>) -> [f32; 2] {
             [7.; 2]
         }
     }

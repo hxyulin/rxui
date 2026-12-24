@@ -456,7 +456,7 @@ impl CustomElement for Bar {
     fn measure_eq(&self, _: &Self) -> bool {
         true
     }
-    fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+    fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
         [request.known[0].unwrap_or(40.), 20.]
     }
     fn prepare(

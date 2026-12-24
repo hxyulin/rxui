@@ -321,6 +321,21 @@ pub trait TextMeasure {
     ) -> Result<Option<f32>, UiError> {
         Ok(None)
     }
+    /// Measures a text of a [`crate::CustomElement`]. Such an element can have several;
+    /// `index` counts the ones measured in one call. The request's revision differs
+    /// between texts and styles, but does not count up. The default uses
+    /// [`Self::measure`] and [`Self::text_baseline`].
+    fn measure_custom_text(
+        &mut self,
+        id: ElementId,
+        _index: usize,
+        request: TextRequest<'_>,
+    ) -> Result<crate::TextMetrics, UiError> {
+        Ok(crate::TextMetrics {
+            size: self.measure(id, request)?,
+            baseline: self.text_baseline(id, request)?,
+        })
+    }
     /// Whether missing geometry denotes a real edge rather than an unsupported adapter.
     fn supports_text_geometry(&self) -> bool {
         false
@@ -1653,6 +1668,14 @@ impl Ui {
                                 known: [known.width, known.height],
                                 available: [available.width, available.height],
                                 font_size: node.font_size,
+                                text_style: &node.text_style,
+                                text: crate::custom::MeasureText {
+                                    id: *id,
+                                    measurer: &mut *measurer,
+                                    error: &mut error,
+                                    measurements: &mut *measurements,
+                                    count: 0,
+                                },
                             });
                             if size.iter().any(|v| !v.is_finite() || *v < 0.) {
                                 error.get_or_insert(UiError::InvalidGeometry);
@@ -1736,9 +1759,10 @@ impl Ui {
                 if inputs.run_mode != taffy::RunMode::PerformLayout {
                     return output;
                 }
-                let Some(node) = leaf.map(|id| &nodes[&id]) else {
+                let Some(id) = leaf else {
                     return output;
                 };
+                let node = &nodes[&id];
                 let edges = style
                     .padding
                     .resolve_or_zero(inputs.parent_size.width, |_, _| 0.)
@@ -1750,7 +1774,22 @@ impl Ui {
                     (output.size.height - edges.vertical_axis_sum()).max(0.),
                 ];
                 let first = match &node.element.kind {
-                    ElementKind::Custom(custom) => custom.baseline(content),
+                    ElementKind::Custom(custom) => custom.baseline(
+                        content,
+                        crate::CustomMeasure {
+                            known: content.map(Some),
+                            available: content.map(AvailableSpace::Definite),
+                            font_size: node.font_size,
+                            text_style: &node.text_style,
+                            text: crate::custom::MeasureText {
+                                id,
+                                measurer: &mut *measurer,
+                                error: &mut error,
+                                measurements: &mut *measurements,
+                                count: 0,
+                            },
+                        },
+                    ),
                     // The caption is centered; see `node_text_origin`.
                     ElementKind::Button { .. } => {
                         baseline.map(|(first, height)| first + ((content[1] - height) / 2.).max(0.))

@@ -651,7 +651,7 @@ pub(crate) mod tests {
     }
     impl CustomElement for Chart {
         type State = ();
-        fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+        fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
             [request.known[0].unwrap_or(80.), 40.]
         }
         fn hit_test(&self, point: [f32; 2], _: [f32; 2]) -> bool {

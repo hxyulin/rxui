@@ -4,15 +4,121 @@ use std::any::Any;
 use std::any::TypeId;
 
 /// Leaf measurement input in logical units, excluding padding and border.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CustomMeasure {
+pub struct CustomMeasure<'a> {
     /// Content-box width and height already fixed by styles or the parent, if
     /// any. Padding and border are already subtracted.
     pub known: [Option<f32>; 2],
     /// Space the parent offers along each axis.
     pub available: [taffy::AvailableSpace; 2],
-    /// Inherited font size, for text-like content.
+    /// Inherited font size.
     pub font_size: f32,
+    /// Inherited font family, weight, slope, line height, alignment and overflow.
+    pub text_style: &'a crate::TextStyle,
+    pub(crate) text: MeasureText<'a>,
+}
+/// What [`CustomMeasure`] needs to measure text.
+pub(crate) struct MeasureText<'a> {
+    pub id: crate::ElementId,
+    pub measurer: &'a mut dyn crate::TextMeasure,
+    pub error: &'a mut Option<crate::UiError>,
+    pub measurements: &'a mut u64,
+    /// Texts measured so far in this call.
+    pub count: usize,
+}
+impl std::fmt::Debug for CustomMeasure<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomMeasure")
+            .field("known", &self.known)
+            .field("available", &self.available)
+            .field("font_size", &self.font_size)
+            .field("text_style", &self.text_style)
+            .finish_non_exhaustive()
+    }
+}
+/// Size of measured text and where its first line sits, in logical units.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextMetrics {
+    /// Width and height.
+    pub size: [f32; 2],
+    /// Baseline of the first line, from the top of the text. `None` if the
+    /// [`crate::TextMeasure`] in use has no baselines.
+    pub baseline: Option<f32>,
+}
+impl CustomMeasure<'_> {
+    /// The width that a label would wrap at here: the known width, or else the space
+    /// the parent offers.
+    pub fn text_width(&self) -> crate::TextWidth {
+        use crate::TextWidth;
+        match (self.known[0], self.available[0]) {
+            (Some(width), _) | (None, taffy::AvailableSpace::Definite(width)) => {
+                TextWidth::Available(width.max(0.))
+            }
+            (None, taffy::AvailableSpace::MinContent) => TextWidth::MinContent,
+            (None, taffy::AvailableSpace::MaxContent) => TextWidth::MaxContent,
+        }
+    }
+    /// Measures `text` as a label at this place in the tree would be, with the inherited
+    /// style and the same fonts. [`CustomPrepare::layout_text`](crate::CustomPrepare)
+    /// lays the same text out for painting.
+    ///
+    /// Shaped text is kept for the next measurement, by the order of the calls. Measure
+    /// the same texts in the same order each time. If measuring fails, the result is
+    /// empty and preparation reports the error.
+    pub fn measure_text(&mut self, text: &str, width: crate::TextWidth) -> TextMetrics {
+        self.measure_text_with(text, width, self.font_size, self.text_style)
+    }
+    /// [`Self::measure_text`] with another font size or style than the inherited one.
+    pub fn measure_text_with(
+        &mut self,
+        text: &str,
+        width: crate::TextWidth,
+        font_size: f32,
+        style: &crate::TextStyle,
+    ) -> TextMetrics {
+        let cx = &mut self.text;
+        let index = cx.count;
+        cx.count += 1;
+        *cx.measurements += 1;
+        let request = crate::TextRequest {
+            text,
+            font_size,
+            width,
+            single_line: false,
+            style,
+            spans: &[],
+            revision: text_revision(text, font_size, style),
+        };
+        let metrics = cx.measurer.measure_custom_text(cx.id, index, request);
+        let metrics = metrics.and_then(|metrics| {
+            let [w, h] = metrics.size;
+            if [w, h].iter().all(|v| v.is_finite() && *v >= 0.) {
+                Ok(metrics)
+            } else {
+                Err(crate::UiError::InvalidGeometry)
+            }
+        });
+        metrics.unwrap_or_else(|error| {
+            cx.error.get_or_insert(error);
+            TextMetrics::default()
+        })
+    }
+}
+/// Tells apart the texts that one element measures, for adapters that cache by revision.
+fn text_revision(text: &str, font_size: f32, style: &crate::TextStyle) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let crate::TextStyle {
+        family,
+        weight,
+        style,
+        line_height,
+        align,
+        overflow,
+        features,
+    } = style;
+    let mut hasher = DefaultHasher::new();
+    (text, font_size.to_bits(), family, weight, style).hash(&mut hasher);
+    (line_height.to_bits(), align, overflow, features).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// An application-defined leaf element.
@@ -40,7 +146,7 @@ pub struct CustomMeasure {
 /// struct Meter { fraction: f32 }
 /// impl CustomElement for Meter {
 ///     type State = ();
-///     fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+///     fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
 ///         [request.known[0].unwrap_or(120.), 8.]
 ///     }
 ///     fn paint(&self, _: &(), element: &ElementInfo<'_>, paint: &mut PaintSession<'_, '_>)
@@ -61,15 +167,18 @@ pub trait CustomElement: PartialEq + 'static {
     /// Use `()` when painting needs no retained resources.
     type State: Default + 'static;
     /// Content size for layout. The default is empty, for elements sized by styles.
-    fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+    fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
         let _ = request;
         [0.; 2]
     }
     /// Distance from the top of the content box to the baseline of the first line, for a
     /// content box of `size`. A row with `AlignItems::BASELINE` aligns it with the
     /// baselines of its other children. The default None aligns the bottom edge.
-    fn baseline(&self, size: [f32; 2]) -> Option<f32> {
-        let _ = size;
+    ///
+    /// `request` has that size as its known size, and measures text as in
+    /// [`Self::measure`].
+    fn baseline(&self, size: [f32; 2], request: CustomMeasure<'_>) -> Option<f32> {
+        let _ = (size, request);
         None
     }
     /// Whether this description has identical measurement behavior to `previous`.
@@ -138,10 +247,41 @@ pub struct CustomPrepare<'a> {
     pub format: &'a rxui_draw::RenderFormat,
     /// Physical pixels per logical unit.
     pub raster_scale: f32,
+    pub(crate) families: &'a crate::painting::FamilyMap,
 }
 
 #[cfg(feature = "rendering")]
 impl CustomPrepare<'_> {
+    /// The drawing style that matches an element's font size and style, with families
+    /// resolved as for labels: `cx.text_style(element.font_size, element.text_style)`.
+    /// Alignment and overflow belong to a [`rxui_draw::TextBuffer`]; [`Self::layout_text`]
+    /// applies them too.
+    pub fn text_style(&self, font_size: f32, style: &crate::TextStyle) -> rxui_draw::TextStyle {
+        crate::painting::drawing_style(font_size, style, self.families)
+    }
+    /// Lays `text` out for painting, with the size that [`CustomMeasure::measure_text`]
+    /// returned for the same width and style. That includes alignment, wrapping and an
+    /// ellipsis. Pass `element.font_size` and `element.text_style` for the inherited
+    /// style. Shaping takes time, so keep the layout in the element's state while the
+    /// text, width and style are the same.
+    pub fn layout_text(
+        &mut self,
+        text: &str,
+        width: crate::TextWidth,
+        font_size: f32,
+        style: &crate::TextStyle,
+    ) -> Result<std::sync::Arc<rxui_draw::TextLayout>, crate::UiError> {
+        let request = crate::TextRequest {
+            text,
+            font_size,
+            width,
+            single_line: false,
+            style,
+            spans: &[],
+            revision: 0,
+        };
+        crate::painting::layout_once(self.fonts, self.families, request)
+    }
     /// Coverage options for text drawn at `origin` in logical window units.
     /// Includes display density; integer physical shifts into RXUI opacity layers
     /// preserve the phase. Include custom scrolling/line/overlay offsets in the
@@ -167,8 +307,8 @@ pub(crate) trait AnyCustom {
     fn as_any(&self) -> &dyn Any;
     fn measure_eq(&self, other: &dyn AnyCustom) -> bool;
     fn paint_eq(&self, other: &dyn AnyCustom) -> bool;
-    fn measure(&self, request: CustomMeasure) -> [f32; 2];
-    fn baseline(&self, size: [f32; 2]) -> Option<f32>;
+    fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2];
+    fn baseline(&self, size: [f32; 2], request: CustomMeasure<'_>) -> Option<f32>;
     fn hit_test(&self, point: [f32; 2], size: [f32; 2]) -> bool;
     #[cfg(feature = "rendering")]
     fn state_type(&self) -> TypeId;
@@ -205,11 +345,11 @@ impl<E: CustomElement> AnyCustom for E {
             .downcast_ref::<E>()
             .is_some_and(|previous| CustomElement::paint_eq(self, previous))
     }
-    fn measure(&self, request: CustomMeasure) -> [f32; 2] {
+    fn measure(&self, request: CustomMeasure<'_>) -> [f32; 2] {
         CustomElement::measure(self, request)
     }
-    fn baseline(&self, size: [f32; 2]) -> Option<f32> {
-        CustomElement::baseline(self, size)
+    fn baseline(&self, size: [f32; 2], request: CustomMeasure<'_>) -> Option<f32> {
+        CustomElement::baseline(self, size, request)
     }
     fn hit_test(&self, point: [f32; 2], size: [f32; 2]) -> bool {
         CustomElement::hit_test(self, point, size)
