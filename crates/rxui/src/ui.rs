@@ -2433,7 +2433,7 @@ impl Ui {
             if node.element.clip != element.clip || node.element.scroll != element.scroll {
                 self.taffy.mark_moved(node.layout);
             }
-            node.element = element;
+            std::mem::replace(&mut node.element, element).recycle();
             self.stats.reused_nodes += 1;
             id
         } else {

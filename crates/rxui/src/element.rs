@@ -2,7 +2,7 @@ use crate::{
     Entity, Listener, PaintStyle, StyleColor, TextChangeEvent, TextSubmitEvent, Theme, ViewContext,
     ui::UiError,
 };
-use std::{collections::HashSet, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 use taffy::{Style, geometry::Size, prelude::*, style::CompactLength};
 
 /// A component that describes its UI from its current state.
@@ -208,7 +208,60 @@ pub(crate) struct ElementData {
     pub(crate) semantics: Option<Box<crate::semantics::Properties>>,
     pub(crate) input: Option<Box<crate::input::InputProperties>>,
 }
+thread_local! {
+    /// Blank data of replaced descriptions. A view describes about as many elements as it
+    /// replaces, so the next description needs no allocation.
+    static SPARE: RefCell<Vec<Box<ElementData>>> = const { RefCell::new(Vec::new()) };
+}
 impl ElementData {
+    fn new(kind: ElementKind) -> Self {
+        Self {
+            key: None,
+            kind,
+            children: Vec::new(),
+            style: Style {
+                // Absolute children anchor to their parent by default in RXUI.
+                position: Position::Relative,
+                flex_shrink: 0.,
+                flex_direction: FlexDirection::Column,
+                ..Style::default()
+            },
+            paint: PaintStyle::new(),
+            background_gradient: None,
+            states: None,
+            theme: None,
+            font_size: None,
+            text_style: None,
+            text_shadow: None,
+            layout_overrides: 0,
+            button_variant: ButtonVariant::Default,
+            surface: Surface::Plain,
+            z_index: 0,
+            pointer_events: PointerEvents::Auto,
+            inert: false,
+            opacity: 1.,
+            clip: false,
+            scroll: None,
+            scroll_behavior: crate::ScrollBehavior::platform(),
+            scroll_handle: None,
+            text_editing: None,
+            semantics: None,
+            input: None,
+        }
+    }
+    /// Drops the content and keeps the allocation for [`Element::new`].
+    pub(crate) fn recycle(mut self: Box<Self>) {
+        // Dropping can run application code that creates elements, so nothing is borrowed.
+        *self = Self::new(ElementKind::Row);
+        // More than this is too much memory to hold for a view that may never return.
+        const LIMIT: usize = 1024;
+        let _ = SPARE.try_with(|spare| {
+            let mut spare = spare.borrow_mut();
+            if spare.len() < LIMIT {
+                spare.push(self);
+            }
+        });
+    }
     /// Whether this description paints like `other`, a compatible one, apart from its
     /// children and where layout puts it. Listeners and semantics do not paint. The caller
     /// compares the two styles, because it needs the answer itself: that is the largest field.
@@ -400,39 +453,14 @@ impl<T: View> IntoElement for Entity<T> {
 }
 impl Element {
     pub(crate) fn new(kind: ElementKind) -> Self {
-        Self(Box::new(ElementData {
-            key: None,
-            kind,
-            children: Vec::new(),
-            style: Style {
-                // Absolute children anchor to their parent by default in RXUI.
-                position: Position::Relative,
-                flex_shrink: 0.,
-                flex_direction: FlexDirection::Column,
-                ..Style::default()
-            },
-            paint: PaintStyle::new(),
-            background_gradient: None,
-            states: None,
-            theme: None,
-            font_size: None,
-            text_style: None,
-            text_shadow: None,
-            layout_overrides: 0,
-            button_variant: ButtonVariant::Default,
-            surface: Surface::Plain,
-            z_index: 0,
-            pointer_events: PointerEvents::Auto,
-            inert: false,
-            opacity: 1.,
-            clip: false,
-            scroll: None,
-            scroll_behavior: crate::ScrollBehavior::platform(),
-            scroll_handle: None,
-            text_editing: None,
-            semantics: None,
-            input: None,
-        }))
+        let spare = SPARE.try_with(|spare| spare.borrow_mut().pop());
+        Self(match spare {
+            Ok(Some(mut data)) => {
+                data.kind = kind;
+                data
+            }
+            _ => Box::new(ElementData::new(kind)),
+        })
     }
     fn control_defaults(&mut self, input: bool) {
         let theme = Theme::default();
