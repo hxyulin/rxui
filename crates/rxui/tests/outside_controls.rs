@@ -1,0 +1,245 @@
+//! Controls built only through the public API, as a separate crate would build them.
+//! A builder that becomes private again fails to compile here.
+#![cfg(feature = "layout")]
+use rxui::{
+    Dispatch, Element, FixedMeasure, NumericValue, PointerEvent, SemanticAction, TestUi, prelude::*,
+};
+
+struct LevelEvent {
+    value: f32,
+}
+/// A horizontal slider from 0 to 1 that proposes values.
+fn level(value: f32, change: Listener<LevelEvent>) -> Element {
+    let at = |e: &PointerInput| LevelEvent {
+        value: (e.local_position[0] / e.bounds.width).clamp(0., 1.),
+    };
+    let (moved, assist) = (change.clone(), change.clone());
+    column()
+        .size(100., 20.)
+        .focusable(true)
+        .accessibility_role(SemanticRole::Slider)
+        .accessibility_orientation(Axis::Horizontal)
+        .accessibility_numeric_value(NumericValue {
+            value,
+            min: 0.,
+            max: 1.,
+            step: Some(0.1),
+        })
+        .on_pointer_down(Listener::new(|e: &PointerInput, _| {
+            e.capture_pointer();
+            Ok(Dispatch::Unchanged)
+        }))
+        .on_pointer_down(change.map(at))
+        .on_pointer_move(Listener::new(move |e: &PointerInput, cx| {
+            if e.press_position.is_none() {
+                return Ok(Dispatch::Unchanged);
+            }
+            moved.dispatch(&at(e), cx)
+        }))
+        .on_key_down(Listener::new(move |input: &KeyInput, cx| {
+            let step = match input.event.key {
+                KeyboardKey::ArrowLeft => -0.1,
+                KeyboardKey::ArrowRight => 0.1,
+                _ => return Ok(Dispatch::Unchanged),
+            };
+            input.prevent_default();
+            let value = (value + step).clamp(0., 1.);
+            change.dispatch(&LevelEvent { value }, cx)
+        }))
+        .on_semantic_action(Listener::new(move |action: &SemanticAction, cx| {
+            let SemanticAction::SetNumericValue { value, .. } = *action else {
+                return Ok(Dispatch::Unchanged);
+            };
+            assist.dispatch(&LevelEvent { value }, cx)
+        }))
+}
+
+/// Reports the pointer over any element, next to the element's own hover listeners.
+fn hinted(target: Element, show: &Listener<bool>) -> Element {
+    target.on_hover(show.map(|e: &HoverEvent| e.hovered))
+}
+
+/// A completion list under an input that keeps its focus.
+fn suggestions(anchor: &AnchorHandle, words: &[&str], pick: &Listener<usize>) -> Overlay {
+    let options = words.iter().enumerate().map(|(index, word)| {
+        let pick = pick.clone();
+        label(*word)
+            .key(index)
+            .accessibility_role(SemanticRole::ListBoxOption)
+            .accessibility_position_in_set(index)
+            .accessibility_set_size(words.len())
+            .on_pointer_down(Listener::new(move |e: &PointerInput, cx| {
+                e.prevent_default();
+                pick.dispatch(&index, cx)
+            }))
+    });
+    popover(anchor.clone(), column().children(options))
+        .key("suggestions")
+        .passive()
+        .autofocus(false)
+        .surface(|surface| {
+            surface
+                .accessibility_role(SemanticRole::ListBox)
+                .accessibility_label("Suggestions")
+                .accessibility_multiselectable(true)
+        })
+}
+
+/// One Tab stop with arrow keys between its buttons. The last one returns to `first`.
+fn tools(first: &FocusHandle) -> Element {
+    let target = first.clone();
+    row()
+        .roving_focus(Axis::Horizontal)
+        .accessibility_role(SemanticRole::Toolbar)
+        .child(button("A").key("a").focus_handle(first.clone()))
+        .child(button("B").key("b"))
+        .child(
+            button("Back")
+                .key("back")
+                .on_click(Listener::new(move |_: &ClickEvent, cx| {
+                    Ok(if target.focus_bound(cx) {
+                        Dispatch::Handled
+                    } else {
+                        Dispatch::Unchanged
+                    })
+                })),
+        )
+}
+
+#[derive(Default)]
+struct Page {
+    level: f32,
+    hovers: Vec<&'static str>,
+    anchor: AnchorHandle,
+    first: FocusHandle,
+    picked: Vec<usize>,
+    behind: u32,
+}
+impl View for Page {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let show = cx.listener(|s: &mut Self, on: &bool, _| {
+            s.hovers.push(if *on { "crate in" } else { "crate out" });
+        });
+        let level = level(
+            self.level,
+            cx.listener(|s, e: &LevelEvent, _| s.level = e.value),
+        )
+        .key("level")
+        .on_hover(cx.listener(|s, e: &HoverEvent, _| {
+            s.hovers.push(if e.hovered { "app in" } else { "app out" });
+        }));
+        column()
+            .child(hinted(level, &show))
+            .child(tools(&self.first))
+            .child(
+                text_input("r")
+                    .key("input")
+                    .size(100., 20.)
+                    .anchor_handle(self.anchor.clone()),
+            )
+            .child(column().height(100.))
+            .child(
+                button("Behind")
+                    .key("behind")
+                    .on_click(cx.listener(|s, _, _| s.behind += 1)),
+            )
+            .child(suggestions(
+                &self.anchor,
+                &["rust", "rxui"],
+                &cx.listener(|s, index: &usize, _| s.picked.push(*index)),
+            ))
+    }
+}
+type Test = TestUi<Page, FixedMeasure>;
+fn test() -> Test {
+    let mut test = TestUi::with_measure([400, 400], Page::default(), FixedMeasure).unwrap();
+    test.prepare().unwrap();
+    test
+}
+fn press(test: &mut Test, key: KeyboardKey) {
+    test.key(KeyEvent {
+        key,
+        physical_key: Default::default(),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    })
+    .unwrap();
+}
+fn focused(test: &mut Test, key: &str) -> bool {
+    test.focused_key().unwrap() == Some(&Key::from(key))
+}
+
+#[test]
+fn a_slider_reports_pointer_key_and_assistive_changes() {
+    let mut test = test();
+    let element = test.element("level").unwrap().unwrap();
+    let (id, b) = (element.id, element.bounds);
+    test.pointer(PointerEvent::Down {
+        position: [b.x + 25., b.y + 5.],
+        button: PointerButton::Primary,
+        modifiers: Modifiers::default(),
+    })
+    .unwrap();
+    assert_eq!(test.read(|s| s.level), 0.25);
+    // Captured, so the drag continues outside the control.
+    test.pointer(PointerEvent::Moved([b.x + 75., b.y + 300.]))
+        .unwrap();
+    assert_eq!(test.read(|s| s.level), 0.75);
+    test.pointer(PointerEvent::Cancelled).unwrap();
+    test.semantic_action(SemanticAction::Focus(id)).unwrap();
+    test.semantic_action(SemanticAction::SetNumericValue {
+        target: id,
+        value: 0.5,
+    })
+    .unwrap();
+    press(&mut test, KeyboardKey::ArrowRight);
+    assert!((test.read(|s| s.level) - 0.6).abs() < 1e-6);
+    let node = test.semantics("level").unwrap().unwrap();
+    assert_eq!(node.orientation, Some(Axis::Horizontal));
+}
+
+#[test]
+fn a_hover_behavior_keeps_the_application_listener() {
+    let mut test = test();
+    let b = test.element("level").unwrap().unwrap().bounds;
+    test.pointer(PointerEvent::Moved([b.x + 5., b.y + 5.]))
+        .unwrap();
+    test.pointer(PointerEvent::Moved([390., 390.])).unwrap();
+    test.read(|s| assert_eq!(s.hovers, ["app in", "crate in", "app out", "crate out"]));
+}
+
+#[test]
+fn a_passive_list_box_leaves_focus_and_the_window_alone() {
+    let mut test = test();
+    test.click("input").unwrap();
+    test.click(1_usize).unwrap();
+    assert!(focused(&mut test, "input"));
+    test.click("behind").unwrap();
+    test.read(|s| assert_eq!((s.picked.as_slice(), s.behind), (&[1][..], 1)));
+    let list = test
+        .ui()
+        .semantics()
+        .find(|n| n.role == SemanticRole::ListBox)
+        .unwrap();
+    assert!(list.multiselectable);
+    assert_eq!(list.label, Some("Suggestions"));
+    let option = test.semantics(1_usize).unwrap().unwrap();
+    assert_eq!(
+        (option.position_in_set, option.set_size),
+        (Some(1), Some(2))
+    );
+}
+
+#[test]
+fn a_roving_group_moves_focus_with_arrows_and_from_a_listener() {
+    let mut test = test();
+    let a = test.element("a").unwrap().unwrap().id;
+    test.semantic_action(SemanticAction::Focus(a)).unwrap();
+    press(&mut test, KeyboardKey::ArrowRight);
+    assert!(focused(&mut test, "b"));
+    press(&mut test, KeyboardKey::End);
+    assert!(focused(&mut test, "back"));
+    test.click("back").unwrap();
+    assert!(focused(&mut test, "a"));
+}
