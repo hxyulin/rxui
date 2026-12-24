@@ -160,9 +160,8 @@ impl IntoElement for RadioGroup {
             semantics.position_in_set = Some(index);
             if let Some(listener) = &self.change {
                 let key = option.key.clone();
-                radio = radio.on_click(
-                    listener.map_event(move |_: &ClickEvent| ChoiceEvent { key: key.clone() }),
-                );
+                radio = radio
+                    .on_click(listener.map(move |_: &ClickEvent| ChoiceEvent { key: key.clone() }));
             }
             let (enabled, keys, handles, change) = (
                 enabled.clone(),

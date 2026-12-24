@@ -75,6 +75,8 @@ version may contain breaking changes. The independently versioned
 - `ThemeColor::Scrim` and `ThemeColor::RaisedBorder` for the backdrop of dialogs and the
   outline of popovers, menus and dialogs. The presets look as before.
 - `Dock::min_size` returns the smallest size that fits every pane.
+- `Listener::new` creates a listener without a component, and `Listener::map` converts
+  its events, so a crate can build controls from functions.
 
 ### Changed
 

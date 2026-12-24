@@ -156,7 +156,7 @@ impl Choice {
 pub(crate) fn callback<E: 'static>(
     f: impl Fn(&E, &mut AppContext<'_>) -> Result<Dispatch, AccessError> + 'static,
 ) -> Listener<E> {
-    Listener::from_callback(f)
+    Listener::new(f)
 }
 
 /// Runs `f` in `mount`'s placement. Internal listeners carry none, and a

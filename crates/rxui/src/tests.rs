@@ -776,3 +776,35 @@ fn cascading_local_state_release_cannot_leave_a_stale_deadline() {
     assert_eq!(r.mount_wakeup(id), None);
     assert!(!r.begin_frame(Duration::from_secs(1)));
 }
+#[test]
+fn listeners_without_an_owner_filter_convert_and_report_the_application_result() {
+    let (mut runtime, entity, mount) = setup(0_u32);
+    let add = runtime
+        .evaluate(&mount, |_, cx| {
+            cx.listener(|s: &mut u32, n: &u32, cx| {
+                *s += n;
+                if *n == 0 {
+                    cx.unchanged();
+                }
+            })
+        })
+        .unwrap();
+    let parsed = add.map(|text: &&str| text.len() as u32);
+    let filtered = Listener::new(move |text: &&str, cx| {
+        assert!(cx.placement_scope().is_none());
+        if text.starts_with('#') {
+            return Ok(Dispatch::Unchanged);
+        }
+        parsed.dispatch(text, cx)
+    });
+    let mut send = |text| runtime.update(|cx| filtered.dispatch(&text, cx));
+    assert_eq!(send("four"), Ok(Dispatch::Handled));
+    assert_eq!(send("#skipped"), Ok(Dispatch::Unchanged));
+    assert_eq!(send(""), Ok(Dispatch::Unchanged));
+    assert_eq!(runtime.update(|cx| *entity.read(cx)), 4);
+    drop(mount);
+    assert_eq!(
+        runtime.update(|cx| filtered.dispatch(&"gone", cx)),
+        Ok(Dispatch::TargetGone)
+    );
+}

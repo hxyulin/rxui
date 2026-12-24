@@ -387,7 +387,7 @@ impl<C: Command> CommandAction<C> {
         let action = self.action.clone();
         button(action.label.clone())
             .disabled(!action.enabled)
-            .on_click(Listener::from_callback(move |_: &ClickEvent, cx| {
+            .on_click(Listener::new(move |_: &ClickEvent, cx| {
                 Ok(match invoke(&action, cx)? {
                     CommandStatus::Handled => Dispatch::Handled,
                     CommandStatus::Unhandled | CommandStatus::Disabled => Dispatch::TargetGone,

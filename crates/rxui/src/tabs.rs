@@ -370,7 +370,7 @@ impl IntoElement for Tabs {
             if let Some(listener) = &self.select {
                 let key = entry.key.clone();
                 header = header.on_click(
-                    listener.map_event(move |_: &ClickEvent| TabSelectEvent { key: key.clone() }),
+                    listener.map(move |_: &ClickEvent| TabSelectEvent { key: key.clone() }),
                 );
             }
             header = metadata(
@@ -399,7 +399,7 @@ impl IntoElement for Tabs {
                         .key("close")
                         .tab_stop(false)
                         .accessibility_label(format!("Close {}", entry.title))
-                        .on_click(listener.map_event(move |_: &ClickEvent| close_event.clone())),
+                        .on_click(listener.map(move |_: &ClickEvent| close_event.clone())),
                     Properties::Close {
                         key: entry.key.clone(),
                     },

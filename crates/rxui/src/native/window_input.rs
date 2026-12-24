@@ -827,12 +827,12 @@ mod tests {
                 let pointers = self.releases.clone();
                 column()
                     .size(100., 100.)
-                    .on_key_up(Listener::from_callback(move |event: &KeyInput, _| {
+                    .on_key_up(Listener::new(move |event: &KeyInput, _| {
                         keys.borrow_mut()
                             .push(format!("{:?}", event.event.physical_key));
                         Err(crate::AccessError::WrongRuntime)
                     }))
-                    .on_pointer_up(Listener::from_callback(move |event: &PointerInput, _| {
+                    .on_pointer_up(Listener::new(move |event: &PointerInput, _| {
                         pointers.borrow_mut().push(format!("{:?}", event.button));
                         // A second failure must not replace the first one.
                         if event.button == Some(PointerButton::Primary) {

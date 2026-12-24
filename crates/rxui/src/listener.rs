@@ -40,8 +40,26 @@ impl<E> Listener<E> {
     pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.callback, &other.callback)
     }
-    #[cfg(feature = "layout")]
-    pub(crate) fn from_callback(
+    /// Creates a listener that belongs to no component, for a control built from
+    /// functions or builders. `cx.listener` is the usual choice inside a view.
+    ///
+    /// The callback runs without a component borrow, and usually without a source
+    /// window: `cx.window()` is `None` and [`crate::FocusHandle::focus`] fails.
+    /// Return [`Dispatch::Handled`] when something visible may have changed, and
+    /// [`Dispatch::Unchanged`] when nothing did. To report to the application, call
+    /// [`Self::dispatch`] on its listener and return the result.
+    ///
+    /// ```
+    /// use rxui::{Dispatch, Listener};
+    /// struct Press { primary: bool }
+    /// /// Tells the application's listener about primary presses only.
+    /// fn primary(change: Listener<()>) -> Listener<Press> {
+    ///     Listener::new(move |press: &Press, cx| {
+    ///         if press.primary { change.dispatch(&(), cx) } else { Ok(Dispatch::Unchanged) }
+    ///     })
+    /// }
+    /// ```
+    pub fn new(
         callback: impl Fn(&E, &mut AppContext<'_>) -> Result<Dispatch, AccessError> + 'static,
     ) -> Self {
         Self {
@@ -80,12 +98,20 @@ impl<E> Listener<E> {
             }),
         }
     }
-    #[cfg(feature = "layout")]
-    pub(crate) fn map_event<F: 'static>(&self, map: impl Fn(&F) -> E + 'static) -> Listener<F> {
+    /// A listener for another event type that converts each event and passes it on,
+    /// for example to turn a control's click into the application's change event.
+    ///
+    /// ```
+    /// use rxui::Listener;
+    /// struct Click;
+    /// struct Rated(u8);
+    /// fn star(rate: &Listener<Rated>, stars: u8) -> Listener<Click> {
+    ///     rate.map(move |_: &Click| Rated(stars))
+    /// }
+    /// ```
+    pub fn map<F: 'static>(&self, map: impl Fn(&F) -> E + 'static) -> Listener<F> {
         let listener = self.clone();
-        Listener {
-            callback: Rc::new(move |event, cx| listener.dispatch(&map(event), cx)),
-        }
+        Listener::new(move |event, cx| listener.dispatch(&map(event), cx))
     }
     /// Executes in an application mutation scope. Deferred effects are not flushed
     /// here. Wrong-runtime/reentrant accesses are errors, not silent no-ops.

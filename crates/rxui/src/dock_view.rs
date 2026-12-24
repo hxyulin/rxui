@@ -417,18 +417,14 @@ impl Dock {
                 }
                 if let Some(listener) = &self.listener {
                     group = group
-                        .on_select(listener.map_event(move |e: &TabSelectEvent| {
-                            DockEvent::Select {
-                                group: id,
-                                panel: e.key.clone(),
-                            }
+                        .on_select(listener.map(move |e: &TabSelectEvent| DockEvent::Select {
+                            group: id,
+                            panel: e.key.clone(),
                         }))
-                        .on_close(
-                            listener.map_event(move |e: &TabCloseEvent| DockEvent::Close {
-                                group: id,
-                                panel: e.key.clone(),
-                            }),
-                        );
+                        .on_close(listener.map(move |e: &TabCloseEvent| DockEvent::Close {
+                            group: id,
+                            panel: e.key.clone(),
+                        }));
                 }
                 let mut element = group
                     .into_element()
@@ -460,12 +456,11 @@ impl Dock {
                 .min_second(b[axis])
                 .divider_size(self.props.divider_size);
                 if let Some(listener) = &self.listener {
-                    split = split.on_resize(listener.map_event(move |e: &ResizeEvent| {
-                        DockEvent::Resize {
+                    split =
+                        split.on_resize(listener.map(move |e: &ResizeEvent| DockEvent::Resize {
                             split: id,
                             event: *e,
-                        }
-                    }));
+                        }));
                 }
                 (split.key(id.key()), size)
             }

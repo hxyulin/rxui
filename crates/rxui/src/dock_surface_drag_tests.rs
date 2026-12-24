@@ -93,9 +93,7 @@ impl View for Surfaces {
             }
         }));
         if self.fail_release {
-            root.on_pointer_up(Listener::from_callback(|_, _| {
-                Err(AccessError::WrongRuntime)
-            }))
+            root.on_pointer_up(Listener::new(|_, _| Err(AccessError::WrongRuntime)))
         } else {
             root
         }
