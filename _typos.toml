@@ -11,3 +11,5 @@ extend-exclude = [
 thm = "thm"
 # "buffer" shortened by a middle ellipsis in a text test.
 uffer = "uffer"
+# ELF relocations with an addend.
+rela = "rela"

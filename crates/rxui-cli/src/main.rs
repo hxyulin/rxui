@@ -5,7 +5,10 @@
 mod arguments;
 #[cfg(unix)]
 mod client;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 mod dev;
 #[cfg(unix)]
 mod mcp;
@@ -16,7 +19,10 @@ mod text;
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     if let Some(code) = dev::wrapper::run() {
         return code;
     }

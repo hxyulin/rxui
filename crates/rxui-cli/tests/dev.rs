@@ -1,5 +1,8 @@
 //! Runs `rxui dev` on a small workspace, edits it, and reads what the views print.
-#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#![cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 #![allow(unused_crate_dependencies)]
 use std::{
     fs,
@@ -23,8 +26,43 @@ fn main() -> Result<(), ApplicationError> {
 "#;
 const LIBRARY: &str = r#"
 use rxui::prelude::*;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::{
+    cell::{Cell, RefCell},
+    sync::atomic::{AtomicU32, Ordering},
+};
 static VIEWS: AtomicU32 = AtomicU32::new(0);
+static STARTS: AtomicU32 = AtomicU32::new(0);
+// Runs when the program is loaded, and must not run again with a patch.
+#[used]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(not(target_os = "macos"), unsafe(link_section = ".init_array"))]
+static START: extern "C" fn() = start;
+extern "C" fn start() {
+    STARTS.fetch_add(1, Ordering::Relaxed);
+}
+thread_local! {
+    static LOCAL: Cell<u32> = const { Cell::new(0) };
+    static LAZY: RefCell<Vec<String>> = RefCell::new(Vec::new());
+}
+/// One more with each call.
+fn next(cell: &Cell<u32>) -> u32 {
+    cell.set(cell.get() + 1);
+    cell.get()
+}
+fn lazy() -> usize {
+    LAZY.with_borrow_mut(|list| {
+        list.push("more".into());
+        list.len()
+    })
+}
+fn fail(text: &str) {
+    panic!("caught {text}");
+}
+fn caught() -> String {
+    let result = std::panic::catch_unwind(|| fail("one"));
+    *result.unwrap_err().downcast::<String>().unwrap()
+}
+// new thread-local
 pub struct State {
     pub items: Vec<shapes::Item>,
 }
@@ -40,6 +78,11 @@ impl View for Root {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
         let views = VIEWS.fetch_add(1, Ordering::Relaxed);
         let size = self.state.items[0].size;
+        let new = 0; // new value
+        let used = shapes::USED.fetch_add(1, Ordering::Relaxed) + 1;
+        let starts = STARTS.load(Ordering::Relaxed);
+        eprintln!("CODE {}, {}, {starts} starts", shapes::twice(4), caught());
+        eprintln!("VALUES {}, {}, {used}, {new}", LOCAL.with(next), lazy());
         eprintln!("VIEW library one, {}, {views}, {size}", shapes::name());
         label("text")
     }
@@ -51,6 +94,10 @@ pub struct Item {
 }
 pub fn name() -> &'static str {
     "shapes one"
+}
+pub static USED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn twice<T: Copy + std::ops::Add<Output = T>>(value: T) -> T {
+    value + value
 }
 "#;
 
@@ -125,7 +172,16 @@ impl Dev {
             if line.contains(text) {
                 return line;
             }
+            assert!(!line.contains("rxui: the application ended"), "{line}");
         }
+    }
+    /// A thread-local, one with a destructor, a static of another crate, and what the test
+    /// adds. All of them count the views.
+    fn values(&self) -> [u32; 4] {
+        let line = self.line("VALUES ");
+        let numbers = line.trim_start_matches("VALUES ").split(", ");
+        let numbers: Vec<_> = numbers.map(|number| number.parse().unwrap()).collect();
+        numbers.try_into().unwrap()
     }
     /// How many views there were before this one, and the state, which starts as the
     /// number of the process.
@@ -149,16 +205,62 @@ fn edits_apply_to_the_running_application() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rxui-dev");
     let dev = Dev::start(directory);
     dev.line("rxui: running");
+    dev.line("CODE 8, caught one, 1 starts");
+    let before = dev.values();
     let (_, state) = dev.view("VIEW library one, shapes one");
 
     let (library, shapes) = ("app/src/lib.rs", "shapes/src/lib.rs");
     dev.edit(library, "library one", "library two");
+    let after = dev.values();
+    let more = before.iter().zip(&after).take(3);
+    assert!(
+        more.clone().all(|(before, after)| before < after),
+        "{after:?}"
+    );
     let (first, now) = dev.view("VIEW library two, shapes one");
     assert_eq!(now, state);
     dev.edit(shapes, "shapes one", "shapes two");
     let (second, now) = dev.view("VIEW library two, shapes two");
     assert_eq!(now, state);
     assert!(second > first, "the static starts again");
+
+    // Generic code, and a panic in new code that new code catches.
+    dev.edit(library, "fail(\"one\")", "fail(\"two\")");
+    dev.line("CODE 8, caught two, 1 starts");
+    dev.edit(shapes, "value + value", "value + value + value");
+    dev.line("CODE 12, caught two, 1 starts");
+    dev.values();
+
+    // A thread-local that comes with a patch, and that the next ones use.
+    dev.edit(
+        library,
+        "// new thread-local",
+        "thread_local! {
+            static OTHER: Cell<u64> = const { Cell::new(7) };
+            static NEW: Cell<u32> = const { Cell::new(100) };
+        }",
+    );
+    dev.edit(
+        library,
+        "let new = 0;",
+        "OTHER.set(1); let new = NEW.with(next);",
+    );
+    let mut last = dev.values();
+    while last[3] == 0 {
+        // The view did not have the second edit yet.
+        last = dev.values();
+    }
+    assert_eq!(last[3], 101);
+    for name in ["three", "four", "five"] {
+        dev.edit(library, "fail(\"", &format!("fail(\"{name} "));
+        dev.line(&format!("CODE 12, caught {name} "));
+        let now = dev.values();
+        assert!(
+            last.iter().zip(&now).all(|(last, now)| last < now),
+            "{last:?} {now:?}"
+        );
+        last = now;
+    }
 
     dev.edit(library, "let views =", "let views = nonsense +");
     dev.line("cannot find value `nonsense`");

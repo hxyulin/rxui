@@ -9,7 +9,10 @@
 mod app;
 mod build;
 mod code;
+#[cfg(target_os = "linux")]
+mod elf;
 mod layout;
+#[cfg(target_os = "macos")]
 mod macho;
 mod objects;
 mod patch;
@@ -17,6 +20,9 @@ mod units;
 mod watch;
 pub(crate) mod wrapper;
 
+#[cfg(target_os = "linux")]
+use elf as format;
+#[cfg(target_os = "macos")]
 use macho as format;
 
 use crate::arguments::Dev;

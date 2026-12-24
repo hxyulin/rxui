@@ -149,7 +149,10 @@ fn receive(mut stream: UnixStream, deliver: impl Fn(Change) -> bool) {
         }
         Ok(())
     };
-    if let Err(error) = wait() {
+    if let Err(error) = wait()
+        // Linux says so when `rxui dev` ends without reading the first line.
+        && error.kind() != io::ErrorKind::ConnectionReset
+    {
         eprintln!("RXUI hot reload: {error}");
     }
     deliver(Change::Exit);
