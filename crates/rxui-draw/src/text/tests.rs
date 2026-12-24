@@ -580,6 +580,33 @@ fn rich_text_spans_cross_paragraphs_survive_edits_and_reject_invalid_ranges() {
 }
 
 #[test]
+fn a_measurement_equals_the_layout_exactly() {
+    let mut system = system();
+    for size in 8..40 {
+        let size = size as f32 + 0.3;
+        for text in ["12.50", "two\nlines", "a wrapped text"] {
+            let style = || style().font_size(size).line_height(size * 1.4);
+            let mut measured = TextBuffer::new();
+            measured.set_text(text, style()).unwrap();
+            let width = Some(60.);
+            let answer = (
+                measured.measure(&mut system, width).unwrap(),
+                measured.first_baseline(&mut system, width).unwrap(),
+            );
+            let mut laid_out = TextBuffer::new();
+            laid_out.set_text(text, style()).unwrap();
+            laid_out.set_width(width).unwrap();
+            let layout = laid_out.layout(&mut system).unwrap();
+            assert_eq!(
+                answer,
+                (layout.size(), layout.lines()[0].baseline),
+                "{text:?} at {size}"
+            );
+        }
+    }
+}
+
+#[test]
 fn text_between_equal_decorations_stays_plain() {
     let mut system = system();
     let mut buffer = TextBuffer::new();

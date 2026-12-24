@@ -37,9 +37,12 @@ load and on the CPU speed than time does.
 - When everything changes, Rune does the least, and RXUI needs 1.2 times its work. On a
   faster M5 Max AppKit and SwiftUI spent 0.8 s of CPU time per second there, so they may skip
   changes.
-- RXUI does not lay out again for a new text in a label of fixed size. In a label without one
-  it measures the new text, and lays out again only if the size differs. This comparison does
+- RXUI measures a new text, and does not lay out again if the text fits the fixed size of its
+  label. In a label without one, it does so only if the size is the same. This comparison does
   not cover such labels.
+- `f09060e` did not measure the text for that, so it missed texts that no longer fit. The
+  correction adds 3% to the work of a frame with `all` in a similar benchmark, and nothing
+  measurable with `one`.
 
 RXUI, GPUI and Rune draw with Metal in their own process. AppKit and SwiftUI draw text into
 layers, and another process of the system puts these on the screen. These numbers leave out

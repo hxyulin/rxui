@@ -493,7 +493,8 @@ impl TextBuffer {
                 baseline.get_or_insert_with(|| {
                     let height = laid.line_height_opt.unwrap_or(metrics.line_height);
                     let (ascent, descent) = (laid.max_ascent, laid.max_descent);
-                    let natural = (height - ascent - descent) / 2. + ascent;
+                    // Grouped as in cosmic-text, so that a layout gives exactly the same.
+                    let natural = (height - (ascent + descent)) / 2. + ascent;
                     let minimum = self.minimum_line_metrics;
                     adjusted_metrics(0., natural, ascent, descent, height, minimum).0
                 });

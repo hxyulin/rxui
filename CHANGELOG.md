@@ -145,8 +145,8 @@ version may contain breaking changes. The independently versioned
 ### Changed
 
 - A label shows a new text without a new layout if the text has the size of the old one, as
-  a number with tabular digits often does. In a row or column a size that is set and cannot
-  shrink does not count, so a label with a set width and height is not measured at all.
+  a number with tabular digits often does. In a row or column, a width or height that is set
+  and cannot shrink only has to fit both texts.
 - **Breaking:** `TextMeasure::measure` and `text_baseline` must give equal answers to equal
   requests until `generation` changes. `Ui` now keeps answers instead of asking again.
 - `GraphicsContext` asks wgpu for low memory use. With Vulkan on an Intel GPU, a window with
@@ -257,6 +257,8 @@ version may contain breaking changes. The independently versioned
 
 ### Fixed
 
+- After a text measurement fails, the next `Ui::prepare` measures the text again. Labels kept
+  an empty size until their text changed.
 - Text between two underlined or struck-through spans of one line, such as the comma between
   two links, is no longer underlined or struck through itself.
 - `PointerInput::click_count` starts again at 1 when another element is under the second

@@ -754,12 +754,13 @@ fn is_label(element: &Element) -> bool {
         ElementKind::Label(_) | ElementKind::RichText(_)
     )
 }
-/// Whether the width and the height of a label are the same for every text. That holds for
-/// a fixed one in a flex container that cannot shrink it: the only other use of the
-/// measured size, the smallest size to shrink to, does not apply. The layout keeps the
-/// outdated measurement, so a container that changes its display measures its children
-/// again.
-fn fixed_axes(taffy: &TaffyTree<ElementId>, node: &Node) -> Result<[bool; 2], taffy::TaffyError> {
+/// The content width and height of a label, where they are set and cannot shrink. Texts that
+/// fit in one have the same layout. Without a set size, or in other containers, the
+/// measured size also decides how the label grows, shrinks or sizes a track.
+fn fixed_axes(
+    taffy: &TaffyTree<ElementId>,
+    node: &Node,
+) -> Result<[Option<f32>; 2], taffy::TaffyError> {
     let style = taffy.style(node.layout)?;
     let fixed = style.flex_shrink == 0.
         && style.flex_basis.is_auto()
@@ -768,7 +769,12 @@ fn fixed_axes(taffy: &TaffyTree<ElementId>, node: &Node) -> Result<[bool; 2], ta
             Some(parent) => taffy.style(parent)?.display == Display::Flex,
             None => false,
         };
-    Ok([style.size.width, style.size.height].map(|size| fixed && size.into_option().is_some()))
+    let content = taffy.layout(node.layout)?;
+    Ok([
+        (style.size.width, content.content_box_width()),
+        (style.size.height, content.content_box_height()),
+    ]
+    .map(|(set, content)| (fixed && set.into_option().is_some()).then_some(content)))
 }
 fn rich_spans(
     element: &Element,
@@ -1754,7 +1760,8 @@ impl Ui {
     /// the same as the old one in everything that layout used.
     fn measure_changed_labels(&mut self, measurer: &mut impl TextMeasure) -> Result<(), UiError> {
         let generation = measurer.generation();
-        for id in std::mem::take(&mut self.changed_labels) {
+        let labels: Vec<_> = self.changed_labels.iter().copied().collect();
+        for id in labels {
             let Some(node) = self.nodes.get_mut(&id) else {
                 continue;
             };
@@ -1763,7 +1770,12 @@ impl Ui {
                 continue;
             }
             let fixed = fixed_axes(&self.taffy, node)?;
-            let mut measured = node.measured.take();
+            // A measurer that unwinds leaves a record that asks for a new layout.
+            let unknown = Measured {
+                incomplete: true,
+                ..Measured::default()
+            };
+            let mut measured = std::mem::replace(node.measured.get_mut(), unknown);
             let mut same = !measured.incomplete
                 && (measured.answers.is_empty() || measured.source.1 == generation);
             for old in &mut measured.answers {
@@ -1778,7 +1790,14 @@ impl Ui {
                 // After an error, layout measures again and reports it.
                 same = measurer.measure(id, request).is_ok_and(|size| {
                     let before = std::mem::replace(&mut old.size, size);
-                    (0..2).all(|i| fixed[i] || !old.used[i] || size[i] == before[i])
+                    // Layout reports invalid sizes.
+                    let valid = size.iter().all(|v| v.is_finite() && *v >= 0.);
+                    valid
+                        && (0..2).all(|i| {
+                            !old.used[i]
+                                || size[i] == before[i]
+                                || fixed[i].is_some_and(|content| size[i].max(before[i]) <= content)
+                        })
                 }) && old.baseline.is_none_or(|old| {
                     measurer
                         .text_baseline(id, request)
@@ -1792,6 +1811,7 @@ impl Ui {
             }
             *node.measured.get_mut() = measured;
         }
+        self.changed_labels.clear();
         Ok(())
     }
     /// Lays out the root and every overlay whose layout is stale, or all of them, with
@@ -2116,6 +2136,14 @@ impl Ui {
         self.inspector.record(inspection::Phase::Layout, started);
         if let Some(error) = error {
             self.taffy.mark_dirty(layout_root)?;
+            // The leaves that failed keep an empty size until they are measured again.
+            for node in self.nodes.values() {
+                if text(&node.element).is_some()
+                    || matches!(node.element.kind, ElementKind::Custom(_))
+                {
+                    self.taffy.mark_dirty(node.layout)?;
+                }
+            }
             return Err(error);
         }
         Ok(())
@@ -2294,7 +2322,7 @@ impl Ui {
             if text(&node.element) != text(&element) {
                 if !is_label(&element) {
                     self.taffy.mark_dirty(node.layout)?;
-                } else if fixed_axes(&self.taffy, node)? != [true; 2] {
+                } else {
                     self.changed_labels.insert(id);
                 }
                 node.text_revision = node
@@ -2856,8 +2884,7 @@ impl Ui {
         if let Some(layout) = layout
             && self.taffy.style(layout_id)? != &layout
         {
-            // A grid measures labels that a flex container does not; see
-            // `fixed_axes`.
+            // A grid also uses sizes of labels that did not matter before; see `fixed_axes`.
             if self.taffy.style(layout_id)?.display != layout.display {
                 for child in self.taffy.children(layout_id)? {
                     self.taffy.mark_dirty(child)?;

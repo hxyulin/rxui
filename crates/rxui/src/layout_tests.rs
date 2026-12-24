@@ -990,9 +990,13 @@ impl View for Changing {
             .child(crate::label("after").key("after"))
     }
 }
-fn changing_bounds(test: &mut TestUi<Changing, Measure>) -> Vec<Bounds> {
+/// Bounds and scroll ranges of all elements.
+fn changing_bounds<M: TextMeasure>(test: &mut TestUi<Changing, M>) -> Vec<(Bounds, [f32; 2])> {
     test.prepare().unwrap();
-    test.ui().elements().map(|e| e.bounds).collect()
+    test.ui()
+        .elements()
+        .map(|e| (e.bounds, e.scroll_range))
+        .collect()
 }
 #[test]
 fn a_changed_text_gives_the_layout_of_a_new_tree() {
@@ -1058,7 +1062,7 @@ fn a_changed_text_gives_the_layout_of_a_new_tree() {
     }
 }
 #[test]
-fn a_new_text_in_a_fixed_size_needs_no_layout() {
+fn a_new_text_that_fits_a_fixed_size_needs_no_layout() {
     let style: fn(Element) -> Element = |e| e.size(52., 20.);
     let view = Changing {
         text: "1",
@@ -1070,15 +1074,14 @@ fn a_new_text_in_a_fixed_size_needs_no_layout() {
     let before = test.ui().stats();
     let root = test.entity().clone();
     test.runtime()
-        .update(|cx| root.update(cx, |view, _| view.text = "another"));
+        .update(|cx| root.update(cx, |view, _| view.text = "123456"));
     test.prepare().unwrap();
     let after = test.ui().stats();
     assert_eq!(after.layout_passes, before.layout_passes);
-    assert_eq!(after.measurements, before.measurements);
     assert!(after.component_evaluations > before.component_evaluations);
 }
 
-fn change(test: &mut TestUi<Changing, Measure>, change: impl FnOnce(&mut Changing)) {
+fn change<M: TextMeasure>(test: &mut TestUi<Changing, M>, change: impl FnOnce(&mut Changing)) {
     let root = test.entity().clone();
     test.runtime()
         .update(|cx| root.update(cx, |view, _| change(view)));
@@ -1153,6 +1156,142 @@ fn a_new_text_in_a_given_width_needs_layout_only_for_a_new_height() {
     test.prepare().unwrap();
     assert!(test.ui().stats().layout_passes > before);
 }
+/// Baselines and wrapping that depend on the text, which `FixedMeasure` does not have.
+struct Uneven;
+impl TextMeasure for Uneven {
+    fn measure(&mut self, _: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
+        let columns = match request.width {
+            crate::TextWidth::MinContent => 1,
+            crate::TextWidth::MaxContent => usize::MAX,
+            crate::TextWidth::Available(width) => ((width / 8.) as usize).max(1),
+        };
+        let (mut width, mut lines) = (0, 0);
+        for line in request.text.split('\n') {
+            let mut used = 0;
+            lines += 1;
+            for word in line.split(' ') {
+                let next = if used == 0 {
+                    word.len()
+                } else {
+                    used + 1 + word.len()
+                };
+                if used > 0 && next > columns {
+                    lines += 1;
+                    used = word.len();
+                } else {
+                    used = next;
+                }
+                width = width.max(used);
+            }
+        }
+        Ok([width as f32 * 8., lines as f32 * request.font_size])
+    }
+    fn text_baseline(
+        &mut self,
+        _: ElementId,
+        request: TextRequest<'_>,
+    ) -> Result<Option<f32>, UiError> {
+        let descender = if request.text.contains('g') { 6. } else { 3. };
+        Ok(Some(request.font_size - descender))
+    }
+}
+#[test]
+fn a_new_text_changes_the_scroll_range_and_baseline_of_a_fixed_label() {
+    let scroll: fn() -> Element = || column().size(100., 50.).scroll();
+    let baseline: fn() -> Element = || row().align_items(AlignItems::BASELINE);
+    let fixed: fn(Element) -> Element = |e| e.size(52., 20.);
+    let width: fn(Element) -> Element = |e| e.width(52.);
+    for (parent, style, texts) in [
+        (scroll, fixed, ["1", "1\n2\n3\n4\n5\n6"]),
+        (scroll, fixed, ["1\n2\n3\n4\n5\n6", "1"]),
+        (scroll, width, ["1", "a_word_wider_than_its_label"]),
+        (baseline, fixed, ["a", "g"]),
+    ] {
+        let view = |text| Changing {
+            text,
+            parent,
+            style,
+        };
+        let mut test = TestUi::with_measure([400, 200], view(texts[0]), Uneven).unwrap();
+        let before = changing_bounds(&mut test);
+        change(&mut test, |view| view.text = texts[1]);
+        let mut fresh = TestUi::with_measure([400, 200], view(texts[1]), Uneven).unwrap();
+        let after = changing_bounds(&mut fresh);
+        assert_ne!(before, after, "{texts:?}");
+        assert_eq!(changing_bounds(&mut test), after, "{texts:?}");
+    }
+}
+#[test]
+fn an_invalid_size_of_a_new_text_is_an_error_in_a_fixed_size() {
+    struct Invalid(f32);
+    impl TextMeasure for Invalid {
+        fn measure(&mut self, _: ElementId, _: TextRequest<'_>) -> Result<[f32; 2], UiError> {
+            Ok([self.0, 8.])
+        }
+    }
+    for invalid in [f32::NAN, -5.] {
+        let view = Changing {
+            text: "1",
+            parent: row,
+            style: |e| e.size(52., 20.),
+        };
+        let mut runtime = Runtime::new();
+        let root = runtime.update(|cx| cx.new(|_| view));
+        let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+        ui.prepare(&mut runtime, [400., 200.], &mut Measure)
+            .unwrap();
+        runtime.update(|cx| root.update(cx, |view, _| view.text = "2"));
+        let result = ui.prepare(&mut runtime, [400., 200.], &mut Invalid(invalid));
+        assert!(matches!(result, Err(UiError::InvalidGeometry)));
+    }
+}
+/// Fails or unwinds once.
+struct Faulty(Option<bool>);
+impl TextMeasure for Faulty {
+    fn measure(&mut self, id: ElementId, request: TextRequest<'_>) -> Result<[f32; 2], UiError> {
+        match self.0 {
+            Some(true) => {
+                self.0 = None;
+                panic!("measurer")
+            }
+            Some(false) => Err(UiError::InvalidGeometry),
+            None => Measure.measure(id, request),
+        }
+    }
+}
+#[test]
+fn a_text_change_survives_a_measurer_that_fails_or_unwinds() {
+    let view = |text| Changing {
+        text,
+        parent: row,
+        style: |e| e,
+    };
+    let mut fresh = TestUi::with_measure([400, 200], view("a long text"), Measure).unwrap();
+    let expected = changing_bounds(&mut fresh);
+    for unwinds in [true, false] {
+        for prepared in [true, false] {
+            let mut runtime = Runtime::new();
+            let root = runtime.update(|cx| cx.new(|_| view("1")));
+            let mut ui = Ui::new(&mut runtime, root.clone()).unwrap();
+            if prepared {
+                ui.prepare(&mut runtime, [400., 200.], &mut Measure)
+                    .unwrap();
+            }
+            runtime.update(|cx| root.update(cx, |view, _| view.text = "a long text"));
+            let mut faulty = Faulty(Some(unwinds));
+            let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                ui.prepare(&mut runtime, [400., 200.], &mut faulty)
+            }));
+            assert!(!matches!(failed, Ok(Ok(_))));
+            ui.prepare(&mut runtime, [400., 200.], &mut Measure)
+                .unwrap();
+            let actual: Vec<_> = ui.elements().map(|e| (e.bounds, e.scroll_range)).collect();
+            // `FixedMeasure` has the baseline that `Faulty` lacks.
+            assert_eq!(actual.len(), expected.len());
+            assert_eq!(actual, expected, "unwinds {unwinds}, prepared {prepared}");
+        }
+    }
+}
 /// Changes that reach layout in different ways, in a fixed pseudorandom order.
 #[test]
 fn mixed_changes_give_the_layout_of_a_new_tree() {
@@ -1164,16 +1303,30 @@ fn mixed_changes_give_the_layout_of_a_new_tree() {
         "1",
         "1\n2",
         "aa bb cc",
+        "g",
+        "a_long_word g",
         "",
     ];
-    let parents: [fn() -> Element; 5] = [
+    let parents: [fn() -> Element; 10] = [
         row,
         column,
+        || column().size(60., 40.).scroll(),
+        || row().size(60., 40.).scroll(),
+        || row().width(70.).wrap(),
+        || column().fill_width().height(30.),
+        || row().layout(|s| s.display = taffy::Display::None),
         || column().width(50.),
         || row().align_items(AlignItems::BASELINE),
         || row().layout(|s| s.display = taffy::Display::Grid),
     ];
-    let styles: [fn(Element) -> Element; 7] = [
+    let styles: [fn(Element) -> Element; 14] = [
+        |e| e.size(52., 20.).padding(4.),
+        |e| e.size(52., 20.).max_width(30.),
+        |e| e.width_percent(50.),
+        |e| e.max_width(40.),
+        |e| e.size(20., 20.).absolute(),
+        |e| e.size(52., 20.).align_self(AlignItems::BASELINE),
+        |e| e.size(52., 40.).flex_grow(1.),
         |e| e,
         |e| e.size(52., 20.),
         |e| e.width(52.),
@@ -1194,9 +1347,9 @@ fn mixed_changes_give_the_layout_of_a_new_tree() {
         style: styles[now[2]],
     };
     let size = |now: [usize; 4]| [400 - 45 * now[3] as u32, 200];
-    let mut test = TestUi::with_measure(size(now), view(now), Measure).unwrap();
+    let mut test = TestUi::with_measure(size(now), view(now), Uneven).unwrap();
     changing_bounds(&mut test);
-    for step in 0..2_000 {
+    for step in 0..4_000 {
         // Mostly texts, and several changes at once now and then.
         for _ in 0..=next(3) / 2 {
             match next(8) {
@@ -1209,7 +1362,7 @@ fn mixed_changes_give_the_layout_of_a_new_tree() {
         change(&mut test, |v| *v = view(now));
         test.resize(size(now));
         let changed = changing_bounds(&mut test);
-        let mut fresh = TestUi::with_measure(size(now), view(now), Measure).unwrap();
+        let mut fresh = TestUi::with_measure(size(now), view(now), Uneven).unwrap();
         assert_eq!(changed, changing_bounds(&mut fresh), "step {step}, {now:?}");
     }
 }
