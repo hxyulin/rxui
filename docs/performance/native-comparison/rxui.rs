@@ -7,6 +7,13 @@ use std::{
 
 const N: usize = 400;
 
+/// The text of label `i` after change `t`. No label takes over the recent text of another one,
+/// because then a cache of shaped text would do most of the work.
+fn value(t: usize, i: usize) -> String {
+    let n = (t * 401 + i * 7919) % 100_000;
+    format!("{}.{:02}", n / 100, n % 100)
+}
+
 struct Counter(i32);
 impl View for Counter {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
@@ -54,10 +61,10 @@ fn main() -> Result<(), ApplicationError> {
             tick.set(t);
             let cells = changed.borrow();
             if one {
-                cells[t % N].update(cx, |c, _| c.0 = format!("{}.25", t % 1000));
+                cells[t % N].update(cx, |c, _| c.0 = value(t, t % N));
             } else {
                 for (i, c) in cells.iter().enumerate() {
-                    c.update(cx, |c, _| c.0 = format!("{}.25", (t + i) % 1000));
+                    c.update(cx, |c, _| c.0 = value(t, i));
                 }
             }
         })

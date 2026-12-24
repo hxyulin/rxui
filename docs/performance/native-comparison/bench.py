@@ -1,6 +1,6 @@
 """Runs each program in each mode and prints what the process used per second.
 
-Usage: python3 bench.py appkit,swiftui,rxui,metal idle,one,all SECONDS REPEATS
+Usage: python3 bench.py rxui,gpui,rune,appkit,swiftui,metal idle,one,all SECONDS REPEATS
 """
 import ctypes, os, select, statistics, subprocess, sys, time
 

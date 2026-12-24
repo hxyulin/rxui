@@ -2,6 +2,9 @@ import SwiftUI
 import Observation
 let mode = ProcessInfo.processInfo.environment["MODE"] ?? "idle"
 let N = 400
+/// No label takes over the recent text of another one, because then a cache of shaped text
+/// would do most of the work.
+func value(_ t: Int, _ i: Int) -> String { let n = (t * 401 + i * 7919) % 100_000; return "\(n / 100)." + (n % 100 < 10 ? "0" : "") + "\(n % 100)" }
 @Observable final class Cell: Identifiable { let id: Int; var text: String; init(_ i: Int) { id = i; text = "\(i).00" } }
 @Observable final class Count { var n = 0 }
 let count = Count()
@@ -11,7 +14,7 @@ var timer: DispatchSourceTimer?
 func ready() { CATransaction.begin(); CATransaction.setCompletionBlock { print("READY \(Date().timeIntervalSince1970)"); fflush(stdout) }; CATransaction.commit()
   if mode != "idle" { let t = DispatchSource.makeTimerSource(flags: .strict, queue: .main); t.schedule(deadline: .now() + 1, repeating: 1.0/120, leeway: .nanoseconds(0))
     t.setEventHandler { tick += 1
-      if mode == "one" { cells[tick % N].text = "\(tick % 1000).25" } else { for i in 0..<N { cells[i].text = "\((tick + i) % 1000).25" } } }
+      if mode == "one" { cells[tick % N].text = value(tick, tick % N) } else { for i in 0..<N { cells[i].text = value(tick, i) } } }
     t.resume(); timer = t } }
 struct CellView: View { let cell: Cell; var body: some View { Text(cell.text).font(.system(size: 13)).frame(width: 52, height: 20, alignment: .leading) } }
 struct Root: View {

@@ -2,6 +2,9 @@ import AppKit
 let env = ProcessInfo.processInfo.environment
 let mode = env["MODE"] ?? "idle"
 let N = 400
+/// No label takes over the recent text of another one, because then a cache of shaped text
+/// would do most of the work.
+func value(_ t: Int, _ i: Int) -> String { let n = (t * 401 + i * 7919) % 100_000; return "\(n / 100)." + (n % 100 < 10 ? "0" : "") + "\(n % 100)" }
 func ready() { print("READY \(Date().timeIntervalSince1970)"); fflush(stdout) }
 @main final class App: NSObject, NSApplicationDelegate {
   var window: NSWindow!, cells: [NSTextField] = [], n = 0, tick = 0, timer: DispatchSourceTimer?
@@ -24,8 +27,8 @@ func ready() { print("READY \(Date().timeIntervalSince1970)"); fflush(stdout) }
     if mode != "idle" {
       let t = DispatchSource.makeTimerSource(flags: .strict, queue: .main); t.schedule(deadline: .now() + 1, repeating: 1.0/120, leeway: .nanoseconds(0))
       t.setEventHandler { self.tick += 1
-        if mode == "one" { let i = self.tick % N; self.cells[i].stringValue = "\(self.tick % 1000).25" }
-        else { for i in 0..<N { self.cells[i].stringValue = "\((self.tick + i) % 1000).25" } } }
+        if mode == "one" { let i = self.tick % N; self.cells[i].stringValue = appkit.value(self.tick, i) }
+        else { for i in 0..<N { self.cells[i].stringValue = appkit.value(self.tick, i) } } }
       t.resume(); timer = t }
   }
 }

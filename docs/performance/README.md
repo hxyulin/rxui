@@ -3,7 +3,8 @@
 RXUI keeps the elements, layout and prepared text of the last frame. A window without changes
 does nothing, and a frame redoes only what changed before it paints the window.
 
-All numbers come from macOS on Apple silicon. Windows and Linux are not measured.
+Unless a report says otherwise, numbers come from macOS on Apple silicon. Windows is not
+measured.
 
 | Question | Answer | Report |
 | --- | --- | --- |
@@ -14,19 +15,21 @@ All numbers come from macOS on Apple silicon. Windows and Linux are not measured
 | How large is a program? | 9.0 MB for a minimal one, with thin LTO and stripped | [Build](build.md) |
 | How long does a build take after an edit? | About 0.5 s in debug | [Build](build.md) |
 
-## Compared with AppKit and SwiftUI
+## Compared with other frameworks
 
-Millions of CPU instructions per second for a window with 400 labels, 120 updates per second:
+Millions of CPU instructions per second for a window with 400 labels, 120 updates per second,
+on an M3 Pro:
 
-| | AppKit | SwiftUI | RXUI |
-| --- | ---: | ---: | ---: |
-| Idle | 0.3 | 0.3 | 0.3 |
-| One label changes | 464 | 875 | 628 |
-| All labels change | 13,389 | 14,811 | 5,794 |
+| | RXUI | GPUI | Rune | AppKit | SwiftUI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.3 | 0.2 | 0.3 | 0.2 | 0.2 |
+| One label changes | 520 | 648 | 507 | 469 | 874 |
+| All labels change | 3,317 | 4,760 | 2,658 | 13,399 | 14,346 |
 
-RXUI does less work when much of a window changes, and AppKit when little does. Both native
-toolkits need less memory. The [comparison](native-comparison.md) has the details and the
-programs.
+AppKit does the least work when little changes, and Rune when much does. RXUI, GPUI and Rune
+use about the same memory, most of it in the Metal driver. AppKit and SwiftUI need less,
+because the system draws part of their windows in another process. The
+[comparison](native-comparison.md) has the details, the programs and numbers from Linux.
 
 ## Reports
 
@@ -35,7 +38,7 @@ Each report names its machine, revision and commands.
 | Report | Measures |
 | --- | --- |
 | [Dashboard](dashboard.md) | Whole frames of a debugging tool with live data |
-| [Comparison](native-comparison.md) | The same window in AppKit, SwiftUI, RXUI and Metal |
+| [Comparison](native-comparison.md) | The same window in RXUI, GPUI, Rune, AppKit and SwiftUI |
 | [Startup](startup.md) | From `main` to the first frame, and shutdown |
 | [Build](build.md) | Build times and the size of a program |
 | [Virtual lists](virtual-lists.md) | Scrolling and changes by number of rows |
