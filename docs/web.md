@@ -79,7 +79,7 @@ view's focus. Otherwise the canvas has the focus. Consequences for the page:
 - `document.activeElement` can be that `<input>`, and `:focus` then does not match the
   canvas. Key events come from the element with focus and bubble from there.
 - The host moves focus between the two only while one of them has it, so it never takes focus
-  from the rest of the page. Unmounting removes them.
+  from the rest of the page. Unmounting removes the `<span>`.
 - A press on the canvas cancels the browser's `mousedown` default, which would move the
   focus back.
 
