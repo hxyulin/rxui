@@ -77,6 +77,8 @@ version may contain breaking changes. The independently versioned
 - `Dock::min_size` returns the smallest size that fits every pane.
 - `Listener::new` creates a listener without a component, and `Listener::map` converts
   its events, so a crate can build controls from functions.
+- `Overlay::passive` leaves the window behind a popover interactive, and
+  `Overlay::surface` changes the element that holds its content.
 
 ### Changed
 

@@ -986,3 +986,73 @@ fn failed_prepare_after_removing_an_overlay_does_not_leave_stale_overlay_roots()
     prepare(&mut r, &mut ui);
     assert!(ui.elements().all(|n| n.key != Some(&Key::from("popup"))));
 }
+#[test]
+fn a_passive_popover_leaves_the_window_interactive_and_its_surface_is_configurable() {
+    struct Page {
+        anchor: AnchorHandle,
+        clicks: u32,
+        presses: u32,
+        dismissed: Vec<DismissReason>,
+    }
+    impl View for Page {
+        fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            column()
+                .child(
+                    text_input("rx")
+                        .key("input")
+                        .size(100., 30.)
+                        .anchor_handle(self.anchor.clone()),
+                )
+                .child(column().height(150.))
+                .child(
+                    button("Behind")
+                        .key("behind")
+                        .size(100., 30.)
+                        .on_click(cx.listener(|s, _, _| s.clicks += 1)),
+                )
+                .child(
+                    popover(self.anchor.clone(), label("rxui"))
+                        .key("list")
+                        .passive()
+                        .autofocus(false)
+                        .on_dismiss(cx.listener(|s, e: &DismissEvent, _| {
+                            s.dismissed.push(e.reason);
+                        }))
+                        .surface(|surface| surface.accessibility_role(SemanticRole::ListBox))
+                        .surface(|surface| {
+                            surface.on_pointer_down(cx.listener(|s, _, _| s.presses += 1))
+                        }),
+                )
+        }
+    }
+    let root = Page {
+        anchor: AnchorHandle::new(),
+        clicks: 0,
+        presses: 0,
+        dismissed: Vec::new(),
+    };
+    let mut test = TestUi::with_measure([400, 300], root, Measure).unwrap();
+    test.click("input").unwrap();
+    assert_eq!(test.focused_key().unwrap(), Some(&Key::from("input")));
+    test.prepare().unwrap();
+    let surface = test
+        .ui()
+        .semantics()
+        .find(|n| n.role == SemanticRole::ListBox)
+        .unwrap();
+    let b = surface.bounds;
+    let press = |position| PointerEvent::Down {
+        position,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::default(),
+    };
+    test.pointer(press([b.x + 4., b.y + 4.])).unwrap();
+    test.pointer(PointerEvent::Cancelled).unwrap();
+    test.click("behind").unwrap();
+    test.read(|s| {
+        assert_eq!((s.presses, s.clicks), (1, 1));
+        assert!(s.dismissed.is_empty());
+    });
+    test.key(key(KeyboardKey::Escape)).unwrap();
+    test.read(|s| assert_eq!(s.dismissed, [DismissReason::Escape]));
+}
