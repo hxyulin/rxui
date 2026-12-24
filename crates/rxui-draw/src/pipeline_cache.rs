@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     hash::Hash,
-    sync::{Arc, Weak},
+    sync::{Arc, OnceLock, Weak},
 };
 
 /// A snapshot of pipelines retained by a renderer's material cache.
@@ -22,7 +22,8 @@ pub struct PipelineCacheStats {
 
 #[derive(Clone, Debug)]
 pub(crate) struct CachedPipeline {
-    pipeline: wgpu::RenderPipeline,
+    // Empty until the first thread that needs the pipeline has created it.
+    pipeline: Arc<OnceLock<wgpu::RenderPipeline>>,
     // Observe material clones without retaining their shaders/layouts or requiring
     // per-draw bookkeeping. Draw scopes own pipeline handles independently.
     material: Weak<()>,
@@ -33,10 +34,22 @@ pub(crate) struct CachedPipeline {
 impl CachedPipeline {
     pub(crate) fn new(pipeline: wgpu::RenderPipeline, material: &Arc<()>) -> Self {
         Self {
-            pipeline,
+            pipeline: Arc::new(OnceLock::from(pipeline)),
+            ..Self::empty(material)
+        }
+    }
+
+    pub(crate) fn empty(material: &Arc<()>) -> Self {
+        Self {
+            pipeline: Arc::default(),
             material: Arc::downgrade(material),
             validated: false,
         }
+    }
+
+    /// The place of the pipeline, for creating it on another thread.
+    pub(crate) fn cell(&self) -> &Arc<OnceLock<wgpu::RenderPipeline>> {
+        &self.pipeline
     }
 
     pub(crate) fn is_validated(&self) -> bool {
@@ -52,7 +65,7 @@ impl CachedPipeline {
 impl std::ops::Deref for CachedPipeline {
     type Target = wgpu::RenderPipeline;
     fn deref(&self) -> &Self::Target {
-        &self.pipeline
+        self.pipeline.get().expect("created pipeline")
     }
 }
 
@@ -83,6 +96,6 @@ pub(crate) fn prune<K: Eq + Hash>(cache: &mut HashMap<K, CachedPipeline>) -> usi
 
 impl PartialEq<wgpu::RenderPipeline> for CachedPipeline {
     fn eq(&self, other: &wgpu::RenderPipeline) -> bool {
-        &self.pipeline == other
+        **self == *other
     }
 }
