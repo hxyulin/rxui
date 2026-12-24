@@ -5814,3 +5814,7 @@ pub(crate) mod editing_transfer;
 #[cfg(test)]
 #[path = "placement_tests.rs"]
 mod placement_tests;
+
+#[cfg(test)]
+#[path = "matching_tests.rs"]
+mod matching_tests;
