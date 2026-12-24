@@ -62,7 +62,7 @@ fn build(spec: &Spec) -> Element {
         element = element.absolute().left(spec.text as f32);
     }
     if spec.hidden {
-        element.style.display = Display::None;
+        element.0.style.display = Display::None;
     }
     if spec.text > 0 {
         element = element.child(label("x".repeat(spec.text)));
@@ -339,7 +339,7 @@ impl View for Popover {
         let anchor = AnchorHandle::new();
         let mut target = row().size(20., 20.).anchor_handle(anchor.clone());
         if !self.shown {
-            target.style.display = Display::None;
+            target.0.style.display = Display::None;
         }
         column()
             .child(label(self.text))

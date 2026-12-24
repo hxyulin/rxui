@@ -714,7 +714,7 @@ impl IntoElement for MenuPopover {
                             close(&blurred, cx)
                         }
                     }));
-                surface.input.get_or_insert_with(Default::default).menu = Some(Rc::new(menu));
+                surface.0.input.get_or_insert_with(Default::default).menu = Some(Rc::new(menu));
                 if lit {
                     surface = surface.accessibility_active_descendant(active);
                 }
@@ -787,7 +787,7 @@ pub fn menu_button<T>(
     menu: impl FnOnce() -> Menu,
 ) -> Element {
     let mut button = button.into_element();
-    let state: Entity<MenuState> = local(cx, button.key.clone());
+    let state: Entity<MenuState> = local(cx, button.0.key.clone());
     let shown = state.read(cx).open.is_some();
     let (anchor, handle) = (AnchorHandle::new(), AccessibilityHandle::new());
     let root = wrap(&mut button).anchor_handle(anchor.clone());
@@ -806,7 +806,7 @@ pub fn menu_button<T>(
     }
     let mut root = root.child(button);
     if !shown {
-        root.input.get_or_insert_with(Default::default).menu_keys = Some(MenuKeys {
+        root.0.input.get_or_insert_with(Default::default).menu_keys = Some(MenuKeys {
             contextual: false,
             open: callback(move |_: &Bounds, cx| open(&key, cx, Place::Title(0), Lit::First)),
         });
@@ -846,7 +846,7 @@ pub fn context_menu<T>(
     menu: impl FnOnce() -> Menu,
 ) -> Element {
     let mut target = target.into_element();
-    let state: Entity<MenuState> = local(cx, target.key.clone());
+    let state: Entity<MenuState> = local(cx, target.0.key.clone());
     let at = match state.read(cx).open {
         Some(Place::Point(at)) => Some(at),
         _ => None,
@@ -864,7 +864,7 @@ pub fn context_menu<T>(
         open(&press, cx, Place::Point(input.position), Lit::None)
     }));
     let Some(at) = at else {
-        root.input.get_or_insert_with(Default::default).menu_keys = Some(MenuKeys {
+        root.0.input.get_or_insert_with(Default::default).menu_keys = Some(MenuKeys {
             contextual: true,
             open: callback(move |b: &Bounds, cx| {
                 open(&key, cx, Place::Point([b.x, b.y + b.height]), Lit::First)
@@ -915,7 +915,7 @@ pub fn menu_bar<T>(cx: &ViewContext<'_, T>, bar: MenuBar) -> Element {
         .accessibility_role(SemanticRole::MenuBar)
         .anchor_handle(anchor.clone());
     if count > 0 {
-        root.input.get_or_insert_with(Default::default).menu_bar =
+        root.0.input.get_or_insert_with(Default::default).menu_bar =
             Some(callback(move |_: &ClickEvent, cx| match shown {
                 Some(_) => close(&key, cx),
                 None => open(&key, cx, Place::Title(0), Lit::First),

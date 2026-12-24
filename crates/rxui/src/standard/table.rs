@@ -595,10 +595,11 @@ impl TableColumn {
     fn cell(&self, content: Element, inset: f32) -> Element {
         // A label with its own box, such as a badge, keeps its size.
         let text = text_of(&content).is_some()
-            && content.layout_overrides == 0
-            && content.surface == Surface::Plain;
+            && content.0.layout_overrides == 0
+            && content.0.surface == Surface::Plain;
         let mut cell = if text {
             let aligned = content
+                .0
                 .text_style
                 .as_ref()
                 .is_some_and(|style| style.align.is_some());
@@ -615,7 +616,7 @@ impl TableColumn {
                 .clip()
                 .child(content)
         };
-        let semantics = cell.semantics.get_or_insert_with(Default::default);
+        let semantics = cell.0.semantics.get_or_insert_with(Default::default);
         semantics.role.get_or_insert(SemanticRole::TableCell);
         self.size(cell, inset, inset)
     }
@@ -623,7 +624,7 @@ impl TableColumn {
 
 /// The text of a cell that is a label.
 fn text_of(cell: &Element) -> Option<&str> {
-    match &cell.kind {
+    match &cell.0.kind {
         ElementKind::Label(text) => Some(text),
         ElementKind::RichText(rich) => Some(&rich.text),
         _ => None,
@@ -696,7 +697,7 @@ impl Resize {
         .top(0.)
         .bottom(0.)
         .width(HANDLE);
-        divider.key = Some("divider".into());
+        divider.0.key = Some("divider".into());
         let adjust = self.clone();
         row()
             .width(HANDLE)
@@ -814,7 +815,8 @@ fn header_cell(
         .accessibility_role(SemanticRole::ColumnHeader)
         .accessibility_label(column.title.clone())
         .accessibility_column_index(index);
-    cell.semantics
+    cell.0
+        .semantics
         .get_or_insert_with(Default::default)
         .sort_direction = direction;
     column.size(cell, inset, 0.)
@@ -1048,7 +1050,7 @@ impl IntoElement for Table<'_> {
                     s.margin.top = length(row_height);
                 }),
             };
-            if let ElementKind::Scrollbar(props) = &mut bar.kind {
+            if let ElementKind::Scrollbar(props) = &mut bar.0.kind {
                 props.overflow = Some(overflow);
             }
             if selectable {
@@ -1089,7 +1091,7 @@ impl IntoElement for Table<'_> {
             .child(viewport)
             .child(bar(self.scroll, Axis::Vertical))
             .child(bar(self.column_scroll, Axis::Horizontal));
-        let semantics = root.semantics.get_or_insert_with(Default::default);
+        let semantics = root.0.semantics.get_or_insert_with(Default::default);
         semantics.row_count = Some(count);
         semantics.column_count = Some(columns.len());
         root

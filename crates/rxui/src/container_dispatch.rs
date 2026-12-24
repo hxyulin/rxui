@@ -76,7 +76,7 @@ where
         runtime.evaluate_checked(mount_of::<T>(mounted), |value, cx| {
             let content = (self.build)(value, selected, cx);
             let slot = slot(self.containment).child(content);
-            slot.validate()?;
+            slot.0.validate()?;
             Ok(slot)
         })
     }

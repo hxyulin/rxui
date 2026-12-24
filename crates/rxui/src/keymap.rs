@@ -215,14 +215,21 @@ impl Element {
     /// Names this subtree for bindings made with [`Keymap::bind_in`], which apply
     /// while focus is inside it. Without focus, only the root's context applies.
     pub fn key_context(mut self, name: impl Into<Arc<str>>) -> Self {
-        self.input.get_or_insert_with(Default::default).key_context = Some(name.into());
+        self.0
+            .input
+            .get_or_insert_with(Default::default)
+            .key_context = Some(name.into());
         self
     }
     /// Reports the pending chords of a key sequence typed with focus in this
     /// subtree, for example to show `⌘K` in a status bar until the next key.
     pub fn on_key_sequence(mut self, listener: Listener<KeySequenceEvent>) -> Self {
         Listener::append(
-            &mut self.input.get_or_insert_with(Default::default).key_sequence,
+            &mut self
+                .0
+                .input
+                .get_or_insert_with(Default::default)
+                .key_sequence,
             listener,
         );
         self

@@ -8,7 +8,7 @@ use crate::{
         boundary, logical_column, logical_vertical, multi_line, next, paragraph_selection,
         previous, single_line, word_left, word_right, word_selection,
     },
-    element::{ClickEvent, Color, Element, ElementKind, IntoElement, Key, View},
+    element::{ClickEvent, Color, Element, ElementData, ElementKind, IntoElement, Key, View},
     id::{IdMap, IdSet, next_runtime},
 };
 use std::{
@@ -653,7 +653,7 @@ fn describe<T: View>(value: &T, cx: &mut ViewContext<'_, T>) -> Result<Element, 
     let element = subsecond::call(|| value.view(cx).into_element());
     #[cfg(not(all(feature = "hot-reload", unix)))]
     let element = value.view(cx).into_element();
-    element.validate()?;
+    element.0.validate()?;
     Ok(element)
 }
 impl<T: 'static> MountedView for Mount<T> {
@@ -667,7 +667,7 @@ impl<T: 'static> MountedView for Mount<T> {
         self
     }
 }
-fn kind(element: &Element) -> ElementType {
+fn kind(element: &ElementData) -> ElementType {
     match element.kind {
         ElementKind::Row => ElementType::Row,
         ElementKind::Column => ElementType::Column,
@@ -682,7 +682,7 @@ fn kind(element: &Element) -> ElementType {
         ElementKind::Custom(_) => ElementType::Custom,
     }
 }
-fn text(element: &Element) -> Option<&str> {
+fn text(element: &ElementData) -> Option<&str> {
     match &element.kind {
         ElementKind::Label(text) | ElementKind::TextInput { value: text, .. } => Some(text),
         ElementKind::RichText(rich) => Some(&rich.text),
@@ -738,7 +738,7 @@ impl Measured {
         }
     }
 }
-fn is_label(element: &Element) -> bool {
+fn is_label(element: &ElementData) -> bool {
     matches!(
         element.kind,
         ElementKind::Label(_) | ElementKind::RichText(_)
@@ -764,27 +764,27 @@ fn fixed_axes(taffy: &LayoutTree, node: &Node) -> [Option<f32>; 2] {
     .map(|(set, content)| (fixed && set.into_option().is_some()).then_some(content))
 }
 fn rich_spans(
-    element: &Element,
+    element: &ElementData,
 ) -> Option<&[(std::ops::Range<usize>, crate::typography::SpanStyle)]> {
     match &element.kind {
         ElementKind::RichText(rich) => Some(&rich.spans),
         _ => None,
     }
 }
-fn image_properties(element: &Element) -> Option<&crate::image::Properties> {
+fn image_properties(element: &ElementData) -> Option<&crate::image::Properties> {
     if let ElementKind::Image(props) = &element.kind {
         Some(props)
     } else {
         None
     }
 }
-fn disabled_kind(element: &Element) -> bool {
+fn disabled_kind(element: &ElementData) -> bool {
     matches!(
         element.kind,
         ElementKind::Button { disabled: true, .. } | ElementKind::TextInput { disabled: true, .. }
     )
 }
-fn compatible(old: &Element, new: &Element) -> bool {
+fn compatible(old: &ElementData, new: &ElementData) -> bool {
     match (&old.kind, &new.kind) {
         (ElementKind::Component(a), ElementKind::Component(b)) => {
             a.entity_id() == b.entity_id() && a.container().is_some() == b.container().is_some()
@@ -841,7 +841,7 @@ pub(crate) enum VisibleContent<'a> {
     Other,
 }
 pub(crate) struct Node {
-    pub(crate) element: Element,
+    pub(crate) element: Box<ElementData>,
     layout: NodeId,
     children: Vec<ElementId>,
     mounted: Option<Box<dyn MountedView>>,
@@ -1031,7 +1031,7 @@ impl Node {
 /// Theme defaults of an element's paint and, for controls and rows, of its hover,
 /// pressed and disabled states, before explicit paint and state patches.
 fn default_paint(
-    element: &Element,
+    element: &ElementData,
     theme: &Theme,
     color: crate::Color,
 ) -> (ResolvedPaint, Option<[ResolvedPaint; 3]>) {
@@ -1147,12 +1147,12 @@ fn default_paint(
     (paint, Some(states))
 }
 /// Whether a control is marked invalid, which its default border shows.
-fn invalid(element: &Element) -> bool {
+fn invalid(element: &ElementData) -> bool {
     element.semantics.as_ref().is_some_and(|s| s.invalid)
 }
 /// Whether an element retains editing state: every text input, and labels marked
 /// selectable.
-fn has_editor(element: &Element) -> bool {
+fn has_editor(element: &ElementData) -> bool {
     match element.kind {
         ElementKind::TextInput { .. } => true,
         ElementKind::Label(_) | ElementKind::RichText(_) => {
@@ -1161,7 +1161,7 @@ fn has_editor(element: &Element) -> bool {
         _ => false,
     }
 }
-fn masked(element: &Element) -> bool {
+fn masked(element: &ElementData) -> bool {
     matches!(&element.kind, ElementKind::TextInput { options: Some(o), .. } if o.password)
 }
 
@@ -2234,9 +2234,10 @@ impl Ui {
         &mut self,
         runtime: &mut Runtime,
         old: Option<ElementId>,
-        mut element: Element,
+        element: Element,
         parent: Option<ElementId>,
     ) -> Result<ElementId, UiError> {
+        let mut element = element.0;
         if parent.is_some_and(|id| matches!(self.nodes[&id].element.kind, ElementKind::Stack))
             && element.style.position != taffy::style::Position::Absolute
         {
@@ -2274,7 +2275,8 @@ impl Ui {
             }
             let elements = self.nodes.len();
             let node = self.nodes.get_mut(&id).unwrap();
-            if !element.paints_like(&node.element) {
+            let same_style = node.element.style == element.style;
+            if !element.paints_like(&node.element, same_style) {
                 self.paint.element_changed(id, elements);
             }
             self.order_dirty |= node.element.z_index != element.z_index
@@ -2289,10 +2291,10 @@ impl Ui {
                         .as_ref()
                         .and_then(|p| p.overlay.as_ref())
                         .map(|p| p.modal);
-            node.layout_dirty |= node.element.style != element.style
+            node.layout_dirty |= !same_style
                 || node.element.layout_overrides != element.layout_overrides
                 || node.element.surface != element.surface;
-            if node.element.style != element.style
+            if !same_style
                 || node.element.paint != element.paint
                 || node.element.font_size != element.font_size
                 || node.element.text_style != element.text_style
@@ -2584,38 +2586,42 @@ impl Ui {
         descriptions: Vec<Element>,
     ) -> Result<(), UiError> {
         let old = self.nodes[&parent].children.clone();
-        let keyed: HashMap<_, _> = old
+        let key = |id: &ElementId| self.nodes[id].element.key.as_ref();
+        // Most lists keep their order, so only children after the first difference need a
+        // search. Keys are unique, so those before it cannot match anything else.
+        let same = old
             .iter()
-            .filter_map(|id| {
-                self.nodes[id]
-                    .element
-                    .key
-                    .as_ref()
-                    .map(|key| (key.clone(), *id))
-            })
+            .zip(&descriptions)
+            .take_while(|(id, description)| key(id) == description.0.key.as_ref())
+            .count();
+        let (same, moved) = old.split_at(same);
+        let keyed: HashMap<_, _> = moved
+            .iter()
+            .filter_map(|id| Some((key(id)?.clone(), *id)))
             .collect();
         // Unkeyed children match by position among unkeyed siblings only, so inserting or
         // removing a keyed sibling does not shift them onto the wrong node.
-        let mut unkeyed = old
+        let unkeyed: Vec<_> = moved
             .iter()
             .copied()
-            .filter(|id| self.nodes[id].element.key.is_none())
-            .collect::<Vec<_>>()
-            .into_iter();
+            .filter(|id| key(id).is_none())
+            .collect();
+        let mut unkeyed = unkeyed.into_iter();
         let mut next = Vec::with_capacity(descriptions.len());
-        let mut retained = HashSet::with_capacity(descriptions.len());
-        for description in descriptions {
-            let candidate = match &description.key {
-                Some(key) => keyed.get(key).copied(),
-                None => unkeyed.next(),
+        for (index, description) in descriptions.into_iter().enumerate() {
+            let candidate = match (same.get(index), &description.0.key) {
+                (Some(id), _) => Some(*id),
+                (None, Some(key)) => keyed.get(key).copied(),
+                (None, None) => unkeyed.next(),
             };
-            let node = self.reconcile(runtime, candidate, description, Some(parent))?;
-            next.push(node);
-            retained.insert(node);
+            next.push(self.reconcile(runtime, candidate, description, Some(parent))?);
         }
-        for id in &old {
-            if !retained.contains(id) && self.nodes.contains_key(id) {
-                self.remove(*id)?;
+        if !moved.is_empty() {
+            let retained: IdSet<_> = next.iter().copied().collect();
+            for id in moved {
+                if !retained.contains(id) && self.nodes.contains_key(id) {
+                    self.remove(*id)?;
+                }
             }
         }
         let layout = self.nodes[&parent].layout;

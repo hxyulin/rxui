@@ -190,7 +190,8 @@ pub fn drag_preview(content: impl IntoElement) -> Overlay {
 
 impl Element {
     fn drag_mut(&mut self) -> &mut Properties {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .drag
             .get_or_insert_with(Default::default)

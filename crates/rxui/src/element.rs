@@ -33,7 +33,7 @@ pub trait IntoElement: Sized {
     /// Assigns an identity within the parent's sibling scope.
     fn key(self, key: impl Into<Key>) -> Element {
         let mut element = self.into_element();
-        element.key = Some(key.into());
+        element.0.key = Some(key.into());
         element
     }
 }
@@ -178,7 +178,10 @@ pub(crate) enum ElementKind {
 /// for their order and combined result.
 #[must_use = "attach the element to a parent or return it from View::view"]
 #[derive(Clone)]
-pub struct Element {
+pub struct Element(pub(crate) Box<ElementData>);
+/// The fields of an [`Element`], on the heap because builder calls move elements.
+#[derive(Clone)]
+pub(crate) struct ElementData {
     pub(crate) key: Option<Key>,
     pub(crate) kind: ElementKind,
     pub(crate) children: Vec<Element>,
@@ -205,18 +208,19 @@ pub struct Element {
     pub(crate) semantics: Option<Box<crate::semantics::Properties>>,
     pub(crate) input: Option<Box<crate::input::InputProperties>>,
 }
-impl Element {
+impl ElementData {
     /// Whether this description paints like `other`, a compatible one, apart from its
-    /// children and where layout puts it. Listeners and semantics do not paint.
+    /// children and where layout puts it. Listeners and semantics do not paint. The caller
+    /// compares the two styles, because it needs the answer itself: that is the largest field.
     ///
     /// Every field is named, so that a new one cannot be forgotten here: a wrong `true`
     /// leaves old pixels on the screen.
-    pub(crate) fn paints_like(&self, other: &Self) -> bool {
+    pub(crate) fn paints_like(&self, other: &Self, same_style: bool) -> bool {
         let Self {
             key: _,
             kind,
             children: _,
-            style,
+            style: _,
             paint,
             background_gradient,
             states,
@@ -246,7 +250,7 @@ impl Element {
             input.as_ref().is_some_and(|p| p.selectable)
         };
         kind.paints_like(&other.kind)
-            && *style == other.style
+            && same_style
             && *paint == other.paint
             && *background_gradient == other.background_gradient
             && *states == other.states
@@ -396,7 +400,7 @@ impl<T: View> IntoElement for Entity<T> {
 }
 impl Element {
     pub(crate) fn new(kind: ElementKind) -> Self {
-        Self {
+        Self(Box::new(ElementData {
             key: None,
             kind,
             children: Vec::new(),
@@ -428,7 +432,7 @@ impl Element {
             text_editing: None,
             semantics: None,
             input: None,
-        }
+        }))
     }
     fn control_defaults(&mut self, input: bool) {
         let theme = Theme::default();
@@ -438,45 +442,47 @@ impl Element {
         } else {
             [metrics.button_padding_x, metrics.button_padding_y]
         };
-        self.style.padding = taffy::geometry::Rect {
+        self.0.style.padding = taffy::geometry::Rect {
             left: length(x),
             right: length(x),
             top: length(y),
             bottom: length(y),
         };
         let border = metrics.border_width;
-        self.style.border = taffy::geometry::Rect {
+        self.0.style.border = taffy::geometry::Rect {
             left: length(border),
             right: length(border),
             top: length(border),
             bottom: length(border),
         };
         if input {
-            self.style.size.width = length(metrics.input_width);
-            self.style.size.height = length(metrics.input_height);
+            self.0.style.size.width = length(metrics.input_width);
+            self.0.style.size.height = length(metrics.input_height);
         }
     }
     /// Appends a child. Leaf elements reject children during preparation.
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.children.push(child.into_element());
+        self.0.children.push(child.into_element());
         self
     }
     /// Appends children in description order; dynamic collections should use stable keys.
     pub fn children(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
-        self.children
+        self.0
+            .children
             .extend(children.into_iter().map(IntoElement::into_element));
         self
     }
     /// Includes/excludes this element in focus navigation. Controls default true;
     /// other elements default false. Focus does not create button/text defaults.
     pub fn focusable(mut self, value: bool) -> Self {
-        self.input.get_or_insert_with(Default::default).focusable = Some(value);
+        self.0.input.get_or_insert_with(Default::default).focusable = Some(value);
         self
     }
     /// Includes/excludes this element in Tab traversal without disabling pointer,
     /// programmatic or assistive focus. Focusable controls default to true.
     pub fn tab_stop(mut self, value: bool) -> Self {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .focus
             .get_or_insert_with(Default::default)
@@ -487,14 +493,16 @@ impl Element {
     /// Changing the document key resets its editing session, even for equal bytes;
     /// version changes alone preserve valid selection/history.
     pub fn text_editing_identity(mut self, identity: crate::TextEditingIdentity) -> Self {
-        self.text_editing
+        self.0
+            .text_editing
             .get_or_insert_with(Default::default)
             .identity = Some(identity);
         self
     }
     /// Binds a weak queued capture handle. Multiple live bindings are ambiguous.
     pub fn text_editing_handle(mut self, handle: crate::TextEditingHandle) -> Self {
-        self.text_editing
+        self.0
+            .text_editing
             .get_or_insert_with(Default::default)
             .handle = Some(handle);
         self
@@ -502,7 +510,8 @@ impl Element {
     /// Restores a queued committed snapshot once it becomes ready. Pending captures
     /// survive destination-first preparation; inspect failures through the ticket.
     pub fn restore_text_editing(mut self, capture: crate::TextEditingCapture) -> Self {
-        self.text_editing
+        self.0
+            .text_editing
             .get_or_insert_with(Default::default)
             .restore = Some(capture);
         self
@@ -510,7 +519,8 @@ impl Element {
     /// Binds a placement-local focus reference. Containers restore a remembered
     /// eligible descendant; leaf controls receive focus directly.
     pub fn focus_handle(mut self, handle: crate::FocusHandle) -> Self {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .focus
             .get_or_insert_with(Default::default)
@@ -520,7 +530,8 @@ impl Element {
     /// Remembers focus within a group and optionally cycles keyboard traversal.
     /// Scope membership does not make the container itself focusable.
     pub fn focus_scope(mut self, scope: crate::FocusScope) -> Self {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .focus
             .get_or_insert_with(Default::default)
@@ -545,7 +556,8 @@ impl Element {
     ///     .children(["Left", "Center", "Right"].map(button));
     /// ```
     pub fn roving_focus(mut self, axis: crate::Axis) -> Self {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .focus
             .get_or_insert_with(Default::default)
@@ -555,12 +567,15 @@ impl Element {
     /// Exposes selected state for semantic tabs/options, without changing control
     /// behavior or appearance. The stock tabs builder sets this automatically.
     pub fn accessibility_selected(mut self, selected: bool) -> Self {
-        self.semantics.get_or_insert_with(Default::default).selected = Some(selected);
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .selected = Some(selected);
         self
     }
     /// Native cursor while this element is targeted or owns capture.
     pub fn cursor(mut self, value: crate::Cursor) -> Self {
-        self.input.get_or_insert_with(Default::default).cursor = Some(value);
+        self.0.input.get_or_insert_with(Default::default).cursor = Some(value);
         self
     }
     /// Marks a custom title bar or other window-moving area. A primary press on it,
@@ -568,7 +583,8 @@ impl Element {
     /// native host, and a double press toggles maximization. Hosts query
     /// `Ui::window_drag_region_at`; headless placements only record the flag.
     pub fn window_drag_region(mut self) -> Self {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .window_drag_region = true;
         self
@@ -657,7 +673,10 @@ impl Element {
     /// control activation, focus traversal, Escape cancellation and text/IME input.
     /// Use key capture listeners to collect input independently of the focused child.
     pub fn raw_keyboard(mut self, raw: bool) -> Self {
-        self.input.get_or_insert_with(Default::default).raw_keyboard = raw;
+        self.0
+            .input
+            .get_or_insert_with(Default::default)
+            .raw_keyboard = raw;
         self
     }
     /// Registers a key down listener in the target/bubble route.
@@ -681,10 +700,11 @@ impl Element {
         self
     }
     fn input_mut(&mut self) -> &mut crate::input::InputProperties {
-        self.input.get_or_insert_with(Default::default)
+        self.0.input.get_or_insert_with(Default::default)
     }
     fn text_client(&mut self) -> &mut crate::input::TextClient {
-        self.input
+        self.0
+            .input
             .get_or_insert_with(Default::default)
             .text
             .get_or_insert_with(Default::default)
@@ -705,7 +725,7 @@ impl Element {
     /// [Text input clients](https://github.com/hxyulin/rxui/blob/main/docs/custom-elements.md#text-input-clients).
     pub fn text_input_client(mut self, value: bool) -> Self {
         self.text_client().enabled = value;
-        let input = self.input.as_mut().expect("text client properties");
+        let input = self.0.input.as_mut().expect("text client properties");
         input.focusable.get_or_insert(true);
         self
     }
@@ -760,7 +780,7 @@ impl Element {
     /// handles these layers. A custom host calls `UiPainter::compose` instead of
     /// `UiPainter::paint`.
     pub fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
+        self.0.opacity = opacity;
         self
     }
     /// How this element's paint moves to a new appearance.
@@ -774,7 +794,10 @@ impl Element {
     /// It needs a host that drives `Runtime::begin_frame`, as the native application does. See
     /// [Implicit state transitions](https://github.com/hxyulin/rxui/blob/main/docs/animation.md#implicit-state-transitions).
     pub fn transition(mut self, transition: crate::Transition) -> Self {
-        self.states.get_or_insert_with(Default::default).transition = Some(transition);
+        self.0
+            .states
+            .get_or_insert_with(Default::default)
+            .transition = Some(transition);
         self
     }
     /// Snaps paint changes immediately, as `.transition(Transition::None)`. Use it
@@ -785,12 +808,12 @@ impl Element {
     /// Paint this complete subtree after lower-z siblings. Equal values preserve description order.
     /// Every parent scopes its children's order; z does not affect layout, Tab or semantics.
     pub fn z_index(mut self, value: i32) -> Self {
-        self.z_index = value;
+        self.0.z_index = value;
         self
     }
     /// Pointer participation, independently of keyboard/assistive focus or painting.
     pub fn pointer_events(mut self, value: PointerEvents) -> Self {
-        self.pointer_events = value;
+        self.0.pointer_events = value;
         self
     }
     /// Disables pointer, keyboard and assistive interaction for this subtree and excludes
@@ -798,7 +821,7 @@ impl Element {
     /// Use on background content while an overlay owns interaction. Focus/capture is cleared;
     /// restoring the subtree does not automatically restore focus.
     pub fn inert(mut self, inert: bool) -> Self {
-        self.inert = inert;
+        self.0.inert = inert;
         self
     }
     /// Fixed dimensions in logical units.
@@ -807,134 +830,134 @@ impl Element {
     }
     /// Width as a fraction of the containing block (1.0 is 100%).
     pub fn width_percent(mut self, fraction: f32) -> Self {
-        self.layout_overrides |= 2;
-        self.style.size.width = percent(fraction);
+        self.0.layout_overrides |= 2;
+        self.0.style.size.width = percent(fraction);
         self
     }
     /// Height as a fraction of the containing block (1.0 is 100%).
     pub fn height_percent(mut self, fraction: f32) -> Self {
-        self.layout_overrides |= 4;
-        self.style.size.height = percent(fraction);
+        self.0.layout_overrides |= 4;
+        self.0.style.size.height = percent(fraction);
         self
     }
     /// Width from the content and the parent's alignment, which undoes an earlier
     /// width. On a control it also replaces the theme's default width.
     pub fn width_auto(mut self) -> Self {
-        self.layout_overrides |= 2;
-        self.style.size.width = auto();
+        self.0.layout_overrides |= 2;
+        self.0.style.size.width = auto();
         self
     }
     /// Height from the content and the parent's alignment, which undoes an earlier
     /// height. On a control it also replaces the theme's default height.
     pub fn height_auto(mut self) -> Self {
-        self.layout_overrides |= 4;
-        self.style.size.height = auto();
+        self.0.layout_overrides |= 4;
+        self.0.style.size.height = auto();
         self
     }
     /// Minimum width in logical units; zero permits flex shrinking below intrinsic content.
     pub fn min_width(mut self, value: f32) -> Self {
-        self.style.min_size.width = length(value);
+        self.0.style.min_size.width = length(value);
         self
     }
     /// Minimum height in logical units.
     pub fn min_height(mut self, value: f32) -> Self {
-        self.style.min_size.height = length(value);
+        self.0.style.min_size.height = length(value);
         self
     }
     /// Maximum width in logical units.
     pub fn max_width(mut self, value: f32) -> Self {
-        self.style.max_size.width = length(value);
+        self.0.style.max_size.width = length(value);
         self
     }
     /// Maximum height in logical units.
     pub fn max_height(mut self, value: f32) -> Self {
-        self.style.max_size.height = length(value);
+        self.0.style.max_size.height = length(value);
         self
     }
     /// Maximum width as a fraction of the containing block (1.0 is 100%).
     pub fn max_width_percent(mut self, fraction: f32) -> Self {
-        self.style.max_size.width = percent(fraction);
+        self.0.style.max_size.width = percent(fraction);
         self
     }
     /// Maximum height as a fraction of the containing block (1.0 is 100%). It has no
     /// effect while the height of the containing block follows its content.
     pub fn max_height_percent(mut self, fraction: f32) -> Self {
-        self.style.max_size.height = percent(fraction);
+        self.0.style.max_size.height = percent(fraction);
         self
     }
     /// Share of positive free space along a flex parent's main axis. Default is zero.
     pub fn flex_grow(mut self, value: f32) -> Self {
-        self.style.flex_grow = value;
+        self.0.style.flex_grow = value;
         self
     }
     /// Shrink factor along a flex parent's main axis. RXUI defaults to zero, and to
     /// one for a scroll container along its scrolling axis without a fixed size.
     pub fn flex_shrink(mut self, value: f32) -> Self {
-        self.layout_overrides |= 16;
-        self.style.flex_shrink = value;
+        self.0.layout_overrides |= 16;
+        self.0.style.flex_shrink = value;
         self
     }
     /// Initial main-axis size for flex distribution, in logical units.
     pub fn flex_basis(mut self, value: f32) -> Self {
-        self.style.flex_basis = length(value);
+        self.0.style.flex_basis = length(value);
         self
     }
     /// Override the parent's cross-axis alignment (vertical in a stack).
     pub fn align_self(mut self, value: AlignSelf) -> Self {
-        self.style.align_self = Some(value);
+        self.0.style.align_self = Some(value);
         self
     }
     /// Horizontal child alignment for a stack/grid container.
     pub fn justify_items(mut self, value: AlignItems) -> Self {
-        self.style.justify_items = value;
+        self.0.style.justify_items = value;
         self
     }
     /// Horizontal alignment of this element in a stack/grid parent.
     pub fn justify_self(mut self, value: AlignSelf) -> Self {
-        self.style.justify_self = Some(value);
+        self.0.style.justify_self = Some(value);
         self
     }
     /// Horizontal padding; vertical padding remains unchanged.
     pub fn padding_x(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding.left = length(value);
-        self.style.padding.right = length(value);
+        self.0.layout_overrides |= 1;
+        self.0.style.padding.left = length(value);
+        self.0.style.padding.right = length(value);
         self
     }
     /// Left padding; all other sides remain unchanged.
     pub fn padding_left(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding.left = length(value);
+        self.0.layout_overrides |= 1;
+        self.0.style.padding.left = length(value);
         self
     }
     /// Right padding; all other sides remain unchanged.
     pub fn padding_right(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding.right = length(value);
+        self.0.layout_overrides |= 1;
+        self.0.style.padding.right = length(value);
         self
     }
     /// Top padding; all other sides remain unchanged.
     pub fn padding_top(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding.top = length(value);
+        self.0.layout_overrides |= 1;
+        self.0.style.padding.top = length(value);
         self
     }
     /// Bottom padding; all other sides remain unchanged.
     pub fn padding_bottom(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding.bottom = length(value);
+        self.0.layout_overrides |= 1;
+        self.0.style.padding.bottom = length(value);
         self
     }
     /// Vertical padding; horizontal padding remains unchanged.
     pub fn padding_y(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding.top = length(value);
-        self.style.padding.bottom = length(value);
+        self.0.layout_overrides |= 1;
+        self.0.style.padding.top = length(value);
+        self.0.style.padding.bottom = length(value);
         self
     }
     /// Uniform external spacing. Negative margins are supported.
     pub fn margin(mut self, value: f32) -> Self {
-        self.style.margin = taffy::geometry::Rect {
+        self.0.style.margin = taffy::geometry::Rect {
             left: length(value),
             right: length(value),
             top: length(value),
@@ -944,58 +967,58 @@ impl Element {
     }
     /// Horizontal external spacing.
     pub fn margin_x(mut self, value: f32) -> Self {
-        self.style.margin.left = length(value);
-        self.style.margin.right = length(value);
+        self.0.style.margin.left = length(value);
+        self.0.style.margin.right = length(value);
         self
     }
     /// Vertical external spacing.
     pub fn margin_y(mut self, value: f32) -> Self {
-        self.style.margin.top = length(value);
-        self.style.margin.bottom = length(value);
+        self.0.style.margin.top = length(value);
+        self.0.style.margin.bottom = length(value);
         self
     }
     /// Left external spacing; all other sides remain unchanged.
     pub fn margin_left(mut self, value: f32) -> Self {
-        self.style.margin.left = length(value);
+        self.0.style.margin.left = length(value);
         self
     }
     /// Right external spacing; all other sides remain unchanged.
     pub fn margin_right(mut self, value: f32) -> Self {
-        self.style.margin.right = length(value);
+        self.0.style.margin.right = length(value);
         self
     }
     /// Top external spacing; all other sides remain unchanged.
     pub fn margin_top(mut self, value: f32) -> Self {
-        self.style.margin.top = length(value);
+        self.0.style.margin.top = length(value);
         self
     }
     /// Bottom external spacing; all other sides remain unchanged.
     pub fn margin_bottom(mut self, value: f32) -> Self {
-        self.style.margin.bottom = length(value);
+        self.0.style.margin.bottom = length(value);
         self
     }
     /// Left margin that takes the free space on its axis. It pushes this
     /// element to the right end of a row.
     pub fn margin_left_auto(mut self) -> Self {
-        self.style.margin.left = auto();
+        self.0.style.margin.left = auto();
         self
     }
     /// Right margin that takes the free space on its axis. It pushes the
     /// siblings after this element to the right end of a row.
     pub fn margin_right_auto(mut self) -> Self {
-        self.style.margin.right = auto();
+        self.0.style.margin.right = auto();
         self
     }
     /// Top margin that takes the free space on its axis. It pushes this
     /// element to the bottom of a column.
     pub fn margin_top_auto(mut self) -> Self {
-        self.style.margin.top = auto();
+        self.0.style.margin.top = auto();
         self
     }
     /// Bottom margin that takes the free space on its axis. It pushes the
     /// siblings after this element to the bottom of a column.
     pub fn margin_bottom_auto(mut self) -> Self {
-        self.style.margin.bottom = auto();
+        self.0.style.margin.bottom = auto();
         self
     }
     /// Left and right margins that share the free space, which centers this element
@@ -1010,32 +1033,32 @@ impl Element {
     }
     /// Removes this element from flow. Insets anchor it in its parent's containing block.
     pub fn absolute(mut self) -> Self {
-        self.style.position = Position::Absolute;
+        self.0.style.position = Position::Absolute;
         self
     }
     /// Restores flow participation. Insets offset its placement while retaining its flow slot.
     pub fn relative(mut self) -> Self {
-        self.style.position = Position::Relative;
+        self.0.style.position = Position::Relative;
         self
     }
     /// Left inset/relative offset in logical units.
     pub fn left(mut self, value: f32) -> Self {
-        self.style.inset.left = length(value);
+        self.0.style.inset.left = length(value);
         self
     }
     /// Right inset/relative offset in logical units.
     pub fn right(mut self, value: f32) -> Self {
-        self.style.inset.right = length(value);
+        self.0.style.inset.right = length(value);
         self
     }
     /// Top inset/relative offset in logical units.
     pub fn top(mut self, value: f32) -> Self {
-        self.style.inset.top = length(value);
+        self.0.style.inset.top = length(value);
         self
     }
     /// Bottom inset/relative offset in logical units.
     pub fn bottom(mut self, value: f32) -> Self {
-        self.style.inset.bottom = length(value);
+        self.0.style.inset.bottom = length(value);
         self
     }
     /// Anchors all four edges equally. Auto-sized absolute children stretch between opposite edges.
@@ -1044,8 +1067,8 @@ impl Element {
     }
     /// Uniform padding in logical units.
     pub fn padding(mut self, value: f32) -> Self {
-        self.layout_overrides |= 1;
-        self.style.padding = taffy::geometry::Rect {
+        self.0.layout_overrides |= 1;
+        self.0.style.padding = taffy::geometry::Rect {
             left: length(value),
             right: length(value),
             top: length(value),
@@ -1055,7 +1078,7 @@ impl Element {
     }
     /// Gap between children in logical units.
     pub fn gap(mut self, value: f32) -> Self {
-        self.style.gap = Size {
+        self.0.style.gap = Size {
             width: length(value),
             height: length(value),
         };
@@ -1063,12 +1086,12 @@ impl Element {
     }
     /// Vertical gap: between the children of a column, or the lines of a wrapped row.
     pub fn row_gap(mut self, value: f32) -> Self {
-        self.style.gap.height = length(value);
+        self.0.style.gap.height = length(value);
         self
     }
     /// Horizontal gap: between the children of a row, or the lines of a wrapped column.
     pub fn column_gap(mut self, value: f32) -> Self {
-        self.style.gap.width = length(value);
+        self.0.style.gap.width = length(value);
         self
     }
     /// Continues a row or column on another line where its children do not fit. A row
@@ -1081,47 +1104,47 @@ impl Element {
     ///     .children(["parser", "layout", "text"].map(label));
     /// ```
     pub fn wrap(mut self) -> Self {
-        self.style.flex_wrap = FlexWrap::Wrap;
+        self.0.style.flex_wrap = FlexWrap::Wrap;
         self
     }
     /// Fixed width in logical units.
     pub fn width(mut self, value: f32) -> Self {
-        self.layout_overrides |= 2;
-        self.style.size.width = length(value);
+        self.0.layout_overrides |= 2;
+        self.0.style.size.width = length(value);
         self
     }
     /// Fixed height in logical units.
     pub fn height(mut self, value: f32) -> Self {
-        self.layout_overrides |= 4;
-        self.style.size.height = length(value);
+        self.0.layout_overrides |= 4;
+        self.0.style.size.height = length(value);
         self
     }
     /// Fills the parent's content width.
     pub fn fill_width(mut self) -> Self {
-        self.layout_overrides |= 2;
-        self.style.size.width = percent(1.);
+        self.0.layout_overrides |= 2;
+        self.0.style.size.width = percent(1.);
         self
     }
     /// Fills the parent's content height.
     pub fn fill_height(mut self) -> Self {
-        self.layout_overrides |= 4;
-        self.style.size.height = percent(1.);
+        self.0.layout_overrides |= 4;
+        self.0.style.size.height = percent(1.);
         self
     }
     /// Cross-axis child alignment.
     pub fn align_items(mut self, value: AlignItems) -> Self {
-        self.style.align_items = value;
+        self.0.style.align_items = value;
         self
     }
     /// Main-axis child distribution.
     pub fn justify_content(mut self, value: JustifyContent) -> Self {
-        self.style.justify_content = value;
+        self.0.style.justify_content = value;
         self
     }
     /// Local background fill, literal linear RGBA or a semantic theme token.
     pub fn background(mut self, value: impl Into<StyleColor>) -> Self {
-        self.paint = self.paint.background(value);
-        self.background_gradient = None;
+        self.0.paint = self.0.paint.background(value);
+        self.0.background_gradient = None;
         self
     }
     /// Fills this element's rounded background with an element-relative linear gradient.
@@ -1137,13 +1160,13 @@ impl Element {
     /// ));
     /// ```
     pub fn background_gradient(mut self, gradient: crate::LinearGradient) -> Self {
-        self.background_gradient = Some(gradient);
+        self.0.background_gradient = Some(gradient);
         self
     }
     /// Inherited text color. Tokens resolve in each descendant's nearest theme.
     /// Changing color does not invalidate text measurement.
     pub fn color(mut self, value: impl Into<StyleColor>) -> Self {
-        self.paint = self.paint.color(value);
+        self.0.paint = self.0.paint.color(value);
         self
     }
     /// Paints an offset silhouette behind this label or rich text.
@@ -1155,12 +1178,12 @@ impl Element {
     ///     .text_shadow(TextShadow::new(rgba8(0, 0, 0, 224)).offset(1., 2.));
     /// ```
     pub fn text_shadow(mut self, shadow: crate::TextShadow) -> Self {
-        self.text_shadow = Some(shadow);
+        self.0.text_shadow = Some(shadow);
         self
     }
     /// Inherited text size in logical units. Changing effective size invalidates measurement.
     pub fn font_size(mut self, value: f32) -> Self {
-        self.font_size = Some(value);
+        self.0.font_size = Some(value);
         self
     }
     /// Inherited size and weight of a step on the theme's type scale, resolved in
@@ -1232,68 +1255,68 @@ impl Element {
         self
     }
     fn text_overrides(&mut self) -> &mut crate::typography::Overrides {
-        self.text_style.get_or_insert_with(Default::default)
+        self.0.text_style.get_or_insert_with(Default::default)
     }
     /// Overrides the theme for this complete placement subtree, including components.
     pub fn theme(mut self, theme: Theme) -> Self {
-        self.theme = Some(theme);
+        self.0.theme = Some(theme);
         self
     }
     /// Installs a paint patch. Fields provided by the patch overwrite earlier builders;
     /// omitted fields preserve them. Text color inherits; other paint properties stay local.
     pub fn paint_style(mut self, style: PaintStyle) -> Self {
         if style.background.is_some() {
-            self.background_gradient = None;
+            self.0.background_gradient = None;
         }
-        self.paint.merge(style);
+        self.0.paint.merge(style);
         self
     }
     /// Removes the default/local fill, including a control's theme fill.
     pub fn no_background(mut self) -> Self {
-        self.paint = self.paint.no_background();
-        self.background_gradient = None;
+        self.0.paint = self.0.paint.no_background();
+        self.0.background_gradient = None;
         self
     }
     /// Uniform border included in layout. Color is literal or theme-bound.
     pub fn border(mut self, width: f32, color: impl Into<StyleColor>) -> Self {
-        self.layout_overrides |= 8;
-        self.style.border = taffy::geometry::Rect {
+        self.0.layout_overrides |= 8;
+        self.0.style.border = taffy::geometry::Rect {
             left: length(width),
             right: length(width),
             top: length(width),
             bottom: length(width),
         };
-        self.paint = self.paint.border_color(color);
+        self.0.paint = self.0.paint.border_color(color);
         self
     }
     /// Top border width, included in layout. Other sides keep their widths.
     /// Pair with [`Self::border_color`] or [`Self::border`] for a painted color.
     pub fn border_top(mut self, width: f32) -> Self {
-        self.layout_overrides |= 8;
-        self.style.border.top = length(width);
+        self.0.layout_overrides |= 8;
+        self.0.style.border.top = length(width);
         self
     }
     /// Right border width, included in layout. Other sides keep their widths.
     pub fn border_right(mut self, width: f32) -> Self {
-        self.layout_overrides |= 8;
-        self.style.border.right = length(width);
+        self.0.layout_overrides |= 8;
+        self.0.style.border.right = length(width);
         self
     }
     /// Bottom border width, included in layout. Other sides keep their widths.
     pub fn border_bottom(mut self, width: f32) -> Self {
-        self.layout_overrides |= 8;
-        self.style.border.bottom = length(width);
+        self.0.layout_overrides |= 8;
+        self.0.style.border.bottom = length(width);
         self
     }
     /// Left border width, included in layout. Other sides keep their widths.
     pub fn border_left(mut self, width: f32) -> Self {
-        self.layout_overrides |= 8;
-        self.style.border.left = length(width);
+        self.0.layout_overrides |= 8;
+        self.0.style.border.left = length(width);
         self
     }
     /// Border color for every side, literal or theme-bound; widths are unchanged.
     pub fn border_color(mut self, color: impl Into<StyleColor>) -> Self {
-        self.paint = self.paint.border_color(color);
+        self.0.paint = self.0.paint.border_color(color);
         self
     }
     /// Colors of the top, right, bottom and left border sides, literal or theme-bound.
@@ -1304,13 +1327,13 @@ impl Element {
         bottom: impl Into<StyleColor>,
         left: impl Into<StyleColor>,
     ) -> Self {
-        self.paint = self.paint.border_colors(top, right, bottom, left);
+        self.0.paint = self.0.paint.border_colors(top, right, bottom, left);
         self
     }
     /// Uniform painted corner radius. Rounds descendant painting and hit testing
     /// on a clipping element.
     pub fn radius(mut self, radius: f32) -> Self {
-        self.paint = self.paint.radius(radius);
+        self.0.paint = self.0.paint.radius(radius);
         self
     }
     /// Per-corner painted radii, clockwise from the top-left.
@@ -1321,7 +1344,8 @@ impl Element {
         bottom_right: f32,
         bottom_left: f32,
     ) -> Self {
-        self.paint = self
+        self.0.paint = self
+            .0
             .paint
             .corner_radii(top_left, top_right, bottom_right, bottom_left);
         self
@@ -1329,18 +1353,19 @@ impl Element {
     /// Blurred box shadow behind the background, following the corner radii. Accepts
     /// a literal [`crate::BoxShadow`] or a theme [`crate::Elevation`].
     pub fn shadow(mut self, shadow: impl Into<crate::StyleShadow>) -> Self {
-        self.paint = self.paint.shadow(shadow);
+        self.0.paint = self.0.paint.shadow(shadow);
         self
     }
     /// The nearest theme's shadow for `level`, re-resolved on theme switches. Flat
     /// levels, such as every level of the high-contrast preset, paint no shadow.
     pub fn elevation(mut self, level: crate::Elevation) -> Self {
-        self.paint = self.paint.elevation(level);
+        self.0.paint = self.0.paint.elevation(level);
         self
     }
     /// Paint-only hovered-control patch, applied after ordinary explicit overrides.
     pub fn hover_style(mut self, style: PaintStyle) -> Self {
-        self.states
+        self.0
+            .states
             .get_or_insert_with(Default::default)
             .hover
             .merge(style);
@@ -1348,7 +1373,8 @@ impl Element {
     }
     /// Paint-only pressed-control patch. Pressed takes precedence over hover.
     pub fn pressed_style(mut self, style: PaintStyle) -> Self {
-        self.states
+        self.0
+            .states
             .get_or_insert_with(Default::default)
             .pressed
             .merge(style);
@@ -1356,7 +1382,8 @@ impl Element {
     }
     /// Paint-only disabled-control patch. Disabled takes precedence over pointer states.
     pub fn disabled_style(mut self, style: PaintStyle) -> Self {
-        self.states
+        self.0
+            .states
             .get_or_insert_with(Default::default)
             .disabled
             .merge(style);
@@ -1365,8 +1392,8 @@ impl Element {
     /// Clips descendant painting and hit testing to this element's content box.
     /// With corner radii, descendant painting and hit testing are also rounded.
     pub fn clip(mut self) -> Self {
-        self.clip = true;
-        self.style.overflow = taffy::geometry::Point {
+        self.0.clip = true;
+        self.0.style.overflow = taffy::geometry::Point {
             x: taffy::Overflow::Hidden,
             y: taffy::Overflow::Hidden,
         };
@@ -1375,13 +1402,13 @@ impl Element {
     /// Publishes this scroll viewport through a placement-scoped reference.
     /// Use one binding per handle per UI; distinct windows may share the handle.
     pub fn scroll_handle(mut self, handle: crate::ScrollHandle) -> Self {
-        self.scroll_handle = Some(handle);
+        self.0.scroll_handle = Some(handle);
         self
     }
     /// How this scroll container moves for discrete wheel steps and programmatic
     /// commands; [`crate::ScrollBehavior::platform`] by default.
     pub fn scroll_behavior(mut self, behavior: crate::ScrollBehavior) -> Self {
-        self.scroll_behavior = behavior;
+        self.0.scroll_behavior = behavior;
         self
     }
     /// Retained vertical scrolling. Content scrolls under the padding, which stays
@@ -1401,25 +1428,11 @@ impl Element {
     pub fn scroll(self) -> Self {
         self.scrolling(ScrollAxes::Both)
     }
-    /// Whether this scroll container shrinks in a flex parent with `direction`. A size
-    /// that follows its content would leave it nothing to scroll.
-    pub(crate) fn scroll_shrinks(&self, direction: FlexDirection) -> bool {
-        let Some([x, y]) = self.scroll.map(ScrollAxes::allowed) else {
-            return false;
-        };
-        let (scrolls, size) = match direction {
-            FlexDirection::Row | FlexDirection::RowReverse => (x, self.style.size.width),
-            FlexDirection::Column | FlexDirection::ColumnReverse => (y, self.style.size.height),
-        };
-        scrolls
-            && self.layout_overrides & 16 == 0
-            && size.into_raw().tag() != taffy::CompactLength::LENGTH_TAG
-    }
     fn scrolling(mut self, axes: ScrollAxes) -> Self {
-        self.clip = true;
-        self.scroll = Some(axes);
+        self.0.clip = true;
+        self.0.scroll = Some(axes);
         let [x, y] = axes.allowed();
-        self.style.overflow = taffy::geometry::Point {
+        self.0.style.overflow = taffy::geometry::Point {
             x: if x {
                 taffy::Overflow::Scroll
             } else {
@@ -1439,32 +1452,32 @@ impl Element {
     /// Use clip/scroll builders for retained clipping/interaction. Taffy overflow
     /// settings alone do not enable those behaviors or text alignment.
     pub fn layout(mut self, f: impl FnOnce(&mut Style)) -> Self {
-        let before = self.style.clone();
-        f(&mut self.style);
-        if before.padding != self.style.padding {
-            self.layout_overrides |= 1;
+        let before = self.0.style.clone();
+        f(&mut self.0.style);
+        if before.padding != self.0.style.padding {
+            self.0.layout_overrides |= 1;
         }
-        if before.size.width != self.style.size.width {
-            self.layout_overrides |= 2;
+        if before.size.width != self.0.style.size.width {
+            self.0.layout_overrides |= 2;
         }
-        if before.size.height != self.style.size.height {
-            self.layout_overrides |= 4;
+        if before.size.height != self.0.style.size.height {
+            self.0.layout_overrides |= 4;
         }
-        if before.border != self.style.border {
-            self.layout_overrides |= 8;
+        if before.border != self.0.style.border {
+            self.0.layout_overrides |= 8;
         }
-        if before.flex_shrink != self.style.flex_shrink {
-            self.layout_overrides |= 16;
+        if before.flex_shrink != self.0.style.flex_shrink {
+            self.0.layout_overrides |= 16;
         }
         self
     }
     /// Chooses default button paint, independent of dimensions or interaction.
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         assert!(
-            matches!(self.kind, ElementKind::Button { .. }),
+            matches!(self.0.kind, ElementKind::Button { .. }),
             "variant requires a button"
         );
-        self.button_variant = variant;
+        self.0.button_variant = variant;
         self
     }
     /// Paints a floating surface at `level`: the theme's raised fill, a 1-unit
@@ -1477,7 +1490,7 @@ impl Element {
     /// let card = column().padding(12.).raised(Elevation::Popover).child(label("Details"));
     /// ```
     pub fn raised(mut self, level: crate::Elevation) -> Self {
-        if self.layout_overrides & 8 == 0 {
+        if self.0.layout_overrides & 8 == 0 {
             self = self.layout(|s| {
                 s.border = taffy::geometry::Rect {
                     left: length(1.),
@@ -1487,7 +1500,7 @@ impl Element {
                 }
             });
         }
-        self.surface = Surface::Raised(level);
+        self.0.surface = Surface::Raised(level);
         self
     }
     /// Paints this element as a row of a list, tree or menu.
@@ -1522,7 +1535,7 @@ impl Element {
     /// }
     /// ```
     pub fn list_row(mut self, selected: bool) -> Self {
-        self.surface = Surface::Row { selected };
+        self.0.surface = Surface::Row { selected };
         self
     }
     /// Image aspect mapping into its content box.
@@ -1556,7 +1569,7 @@ impl Element {
         self
     }
     fn image_properties(&mut self) -> &mut crate::image::Properties {
-        if let ElementKind::Image(props) = &mut self.kind {
+        if let ElementKind::Image(props) = &mut self.0.kind {
             props
         } else {
             panic!("image property requires an image element")
@@ -1573,7 +1586,7 @@ impl Element {
     pub fn on_click(mut self, listener: Listener<ClickEvent>) -> Self {
         if let ElementKind::Button {
             listener: target, ..
-        } = &mut self.kind
+        } = &mut self.0.kind
         {
             Listener::append(target, listener);
         } else {
@@ -1592,7 +1605,7 @@ impl Element {
         }
         | ElementKind::TextInput {
             disabled: target, ..
-        } = &mut self.kind
+        } = &mut self.0.kind
         {
             *target = disabled;
         } else {
@@ -1609,7 +1622,7 @@ impl Element {
     ///
     /// If the element is not a text input or text area.
     pub fn on_change(mut self, listener: Listener<TextChangeEvent>) -> Self {
-        if let ElementKind::TextInput { change, .. } = &mut self.kind {
+        if let ElementKind::TextInput { change, .. } = &mut self.0.kind {
             Listener::append(change, listener);
         } else {
             panic!("on_change requires a text input");
@@ -1634,7 +1647,7 @@ impl Element {
     ///
     /// If the element is not a text input or text area.
     pub fn read_only(mut self, value: bool) -> Self {
-        if let ElementKind::TextInput { read_only, .. } = &mut self.kind {
+        if let ElementKind::TextInput { read_only, .. } = &mut self.0.kind {
             *read_only = value;
         } else {
             panic!("read_only requires a text input");
@@ -1642,7 +1655,7 @@ impl Element {
         self
     }
     fn input_options(&mut self, method: &str) -> &mut crate::editing::InputOptions {
-        if let ElementKind::TextInput { options, .. } = &mut self.kind {
+        if let ElementKind::TextInput { options, .. } = &mut self.0.kind {
             options.get_or_insert_with(Default::default)
         } else {
             panic!("{method} requires a text input")
@@ -1687,11 +1700,14 @@ impl Element {
     /// cursor.
     pub fn selectable(mut self, value: bool) -> Self {
         assert!(
-            matches!(self.kind, ElementKind::Label(_) | ElementKind::RichText(_)),
+            matches!(
+                self.0.kind,
+                ElementKind::Label(_) | ElementKind::RichText(_)
+            ),
             "selectable requires a label"
         );
-        let links = matches!(&self.kind, ElementKind::RichText(rich) if rich.has_links());
-        let input = self.input.get_or_insert_with(Default::default);
+        let links = matches!(&self.0.kind, ElementKind::RichText(rich) if rich.has_links());
+        let input = self.0.input.get_or_insert_with(Default::default);
         input.selectable = value;
         // Links make the element focusable on their own.
         input.focusable = (value || !links).then_some(value);
@@ -1706,7 +1722,7 @@ impl Element {
     /// A name makes a decorative [`crate::icon`] visible to assistive technology.
     pub fn accessibility_label(mut self, label: impl Into<Arc<str>>) -> Self {
         let icon = self.is_icon();
-        let semantics = self.semantics.get_or_insert_with(Default::default);
+        let semantics = self.0.semantics.get_or_insert_with(Default::default);
         semantics.label = Some(label.into());
         semantics.hidden &= !icon;
         self
@@ -1714,14 +1730,14 @@ impl Element {
     /// Binds a reference for accessible labels or composite highlights. Bind a
     /// handle to at most one element in each UI placement.
     pub fn accessibility_handle(mut self, handle: crate::AccessibilityHandle) -> Self {
-        self.semantics.get_or_insert_with(Default::default).handle = Some(handle);
+        self.0.semantics.get_or_insert_with(Default::default).handle = Some(handle);
         self
     }
     /// Names this control through another semantic element. Missing, hidden,
     /// removed or ambiguous targets omit the relationship.
     pub fn accessibility_labelled_by(mut self, label: crate::AccessibilityHandle) -> Self {
         let icon = self.is_icon();
-        let semantics = self.semantics.get_or_insert_with(Default::default);
+        let semantics = self.0.semantics.get_or_insert_with(Default::default);
         semantics.labelled_by = Some(label);
         semantics.hidden &= !icon;
         self
@@ -1730,7 +1746,8 @@ impl Element {
     /// control. Disabled targets are omitted. A changed target is revealed through
     /// scroll ancestors after layout; unchanged highlights preserve manual scrolling.
     pub fn accessibility_active_descendant(mut self, target: crate::AccessibilityHandle) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .active_descendant = Some(target);
         self
@@ -1738,25 +1755,32 @@ impl Element {
     /// Associates this control with content it operates, such as a combo box's
     /// popup list. Missing, hidden or ambiguous targets omit the relationship.
     pub fn accessibility_controls(mut self, target: crate::AccessibilityHandle) -> Self {
-        self.semantics.get_or_insert_with(Default::default).controls = Some(target);
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .controls = Some(target);
         self
     }
     /// Publishes disabled state for a custom semantic widget. This does not
     /// suppress ordinary input listeners; the widget must enforce its own policy.
     pub fn accessibility_disabled(mut self, disabled: bool) -> Self {
-        self.semantics.get_or_insert_with(Default::default).disabled = disabled;
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .disabled = disabled;
         self
     }
     /// Announces changes to this region's text/value without moving focus. Mount
     /// the region before updating its content. Announcements are atomic (the full
     /// region) and depend on the native adapter and assistive technology.
     pub fn accessibility_live(mut self, priority: crate::LivePoliteness) -> Self {
-        self.semantics.get_or_insert_with(Default::default).live = Some(priority);
+        self.0.semantics.get_or_insert_with(Default::default).live = Some(priority);
         self
     }
     /// Supplemental accessibility help, independent of the control's value.
     pub fn accessibility_description(mut self, description: impl Into<Arc<str>>) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .description = Some(description.into());
         self
@@ -1771,19 +1795,22 @@ impl Element {
     /// let item = button("Save").accessibility_shortcut(save.label());
     /// ```
     pub fn accessibility_shortcut(mut self, shortcut: impl Into<Arc<str>>) -> Self {
-        self.semantics.get_or_insert_with(Default::default).shortcut = Some(shortcut.into());
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .shortcut = Some(shortcut.into());
         self
     }
     /// Override inferred semantics, for example a heading, form or list container.
     /// This does not add focus or interaction to an otherwise passive element.
     pub fn accessibility_role(mut self, role: crate::SemanticRole) -> Self {
-        self.semantics.get_or_insert_with(Default::default).role = Some(role);
+        self.0.semantics.get_or_insert_with(Default::default).role = Some(role);
         self
     }
     /// Accessible value text, such as a combo box's current choice or a slider's
     /// formatted value. Labels and text inputs otherwise expose their text.
     pub fn accessibility_value(mut self, value: impl Into<Arc<str>>) -> Self {
-        self.semantics.get_or_insert_with(Default::default).value = Some(value.into());
+        self.0.semantics.get_or_insert_with(Default::default).value = Some(value.into());
         self
     }
     /// The text, caret and selection of an editor that paints itself, for assistive
@@ -1795,12 +1822,15 @@ impl Element {
     /// `SemanticAction::SetValue`. Labels, captions and text inputs publish their own text
     /// and ignore this.
     pub fn accessibility_text(mut self, text: Rc<dyn crate::AccessibleText>) -> Self {
-        self.semantics.get_or_insert_with(Default::default).text = Some(text);
+        self.0.semantics.get_or_insert_with(Default::default).text = Some(text);
         self
     }
     /// Check state for a check box, radio button or switch role.
     pub fn accessibility_checked(mut self, checked: impl Into<crate::Checked>) -> Self {
-        self.semantics.get_or_insert_with(Default::default).checked = Some(checked.into());
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .checked = Some(checked.into());
         self
     }
     /// Expanded state for a combo box, tree item or other disclosure. An element that
@@ -1808,19 +1838,23 @@ impl Element {
     /// button's click listener must toggle the state, and an `on_semantic_action`
     /// listener receives the action itself.
     pub fn accessibility_expanded(mut self, expanded: bool) -> Self {
-        self.semantics.get_or_insert_with(Default::default).expanded = Some(expanded);
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .expanded = Some(expanded);
         self
     }
     /// Hierarchy level starting at 1, such as a tree item's depth or a heading level.
     pub fn accessibility_level(mut self, level: usize) -> Self {
-        self.semantics.get_or_insert_with(Default::default).level = Some(level);
+        self.0.semantics.get_or_insert_with(Default::default).level = Some(level);
         self
     }
     /// Zero-based position of an option, tree item or other item within its set,
     /// including unmounted items. Give the set's size with
     /// [`Self::accessibility_set_size`].
     pub fn accessibility_position_in_set(mut self, index: usize) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .position_in_set = Some(index);
         self
@@ -1828,12 +1862,16 @@ impl Element {
     /// Number of items in a set, including unmounted ones. Set it on each item, or on
     /// a list container.
     pub fn accessibility_set_size(mut self, size: usize) -> Self {
-        self.semantics.get_or_insert_with(Default::default).set_size = Some(size);
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .set_size = Some(size);
         self
     }
     /// Whether a list box, tree or other collection accepts several selected items.
     pub fn accessibility_multiselectable(mut self, multiselectable: bool) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .multiselectable = multiselectable;
         self
@@ -1841,21 +1879,24 @@ impl Element {
     /// Direction of a list box, slider or other composite control. Tab lists and
     /// [`Self::roving_focus`] groups publish their own.
     pub fn accessibility_orientation(mut self, axis: crate::Axis) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .orientation = Some(axis);
         self
     }
     /// Zero-based row index of a table row or cell, including virtualized rows.
     pub fn accessibility_row_index(mut self, index: usize) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .row_index = Some(index);
         self
     }
     /// Zero-based column index of a table cell, including virtualized columns.
     pub fn accessibility_column_index(mut self, index: usize) -> Self {
-        self.semantics
+        self.0
+            .semantics
             .get_or_insert_with(Default::default)
             .column_index = Some(index);
         self
@@ -1863,7 +1904,10 @@ impl Element {
     /// Numeric value and range for a slider, progress indicator or similar role.
     /// Values must be finite with `min <= max` and a positive step.
     pub fn accessibility_numeric_value(mut self, value: crate::NumericValue) -> Self {
-        self.semantics.get_or_insert_with(Default::default).numeric = Some(value);
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .numeric = Some(value);
         self
     }
     /// Handles assistive activation and value changes for an element without built-in behavior.
@@ -1883,7 +1927,7 @@ impl Element {
     /// Pointer and keyboard input still use the ordinary listeners.
     pub fn on_semantic_action(mut self, listener: Listener<crate::SemanticAction>) -> Self {
         Listener::append(
-            &mut self.semantics.get_or_insert_with(Default::default).action,
+            &mut self.0.semantics.get_or_insert_with(Default::default).action,
             listener,
         );
         self
@@ -1892,14 +1936,37 @@ impl Element {
     /// and a text input or button draws its border in [`crate::ThemeColor::Danger`]
     /// unless it is disabled. [`crate::field`] sets it while it shows an error.
     pub fn accessibility_invalid(mut self, invalid: bool) -> Self {
-        self.semantics.get_or_insert_with(Default::default).invalid = invalid;
+        self.0
+            .semantics
+            .get_or_insert_with(Default::default)
+            .invalid = invalid;
         self
     }
     /// Excludes this complete subtree from semantics without changing its painting
     /// or ordinary input behavior. Assistive actions cannot target hidden descendants.
     pub fn accessibility_hidden(mut self, hidden: bool) -> Self {
-        self.semantics.get_or_insert_with(Default::default).hidden = hidden;
+        self.0.semantics.get_or_insert_with(Default::default).hidden = hidden;
         self
+    }
+    #[cfg(test)]
+    pub(crate) fn validate(&self) -> Result<(), UiError> {
+        self.0.validate()
+    }
+}
+impl ElementData {
+    /// Whether this scroll container shrinks in a flex parent with `direction`. A size
+    /// that follows its content would leave it nothing to scroll.
+    pub(crate) fn scroll_shrinks(&self, direction: FlexDirection) -> bool {
+        let Some([x, y]) = self.scroll.map(ScrollAxes::allowed) else {
+            return false;
+        };
+        let (scrolls, size) = match direction {
+            FlexDirection::Row | FlexDirection::RowReverse => (x, self.style.size.width),
+            FlexDirection::Column | FlexDirection::ColumnReverse => (y, self.style.size.height),
+        };
+        scrolls
+            && self.layout_overrides & 16 == 0
+            && size.into_raw().tag() != taffy::CompactLength::LENGTH_TAG
     }
     pub(crate) fn validate(&self) -> Result<(), UiError> {
         if let Some(input) = &self.input {
@@ -2070,12 +2137,12 @@ impl Element {
         }
         let mut keys = HashSet::new();
         for child in &self.children {
-            if let Some(key) = &child.key
+            if let Some(key) = &child.0.key
                 && !keys.insert(key)
             {
                 return Err(UiError::DuplicateKey(key.clone()));
             }
-            child.validate()?;
+            child.0.validate()?;
         }
         Ok(())
     }
@@ -2089,7 +2156,7 @@ impl Element {
 /// ```
 pub fn row() -> Element {
     let mut element = Element::new(ElementKind::Row);
-    element.style.flex_direction = FlexDirection::Row;
+    element.0.style.flex_direction = FlexDirection::Row;
     element
 }
 /// Lays out children from top to bottom with flexbox.
@@ -2115,9 +2182,9 @@ pub fn column() -> Element {
 /// ```
 pub fn stack() -> Element {
     let mut element = Element::new(ElementKind::Stack);
-    element.style.display = Display::Grid;
-    element.style.align_items = AlignItems::START;
-    element.style.justify_items = AlignItems::START;
+    element.0.style.display = Display::Grid;
+    element.0.style.align_items = AlignItems::START;
+    element.0.style.justify_items = AlignItems::START;
     element
 }
 /// Shows plain text in one style.
@@ -2176,28 +2243,28 @@ pub fn rich_text(spans: impl IntoIterator<Item = impl Into<crate::TextSpan>>) ->
 /// ```
 pub fn button(content: impl IntoElement) -> Element {
     let content = content.into_element();
-    let plain = matches!(content.kind, ElementKind::Label(_))
-        && content.style == Element::new(ElementKind::Label(String::new())).style
-        && content.paint == PaintStyle::default()
-        && content.font_size.is_none()
-        && content.text_style.is_none()
-        && content.key.is_none()
-        && content.semantics.is_none()
-        && content.theme.is_none()
-        && content.states.is_none()
-        && content.surface == Surface::Plain
-        && content.children.is_empty()
-        && !content.clip
-        && content.scroll.is_none()
-        && content.layout_overrides == 0
-        && content.z_index == 0
-        && content.pointer_events == PointerEvents::Auto
-        && !content.inert
-        && content.opacity == 1.
-        && content.input.is_none()
-        && content.scroll_handle.is_none();
+    let plain = matches!(content.0.kind, ElementKind::Label(_))
+        && content.0.style == Element::new(ElementKind::Label(String::new())).0.style
+        && content.0.paint == PaintStyle::default()
+        && content.0.font_size.is_none()
+        && content.0.text_style.is_none()
+        && content.0.key.is_none()
+        && content.0.semantics.is_none()
+        && content.0.theme.is_none()
+        && content.0.states.is_none()
+        && content.0.surface == Surface::Plain
+        && content.0.children.is_empty()
+        && !content.0.clip
+        && content.0.scroll.is_none()
+        && content.0.layout_overrides == 0
+        && content.0.z_index == 0
+        && content.0.pointer_events == PointerEvents::Auto
+        && !content.0.inert
+        && content.0.opacity == 1.
+        && content.0.input.is_none()
+        && content.0.scroll_handle.is_none();
     let (text, children) = if plain {
-        let ElementKind::Label(text) = content.kind else {
+        let ElementKind::Label(text) = content.0.kind else {
             unreachable!()
         };
         (Some(text), Vec::new())
@@ -2209,7 +2276,7 @@ pub fn button(content: impl IntoElement) -> Element {
         listener: None,
         disabled: false,
     });
-    element.children = children;
+    element.0.children = children;
     element.control_defaults(false);
     element
 }
@@ -2279,13 +2346,13 @@ pub fn text_area(value: impl Into<String>) -> Element {
     let mut element = text_input(value);
     let theme = Theme::default();
     let metrics = theme.sizes();
-    if let ElementKind::TextInput { options, .. } = &mut element.kind {
+    if let ElementKind::TextInput { options, .. } = &mut element.0.kind {
         options.get_or_insert_with(Default::default).multiline = true;
     }
-    element.style.size.height = Dimension::auto();
+    element.0.style.size.height = Dimension::auto();
     // Four lines of the default font plus padding and border; an explicit minimum
     // height overrides it.
-    element.style.min_size.height = length(
+    element.0.style.min_size.height = length(
         4. * metrics.font_size * metrics.line_height
             + 2. * (metrics.input_padding_y + metrics.border_width),
     );
@@ -2310,10 +2377,10 @@ pub fn image(source: crate::Image) -> Element {
 
 fn has_control(element: &Element) -> bool {
     matches!(
-        element.kind,
+        element.0.kind,
         ElementKind::Button { .. }
             | ElementKind::TextInput { .. }
             | ElementKind::Scrollbar(_)
             | ElementKind::Splitter(_)
-    ) || element.children.iter().any(has_control)
+    ) || element.0.children.iter().any(has_control)
 }

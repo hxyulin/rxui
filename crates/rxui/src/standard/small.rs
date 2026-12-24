@@ -90,16 +90,16 @@ pub fn separator() -> Separator {
     // The basis sizes the line along whichever axis is the parent's main axis;
     // the full width only applies across a column, and the part height only
     // across a row.
-    root.style.flex_basis = length(1.);
-    root.style.size.width = percent(1.);
-    root.style.align_self = Some(taffy::AlignSelf::CENTER);
+    root.0.style.flex_basis = length(1.);
+    root.0.style.size.width = percent(1.);
+    root.0.style.align_self = Some(taffy::AlignSelf::CENTER);
     Separator { root }
 }
 impl Separator {
     /// A horizontal line 1 unit tall that stretches across a column's width,
     /// minus any horizontal margins.
     pub fn horizontal(mut self) -> Self {
-        let style = &mut self.root.style;
+        let style = &mut self.root.0.style;
         style.flex_basis = auto();
         style.size.width = auto();
         style.align_self = Some(taffy::AlignSelf::STRETCH);
@@ -110,7 +110,7 @@ impl Separator {
     /// centered. Set a height, or `fill_height` on a row's child, for a longer
     /// line.
     pub fn vertical(mut self) -> Self {
-        let style = &mut self.root.style;
+        let style = &mut self.root.0.style;
         style.flex_basis = auto();
         style.align_self = Some(taffy::AlignSelf::CENTER);
         self.root = self.root.width(1.);

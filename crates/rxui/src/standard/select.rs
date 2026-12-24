@@ -289,7 +289,7 @@ impl IntoElement for Select {
             .or_else(|| options.initial());
         let active = crate::AccessibilityHandle::new();
         let list_handle = crate::AccessibilityHandle::new();
-        let width = self.root.style.size.width.into_raw();
+        let width = self.root.0.style.size.width.into_raw();
         let list_width =
             self.list_width
                 .unwrap_or(if width.tag() == taffy::CompactLength::LENGTH_TAG {
@@ -307,7 +307,7 @@ impl IntoElement for Select {
         let state = self.state;
         // Naming builders target the root; the combo box button is what users reach.
         let mut root = self.root;
-        let naming = root.semantics.take();
+        let naming = root.0.semantics.take();
         let mut trigger = button(
             row()
                 .gap(8.)
@@ -332,7 +332,7 @@ impl IntoElement for Select {
         let labelled_by = naming.as_ref().and_then(|n| n.labelled_by.clone());
         let name = naming.as_ref().and_then(|n| n.label.clone());
         if let Some(naming) = naming {
-            let semantics = trigger.semantics.get_or_insert_with(Default::default);
+            let semantics = trigger.0.semantics.get_or_insert_with(Default::default);
             semantics.label = naming.label;
             semantics.description = naming.description;
             semantics.labelled_by = naming.labelled_by;
