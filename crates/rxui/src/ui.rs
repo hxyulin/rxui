@@ -3334,6 +3334,7 @@ impl Ui {
         Self::node_text_shadow(self.painted_node(id)?)
     }
     #[cfg(feature = "rendering")]
+    #[inline]
     fn node_text_shadow(node: &Node) -> Option<(crate::TextShadow, Color)> {
         if !matches!(
             node.element.kind,

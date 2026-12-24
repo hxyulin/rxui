@@ -70,6 +70,13 @@ custom(Meter { fraction: 0.4 })
   (text, path and image preparation), the `TextSystem` for shaping, the frame's
   render format and the raster scale. Load fonts through `UiPainter::fonts_mut`
   instead, so text measurement is invalidated.
+- **Paint bounds.** `paint` may draw anywhere, so RXUI draws everything earlier first.
+  Return the area that `paint` draws in from `paint_bounds`, and the texts around the
+  element can share GPU draws. Leave out the antialiased edge, the background and the
+  border. If `paint` draws outside the area, earlier text can cover the drawing. A path
+  with sharp corners reaches up to four physical pixels beyond its `bounds()` when it is
+  filled or stroked with sharp joins: include them, `4. / raster_scale` in logical units.
+  Bounds that are not finite count as `None`.
 - **State.** `State` is created with `Default` on first preparation and retained
   by the painter per element identity, like prepared text. It is replaced when the
   element at that identity changes to a type with a different state type, and

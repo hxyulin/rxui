@@ -517,3 +517,31 @@ mod gpu {
         assert!(close(&edge, bytes(c.text_disabled)), "disabled {edge:?}");
     }
 }
+
+/// A dot stroked as wide as it is once failed to tessellate at large sizes.
+#[cfg(all(feature = "rendering", not(target_arch = "wasm32")))]
+#[test]
+fn every_built_in_icon_prepares_at_every_size_and_scale() {
+    struct Icons(f32);
+    impl View for Icons {
+        fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+            let both = Icon::built_in().flat_map(|i| [i.clone(), i.fill()]);
+            stack().children(both.map(|i| icon(i).size(self.0, self.0)))
+        }
+    }
+    let format = rxui_draw::RenderFormat::color(crate::wgpu::TextureFormat::Rgba8Unorm, 1);
+    let mut test = crate::TestUi::with_fonts([600, 600], Icons(8.), &[]).unwrap();
+    let root = test.entity().clone();
+    for size in [
+        8., 12., 16., 20., 24., 32., 40., 48., 64., 96., 128., 256., 512.,
+    ] {
+        test.runtime()
+            .update(|cx| root.update(cx, |root, _| root.0 = size));
+        test.settle().unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2., 3., 4.] {
+            let (_, ui, painter) = test.parts();
+            let prepared = painter.prepare(ui, &format, scale);
+            prepared.unwrap_or_else(|e| panic!("{size} at scale {scale}: {e}"));
+        }
+    }
+}

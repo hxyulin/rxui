@@ -26,6 +26,8 @@ version may contain breaking changes. The independently versioned
   browser host. Without a chosen theme, the view follows later changes of the browser's color
   scheme and contrast, and of its reduced motion preference.
 - `Shortcut::primary` and `Modifiers::primary` mean Command in browsers on Apple systems.
+- `CustomElement::paint_bounds` states the area that a custom element paints in, so that
+  the texts around it can share GPU draws.
 
 ### Changed
 
@@ -59,6 +61,12 @@ version may contain breaking changes. The independently versioned
   offscreen takes 53% fewer instructions with a fixed size and 47% fewer without. With five
   words in each label it takes 63% fewer. See
   [docs/fonts.md](docs/fonts.md#text-without-the-shaper) for what needs the shaper.
+- RXUI draws the backgrounds of several labels and buttons before their texts, as long as
+  no box touches an earlier text. The pixels stay the same. Drawing a frame with 400
+  labels with backgrounds offscreen takes 73% fewer instructions when none changes.
+- Texts and boxes with clips of their own share GPU draws where the clips cut nothing, as
+  in the cells of a table. Stroked icons no longer separate the texts around them. The
+  dashboard example needs 31 GPU draws instead of 70, and the gallery 15% to 36% fewer.
 - **Breaking:** `UiError::Layout` is gone, because layout can no longer fail that way.
 - The re-exported `taffy` no longer has its `taffy_tree` feature on. Enable it in your own
   dependency to use `TaffyTree`. Taffy's block layout, if your build turns it on, has no
@@ -70,6 +78,8 @@ version may contain breaking changes. The independently versioned
   paints its border.
 - Text that does not wrap no longer loses its first word when that word runs against the
   direction of the paragraph, such as a number before Hebrew or Arabic.
+- `Icon::ELLIPSIS`, `Icon::ELLIPSIS_VERTICAL` and other dots that are stroked as wide as
+  they are no longer fail to prepare at large sizes, such as 40 points at a scale of 2.
 
 ## [0.2.0] - 2026-12-24
 

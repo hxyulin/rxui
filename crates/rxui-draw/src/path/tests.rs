@@ -710,3 +710,37 @@ fn batches_respect_application_buffer_limits_and_preserve_last_draw() {
         assert!(errors.pop().await.is_none());
     });
 }
+/// A circle of cubic curves around `center`.
+fn circle([x, y]: [f32; 2], radius: f32) -> Path {
+    let k = 0.552_284_8 * radius;
+    let mut builder = Path::builder();
+    builder
+        .move_to([x - radius, y])
+        .cubic_to([x - radius, y - k], [x - k, y - radius], [x, y - radius])
+        .cubic_to([x + k, y - radius], [x + radius, y - k], [x + radius, y])
+        .cubic_to([x + radius, y + k], [x + k, y + radius], [x, y + radius])
+        .cubic_to([x - k, y + radius], [x - radius, y + k], [x - radius, y])
+        .close();
+    builder.build().unwrap()
+}
+/// The inner edge of the stroke shrinks to a point, where rounding leaves slivers.
+#[test]
+fn a_circle_stroked_to_its_center_is_a_full_disc() {
+    let mut tessellators = geometry::Tessellators::default();
+    for step in 2..=8 {
+        let tolerance = 0.5_f32.powi(step);
+        for place in 0..200 {
+            let center = [place as f32 * 0.37, (place * 7 % 23) as f32];
+            // A radius just below or above half the width leaves almost a point.
+            let radius = [1., 0.999, 1.001][place % 3];
+            let stroke = PathStroke::new(2.).join(LineJoin::Round);
+            let options = PathOptions::new().tolerance(tolerance).stroke(stroke);
+            let geometry = tessellators
+                .prepare(&circle(center, radius), options)
+                .unwrap_or_else(|e| panic!("radius {radius} at {center:?}, {tolerance}: {e}"));
+            let disc = std::f64::consts::PI * f64::from(1. + radius).powi(2);
+            let error = (area(&geometry) - disc).abs();
+            assert!(error < f64::from(tolerance) * 16., "area is off by {error}");
+        }
+    }
+}
