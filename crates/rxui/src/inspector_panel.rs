@@ -278,9 +278,7 @@ impl Panel {
             .align_items(AlignItems::CENTER)
             .child(pick);
         if wide {
-            line = line.child(tabs.layout(|style| {
-                style.margin.left = taffy::prelude::length(SPACE);
-            }));
+            line = line.child(tabs.margin_left(SPACE));
             line = line.child(column().flex_grow(1.));
             return self.header_end(cx, line, dock);
         }
@@ -294,7 +292,7 @@ impl Panel {
                     .padding_x(SPACE)
                     .child(tabs.fill_width().flex_grow(1.)),
             )
-            .layout(|style| style.padding.bottom = taffy::prelude::length(SPACE))
+            .padding_bottom(SPACE)
     }
     fn header_end<E: IntoElement>(
         &self,

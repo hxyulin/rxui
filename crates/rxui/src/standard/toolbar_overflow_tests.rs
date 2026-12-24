@@ -304,13 +304,7 @@ impl View for Shrinking {
             let items = (0..6).map(|i| button(format!("Item {i}")));
             let tools = toolbar().key(name).children(items).overflow_menu(cx);
             row()
-                .child(
-                    column().child(
-                        row()
-                            .layout(|s| s.flex_wrap = taffy::style::FlexWrap::Wrap)
-                            .child(tools),
-                    ),
-                )
+                .child(column().child(row().wrap().child(tools)))
                 .child(label("Beside"))
         };
         let (a, b) = (tools("a"), tools("b"));

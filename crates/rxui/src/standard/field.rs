@@ -147,8 +147,6 @@ impl IntoElement for Field {
                 .child(caption.width(width).flex_shrink(0.))
                 .child(control),
         );
-        root.children(
-            message.map(|m| m.layout(|s| s.margin.left = taffy::prelude::length(width + 12.))),
-        )
+        root.children(message.map(|m| m.margin_left(width + 12.)))
     }
 }

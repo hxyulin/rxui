@@ -1,7 +1,7 @@
 //! A file tree with variable row heights: folders expand and collapse in place,
 //! and changes above the viewport keep the visible rows still. Mouse-wheel steps
 //! and reveals scroll smoothly until a button turns that off.
-use rxui::{prelude::*, taffy::prelude::JustifyContent};
+use rxui::prelude::*;
 const FOLDERS: usize = 2_000;
 const FOLDER_HEIGHT: f32 = 34.;
 const FILE_HEIGHT: f32 = 24.;

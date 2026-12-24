@@ -36,7 +36,7 @@ fn message(tone: Tone, title: String, description: Option<String>) -> [Element; 
     let icon = crate::icon(tone_icon(tone))
         .color(tone.foreground())
         .flex_shrink(0.)
-        .layout(|s| s.margin.top = taffy::prelude::length(2.));
+        .margin_top(2.);
     let mut text = column()
         .gap(2.)
         .flex_grow(1.)

@@ -3,7 +3,7 @@
 //! Change the system appearance, accent color, contrast or motion settings while it
 //! runs; the default System mode follows them. Drag the title bar to move the window
 //! and double-click it to maximize. Hover the tiles to preview the cursor set.
-use rxui::{Element, prelude::*, taffy};
+use rxui::{Element, prelude::*};
 use std::{cell::RefCell, error::Error, rc::Rc};
 
 struct Showcase {
@@ -24,7 +24,7 @@ impl Showcase {
             .background(ThemeColor::Surface)
             .border_bottom(1.)
             .border_color(ThemeColor::Divider)
-            .layout(|s| s.align_items = taffy::AlignItems::CENTER);
+            .align_items(AlignItems::CENTER);
         if cfg!(target_os = "macos") {
             bar = bar.child(row().width(66.));
         }
@@ -164,7 +164,7 @@ impl View for Showcase {
         let tiles = row()
             .gap(8.)
             .fill_width()
-            .layout(|s| s.flex_wrap = taffy::FlexWrap::Wrap)
+            .wrap()
             .children(cursors.into_iter().map(|(name, cursor)| {
                 column()
                     .key(name)

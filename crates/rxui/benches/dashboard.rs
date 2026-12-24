@@ -23,7 +23,6 @@ use rxui::{
         TraceSource, TraceView, Transform2D, wgpu,
     },
     prelude::*,
-    taffy::prelude::{AlignItems, JustifyContent},
 };
 use std::{
     cell::RefCell,

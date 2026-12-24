@@ -727,3 +727,245 @@ fn a_scroll_container_shrinks_only_in_a_parent_of_its_direction() {
         assert_eq!([b.width, b.height], size);
     }
 }
+
+/// Position and size of each keyed element, relative to nothing but the window.
+fn placed<const N: usize>(root: Element, keys: [&str; N]) -> [[f32; 4]; N] {
+    let (_, _, ui) = setup(root);
+    keys.map(|key| {
+        let b = keyed(&ui, key).bounds;
+        [b.x, b.y, b.width, b.height]
+    })
+}
+fn cell(key: &str) -> Element {
+    column().key(key).size(40., 20.)
+}
+
+#[test]
+fn a_wrapped_row_continues_on_the_next_line_with_its_own_gaps() {
+    let tags = |container: Element| {
+        placed(
+            column()
+                .align_items(AlignItems::START)
+                .child(container.width(100.).children(["a", "b", "c"].map(cell))),
+            ["a", "b", "c"],
+        )
+        .map(|[x, y, ..]| [x, y])
+    };
+    // Without wrapping, the last cell overflows the row.
+    assert_eq!(tags(row()), [[0., 0.], [40., 0.], [80., 0.]]);
+    assert_eq!(tags(row().wrap()), [[0., 0.], [40., 0.], [0., 20.]]);
+    assert_eq!(tags(row().wrap().gap(4.)), [[0., 0.], [44., 0.], [0., 24.]]);
+    assert_eq!(
+        tags(row().wrap().column_gap(10.).row_gap(3.)),
+        [[0., 0.], [50., 0.], [0., 23.]]
+    );
+    // Each one replaces only its half of an earlier gap.
+    assert_eq!(
+        tags(row().wrap().gap(4.).row_gap(9.)),
+        [[0., 0.], [44., 0.], [0., 29.]]
+    );
+}
+
+#[test]
+fn a_wrapped_column_continues_beside_itself() {
+    let cells = placed(
+        row().align_items(AlignItems::START).child(
+            column()
+                .wrap()
+                .height(50.)
+                .row_gap(2.)
+                .column_gap(7.)
+                .children(["a", "b", "c"].map(cell)),
+        ),
+        ["a", "b", "c"],
+    );
+    assert_eq!(
+        cells.map(|[x, y, ..]| [x, y]),
+        [[0., 0.], [0., 22.], [47., 0.]]
+    );
+}
+
+#[test]
+fn one_sided_margins_and_paddings_leave_the_other_sides_unchanged() {
+    // The bounds of `a` inside a box with `outer`, and those of its box.
+    let inside = |outer: fn(Element) -> Element, inner: fn(Element) -> Element| {
+        let [a, frame] = placed(
+            column().align_items(AlignItems::START).child(
+                outer(column().key("frame").align_items(AlignItems::START)).child(inner(cell("a"))),
+            ),
+            ["a", "frame"],
+        );
+        [a[0], a[1], frame[2], frame[3]]
+    };
+    let same: fn(Element) -> Element = |e| e;
+    assert_eq!(inside(same, |e| e.margin_left(5.)), [5., 0., 45., 20.]);
+    assert_eq!(inside(same, |e| e.margin_right(5.)), [0., 0., 45., 20.]);
+    assert_eq!(inside(same, |e| e.margin_top(5.)), [0., 5., 40., 25.]);
+    assert_eq!(inside(same, |e| e.margin_bottom(5.)), [0., 0., 40., 25.]);
+    assert_eq!(
+        inside(same, |e| e.margin(2.).margin_top(5.)),
+        [2., 5., 44., 27.]
+    );
+    assert_eq!(inside(same, |e| e.margin_left(-6.)), [-6., 0., 34., 20.]);
+    assert_eq!(inside(same, |e| e.margin_top(-6.)), [0., -6., 40., 14.]);
+    assert_eq!(inside(|e| e.padding_top(5.), same), [0., 5., 40., 25.]);
+    assert_eq!(inside(|e| e.padding_bottom(5.), same), [0., 0., 40., 25.]);
+    assert_eq!(
+        inside(|e| e.padding(2.).padding_bottom(5.), same),
+        [2., 2., 44., 27.]
+    );
+}
+
+#[test]
+fn automatic_margins_take_the_free_space() {
+    let in_row = |cell: Element| {
+        placed(
+            row()
+                .size(200., 100.)
+                .child(cell)
+                .child(column().key("b").size(10., 10.)),
+            ["a", "b"],
+        )
+        .map(|[x, y, ..]| [x, y])
+    };
+    assert_eq!(in_row(cell("a")), [[0., 0.], [40., 0.]]);
+    assert_eq!(
+        in_row(cell("a").margin_left_auto()),
+        [[150., 0.], [190., 0.]]
+    );
+    assert_eq!(
+        in_row(cell("a").margin_right_auto()),
+        [[0., 0.], [190., 0.]]
+    );
+    assert_eq!(in_row(cell("a").margin_x_auto()), [[75., 0.], [190., 0.]]);
+    assert_eq!(in_row(cell("a").margin_top_auto()), [[0., 80.], [40., 0.]]);
+    assert_eq!(
+        in_row(cell("a").margin_bottom_auto()),
+        [[0., 0.], [40., 0.]]
+    );
+    assert_eq!(in_row(cell("a").margin_y_auto()), [[0., 40.], [40., 0.]]);
+    // A later length replaces the automatic margin.
+    assert_eq!(
+        in_row(cell("a").margin_left_auto().margin_left(3.)),
+        [[3., 0.], [43., 0.]]
+    );
+
+    let in_column = |cell: Element| {
+        placed(
+            column()
+                .size(200., 100.)
+                .child(cell)
+                .child(column().key("b").size(10., 10.)),
+            ["a", "b"],
+        )
+        .map(|[x, y, ..]| [x, y])
+    };
+    assert_eq!(
+        in_column(cell("a").margin_top_auto()),
+        [[0., 70.], [0., 90.]]
+    );
+    assert_eq!(
+        in_column(cell("a").margin_bottom_auto()),
+        [[0., 0.], [0., 90.]]
+    );
+    assert_eq!(in_column(cell("a").margin_x_auto()), [[80., 0.], [0., 20.]]);
+}
+
+#[test]
+fn automatic_margins_replace_stretching() {
+    let [stretched, centered] = placed(
+        column()
+            .width(200.)
+            .child(column().key("stretched").child(cell("a")))
+            .child(column().key("centered").margin_x_auto().child(cell("b"))),
+        ["stretched", "centered"],
+    );
+    assert_eq!([stretched[0], stretched[2]], [0., 200.]);
+    assert_eq!([centered[0], centered[2]], [80., 40.]);
+}
+
+#[test]
+fn percentage_maximum_sizes_follow_the_containing_block() {
+    let [a] = placed(
+        column().size(200., 100.).child(
+            cell("a")
+                .size(400., 400.)
+                .max_width_percent(0.5)
+                .max_height_percent(0.25),
+        ),
+        ["a"],
+    );
+    assert_eq!(a, [0., 0., 100., 25.]);
+    // A parent sized by its content has no height to take a fraction of.
+    let [a] = placed(
+        column().child(column().child(cell("a").max_height_percent(0.25))),
+        ["a"],
+    );
+    assert_eq!(a[3], 20.);
+}
+
+#[test]
+fn automatic_sizes_undo_earlier_ones() {
+    let [a] = placed(
+        column().width(200.).child(
+            column()
+                .key("a")
+                .size(70., 70.)
+                .width_auto()
+                .height_auto()
+                .child(cell("b")),
+        ),
+        ["a"],
+    );
+    assert_eq!(a, [0., 0., 200., 20.]);
+    // They also replace the default size that the theme gives a control.
+    let [default, content] = placed(
+        column()
+            .align_items(AlignItems::START)
+            .child(text_input("a").key("default"))
+            .child(text_input("a").key("content").width_auto().height_auto()),
+        ["default", "content"],
+    );
+    let theme = Theme::default();
+    let metrics = theme.sizes();
+    assert_eq!(default[2..], [metrics.input_width, metrics.input_height]);
+    assert_ne!(content[2], metrics.input_width);
+    assert_ne!(content[3], metrics.input_height);
+}
+
+#[test]
+fn controls_forward_their_layout_builders() {
+    let bounds = |build: fn(ProgressBar) -> ProgressBar| {
+        placed(
+            row()
+                .size(200., 100.)
+                .child(build(progress_bar(Some(0.5)).key("bar").width(50.))),
+            ["bar"],
+        )[0]
+    };
+    let [x, y, _, height] = bounds(|b| b);
+    assert_eq!([x, y], [0., 0.]);
+    assert_eq!(bounds(|b| b.margin(3.))[..2], [3., 3.]);
+    assert_eq!(bounds(|b| b.margin_x(3.))[..2], [3., 0.]);
+    assert_eq!(bounds(|b| b.margin_y(3.))[..2], [0., 3.]);
+    assert_eq!(bounds(|b| b.margin_left(-3.))[..2], [-3., 0.]);
+    assert_eq!(bounds(|b| b.margin_top(3.))[..2], [0., 3.]);
+    assert_eq!(bounds(|b| b.margin_left_auto())[0], 150.);
+    assert_eq!(bounds(|b| b.margin_left_auto().margin_right(4.))[0], 146.);
+    assert_eq!(bounds(|b| b.margin_right_auto())[0], 0.);
+    assert_eq!(bounds(|b| b.margin_x_auto())[0], 75.);
+    assert_eq!(bounds(|b| b.margin_top_auto())[1], 100. - height);
+    assert_eq!(
+        bounds(|b| b.margin_top_auto().margin_bottom(4.))[1],
+        96. - height
+    );
+    assert_eq!(bounds(|b| b.margin_bottom_auto())[1], 0.);
+    assert_eq!(bounds(|b| b.margin_y_auto())[1], (100. - height) / 2.);
+    assert_eq!(bounds(|b| b.align_self(AlignSelf::END))[1], 100. - height);
+    assert_eq!(bounds(|b| b.max_width(30.))[2], 30.);
+    assert_eq!(bounds(|b| b.width_percent(0.75))[2], 150.);
+    assert_eq!(
+        bounds(|b| b.width(400.).min_width(0.).flex_shrink(1.))[2],
+        200.
+    );
+}

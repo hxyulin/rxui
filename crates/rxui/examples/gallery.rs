@@ -1,7 +1,6 @@
 //! Every built-in component on one page, with live theme and density switching.
 use rxui::Element;
 use rxui::prelude::*;
-use rxui::taffy::{AlignItems, FlexWrap};
 
 const ROWS: usize = 1_000;
 
@@ -290,7 +289,7 @@ impl View for Gallery {
                 .child(
                     row()
                         .gap(8.)
-                        .layout(|s| s.flex_wrap = FlexWrap::Wrap)
+                        .wrap()
                         .child(
                             button("Save changes")
                                 .leading_icon(Icon::SAVE)
@@ -563,10 +562,7 @@ impl View for Gallery {
         );
 
         // Every built-in icon, named by its tooltip.
-        let mut grid = row()
-            .gap(4.)
-            .fill_width()
-            .layout(|s| s.flex_wrap = FlexWrap::Wrap);
+        let mut grid = row().gap(4.).fill_width().wrap();
         for icon in Icon::built_in() {
             let name = icon.name().unwrap_or_default();
             grid = grid.child(tooltip(
@@ -575,7 +571,7 @@ impl View for Gallery {
                     .key(name)
                     .size(28., 28.)
                     .align_items(AlignItems::CENTER)
-                    .justify_content(rxui::taffy::JustifyContent::CENTER)
+                    .justify_content(JustifyContent::CENTER)
                     .child(rxui::icon(icon).accessibility_label(name)),
                 name,
             ));
@@ -669,7 +665,7 @@ impl View for Gallery {
                 .child(
                     row()
                         .gap(8.)
-                        .layout(|s| s.flex_wrap = FlexWrap::Wrap)
+                        .wrap()
                         .align_items(AlignItems::CENTER)
                         .child(
                             select(cx)

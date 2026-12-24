@@ -46,13 +46,14 @@ buttons, `ChoiceEvent { key }` from radio groups, segmented controls and selects
 ignoring or replacing it rejects or normalizes it. A control without a listener
 still focuses and publishes its state but cannot change.
 
-The builders return `Toggle`, `ToggleButton`, `RadioGroup`, `Segmented`,
-`Toolbar`, `Slider`, `ProgressBar` and `Select`.
-Each accepts `.key(...)`, `.accessibility_label(...)`,
-`.accessibility_description(...)`, `.width(...)`, `.fill_width()`, `.flex_grow(...)`,
-`.min_width(...)` and `.layout(...)` for its root, plus `.disabled(true)` where
-input applies. Call `.into_element()` for any other element builder. `spinner(cx)`
-and `tooltip(cx, ...)` return an ordinary `Element`.
+The builders return `Toggle`, `ToggleButton`, `RadioGroup`, `Segmented`, `Toolbar`,
+`Slider`, `ProgressBar` and `Select`. Each accepts `.key(...)`,
+`.accessibility_label(...)`, `.accessibility_description(...)`, `.width(...)`,
+`.width_percent(...)`, `.fill_width()`, `.min_width(...)`, `.max_width(...)`,
+`.flex_grow(...)`, `.flex_shrink(...)`, `.align_self(...)`, the [margin
+builders](layout.md#sizing-and-flex-distribution) and `.layout(...)` for its root,
+plus `.disabled(true)` where input applies. Call `.into_element()` for any other
+element builder. `spinner(cx)` and `tooltip(cx, ...)` return an ordinary `Element`.
 
 Options are `choice(key, caption)`, optionally `.disabled(true)` and
 `.icon(Icon)`. Only segmented controls show the icon. Keys are unique

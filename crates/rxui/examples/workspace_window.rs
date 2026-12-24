@@ -1,6 +1,6 @@
 //! Standalone scrolling and controlled splits. Shared model data has separate
 //! scroll/capture/focus in each window. File rows can be dropped on the card. Resize listeners retain the requested sizes.
-use rxui::{Element, prelude::*, taffy::prelude::AlignItems};
+use rxui::{Element, prelude::*};
 
 /// The payload of a dragged file row.
 struct File(usize);

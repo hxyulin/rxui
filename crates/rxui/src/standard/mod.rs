@@ -455,6 +455,91 @@ macro_rules! root_builders {
                 self.root = self.root.min_width(width);
                 self
             }
+            /// Maximum logical width.
+            pub fn max_width(mut self, width: f32) -> Self {
+                self.root = self.root.max_width(width);
+                self
+            }
+            /// Width as a fraction of the containing block (1.0 is 100%).
+            pub fn width_percent(mut self, fraction: f32) -> Self {
+                self.root = self.root.width_percent(fraction);
+                self
+            }
+            /// Shrink factor along a flex parent's main axis.
+            pub fn flex_shrink(mut self, factor: f32) -> Self {
+                self.root = self.root.flex_shrink(factor);
+                self
+            }
+            /// Overrides the parent's cross-axis alignment for this control.
+            pub fn align_self(mut self, value: $crate::AlignSelf) -> Self {
+                self.root = self.root.align_self(value);
+                self
+            }
+            /// Uniform external spacing. Negative margins are supported.
+            pub fn margin(mut self, value: f32) -> Self {
+                self.root = self.root.margin(value);
+                self
+            }
+            /// Horizontal external spacing.
+            pub fn margin_x(mut self, value: f32) -> Self {
+                self.root = self.root.margin_x(value);
+                self
+            }
+            /// Vertical external spacing.
+            pub fn margin_y(mut self, value: f32) -> Self {
+                self.root = self.root.margin_y(value);
+                self
+            }
+            /// Left external spacing; all other sides remain unchanged.
+            pub fn margin_left(mut self, value: f32) -> Self {
+                self.root = self.root.margin_left(value);
+                self
+            }
+            /// Right external spacing; all other sides remain unchanged.
+            pub fn margin_right(mut self, value: f32) -> Self {
+                self.root = self.root.margin_right(value);
+                self
+            }
+            /// Top external spacing; all other sides remain unchanged.
+            pub fn margin_top(mut self, value: f32) -> Self {
+                self.root = self.root.margin_top(value);
+                self
+            }
+            /// Bottom external spacing; all other sides remain unchanged.
+            pub fn margin_bottom(mut self, value: f32) -> Self {
+                self.root = self.root.margin_bottom(value);
+                self
+            }
+            /// Left margin that takes the free space; see [`Element::margin_left_auto`](crate::Element::margin_left_auto).
+            pub fn margin_left_auto(mut self) -> Self {
+                self.root = self.root.margin_left_auto();
+                self
+            }
+            /// Right margin that takes the free space; see [`Element::margin_right_auto`](crate::Element::margin_right_auto).
+            pub fn margin_right_auto(mut self) -> Self {
+                self.root = self.root.margin_right_auto();
+                self
+            }
+            /// Top margin that takes the free space; see [`Element::margin_top_auto`](crate::Element::margin_top_auto).
+            pub fn margin_top_auto(mut self) -> Self {
+                self.root = self.root.margin_top_auto();
+                self
+            }
+            /// Bottom margin that takes the free space; see [`Element::margin_bottom_auto`](crate::Element::margin_bottom_auto).
+            pub fn margin_bottom_auto(mut self) -> Self {
+                self.root = self.root.margin_bottom_auto();
+                self
+            }
+            /// Centers the control horizontally in the free space; see [`Element::margin_x_auto`](crate::Element::margin_x_auto).
+            pub fn margin_x_auto(mut self) -> Self {
+                self.root = self.root.margin_x_auto();
+                self
+            }
+            /// Centers the control vertically in the free space; see [`Element::margin_y_auto`](crate::Element::margin_y_auto).
+            pub fn margin_y_auto(mut self) -> Self {
+                self.root = self.root.margin_y_auto();
+                self
+            }
             /// Full Taffy customization of the root element.
             pub fn layout(mut self, configure: impl FnOnce(&mut $crate::taffy::Style)) -> Self {
                 self.root = self.root.layout(configure);

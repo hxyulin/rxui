@@ -343,7 +343,7 @@ fn feedback_from_height_to_width_is_bounded_and_stable_when_idle() {
         // halves the container; compact content unwraps it again.
         column()
             .size(400., 100.)
-            .layout(|s| s.flex_wrap = taffy::style::FlexWrap::Wrap)
+            .wrap()
             .child(
                 cx.container_width(
                     |width| width < 300.,
@@ -352,7 +352,7 @@ fn feedback_from_height_to_width_is_bounded_and_stable_when_idle() {
                         column().height(if *compact { 40. } else { 90. })
                     },
                 )
-                .layout(|s| s.size.width = taffy::prelude::auto()),
+                .width_auto(),
             )
             .child(column().height(40.))
     }

@@ -15,7 +15,7 @@ use crate::{
     ThemeColor, ViewContext, column, label, popover, row,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
-use taffy::prelude::{AlignItems, length};
+use taffy::prelude::AlignItems;
 
 /// Time the pointer may rest on another item on its way into an open submenu.
 const AIM_DELAY: Duration = Duration::from_millis(300);
@@ -587,11 +587,7 @@ fn item_row(item: &Row, lit: bool, column_shown: bool) -> Element {
             .accessibility_hidden(true),
     );
     // With the 6-unit gap, 24 units separate caption and shortcut.
-    let trail = |element: Element| {
-        element
-            .accessibility_hidden(true)
-            .layout(|s| s.margin.left = length(18.))
-    };
+    let trail = |element: Element| element.accessibility_hidden(true).margin_left(18.);
     if let Some(shortcut) = shown_shortcut(info) {
         let mut cap = super::kbd(shortcut.clone());
         if !info.enabled {

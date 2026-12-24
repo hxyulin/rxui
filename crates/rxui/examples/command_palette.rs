@@ -36,8 +36,8 @@ impl View for App {
         let mut root = column()
             .fill_width()
             .fill_height()
-            .align_items(rxui::taffy::AlignItems::CENTER)
-            .justify_content(rxui::taffy::JustifyContent::CENTER)
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER)
             .gap(8.)
             .on_command(show)
             .child(

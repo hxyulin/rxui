@@ -415,6 +415,7 @@ pub mod prelude {
         TextSubmitEvent, Theme, ThemeColor, Ui, View, ViewContext, WheelInput, WheelSource, button,
         column, drag_preview, icon, icon_button, image, label, rgb8, rgba8, row, stack, text_input,
     };
+    pub use crate::{AlignItems, AlignSelf, JustifyContent};
     pub use crate::{
         AnchorHandle, Command, CommandAction, CommandId, CommandInfo, CommandRegistration,
         CommandStatus, DismissEvent, DismissReason, KeyBinding, KeyChord, KeySequenceEvent, Keymap,
@@ -527,6 +528,9 @@ pub mod web;
 /// Selected flex layout solver and style customization types.
 #[cfg(feature = "layout")]
 pub use taffy;
+/// Alignment values that the [`Element`] builders take.
+#[cfg(feature = "layout")]
+pub use taffy::{AlignItems, AlignSelf, JustifyContent};
 
 #[cfg(all(test, feature = "tasks"))]
 mod task_tests;

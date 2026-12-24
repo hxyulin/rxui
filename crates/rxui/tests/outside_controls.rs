@@ -320,7 +320,7 @@ struct Baselines;
 impl View for Baselines {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
         row()
-            .align_items(rxui::taffy::AlignItems::BASELINE)
+            .align_items(AlignItems::BASELINE)
             .child(custom(Gauge).key("gauge").padding(3.))
             .child(label("load").key("label"))
             .child(column().key("nested").padding(4.).child(label("%")))
@@ -359,7 +359,7 @@ struct Readings;
 impl View for Readings {
     fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
         row()
-            .align_items(rxui::taffy::AlignItems::BASELINE)
+            .align_items(AlignItems::BASELINE)
             .child(custom(Reading("12.5")).key("reading").padding(6.))
             .child(label("supply").key("label"))
     }

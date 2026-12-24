@@ -20,21 +20,55 @@ remainder after siblings". Use flex distribution for that remainder.
 
 `size(width, height)` is fixed logical sizing. `width_percent`/`height_percent`
 accept fractions (1.0 is 100%), including fractions greater than 1 for intentional
-overflow. Min/max width/height builders constrain ordinary or flex sizing.
+overflow. Min/max width/height builders constrain ordinary or flex sizing, and
+`max_width_percent`/`max_height_percent` take fractions. `width_auto`/`height_auto`
+undo an earlier size, such as one that a helper function set.
 `flex_grow`, `flex_shrink` and `flex_basis` forward Taffy's factors and initial size.
 RXUI defaults to zero grow and zero shrink; opt into shrinking explicitly. Scroll
 containers are the exception, see [scroll areas](#scroll-areas-and-split-panes). A flex
 item's intrinsic minimum can still limit shrinkage; set `min_width(0.)` or
 `min_height(0.)` when appropriate.
 
-`padding_x`/`padding_y` replace one axis without changing the other. On controls,
+`padding_x`/`padding_y` replace one axis without changing the other, and
+`padding_left`, `padding_right`, `padding_top` and `padding_bottom` one side. On controls,
 using a padding builder makes the resulting padding explicit rather than following
-later theme metric changes. `margin`, `margin_x` and `margin_y` set external spacing;
-negative margins are supported. All numeric sizes/factors must be finite and sizes,
+later theme metric changes. `margin` sets external spacing with the same variants for
+an axis or a side; negative margins are supported. All numeric sizes/factors must be finite and sizes,
 padding and flex factors must be nonnegative. Insets/margins may be negative.
 
 `align_items`/`justify_content` retain their flex meanings. `align_self` overrides
-cross-axis alignment on a child.
+cross-axis alignment on a child. The prelude has their types: `AlignItems`, `AlignSelf`
+and `JustifyContent`.
+
+An automatic margin takes the free space on its side. It places one child without a
+spacer element or an alignment for all children:
+
+```rust
+row().fill_width()
+    .child(label("Signals"))
+    .child(button("Close").margin_left_auto()) // At the right end.
+column().fill_width()
+    .child(column().max_width(640.).margin_x_auto().child(page)) // Centered.
+```
+
+`margin_left_auto`, `margin_right_auto`, `margin_top_auto` and `margin_bottom_auto` set
+one side, `margin_x_auto` and `margin_y_auto` both sides of an axis. A child with an
+automatic margin across its parent's direction is not stretched: it has the size of its
+content unless it sets one.
+
+## Wrapping
+
+```rust
+row().fill_width().wrap().column_gap(6.).row_gap(4.).children(tags)
+```
+
+`wrap` continues a row on another line where the next child does not fit. The row needs
+a bounded width. A column wraps into further columns and needs a bounded height. `gap`
+applies between children and between lines. `row_gap` is the vertical gap and
+`column_gap` the horizontal one, in rows and columns alike, so a wrapped row uses
+`column_gap` between its children and `row_gap` between its lines.
+
+## Baselines
 
 `align_items(AlignItems::BASELINE)` on a row puts the first lines of its children on one
 baseline, whatever their font size, padding and border. Labels, rich text, button
@@ -44,10 +78,12 @@ child, or of its first child with baseline alignment. A
 elements without text align their bottom edge. Taffy aligns baselines across a row
 only: in a column, `BASELINE` acts like the start.
 
-`.layout(...)` exposes the full Taffy Style,
-including flex wrapping, aspect ratios, percentages, per-edge spacing and grid
-configuration. A row/column can select Display::Grid through that escape hatch;
-`stack` itself manages its direct in-flow children's cell placement.
+## Other layout properties
+
+`.layout(...)` exposes the full Taffy Style, including aspect ratios, the distribution
+of wrapped lines (`align_content`), percentage spacing and grid configuration. A
+row/column can select Display::Grid through that escape hatch; `stack` itself manages
+its direct in-flow children's cell placement.
 
 ## Reading the window size
 

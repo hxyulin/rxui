@@ -1,6 +1,6 @@
 //! Standalone image fitting and composed-button example. Each placement shares one
 //! Image handle; tint/fit/filter changes reuse its uploaded pixels. No external assets.
-use rxui::{StyleColor, prelude::*, taffy::prelude::AlignItems};
+use rxui::{StyleColor, prelude::*};
 
 struct Gallery {
     image: Image,

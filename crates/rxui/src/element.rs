@@ -786,6 +786,20 @@ impl Element {
         self.style.size.height = percent(fraction);
         self
     }
+    /// Width from the content and the parent's alignment, which undoes an earlier
+    /// width. On a control it also replaces the theme's default width.
+    pub fn width_auto(mut self) -> Self {
+        self.layout_overrides |= 2;
+        self.style.size.width = auto();
+        self
+    }
+    /// Height from the content and the parent's alignment, which undoes an earlier
+    /// height. On a control it also replaces the theme's default height.
+    pub fn height_auto(mut self) -> Self {
+        self.layout_overrides |= 4;
+        self.style.size.height = auto();
+        self
+    }
     /// Minimum width in logical units; zero permits flex shrinking below intrinsic content.
     pub fn min_width(mut self, value: f32) -> Self {
         self.style.min_size.width = length(value);
@@ -804,6 +818,17 @@ impl Element {
     /// Maximum height in logical units.
     pub fn max_height(mut self, value: f32) -> Self {
         self.style.max_size.height = length(value);
+        self
+    }
+    /// Maximum width as a fraction of the containing block (1.0 is 100%).
+    pub fn max_width_percent(mut self, fraction: f32) -> Self {
+        self.style.max_size.width = percent(fraction);
+        self
+    }
+    /// Maximum height as a fraction of the containing block (1.0 is 100%). It has no
+    /// effect while the height of the containing block follows its content.
+    pub fn max_height_percent(mut self, fraction: f32) -> Self {
+        self.style.max_size.height = percent(fraction);
         self
     }
     /// Share of positive free space along a flex parent's main axis. Default is zero.
@@ -857,6 +882,18 @@ impl Element {
         self.style.padding.right = length(value);
         self
     }
+    /// Top padding; all other sides remain unchanged.
+    pub fn padding_top(mut self, value: f32) -> Self {
+        self.layout_overrides |= 1;
+        self.style.padding.top = length(value);
+        self
+    }
+    /// Bottom padding; all other sides remain unchanged.
+    pub fn padding_bottom(mut self, value: f32) -> Self {
+        self.layout_overrides |= 1;
+        self.style.padding.bottom = length(value);
+        self
+    }
     /// Vertical padding; horizontal padding remains unchanged.
     pub fn padding_y(mut self, value: f32) -> Self {
         self.layout_overrides |= 1;
@@ -885,6 +922,60 @@ impl Element {
         self.style.margin.top = length(value);
         self.style.margin.bottom = length(value);
         self
+    }
+    /// Left external spacing; all other sides remain unchanged.
+    pub fn margin_left(mut self, value: f32) -> Self {
+        self.style.margin.left = length(value);
+        self
+    }
+    /// Right external spacing; all other sides remain unchanged.
+    pub fn margin_right(mut self, value: f32) -> Self {
+        self.style.margin.right = length(value);
+        self
+    }
+    /// Top external spacing; all other sides remain unchanged.
+    pub fn margin_top(mut self, value: f32) -> Self {
+        self.style.margin.top = length(value);
+        self
+    }
+    /// Bottom external spacing; all other sides remain unchanged.
+    pub fn margin_bottom(mut self, value: f32) -> Self {
+        self.style.margin.bottom = length(value);
+        self
+    }
+    /// Left margin that takes the free space on its axis. It pushes this
+    /// element to the right end of a row.
+    pub fn margin_left_auto(mut self) -> Self {
+        self.style.margin.left = auto();
+        self
+    }
+    /// Right margin that takes the free space on its axis. It pushes the
+    /// siblings after this element to the right end of a row.
+    pub fn margin_right_auto(mut self) -> Self {
+        self.style.margin.right = auto();
+        self
+    }
+    /// Top margin that takes the free space on its axis. It pushes this
+    /// element to the bottom of a column.
+    pub fn margin_top_auto(mut self) -> Self {
+        self.style.margin.top = auto();
+        self
+    }
+    /// Bottom margin that takes the free space on its axis. It pushes the
+    /// siblings after this element to the bottom of a column.
+    pub fn margin_bottom_auto(mut self) -> Self {
+        self.style.margin.bottom = auto();
+        self
+    }
+    /// Left and right margins that share the free space, which centers this element
+    /// horizontally. In a column the element keeps its own width instead of stretching.
+    pub fn margin_x_auto(self) -> Self {
+        self.margin_left_auto().margin_right_auto()
+    }
+    /// Top and bottom margins that share the free space, which centers this element
+    /// vertically. In a row the element keeps its own height instead of stretching.
+    pub fn margin_y_auto(self) -> Self {
+        self.margin_top_auto().margin_bottom_auto()
     }
     /// Removes this element from flow. Insets anchor it in its parent's containing block.
     pub fn absolute(mut self) -> Self {
@@ -937,6 +1028,29 @@ impl Element {
             width: length(value),
             height: length(value),
         };
+        self
+    }
+    /// Vertical gap: between the children of a column, or the lines of a wrapped row.
+    pub fn row_gap(mut self, value: f32) -> Self {
+        self.style.gap.height = length(value);
+        self
+    }
+    /// Horizontal gap: between the children of a row, or the lines of a wrapped column.
+    pub fn column_gap(mut self, value: f32) -> Self {
+        self.style.gap.width = length(value);
+        self
+    }
+    /// Continues a row or column on another line where its children do not fit. A row
+    /// needs a bounded width and a column a bounded height. [`Self::gap`] applies between
+    /// children and lines; [`Self::row_gap`] and [`Self::column_gap`] set them separately.
+    ///
+    /// ```
+    /// use rxui::prelude::*;
+    /// let tags = row().fill_width().wrap().column_gap(6.).row_gap(4.)
+    ///     .children(["parser", "layout", "text"].map(label));
+    /// ```
+    pub fn wrap(mut self) -> Self {
+        self.style.flex_wrap = FlexWrap::Wrap;
         self
     }
     /// Fixed width in logical units.

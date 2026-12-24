@@ -288,7 +288,7 @@ impl IntoElement for Tabs {
         headers = if horizontal {
             headers
                 .padding_x(4.)
-                .layout(|s| s.padding.top = length(4.))
+                .padding_top(4.)
                 .border_bottom(1.)
                 .min_width(0.)
                 .scroll_x()

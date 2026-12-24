@@ -1,10 +1,6 @@
 //! Standalone flex and stacked-overlay example. Layout and sibling paint order are
 //! explicit; an inert background keeps overlay input and semantic navigation coherent.
-use rxui::{
-    Element,
-    prelude::*,
-    taffy::prelude::{AlignItems, AlignSelf},
-};
+use rxui::{Element, prelude::*};
 struct Workspace {
     overlay: bool,
     reverse: bool,

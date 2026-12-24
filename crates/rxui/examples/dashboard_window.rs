@@ -4,7 +4,6 @@ use rxui::{
     CustomElement, Element, ElementInfo, UiError, custom,
     drawing::{LineCap, LineDraw, PaintSession},
     prelude::*,
-    taffy::AlignItems,
 };
 use std::{
     collections::VecDeque,

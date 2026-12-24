@@ -114,21 +114,6 @@ impl Separator {
         self.root = self.root.width(1.);
         self
     }
-    /// External spacing on each side; see [`Element::margin`].
-    pub fn margin(mut self, value: f32) -> Self {
-        self.root = self.root.margin(value);
-        self
-    }
-    /// Horizontal external spacing, such as the inset of a horizontal line.
-    pub fn margin_x(mut self, value: f32) -> Self {
-        self.root = self.root.margin_x(value);
-        self
-    }
-    /// Vertical external spacing.
-    pub fn margin_y(mut self, value: f32) -> Self {
-        self.root = self.root.margin_y(value);
-        self
-    }
 }
 impl crate::IntoElement for Separator {
     fn into_element(self) -> Element {

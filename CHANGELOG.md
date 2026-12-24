@@ -124,6 +124,17 @@ version may contain breaking changes. The independently versioned
 - `ListView::on_open` and `VirtualTree::on_open` ask the application to open an item, such
   as a file, for Enter or a double click. Both send `OpenEvent { key }`. See
   [opening items](docs/search-and-lists.md#opening-items).
+- `Element::wrap`, `row_gap` and `column_gap` for rows and columns that continue on
+  another line. See [wrapping](docs/layout.md#wrapping).
+- `Element::margin_left`, `margin_right`, `margin_top`, `margin_bottom`, `padding_top` and
+  `padding_bottom` set one side. `margin_left_auto`, `margin_right_auto`,
+  `margin_top_auto`, `margin_bottom_auto`, `margin_x_auto` and `margin_y_auto` push an
+  element to the end or center it.
+- `Element::max_width_percent` and `max_height_percent`, and `width_auto` and
+  `height_auto` to undo an earlier size.
+- Standard controls such as `Slider`, `Select` and `Badge` have `width_percent`,
+  `max_width`, `flex_shrink`, `align_self` and the margin builders.
+- `AlignItems`, `AlignSelf` and `JustifyContent` at the crate root and in the prelude.
 
 ### Changed
 
