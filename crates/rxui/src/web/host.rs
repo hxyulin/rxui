@@ -392,8 +392,8 @@ struct Callbacks {
     /// Held for `observer`, which calls it.
     _resize: TimerCallback,
     observer: ResizeObserver,
-    /// Listeners added so far. `Drop` removes exactly these.
-    events: Vec<(EventTarget, &'static str, EventCallback)>,
+    /// Listeners added so far, and whether they capture. `Drop` removes exactly these.
+    events: Vec<(EventTarget, &'static str, EventCallback, bool)>,
 }
 
 /// Canvas attributes the host changed, and the inline values they replaced.
@@ -597,14 +597,14 @@ impl Host {
             })?;
         }
         for name in FIELD_KEYS {
-            self.on(&self.field.input, name, move |host, event| {
+            self.on_field(name, move |host, event| {
                 if let Err(error) = host.event(name, event) {
                     report(&error);
                 }
             })?;
         }
         for name in FIELD_EDITS {
-            self.on(&self.field.input, name, move |host, event| {
+            self.on_field(name, move |host, event| {
                 if let Some(edit) = host.field.edit(name, event)
                     && let Err(error) = host.edit(edit)
                 {
@@ -635,6 +635,23 @@ impl Host {
         name: &'static str,
         run: impl Fn(&Self, &Event) + 'static,
     ) -> Result<(), WebError> {
+        self.listen_to(target, name, false, run)
+    }
+    /// Listens to the hidden input, whichever it is. Focus events only capture.
+    fn on_field(
+        &self,
+        name: &'static str,
+        run: impl Fn(&Self, &Event) + 'static,
+    ) -> Result<(), WebError> {
+        self.listen_to(&self.field.frame, name, true, run)
+    }
+    fn listen_to(
+        &self,
+        target: &EventTarget,
+        name: &'static str,
+        capture: bool,
+        run: impl Fn(&Self, &Event) + 'static,
+    ) -> Result<(), WebError> {
         let host = self.this.clone();
         let callback = EventCallback::new(move |event: Event| {
             if let Some(host) = host.upgrade() {
@@ -644,13 +661,16 @@ impl Host {
         // Wheel and touch defaults can only be cancelled by non-passive listeners.
         let options = AddEventListenerOptions::new();
         options.set_passive(false);
+        options.set_capture(capture);
         target.add_event_listener_with_callback_and_add_event_listener_options(
             name,
             callback.as_ref().unchecked_ref(),
             &options,
         )?;
         if let Some(callbacks) = self.callbacks.borrow_mut().as_mut() {
-            callbacks.events.push((target.clone(), name, callback));
+            callbacks
+                .events
+                .push((target.clone(), name, callback, capture));
         }
         Ok(())
     }
@@ -884,7 +904,7 @@ impl Host {
         }
         let touch = name.starts_with("pointer")
             && event.unchecked_ref::<DomPointerEvent>().pointer_type() == "touch";
-        let on_field = event.target().as_deref() == Some(self.field.input.as_ref());
+        let on_field = event.target().as_deref() == Some(self.field.input().as_ref());
         match name {
             "pointerdown" => {
                 self.field.touching.set(touch);
@@ -1087,9 +1107,12 @@ impl Drop for Host {
         }
         if let Some(callbacks) = self.callbacks.get_mut().take() {
             callbacks.observer.disconnect();
-            for (target, name, callback) in &callbacks.events {
-                let _ = target
-                    .remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
+            for (target, name, callback, capture) in &callbacks.events {
+                let _ = target.remove_event_listener_with_callback_and_bool(
+                    name,
+                    callback.as_ref().unchecked_ref(),
+                    *capture,
+                );
             }
         }
     }

@@ -73,13 +73,13 @@ input or frames.
 ## Input methods and software keyboards
 
 Browsers offer these only to an element that edits text. The host therefore adds a hidden
-`<input>` after the canvas and gives it the page's focus while text in the view has the
+`<input>` after the canvas, inside a `<span>` without a box, and gives it the page's focus while text in the view has the
 view's focus. Otherwise the canvas has the focus. Consequences for the page:
 
 - `document.activeElement` can be that `<input>`, and `:focus` then does not match the
   canvas. Key events come from the element with focus and bubble from there.
 - The host moves focus between the two only while one of them has it, so it never takes focus
-  from the rest of the page. Unmounting removes the `<input>`.
+  from the rest of the page. Unmounting removes them.
 - A press on the canvas cancels the browser's `mousedown` default, which would move the
   focus back.
 
@@ -92,6 +92,7 @@ A tap on a text input opens the software keyboard, and a second tap opens it aga
 user closed it. Edits of software keyboards arrive as edits, not as keys, so key listeners
 may not see them. Selectable labels and read-only inputs open no keyboard. For a password
 input the element has `type="password"`, and the browser may remark on that in its console.
+A password manager can fill that control while it has the focus, and no other one.
 
 ## Clipboard
 
