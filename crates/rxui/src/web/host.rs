@@ -58,7 +58,18 @@ const EVENTS: [&str; 18] = [
 ];
 
 /// Events of the hidden text field that the canvas gets too while it has focus.
-const FIELD_KEYS: [&str; 7] = ["keydown", "keyup", "focus", "blur", "copy", "cut", "paste"];
+const FIELD_KEYS: [&str; 10] = [
+    "keydown",
+    "keyup",
+    "focus",
+    "blur",
+    "copy",
+    "cut",
+    "paste",
+    "beforecopy",
+    "beforecut",
+    "beforepaste",
+];
 /// Events that edit text through the hidden field.
 const FIELD_EDITS: [&str; 5] = [
     "compositionstart",
