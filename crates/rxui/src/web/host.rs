@@ -26,8 +26,8 @@ use std::{
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
     AddEventListenerOptions, ClipboardEvent, CssStyleDeclaration, Event, EventTarget,
-    HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent,
-    Window, console,
+    HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver,
+    WebGl2RenderingContext, WebGlContextAttributes, WheelEvent, Window, console,
 };
 
 /// Longest run of task results before frames and input get their turn, as natively.
@@ -245,20 +245,24 @@ impl WebCanvas {
             .and_then(|document| document.get_element_by_id(&self.id))
             .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
             .ok_or_else(|| WebError::MissingCanvas(self.id.clone()))?;
-        // A canvas keeps its first kind of context, so choose before creating the surface.
-        // `navigator.gpu` can exist without an adapter, as in Chrome on many Linux systems.
-        let webgpu = wgpu::util::is_browser_webgpu_supported().await;
-        if !webgpu && !cfg!(feature = "webgl") {
-            return Err(WebError::WebGpuUnavailable);
-        }
-        let backend = if webgpu {
-            wgpu::Backends::BROWSER_WEBGPU
-        } else {
-            wgpu::Backends::GL
-        };
         // The capacity of one merges wakes that arrive before the host has run.
         let (signal, signals) = async_channel::bounded(1);
-        let gpu = Gpu::new(backend, &canvas, &self.fonts, &signal).await?;
+        let mut backend = wgpu::Backends::BROWSER_WEBGPU;
+        let mut gpu = Gpu::new(backend, &canvas, &self.fonts, &signal).await;
+        // `navigator.gpu` can exist without an adapter, as in Chrome on many Linux systems,
+        // and an adapter can refuse a device.
+        if let Err(WebError::Graphics(
+            error @ (rxui_draw::Error::Adapter(_) | rxui_draw::Error::Device(_)),
+        )) = &gpu
+        {
+            if cfg!(feature = "webgl") {
+                backend = wgpu::Backends::GL;
+                gpu = Gpu::new(backend, &canvas, &self.fonts, &signal).await;
+            } else if matches!(error, rxui_draw::Error::Adapter(_)) {
+                return Err(WebError::WebGpuUnavailable);
+            }
+        }
+        let gpu = gpu?;
         let mut runtime = Runtime::new();
         let wake = {
             let signal = signal.clone();
@@ -459,6 +463,22 @@ struct Host {
     mac: bool,
 }
 
+/// Creates the WebGL2 context that wgpu then finds on the canvas. wgpu itself would ask for
+/// one with alpha, through which the page shows, and panics on one that is lost.
+fn claim_webgl(canvas: &HtmlCanvasElement) -> Result<(), WebError> {
+    let attributes = WebGlContextAttributes::new();
+    attributes.set_alpha(false);
+    attributes.set_antialias(false);
+    let context = canvas
+        .get_context_with_context_options("webgl2", &attributes)?
+        .ok_or(WebError::WebGpuUnavailable)?
+        .unchecked_into::<WebGl2RenderingContext>();
+    if context.is_context_lost() {
+        return Err(WebError::Dom("the WebGL2 context is lost".into()));
+    }
+    Ok(())
+}
+
 /// Everything that belongs to one graphics device.
 struct Gpu {
     graphics: GraphicsContext,
@@ -475,21 +495,26 @@ impl Gpu {
     ) -> Result<Self, WebError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = backend;
+        let instance = wgpu::Instance::new(descriptor);
+        let surface = wgpu::SurfaceTarget::Canvas(canvas.clone());
         // Zero-sized targets are suspended; the first frame applies the real size
         // once the device limit is known.
-        let (graphics, target) = GraphicsContext::with_surface_instance(
-            &wgpu::Instance::new(descriptor),
-            wgpu::SurfaceTarget::Canvas(canvas.clone()),
-            SurfaceOptions::new(0, 0),
-        )
-        .await
-        .map_err(|error| match error {
-            // The browser has no WebGL2 either.
-            rxui_draw::Error::CreateSurface(_) if backend == wgpu::Backends::GL => {
-                WebError::WebGpuUnavailable
-            }
-            error => WebError::Graphics(error),
-        })?;
+        let options = SurfaceOptions::new(0, 0);
+        let (graphics, target) = if backend == wgpu::Backends::GL {
+            claim_webgl(canvas)?;
+            GraphicsContext::with_surface_instance(&instance, surface, options)
+                .await
+                .map_err(WebError::Graphics)?
+        } else {
+            // The device comes first: if there is none, the canvas is still free for WebGL2.
+            let graphics = GraphicsContext::request(&instance, None)
+                .await
+                .map_err(WebError::Graphics)?;
+            let target = graphics
+                .create_surface(surface, options)
+                .map_err(WebError::Graphics)?;
+            (graphics, target)
+        };
         let signal = signal.clone();
         graphics.set_device_lost_callback(move |_, _| {
             let _ = signal.try_send(());

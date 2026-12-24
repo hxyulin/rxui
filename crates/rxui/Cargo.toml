@@ -337,6 +337,8 @@ web-sys = { version = "0.3.106", optional = true, features = [
     "Navigator", "Performance",
     "PointerEvent",
     "ResizeObserver",
+    "WebGl2RenderingContext",
+    "WebGlContextAttributes",
     "WheelEvent",
     "Window",
     "console",

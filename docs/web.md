@@ -175,8 +175,8 @@ rxui = { version = "0.2", features = ["webgl"] }
 ```
 
 The `webgl` feature includes `web` and adds WebGL2. At mount the host asks the browser for
-a WebGPU adapter. It uses WebGL2 only if there is none, which also covers browsers that
-have `navigator.gpu` but no adapter. If neither works, `mount` returns
+a WebGPU device. It uses WebGL2 only if there is none, which also covers browsers that
+have `navigator.gpu` but no adapter. The canvas is opaque with both. If neither works, `mount` returns
 `WebError::WebGpuUnavailable` and leaves the canvas without a context.
 
 The download grows, because wgpu then brings its own validation and shader translation.
