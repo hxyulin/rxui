@@ -4,7 +4,7 @@ RXUI follows [Semantic Versioning](https://semver.org). Below 1.0, a minor
 version may contain breaking changes. The independently versioned
 [draglet](crates/draglet/README.md) crate keeps its own version.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-24
 
 ### Added
 
@@ -147,8 +147,8 @@ version may contain breaking changes. The independently versioned
 - A label shows a new text without a new layout if the text has the size of the old one, as
   a number with tabular digits often does. In a row or column a size that is set and cannot
   shrink does not count, so a label with a set width and height is not measured at all.
-- `TextMeasure::measure` and `text_baseline` must give equal answers to equal requests until
-  `generation` changes. `Ui` now keeps answers instead of asking again.
+- **Breaking:** `TextMeasure::measure` and `text_baseline` must give equal answers to equal
+  requests until `generation` changes. `Ui` now keeps answers instead of asking again.
 - `GraphicsContext` asks wgpu for low memory use. With Vulkan on an Intel GPU, a window with
   one button holds 52 MB of graphics memory instead of 254 MB.
 - **Breaking:** `on_change` always proposes a new value, and `on_open` asks the application
@@ -174,11 +174,11 @@ version may contain breaking changes. The independently versioned
   content that it paints needs a `paint_eq`. Custom hosts can do the same with
   `Ui::paint_revision`, and handlers of `rxui-host` with `PrepareAction::Unchanged`.
 - A frame uploads only the vertex data that differs from the last frame.
-- `Ui` and `ComposedUi` no longer have a type parameter for the root view. Write `Ui`
-  instead of `Ui<MyView>`, and drop `T: View` from functions that only pass a `Ui` on.
-  `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.
-  `TestUi::entity` and `WebApp::root` stay. After an edit to a view, a release build
-  takes 0.5 instead of 3.8 seconds, or 0.8 instead of 21 with eight types of window.
+- **Breaking:** `Ui` and `ComposedUi` no longer have a type parameter for the root view.
+  Write `Ui` instead of `Ui<MyView>`, and drop `T: View` from functions that only pass a
+  `Ui` on. `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.
+  `TestUi::entity` and `WebApp::root` stay. After an edit to a view, a release build takes
+  0.5 instead of 3.8 seconds, or 0.8 instead of 21 with eight types of window.
 - **Breaking:** calling an `on_*` builder of an element or control again adds a listener
   instead of replacing the earlier one. They run in the order they were added. That
   includes `Slider`, `Toggle`, `Select`, `Tabs`, `Split`, `Dock`, `Overlay`, `MenuItem`
