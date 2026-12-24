@@ -326,10 +326,7 @@ struct PrimitiveRenderer {
     graphics: GraphicsContext,
     material: Material,
     brush_material: Option<Material>,
-    pipelines: std::collections::HashMap<
-        (u64, wgpu::TextureFormat, u32, Option<wgpu::TextureFormat>),
-        crate::pipeline_cache::CachedPipeline,
-    >,
+    pipelines: crate::pipelines::Pipelines,
     parameters: Vec<Parameters>,
     brush_parameters: Vec<BrushParameters>,
     page_capacity: usize,
@@ -378,6 +375,14 @@ impl PrimitiveRenderer {
             brush_page_capacity: (g.device().limits().max_buffer_size / BRUSH_STRIDE)
                 .clamp(1, 64 * 1024 / BRUSH_STRIDE) as usize,
         }
+    }
+    /// See [`crate::pipelines::deferred`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn defer_pipeline(
+        &mut self,
+        format: &RenderFormat,
+    ) -> Result<Option<crate::pipelines::Create>, Error> {
+        crate::pipelines::deferred(&self.graphics, &mut self.pipelines, &self.material, format)
     }
     fn pipeline(&mut self, format: &RenderFormat) -> Result<wgpu::RenderPipeline, Error> {
         self.pipeline_for(
@@ -584,6 +589,18 @@ impl ShapeRenderer {
             inner: PrimitiveRenderer::new(graphics, options),
         }
     }
+    /// See [`crate::pipelines::deferred`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn defer_pipeline(
+        &mut self,
+        format: &RenderFormat,
+    ) -> Result<Option<crate::pipelines::Create>, Error> {
+        self.inner.defer_pipeline(format)
+    }
+    #[cfg(test)]
+    pub(crate) fn prepared_pipeline(&mut self, format: &RenderFormat) -> wgpu::RenderPipeline {
+        self.inner.pipeline(format).unwrap()
+    }
     /// Prepares a target's color/sample/depth-stencil variant without drawing.
     pub fn prepare(&mut self, format: &RenderFormat) -> Result<(), Error> {
         self.inner.pipeline(format)?;
@@ -726,6 +743,14 @@ impl LineRenderer {
         Self {
             inner: PrimitiveRenderer::new(graphics, options),
         }
+    }
+    /// See [`crate::pipelines::deferred`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn defer_pipeline(
+        &mut self,
+        format: &RenderFormat,
+    ) -> Result<Option<crate::pipelines::Create>, Error> {
+        self.inner.defer_pipeline(format)
     }
     /// Prepares a target's color/sample/depth-stencil variant without drawing.
     pub fn prepare(&mut self, format: &RenderFormat) -> Result<(), Error> {

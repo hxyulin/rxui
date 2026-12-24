@@ -943,13 +943,36 @@ impl TextRenderer {
     }
     /// Prepares coverage and MTSDF pipelines without shaping or uploading glyphs.
     pub fn prepare(&mut self, format: &RenderFormat) -> Result<(), Error> {
+        self.prepare_kind(format, false)?;
+        self.prepare_kind(format, true)
+    }
+    /// Prepares the pipelines of coverage glyphs, or of distance fields.
+    pub(crate) fn prepare_kind(&mut self, format: &RenderFormat, field: bool) -> Result<(), Error> {
         let color = format.single_color()?;
-        for (field, small) in [(false, false), (false, true), (true, false), (true, true)] {
+        for small in [false, true] {
             profiling::scope!("rxui_draw::prepare_text_pipeline");
             let (samples, depth) = (format.sample_count, format.depth_stencil);
             self.pipeline(color, samples, depth, field, small)?;
         }
         Ok(())
+    }
+    /// The work that creates the coverage pipelines; see [`crate::pipelines::deferred`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn defer_pipelines(
+        &mut self,
+        format: &RenderFormat,
+    ) -> Result<Vec<crate::pipelines::Create>, Error> {
+        let mut work = Vec::new();
+        // Small texts first: nearly every first frame has some.
+        for small in [true, false] {
+            work.extend(crate::pipelines::deferred(
+                &self.graphics,
+                &mut self.pipelines,
+                &self.materials[0][usize::from(small)],
+                format,
+            )?);
+        }
+        Ok(work)
     }
     /// Prepares a surface target's attachment variants, checking device identity.
     pub fn prepare_for_target(&mut self, target: &crate::RenderTarget<'_>) -> Result<(), Error> {
