@@ -27,6 +27,9 @@ pub(super) struct State {
     pub click_count: u8,
     /// Element under the last primary press, which a click sequence stays on.
     click_target: Option<ElementId>,
+    /// Element that took the last primary press, until the update that follows it. If
+    /// that makes it the active descendant, it stays where it was pressed.
+    pub pressed_target: Option<ElementId>,
     /// Alt is held and nothing else happened since, so its release is a tap.
     pub alt_tap: bool,
     /// Elements with hover listeners whose subtree holds the hit target, outermost first.
@@ -762,6 +765,7 @@ impl Ui {
                 self.input.click_count = 1;
             }
             self.input.click_target = hit;
+            self.input.pressed_target = hit;
         }
         self.hovered = hit.filter(|id| self.input_available(*id));
         self.update_link_hover(hit, self.input.position);

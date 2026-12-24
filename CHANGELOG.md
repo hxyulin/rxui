@@ -258,6 +258,10 @@ version may contain breaking changes. The independently versioned
 - `url` 2.5.9 fixes a stack overflow, RUSTSEC-2026-0592.
 - A list, tree or other control scrolls the page to its highlighted row only while it
   has focus. Pages with a list further down opened scrolled to it.
+- A click on a list or tree row that the edge cuts off no longer scrolls it into
+  view under the pointer.
+- Moving through rows wider than their viewport keeps the horizontal scroll offset. Each
+  arrow key scrolled back to the start.
 - Shift+F10 and the Menu key open a dock header's context menu again. They matched key
   names that hosts no longer send.
 - Focus that a closing popover returns to its owner no longer notifies that owner's

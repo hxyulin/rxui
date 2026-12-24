@@ -1641,10 +1641,13 @@ impl Ui {
                     Some((*id, self.active_reveal_geometry(target, viewport)))
                 })
                 .collect();
+            let pressed = self.input.pressed_target.take();
             for (&source, geometry) in &active {
-                // A highlight elsewhere, such as in a list further down the page, must
+                // Scrolling would move a pressed row from under a double click, and a
+                // highlight elsewhere, such as in a list further down the page, must
                 // not scroll what the user is looking at.
-                if self.active_reveals.get(&source) != Some(geometry)
+                if pressed != Some(geometry.target)
+                    && self.active_reveals.get(&source) != Some(geometry)
                     && self.focused.is_some_and(|id| self.within(id, source))
                 {
                     self.reveal(geometry.target);
@@ -3600,7 +3603,10 @@ impl Ui {
                 let mut moved = false;
                 for axis in 0..2 {
                     if allowed[axis] {
-                        let delta = if starts[axis] < near[axis]
+                        let delta = if starts[axis] < near[axis] && ends[axis] > far[axis] {
+                            // It fills the viewport, as a wide table's rows do.
+                            0.
+                        } else if starts[axis] < near[axis]
                             || ends[axis] - starts[axis] > far[axis] - near[axis]
                         {
                             starts[axis] - near[axis]

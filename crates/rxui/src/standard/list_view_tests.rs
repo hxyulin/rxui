@@ -548,10 +548,14 @@ fn a_double_click_opens_only_the_row_under_both_clicks() {
 fn a_double_click_opens_a_row_that_the_edge_cuts_off() {
     let mut h = Harness::with_rows(SelectionMode::Single, 3.5);
     h.update(|s| s.opened = Some(Vec::new()));
-    let at = h.center("benches");
-    let at = [at[0], at[1] - ThemeMetrics::balanced().row_height / 4.];
+    let center = h.center("benches");
+    let at = [
+        center[0],
+        center[1] - ThemeMetrics::balanced().row_height / 4.,
+    ];
     h.press(at, Modifiers::default(), 1);
     assert_eq!(h.selected(), ["benches"]);
+    assert_eq!(h.center("benches"), center);
     h.press(at, Modifiers::default(), 2);
     assert_eq!(h.opened(), ["benches".into()]);
     // The keyboard still scrolls to the active row.
