@@ -125,6 +125,19 @@ impl State {
         self.operations.push_back(Operation::Created(id));
         Ok(id)
     }
+    /// The device of new windows, unless its thread is still running.
+    fn available_graphics(&mut self) -> Option<&GraphicsContext> {
+        if matches!(&self.pending_graphics, Some(PendingGraphics::Starting(t)) if t.is_finished()) {
+            let pending = self.pending_graphics.take();
+            self.pending_graphics = pending
+                .and_then(PendingGraphics::finish)
+                .map(PendingGraphics::Ready);
+        }
+        self.graphics.as_ref().or(match &self.pending_graphics {
+            Some(PendingGraphics::Ready(graphics)) => Some(graphics),
+            _ => None,
+        })
+    }
     fn get_mut(&mut self, id: WindowId) -> Result<&mut ManagedWindow, UnknownWindow> {
         self.windows
             .get_mut(&id)
@@ -134,7 +147,11 @@ impl State {
 }
 
 /// A device created on its own thread while the platform launches the application.
-struct PendingGraphics(std::thread::JoinHandle<Option<GraphicsContext>>);
+enum PendingGraphics {
+    Starting(std::thread::JoinHandle<Option<GraphicsContext>>),
+    /// [`AppContext::graphics`] took it from the thread; no window uses it yet.
+    Ready(GraphicsContext),
+}
 impl PendingGraphics {
     /// Only macOS starts early: every Metal device can present to any window, so
     /// choosing one needs no surface. Elsewhere the first surface selects the adapter.
@@ -146,10 +163,13 @@ impl PendingGraphics {
             .name("rxui-graphics".into())
             .spawn(|| pollster::block_on(GraphicsContext::headless()).ok())
             .ok()
-            .map(Self)
+            .map(Self::Starting)
     }
     fn finish(self) -> Option<GraphicsContext> {
-        self.0.join().ok().flatten()
+        match self {
+            Self::Starting(thread) => thread.join().ok().flatten(),
+            Self::Ready(graphics) => Some(graphics),
+        }
     }
 }
 
@@ -164,6 +184,15 @@ pub struct AppContext<'a, Message: 'static> {
     state: &'a mut State,
 }
 impl<Message: 'static> AppContext<'_, Message> {
+    /// The device of new windows, if it exists by now. Does not wait for it.
+    ///
+    /// On macOS the runner creates the device while the application launches, so it is
+    /// usually there before the first window. Work that needs only the device can then start
+    /// while the window opens. Compare it with the window's own device in
+    /// [`Handler::window_created`]: a window that cannot use this one gets another.
+    pub fn graphics(&mut self) -> Option<&GraphicsContext> {
+        self.state.available_graphics()
+    }
     /// Creates a window, shown when it is ready if `attributes` make it visible.
     ///
     /// [`Handler::window_created`] runs after the current method returns, while the window is
@@ -458,6 +487,10 @@ impl<Message: 'static> Runner<Message> {
             gpu_busy: false,
         };
         let result = self.event_loop.run_app(&mut driver);
+        // Without a window nothing took the device. Its thread must not outlive this call.
+        if let Some(pending) = driver.state.pending_graphics.take() {
+            pending.finish();
+        }
         if let Some(error) = driver.failure {
             Err(error)
         } else {
@@ -1155,6 +1188,52 @@ impl<H: Handler> ApplicationHandler<H::Message> for Driver<'_, H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state(pending: std::thread::JoinHandle<Option<GraphicsContext>>) -> State {
+        State {
+            windows: HashMap::new(),
+            operations: VecDeque::new(),
+            graphics: None,
+            pending_graphics: Some(PendingGraphics::Starting(pending)),
+            graphics_invalidated: false,
+            active: true,
+            had_window: false,
+            options: RunnerOptions::default(),
+        }
+    }
+    fn wait(state: &State) {
+        while matches!(&state.pending_graphics, Some(PendingGraphics::Starting(t)) if !t.is_finished())
+        {
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU; run with -- --ignored"]
+    fn an_early_device_is_available_without_waiting_and_stays_for_the_first_window() {
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        let mut state = state(std::thread::spawn(move || {
+            wait_for_go.recv().unwrap();
+            pollster::block_on(GraphicsContext::headless()).ok()
+        }));
+        assert!(state.available_graphics().is_none());
+        go.send(()).unwrap();
+        wait(&state);
+        let early = state.available_graphics().unwrap().clone();
+        assert!(state.available_graphics().unwrap().same_device(&early));
+        // No window has presented with it, so it is still only a candidate.
+        assert!(state.graphics.is_none());
+        let candidate = state.pending_graphics.take().unwrap().finish().unwrap();
+        assert!(candidate.same_device(&early));
+    }
+    #[test]
+    fn without_an_early_device_the_first_window_selects_one() {
+        let mut state = state(std::thread::spawn(|| None));
+        wait(&state);
+        assert!(state.available_graphics().is_none());
+        assert!(state.pending_graphics.is_none());
+    }
+
     #[test]
     #[ignore = "requires a GPU; run with -- --ignored"]
     fn deferred_loss_is_drained_before_classifying_acquisition_but_never_masks_handler_errors() {
