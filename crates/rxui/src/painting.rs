@@ -542,6 +542,9 @@ struct WaitingText {
     /// taken its own.
     later: Vec<PreparedText>,
 }
+/// Texts that wait at most. The glyphs of a waiting text are looked up twice, so a single new
+/// glyph should not make a thousand texts after it wait. Tests reach the limit with few texts.
+const MAX_WAITING: usize = if cfg!(test) { 4 } else { 64 };
 /// Replaces the glyphs of `resource`, or lets the text wait if one is missing. Later texts
 /// then wait too, so that all take their space in the atlas in the order of the tree.
 fn prepare_or_wait(
@@ -832,6 +835,9 @@ impl UiPainter {
     ) -> Result<(), UiError> {
         let result = ids.iter().try_for_each(|&id| {
             self.prepare_content(ui, id, raster_scale, pass)?;
+            if self.waiting.len() >= MAX_WAITING {
+                self.prepare_waiting(pass)?;
+            }
             #[cfg(test)]
             if self.one_by_one {
                 self.prepare_waiting(pass)?;
