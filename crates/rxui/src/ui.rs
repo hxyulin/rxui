@@ -695,6 +695,32 @@ fn text(element: &Element) -> Option<&str> {
         _ => None,
     }
 }
+/// Whether the layout is the same for every text of a label. That holds for a fixed size
+/// in a flex container that cannot shrink it: layout then returns the size without
+/// measuring the text for it, and the only other use of a measurement, the smallest size
+/// to shrink to, does not apply. The layout keeps the outdated measurement, so a container that changes
+/// its display measures its children again.
+fn text_fits_any_layout(
+    taffy: &TaffyTree<ElementId>,
+    node: &Node,
+) -> Result<bool, taffy::TaffyError> {
+    if !matches!(
+        node.element.kind,
+        ElementKind::Label(_) | ElementKind::RichText(_)
+    ) {
+        return Ok(false);
+    }
+    let style = taffy.style(node.layout)?;
+    Ok(style.size.width.into_option().is_some()
+        && style.size.height.into_option().is_some()
+        && style.flex_shrink == 0.
+        && style.flex_basis.is_auto()
+        && style.aspect_ratio.is_none()
+        && match taffy.parent(node.layout) {
+            Some(parent) => taffy.style(parent)?.display == Display::Flex,
+            None => false,
+        })
+}
 fn rich_spans(
     element: &Element,
 ) -> Option<&[(std::ops::Range<usize>, crate::typography::SpanStyle)]> {
@@ -2139,7 +2165,9 @@ impl Ui {
                 self.style_roots.insert(id);
             }
             if text(&node.element) != text(&element) {
-                self.taffy.mark_dirty(node.layout)?;
+                if !text_fits_any_layout(&self.taffy, node)? {
+                    self.taffy.mark_dirty(node.layout)?;
+                }
                 node.text_revision = node
                     .text_revision
                     .checked_add(1)
@@ -2698,6 +2726,13 @@ impl Ui {
         if let Some(layout) = layout
             && self.taffy.style(layout_id)? != &layout
         {
+            // A grid measures labels that a flex container does not; see
+            // `text_fits_any_layout`.
+            if self.taffy.style(layout_id)?.display != layout.display {
+                for child in self.taffy.children(layout_id)? {
+                    self.taffy.mark_dirty(child)?;
+                }
+            }
             self.taffy.set_style(layout_id, layout)?;
         }
         let (button_owner, control_color) = self.nodes[&id]

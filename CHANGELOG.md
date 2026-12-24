@@ -144,6 +144,8 @@ version may contain breaking changes. The independently versioned
 
 ### Changed
 
+- A label with a fixed width and height in a row or column shows a new text without a new
+  layout. `flex_shrink` above zero, a grid, or a missing width or height still measure it.
 - `GraphicsContext` asks wgpu for low memory use. With Vulkan on an Intel GPU, a window with
   one button holds 52 MB of graphics memory instead of 254 MB.
 - **Breaking:** `on_change` always proposes a new value, and `on_open` asks the application

@@ -969,3 +969,104 @@ fn controls_forward_their_layout_builders() {
         200.
     );
 }
+
+/// A label whose text changes, in containers that measure it and ones that need not.
+struct Changing {
+    text: &'static str,
+    parent: fn() -> Element,
+    style: fn(Element) -> Element,
+}
+impl View for Changing {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let label = (self.style)(label(self.text).key("label"));
+        row()
+            .key("outer")
+            .align_items(AlignItems::BASELINE)
+            .child(
+                (self.parent)()
+                    .key("parent")
+                    .children([label, column().key("next").size(30., 10.)]),
+            )
+            .child(crate::label("after").key("after"))
+    }
+}
+fn changing_bounds(test: &mut TestUi<Changing, Measure>) -> Vec<Bounds> {
+    test.prepare().unwrap();
+    test.ui().elements().map(|e| e.bounds).collect()
+}
+#[test]
+fn a_changed_text_gives_the_layout_of_a_new_tree() {
+    let parents: [fn() -> Element; 5] = [
+        row,
+        column,
+        || row().align_items(AlignItems::BASELINE),
+        || row().width(50.),
+        || row().layout(|s| s.display = taffy::Display::Grid),
+    ];
+    let styles: [fn(Element) -> Element; 7] = [
+        |e| e,
+        |e| e.size(52., 20.),
+        |e| e.size(52., 20.).padding(4.),
+        |e| e.size(52., 20.).flex_shrink(1.),
+        |e| e.size(52., 20.).flex_grow(1.),
+        |e| e.width(52.),
+        |e| e.size(52., 20.).align_self(AlignItems::BASELINE),
+    ];
+    for (p, &parent) in parents.iter().enumerate() {
+        for (s, &style) in styles.iter().enumerate() {
+            for texts in [["1", "a long text"], ["a long text", "1"], ["1", "1\n2\n3"]] {
+                let changing = |text| Changing {
+                    text,
+                    parent,
+                    style,
+                };
+                let mut test =
+                    TestUi::with_measure([400, 200], changing(texts[0]), Measure).unwrap();
+                changing_bounds(&mut test);
+                let root = test.entity().clone();
+                test.runtime()
+                    .update(|cx| root.update(cx, |view, _| view.text = texts[1]));
+                let changed = changing_bounds(&mut test);
+                let mut fresh =
+                    TestUi::with_measure([400, 200], changing(texts[1]), Measure).unwrap();
+                assert_eq!(
+                    changed,
+                    changing_bounds(&mut fresh),
+                    "parent {p}, style {s}, {texts:?}"
+                );
+                // The label keeps what it measured for the old text, if anything.
+                let grid = parents[4];
+                for test in [&mut test, &mut fresh] {
+                    let root = test.entity().clone();
+                    test.runtime()
+                        .update(|cx| root.update(cx, |view, _| view.parent = grid));
+                }
+                assert_eq!(
+                    changing_bounds(&mut test),
+                    changing_bounds(&mut fresh),
+                    "to a grid, from parent {p}, style {s}, {texts:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn a_new_text_in_a_fixed_size_needs_no_layout() {
+    let style: fn(Element) -> Element = |e| e.size(52., 20.);
+    let view = Changing {
+        text: "1",
+        parent: row,
+        style,
+    };
+    let mut test = TestUi::with_measure([400, 200], view, Measure).unwrap();
+    test.prepare().unwrap();
+    let before = test.ui().stats();
+    let root = test.entity().clone();
+    test.runtime()
+        .update(|cx| root.update(cx, |view, _| view.text = "another"));
+    test.prepare().unwrap();
+    let after = test.ui().stats();
+    assert_eq!(after.layout_passes, before.layout_passes);
+    assert_eq!(after.measurements, before.measurements);
+    assert!(after.component_evaluations > before.component_evaluations);
+}

@@ -173,3 +173,40 @@ fn retained_hud_glyphs_survive_changing_text_in_mixed_passes() {
         assert!(errors.pop().await.is_none());
     });
 }
+
+struct FixedLabels(usize);
+impl View for FixedLabels {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let text = ["12.50", "Another text, too long for its label", "漢字 7"][self.0];
+        let fixed = || label(text).size(90., 24.);
+        column()
+            .size(200., 160.)
+            .background([0., 0., 0., 1.])
+            .color([1.; 4])
+            .child(fixed())
+            .child(fixed().text_align(TextAlign::End))
+            .child(fixed().text_overflow(TextOverflow::Ellipsis))
+            .child(fixed().padding(4.).clip())
+            .child(label(text).key("measured"))
+    }
+}
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn a_new_text_in_a_fixed_size_paints_like_a_new_tree() {
+    let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut changed = TestUi::new(&graphics, [200, 160], FixedLabels(0)).unwrap();
+    changed.painter_mut().fonts_mut().load_system_fonts();
+    let mut before = changed.render().unwrap();
+    for text in [1, 2, 0] {
+        let root = changed.entity().clone();
+        changed
+            .runtime()
+            .update(|cx| root.update(cx, |view, _| view.0 = text));
+        let after = changed.render().unwrap();
+        let mut fresh = TestUi::new(&graphics, [200, 160], FixedLabels(text)).unwrap();
+        fresh.painter_mut().fonts_mut().load_system_fonts();
+        assert!(after != before, "text {text} painted nothing new");
+        assert!(after == fresh.render().unwrap(), "text {text} differs");
+        before = after;
+    }
+}
