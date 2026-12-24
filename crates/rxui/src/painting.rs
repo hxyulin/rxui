@@ -1697,6 +1697,10 @@ fn draw_range(
     scale: f32,
 ) -> Result<(), UiError> {
     if let Some(thumb) = range.thumb_bounds {
+        // Nothing to scroll: a thumb as long as the track would only add noise.
+        if range.max <= range.min {
+            return Ok(());
+        }
         // A slim translucent pill centered across the bar, stronger
         // while hovered or dragged.
         let vertical = range.axis == crate::Axis::Vertical;

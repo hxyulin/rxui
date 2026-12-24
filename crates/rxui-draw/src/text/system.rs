@@ -123,6 +123,13 @@ impl TextSystem {
         let mut db = self.backend.db().clone();
         let existing: std::collections::HashSet<_> = db.faces().map(|f| f.id).collect();
         db.load_system_fonts();
+        // The database asks for Courier New, a thin typewriter face. Linux rarely has
+        // it, and uses the closest installed fixed-pitch face.
+        if cfg!(target_os = "macos") {
+            db.set_monospace_family("Menlo");
+        } else if cfg!(windows) {
+            db.set_monospace_family("Consolas");
+        }
         let ids = db
             .faces()
             .map(|f| f.id)

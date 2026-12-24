@@ -148,6 +148,8 @@ version may contain breaking changes. The independently versioned
   to open an item. See [the rule](docs/widgets-design.md#principles).
   - `Tabs::on_select` is `Tabs::on_change`, and `TabSelectEvent` is `TabChangeEvent`.
   - `Disclosure::on_toggle` is `Disclosure::on_change`.
+- `FontFamily::Monospace` is Menlo on macOS and Consolas on Windows instead of Courier New.
+- A scrollbar shows no thumb while there is nothing to scroll.
 - A click on a row of a list view or tree no longer scrolls a row that the edge cuts off
   into view, so the second click of a double click reaches the same row.
 - **Breaking:** `virtual_tree` returns a `VirtualTree` instead of an `Element`. Call

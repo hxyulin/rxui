@@ -170,7 +170,8 @@ impl SplitterProps {
 ///
 /// The track has no fill by default. The thumb is half the bar's thickness (at
 /// least 4 units), centered, and painted in the bar's text color, TextMuted by
-/// default, at 45% opacity, or 75% while hovered or dragged.
+/// default, at 45% opacity, or 75% while hovered or dragged. It is not painted
+/// while there is nothing to scroll.
 pub fn scrollbar(handle: ScrollHandle, axis: Axis) -> Element {
     let mut e = Element::new(crate::element::ElementKind::Scrollbar(Box::new(
         ScrollbarProps {

@@ -83,10 +83,10 @@ line height. Shaping chooses fonts per run of text:
    slanted synthetically; bold requests use the nearest available weight, with no
    synthetic emboldening. Variable fonts with a weight axis follow the requested
    weight.
-3. Unmapped generic families use the font database's defaults, which are Arial
-   (sans-serif), Times New Roman (serif) and Courier New (monospace). They exist on
-   macOS and Windows but often not on Linux, so map generic families when an
-   application bundles its fonts.
+3. Unmapped generic families are Arial (sans-serif) and Times New Roman (serif).
+   Monospace is Menlo on macOS, Consolas on Windows and Courier New on Linux. Linux
+   often lacks these three fonts; monospace then uses the closest installed fixed-pitch
+   face. Map generic families when an application bundles its fonts.
 4. Characters the chosen face cannot draw fall back, for each run, to the platform's
    script-specific families for the run's Unicode script and locale (for example
    Noto or Hiragino families for CJK), then the platform's common fallback list
