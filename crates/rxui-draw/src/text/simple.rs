@@ -18,6 +18,8 @@ use std::{ops::Range, sync::Arc};
 const MAX_LEN: usize = 256;
 /// Styles with a table. Each takes at most 330 KB, and below 100 KB for ASCII text.
 const MAX_FACES: usize = 32;
+/// Rules of faces to keep, for more styles than have a table. Most take about 20 KB.
+const MAX_RULES: usize = 128;
 
 /// The advance of a character before another one, in font units.
 #[derive(Clone, Copy, Debug)]
@@ -97,10 +99,20 @@ struct Entry {
     used: u64,
 }
 
+/// Reading the rules of a font costs far more than a layout, so they outlive its tables.
+#[derive(Debug)]
+struct RulesEntry {
+    face: cosmic::fontdb::ID,
+    features: Vec<([u8; 4], u32)>,
+    rules: Arc<FontRules>,
+    used: u64,
+}
+
 /// The tables of a [`TextSystem`], which clears them when its fonts change.
 #[derive(Debug, Default)]
 pub(crate) struct SimpleFaces {
     entries: Vec<Entry>,
+    rules: Vec<RulesEntry>,
     clock: u64,
     chars: Vec<Char>,
 }
@@ -108,6 +120,37 @@ pub(crate) struct SimpleFaces {
 impl SimpleFaces {
     pub(super) fn face_count(&self) -> usize {
         self.entries.len()
+    }
+    pub(super) fn rules(&self) -> Vec<Arc<FontRules>> {
+        self.rules.iter().map(|e| e.rules.clone()).collect()
+    }
+}
+impl SimpleFaces {
+    fn rules_of(
+        &mut self,
+        font: &cosmic::Font,
+        (face, face_index): (cosmic::fontdb::ID, u32),
+        features: &[([u8; 4], u32)],
+    ) -> Arc<FontRules> {
+        let used = self.clock;
+        let mut entries = self.rules.iter_mut();
+        if let Some(entry) = entries.find(|e| e.face == face && e.features == features) {
+            entry.used = used;
+            return entry.rules.clone();
+        }
+        let rules = Arc::new(FontRules::new(font, face_index, features));
+        if self.rules.len() == MAX_RULES
+            && let Some((oldest, _)) = self.rules.iter().enumerate().min_by_key(|(_, e)| e.used)
+        {
+            self.rules.swap_remove(oldest);
+        }
+        self.rules.push(RulesEntry {
+            face,
+            features: features.into(),
+            rules: rules.clone(),
+            used,
+        });
+        rules
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -266,13 +309,9 @@ impl Face {
         let glyph = span.words.first()?.glyphs.first()?.clone();
         let font = system.backend.get_font(glyph.font_id, glyph.font_weight)?;
         let face_index = system.backend.db().face(glyph.font_id)?.index;
-        let shared = system.simple.entries.iter().find_map(|entry| {
-            let face = entry.face.as_ref()?;
-            (face.font.id.face == glyph.font_id && entry.request.features == style.features)
-                .then(|| face.rules.clone())
-        });
-        let rules =
-            shared.unwrap_or_else(|| Arc::new(FontRules::new(&font, face_index, &style.features)));
+        let rules = system
+            .simple
+            .rules_of(&font, (glyph.font_id, face_index), &style.features);
         Some(Self {
             units_per_em: f32::from(font.metrics().units_per_em),
             ascent: glyph.ascent,

@@ -117,9 +117,11 @@ A font can have rules over several characters, such as the ligature `ffi`, or a 
 rises between digits. rxui-draw reads these rules from the font and sends each word with
 such characters to the shaper. Fonts with Apple's `morx`, `mort` or `kerx` tables, such as
 Menlo and Helvetica Neue, send every word. Coding fonts with many ligatures send words with
-operators. See [the measurements](performance/text.md#short-labels).
+operators. See [the measurements](performance/text.md#short-labels). Reading the rules has a
+work limit, so a hostile font cannot block. A font past the limit also sends every word.
 
-Up to 32 styles have a table at a time. Loading a font empties them all.
+Up to 32 styles have a table at a time, and rxui-draw keeps the rules of 128 pairs of face
+and features. Loading a font empties both.
 
 ## Limits
 

@@ -407,6 +407,30 @@ fn faces_with_a_table_are_limited() {
 }
 
 #[test]
+fn hostile_fonts_do_not_block() {
+    // Each glyph turns into the next one, through 60,000 glyphs.
+    let single = [1, 0, 1, 8, 1, 6, 1, 2, 1, 1, 60_000, 0];
+    let chain = font_with(&[(b"GSUB", layout_table(b"liga", &single))]);
+    // The same 30,000 ligatures, 30,000 times.
+    let many = 30_000;
+    let mut ligature = vec![4, 0, many];
+    ligature.extend((0..many).map(|_| 6 + 2 * many));
+    ligature.extend([1, 8 + 2 + 2 * many + 6, 1, 8, many]);
+    ligature.extend((0..many).map(|_| 2 + 2 * many));
+    ligature.extend([1, 2, glyph('b'), 1, 1, glyph('a')]);
+    let repeated = font_with(&[(b"GSUB", layout_table(b"liga", &ligature))]);
+    for font in [&chain, &repeated] {
+        let rules = rules(font);
+        assert!((' '..='~').all(|c| rules.blocks(char_index(c).unwrap())));
+    }
+    let (mut system, family) = load(&chain);
+    let style = TextStyle::new().family(&*family);
+    let ([full, fast], simple) = both(&mut system, "abc", &style, |_| {});
+    assert_eq!(full, fast);
+    assert!(simple);
+}
+
+#[test]
 fn monospace_text_uses_the_font_of_cosmic_text() {
     // Both lack `é` but can compose it. The first is narrower and also lacks `~`, so only
     // the second stands for the generic family.
@@ -442,6 +466,26 @@ fn monospace_text_uses_the_font_of_cosmic_text() {
         assert_eq!(full, fast, "{text}");
         assert_eq!(simple, expected, "{text}");
     }
+}
+
+#[test]
+fn rules_outlive_the_tables_of_a_style() {
+    let (mut system, family) = load(SOURCE_SANS);
+    let mut use_features = |range: std::ops::Range<u32>| {
+        for value in range {
+            let style = TextStyle::new().family(&*family).feature(*b"kern", value);
+            let mut buffer = TextBuffer::new();
+            buffer.set_text("label", style).unwrap();
+            buffer.layout(&mut system).unwrap();
+        }
+        (system.simple.face_count(), system.simple.rules())
+    };
+    let (faces, first) = use_features(0..40);
+    assert_eq!((faces, first.len()), (32, 40));
+    let (_, second) = use_features(0..40);
+    assert!(first.iter().zip(&second).all(|(a, b)| Arc::ptr_eq(a, b)));
+    let (faces, rules) = use_features(0..200);
+    assert_eq!((faces, rules.len()), (32, 128));
 }
 
 #[test]
