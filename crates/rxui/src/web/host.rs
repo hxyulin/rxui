@@ -25,8 +25,8 @@ use std::{
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
     AddEventListenerOptions, ClipboardEvent, CssStyleDeclaration, Event, EventTarget,
-    HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver, WheelEvent,
-    Window, console, js_sys,
+    HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver,
+    WebGl2RenderingContext, WebGlContextAttributes, WheelEvent, Window, console,
 };
 
 /// Longest run of task results before frames and input get their turn, as natively.
@@ -87,7 +87,7 @@ pub enum WebError {
     NoWindow,
     /// No `<canvas>` element has this id.
     MissingCanvas(String),
-    /// The browser does not expose WebGPU (`navigator.gpu`).
+    /// The browser has no WebGPU adapter and, with the `webgl` feature, no WebGL2 either.
     WebGpuUnavailable,
     /// The surface, adapter or device could not be created.
     Graphics(rxui_draw::Error),
@@ -111,7 +111,11 @@ impl fmt::Display for WebError {
         match self {
             Self::NoWindow => f.write_str("no browser window"),
             Self::MissingCanvas(id) => write!(f, "no <canvas> element with id {id:?}"),
-            Self::WebGpuUnavailable => f.write_str("this browser does not expose WebGPU"),
+            Self::WebGpuUnavailable => f.write_str(if cfg!(feature = "webgl") {
+                "this browser has neither WebGPU nor WebGL2"
+            } else {
+                "this browser has no WebGPU"
+            }),
             Self::Graphics(error) => write!(f, "graphics setup failed: {error}"),
             Self::Frame(error) => write!(f, "{error}"),
             Self::Ui(error) => write!(f, "{error}"),
@@ -230,14 +234,15 @@ impl WebCanvas {
         self.theme = Some(theme);
         self
     }
-    /// Creates the WebGPU surface, mounts the view from `root` and schedules the
+    /// Creates the WebGPU surface, or a WebGL2 one where the `webgl` feature is on and the
+    /// browser has no WebGPU, mounts the view from `root` and schedules the
     /// first frame. Dropping the returned handle removes the listeners and
     /// restores the canvas attributes the host changed. A failed mount does the
     /// same before it returns.
     ///
     /// # Errors
     ///
-    /// Fails when the canvas or WebGPU is missing, the device cannot be created,
+    /// Fails when the canvas or graphics support is missing, the device cannot be created,
     /// a font is invalid or the root view cannot be mounted.
     pub async fn mount<T: View>(
         self,
@@ -249,13 +254,24 @@ impl WebCanvas {
             .and_then(|document| document.get_element_by_id(&self.id))
             .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
             .ok_or_else(|| WebError::MissingCanvas(self.id.clone()))?;
-        let gpu = js_sys::Reflect::get(&window.navigator(), &"gpu".into())?;
-        if gpu.is_undefined() || gpu.is_null() {
-            return Err(WebError::WebGpuUnavailable);
-        }
         // The capacity of one merges wakes that arrive before the host has run.
         let (signal, signals) = async_channel::bounded(1);
-        let gpu = Gpu::new(&canvas, &self.fonts, &signal).await?;
+        let mut backend = wgpu::Backends::BROWSER_WEBGPU;
+        let mut gpu = Gpu::new(backend, &canvas, &self.fonts, &signal).await;
+        // `navigator.gpu` can exist without an adapter, as in Chrome on many Linux systems,
+        // and an adapter can refuse a device.
+        if let Err(WebError::Graphics(
+            error @ (rxui_draw::Error::Adapter(_) | rxui_draw::Error::Device(_)),
+        )) = &gpu
+        {
+            if cfg!(feature = "webgl") {
+                backend = wgpu::Backends::GL;
+                gpu = Gpu::new(backend, &canvas, &self.fonts, &signal).await;
+            } else if matches!(error, rxui_draw::Error::Adapter(_)) {
+                return Err(WebError::WebGpuUnavailable);
+            }
+        }
+        let gpu = gpu?;
         let mut runtime = Runtime::new();
         let wake = {
             let signal = signal.clone();
@@ -312,6 +328,9 @@ impl WebCanvas {
             claimed: RefCell::new(Claimed::default()),
             signal,
             fonts: self.fonts,
+            backend,
+            context_lost: Cell::new(false),
+            parked: Cell::new(false),
             recovering: Cell::new(false),
             recovery: RefCell::default(),
         });
@@ -450,11 +469,33 @@ struct Host {
     signal: async_channel::Sender<()>,
     /// Registered again with the painter of a new device.
     fonts: Vec<Arc<[u8]>>,
+    /// Chosen at mount. The canvas cannot change to another one, so a new device keeps it.
+    backend: wgpu::Backends,
+    /// The browser took the WebGL2 context away and has not given it back.
+    context_lost: Cell<bool>,
+    /// Recovery has stopped until the browser gives the context back.
+    parked: Cell<bool>,
     recovering: Cell<bool>,
     recovery: RefCell<Recovery>,
     /// `performance.now()` at mount; the origin of the frame clock.
     started: f64,
     mac: bool,
+}
+
+/// Creates the WebGL2 context that wgpu then finds on the canvas. wgpu itself would ask for
+/// one with alpha, through which the page shows, and panics on one that is lost.
+fn claim_webgl(canvas: &HtmlCanvasElement) -> Result<(), WebError> {
+    let attributes = WebGlContextAttributes::new();
+    attributes.set_alpha(false);
+    attributes.set_antialias(false);
+    let context = canvas
+        .get_context_with_context_options("webgl2", &attributes)?
+        .ok_or(WebError::WebGpuUnavailable)?
+        .unchecked_into::<WebGl2RenderingContext>();
+    if context.is_context_lost() {
+        return Err(WebError::Dom("the WebGL2 context is lost".into()));
+    }
+    Ok(())
 }
 
 /// Everything that belongs to one graphics device.
@@ -466,18 +507,33 @@ struct Gpu {
 impl Gpu {
     /// `signal` wakes the host when the device is lost.
     async fn new(
+        backend: wgpu::Backends,
         canvas: &HtmlCanvasElement,
         fonts: &[Arc<[u8]>],
         signal: &async_channel::Sender<()>,
     ) -> Result<Self, WebError> {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = backend;
+        let instance = wgpu::Instance::new(descriptor);
+        let surface = wgpu::SurfaceTarget::Canvas(canvas.clone());
         // Zero-sized targets are suspended; the first frame applies the real size
         // once the device limit is known.
-        let (graphics, target) = GraphicsContext::with_surface(
-            wgpu::SurfaceTarget::Canvas(canvas.clone()),
-            SurfaceOptions::new(0, 0),
-        )
-        .await
-        .map_err(WebError::Graphics)?;
+        let options = SurfaceOptions::new(0, 0);
+        let (graphics, target) = if backend == wgpu::Backends::GL {
+            claim_webgl(canvas)?;
+            GraphicsContext::with_surface_instance(&instance, surface, options)
+                .await
+                .map_err(WebError::Graphics)?
+        } else {
+            // The device comes first: if there is none, the canvas is still free for WebGL2.
+            let graphics = GraphicsContext::request(&instance, None)
+                .await
+                .map_err(WebError::Graphics)?;
+            let target = graphics
+                .create_surface(surface, options)
+                .map_err(WebError::Graphics)?;
+            (graphics, target)
+        };
         let signal = signal.clone();
         graphics.set_device_lost_callback(move |_, _| {
             let _ = signal.try_send(());
@@ -596,6 +652,23 @@ impl Host {
                 }
             })?;
         }
+        // wgpu does not report a lost WebGL2 context. A WebGPU canvas never gets these events.
+        self.on(&self.canvas, "webglcontextlost", |host, event| {
+            // Otherwise the browser never gives the context back.
+            event.prevent_default();
+            host.context_lost.set(true);
+            if let Ok(mut state) = host.state.try_borrow_mut() {
+                state.surface_lost = true;
+            }
+            // Now, because how long the device has drawn sets the wait.
+            host.recover();
+        })?;
+        self.on(&self.canvas, "webglcontextrestored", |host, _| {
+            host.context_lost.set(false);
+            if host.parked.take() {
+                host.retry_gpu(Duration::ZERO);
+            }
+        })?;
         for name in FIELD_KEYS {
             self.on_field(name, move |host, event| {
                 if let Err(error) = host.event(name, event) {
@@ -723,20 +796,30 @@ impl Host {
             .map(|at| Duration::from_secs_f64((self.elapsed_ms() - at).max(0.) / 1000.));
         drop(state);
         let mut recovery = self.recovery.borrow_mut();
-        let mut wait = recovery.next(drew);
+        let wait = recovery.next(drew);
         if !wait.is_zero() && recovery.report() {
             report(&"the graphics device was lost again, so the next attempts wait longer");
         }
         drop(recovery);
+        self.retry_gpu(wait);
+    }
+    /// Tries for a new device after `wait`, and again until there is one.
+    fn retry_gpu(&self, mut wait: Duration) {
         let weak = self.this.clone();
         wasm_bindgen_futures::spawn_local(async move {
             loop {
                 sleep(wait).await;
                 let Some(host) = weak.upgrade() else { return };
+                if host.context_lost.get() {
+                    // Nothing works before `webglcontextrestored`, which goes on from here.
+                    host.parked.set(true);
+                    return;
+                }
                 let (canvas, fonts) = (host.canvas.clone(), host.fonts.clone());
+                let backend = host.backend;
                 let signal = host.signal.clone();
                 drop(host);
-                let gpu = Gpu::new(&canvas, &fonts, &signal).await;
+                let gpu = Gpu::new(backend, &canvas, &fonts, &signal).await;
                 let Some(host) = weak.upgrade() else { return };
                 match gpu {
                     // No callback runs across an await, so nothing else borrows the state.

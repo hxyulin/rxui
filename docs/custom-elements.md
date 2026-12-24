@@ -262,8 +262,6 @@ call `trace.draw(&mut paint, bounds, style)`. `style` is a `PolylineDraw`; give 
   origin first if a clock or counter exceeds 2^53.
 - Call `Trace::reset` after editing samples in place.
 - Dashes are not supported. Draw the few segments of a dashed line with `draw_lines`.
-- Preparation fails on devices without storage buffers in vertex shaders, such as
-  WebGL2.
 
 Axes, legends, units, cursors and hit testing stay in the application. The
 [dashboard measurements](performance/dashboard.md#how-to-draw-chart-lines) compare

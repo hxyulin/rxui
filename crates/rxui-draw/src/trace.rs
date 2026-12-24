@@ -106,8 +106,7 @@ impl Trace {
     /// Brings retained points up to date with `source` and `view`, before painting.
     ///
     /// Reads only new samples while the view stays near the retained points. An empty
-    /// or unrepresentable view draws nothing. Fails if the device cannot read storage
-    /// buffers in vertex shaders, which WebGL2 and OpenGL ES 3.0 devices cannot.
+    /// or unrepresentable view draws nothing.
     pub fn prepare(
         &mut self,
         painter: &mut Painter,

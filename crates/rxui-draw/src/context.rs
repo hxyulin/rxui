@@ -79,11 +79,12 @@ pub struct GraphicsContext {
     pub(crate) submission_lock: std::sync::Arc<std::sync::Mutex<()>>,
     pub(crate) upload_pool: crate::uploads::UploadPool,
     writes_in_place: bool,
+    data_textures: bool,
+    pub(crate) gl: bool,
     device_lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) rounded_clip_capacity: usize,
     pub(crate) no_clip_stack: std::sync::Arc<std::sync::OnceLock<wgpu::BindGroup>>,
     pub(crate) clip_layout: std::sync::Arc<std::sync::OnceLock<wgpu::BindGroupLayout>>,
-    no_clip: std::sync::Arc<std::sync::OnceLock<wgpu::Buffer>>,
 }
 
 impl GraphicsContext {
@@ -108,18 +109,24 @@ impl GraphicsContext {
         self.writes_in_place
     }
 
-    /// Immutable per-draw record that disables rounded clipping, shared by renderers.
-    pub(crate) fn no_clip(&self) -> &wgpu::Buffer {
-        self.no_clip.get_or_init(|| {
-            use wgpu::util::DeviceExt;
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("RXUI drawing disabled clip"),
-                    contents: bytemuck::bytes_of(&crate::clip::DISABLED),
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
-        })
+    /// Whether shaders read arrays from textures, because they cannot read storage buffers.
+    pub(crate) fn data_textures(&self) -> bool {
+        self.data_textures
     }
+
+    /// Whether drawing keeps to what WebGL2 and OpenGL ES 3.0 can do. There a vertex buffer
+    /// cannot repeat one record for every instance, a buffer with indices holds nothing
+    /// else, and shaders cannot gather texels.
+    pub(crate) fn gl(&self) -> bool {
+        self.gl
+    }
+
+    /// Stride of a vertex buffer that holds one `size`-byte record for a whole draw; see
+    /// [`crate::RenderPass::bind_draw_record`].
+    pub(crate) fn draw_record_stride(&self, size: u64) -> u64 {
+        if self.gl { size } else { 0 }
+    }
+
     /// Whether managed resources can be shared between these contexts.
     /// Native contexts compare instance and device. Device-only imports share
     /// resources through cloned contexts; independent imports are conservatively distinct.
@@ -154,6 +161,10 @@ impl GraphicsContext {
     /// Presenting with native GLES requires [`Self::with_surface_instance`] with a display
     /// handle. Passing an owned handle such as `Arc<Window>` allows a `'static` target.
     /// Passing a borrowed window ties the target's lifetime to that borrow.
+    ///
+    /// In a browser this uses WebGPU. To fall back to WebGL2 with the `webgl` feature, pass
+    /// [`Self::with_surface_instance`] an instance from
+    /// [`wgpu::util::new_instance_with_webgpu_detection`].
     ///
     /// # Errors
     ///
@@ -353,10 +364,18 @@ impl GraphicsContext {
         if adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu {
             required_features |= adapter.features() & wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
         }
+        // WebGL2 has less than the default limits.
+        let webgl = cfg!(target_arch = "wasm32") && adapter.get_info().backend == wgpu::Backend::Gl;
+        let required_limits = if webgl {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default()
+        };
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("RXUI drawing device"),
                 required_features,
+                required_limits,
                 // The default reserves blocks for games: 254 MB for a window with one button
                 // on an Intel GPU.
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
@@ -409,6 +428,8 @@ impl GraphicsContext {
         Self {
             rounded_clip_capacity,
             writes_in_place: writes_in_place(&device),
+            data_textures: data_textures(&device, Some(&adapter)),
+            gl: is_gl(&device),
             events,
             instance: Some(instance),
             adapter: Some(adapter),
@@ -416,7 +437,6 @@ impl GraphicsContext {
             queue,
             upload_pool: Default::default(),
             submission_lock: Default::default(),
-            no_clip: Default::default(),
             device_lost,
             no_clip_stack: Default::default(),
             clip_layout: Default::default(),
@@ -429,6 +449,8 @@ impl GraphicsContext {
         Self {
             rounded_clip_capacity: crate::clip::capacity(&device.limits()),
             writes_in_place: writes_in_place(device),
+            data_textures: data_textures(device, None),
+            gl: is_gl(device),
             events: Default::default(),
             instance: None,
             adapter: None,
@@ -436,7 +458,6 @@ impl GraphicsContext {
             queue: queue.clone(),
             upload_pool: Default::default(),
             submission_lock: Default::default(),
-            no_clip: Default::default(),
             device_lost: Default::default(),
             no_clip_stack: Default::default(),
             clip_layout: Default::default(),
@@ -542,6 +563,16 @@ impl GraphicsContext {
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
     }
+}
+
+fn is_gl(device: &wgpu::Device) -> bool {
+    device.adapter_info().backend == wgpu::Backend::Gl
+}
+
+fn data_textures(device: &wgpu::Device, adapter: Option<&wgpu::Adapter>) -> bool {
+    let storage = wgpu::DownlevelFlags::VERTEX_STORAGE | wgpu::DownlevelFlags::FRAGMENT_STORAGE;
+    device.limits().max_storage_buffers_per_shader_stage == 0
+        || adapter.is_some_and(|a| !a.get_downlevel_capabilities().flags.contains(storage))
 }
 
 fn writes_in_place(device: &wgpu::Device) -> bool {

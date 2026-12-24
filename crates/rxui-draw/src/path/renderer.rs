@@ -9,12 +9,13 @@ use crate::{
     geometry_pool::{Geometry, GeometryPool},
 };
 
-// Vertices followed by indices in one buffer.
+// Vertices followed by indices in one buffer. WebGL needs a buffer for each.
 #[derive(Debug)]
 struct Storage {
     geometry: Geometry,
-    index_offset: u64,
-    index_end: u64,
+    separate_indices: Option<Geometry>,
+    vertex_end: u64,
+    indices: std::ops::Range<u64>,
 }
 
 /// Immutable device-bound fill or stroke geometry, shared by cheap clones.
@@ -175,6 +176,7 @@ pub struct PathRenderer {
     pipelines: crate::pipelines::Pipelines,
     tessellators: geometry::Tessellators,
     geometry_pool: Arc<Mutex<GeometryPool>>,
+    index_pool: Arc<Mutex<GeometryPool>>,
     parameters: Vec<Parameters>,
     page_capacity: usize,
 }
@@ -209,7 +211,6 @@ impl PathRenderer {
                     wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4]
                         .to_vec(),
             },
-            crate::clip::layout(8),
         ];
         let material = graphics.create_material(
             options.mesh(
@@ -237,6 +238,7 @@ impl PathRenderer {
             pipelines: Default::default(),
             tessellators: Default::default(),
             geometry_pool: Default::default(),
+            index_pool: Default::default(),
             parameters: Vec::new(),
             page_capacity: (graphics.device().limits().max_buffer_size / 64).clamp(1, 1024)
                 as usize,
@@ -270,17 +272,26 @@ impl PathRenderer {
                 self.tessellators.recycle(geometry);
                 return Err(Error::PathTooLarge);
             }
-            let (buffer, _) = GeometryPool::upload(
-                &self.geometry_pool,
-                &self.graphics,
-                "RXUI drawing prepared path",
-                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
-                &[vertex_bytes, index_bytes],
-            );
-            Some(Arc::new(Storage {
-                geometry: buffer,
-                index_offset,
-                index_end,
+            let upload = |pool, usage, parts: &[&[u8]]| {
+                let label = "RXUI drawing prepared path";
+                GeometryPool::upload(pool, &self.graphics, label, usage, parts).0
+            };
+            let (vertex, index) = (wgpu::BufferUsages::VERTEX, wgpu::BufferUsages::INDEX);
+            Some(Arc::new(if self.graphics.gl() {
+                Storage {
+                    geometry: upload(&self.geometry_pool, vertex, &[vertex_bytes]),
+                    separate_indices: Some(upload(&self.index_pool, index, &[index_bytes])),
+                    vertex_end: index_offset,
+                    indices: 0..index_bytes.len() as u64,
+                }
+            } else {
+                let parts = [vertex_bytes, index_bytes];
+                Storage {
+                    geometry: upload(&self.geometry_pool, vertex | index, &parts),
+                    separate_indices: None,
+                    vertex_end: index_offset,
+                    indices: index_offset..index_end,
+                }
             }))
         };
         let prepared = PreparedPath {
@@ -316,7 +327,7 @@ impl PathRenderer {
                 .device()
                 .limits()
                 .max_inter_stage_shader_variables
-                < 5
+                < 3
             {
                 return Err(Error::UnsupportedBrushLimits);
             }
@@ -563,11 +574,14 @@ fn record(
     }
     // The lease keeps a recycled buffer out of reuse until this recording completes.
     pass.retain_resource_ref(&storage.geometry.lease);
-    let buffer = &storage.geometry.buffer;
-    pass.set_vertex_buffer(0, buffer, 0..storage.index_offset);
+    let indices = storage.separate_indices.as_ref();
+    if let Some(indices) = indices {
+        pass.retain_resource_ref(&indices.lease);
+    }
+    pass.set_vertex_buffer(0, &storage.geometry.buffer, 0..storage.vertex_end);
     pass.set_index_buffer(
-        buffer,
-        storage.index_offset..storage.index_end,
+        &indices.unwrap_or(&storage.geometry).buffer,
+        storage.indices.clone(),
         wgpu::IndexFormat::Uint32,
     );
     let count = if hard {
@@ -575,7 +589,6 @@ fn record(
     } else {
         path.indices
     };
-    pass.bind_clip(2);
     pass.bind_rounded_clips();
     for chunk in parameters.chunks(capacity) {
         let first = pass.bind_instances(1, bytemuck::cast_slice(chunk), 64);

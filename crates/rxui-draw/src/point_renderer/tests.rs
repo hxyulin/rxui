@@ -24,7 +24,7 @@ fn read(g: &GraphicsContext, points: &PointBuffer) -> Vec<Option<[f32; 2]>> {
         mapped_at_creation: false,
     });
     let mut e = g.device().create_command_encoder(&Default::default());
-    e.copy_buffer_to_buffer(points.as_wgpu(), 0, &b, 0, points.buffer_bytes());
+    e.copy_buffer_to_buffer(points.as_wgpu().unwrap(), 0, &b, 0, points.buffer_bytes());
     let i = g.queue().submit([e.finish()]);
     let (tx, rx) = std::sync::mpsc::channel();
     b.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -508,7 +508,7 @@ fn warm_recording_reuses_resources_and_updates_have_queue_not_snapshot_semantics
         let mut m = MarkerRenderer::new(&g);
         let mut t = target(&g, 1);
         let points = upload(&g, &[[8., 16.], [40., 16.]]);
-        let buffer = points.as_wgpu().clone();
+        let buffer = points.as_wgpu().cloned();
         let group = points.group.clone();
         for _ in 0..4 {
             pixels(&g, &mut t, |f| {
@@ -516,7 +516,7 @@ fn warm_recording_reuses_resources_and_updates_have_queue_not_snapshot_semantics
                 r.draw(&mut p, &points, hard()).unwrap();
                 m.draw(&mut p, &points, MarkerDraw::default()).unwrap();
             });
-            assert_eq!(points.as_wgpu(), &buffer);
+            assert_eq!(points.as_wgpu(), buffer.as_ref());
             assert_eq!(points.group, group);
             assert_eq!(r.inner.pipelines.len(), 1);
             assert_eq!(m.inner.pipelines.len(), 1);
@@ -574,9 +574,7 @@ fn low_device_limits_and_stencil_policy_fail_before_drawing() {
             .adapter()
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits {
-                    max_storage_buffers_per_shader_stage: 0,
-                    max_storage_buffers_in_vertex_stage: 0,
-                    max_storage_buffers_in_fragment_stage: 0,
+                    max_inter_stage_shader_variables: 3,
                     ..Default::default()
                 },
                 ..Default::default()
@@ -598,8 +596,6 @@ fn low_device_limits_and_stencil_policy_fail_before_drawing() {
             p.prepare(&target(&g, 1).render_format()),
             Err(Error::UnsupportedPointLimits)
         ));
-        let mut painter = crate::Painter::new(&g);
-        painter.prepare(&target(&g, 1).render_format()).unwrap();
         let (device, queue) = base
             .adapter()
             .request_device(&wgpu::DeviceDescriptor {

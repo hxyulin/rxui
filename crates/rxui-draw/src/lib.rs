@@ -20,6 +20,7 @@ mod attachments;
 mod brush;
 mod clip;
 mod context;
+mod data_texture;
 mod depth_stencil;
 mod drawing;
 mod error;
@@ -111,3 +112,5 @@ pub use wgpu;
 
 #[cfg(test)]
 mod api_tests;
+#[cfg(test)]
+mod downlevel_tests;

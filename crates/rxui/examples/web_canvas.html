@@ -26,15 +26,10 @@
   </head>
   <body>
     <canvas id="rxui"></canvas>
-    <p id="unsupported" hidden>This page needs WebGPU, which this browser does not provide.</p>
+    <p id="unsupported" hidden>This browser cannot draw this page.</p>
     <script type="module">
       import init from "./web_canvas.js";
-      if (navigator.gpu) {
-        await init();
-      } else {
-        document.getElementById("rxui").hidden = true;
-        document.getElementById("unsupported").hidden = false;
-      }
+      await init();
     </script>
   </body>
 </html>

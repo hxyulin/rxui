@@ -1,7 +1,8 @@
 # Browser canvas host
 
 The `web` feature adds `rxui::web`, a host that mounts one view on an existing
-`<canvas>` and draws it with WebGPU. The host accepts pointer and keyboard input
+`<canvas>` and draws it with WebGPU, or with [WebGL2](#browsers-without-webgpu) where
+you ask for that. The host accepts pointer and keyboard input
 and draws frames on demand. The feature compiles on every target, but `WebCanvas`, `WebApp` and
 `WebError` exist only on `wasm32`.
 
@@ -171,24 +172,59 @@ cp crates/rxui/examples/web_canvas.html target/web_canvas/index.html
 python3 -m http.server --directory target/web_canvas --bind 127.0.0.1 8000
 ```
 
-Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled. For the `portable` example,
-build and convert `portable` instead and add `--out-name web_canvas` to `wasm-bindgen`, because
-the page loads that name.
+Open `http://127.0.0.1:8000/` in a browser with WebGPU enabled. Build with
+`--features webgl` instead of `--features web` for browsers without it. For the `portable`
+example, build and convert `portable` instead and add `--out-name web_canvas` to
+`wasm-bindgen`, because the page loads that name.
 For deployment outside localhost, serve the page over HTTPS.
 
 The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,
 `codegen-units = 1` and `opt-level = "s"` in the release profile and run `wasm-opt -Os`
-on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the example was 5.2 MB. Avoid
-`strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm features. See
+on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the example
+was 5.2 MB. Avoid `strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm
+features. See
 [build time and binary size](performance/build.md#browser).
+
+## Browsers without WebGPU
+
+```toml
+[dependencies]
+rxui = { version = "0.2", features = ["webgl"] }
+```
+
+The `webgl` feature includes `web` and adds WebGL2. At mount the host asks the browser for
+a WebGPU device. It uses WebGL2 only if there is none, which also covers browsers that
+have `navigator.gpu` but no adapter. The canvas is opaque with both. If neither works,
+`mount` returns `WebError::WebGpuUnavailable` and leaves the canvas without a context.
+
+The download grows, because wgpu then brings its own validation and shader translation.
+In MB for `web_canvas` in the default release profile, after `wasm-bindgen`:
+
+| Features | Size | gzip |
+| --- | --- | --- |
+| `web` | 5.53 | 1.79 |
+| `webgl` | 9.56 | 2.95 |
+
+A page with text, boxes, shadows, scrolling under rounded clips, images, paths, gradients,
+a `Trace`, markers, a group with opacity and a framebuffer with MSAA looks the same both
+ways. In Chromium 159 two pixels of 640 × 900 differed, by 1 of 255.
+
+These limits remain with WebGL2:
+
+- Your own shaders cannot use storage buffers, compute or `textureGather`.
+- Your own vertex buffers cannot have a stride of zero, and a buffer with indices cannot
+  hold vertices too.
+- `PointBuffer::as_wgpu` returns `None`, because points are in a texture.
+- A text of more than 42 glyphs uploads 48 bytes for each glyph when it is drawn, instead
+  of 48 bytes for the whole text.
 
 ## What works
 
 | Area | Behavior |
 | --- | --- |
-| Rendering | WebGPU through `rxui-draw`'s managed surface, with an sRGB view of the canvas format. The clear color is the theme background. |
+| Rendering | WebGPU, or WebGL2 with the `webgl` feature, through `rxui-draw`'s managed surface. Colors are sRGB in both. The clear color is the theme background. |
 | Size and scale | The CSS size and `devicePixelRatio` are read each frame. A `ResizeObserver` and the window `resize` event request that frame. The buffer is clamped to the device's texture limit. |
-| Device loss | The host requests a new device, builds its surface and painter again and draws. The view keeps its state and takes input meanwhile. If the browser has no device, or the new one is lost before it has drawn for 5 s, the host tries again after 0.5 s, then waits twice as long each time, up to 30 s. The first of these failures goes to `console.error`. Custom painters start with a new state, as `UiPainter` owns it. |
+| Device loss | The host requests a new device, builds its surface and painter again and draws. The view keeps its state and takes input meanwhile. If the browser has no device, or the new one is lost before it has drawn for 5 s, the host tries again after 0.5 s, then waits twice as long each time, up to 30 s. The first of these failures goes to `console.error`. Custom painters start with a new state, as `UiPainter` owns it. The canvas stays with WebGPU or WebGL2 as chosen at mount. With WebGL2 the host also waits until the browser restores the context; it then deletes the old objects, for which browsers log warnings once. |
 | Redraw on demand | One `requestAnimationFrame` per change. An idle page requests none. Animations request frames until they settle. |
 | Collapsed canvas | A drawing buffer with a zero side draws nothing and routes no pointer, wheel or key input. That includes a nonzero CSS size that rounds to zero device pixels. Blur and pointer cancellation still apply, and a pointer release cancels the gesture without activating anything. The caret blink stops and restarts with the caret shown when the canvas has pixels again. |
 | Timers | One `setTimeout` covers the earliest `Runtime::next_wakeup` and, while the canvas has pixels, the 500 ms caret blink. |
@@ -205,9 +241,9 @@ on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the
 
 ## What is missing
 
-- **Fallback renderer.** There is no WebGL2 or CPU path. Without `navigator.gpu`,
-  `mount` returns `WebError::WebGpuUnavailable` and the page must show its own
-  message, as `web_canvas.html` does.
+- **CPU renderer.** Without WebGPU, and WebGL2 if you enabled it, `mount` returns
+  `WebError::WebGpuUnavailable` and the page must show its own message, as the
+  `web_canvas` example does.
 - **Accessibility.** No DOM mirror or AccessKit web adapter exists, so screen
   readers see an empty canvas.
 - **Windows and native services.** `cx.open_window`, `cx.set_window_theme`, native menus,
@@ -239,6 +275,7 @@ Headless Chromium runs at 60 Hz, and no animation frame came late. An idle page 
 ## Tested browsers
 
 The example has been tried in headless Chromium 156 and in the WebKit 27.2 build of
-Playwright. Composition was tested in Chromium with synthetic events only, and touch with
-emulated taps. Real input methods, Firefox, Safari, phones, and browsers on Windows and Linux
-are untested.
+Playwright. WebGL2 has been tried on macOS in headless Chromium 159 and Firefox 157.
+Firefox logs hints about upload speed there. Composition was tested in Chromium with
+synthetic events only, and touch with emulated taps. Real input methods, Safari, phones, and
+browsers on Windows and Linux are untested.

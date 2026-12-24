@@ -3,7 +3,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt as _;
 
-use crate::{Error, GraphicsContext, Transform2D};
+use crate::{Error, GraphicsContext, Transform2D, data_texture::DataStorage};
 
 /// One gradient stop, using linear RGB and straight alpha.
 ///
@@ -130,12 +130,14 @@ struct Stop {
     position: [f32; 4],
     color: [f32; 4],
 }
+/// A stop fills two texels where stops are in a texture.
+const STOP_TEXELS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 #[derive(Debug)]
 struct Storage {
     group: wgpu::BindGroup,
     // Keep handles for diagnostics; the bind group also retains their GPU storage.
     uniform: wgpu::Buffer,
-    stops: wgpu::Buffer,
+    stops: DataStorage,
 }
 
 /// Immutable device-bound shading shared by paths, shapes, and independent lines.
@@ -151,7 +153,8 @@ struct Storage {
 /// Creation uploads 48 uniform bytes and 32 bytes per stop. Drawing uploads no
 /// stops. Gradient sampling uses binary search over exact stops, rather than a
 /// sampled color ramp. There is no fixed stop-count cap beyond device buffer
-/// limits. Fragment storage-buffer support is required and checked at creation.
+/// limits. Devices whose shaders cannot read storage buffers, such as WebGL2, keep the
+/// stops in a texture instead.
 /// CPU descriptions, stop slices, and renderer lifetimes need not outlive a brush.
 ///
 /// ```no_run
@@ -192,9 +195,11 @@ impl Brush {
         let limits = graphics.device().limits();
         if count > u32::MAX as usize
             || (count as u64).saturating_mul(32)
-                > limits
-                    .max_buffer_size
-                    .min(limits.max_storage_buffer_binding_size)
+                > if graphics.data_textures() {
+                    DataStorage::max_texture_bytes(&limits, STOP_TEXELS)
+                } else {
+                    (limits.max_buffer_size).min(limits.max_storage_buffer_binding_size)
+                }
         {
             return Err(Error::BrushTooLarge);
         }
@@ -209,18 +214,27 @@ impl Brush {
                     contents: bytemuck::bytes_of(&uniform),
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
-        let stop_buffer = graphics
-            .device()
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("RXUI drawing gradient stops"),
+        let label = "RXUI drawing gradient stops";
+        let stop_storage = if graphics.data_textures() {
+            let size = bytes.len() as u64;
+            let storage =
+                DataStorage::Texture(DataStorage::texture(graphics, label, STOP_TEXELS, size));
+            storage.write(graphics.queue(), 0, bytes);
+            storage
+        } else {
+            let descriptor = wgpu::util::BufferInitDescriptor {
+                label: Some(label),
                 contents: bytes,
                 usage: wgpu::BufferUsages::STORAGE,
-            });
+            };
+            DataStorage::Buffer(graphics.device().create_buffer_init(&descriptor))
+        };
+        let mut view = None;
         let group = graphics
             .device()
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("RXUI drawing brush"),
-                layout: &layout(graphics.device()),
+                layout: &layout(graphics),
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -228,7 +242,7 @@ impl Brush {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: stop_buffer.as_entire_binding(),
+                        resource: stop_storage.binding(&mut view, bytes.len() as u64),
                     },
                 ],
             });
@@ -243,7 +257,7 @@ impl Brush {
             storage: Arc::new(Storage {
                 group,
                 uniform: uniform_buffer,
-                stops: stop_buffer,
+                stops: stop_storage,
             }),
             uniform,
             max_color,
@@ -385,7 +399,7 @@ fn encode(options: BrushOptions<'_>) -> Result<(Uniform, Vec<Stop>), Error> {
                 GradientSpread::Repeat => 1,
                 GradientSpread::Reflect => 2,
             },
-            0,
+            stops.len() as u32,
             0,
         ],
     };
@@ -406,24 +420,19 @@ fn encode(options: BrushOptions<'_>) -> Result<(Uniform, Vec<Stop>), Error> {
 
 pub(crate) fn check_support(graphics: &GraphicsContext) -> Result<(), Error> {
     let l = graphics.device().limits();
-    if !graphics
-        .adapter()
-        .get_downlevel_capabilities()
-        .flags
-        .contains(wgpu::DownlevelFlags::FRAGMENT_STORAGE)
-        || l.max_bind_groups < 1
+    if l.max_bind_groups < 1
         || l.max_bindings_per_bind_group < 2
         || l.max_uniform_buffers_per_shader_stage < 1
-        || l.max_storage_buffers_per_shader_stage < 1
         || l.max_uniform_buffer_binding_size < 48
-        || l.max_storage_buffer_binding_size < 32
+        || !graphics.data_textures() && l.max_storage_buffer_binding_size < 32
         || l.max_buffer_size < 48
     {
         return Err(Error::UnsupportedBrushLimits);
     }
     Ok(())
 }
-pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+pub(crate) fn layout(graphics: &GraphicsContext) -> wgpu::BindGroupLayout {
+    let device = graphics.device();
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("RXUI drawing brush layout"),
         entries: &[
@@ -440,11 +449,11 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(32),
-                },
+                ty: crate::data_texture::binding_type(
+                    graphics,
+                    32,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                ),
                 count: None,
             },
         ],
@@ -453,8 +462,13 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 
 // Reuse the exact geometry/coverage shader functions, with separate brush entry
 // points and layouts. The ordinary solid shader and instance records stay intact.
-pub(crate) fn shader(base: &str, entry_points: &str) -> String {
-    format!("{base}\n{}\n{entry_points}", include_str!("brush.wgsl"))
+pub(crate) fn shader(graphics: &GraphicsContext, base: &str, entry_points: &str) -> String {
+    let stops = if graphics.data_textures() {
+        include_str!("brush_texture.wgsl")
+    } else {
+        include_str!("brush_storage.wgsl")
+    };
+    [base, include_str!("brush.wgsl"), stops, entry_points].join("\n")
 }
 
 pub(crate) fn material(
@@ -469,7 +483,7 @@ pub(crate) fn material(
         .device()
         .create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("RXUI drawing brush shading"),
-            source: wgpu::ShaderSource::Wgsl(shader(base, entries).into()),
+            source: wgpu::ShaderSource::Wgsl(shader(graphics, base, entries).into()),
         });
     let options = crate::PipelineOptions {
         blend: original.blend,
@@ -482,7 +496,7 @@ pub(crate) fn material(
                 .vertex_layouts(layouts)
                 .bind_group_layouts(&crate::clip::layouts(
                     graphics,
-                    Some(&layout(graphics.device())),
+                    Some(&layout(graphics)),
                     &graphics.rounded_clip_layout(),
                 ))
                 .entry_points(

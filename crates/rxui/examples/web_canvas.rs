@@ -1,10 +1,10 @@
-//! Browser canvas example: standard controls drawn with WebGPU on one `<canvas>`.
+//! Browser canvas example: standard controls drawn on one `<canvas>`.
 //! Click or use Tab and Enter, drag the slider, scroll the list and type in the field.
 //! Build and serve it with the commands in `docs/web.md`; the page is `web_canvas.html`.
 
 #[cfg(target_arch = "wasm32")]
 mod app {
-    use rxui::{prelude::*, web::WebCanvas};
+    use rxui::{AppContext, prelude::*, web::WebCanvas};
     use std::time::Duration;
 
     struct Demo {
@@ -17,6 +17,25 @@ mod app {
         report: String,
         loading: Option<Task>,
     }
+    impl Demo {
+        fn new(cx: &mut AppContext<'_>) -> Entity<Self> {
+            // The view follows the browser until someone uses the check box.
+            let dark = cx
+                .system_preferences()
+                .is_ok_and(|p| p.color_scheme == Some(ColorScheme::Dark));
+            cx.new(|_| Self {
+                count: 0,
+                level: 0.4,
+                locked: false,
+                dark,
+                name: "browser".into(),
+                selected: None,
+                report: "Nothing loaded".into(),
+                loading: None,
+            })
+        }
+    }
+
     impl View for Demo {
         fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
             let meter = cx.animate(
@@ -135,24 +154,27 @@ mod app {
     pub fn start() {
         rxui::web::log_panics();
         // The browser exposes no system fonts to WebAssembly, so the page ships one.
-        WebCanvas::new("rxui")
-            .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice())
-            .spawn(|cx| {
-                // The view follows the browser until someone uses the check box.
-                let dark = cx
-                    .system_preferences()
-                    .is_ok_and(|p| p.color_scheme == Some(ColorScheme::Dark));
-                cx.new(|_| Demo {
-                    count: 0,
-                    level: 0.4,
-                    locked: false,
-                    dark,
-                    name: "browser".into(),
-                    selected: None,
-                    report: "Nothing loaded".into(),
-                    loading: None,
-                })
-            });
+        let canvas = WebCanvas::new("rxui")
+            .font(include_bytes!("../tests/fonts/SourceSans3-Regular.otf").as_slice());
+        wasm_bindgen_futures::spawn_local(async {
+            match canvas.mount(Demo::new).await {
+                Ok(app) => app.forget(),
+                Err(error) => {
+                    web_sys::console::error_1(&error.to_string().into());
+                    show_unsupported();
+                }
+            }
+        });
+    }
+
+    /// Replaces the canvas with the message of the page.
+    fn show_unsupported() {
+        let document = web_sys::window().and_then(|window| window.document());
+        let element = |id| document.as_ref()?.get_element_by_id(id);
+        if let (Some(canvas), Some(message)) = (element("rxui"), element("unsupported")) {
+            canvas.remove();
+            let _ = message.remove_attribute("hidden");
+        }
     }
 }
 

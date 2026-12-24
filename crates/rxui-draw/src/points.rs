@@ -1,4 +1,4 @@
-use crate::{Error, GraphicsContext};
+use crate::{Error, GraphicsContext, data_texture::DataStorage};
 use bytemuck::{Pod, Zeroable};
 
 const GAP: u32 = 0x7fc0_0001;
@@ -91,7 +91,7 @@ pub struct PointAppend {
 #[derive(Debug)]
 pub struct PointBuffer {
     pub(crate) graphics: GraphicsContext,
-    buffer: wgpu::Buffer,
+    storage: DataStorage,
     pub(crate) group: wgpu::BindGroup,
     pub(crate) extent: [f64; 2],
     pub(crate) head: usize,
@@ -122,20 +122,23 @@ impl PointBuffer {
     pub fn uploaded_bytes(&self) -> u64 {
         self.uploaded
     }
-    /// Number of queue buffer writes. Wrapped updates use at most two writes.
+    /// Number of queue writes. Wrapped updates use at most two writes.
     pub fn write_count(&self) -> u64 {
         self.writes
     }
-    /// Allocated sample storage bytes (eight per capacity slot).
+    /// Allocated sample storage bytes: eight per capacity slot, and the rest of the last
+    /// row where samples are in a texture.
     pub fn buffer_bytes(&self) -> u64 {
-        self.buffer.size()
+        self.storage.size()
     }
     /// Borrows raw STORAGE/COPY_DST/COPY_SRC storage for interoperability/readback.
     /// Layout is eight-byte XY f32 pairs with the explicit gap bit pattern.
     /// Raw writes bypass finite/bounds checks and logical-length tracking; the
     /// application must preserve those contracts. Draw ranges still use logical indices.
-    pub fn as_wgpu(&self) -> &wgpu::Buffer {
-        &self.buffer
+    /// `None` on devices whose shaders cannot read storage buffers, such as WebGL2, where
+    /// samples are in a texture.
+    pub fn as_wgpu(&self) -> Option<&wgpu::Buffer> {
+        self.storage.as_buffer()
     }
     /// Physical index of the oldest sample, for raw interoperability.
     pub fn physical_start(&self) -> usize {
@@ -213,15 +216,15 @@ impl PointBuffer {
             return;
         }
         let split = points.len().min(self.capacity - physical);
-        self.graphics.queue().write_buffer(
-            &self.buffer,
+        self.storage.write(
+            self.graphics.queue(),
             (physical * 8) as u64,
             bytemuck::cast_slice(&points[..split]),
         );
         self.writes = self.writes.saturating_add(1);
         if split < points.len() {
-            self.graphics.queue().write_buffer(
-                &self.buffer,
+            self.storage.write(
+                self.graphics.queue(),
                 0,
                 bytemuck::cast_slice(&points[split..]),
             );
@@ -242,35 +245,27 @@ impl PointBuffer {
         if options.capacity == 0 {
             return Err(Error::InvalidPointCapacity);
         }
-        if options.capacity > u32::MAX as usize / 64
-            || bytes as u64
-                > limits
-                    .max_buffer_size
-                    .min(limits.max_storage_buffer_binding_size)
+        if options.capacity > u32::MAX as usize / 64 || bytes as u64 > max_bytes(graphics, &limits)
         {
             return Err(Error::PointBufferTooLarge);
         }
-        let buffer = graphics.device().create_buffer(&wgpu::BufferDescriptor {
-            label: Some("RXUI drawing point samples"),
-            size: bytes as u64,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let group = graphics
-            .device()
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("RXUI drawing point samples"),
-                layout: &layout(graphics.device()),
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buffer.as_entire_binding(),
-                }],
-            });
+        let label = "RXUI drawing point samples";
+        let storage = if graphics.data_textures() {
+            DataStorage::Texture(DataStorage::texture(graphics, label, TEXELS, bytes as u64))
+        } else {
+            DataStorage::Buffer(graphics.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes as u64,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }))
+        };
+        let group = bind(graphics, label, &storage, bytes as u64);
         Ok(Self {
             graphics: graphics.clone(),
-            buffer,
+            storage,
             group,
             extent: [0.; 2],
             head: 0,
@@ -300,14 +295,8 @@ pub(crate) fn validate(points: &[Point2D]) -> Result<[f64; 2], Error> {
 }
 pub(crate) fn check_support(graphics: &GraphicsContext) -> Result<(), Error> {
     let l = graphics.device().limits();
-    if !graphics
-        .adapter()
-        .get_downlevel_capabilities()
-        .flags
-        .contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
-        || l.max_storage_buffers_per_shader_stage < 1
-        || l.max_bind_groups < 1
-        || l.max_storage_buffer_binding_size < 8
+    if l.max_bind_groups < 1
+        || !graphics.data_textures() && l.max_storage_buffer_binding_size < 8
         || l.max_buffer_size < 80
         || l.max_vertex_attributes < 5
         || l.max_vertex_buffers < 1
@@ -318,17 +307,47 @@ pub(crate) fn check_support(graphics: &GraphicsContext) -> Result<(), Error> {
     }
     Ok(())
 }
-pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+/// Points as bits, because a texture of floats may not keep those of a gap.
+pub(crate) const TEXELS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+/// Most bytes of points that a shader can read at once.
+pub(crate) fn max_bytes(graphics: &GraphicsContext, limits: &wgpu::Limits) -> u64 {
+    if graphics.data_textures() {
+        DataStorage::max_texture_bytes(limits, TEXELS)
+    } else {
+        (limits.max_buffer_size).min(limits.max_storage_buffer_binding_size)
+    }
+}
+pub(crate) fn shader(graphics: &GraphicsContext) -> String {
+    let points = if graphics.data_textures() {
+        include_str!("points_texture.wgsl")
+    } else {
+        include_str!("points_storage.wgsl")
+    };
+    crate::clip::shader(graphics, &[points, include_str!("points.wgsl")].concat())
+}
+pub(crate) fn bind(
+    graphics: &GraphicsContext,
+    label: &'static str,
+    storage: &DataStorage,
+    size: u64,
+) -> wgpu::BindGroup {
+    (graphics.device()).create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout: &layout(graphics),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: storage.binding(&mut None, size),
+        }],
+    })
+}
+pub(crate) fn layout(graphics: &GraphicsContext) -> wgpu::BindGroupLayout {
+    let ty = crate::data_texture::binding_type(graphics, 8, wgpu::TextureSampleType::Uint);
+    (graphics.device()).create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("RXUI drawing point layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
             visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(8),
-            },
+            ty,
             count: None,
         }],
     })
