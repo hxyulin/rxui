@@ -209,9 +209,9 @@ pub(crate) struct ElementData {
     pub(crate) input: Option<Box<crate::input::InputProperties>>,
 }
 thread_local! {
-    /// Blank data of replaced descriptions. A view describes about as many elements as it
+    /// Blank elements from replaced descriptions. A view describes about as many elements as it
     /// replaces, so the next description needs no allocation.
-    static SPARE: RefCell<Vec<Box<ElementData>>> = const { RefCell::new(Vec::new()) };
+    static SPARE: RefCell<Vec<Element>> = const { RefCell::new(Vec::new()) };
 }
 impl ElementData {
     fn new(kind: ElementKind) -> Self {
@@ -258,7 +258,7 @@ impl ElementData {
         let _ = SPARE.try_with(|spare| {
             let mut spare = spare.borrow_mut();
             if spare.len() < LIMIT {
-                spare.push(self);
+                spare.push(Element(self));
             }
         });
     }
@@ -454,13 +454,12 @@ impl<T: View> IntoElement for Entity<T> {
 impl Element {
     pub(crate) fn new(kind: ElementKind) -> Self {
         let spare = SPARE.try_with(|spare| spare.borrow_mut().pop());
-        Self(match spare {
-            Ok(Some(mut data)) => {
-                data.kind = kind;
-                data
-            }
-            _ => Box::new(ElementData::new(kind)),
-        })
+        if let Ok(Some(mut element)) = spare {
+            element.0.kind = kind;
+            element
+        } else {
+            Self(Box::new(ElementData::new(kind)))
+        }
     }
     fn control_defaults(&mut self, input: bool) {
         let theme = Theme::default();
