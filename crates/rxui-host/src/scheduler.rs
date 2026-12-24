@@ -46,6 +46,14 @@ impl<M> Messages<M> {
 /// Longest wait for a display tick. A display that is off or detached never ticks.
 const TICK_TIMEOUT: Duration = Duration::from_millis(50);
 
+/// Taking a free image needs less time than this. Longer means that all were in use.
+const QUEUE_WAIT: Duration = Duration::from_micros(250);
+/// Consecutive waits that show a full queue rather than one slow frame.
+const FULL_QUEUE_FRAMES: u8 = 3;
+/// Shortest time between two skipped refreshes. It doubles each time, because waits
+/// that come back have another cause and skipping would only make motion uneven.
+const DRAIN_PAUSE: Duration = Duration::from_secs(1);
+
 /// Pure per-window scheduling state. Native requests are emitted by the driver.
 pub(crate) struct Schedule {
     pub(crate) mode: RedrawMode,
@@ -58,6 +66,10 @@ pub(crate) struct Schedule {
     pub(super) recoveries: u32,
     /// Start of the last frame, while the next one waits for a display tick.
     held: Option<Instant>,
+    /// Consecutive frames that waited for a presentation image.
+    waits: u8,
+    /// Last refresh skipped to drain the queue, and the pause before the next one.
+    drained: Option<(Instant, Duration)>,
 }
 impl Default for Schedule {
     fn default() -> Self {
@@ -71,6 +83,8 @@ impl Default for Schedule {
             blocked: false,
             recoveries: 0,
             held: None,
+            waits: 0,
+            drained: None,
         }
     }
 }
@@ -147,6 +161,14 @@ impl Schedule {
     pub(crate) fn hold(&mut self, started: Instant) {
         self.held = Some(started);
     }
+    /// Records how long a frame waited for its presentation image.
+    pub(crate) fn acquired(&mut self, wait: Duration) {
+        if wait < QUEUE_WAIT {
+            self.waits = 0;
+        } else {
+            self.waits = self.waits.saturating_add(1);
+        }
+    }
     pub(crate) fn release(&mut self) {
         self.held = None;
     }
@@ -155,12 +177,30 @@ impl Schedule {
     /// A frame that started between ticks can be shown at the same refresh as one
     /// started at the next tick. The second would then queue behind it, and so would
     /// every later frame, so a tick that follows a start too closely is skipped.
+    ///
+    /// A frame that the system shows late leaves the same backlog. It keeps the queue
+    /// full, so one tick is skipped then.
     pub(crate) fn tick(&mut self, now: Instant, interval: Duration) -> bool {
         let Some(started) = self.held else {
             return false;
         };
         if now.saturating_duration_since(started) < interval * 3 / 4 {
             return true;
+        }
+        if !self.dirty {
+            self.drained = None;
+        } else if self.waits >= FULL_QUEUE_FRAMES {
+            let pause = match self.drained {
+                None => Some(DRAIN_PAUSE),
+                Some((at, pause)) => {
+                    (now.saturating_duration_since(at) >= pause).then(|| pause.saturating_mul(2))
+                }
+            };
+            if let Some(pause) = pause {
+                self.drained = Some((now, pause));
+                self.waits = 0;
+                return true;
+            }
         }
         self.held = None;
         // Nothing to draw: the next change starts a frame at once.

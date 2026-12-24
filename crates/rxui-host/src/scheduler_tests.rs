@@ -207,3 +207,41 @@ fn a_silent_display_delays_a_frame_but_never_stops_it() {
     s.availability_changed();
     assert!(s.request_native(timeout, true));
 }
+#[test]
+fn a_full_queue_skips_a_tick_now_and_ever_more_rarely() {
+    let (short, long) = (Duration::from_micros(100), Duration::from_micros(500));
+    let start = Instant::now();
+    let mut s = Schedule::default();
+    s.mode = RedrawMode::Continuous;
+    draw(&mut s, start);
+    let mut refresh = 0;
+    let mut skipped = |s: &mut Schedule, frames: u32, wait| {
+        let mut skips = Vec::new();
+        for _ in 0..frames {
+            refresh += 1;
+            let now = start + REFRESH * refresh;
+            assert!(s.tick(now, REFRESH));
+            if s.request_native(now, true) {
+                s.begin_redraw();
+                s.submitted();
+                s.hold(now);
+                s.acquired(wait);
+            } else {
+                skips.push(refresh);
+            }
+        }
+        skips
+    };
+    // One slow frame changes nothing, and a drained queue needs no second skip.
+    assert!(skipped(&mut s, 1, long).is_empty());
+    assert!(skipped(&mut s, 9, short).is_empty());
+    assert!(skipped(&mut s, 3, long).is_empty());
+    assert_eq!(skipped(&mut s, 200, short), [14]);
+    // Waits that a skip does not end are left alone for 1, 2 and 4 seconds.
+    let mut s = Schedule::default();
+    s.mode = RedrawMode::Continuous;
+    draw(&mut s, start);
+    let skips = skipped(&mut s, 1000, long);
+    let gaps: Vec<_> = skips.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(gaps, [125, 250, 500]);
+}

@@ -745,8 +745,11 @@ impl<H: Handler> Driver<'_, H> {
         let w = self.state.windows.get_mut(&id).expect("ready window");
         let device = w.context.graphics().device().clone();
         let mut acquired_at = None;
+        let mut wait = Duration::ZERO;
+        let acquiring = Instant::now();
         let outcome = check_frame_gpu_errors(&device, id, || match w.context.info_and_frame() {
             Ok((info, mut frame)) => {
+                wait = acquiring.elapsed();
                 acquired_at = trace_start.map(|_| Instant::now());
                 let rendered = {
                     profiling::scope!("rxui_host::render");
@@ -826,6 +829,7 @@ impl<H: Handler> Driver<'_, H> {
                 window.schedule.submitted();
                 if let Some(display) = &window.display {
                     window.schedule.hold(started);
+                    window.schedule.acquired(wait);
                     display.set_running(true);
                 }
                 window.presented = true;
