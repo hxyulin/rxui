@@ -161,6 +161,8 @@ mod input;
 // Only the connection in `native` needs them, and a feature cannot ask for two others.
 #[cfg(all(feature = "devtools", unix, not(feature = "native")))]
 use {rustix as _, serde as _, serde_json as _};
+#[cfg(feature = "layout")]
+mod anchors;
 #[cfg(feature = "devtools")]
 mod inspector_panel;
 #[cfg(feature = "layout")]
@@ -208,6 +210,8 @@ mod virtual_rows;
 pub use accessibility::{AccessKitStats, AccessKitTree};
 #[cfg(feature = "accessibility")]
 pub use accesskit;
+#[cfg(feature = "layout")]
+pub use anchors::{AnchorBounds, AnchorHandle};
 pub use animation::{Animated, Easing, Interpolate, Spring, ThemeMotion, Transition};
 #[cfg(feature = "layout")]
 pub use appearance::{ColorScheme, SystemPreferences, ThemeMode, ThemeSet};
@@ -290,8 +294,7 @@ pub use native::{
 pub use native::{FileDropEvent, WindowGeometry, WindowInput, WindowInputResult};
 #[cfg(feature = "layout")]
 pub use overlay::{
-    AnchorHandle, DismissEvent, DismissReason, Overlay, OverlayAnchor, PopoverPlacement, modal,
-    popover,
+    DismissEvent, DismissReason, Overlay, OverlayAnchor, PopoverPlacement, modal, popover,
 };
 #[cfg(feature = "rendering")]
 pub use painting::{ComposedUi, ImageStats, LayerStats, UiPainter};

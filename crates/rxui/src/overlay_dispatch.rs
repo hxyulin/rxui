@@ -1,5 +1,8 @@
 use super::*;
-use crate::{DismissEvent, DismissReason, OverlayAnchor, PopoverPlacement, overlay::Properties};
+use crate::{
+    AnchorBounds, AnchorHandle, DismissEvent, DismissReason, OverlayAnchor, PopoverPlacement,
+    overlay::Properties,
+};
 #[derive(Default)]
 pub(super) struct State {
     nodes: IdSet<ElementId>,
@@ -119,6 +122,26 @@ impl Ui {
                 .is_some_and(|h| h.id() == handle.id())
         })
     }
+    pub(crate) fn anchor_nodes(
+        &self,
+    ) -> impl Iterator<Item = (usize, (AnchorHandle, Option<AnchorBounds>))> {
+        let nodes = self.overlays.iter().flat_map(|s| &s.nodes);
+        nodes.filter_map(|id| {
+            let node = self.nodes.get(id)?;
+            let handle = node.element.input.as_ref()?.anchor.clone()?;
+            let bounds = Self::unclipped(node).map(|visible| AnchorBounds {
+                full: node.bounds,
+                visible,
+            });
+            Some((handle.id(), (handle, bounds)))
+        })
+    }
+    /// The part of a node that shows, if any.
+    fn unclipped(node: &super::Node) -> Option<Bounds> {
+        let clipped = node.bounds.intersection(node.clip_bounds);
+        (node.visible && !node.inert && clipped.width > 0. && clipped.height > 0.)
+            .then_some(clipped)
+    }
     /// Visible anchor border bounds in this prepared Ui only. A completely clipped,
     /// hidden, inert, missing or foreign-window anchor has no current geometry.
     pub fn anchor_bounds(&self, handle: &crate::AnchorHandle) -> Option<Bounds> {
@@ -128,9 +151,7 @@ impl Ui {
     }
     fn anchor_geometry(&self, handle: &crate::AnchorHandle) -> Option<Bounds> {
         let node = &self.nodes[&self.anchor_node(handle)?];
-        let clipped = node.bounds.intersection(node.clip_bounds);
-        (node.visible && !node.inert && clipped.width > 0. && clipped.height > 0.)
-            .then_some(node.bounds)
+        Self::unclipped(node).map(|_| node.bounds)
     }
     /// Window bounds an overlay is placed against, unless they are unavailable.
     pub(super) fn anchor_rect(&self, anchor: &OverlayAnchor) -> Option<Bounds> {

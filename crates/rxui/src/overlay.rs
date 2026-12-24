@@ -18,26 +18,8 @@
 //! }
 //! ```
 use crate::*;
-use std::{cell::Cell, fmt, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
-/// Cloneable geometry reference bound with Element::anchor_handle. Bind once per
-/// Ui; sharing a handle across windows preserves independent anchor geometry.
-#[derive(Clone, Default)]
-pub struct AnchorHandle(Rc<()>);
-impl fmt::Debug for AnchorHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AnchorHandle").finish_non_exhaustive()
-    }
-}
-impl AnchorHandle {
-    /// Creates an unbound anchor.
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub(crate) fn id(&self) -> usize {
-        Rc::as_ptr(&self.0) as usize
-    }
-}
 /// Source of popover placement, in logical window coordinates.
 #[derive(Clone, Debug)]
 pub enum OverlayAnchor {

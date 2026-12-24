@@ -1037,6 +1037,7 @@ pub struct Ui {
     input: input_dispatch::State,
     text_client: text_client_dispatch::State,
     pub(crate) scrolling: Option<Box<crate::scrolling::Scrolling>>,
+    pub(crate) anchors: Option<Box<crate::anchors::Anchors>>,
     runtime: std::rc::Weak<crate::runtime::RuntimeInner>,
     hovered: Option<ElementId>,
     pressed: Option<ElementId>,
@@ -1124,6 +1125,7 @@ impl Ui {
             input: input_dispatch::State::default(),
             text_client: text_client_dispatch::State::default(),
             scrolling: None,
+            anchors: None,
             runtime: std::rc::Rc::downgrade(&runtime.inner),
             hovered: None,
             pressed: None,
@@ -1204,7 +1206,6 @@ impl Ui {
     pub fn needs_composition(&self) -> bool {
         self.opacity_count != 0 || self.motion_layers()
     }
-    #[cfg(feature = "rendering")]
     pub(crate) fn tree_id(&self) -> u64 {
         self.tree
     }
@@ -1387,6 +1388,8 @@ impl Ui {
                 measurement_work = !refining_viewports.is_empty();
                 refining_viewports = self.measure_virtual_rows(runtime)?;
                 measurement_work |= !refining_viewports.is_empty();
+                // Refined rows can move an anchor, so this does not count as unrelated.
+                self.publish_anchors(runtime);
                 Ok::<_, UiError>(())
             })();
             if let Err(error) = post {
@@ -3341,7 +3344,9 @@ impl Ui {
         )?;
         self.refresh_overlay_bounds([width, height])?;
         if let Some(inner) = self.runtime.upgrade() {
-            self.publish_scroll(&Runtime { inner })?;
+            let runtime = Runtime { inner };
+            self.publish_scroll(&runtime)?;
+            self.publish_anchors(&runtime);
         }
         Ok(())
     }

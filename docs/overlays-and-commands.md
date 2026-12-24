@@ -237,6 +237,40 @@ Combine it with `.autofocus(false)` for a completion list that opens while the u
 types. `.surface(|surface| ...)` changes the element that holds the content, for example
 to give it the ListBox role or a listener.
 
+## Reading where an element is
+
+`handle.bounds(cx)` tells a view or listener where the element with that `AnchorHandle`
+is, for drawing in relation to it: an insertion line while dragging, a connector between
+two nodes, or a spotlight in a guided tour.
+
+```rust
+struct Spotlight { target: AnchorHandle }
+impl View for Spotlight {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        // Fills the window, so window coordinates are its own.
+        let frame = self.target.bounds(cx).map(|b| {
+            column()
+                .absolute()
+                .left(b.visible.x)
+                .top(b.visible.y)
+                .size(b.visible.width, b.visible.height)
+                .border(2., ThemeColor::Accent)
+        });
+        stack().fill_width().fill_height().children(frame)
+    }
+}
+```
+
+`full` is the whole border box and `visible` the part that no scroll area hides, both in
+logical window coordinates. If the reading view is not at the window's origin, give its
+root an anchor as well and subtract that position. There are no bounds before the first
+layout, or while the element is removed, hidden, inert or scrolled out of view.
+
+The view is evaluated again when the bounds change, in the same frame. That includes every
+scroll step, so read them in a small view of its own. The result must not move the element,
+or preparation fails with `UiError::UnstableControlLayout`. Popovers and hover cards follow
+their anchor without an evaluation. Prefer them for menus and help.
+
 ## Focus and modal boundaries
 
 Opening acquires the first eligible surface descendant, with the surface itself

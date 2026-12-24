@@ -75,6 +75,9 @@ version may contain breaking changes. The independently versioned
 - `ThemeColor::Scrim` and `ThemeColor::RaisedBorder` for the backdrop of dialogs and the
   outline of popovers, menus and dialogs. The presets look as before.
 - `Dock::min_size` returns the smallest size that fits every pane.
+- `AnchorHandle::bounds` tells a view or listener where an element is, and evaluates the
+  view again when that changes. See
+  [reading where an element is](docs/overlays-and-commands.md#reading-where-an-element-is).
 - `Listener::new` creates a listener without a component, and `Listener::map` converts
   its events, so a crate can build controls from functions.
 - `Overlay::passive` leaves the window behind a popover interactive, and

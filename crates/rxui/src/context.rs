@@ -31,6 +31,10 @@ pub trait ReadContext: sealed::Sealed {
     #[doc(hidden)]
     #[cfg(feature = "layout")]
     fn track_scroll(&self, _handle: &crate::ScrollHandle, _reads: crate::scrolling::ScrollRead) {}
+    /// Internal tracking of anchor geometry reads.
+    #[doc(hidden)]
+    #[cfg(feature = "layout")]
+    fn track_anchor(&self, _handle: &crate::AnchorHandle, _seen: Option<crate::AnchorBounds>) {}
 }
 
 /// Application mutation capability, valid during Runtime::update or effect flush.
@@ -359,6 +363,8 @@ pub struct ViewContext<'a, T: 'static> {
     pub(crate) dependencies: RefCell<HashSet<EntityId>>,
     #[cfg(feature = "layout")]
     scroll_dependencies: RefCell<crate::scrolling::ScrollDependencies>,
+    #[cfg(feature = "layout")]
+    anchor_dependencies: RefCell<crate::anchors::AnchorDependencies>,
     wakeup: Cell<Option<std::time::Duration>>,
     committed: bool,
     mount_hook: RefCell<Option<crate::runtime::LifecycleHook>>,
@@ -375,6 +381,13 @@ impl<T> ReadContext for ViewContext<'_, T> {
         match reads.iter_mut().find(|(h, _)| h.id() == handle.id()) {
             Some((_, old)) => *old = read.max(*old),
             None => reads.push((handle.clone(), read)),
+        }
+    }
+    #[cfg(feature = "layout")]
+    fn track_anchor(&self, handle: &crate::AnchorHandle, seen: Option<crate::AnchorBounds>) {
+        let mut reads = self.anchor_dependencies.borrow_mut();
+        if reads.iter().all(|(h, _)| h.id() != handle.id()) {
+            reads.push((handle.clone(), seen));
         }
     }
     fn validate(&self, entity: EntityId) -> Result<(), AccessError> {
@@ -402,6 +415,8 @@ impl<'a, T> ViewContext<'a, T> {
             dependencies: RefCell::new(dependencies),
             #[cfg(feature = "layout")]
             scroll_dependencies: RefCell::new(Vec::new()),
+            #[cfg(feature = "layout")]
+            anchor_dependencies: RefCell::new(Vec::new()),
             wakeup: Cell::new(None),
             committed: false,
             mount_hook: RefCell::new(None),
@@ -678,8 +693,12 @@ impl<'a, T> ViewContext<'a, T> {
         let next = std::mem::take(self.dependencies.get_mut());
         self.runtime.commit_dependencies(self.id, next);
         #[cfg(feature = "layout")]
-        self.runtime
-            .commit_scroll_reads(self.id, std::mem::take(self.scroll_dependencies.get_mut()));
+        {
+            let scrolls = std::mem::take(self.scroll_dependencies.get_mut());
+            self.runtime.commit_scroll_reads(self.id, scrolls);
+            let anchors = std::mem::take(self.anchor_dependencies.get_mut());
+            self.runtime.commit_anchor_reads(self.id, anchors);
+        }
         let mut wakeups = self.runtime.wakeups.borrow_mut();
         if let Some(deadline) = self.wakeup.get() {
             wakeups.insert(self.id, deadline);

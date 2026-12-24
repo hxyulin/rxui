@@ -43,6 +43,8 @@ pub(crate) struct MountRecord {
     pub(crate) scratch: HashSet<EntityId>,
     #[cfg(feature = "layout")]
     scroll_reads: Option<Box<crate::scrolling::ScrollReads>>,
+    #[cfg(feature = "layout")]
+    anchor_reads: Option<Box<crate::anchors::AnchorReads>>,
     dirty: bool,
     pub(crate) motion_read: bool,
     evaluating: bool,
@@ -657,6 +659,8 @@ impl RuntimeInner {
                 scratch: HashSet::new(),
                 #[cfg(feature = "layout")]
                 scroll_reads: None,
+                #[cfg(feature = "layout")]
+                anchor_reads: None,
                 dirty: true,
                 motion_read: false,
                 evaluating: false,
@@ -768,6 +772,24 @@ impl RuntimeInner {
                 .get_mut(&mount)
                 .expect("evaluating mount")
                 .scroll_reads = Some(Box::new(reads));
+        }
+    }
+    #[cfg(feature = "layout")]
+    pub(crate) fn commit_anchor_reads(
+        &self,
+        mount: MountId,
+        handles: crate::anchors::AnchorDependencies,
+    ) {
+        let set = |reads| {
+            let mut state = self.state.borrow_mut();
+            let record = state.mounts.get_mut(&mount).expect("evaluating mount");
+            std::mem::replace(&mut record.anchor_reads, reads)
+        };
+        // Dropping the old reads unregisters this mount, so it comes first.
+        drop(set(None));
+        if !handles.is_empty() {
+            let reads = crate::anchors::AnchorReads::new(mount, handles);
+            set(Some(Box::new(reads)));
         }
     }
     pub(crate) fn commit_dependencies(&self, mount: MountId, next: HashSet<EntityId>) {
