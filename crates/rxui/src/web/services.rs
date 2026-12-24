@@ -2,6 +2,7 @@
 use super::theme::Themes;
 use crate::{AppContext, ApplicationError, SystemPreferences, Theme, ThemeMode, ThemeSet};
 use std::{cell::RefCell, rc::Rc};
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Clipboard, js_sys};
 
@@ -59,7 +60,11 @@ impl Services {
 const NO_TEXT: &str = "it has no text";
 
 fn refused(error: wasm_bindgen::JsValue) -> ApplicationError {
-    ApplicationError::Clipboard(format!("{error:?}").into())
+    let message = match error.dyn_ref::<js_sys::Error>() {
+        Some(error) => String::from(error.message()),
+        None => format!("{error:?}"),
+    };
+    ApplicationError::Clipboard(message.into())
 }
 /// `navigator.clipboard`, which pages outside HTTPS and localhost do not have.
 fn clipboard() -> Result<Clipboard, ApplicationError> {
