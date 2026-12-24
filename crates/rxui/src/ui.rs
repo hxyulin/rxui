@@ -1643,8 +1643,12 @@ impl Ui {
         self.prepare_toolbars()?;
         let mut laid_out = self.layout_stale_roots(root, viewport, all, measurer)?;
         let mut pass = laid_out;
-        // Each pass settles at least the outermost of nested viewports.
-        while pass.any() && (self.update_overflow_bars()? | self.fit_toolbars()?) {
+        // Each pass settles at least the outermost of nested viewports and toolbars. The
+        // bound keeps sizes that depend on each other from repeating layout forever.
+        for _ in 0..=self.overflow_bars.len() + self.toolbars.len() {
+            if !pass.any() || !(self.update_overflow_bars()? | self.fit_toolbars()?) {
+                break;
+            }
             pass = self.layout_stale_roots(root, viewport, false, measurer)?;
             laid_out.root |= pass.root;
             laid_out.overlay |= pass.overlay;

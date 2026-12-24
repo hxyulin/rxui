@@ -291,3 +291,43 @@ fn a_vertical_toolbar_overflows_too() {
     let [more, after] = ["more", "after"].map(|k| t.element(k).unwrap().unwrap().bounds);
     assert!(more.y + more.height <= after.y);
 }
+
+/// A dock with a toolbar in each pane, in boxes that take the size of their content.
+struct Shrinking(ScrollbarStyle);
+impl View for Shrinking {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let mut tree = DockTree::from_panels(["a"]).unwrap();
+        let group = tree.group_for(&"a".into()).unwrap();
+        let half = SplitPosition::Fraction(0.5);
+        tree.split(group, DockSide::Right, "b", half).unwrap();
+        let tools = |name: &str| {
+            let items = (0..6).map(|i| button(format!("Item {i}")));
+            let tools = toolbar().key(name).children(items).overflow_menu(cx);
+            row()
+                .child(
+                    column().child(
+                        row()
+                            .layout(|s| s.flex_wrap = taffy::style::FlexWrap::Wrap)
+                            .child(tools),
+                    ),
+                )
+                .child(label("Beside"))
+        };
+        let (a, b) = (tools("a"), tools("b"));
+        let mut content = [Some(a), Some(b)].into_iter();
+        dock(&tree, |_| {
+            dock_panel("Panel", content.next().unwrap().unwrap())
+        })
+        .scrollbar_style(self.0)
+    }
+}
+#[test]
+fn toolbars_that_size_their_own_parent_still_finish_layout() {
+    for style in [ScrollbarStyle::Classic, ScrollbarStyle::Overlay] {
+        let mut test = TestUi::with_measure([600, 200], Shrinking(style), Measure).unwrap();
+        for size in (90..600).step_by(3) {
+            test.resize([size, 90 + size % 40]);
+            test.settle().unwrap();
+        }
+    }
+}
