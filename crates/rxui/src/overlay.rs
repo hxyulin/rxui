@@ -254,7 +254,7 @@ impl Overlay {
     /// Receives controlled dismissal proposals. Without a listener outside presses
     /// and Escape still stay within the overlay but do not remove it.
     pub fn on_dismiss(mut self, listener: Listener<DismissEvent>) -> Self {
-        self.props.dismiss = Some(listener);
+        Listener::append(&mut self.props.dismiss, listener);
         self
     }
     /// Preferred alignment relative to an anchor.

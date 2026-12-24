@@ -209,7 +209,7 @@ impl<'a> ListView<'a> {
     }
     /// Receives selection proposals.
     pub fn on_change(mut self, listener: Listener<ListSelectionEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Fixed logical height.

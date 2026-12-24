@@ -309,7 +309,7 @@ impl<'a> Combobox<'a> {
     }
     /// Receives query proposals as the user edits the input.
     pub fn on_query(mut self, listener: Listener<QueryEvent>) -> Self {
-        self.on_query = Some(listener);
+        Listener::append(&mut self.on_query, listener);
         self
     }
     /// Sets `count` items, describing item `index` with `item`. The closure may
@@ -326,7 +326,7 @@ impl<'a> Combobox<'a> {
     }
     /// Receives the chosen item's index. A popover closes when an item is chosen.
     pub fn on_choose(mut self, listener: Listener<ChooseEvent>) -> Self {
-        self.on_choose = Some(listener);
+        Listener::append(&mut self.on_choose, listener);
         self
     }
     /// Shows the results below the input in normal flow instead of in a

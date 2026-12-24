@@ -135,12 +135,12 @@ impl Tabs {
     }
     /// Binds selection proposals to current owner state through cx.listener.
     pub fn on_select(mut self, listener: Listener<TabSelectEvent>) -> Self {
-        self.select = Some(listener);
+        Listener::append(&mut self.select, listener);
         self
     }
     /// Binds close proposals; the callback must update the collection/selection.
     pub fn on_close(mut self, listener: Listener<TabCloseEvent>) -> Self {
-        self.close = Some(listener);
+        Listener::append(&mut self.close, listener);
         self
     }
     /// Chooses whether inactive placements survive selection changes.

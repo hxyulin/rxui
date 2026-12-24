@@ -72,7 +72,7 @@ impl RadioGroup {
     }
     /// Receives selection proposals.
     pub fn on_change(mut self, listener: Listener<ChoiceEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Vertical (default) stacks options; horizontal places them in a row. Both

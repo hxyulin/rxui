@@ -114,7 +114,7 @@ impl Slider {
     /// Receives value proposals. Without a listener the slider is read-only but
     /// still focusable.
     pub fn on_change(mut self, listener: Listener<SliderEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Disables input and removes the slider from Tab traversal.

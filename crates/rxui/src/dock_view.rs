@@ -249,14 +249,14 @@ impl Dock {
     /// Receives proposals to transfer into another surface in the same Ui.
     /// The source application validates and accepts with DockWorkspace::transfer.
     pub fn on_transfer(mut self, listener: Listener<crate::DockTransferEvent>) -> Self {
-        self.props.transfer = Some(listener);
+        Listener::append(&mut self.props.transfer, listener);
         self
     }
     /// Receives release-time proposals outside visible dock surfaces.
     /// Requires a surface binding. The application decides whether to create a
     /// window; position is in source-window logical coordinates.
     pub fn on_detach(mut self, listener: Listener<crate::DockDetachEvent>) -> Self {
-        self.props.detach = Some(listener);
+        Listener::append(&mut self.props.detach, listener);
         self
     }
     /// Filters proposed drops using application policy before accepting a target.
@@ -267,13 +267,13 @@ impl Dock {
     /// Receives secondary-button or keyboard context-menu requests from headers.
     /// The application supplies controlled menu content and open state.
     pub fn on_context_menu(mut self, listener: Listener<DockContextEvent>) -> Self {
-        self.props.context_menu = Some(listener);
+        Listener::append(&mut self.props.context_menu, listener);
         self
     }
     /// Receives controlled selection, close, resize and drop proposals with node identity.
     /// Without a listener, dividers and close controls are read-only/unavailable.
     pub fn on_event(mut self, listener: Listener<DockEvent>) -> Self {
-        self.listener = Some(listener);
+        Listener::append(&mut self.listener, listener);
         self
     }
     /// Policy for inactive panels in every tab group. Cross-group moves/topology

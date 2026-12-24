@@ -154,7 +154,7 @@ impl Select {
     }
     /// Receives selection proposals. Choosing the current option proposes it again.
     pub fn on_change(mut self, listener: Listener<ChoiceEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Muted text shown when no option is selected.

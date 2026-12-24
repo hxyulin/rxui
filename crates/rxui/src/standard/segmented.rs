@@ -91,7 +91,7 @@ impl Segmented {
     }
     /// Receives selection proposals.
     pub fn on_change(mut self, listener: Listener<ChoiceEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Disables every option.

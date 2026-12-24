@@ -398,7 +398,7 @@ impl Split {
     }
     /// Controlled resize listener; no listener makes the divider read-only.
     pub fn on_resize(mut self, listener: Listener<ResizeEvent>) -> Self {
-        self.props.resize = Some(listener);
+        Listener::append(&mut self.props.resize, listener);
         self
     }
 }

@@ -101,8 +101,10 @@ version may contain breaking changes. The independently versioned
   `Ui::entity` is gone: keep a clone of the entity given to `Ui::new`.
   `TestUi::entity` and `WebApp::root` stay. After an edit to a view, a release build
   takes 0.5 instead of 3.8 seconds, or 0.8 instead of 21 with eight types of window.
-- **Breaking:** calling an `Element::on_*` builder again adds a listener instead of
-  replacing the earlier one. They run in the order they were added. See
+- **Breaking:** calling an `on_*` builder of an element or control again adds a listener
+  instead of replacing the earlier one. They run in the order they were added. That
+  includes `Slider`, `Toggle`, `Select`, `Tabs`, `Split`, `Dock`, `Overlay`, `MenuItem`
+  and the other standard controls. See
   [routed listeners](docs/interaction.md#routed-listeners).
 - **Breaking:** calling an `Application` hook builder again adds a hook instead of
   replacing the earlier one, so a plugin can be a function from `Application` to

@@ -253,9 +253,15 @@ impl MenuItem {
         self
     }
     /// Runs `listener` when the item is chosen, after the menu closes. A native menu
-    /// bar runs commands only and shows such an item disabled.
+    /// bar runs commands only and shows such an item disabled. A second call adds a
+    /// listener. On an item that runs a command, the listener takes the command's place.
     pub fn on_click(mut self, listener: Listener<crate::ClickEvent>) -> Self {
-        self.run = Run::Click(listener);
+        let mut click = match self.run {
+            Run::Click(first) => Some(first),
+            Run::Nothing | Run::Live(_) | Run::Action(_) => None,
+        };
+        Listener::append(&mut click, listener);
+        self.run = click.map_or(Run::Nothing, Run::Click);
         self
     }
     /// The command a native menu bar runs for this item.

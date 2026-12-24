@@ -123,7 +123,7 @@ impl Callout {
     /// Adds a close button that sends a [`ClickEvent`] to `listener`. The
     /// application removes the callout.
     pub fn on_dismiss(mut self, listener: Listener<ClickEvent>) -> Self {
-        self.dismiss = Some(listener);
+        Listener::append(&mut self.dismiss, listener);
         self
     }
     /// Stable identity within the parent's sibling scope.
@@ -410,13 +410,13 @@ impl Toasts {
     }
     /// Receives dismissal proposals from timeouts and close buttons.
     pub fn on_dismiss(mut self, listener: Listener<ToastDismiss>) -> Self {
-        self.dismiss = Some(listener);
+        Listener::append(&mut self.dismiss, listener);
         self
     }
     /// Receives presses of a toast's action button. The toast stays until the
     /// application removes it.
     pub fn on_action(mut self, listener: Listener<ToastAction>) -> Self {
-        self.action = Some(listener);
+        Listener::append(&mut self.action, listener);
         self
     }
 }

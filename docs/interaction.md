@@ -62,7 +62,14 @@ application's. They share one event: `stop_propagation()` skips the elements aft
 one but not its other listeners, and `prevent_default()` from any of them counts. The
 event is handled if any listener handled it, and a listener whose component is gone does
 not stop the others. The same holds for `on_click`, `on_change` and `on_submit` of
-buttons and text inputs.
+buttons and text inputs, and for every `on_*` builder of the standard controls, tabs,
+splits, docks, menu items and overlays.
+
+A control's event is a proposal, and no listener returns a decision about it. Each
+listener gets the same proposal, whatever an earlier one did with it. The state that the
+application stores after the last listener counts, so let one listener decide and the
+others only observe. A policy that must return one answer, such as `Dock::drop_policy`,
+is not a listener: setting it again replaces it.
 
 Requests apply after the element's listeners ran. `stop_propagation()` ends the remaining route
 without cancelling the default action. `prevent_default()` cancels that dispatch's

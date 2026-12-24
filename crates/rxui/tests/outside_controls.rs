@@ -156,7 +156,7 @@ fn test() -> Test {
     test.prepare().unwrap();
     test
 }
-fn press(test: &mut Test, key: KeyboardKey) {
+fn press<T: View>(test: &mut TestUi<T, FixedMeasure>, key: KeyboardKey) {
     test.key(KeyEvent {
         key,
         physical_key: Default::default(),
@@ -242,4 +242,61 @@ fn a_roving_group_moves_focus_with_arrows_and_from_a_listener() {
     assert!(focused(&mut test, "back"));
     test.click("back").unwrap();
     assert!(focused(&mut test, "a"));
+}
+
+/// Settings that the application stores and a second listener of each control observes.
+#[derive(Default)]
+struct Settings {
+    volume: f32,
+    wrap: bool,
+    open: bool,
+    log: Vec<&'static str>,
+}
+impl View for Settings {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let log = |line| cx.listener(move |s: &mut Self, _: &(), _| s.log.push(line));
+        let mut root = column()
+            .child(
+                slider(self.volume)
+                    .key("volume")
+                    .range(0., 1.)
+                    .width(100.)
+                    .accessibility_label("Volume")
+                    .on_change(cx.listener(|s, e: &SliderEvent, _| s.volume = e.value))
+                    .on_change(log("volume").map(|_| ())),
+            )
+            .child(
+                checkbox(self.wrap, "Wrap")
+                    .key("wrap")
+                    .on_change(cx.listener(|s, e: &ToggleEvent, _| s.wrap = e.checked))
+                    .on_change(log("wrap").map(|_| ())),
+            );
+        if self.open {
+            root = root.child(
+                modal(button("Inside"))
+                    .key("dialog")
+                    .on_dismiss(cx.listener(|s, _: &DismissEvent, _| s.open = false))
+                    .on_dismiss(log("dismiss").map(|_| ())),
+            );
+        }
+        root
+    }
+}
+
+#[test]
+fn a_second_listener_of_a_control_keeps_the_first() {
+    let mut test = TestUi::with_measure([400, 400], Settings::default(), FixedMeasure).unwrap();
+    test.click("wrap").unwrap();
+    let target = test.element("volume").unwrap().unwrap().id;
+    test.semantic_action(SemanticAction::SetNumericValue { target, value: 0.5 })
+        .unwrap();
+    let settings = test.entity().clone();
+    test.runtime()
+        .update(|cx| settings.update(cx, |s, _| s.open = true));
+    test.prepare().unwrap();
+    press(&mut test, KeyboardKey::Escape);
+    test.read(|s| {
+        assert_eq!((s.volume, s.wrap, s.open), (0.5, true, false));
+        assert_eq!(s.log, ["wrap", "volume", "dismiss"]);
+    });
 }

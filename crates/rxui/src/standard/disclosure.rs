@@ -124,7 +124,7 @@ impl Disclosure {
     }
     /// Receives the proposed expanded state as [`ToggleEvent::checked`].
     pub fn on_toggle(mut self, listener: Listener<ToggleEvent>) -> Self {
-        self.toggle = Some(listener);
+        Listener::append(&mut self.toggle, listener);
         self
     }
     /// Stable identity within the parent's sibling scope.

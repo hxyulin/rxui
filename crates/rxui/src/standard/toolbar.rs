@@ -158,7 +158,7 @@ impl ToggleButton {
     /// Receives the proposed next state. Without a listener the button still
     /// focuses and activates but cannot change.
     pub fn on_change(mut self, listener: Listener<ToggleEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Disables activation and removes the button from Tab traversal. A

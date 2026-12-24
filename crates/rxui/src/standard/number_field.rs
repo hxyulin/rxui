@@ -163,7 +163,7 @@ impl NumberField {
     }
     /// Receives value proposals. Without a listener the field is read-only.
     pub fn on_change(mut self, listener: Listener<NumberEvent>) -> Self {
-        self.change = Some(listener);
+        Listener::append(&mut self.change, listener);
         self
     }
     /// Disables input and removes the field from Tab traversal.

@@ -661,7 +661,7 @@ impl MenuPopover {
     /// runs, or a popover's dismissal reasons. The application closes the menu by
     /// leaving it out.
     pub fn on_dismiss(mut self, listener: Listener<DismissEvent>) -> Self {
-        self.dismiss = Some(listener);
+        Listener::append(&mut self.dismiss, listener);
         self
     }
     /// Preferred alignment, below the anchor by default. It flips and clamps like a
