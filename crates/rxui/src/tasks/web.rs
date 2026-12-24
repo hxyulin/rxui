@@ -2,7 +2,7 @@
 use super::{
     BackgroundFuture, BlockingJob, LocalFuture, LocalTaskExecutor, SpawnError, TaskExecutor,
 };
-use std::time::Duration;
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 use wasm_bindgen::{JsCast, closure::Closure};
 
 /// Polls futures between browser events.
@@ -29,6 +29,12 @@ impl LocalTaskExecutor for PageExecutor {
     }
 }
 
+thread_local! {
+    /// Callbacks of pending timers by handle. A timer that is cleared never calls its
+    /// callback, so [`Timeout`] frees it here.
+    static CALLBACKS: RefCell<HashMap<i32, Closure<dyn FnMut()>>> = RefCell::default();
+}
+
 /// A pending `setTimeout`. It holds no JavaScript value, so a future that waits for it
 /// stays `Send`.
 struct Timeout {
@@ -38,12 +44,18 @@ struct Timeout {
 impl Timeout {
     fn new(ms: i32) -> Self {
         let (sender, fired) = async_channel::bounded::<()>(1);
-        // Dropping the sender ends the wait.
-        let callback = Closure::once_into_js(move || drop(sender));
+        // Closing the channel ends the wait.
+        let callback = Closure::<dyn FnMut()>::new(move || {
+            sender.close();
+        });
         let handle = web_sys::window()
             .expect("rxui::sleep needs a browser window")
-            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), ms)
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                callback.as_ref().unchecked_ref(),
+                ms,
+            )
             .expect("setTimeout accepts a function");
+        CALLBACKS.with_borrow_mut(|callbacks| callbacks.insert(handle, callback));
         Self { handle, fired }
     }
 }
@@ -52,6 +64,8 @@ impl Drop for Timeout {
         if let Some(window) = web_sys::window() {
             window.clear_timeout_with_handle(self.handle);
         }
+        let callback = CALLBACKS.with_borrow_mut(|callbacks| callbacks.remove(&self.handle));
+        drop(callback);
     }
 }
 
