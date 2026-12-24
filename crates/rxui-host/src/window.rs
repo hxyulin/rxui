@@ -32,7 +32,7 @@ impl DeviceLifecycle {
     }
 }
 
-/// Changes from a native event, useful for invalidating an application-owned loop.
+/// What a native event changed in a [`WindowContext`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WindowUpdate {
@@ -50,12 +50,12 @@ impl WindowUpdate {
     }
 }
 
-/// Native window and its recoverable RXUI drawing surface, independent of a runner.
+/// A native window and its surface, for applications with their own event loop.
 ///
-/// GPU resources and requested attachments survive suspension. A surface is
-/// recreated only after resume or loss; resize updates the existing target.
-/// The target is exposed read-only so configuration cannot diverge from recovery
-/// settings. Frame acquisition borrows this context until recording ends.
+/// Device and settings survive suspension. The surface is created again on resume or after
+/// it is lost; a resize updates it. [`Self::target`] is read-only, so change settings with
+/// the methods here. [`Self::begin_frame`] borrows the context until the frame is
+/// finished.
 pub struct WindowContext {
     pub(crate) window: Arc<Window>,
     pub(crate) graphics: GraphicsContext,
@@ -169,7 +169,7 @@ impl WindowContext {
     pub fn settings(&self) -> SurfaceSettings {
         self.settings
     }
-    /// Live target, absent during suspension or failed recreation.
+    /// The surface, or `None` while suspended or after recreating it failed.
     pub fn target(&self) -> Option<&RenderTarget<'static>> {
         self.target.as_ref()
     }
@@ -177,7 +177,7 @@ impl WindowContext {
     pub fn render_format(&self) -> Option<&RenderFormat> {
         self.target.as_ref().map(|_| &self.format)
     }
-    /// Increments on successful surface replacement, not resize or MSAA changes.
+    /// Counts created surfaces, starting at 1. Resizing and MSAA changes do not count.
     pub fn surface_generation(&self) -> u64 {
         self.generation
     }
@@ -437,8 +437,7 @@ impl WindowContext {
     }
 }
 
-/// Immutable window information borrowed independently of its recording frame.
-/// No Arc or attachment-format vector is cloned for a render callback.
+/// A window's state while its frame is recorded.
 #[derive(Clone, Copy)]
 pub struct WindowInfo<'a> {
     window: &'a Window,

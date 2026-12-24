@@ -75,12 +75,11 @@ impl fmt::Display for InvalidWindowMetrics {
 }
 impl Error for InvalidWindowMetrics {}
 
-/// Desired attachment settings independent of the native window's physical size.
+/// Surface settings of a window, apart from its size.
 ///
-/// Window dimensions come from WindowMetrics; these settings survive surface
-/// replacement and suspension. Describing settings performs no GPU work.
-/// RXUI drawing validates format/sample support when a target is created or changed;
-/// unsupported requests are errors rather than implicit fallback choices.
+/// They survive suspension and surface recreation. Unsupported settings are an error when
+/// the surface is created or changed; nothing else is chosen instead. The defaults are
+/// [`Self::new`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SurfaceSettings {
     sample_count: u32,
@@ -96,7 +95,7 @@ impl Default for SurfaceSettings {
     }
 }
 impl SurfaceSettings {
-    /// Describes single-sampled color without depth/stencil attachments.
+    /// FIFO presentation (vsync), two queued frames, one sample, no depth/stencil.
     pub const fn new() -> Self {
         Self {
             sample_count: 1,
@@ -167,8 +166,9 @@ impl SurfaceSettings {
     }
 }
 
-/// Desired redraw behavior for one managed window in the desktop runner.
-/// Explicit redraw/deadline requests are also available in either mode.
+/// When the runner draws a window.
+///
+/// Requested redraws and deadlines work in both modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RedrawMode {
     /// Draw on invalidation or OS redraw requests; sleep while idle.
@@ -178,7 +178,7 @@ pub enum RedrawMode {
     Continuous,
 }
 
-/// Application decision for an OS close request in the handler API.
+/// Whether a window closes when the user asks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CloseResponse {
     /// Remove the managed window and its presentation resources.

@@ -1,9 +1,9 @@
-//! Opt-in AppKit/Win32 primary-mouse adapter. See `docs/native-drag-desktop.md`.
+//! Primary-button drags between AppKit or Win32 windows.
 //!
-//! Register windows before input, acquire after a normal winit primary press,
-//! and poll native observations while a lease is active. Ordinary UI input still
-//! goes through winit. Native hooks latch release targeting before winit releases
-//! capture, and supply cancellation that winit does not publicly expose.
+//! Register windows before input arrives. Start a drag after winit reports the primary
+//! press, then call [`CapturedDrag::poll_native`] while it runs. Other input still comes
+//! from winit. The native hooks find the drop target before winit releases the capture, and
+//! report cancellation, which winit does not.
 
 use super::*;
 use draglet::{Adapter, CaptureState, Signal, Target};
@@ -11,9 +11,9 @@ use std::{cell::RefCell, sync::Arc};
 
 pub use draglet::Error;
 
-/// Thread-bound native host for registered AppKit or Win32 windows.
-/// Construction fails on other platforms. This feature is experimental: see the
-/// platform validation matrix before treating it as a supported deployment.
+/// A [`NativeDragHost`] for AppKit and Win32 windows. Experimental.
+///
+/// It stays on the event-loop thread. Creating it fails on other platforms.
 pub struct DesktopDragHost {
     native: RefCell<Adapter>,
 }

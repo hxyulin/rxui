@@ -1,9 +1,9 @@
 //! Native drag mechanics, independent of docking policy and rendering.
 //!
-//! Geometry is not targeting: rectangles cannot establish stacking or foreign
-//! occlusion. Winit alone supplies no reliable automatic cross-window routing.
-//! Use [`DragTracker`] for observable events, or supply a [`NativeDragHost`] for
-//! authoritative targeting and capture. See `docs/native-drag.md`.
+//! Window rectangles cannot tell which window is under the pointer: they know nothing
+//! about stacking or windows of other applications. Winit alone has no reliable way to
+//! route a drag between windows. Use [`DragTracker`] to follow a drag within its source
+//! window, or supply a [`NativeDragHost`] that can capture the pointer and find the target.
 
 use crate::WindowMetrics;
 use std::{error::Error, fmt};
@@ -20,7 +20,7 @@ pub mod x11;
 #[cfg(feature = "desktop-drag")]
 pub mod desktop;
 
-/// Coordinate convention shared by geometry snapshots on one desktop.
+/// The coordinate system of a desktop position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesktopSpace {
     /// macOS top-left desktop coordinates in Cocoa points, normalized per window.
@@ -38,9 +38,11 @@ pub struct DesktopPoint {
     pub position: PhysicalPosition<f64>,
 }
 
-/// Best-effort native inner geometry snapshot, with no visibility/z-order claim.
-/// Refresh after moves and scale changes and immediately before mapping a drop.
-/// Native position/size/scale queries are not an atomic OS transaction.
+/// Position, size and scale of a window's content at one moment.
+///
+/// It does not say whether the window is visible or in front. Take a new one after the
+/// window moves or changes scale, and right before mapping a drop. The values come from
+/// separate system calls, so a moving window can give a mixed result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DragGeometry {
     origin: DesktopPoint,
@@ -129,7 +131,7 @@ fn finite(position: PhysicalPosition<f64>) -> bool {
     position.x.is_finite() && position.y.is_finite()
 }
 
-/// Guarantees supplied by a particular native host, not inferred from OS name.
+/// What a [`NativeDragHost`] guarantees.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeDragCapabilities {
     /// Live native targeting respects stacking, foreign windows, decorations,
@@ -157,7 +159,7 @@ impl NativeDragCapabilities {
     }
 }
 
-/// Native destination measured by a host; never an application rectangle guess.
+/// What a [`NativeDragHost`] found under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NativeDragTarget {
     /// No authoritative answer (including unsupported or temporarily failed query).
@@ -175,12 +177,11 @@ pub enum NativeDragTarget {
     },
 }
 
-/// Native integration boundary, implemented by opt-in platform hosts.
+/// Pointer capture and window targeting for drags between windows.
 ///
-/// Implementations must not advertise guarantees they cannot supply. In
-/// particular, rectangle iteration, focus, `CursorEntered`, and `Occluded(false)`
-/// do not satisfy authoritative targeting. A platform adapter may use safe OS
-/// bindings outside this crate. Native handles alone do not establish safety.
+/// Implement it with native system calls. Report only guarantees the platform gives.
+/// Comparing window rectangles, focus, `CursorEntered` and `Occluded(false)` are not
+/// enough for authoritative targeting. [`CapturedDrag`] drives an implementation.
 pub trait NativeDragHost {
     /// Capture acquisition failure type.
     type Error;
@@ -224,7 +225,7 @@ pub enum DragCancelReason {
     Explicit,
 }
 
-/// State transitions observable in the winit event stream.
+/// What an event did to a tracked drag.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DragUpdate {
     /// Physical content position in the source, possibly outside its bounds.
@@ -235,8 +236,10 @@ pub enum DragUpdate {
     Cancelled(DragCancelReason),
 }
 
-/// Single-button event tracker. Does not acquire OS capture or guarantee delivery.
-/// Call only after receiving a source button press; forward all source events.
+/// Follows one mouse button drag through winit's events.
+///
+/// It does not capture the pointer, so events outside the window may be missing. Create it
+/// after the button press in the source window and forward every event of that window.
 #[derive(Debug)]
 pub struct DragTracker {
     source: WindowId,
@@ -341,11 +344,12 @@ pub struct RoutedDragUpdate {
     pub target: NativeDragTarget,
 }
 
-/// RAII capture lease. Drop, release, and cancellation release the host once.
+/// A drag that holds the pointer capture of its host.
 ///
-/// Keep on the event-loop thread, forward source events, and explicitly cancel
-/// on suspension, programmatic source closure, and host capture-loss messages.
-/// The host remains borrowed so another lease cannot acquire it concurrently.
+/// Dropping it, releasing the button or cancelling releases the capture once. Keep it on
+/// the event-loop thread and forward the source window's events. Cancel it when the
+/// application is suspended, the source window closes or the host reports a lost capture.
+/// It borrows the host, so only one drag can run at a time.
 pub struct CapturedDrag<'a, H: NativeDragHost> {
     host: Option<&'a mut H>,
     tracker: DragTracker,

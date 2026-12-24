@@ -1,7 +1,7 @@
 use std::{error::Error, fmt};
 use winit::window::WindowId;
 
-/// Window creation, metrics, or presentation configuration failed.
+/// A failure to create a window or configure its surface.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum WindowError {
@@ -11,9 +11,9 @@ pub enum WindowError {
     Graphics(rxui_draw::Error),
     /// Native metrics cannot be represented as finite logical dimensions.
     Metrics(crate::InvalidWindowMetrics),
-    /// Register windows during an active application lifecycle, after resume.
+    /// The application is not active: before the first resume, while suspended, or exiting.
     Inactive,
-    /// Device loss blocks GPU operations until application replacement.
+    /// The device was lost. Replace it with [`crate::AppContext::replace_graphics`] first.
     DeviceUnavailable,
     /// Replacement must use a different device that has not been reported lost.
     InvalidReplacementDevice,
@@ -71,7 +71,7 @@ impl fmt::Display for UnknownWindow {
 }
 impl Error for UnknownWindow {}
 
-/// Callback that returned an application error.
+/// The [`crate::Handler`] method that returned an error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callback {
     /// Application resume.
@@ -100,11 +100,11 @@ pub enum Callback {
     Exiting,
 }
 
-/// Native runner failure, with the original error retained where available.
+/// A failure reported by the [`crate::Runner`].
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum RunError {
-    /// Invalid retry delay or recovery limit.
+    /// A zero or unrepresentable retry delay, or a zero recovery count.
     InvalidOptions,
     /// Native event-loop failure.
     EventLoop(winit::error::EventLoopError),
@@ -131,14 +131,14 @@ pub enum RunError {
         /// Original acquisition failure.
         source: rxui_draw::FrameError,
     },
-    /// Surface recreation failed; the runner will retry with backoff by default.
+    /// Recreating a lost surface failed. The runner retries with increasing delays by default.
     SurfaceRecovery {
         /// Associated native window.
         window: WindowId,
         /// Original window error.
         source: WindowError,
     },
-    /// Legacy recovery-limit failure; the runner now backs off instead of emitting it.
+    /// Not reported. The runner keeps retrying a lost surface instead of giving up.
     RecoveryLimit {
         /// Associated native window.
         window: WindowId,

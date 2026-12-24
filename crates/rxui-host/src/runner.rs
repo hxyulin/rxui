@@ -17,16 +17,20 @@ use winit::{
     window::{WindowAttributes, WindowId},
 };
 
-/// Native scheduling/recovery policy, validated before run starts.
+/// Exit and retry settings of a [`Runner`].
+///
+/// By default the runner exits with its last window and retries a frame after 16 ms. After
+/// 3 lost surfaces in a row, the delay grows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunnerOptions {
-    /// Exit when the last registered window closes, after at least one existed.
+    /// Exit when the last window closes. Default `true`. Nothing happens before a first window.
     pub exit_on_last_window: bool,
-    /// Delay between retryable acquisitions; must be positive and representable.
+    /// Time before a frame is tried again. Default 16 ms; must not be zero.
     pub retry_delay: Duration,
-    /// Consecutive surface losses at the base retry delay, before exponential backoff.
-    /// Must be nonzero. Retries continue with a delay capped at max(retry_delay, 1s).
-    /// Retains the original field name for source compatibility; no terminal limit.
+    /// Surface losses in a row that are retried after `retry_delay`. Default 3; must not be zero.
+    ///
+    /// Further losses wait longer each time, up to one second or `retry_delay`, whichever is
+    /// longer. The runner never stops retrying.
     pub maximum_consecutive_surface_recoveries: u32,
 }
 impl Default for RunnerOptions {
@@ -39,7 +43,12 @@ impl Default for RunnerOptions {
     }
 }
 impl RunnerOptions {
-    /// Checks that retry pacing and recovery limits cannot cause an immediate loop.
+    /// Checks the retry delay and recovery count. [`Runner::run`] calls it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunError::InvalidOptions`] if either is zero or the delay is too long for the
+    /// system clock.
     pub fn validate(&self) -> Result<(), RunError> {
         if self.retry_delay.is_zero()
             || Instant::now().checked_add(self.retry_delay).is_none()
@@ -142,22 +151,30 @@ impl PendingGraphics {
     }
 }
 
-/// Mutable application operations valid between recording callbacks.
+/// Operations on windows and the event loop, passed to [`Handler`] methods.
 ///
-/// Window creation and close notifications are deferred until the current
-/// callback returns. No operation re-enters the handler. Queued closes immediately
-/// disappear from lookups and cannot acquire another frame.
+/// New windows and closed windows are reported after the current method returns, so a
+/// handler is never called from within itself. A window queued for closing disappears from
+/// lookups at once and draws no more frames.
 pub struct AppContext<'a, Message: 'static> {
     event_loop: &'a ActiveEventLoop,
     proxy: &'a EventLoopProxy<Message>,
     state: &'a mut State,
 }
 impl<Message: 'static> AppContext<'_, Message> {
-    /// Creates a hidden native window, initializes graphics, then queues its hook.
-    /// The first window synchronously waits for one-time GPU initialization on this
-    /// desktop convenience path. Later windows share that device. No per-frame GPU
-    /// completion wait is introduced. Use async WindowContext::new and adoption for
-    /// caller-managed initialization.
+    /// Creates a window, shown when it is ready if `attributes` make it visible.
+    ///
+    /// [`Handler::window_created`] runs after the current method returns, while the window is
+    /// still hidden. On macOS and Windows the first frame is drawn before the window appears.
+    ///
+    /// The first window waits for the GPU device; later windows share it. To control how the
+    /// device is created, build a [`WindowContext`] and pass it to [`Self::adopt_window`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WindowError::Inactive`] outside of an active application,
+    /// [`WindowError::DeviceUnavailable`] after the device was lost, or the window system's or
+    /// GPU's error.
     pub fn create_window(
         &mut self,
         mut attributes: WindowAttributes,
@@ -201,8 +218,12 @@ impl<Message: 'static> AppContext<'_, Message> {
         context.set_visible(visible);
         self.state.register(context)
     }
-    /// Registers a caller-created context, preserving its native visibility/device.
-    /// The caller is responsible for native adapters that require pre-show setup.
+    /// Manages a window the application created, keeping its device and visibility.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WindowError::Inactive`] outside of an active application and
+    /// [`WindowError::AlreadyManaged`] for a window that is already registered.
     pub fn adopt_window(&mut self, mut window: WindowContext) -> Result<WindowId, WindowError> {
         if !self.state.active || self.event_loop.exiting() {
             return Err(WindowError::Inactive);
@@ -246,9 +267,11 @@ impl<Message: 'static> AppContext<'_, Message> {
         }
         Ok(())
     }
-    /// Blocks all managed windows sharing `graphics`, including queued closes.
-    /// Their dirty state is retained without acquisition/recovery retries. Call on
-    /// the event-loop thread after forwarding wgpu's loss callback through a proxy.
+    /// Stops drawing in every window that uses `graphics`, after its device was lost.
+    ///
+    /// Call it on the event-loop thread, for example from a message your device-loss callback
+    /// sends. The windows keep their pending redraws but neither draw nor retry until
+    /// [`Self::replace_graphics`].
     pub fn invalidate_graphics(&mut self, graphics: &GraphicsContext) {
         if self
             .state
@@ -265,15 +288,15 @@ impl<Message: 'static> AppContext<'_, Message> {
         }
     }
 
-    /// Replaces a shared device across its managed windows and the creation default.
+    /// Moves all windows that use one device to another.
     ///
-    /// All affected surfaces are dropped first. New surfaces are staged before any
-    /// window switches device. On failure every affected window remains blocked on
-    /// the old device; the application can retry later or exit. Suspended windows
-    /// defer surface creation until resume. Independent adopted devices are untouched.
-    /// Rebuild meshes/renderers and other application resources before returning
-    /// from the callback; `window_created` is not repeated. No device is requested
-    /// and no resource is reconstructed by this method.
+    /// New windows use the new device too. Surfaces are created for every affected window
+    /// before any of them switches. If that fails, all of them stay blocked on the old device,
+    /// and you can retry later or exit. Suspended windows get their surface on resume. Windows
+    /// adopted with another device are not affected.
+    ///
+    /// Rebuild renderers and other GPU resources before the current handler method returns.
+    /// [`Handler::window_created`] is not called again.
     pub fn replace_graphics(
         &mut self,
         old: &GraphicsContext,
@@ -310,67 +333,68 @@ impl<Message: 'static> AppContext<'_, Message> {
         Ok(())
     }
 
-    /// Invalidates this window, also probing acquisition-level suspension.
+    /// Draws the window again.
     pub fn request_redraw(&mut self, id: WindowId) -> Result<(), UnknownWindow> {
         self.state.get_mut(id)?.schedule.invalidate();
         Ok(())
     }
-    /// Schedules one redraw hint; earliest pending deadline wins.
-    /// An immediate redraw does not cancel it. This is not a general timer service.
+    /// Draws the window again at `at`. The earliest pending time wins.
+    ///
+    /// An immediate redraw does not cancel it. Each request draws once.
     pub fn request_redraw_at(&mut self, id: WindowId, at: Instant) -> Result<(), UnknownWindow> {
         self.state.get_mut(id)?.schedule.at(at);
         Ok(())
     }
-    /// Removes this window's pending one-shot redraw deadline.
+    /// Cancels the redraw set with [`Self::request_redraw_at`].
     pub fn cancel_redraw_at(&mut self, id: WindowId) -> Result<(), UnknownWindow> {
         self.state.get_mut(id)?.schedule.cancel_deadline();
         Ok(())
     }
-    /// Selects per-window on-demand or continuous presentation.
+    /// Selects whether the window draws on request or continuously.
     pub fn set_redraw_mode(&mut self, id: WindowId, mode: RedrawMode) -> Result<(), UnknownWindow> {
         self.state.get_mut(id)?.schedule.mode(mode);
         Ok(())
     }
-    /// Queues an already-decided close; bypasses close_requested.
-    /// Externally retained `Arc<Window>` handles may keep a native window alive.
+    /// Closes a window without calling [`Handler::close_requested`].
+    ///
+    /// A clone of its `Arc<Window>` can keep the native window alive.
     pub fn close_window(&mut self, id: WindowId) -> Result<(), UnknownWindow> {
         self.state.get_mut(id)?.closing = true;
         self.state.operations.push_back(Operation::Close(id));
         Ok(())
     }
-    /// Requests orderly loop shutdown, including close and exiting hooks.
+    /// Ends the event loop after closing all windows and calling [`Handler::exiting`].
     pub fn exit(&mut self) {
         self.event_loop.exit();
     }
-    /// Native loop access for platform-specific integrations.
+    /// The winit event loop.
     pub fn event_loop(&self) -> &ActiveEventLoop {
         self.event_loop
     }
-    /// Original typed native proxy, compatible with external native adapters.
+    /// A proxy that sends messages to [`Handler::user_event`] from any thread.
     pub fn proxy(&self) -> EventLoopProxy<Message> {
         self.proxy.clone()
     }
 }
 
-/// Optional native desktop event-loop driver over WindowContext.
+/// Runs a [`Handler`] on a winit event loop.
 ///
-/// Message is the loop's real user-event type. The handler is borrowed, and no
-/// renderer, UI tree, render pass, or executor is supplied by this driver.
-/// Default OnDemand windows sleep while idle. Platforms supported by run are
-/// macOS, Windows, and Linux; low-level WindowContext is available separately.
+/// `Message` is the event loop's user event type. Windows draw on request by default and
+/// sleep while idle. [`Self::run`] supports macOS, Windows and Linux. Use
+/// [`WindowContext`] directly to drive your own loop. See [`Handler`] for an example.
 pub struct Runner<Message: 'static = ()> {
     event_loop: EventLoop<Message>,
     graphics: Option<GraphicsContext>,
     options: RunnerOptions,
 }
 impl<Message: 'static> Runner<Message> {
-    /// Builds a native loop with this exact user-event type.
+    /// Creates the event loop. Call it on the main thread.
     pub fn new() -> Result<Self, winit::error::EventLoopError> {
         EventLoop::<Message>::with_user_event()
             .build()
             .map(Self::from_event_loop)
     }
-    /// Preserves caller-selected platform builder settings and native event type.
+    /// Uses an event loop the application configured.
     pub fn from_event_loop(event_loop: EventLoop<Message>) -> Self {
         Self {
             event_loop,
@@ -378,25 +402,25 @@ impl<Message: 'static> Runner<Message> {
             options: RunnerOptions::default(),
         }
     }
-    /// Selects the device for subsequently created managed windows.
+    /// Uses this device for new windows instead of creating one.
     #[must_use]
     pub fn with_graphics(mut self, graphics: GraphicsContext) -> Self {
         self.graphics = Some(graphics);
         self
     }
-    /// Selects scheduling/recovery policy; invalid values are rejected by run.
+    /// Sets exit and retry behavior. [`Self::run`] rejects invalid values.
     #[must_use]
     pub fn with_options(mut self, options: RunnerOptions) -> Self {
         self.options = options;
         self
     }
-    /// Native typed proxy; usable before running, including by worker threads.
+    /// A proxy that sends messages to [`Handler::user_event`], also from other threads.
     pub fn proxy(&self) -> EventLoopProxy<Message> {
         self.event_loop.create_proxy()
     }
-    /// Borrows the handler until native shutdown and returns the first failure.
-    /// A render error abandons its frame. Shutdown errors do not replace an earlier
-    /// failure, and a submitted-hook error cannot undo a successful submission.
+    /// Runs until the application exits and returns the first fatal error.
+    ///
+    /// An error during shutdown does not replace an earlier one.
     pub fn run<H: Handler<Message = Message>>(self, handler: &mut H) -> Result<(), RunError> {
         self.options.validate()?;
         let pending_graphics = if self.graphics.is_none() {
