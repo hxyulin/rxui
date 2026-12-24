@@ -415,7 +415,7 @@ pub(crate) const TRACK_INSET: f32 = 2.;
 
 /// Marks `element` as a theme-sized [`Part`].
 pub(crate) fn part(mut element: Element, part: Part) -> Element {
-    element.surface = crate::element::Surface::Part(part);
+    element.0.surface = crate::element::Surface::Part(part);
     element
 }
 
@@ -425,7 +425,7 @@ macro_rules! root_builders {
         impl $ty {
             /// Stable identity within the parent's sibling scope.
             pub fn key(mut self, key: impl Into<$crate::Key>) -> Self {
-                self.root.key = Some(key.into());
+                self.root.0.key = Some(key.into());
                 self
             }
             /// Accessible name. Captions supply one automatically.

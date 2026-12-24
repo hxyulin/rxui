@@ -138,8 +138,8 @@ impl IntoElement for Segmented {
         if self.equal_width {
             // Equal fractions size every column to the widest segment, or share a
             // stretched track's width.
-            root.style.display = taffy::Display::Grid;
-            root.style.grid_template_columns = (0..count).map(|_| fr(1.)).collect();
+            root.0.style.display = taffy::Display::Grid;
+            root.0.style.grid_template_columns = (0..count).map(|_| fr(1.)).collect();
         }
         for (index, option) in self.options.into_iter().enumerate() {
             let checked = selected == Some(index);

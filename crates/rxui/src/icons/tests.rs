@@ -363,16 +363,16 @@ fn icons_are_hidden_from_assistive_technology_until_named() {
     assert_eq!(named.label, Some("Close"));
     // Named after explicitly hiding stays visible; hiding after naming hides.
     let element = icon(Icon::X).accessibility_label("Close");
-    assert!(!element.semantics.as_ref().unwrap().hidden);
+    assert!(!element.0.semantics.as_ref().unwrap().hidden);
     let element = icon(Icon::X)
         .accessibility_label("Close")
         .accessibility_hidden(true);
-    assert!(element.semantics.as_ref().unwrap().hidden);
+    assert!(element.0.semantics.as_ref().unwrap().hidden);
     // Naming other elements does not change their visibility.
     let element = label("x")
         .accessibility_hidden(true)
         .accessibility_label("y");
-    assert!(element.semantics.as_ref().unwrap().hidden);
+    assert!(element.0.semantics.as_ref().unwrap().hidden);
 
     // Captions keep naming buttons with icons; icon buttons use their label.
     let run = h.ui.semantic_node(h.id("run")).unwrap();

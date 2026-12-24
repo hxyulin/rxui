@@ -59,7 +59,7 @@ struct Binding {
 /// descendant, or else its first focus target. Windows can share a handle: each keeps its own
 /// focus.
 #[derive(Clone, Default)]
-pub struct FocusHandle(Rc<RefCell<HashMap<u64, Binding>>>);
+pub struct FocusHandle(Rc<RefCell<IdMap<u64, Binding>>>);
 impl fmt::Debug for FocusHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FocusHandle").finish_non_exhaustive()
@@ -229,7 +229,7 @@ pub(super) struct State {
     commands: Vec<Command>,
     /// The last focus request, while its element is missing or cannot take focus.
     waiting: Option<Target>,
-    handles: HashMap<usize, (FocusHandle, ElementId)>,
+    handles: IdMap<usize, (FocusHandle, ElementId)>,
     remembered: IdMap<ElementId, ElementId>,
     tree: Option<u64>,
     revision: Option<u64>,
@@ -609,7 +609,7 @@ impl Ui {
         }
         let scopes = Rc::new(self.mount_ids().collect::<Vec<_>>());
         let ids: Vec<_> = state.nodes.iter().copied().collect();
-        let mut next = HashMap::new();
+        let mut next = IdMap::default();
         for id in ids {
             if let Some(handle) = self.focus_properties(id).and_then(|p| p.handle.as_ref())
                 && next.insert(handle.id(), (handle.clone(), id)).is_some()
@@ -663,7 +663,7 @@ impl Ui {
         if !self.focus_commands_queued(runtime) {
             return;
         }
-        let mounts: HashSet<_> = self.mount_ids().collect();
+        let mounts: IdSet<_> = self.mount_ids().collect();
         let mut queue = runtime.inner.focus.borrow_mut();
         let (mine, other) = std::mem::take(&mut queue.commands)
             .into_iter()
