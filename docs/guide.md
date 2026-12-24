@@ -1,44 +1,61 @@
 # RXUI guide
 
-This guide tours RXUI feature by feature. RXUI is a declarative desktop UI
-framework with an embeddable wgpu renderer, with builder-based composition, persistent typed state,
-and context/closure updates. Taffy is the layout engine. The architecture is recorded in
-[the design document](design.md).
-The [declarative core contract](declarative-core.md) describes the implemented
-hosting sequence, identity, resource reuse, input and current limitations.
+This guide builds an application in the order in which you meet the parts: a window, state,
+layout, controls, lists, styling, commands, more windows, background work and tests. Each
+section has one example and a link to the page with the details.
 
-This workspace implements typed state, declarative element builders, keyed
-reconciliation, Taffy flex layout, routed pointer/keyboard input, scrollbars and controlled split panes. The default `layout`
-feature works headlessly with host-supplied text measurement. `rendering` adds
-`UiPainter` over wgpu. `tasks` adds scoped background futures and blocking
-jobs; `native` adds the desktop Application host using rxui-host, including
-those features and lazy native AccessKit integration. `accessibility` adds AccessKit
-translation independently of the native host. Optional `native-menus` adds Muda-backed
-macOS/Windows menu bars, scoped command presentation and vetoable Close/Quit
-requests; see [native menus](native-menus.md). `--no-default-features` retains the state-only runtime. Scrolling,
-clipping, focus traversal and button activation are implemented. Controlled
-single-line and multiline editing, placeholders, password masking, selectable labels,
-bounded undo/redo, word/line selection, clipboard and IME are implemented, and
-custom elements can act as [text input clients](custom-elements.md#text-input-clients)
-that receive typed text and IME composition for application-owned editors.
-Optional `native-dialogs` provides parent-bound file/message dialogs;
-`desktop-services` adds asynchronous URL/file opening and file-manager reveal.
-See [native services](native-services.md) and the standalone
-[document example](../crates/rxui/examples/document_window.rs) for Open/Save As and
-unsaved Close/Quit workflows. Native clipboard text access requires only `native`.
-The native host also exposes persistable normal window geometry, monitor-aware
-restoration and native file hover/drop notifications. See
-[window state and files](window-state-and-files.md) and the standalone
-[window_state example](../crates/rxui/examples/window_state.rs).
-Portable semantics, accessible names/roles, focus, activation, controlled values,
-selection and scrolling are implemented. Themes, inherited text styling, control
-state paints, dark/light/high-contrast presets and a compact density are
-implemented. Shared RGBA/GPU images, live framebuffer output, composed buttons and
-application graphics hooks are implemented. Optional `image-decoding` adds
-PNG/JPEG decoding. Fixed-, explicit variable- and automatically measured-height virtual lists build only nearby rows; see [virtual lists](virtual-lists.md)
-and [scaling measurements](performance/virtual-lists.md).
+RXUI needs Rust 1.98.1 or newer. Add it with the `native` feature, which opens windows on
+macOS, Windows and Linux:
 
-## Declarative views and a window
+```toml
+[dependencies]
+rxui = { version = "0.2", features = ["native"] }
+```
+
+The examples in this guide import `rxui::prelude::*`. It has the names that most
+applications use.
+
+## A window with a view
+
+A view is a struct that describes the UI for its current state. `Application` runs the
+event loop and opens windows:
+
+```rust
+use rxui::prelude::*;
+
+struct Hello { name: String }
+
+impl View for Hello {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column().padding(24.).gap(12.)
+            .child(label(format!("Hello, {}", self.name)))
+            .child(button("Continue"))
+    }
+}
+
+fn main() -> Result<(), ApplicationError> {
+    Application::new().run(|cx| {
+        let hello = cx.new(|_| Hello { name: "Ada".into() });
+        cx.open_window(WindowOptions::new().title("Hello").size(480., 320.), hello)?;
+        Ok(())
+    })
+}
+```
+
+`cx.new` stores the struct in the runtime and returns an `Entity<Hello>`, a handle to it.
+`column`, `label` and `button` return elements, and builder methods configure them. Sizes
+are logical pixels, so a window looks the same at every display scale.
+
+RXUI calls `view` again when the state that it read has changed. It compares the new
+description with the old one, and keeps focus, scroll positions and prepared text of the
+elements that stayed.
+
+More: [application](application.md) and [how views are kept](declarative-core.md).
+
+## State and listeners
+
+A listener changes the state. `cx.listener` connects a closure to the view that creates it,
+and passes it the current state:
 
 ```rust
 use rxui::prelude::*;
@@ -47,520 +64,343 @@ struct Counter { value: i32 }
 
 impl View for Counter {
     fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
-        column().padding(24.).gap(12.)
+        row().padding(24.).gap(12.)
             .child(label(format!("Count: {}", self.value)))
             .child(button("Increase").key("increase")
-                .on_click(cx.listener(|this, _, _cx| this.value += 1)))
+                .on_click(cx.listener(|this, _, _| this.value += 1)))
+    }
+}
+```
+
+After the listener returns, RXUI evaluates every view that read the changed entity. You do
+not send a notification.
+
+- **Shared state.** Clone an `Entity<T>` to give several views the same data. Read it with
+  `entity.read(cx)` and change it with `entity.update(cx, |value, cx| ...)`. A view that
+  reads it in `view` follows its changes.
+- **Child views.** Pass an `Entity` of another view to `.child(...)`. It is evaluated on its
+  own, so an expensive part of a window does not run when its neighbor changes.
+- **Local state.** `cx.use_state(|_| false)` keeps a value for one place in one window, such
+  as whether a section is open.
+- **Keys.** Give the children of a changing list a `.key(id)`, so that each one keeps its
+  state when the order changes.
+
+More: [views, identity and hosting](declarative-core.md) and
+[listeners and input](interaction.md).
+
+## Layout
+
+Rows and columns use flexbox. `stack` puts its children on top of each other:
+
+```rust
+use rxui::prelude::*;
+
+struct Workspace { files: ScrollHandle }
+
+impl View for Workspace {
+    fn view(&self, _: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        row().fill_width().fill_height()
+            .child(scroll_area(column().padding(8.).child(label("Files")))
+                .handle(self.files.clone())
+                .width(200.))
+            .child(column().flex_grow(1.).flex_basis(0.).min_width(0.).padding(16.).gap(8.)
+                .child(row().fill_width()
+                    .child(label("main.rs"))
+                    .child(button("Close").margin_left_auto()))
+                .child(label("The editor takes the space that the sidebar leaves.")))
+    }
+}
+```
+
+`fill_width` means the full width of the parent. Use `flex_grow(1.)` with `flex_basis(0.)`
+for the space that siblings leave. A scroll area needs a parent of limited size, otherwise
+it grows to its content and has nothing to scroll.
+
+`split_row` and `split_column` add a divider that the user can drag, and
+[docking](docking.md) arranges panels in tabs and splits. `cx.window_size()` and
+`cx.container_width(...)` choose content by the space there is.
+
+More: [layout](layout.md) and [scroll areas and
+splits](interaction.md#scroll-references-and-visible-controls).
+
+## Controls
+
+The application owns every value. A control shows the value it is given and proposes a new
+one through `on_change`. Store the proposal to accept it, or ignore it to refuse:
+
+```rust
+use rxui::prelude::*;
+
+struct Settings { name: String, wrap: bool, zoom: f32 }
+
+impl View for Settings {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        column().padding(24.).gap(12.).width(320.)
+            .child(field("Name", text_input(self.name.clone())
+                .on_change(cx.listener(|s, e: &TextChangeEvent, _| s.name = e.value.clone()))))
+            .child(checkbox(self.wrap, "Wrap lines")
+                .on_change(cx.listener(|s, e: &ToggleEvent, _| s.wrap = e.checked)))
+            .child(slider(self.zoom).range(50., 200.).step(10.)
+                .accessibility_label("Zoom")
+                .on_change(cx.listener(|s, e: &SliderEvent, _| s.zoom = e.value)))
+            .child(tooltip(cx, button("Reset").leading_icon(Icon::ROTATE_CCW)
+                .on_click(cx.listener(|s, _, _| s.zoom = 100.)), "Set the zoom to 100%"))
+    }
+}
+```
+
+A closure needs the event type, such as `e: &ToggleEvent`, when it reads a field of the
+event.
+
+Buttons and check boxes take their accessible name from their caption, and `field` names the
+control in it. Give other controls an `.accessibility_label(...)`.
+
+More: [standard controls](controls.md), [forms and feedback](forms-and-feedback.md),
+[text input](text-input.md), [rich text and links](rich-text.md), [icons](icons.md) and
+[accessibility](semantics.md).
+
+## Lists and tables
+
+`list_view` shows rows that can be selected and opened, and builds only the visible ones:
+
+```rust
+use rxui::prelude::*;
+
+struct Files { names: Vec<String>, selection: ListSelection, opened: Option<Key> }
+
+impl View for Files {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        list_view(cx)
+            .accessibility_label("Files")
+            .height(240.)
+            .selection(&self.selection)
+            .items(self.names.len(), |i| ListItem::new(i, &self.names[i]).icon(Icon::FILE))
+            .on_change(cx.listener(|s, e: &ListSelectionEvent, _| {
+                s.selection = e.selection.clone();
+            }))
+            .on_open(cx.listener(|s, e: &OpenEvent, _| s.opened = Some(e.key.clone())))
+    }
+}
+```
+
+Create the selection with `ListSelection::new(SelectionMode::Single)` or `Multiple`. The
+arrow keys, type-ahead and range selection work without more code.
+
+| To show | Use |
+| --- | --- |
+| Rows under a header, sorted and resized by column | [`table`](tables.md) |
+| A hierarchy | [`virtual_tree`](virtual-trees.md) |
+| Results that follow a query | [`combobox`](search-and-lists.md#combobox) |
+| Rows with your own content or different heights | [`virtual_list` and `variable_list`](virtual-lists.md) |
+
+More: [search and lists](search-and-lists.md).
+
+## Styling
+
+Colors, sizes and fonts come from a theme. Applications follow the light or dark appearance
+and the accent color of the system by default. Use theme tokens, so that your own elements
+follow it too:
+
+```rust
+use rxui::prelude::*;
+
+struct Card { active: bool }
+
+impl View for Card {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let width = cx.animate("width", if self.active { 320. } else { 240. }, Transition::Theme);
+        column().width(width).padding(16.).gap(4.)
+            .background(ThemeColor::Surface)
+            .border(1., ThemeColor::Border)
+            .radius(8.)
+            .child(label("Motor").text_role(TextRole::Heading))
+            .child(label("3 warnings").color(ThemeColor::TextMuted))
+            .child(button("Stop").variant(ButtonVariant::Danger))
+    }
+}
+```
+
+`Application::theme(Theme::dark())` fixes a theme, and `Theme::compact` makes one denser.
+`.theme(...)` on an element changes it for everything inside. Text color, font and size are
+inherited; backgrounds, borders and sizes are not.
+
+Hover, press and theme changes animate by themselves. `cx.animate` moves any other value.
+
+More: [styling](styling.md), [fonts](fonts.md), [animation](animation.md),
+[images](images.md) and [group opacity](compositing.md).
+
+## Commands and menus
+
+A command is a type that names an action. Buttons, menu items and keys can all run it:
+
+```rust
+use rxui::{AppContext, prelude::*};
+
+struct Save;
+impl Command for Save {}
+
+struct Document { text: String, saved: bool }
+
+impl View for Document {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let save = cx.command(Save, |s, _, _| s.saved = true)
+            .label("Save")
+            .enabled(!self.saved);
+        column().padding(16.).gap(8.)
+            .on_command(save.clone())
+            .child(row().gap(8.)
+                .child(save.button())
+                .child(menu_button(cx, button("File"), || Menu::new("File").item(&save))))
+            .child(text_area(self.text.clone()).accessibility_label("Text")
+                .on_change(cx.listener(|s, e: &TextChangeEvent, _| {
+                    s.text = e.value.clone();
+                    s.saved = false;
+                })))
     }
 }
 
-fn main() -> Result<(), ApplicationError> {
-    Application::new().run(|cx| {
-        let counter = cx.new(|_| Counter { value: 0 });
-        cx.open_window(WindowOptions::new().title("Counter"), counter)?;
-        Ok(())
-    })
+fn bind_keys(cx: &mut AppContext<'_>) {
+    cx.set_keymap(Keymap::new().bind::<Save>(Shortcut::primary("s")));
 }
 ```
 
-Use `Ui::new(&mut runtime, root)` for one retained placement. Hosts call
-`Ui::prepare` with a logical viewport and `TextMeasure`, then inspect the retained
-snapshot or prepare/paint it with `UiPainter`. Child `Entity<View>` values can be
-passed directly to `.child(...)`; separately placed entities get independent
-component mounts. Keyed children preserve compatible node identity across reorder.
-Duplicate sibling keys and recursive component placement are diagnosed.
+Call `bind_keys` in the closure given to `Application::run`. `Shortcut::primary` is Command
+on macOS and Control elsewhere. The button and the menu item show the caption and the state
+of the command, and the menu item shows its shortcut.
 
-The [single-file window example](../crates/rxui/examples/counter_window.rs) uses
-Application for native input, Tab/Shift-Tab focus, Enter/Space activation, scrollable
-keyed items, resize, and a cancellable background future. It can open a second
-window sharing the same model. Application discovers system fonts once by default;
-`.font(...)` selects application-provided fonts, with `.system_fonts(true)` allowing
-additional discovery explicitly. See [fonts](fonts.md) for family mapping, runtime
-registration and fallback.
+`popover` and `modal` show your own content above the window. They are part of the view
+while they are open, so the application owns the open state.
 
-```sh
-cargo run -p rxui --example counter_window --features native --locked
-```
+More: [overlays and commands](overlays-and-commands.md),
+[native menu bars](native-menus.md) and [focus and tabs](focus-and-tabs.md).
 
-Cloning an entity shares data, including any Task stored in that entity. Each
-window creates its own Ui placement and retains independent focus, pointer capture
-and scroll offsets. `cx.window()` inside a listener resolves the window where the
-event originated, including nested updates. Initialization, ordinary updates and
-task completions have no implicit source window.
+## Several windows
 
-[The application contract](application.md) documents queued creation, native
-handles, close policy and custom hosting. [The task contract](async.md)
-documents `cx.spawn`, live-state completions, cancellation, weak owner bindings,
-error handling and executor customization. The separate
-[custom host example](../crates/rxui/examples/counter_custom_host.rs) implements its own
-rxui-host Handler and completion proxy, keeping direct embedding available.
-Both examples are standalone files with no test-only mode or support module.
-
-The opt-in `web` feature mounts a view on a WebGPU canvas in the browser; see the
-[browser canvas host](web.md) and the
-[web_canvas example](../crates/rxui/examples/web_canvas.rs).
-
-## Controlled text input
+Any listener can open a window. Two windows can show the same data:
 
 ```rust
-text_input(self.name.clone()).key("name").fill_width()
-    .accessibility_label("Name")
-    .on_change(cx.listener(|this, edit: &TextChangeEvent, _| {
-        this.name = edit.value.clone();
-    }))
+use rxui::prelude::*;
+
+struct Project { title: String }
+
+struct Editor { project: Entity<Project> }
+
+impl View for Editor {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let title = self.project.read(cx).title.clone();
+        column().padding(16.).gap(8.)
+            .child(label(title))
+            .child(button("New window").on_click(cx.listener(|s, _, cx| {
+                let project = s.project.clone();
+                let editor = cx.new(|_| Editor { project });
+                if let Err(error) = cx.open_window(WindowOptions::new().title("Editor"), editor) {
+                    eprintln!("cannot open a window: {error}");
+                }
+            })))
+    }
+}
 ```
 
-The application owns the value and can accept, normalize or reject each proposal.
-Selection, composition and horizontal scrolling remain local to a placement.
-Ordered edits reconcile the application answer without waiting for a frame.
-`text_area(value)` edits multiline values with the same contract; `.placeholder`,
-`.password(true)` and `label(...).selectable(true)` cover hints, secrets and
-copyable static text. The [text-input contract](text-input.md) documents Unicode
-geometry, controlled reconciliation, keys, native IME, clipboard and large-document
-limits.
+Each window has its own `Editor`, and all of them follow the one `Project`. Focus, scroll
+positions and text selections belong to a window, even if two windows show the same entity.
 
-The [single-file editing example](../crates/rxui/examples/text_input_window.rs) includes
-shared windows, uppercase normalization, digit-only rejection, read-only state,
-external replacement, a placeholder and a password field; the
-[text area example](../crates/rxui/examples/text_area_window.rs) edits a long
-scrolling document and a chat-style composer:
+`cx.window()` returns the window of the current event. Its `WindowHandle` changes the title,
+size and state. The application ends when its last window closes. `close_requested` can keep
+a window open, for example to ask about unsaved changes.
 
-```sh
-cargo run -p rxui --example text_input_window --features native --locked
-cargo run -p rxui --example text_area_window --features native --locked
-```
+More: [windows](application.md), [saving their position](window-state-and-files.md),
+[file dialogs and the clipboard](native-services.md) and
+[title bars, cursors and system settings](native-feel.md).
 
-An application that owns its document, such as a code editor, marks a focusable
-custom element with `.text_input_client(true)` and handles `on_text_insert` and
-`on_ime` itself; key listeners still run first. See
-[text input clients](custom-elements.md#text-input-clients) and the
-[client example](../crates/rxui/examples/custom_text_client_window.rs).
+## Async work
 
-`rich_text([span("Build "), span("failed").bold(), ...])` styles spans within one
-wrapped paragraph, and `link(text, listener)` makes a span a link: a Tab stop that
-a click, Enter or assistive Click activates, with hover feedback and a Link node
-for assistive technology. The [rich text contract](rich-text.md) covers spans and
-links; the [links example](../crates/rxui/examples/rich_text_links.rs) is shaped
-like IDE hover documentation and diagnostics:
-
-```sh
-cargo run -p rxui --example rich_text_links --features native --locked
-```
-
-## Standard form controls
+A listener must return quickly. `cx.spawn` runs a future on a worker thread and delivers its
+result as an update of the state:
 
 ```rust
-checkbox(self.wrap, "Wrap lines")
-    .on_change(cx.listener(|this, e: &ToggleEvent, _| this.wrap = e.checked))
+use rxui::{Task, prelude::*};
+use std::time::Duration;
+
+struct Report { total: Option<u64>, task: Option<Task> }
+
+impl Report {
+    fn load(&mut self, _: &ClickEvent, cx: &mut Context<'_, Self>) {
+        self.task = Some(cx.spawn(
+            async {
+                rxui::sleep(Duration::from_millis(500)).await;
+                42
+            },
+            |this, result, _| this.total = result.ok(),
+        ));
+    }
+}
+
+impl View for Report {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        let text = self.total.map_or("No total yet".into(), |total| format!("Total: {total}"));
+        column().padding(16.).gap(8.)
+            .child(label(text))
+            .child(button("Load").on_click(cx.listener(Self::load)))
+    }
+}
 ```
 
-`checkbox`, `switch`, `toggle_button`, `radio_group`, `segmented`, `slider` and
-`select` are controlled like
-text inputs: the application owns the value and accepts typed `ToggleEvent`,
-`ChoiceEvent` or `SliderEvent` proposals. They are built from buttons and popovers,
-so focus, Tab stops, Enter/Space, disabled state and theming behave the same way;
-radio groups and segmented controls add arrow-key roving focus, `toolbar` makes
-a row of controls one Tab stop with arrow keys between its items, sliders capture drags and take
-arrow/Page/Home/End keys, and selects open a list box with keyboard highlight and
-type-ahead. `progress_bar` and `spinner` show determinate or indeterminate
-progress, animated from the frame clock. `tooltip(cx, target, text)` adds a
-delayed hover popover that never takes focus or blocks input, and
-`hover_card(cx, target, |card| content)` a popup with any content that the pointer
-and Tab can enter. `separator()` draws
-a Divider line between groups, `badge` a small toned label, and `kbd` a
-shortcut as key caps. Each control
-publishes its role, state and assistive actions. The
-[controls contract](controls.md) documents keys, semantics, theming and current
-limits; the gallery shows them all:
+Keep the `Task`: dropping it cancels the work. The future cannot borrow the state, so give
+it copies of what it needs. Use `cx.spawn_blocking` for file access and long calculations.
+A service with its own threads wakes the application through `cx.wake_handle()`.
 
-```sh
-cargo run -p rxui --example gallery --features native --locked
-```
+More: [tasks](async.md).
 
-`combobox` filters and ranks items as the user types, for quick open and command
-palettes, and `list_view` is a selectable, virtualized list; see
-[search and lists](search-and-lists.md). `table` shows rows under a header, with columns
-that can be sorted and resized; see [tables](tables.md).
+## Testing
 
-`field` labels a control and shows help or error text, `number_field` edits a
-number with a stepper, and `disclosure` reveals a group of settings. `callout`
-shows an inline status banner and `toasts` stack notifications in a window
-corner; see [forms and feedback](forms-and-feedback.md).
-
-## Icons
+`TestUi` runs a view without a window. Find elements by key, send input and look at the
+state:
 
 ```rust
-button("Run").leading_icon(Icon::PLAY).variant(ButtonVariant::Primary)
-icon_button(Icon::SEARCH).accessibility_label("Search")
+use rxui::{FixedMeasure, TestUi, UiError, prelude::*};
+
+struct Counter { value: i32 }
+
+impl View for Counter {
+    fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
+        button(format!("Count: {}", self.value)).key("increase")
+            .on_click(cx.listener(|this, _, _| this.value += 1))
+    }
+}
+
+#[test]
+fn a_click_increases_the_value() -> Result<(), UiError> {
+    let mut test = TestUi::with_measure([200, 80], Counter { value: 0 }, FixedMeasure)?;
+    test.click("increase")?;
+    test.settle()?;
+    assert_eq!(test.read(|counter| counter.value), 1);
+    assert_eq!(test.clipped_controls()?, []);
+    Ok(())
+}
 ```
 
-`icon(Icon::SEARCH)` paints a vector icon in the element's text color, sized by
-the theme's `icon_size`. The built-in icons are a Lucide subset;
-`Icon::from_svg_path` adds application icons from SVG path data. Icons are hidden
-from assistive technology until named, and `icon_button` requires a name. The
-[icons contract](icons.md) covers path data, sizing, placement and the icon list.
-
-## Semantics and accessibility
-
-Buttons infer their accessible name from their caption. Name text inputs explicitly
-with `.accessibility_label("Name")`; `.accessibility_description(...)` supplies help,
-`.accessibility_role(SemanticRole::Form)` describes a container, and
-`.accessibility_hidden(true)` excludes decorative subtrees from assistive navigation.
-Custom widgets use roles such as CheckBox, Slider, ComboBox, TreeItem and TableCell
-with `.accessibility_checked(...)`, `.accessibility_numeric_value(...)`,
-`.accessibility_expanded(...)` and `.accessibility_level(...)`, and handle assistive
-clicks and value changes with `.on_semantic_action(...)`.
-These builders do not change layout or create control behavior.
-
-Application manages one AccessKit adapter per window by default and publishes only
-while assistive technology is active. Accessibility actions use the same live
-listeners and controlled editing path as pointer/keyboard input. Custom hosts can
-read `Ui::semantics()` directly or use `AccessKitTree`. See the
-[semantics contract](semantics.md) for actions, identity, hosting and text limits.
-The [accessibility performance report](performance/accessibility.md) records
-warm-cache costs and the initial-tree boundary.
-
-## Themes and styling
-
-`Application::new().theme(Theme::dark())` chooses the default. `Theme::light()` and
-`Theme::high_contrast()` use matching metrics (13-unit text, 28-unit buttons and
-inputs, focus rings drawn just outside the box); `.compact()` switches any preset to
-the dense metrics, and `Theme::generate(ThemeSeed::new(scheme, accent))` derives a
-complete theme from an accent. `.text_role(TextRole::Title)` and the other roles size
-text from the theme's type scale, and `.elevation(Elevation::Popover)` adds the
-theme's shadow for that level. Elements accept semantic tokens such as `.color(ThemeColor::TextMuted)`
-and `.background(ThemeColor::Surface)`, or literal linear RGBA values. `rgb8`/`rgba8`
-convert sRGB byte colors for the renderer. Text color, size, family, weight, slope,
-line height and alignment inherit across component boundaries (`.font_family(...)`,
-`.font_weight(FontWeight::BOLD)`, `.line_height(1.6)`, `.text_align(TextAlign::Center)`);
-backgrounds, borders and dimensions stay local.
-
-`Theme::define_color(name, color)` and `define_metric(name, value)` add application
-tokens, used as `ThemeColor::Custom(name)` or read with `cx.theme()`.
-
-Native applications follow the system appearance by default: `ThemeMode::System`
-switches between light, dark and high-contrast themes and applies the system
-accent color as the user changes them. `Application::theme(...)` or `cx.set_theme`
-chooses an explicit theme instead, and `cx.set_theme_mode(...)` returns to a mode.
-
-Use `.theme(...)` for a subtree and `WindowOptions::theme(...)` for a window override.
-`cx.set_theme`, `cx.set_window_theme` and `cx.use_application_theme` update native
-placements live. `Ui::set_theme` supports custom hosts. Explicit element overrides
-remain stable, while palette-only switches preserve text measurement/layout caches.
-`PaintStyle` supplies local and hover/pressed/disabled patches, with focus painted
-independently. Borders can be uniform (`.border(width, color)`) or set per side
-(`.border_bottom(1.)` with `.border_color(...)`); `.radius(r)` and
-`.corner_radii(tl, tr, br, bl)` round the painted box. `.shadow(BoxShadow::new(...))` adds a
-blurred box shadow.
-
-The [styling contract](styling.md) explains inheritance, state precedence,
-selection colors, native updates and limitations. Try the standalone gallery:
-
-```sh
-cargo run -p rxui --example theme_gallery --features native --locked
-```
-
-The [theme measurements](performance/themes.md) record palette/font switch
-costs and the retained-cache boundary.
-
-## Animation
-
-Hover, pressed, focus, disabled, explicit paint and theme changes interpolate the
-retained paint over `ThemeMetrics::motion` durations instead of snapping, so
-buttons, tabs and menus animate without configuration. `.transition(Transition::spring(...))`
-or `.transition(Transition::tween(duration, Easing::EaseOut))` configures an element,
-and `.no_transition()` opts out. Popovers and modals fade (popovers also slide) in
-and out; a closed overlay releases focus, input and semantics at once while only its
-visual lingers. Layout never animates implicitly. Animate any value, including
-sizes, with `cx.animate(key, target, transition)`:
-
-```rust
-let width = cx.animate("width", if self.open { 240. } else { 48. }, Transition::Theme);
-column().width(width).fill_height()
-```
-
-Motion follows the host's frame time, so it is deterministic in tests, and nothing
-requests a frame once it settles. `Runtime::set_reduce_motion(true)` completes all
-motion immediately; the native host sets it from the system preference. See
-[the animation contract](animation.md) and the standalone example:
-
-```sh
-cargo run -p rxui --example animation_window --features native --locked
-```
-
-## State and live listeners
-
-```rust
-use rxui::Runtime;
-
-let mut runtime = Runtime::new();
-let (counter, mount) = runtime.update(|cx| {
-    let counter = cx.new(|_| 0_u32);
-    let mount = cx.mount(&counter).unwrap();
-    (counter, mount)
-});
-
-let increment = runtime.evaluate(&mount, |_, cx| {
-    cx.listener(|count, _: &(), _cx| *count += 1)
-}).unwrap();
-
-runtime.update(|cx| increment.dispatch(&(), cx)).unwrap();
-runtime.flush().unwrap();
-assert!(runtime.is_dirty(&mount).unwrap());
-assert_eq!(runtime.evaluate(&mount, |count, _| *count).unwrap(), 1);
-```
-
-An `Entity<T>` owns persistent state; cloning it shares that state. A `Mount<T>`
-retains one placement of an entity. Separately mounting the same entity creates
-independent mount identities. Listeners bind weakly to their owner and mount,
-receive the owner's current `&mut T`, and stop dispatching when that mount is
-removed. Ui routes activation through surviving retained button identities;
-replacing or removing an element clears its focus/capture. Scroll offsets follow
-retained identity; focused buttons are revealed through scroll ancestors.
-
-`cx.use_state(|_| initial)` in a view returns an `Entity<S>` that belongs to the
-current placement: it is created on first evaluation, kept across evaluations and
-released when the placement is removed. Each call site is one slot;
-`cx.use_keyed_state(key, init)` gives one slot per key, for rows built in a loop.
-Placements of the same entity in two windows get separate local state. Read it with
-`state.read(cx)` and update it from listeners through a cloned handle. `cx.theme()`
-returns the placement's theme, including subtree overrides; a view that reads it is
-evaluated again when that theme changes. An animating view calls
-`cx.request_animation_frame()` and derives its values from `cx.frame_time()`; the
-host evaluates it again on the next frame and goes idle once it stops asking.
-
-Updates mutate synchronously and conservatively invalidate dependent mounts. An
-update or listener that leaves its state as it was calls `cx.unchanged()` to skip
-that invalidation and its observers.
-Reads during `Runtime::evaluate` register dependencies; each normally returned
-evaluation replaces its previous read set. Reads in ordinary updates do not
-subscribe. `ViewContext` offers reads and listener creation, without state
-mutation capability.
-
-Deferred work and change observers run only when the host calls `flush()`. This
-allows multiple input events to share an evaluation boundary. Observers see final
-state after active mutable accesses have ended; pending source notifications
-coalesce. Keep a returned `Subscription` alive to keep its observer registered.
-Flush has a callback budget to diagnose possible effect cycles, preserving
-remaining work for retry or explicit clearing.
-
-`Entity::read` and `Entity::update` diagnose invalid access with a panic;
-`try_read` and `try_update` return `AccessError`. Weak updates and listener
-dispatch are fallible. Runtime identity and generation checks reject stale or
-foreign handles, and reentering the currently updated entity is rejected.
-Update scopes restore access and invalidate during unwind, but do not roll back
-application mutations. A panic during evaluation retains the previous dependency
-set and leaves the mount dirty. A returned application `Result::Err` is ordinary
-callback data, rather than a transaction rollback signal.
-
-## Build and try
-
-Rust 1.98.1 or newer is required.
-
-```sh
-cargo test --workspace --locked
-cargo run -p rxui --example counter_state --locked
-cargo check --workspace --all-features --locked
-cargo bench -p rxui --bench state --locked
-cargo bench -p rxui --bench elements --locked
-```
-
-[The standalone console example](../crates/rxui/examples/counter_state.rs) exercises
-live listeners, shared-model reads, and dirty evaluation without native/GPU
-setup. Use `+`, `-`, `s` to change the step, and `q` to quit. It is a normal
-interactive example, with no smoke-test mode or support module.
-
-The state benchmark measures state-runtime operations only. It excludes UI description
-construction, Taffy layout, shaping, GPU preparation, and presentation. Its CSV
-median/p95 values describe averages across timed batches, not individual-event
-latency percentiles.
-
-The [initial baseline report](performance/state-runtime.md) includes three
-runs, raw results, reproduction instructions, and the measurement boundaries.
-The [elements baseline](performance/elements.md) additionally measures
-builder/reconciliation/layout work using deterministic mock text sizing; it does
-not measure real shaping or GPU work. The [host and scrolling check](performance/host-scroll.md)
-adds retained-scroll geometry costs and compares state dispatch with all features
-compiled in.
-
-The GPU cache test is opt-in on a machine with a native adapter:
-
-```sh
-cargo test -p rxui --features rendering painting::tests --locked -- --ignored
-```
-
-### Release builds of an application
-
-Cargo reads profiles only from the application's own workspace, so RXUI cannot set
-them. This profile makes a small native application 31% smaller, 9.0 instead of 13.0 MB
-on macOS. A clean build takes 34 instead of 21 seconds, and a rebuild after an edit 10
-instead of 0.5:
-
-```toml
-[profile.release]
-lto = "thin"
-codegen-units = 1
-strip = true
-```
-
-- `strip = true` alone saves 21% and no build time. It removes function names from
-  panic backtraces.
-- `lto = "fat"` saves another 12%, and a clean build takes 58 seconds.
-- `panic = "abort"` saves another 13%, but a panic in a background task then ends the
-  application instead of arriving as `TaskError::Panicked`.
-- `opt-level = "s"` makes frames 20 to 32% slower on the CPU.
-- Leave the `devtools` feature out. It adds 2 MB.
-
-For faster debug builds that still show lines in backtraces, set
-`debug = "line-tables-only"` under `[profile.dev]`. A debugger then shows no variables.
-
-See [build time and binary size](performance/build.md) for the measurements, and
-[the browser host](web.md#running-the-example) for the browser.
-
-## Inspector
-
-With the `devtools` feature, `Application::inspector()` adds an overlay that shows the
-layout, clipping, focus and frame times of a running window. Primary+Shift+I opens it.
-See [the inspector](inspector.md). The [`rxui` command](devtools-cli.md) drives and
-measures the application from a shell.
-
-## Hot reload
-
-`rxui dev` runs an application and applies your edits to it when you save, and the
-application keeps its state. See [hot reload](hot-reload.md) for the edits that restart
-it. It works on macOS on Apple silicon.
-
-## Rendering and embedding
-
-RXUI's drawing and host implementations live in this workspace. Enable `rendering`
-for an application-owned wgpu device and encoder; enable `native` for the optional
-desktop host. See [wgpu embedding](wgpu-embedding.md), including external textures,
-custom pipelines and submission-resource lifetimes.
-
-## Images and custom rendering
-
-Keep shared `Image` handles in state, then use
-`image(source.clone()).width(240.).height(160.).fit(ImageFit::Cover)`. Sources can
-be RGBA pixels, optional decoded PNG/JPEG bytes, textures/views or a live framebuffer
-color output. `button(row().child(image(icon)).child(label("Save")))` composes content
-with normal control behavior; `.variant(ButtonVariant::Primary)`, Quiet or Danger
-selects themed appearances, and `.list_row(selected)` paints a list row.
-
-Implement `CustomElement` and place it with `custom(value)` for leaves that measure,
-hit-test and paint themselves with the RXUI drawing context; the
-[custom element contract](custom-elements.md) covers measurement, retained state
-and painting.
-
-`Application::prepare_graphics` owns allocation, resize and data uploads.
-`Application::render_graphics` records application passes before UI painting in the
-same frame. The [image contract](images.md) covers layout, alpha, ownership,
-clipping, caching and hooks. The [performance report](performance/images.md)
-records costs and workload boundaries. Both examples are standalone:
-
-```sh
-cargo run -p rxui --example images_window --features native --locked
-cargo run -p rxui --example framebuffer_window --features native --locked
-```
-
-## Layout and stacked overlays
-
-Rows/columns support flex growth/shrink/basis, min/max constraints, percentage sizes
-and axis spacing. `stack()` overlaps children with natural sizing; `.absolute()`
-and edge insets anchor overlays. `.z_index(...)` changes sibling paint and pointer
-order while Tab/semantics retain description order. `PointerEvents::Block` covers
-underlying content; `.inert(true)` disables background interaction/semantics without
-removing its layout or painting. See [the layout contract](layout.md).
-
-```sh
-cargo run -p rxui --example layout_window --features native --locked
-```
-
-## Group opacity
-
-`.opacity(0.5)` fades a complete painted subtree once, preserving overlap between
-children. Native windows handle isolated layer passes automatically; custom hosts
-use `UiPainter::compose` and retain frame/pass ownership. Opacity changes keep
-layout/text measurements; values zero and one need no layer pass. See
-[the composition contract](compositing.md) and
-[performance measurements](performance/compositing.md).
-
-```sh
-cargo run -p rxui --example opacity_window --features native --locked
-```
-
-## Scroll areas and resizable panes
-
-`scroll_area(content).handle(handle)` supplies a bounded viewport and visible bars.
-`ScrollHandle` resolves commands/metrics in the source UI, and `ScrollPlacement`
-provides an explicit weak reference for later app/async work. `split_row` and
-`split_column` expose controlled fraction/pixel sizes through `on_resize`. General
-pointer/key listeners support propagation, cancellation, focus and explicit capture.
-[Typed drag and drop](interaction.md#drag-and-drop-between-elements) carries a value
-between elements.
-Mouse-wheel steps and programmatic scrolls ease smoothly on macOS and Windows by
-default; `.scroll_behavior(ScrollBehavior::Instant)` opts out and trackpads always
-scroll directly ([smooth scrolling](animation.md#smooth-scrolling)).
-See [the interaction contract](interaction.md) and
-[CPU measurements](performance/interaction.md).
-
-```sh
-cargo run -p rxui --example workspace_window --features native --locked
-```
-
-### Focus groups and tabs
-
-Controlled tabs use stable keys, `cx.listener(...)` selection/close proposals and
-retained inactive panels by default. `FocusHandle` restores focus in its source
-window; focus scopes can remember targets or cycle keyboard navigation. Selected-only
-mounting explicitly releases widget placement state while application entities
-retain document data. See [the focus and tabs contract](focus-and-tabs.md).
-
-```sh
-cargo run -p rxui --example tabs_window --features native --locked
-```
-
-## Controlled docking tree
-
-`DockTree` owns split topology, panel order and selection independently of document
-entities. `dock(&tree, resolver)` composes existing tabs and splits, routing controlled
-selection, close, resize and drop proposals through `DockEvent`. Checked edits support
-reordering, moving, splitting and collapsing empty branches. Drag headers to reorder
-or dock into center/edge drop zones with themed previews; completed drops remain
-application-controlled. See
-[the docking contract](docking.md) for ownership and placement boundaries.
-
-```sh
-cargo run -p rxui --example docking_window --features native --locked
-```
-
-## Popovers, dialogs and commands
-
-`popover(anchor, content)` and `modal(content)` provide controlled viewport overlays
-with placement, dismissal, focus restoration and semantic output. One `Menu`
-description drives `menu_button`, `context_menu`, the in-window `menu_bar` and the
-native bar, with submenus, checked and radio items and full keyboard access. Typed
-`cx.command(value, callback)` actions share captions, availability and callbacks
-across buttons, menu items and scoped handlers, with explicit application fallback
-registrations. A `Keymap` binds keys and key sequences to them, per key context. See [the overlay and command contract](overlays-and-commands.md).
-
-```sh
-cargo run -p rxui --example desktop_window --features native --locked
-```
-
-## Native feel
-
-RXUI follows the operating system where users notice it. `SystemPreferences`
-reports the light/dark appearance, increased contrast, reduced motion, reduced
-transparency and the accent color, refreshed live; animations should honor
-`reduce_motion`. Focus rings appear only after keyboard navigation, `Cursor`
-covers the standard cursor set including diagonal resizes and `Hidden`, and the
-platform interface font replaces the generic sans-serif default.
-`WindowOptions::custom_title_bar()` with `.window_drag_region()` builds an
-application-drawn title bar; `.transparent`, `.min_size`, `.max_size`,
-`.always_on_top`, `.resizable` and `.decorations` cover common window chrome.
-`DialogButtonOrder` and `ScrollbarStyle` capture per-platform conventions for
-RXUI-drawn dialogs and scroll areas. See [native feel](native-feel.md).
-
-```sh
-cargo run -p rxui --example native_feel_window --features native --locked
-```
+This needs no GPU and no fonts. `TestUi::with_fonts` shapes text with your own fonts, and
+`TestUi::render` returns pixels.
+
+To look into a running application, use the [inspector](inspector.md) or the
+[`rxui` command](devtools-cli.md). On macOS, `rxui dev` applies your edits while the
+application [runs](hot-reload.md).
+
+More: [headless testing](application.md#headless-testing).
+
+## Where to read on
+
+- The [examples](../crates/rxui/examples) are complete programs in one file each. Start with
+  [`counter_window`](../crates/rxui/examples/counter_window.rs) and
+  [`gallery`](../crates/rxui/examples/gallery.rs):
+
+  ```sh
+  cargo run -p rxui --example gallery --features native
+  ```
+
+- [Interaction](interaction.md) has pointer, keyboard, wheel and drag and drop events.
+- [Custom elements](custom-elements.md) measure and paint themselves, for charts and editors.
+- [Embedding](wgpu-embedding.md) draws RXUI into an application that has its own wgpu device,
+  and the [browser host](web.md) draws it into a canvas.
+- [Release builds](application.md#release-builds) covers the size of the program.
+- [Design](design.md) explains why RXUI works this way.

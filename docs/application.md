@@ -1,9 +1,9 @@
-# Native Application hosting
+# Native applications
 
-Status: implemented for desktop with the optional `native` feature. The host
-composes Runtime, Ui, UiPainter and rxui-host; those lower-level APIs remain
-usable independently. There is one shared graphics device and one UiPainter per
-Application, with retained resources for every managed UI placement.
+`Application` opens windows and runs the event loop on macOS, Windows and Linux. It needs the
+`native` feature. It combines `Runtime`, `Ui`, `UiPainter` and rxui-host, which you can also
+use [without it](declarative-core.md#hosting-a-view-yourself). An application has one graphics
+device and one `UiPainter` for all of its windows.
 
 ## Creation and ownership
 
@@ -226,10 +226,9 @@ detect the failure. A fresh process rebuilds the GraphicsContext, surfaces,
 UiPainter, and application GPU resources. CPU models, layouts and font data may
 be retained for reconstruction. `GraphicsContext::set_device_lost_callback`
 replaces default loss delivery and is intended for custom hosts that handle
-replacement themselves. Wgpu 30.0.1 can panic directly if native device polling
-returns a backend error, before RXUI receives a diagnostic. See
-[wgpu's native poll implementation](https://github.com/gfx-rs/wgpu/blob/40f4a34ebaf56f9a046231f54125ad046239d3f3/wgpu/src/backend/wgpu_core.rs#L1916-L1927)
-and [remaining production follow-ups](native-host-followups.md).
+replacement themselves. RXUI does not rebuild the device and its resources in a running
+process. Wgpu can panic when polling the device returns a backend error, before RXUI
+receives a diagnostic.
 
 Atlas pressure is separate from a failed frame. RXUI drawing prepares the glyphs that
 fit and omits new glyphs while pages are leased. RXUI keeps that partial text
@@ -244,14 +243,13 @@ retrying does not expand its page budget or change layout/hit testing.
 ## Native backends and surface latency
 
 RXUI's `gles` feature forwards to `rxui-draw/gles` and, when `native` is enabled,
-`rxui-host/gles`. It enables rendering without enabling the native host on its
-own. The native runner passes winit's owned display handle into instance creation,
-including the EGL display connection required for GLES presentation. RXUI drawing
-reads instance environment settings such as `WGPU_BACKEND`, plus `WGPU_POWER_PREF`
-and `WGPU_ADAPTER_NAME` for adapter selection. An unmatched adapter name returns
-`Error::RequestedAdapterNotFound`. For example, build with `native,gles` and set
-`WGPU_BACKEND=gl` to request GL. Linux drivers and X11/Wayland presentation still
-require runtime verification.
+`rxui-host/gles`. It enables rendering without enabling the native host on its own. The native
+runner passes winit's owned display handle into instance creation, including the EGL display
+connection required for GLES presentation. RXUI drawing reads instance environment settings
+such as `WGPU_BACKEND`, plus `WGPU_POWER_PREF` and `WGPU_ADAPTER_NAME` for adapter selection.
+An unmatched adapter name returns `Error::RequestedAdapterNotFound`. For example, build with
+`native,gles` and set `WGPU_BACKEND=gl` to request GL. GLES presentation on Linux, on X11 and
+Wayland, has not been tested.
 
 `WindowOptions::surface` accepts RXUI drawing's `SurfaceSettings`, including present
 mode and desired maximum queued frames:
@@ -298,7 +296,10 @@ After preparation it requests one more redraw for every window showing a view th
 asked again. Redraws follow the surface's presentation pacing, and a window with no
 requesting views returns to on-demand rendering with no polling. Custom hosts do
 the same: call `runtime.begin_frame(elapsed)` before `Ui::prepare`, and request a
-redraw when `runtime.animation_frame_requested()` is true afterwards.
+redraw when `runtime.animation_frame_requested()` is true afterwards. They also combine
+`Runtime::next_wakeup()` (or `Ui::next_wakeup` per window) with the caret and other
+platform timers, and replace the combined timer after each preparation. See
+[deadline wakeups](animation.md#deadline-wakeups).
 
 Pointer input, wheel scrolling, Tab/Shift-Tab focus, button activation and controlled
 text editing are routed in logical coordinates. The host wires native keyboard text,
@@ -331,21 +332,14 @@ this automatically after application graphics hooks. See [group opacity](composi
 UiPainter preserves the caller's scissor and supports multiple placements; call
 `forget(&ui)` when removing a placement from a shared painter.
 
-The native host installs one AccessKit adapter per window before showing it,
-forwards native window events to that adapter, and handles its asynchronous
-activation/action events through the same event-loop proxy used for tasks. While
-active, CPU layout and semantic publication progress independently of surface
-acquisition. Focus, button activation, text values/selections and scrolling route
-through the existing retained controls and source-window listeners. Closing a
-window drops its adapter before releasing the native window. Publication caches
-are per placement and released on deactivation. The [semantics contract](semantics.md)
-describes custom integration and the initial text geometry limits.
-
-The [single-line text-input contract](text-input.md) describes implemented editing,
-selection and IME behavior. Routed listeners, scrollbars and controlled splits are
-covered by [the interaction contract](interaction.md). Fixed-height virtualization
-and bounded field history are implemented in the UI layer. Multiline editing remains
-an independent UI feature rather than an obligation of the native surface runner.
+The native host installs one AccessKit adapter per window before showing it, forwards native
+window events to that adapter, and handles its asynchronous activation/action events through
+the same event-loop proxy used for tasks. While active, CPU layout and semantic publication
+progress independently of surface acquisition. Focus, button activation, text
+values/selections and scrolling route through the existing retained controls and source-window
+listeners. Closing a window drops its adapter before releasing the native window. Publication
+caches are per placement and released on deactivation. See [semantics](semantics.md) for
+custom integration and the limits of text geometry.
 
 The native host also applies queued `FocusHandle`/`FocusPlacement` commands during
 preparation and honors tab-group keyboard defaults before ordinary Tab or button
@@ -445,22 +439,15 @@ Custom elements are measured, laid out, hit tested and described as in a window.
 Their `prepare` and `paint` run only in `render`. See
 [custom elements](custom-elements.md#testing).
 
-View deadline wakeups share the animation clock origin. Custom hosts must combine
-`Runtime::next_wakeup()` (or `Ui::next_wakeup` per window) with caret and other
-platform timers and replace the combined timer after preparation. See the
-[deadline scheduling contract](animation.md#deadline-wakeups), including unavailable
-surfaces and input-time evaluations.
-
 ## Input policy and native event observers
 
-Desktop defaults are unchanged. `WindowOptions::standard_shortcuts(false)` disables
-the built-in primary+W/Q/Z/Y/C/X/V/A table for one window, including close and quit.
-Registered application shortcuts and explicit commands/menu actions still work.
-Custom hosts use `WindowInput::set_standard_shortcuts(false)`. For a control view
-that must also suppress registered shortcuts, Tab, activation and text input, use
-`Element::raw_keyboard(true)`; see [interaction](interaction.md#raw-keyboard-input-and-deactivation).
-These policies do not veto OS close requests. `close_requested` and
-`quit_requested` remain the lifecycle veto hooks.
+`WindowOptions::standard_shortcuts(false)` disables the built-in primary+W/Q/Z/Y/C/X/V/A table
+for one window, including close and quit. Registered application shortcuts and explicit
+commands/menu actions still work. Custom hosts use
+`WindowInput::set_standard_shortcuts(false)`. For a control view that must also suppress
+registered shortcuts, Tab, activation and text input, use `Element::raw_keyboard(true)`; see
+[interaction](interaction.md#raw-keyboard-input-and-deactivation). These policies do not veto
+OS close requests. `close_requested` and `quit_requested` remain the lifecycle veto hooks.
 
 `Application::device_event` receives winit `DeviceId` and a borrowed `DeviceEvent`,
 including `MouseMotion { delta }` for relative mouse input. Device events have no
@@ -517,3 +504,30 @@ confine, and unconfine events. RXUI reports every accepted Wayland grab request
 as `Unobservable`, including after pointer entry and relative motion. Relative
 motion can also arrive without a grab. macOS supports `Locked` and returns
 unsupported for `Confined`. Runtime grab behavior depends on the target desktop.
+
+## Release builds
+
+Cargo reads profiles only from the application's own workspace, so RXUI cannot set them. This
+profile makes a small native application 31% smaller, 9.0 instead of 13.0 MB on macOS. A clean
+build takes 34 instead of 21 seconds, and a rebuild after an edit 10 instead of 0.5:
+
+```toml
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+```
+
+- `strip = true` alone saves 21% and no build time. It removes function names from panic
+  backtraces.
+- `lto = "fat"` saves another 12%, and a clean build takes 58 seconds.
+- `panic = "abort"` saves another 13%, but a panic in a background task then ends the
+  application instead of arriving as `TaskError::Panicked`.
+- `opt-level = "s"` makes frames 20 to 32% slower on the CPU.
+- Leave the `devtools` feature out. It adds 2 MB.
+
+For faster debug builds that still show lines in backtraces, set `debug = "line-tables-only"`
+under `[profile.dev]`. A debugger then shows no variables.
+
+See [build time and binary size](performance/build.md) for the measurements, and
+[the browser host](web.md#running-the-example) for the browser.
