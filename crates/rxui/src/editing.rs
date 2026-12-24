@@ -71,6 +71,7 @@ impl TextSelection {
 /// Proposed committed value. The application accepts it by updating the controlled
 /// property; it may also normalize or reject it. Preedit does not emit this event.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextChangeEvent {
     /// Proposed complete value; only a text area's value contains line breaks/tabs.
     pub value: String,
@@ -80,6 +81,7 @@ pub struct TextChangeEvent {
 /// Input submission, normally from Enter outside IME composition. A text area
 /// submits only through its [`SubmitShortcut`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextSubmitEvent {
     /// Current application-controlled value.
     pub value: String,
@@ -187,6 +189,7 @@ pub enum TextInputEvent {
     Submit,
 }
 /// Read-only retained editing state for painting and host integration.
+#[non_exhaustive]
 pub struct TextInputInfo {
     /// Whether this placement has an undo proposal available and permits editing.
     pub can_undo: bool,

@@ -4,6 +4,7 @@ use crate::{DockDropTarget, DockNodeId, DockSurfaceId, Key};
 /// Release-time proposal to move a panel between dock surfaces. No model or
 /// native window changes until the application accepts the proposal.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DockTransferEvent {
     /// Surface containing the original header.
     pub source_surface: DockSurfaceId,
@@ -20,6 +21,7 @@ pub struct DockTransferEvent {
 /// Opt-in release outside dock surfaces. The application decides whether to
 /// create a native window and how to retain its document entities.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DockDetachEvent {
     /// Surface containing the original header.
     pub source_surface: DockSurfaceId,

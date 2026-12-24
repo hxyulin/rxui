@@ -61,6 +61,7 @@ impl PointBufferOptions {
 
 /// Counts from one successful append, including ring eviction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PointAppend {
     /// Number of input points actually uploaded (at most capacity in ring mode).
     pub written: usize,

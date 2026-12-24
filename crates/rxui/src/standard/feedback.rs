@@ -235,6 +235,7 @@ impl Toast {
 /// A proposal to remove a toast, after its timeout or from its close button.
 /// Remove the toast from the list to accept it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ToastDismiss {
     /// The toast's [`Toast::id`].
     pub id: u64,
@@ -281,6 +282,7 @@ pub struct Toasts {
 
 /// An action button of a toast was pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ToastAction {
     /// The toast's [`Toast::id`].
     pub id: u64,

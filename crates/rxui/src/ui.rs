@@ -416,6 +416,7 @@ pub enum ElementType {
     Custom,
 }
 /// Read-only snapshot for painting/inspection; iteration follows tree paint order.
+#[non_exhaustive]
 pub struct ElementInfo<'a> {
     /// Viewport overlay boundary. Logical ownership is retained, while custom
     /// painters reset ancestor clipping/opacity here.
@@ -495,6 +496,7 @@ pub struct ElementInfo<'a> {
 }
 /// Cumulative preparation counters, excluding host text/GPU work inside callbacks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UiStats {
     /// Component descriptions evaluated.
     pub component_evaluations: u64,

@@ -16,6 +16,7 @@ pub struct FontId {
 
 /// Metadata for one loaded face, including faces from an OpenType collection.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FontInfo {
     /// Source-scoped identity.
     pub id: FontId,

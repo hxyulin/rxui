@@ -24,6 +24,7 @@ struct Binding {
 }
 /// Where an anchor is, in logical window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AnchorBounds {
     /// The whole border box.
     pub full: Bounds,

@@ -16,6 +16,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// Cumulative publication counters; warm unchanged snapshots do no node/text work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AccessKitStats {
     /// Full tree publications, including reactivation after reset.
     pub full_updates: u64,

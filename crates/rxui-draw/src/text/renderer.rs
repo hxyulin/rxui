@@ -313,6 +313,7 @@ impl TextDraw {
 }
 /// Cumulative renderer work counters and current atlas/cache occupancy.
 #[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
 pub struct TextRendererStats {
     /// Glyph preparation cache hits, including blank entries.
     pub cache_hits: u64,
@@ -470,6 +471,7 @@ impl Drop for Cached {
 }
 /// What [`TextRenderer::trim`] released.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextTrim {
     /// Atlas pages released from the budget.
     pub pages: usize,

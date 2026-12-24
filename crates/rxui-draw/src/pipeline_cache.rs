@@ -10,6 +10,7 @@ use std::{
 /// recordings, command buffers, and the GPU may retain evicted pipelines longer.
 /// Inspecting these statistics scans the cache; drawing does not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PipelineCacheStats {
     /// Total cached pipeline variants, including variants of dropped materials.
     pub entries: usize,

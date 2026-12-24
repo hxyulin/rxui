@@ -27,6 +27,7 @@ pub enum SliderPhase {
 /// Controlled value proposal. The value is clamped to the range and snapped to the
 /// step; store it in `on_change` to accept it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SliderEvent {
     /// Proposed value.
     pub value: f32,

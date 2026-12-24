@@ -20,6 +20,7 @@ pub enum SelectionMode {
 /// A request to open an item of a [`crate::ListView`] or [`crate::VirtualTree`], such
 /// as a file, from Enter or a double click. It changes no selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct OpenEvent {
     /// The item's key.
     pub key: Key,

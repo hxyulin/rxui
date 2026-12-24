@@ -10,6 +10,7 @@ use crate::{
 /// Current proposed drop in logical window coordinates. Preview rectangles describe
 /// the current destination pane; final allocation can change after source collapse.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DockDropPreview {
     /// Checked model operation proposed on release.
     pub target: DockDropTarget,
@@ -21,6 +22,7 @@ pub struct DockDropPreview {
 /// Borrowed snapshot of an active, placement-local drag. No snapshot exists until
 /// the movement threshold is crossed. Custom painters can use it for feedback.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct DockDragInfo<'a> {
     /// Original tab group.
     pub source: DockNodeId,

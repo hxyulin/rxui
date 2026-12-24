@@ -253,6 +253,7 @@ pub(crate) struct Properties {
 /// scroll children, but excludes display:none and accessibility-hidden subtrees.
 /// Coordinates are logical; native adapters apply the window's scale factor.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct SemanticNode<'a> {
     /// Zero-based row index within a semantic table.
     pub row_index: Option<usize>,
@@ -353,6 +354,7 @@ pub struct SemanticNode<'a> {
 /// with the element and index through [`SemanticAction::FocusLink`] and
 /// [`SemanticAction::ActivateLink`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SemanticLink<'a> {
     /// Rich text element containing the link.
     pub element: ElementId,

@@ -39,6 +39,7 @@ impl TextFont {
 
 /// One positioned glyph in a visual layout line. A glyph is not a character or caret.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextGlyph {
     /// Index in [`TextLayout::fonts`].
     pub font_index: usize,
@@ -83,6 +84,7 @@ pub enum TextDecorationKind {
 /// Position and thickness come from the font's underline/strikeout metrics at the
 /// glyphs' size. Rendering draws these filled rectangles after the glyphs.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextDecoration {
     /// Underline or strikethrough.
     pub kind: TextDecorationKind,
@@ -96,6 +98,7 @@ pub struct TextDecoration {
 
 /// One visual line, including empty lines and wrapped portions of a source paragraph.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextLine {
     /// Original paragraph/explicit-line index. Wrapped lines share this index.
     pub paragraph_index: usize,

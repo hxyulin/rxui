@@ -31,6 +31,7 @@ pub struct GlyphUploadBudget {
 }
 /// Work performed by a commit call, and remaining keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GlyphUploadProgress {
     /// Keys committed or reused from cache this call.
     pub glyphs: usize,

@@ -16,6 +16,7 @@ use taffy::prelude::AlignItems;
 
 /// Proposed query text from a [`Combobox`]. Store it to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct QueryEvent {
     /// Proposed query.
     pub text: String,
@@ -23,6 +24,7 @@ pub struct QueryEvent {
 
 /// An item chosen in a [`Combobox`] with Enter or a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChooseEvent {
     /// The item's index in [`Combobox::items`], not its position in the results.
     pub index: usize,

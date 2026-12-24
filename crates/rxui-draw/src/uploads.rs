@@ -569,6 +569,7 @@ impl DrawUploads {
 /// allocations, physical GPU memory, or resources retained internally by wgpu.
 /// Counters are cumulative for this device; idle gauges exclude active recordings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UploadStats {
     /// Pages allocated since context creation.
     pub pages_created: u64,

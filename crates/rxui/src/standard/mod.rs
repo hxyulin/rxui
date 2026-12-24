@@ -106,6 +106,7 @@ mod toolbar_tests;
 /// Proposed state from a check box, switch, toggle button or disclosure. A mixed check
 /// box proposes `true`, matching the platform convention; store the value to accept it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ToggleEvent {
     /// Proposed state: checked, on, pressed or expanded.
     pub checked: bool,
@@ -114,6 +115,7 @@ pub struct ToggleEvent {
 /// Proposed selection from a radio group, segmented control or select. Store
 /// the key to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChoiceEvent {
     /// Key of the chosen option.
     pub key: Key,

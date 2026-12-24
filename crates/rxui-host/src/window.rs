@@ -34,6 +34,7 @@ impl DeviceLifecycle {
 
 /// Changes from a native event, useful for invalidating an application-owned loop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WindowUpdate {
     /// Physical size or logical scale changed.
     pub metrics_changed: bool,

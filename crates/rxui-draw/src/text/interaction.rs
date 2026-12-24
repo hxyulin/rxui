@@ -40,6 +40,7 @@ impl TextPosition {
 }
 /// A caret in untransformed layout units. Drawing thickness belongs to the caller.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextCaret {
     /// Effective position; affinity can be canonicalized at a document/paragraph edge.
     pub position: TextPosition,

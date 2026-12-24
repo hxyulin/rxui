@@ -427,6 +427,7 @@ const CUSTOM_TEXTS: usize = 64;
 
 /// Cumulative image preparation work. Placements share uploaded pixels and bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ImageStats {
     /// CPU images uploaded to this painter's device.
     pub uploads: u64,
@@ -2056,11 +2057,9 @@ impl Query<'_> {
     fn caret(&self, position: rxui_draw::TextPosition) -> Option<rxui_draw::TextCaret> {
         match self {
             Self::Single(layout, cut) => {
-                let caret = layout.caret(to_shown(cut, position))?;
-                Some(rxui_draw::TextCaret {
-                    position: to_source(cut, caret.position),
-                    ..caret
-                })
+                let mut caret = layout.caret(to_shown(cut, position))?;
+                caret.position = to_source(cut, caret.position);
+                Some(caret)
             }
             Self::Chunked(chunks) => chunks.caret(position),
         }

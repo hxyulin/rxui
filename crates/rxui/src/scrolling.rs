@@ -12,6 +12,7 @@ use std::{
 
 /// Current logical scroll metrics for one bound viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct ScrollState {
     /// Current offsets.
     pub offset: [f32; 2],

@@ -74,6 +74,10 @@ and open vocabularies such as semantic roles, element types, keys, cursors and t
 tokens. Leave events, actions, reasons, axes, encodings, layout choices and policies
 exhaustive, so a new variant shows up as a compile error where it needs handling.
 Review new enums against this distinction before release.
+Mark public structs that applications only receive, such as events, snapshots and
+counters, `#[non_exhaustive]`, so that they can gain fields in any release. Leave a
+struct exhaustive if an application, a custom host or a test has a reason to build it, or
+if it is a complete small value such as `Bounds` or `TextPosition`.
 When you fix a bug, add a test that fails without the fix.
 
 Test interaction, layout, focus and semantics without a GPU, so they run by default.

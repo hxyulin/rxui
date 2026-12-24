@@ -122,6 +122,7 @@ impl<'a> From<&'a WindowEvent> for HostInput<'a> {
 }
 /// Outcome of [`WindowInput::handle`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WindowInputResult {
     /// Retained or application state changed; the window needs a redraw.
     pub changed: bool,

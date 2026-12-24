@@ -4,6 +4,7 @@ use std::any::Any;
 use std::any::TypeId;
 
 /// Leaf measurement input in logical units, excluding padding and border.
+#[non_exhaustive]
 pub struct CustomMeasure<'a> {
     /// Content-box width and height already fixed by styles or the parent, if
     /// any. Padding and border are already subtracted.
@@ -233,6 +234,7 @@ pub trait CustomElement: PartialEq + 'static {
 
 /// Resources lent to [`CustomElement::prepare`].
 #[cfg(feature = "rendering")]
+#[non_exhaustive]
 pub struct CustomPrepare<'a> {
     /// Application-shared wgpu device for custom pipelines and resources.
     pub device: &'a crate::wgpu::Device,

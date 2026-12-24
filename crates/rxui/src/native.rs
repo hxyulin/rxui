@@ -1057,6 +1057,7 @@ fn clipboard(
 /// Graphics preparation data before surface acquisition. Hooks may create/resize
 /// resources and update models; no entity borrow or render pass spans this call.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct GraphicsPrepareContext<'a> {
     /// Explicit source window; AppContext has no implicit listener source here.
     pub window: &'a WindowHandle,

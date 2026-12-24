@@ -332,6 +332,7 @@ impl<E: Error + 'static> Error for DragStartError<E> {
 
 /// Outcome of an event routed through a captured host.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RoutedDragUpdate {
     /// Observable input/lifecycle transition.
     pub update: DragUpdate,

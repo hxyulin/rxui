@@ -297,6 +297,7 @@ impl Properties {
     }
 }
 /// Prepared image placement for custom painters. UVs are normalized source coordinates.
+#[non_exhaustive]
 pub struct ImageInfo<'a> {
     /// Shared source, independent of placement.
     pub source: &'a Image,

@@ -203,6 +203,13 @@ version may contain breaking changes. The independently versioned
 - **Breaking:** enums that describe a closed set, such as `PointerEvent`, `TextRole`,
   `DockEvent` and `FrameError`, are no longer `#[non_exhaustive]`. Remove the fallback
   arm from matches on them. Error enums that may still grow keep the attribute.
+- **Breaking:** structs that applications only receive are `#[non_exhaustive]`, so later
+  releases can add fields to them. These are the events of input, controls, tabs, docking
+  and drags, snapshots such as `ElementInfo`, `SemanticNode`, `ScrollState` and
+  `CommandInfo`, counters such as `UiStats`, and outputs of `rxui-draw` and `rxui-host`
+  such as `TextLine`, `FontInfo` and `WindowUpdate`. Add `..` to patterns that name their
+  fields. To test a listener, send the input through `TestUi` instead of building its
+  event.
 - **Breaking:** the X11 and Wayland parts of `draglet` and `rxui-host` do not exist on
   macOS and Windows, where they never worked.
 - `FocusHandle::focus` and `blur` take effect at the next layout, so a change can focus

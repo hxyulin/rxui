@@ -90,6 +90,7 @@ pub enum DismissReason {
 }
 /// Controlled close proposal; no overlay is removed automatically.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DismissEvent {
     /// Cause of this proposal.
     pub reason: DismissReason,

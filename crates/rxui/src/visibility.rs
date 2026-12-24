@@ -6,6 +6,7 @@ const TOLERANCE: f32 = 0.5;
 
 /// An interactive element that clipping cuts, as listed by [`Ui::clipped_controls`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ClippedControl {
     /// Element identity, for `Ui::element` and `Ui::semantic_node`.
     pub id: ElementId,

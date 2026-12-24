@@ -43,6 +43,7 @@ impl CommandId {
 }
 /// Snapshot of the nearest live command's public presentation properties.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CommandInfo {
     /// Human-readable caption from the currently resolved action.
     pub label: String,

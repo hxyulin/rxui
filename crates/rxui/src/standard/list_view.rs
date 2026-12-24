@@ -61,6 +61,7 @@ impl ListSelection {
 
 /// Proposed selection from a [`ListView`]. Store it to accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ListSelectionEvent {
     /// The proposed selection.
     pub selection: ListSelection,

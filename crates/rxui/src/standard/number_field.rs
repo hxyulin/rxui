@@ -33,6 +33,7 @@ pub enum NumberPhase {
 /// Controlled value proposal from a [`NumberField`]. The value is within the
 /// range and rounded to the precision; store it in `on_change` to accept it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NumberEvent {
     /// Proposed value.
     pub value: f64,

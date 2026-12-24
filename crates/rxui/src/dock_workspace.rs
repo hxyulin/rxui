@@ -51,6 +51,7 @@ impl From<DockError> for DockWorkspaceError {
 
 /// Accepted transfer details for updating application surface/window placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DockTransfer {
     /// Original surface; it remains in the workspace, even when empty.
     pub source_surface: DockSurfaceId,

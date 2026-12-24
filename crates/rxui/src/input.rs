@@ -99,6 +99,7 @@ pub(crate) struct Requests {
 /// after each callback, to current_target, without mutating the UI during a callback.
 /// Capture routes motion/up to its owner; hit_target still reports the element under
 /// the pointer. One mouse gesture per UI is supported; touch/pen are separate future work.
+#[non_exhaustive]
 pub struct PointerInput {
     /// Element receiving this event route (capture owner, if any).
     pub target: ElementId,
@@ -182,6 +183,7 @@ impl PointerInput {
 /// Hover listener payload. Enter and leave are delivered to each element with a
 /// hover listener when the pointer's hit target moves into or out of its subtree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HoverEvent {
     /// Element whose hover listener runs.
     pub target: ElementId,
@@ -191,6 +193,7 @@ pub struct HoverEvent {
 /// Notification that keyboard focus entered or left an element's subtree, or
 /// changed input modality while remaining there. It cannot prevent focus changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FocusEvent {
     /// Element whose listener runs (an ancestor may observe descendant focus).
     pub target: ElementId,
@@ -201,6 +204,7 @@ pub struct FocusEvent {
 }
 /// Mouse wheel or trackpad scroll payload, routed from the element under the pointer
 /// to the root before default container scrolling.
+#[non_exhaustive]
 pub struct WheelInput {
     /// Topmost element under the pointer.
     pub target: ElementId,
@@ -246,6 +250,7 @@ impl WheelInput {
 }
 /// Trackpad pinch payload, routed from the element under the pointer to the root. Each
 /// event is hit-tested on its own, as wheel events are.
+#[non_exhaustive]
 pub struct PinchInput {
     /// Topmost element under the pointer.
     pub target: ElementId,
@@ -538,6 +543,7 @@ pub struct KeyEvent {
     pub modifiers: Modifiers,
 }
 /// Key listener payload, routed through focused element ancestors (or root).
+#[non_exhaustive]
 pub struct KeyInput {
     /// Routed focus/root identity.
     pub target: ElementId,
@@ -584,6 +590,7 @@ pub enum TextInsertSource {
 /// listeners without `prevent_default`. The text is passed through as the platform
 /// produced it, so it may contain line breaks or other characters; the client
 /// normalizes it.
+#[non_exhaustive]
 pub struct TextInsertInput {
     /// Focused text input client.
     pub target: ElementId,
@@ -643,6 +650,7 @@ pub enum ImeEvent {
     Cancel(ImeCancelReason),
 }
 /// IME listener payload, routed to the composing text input client and its ancestors.
+#[non_exhaustive]
 pub struct ImeInput {
     /// Composing text input client.
     pub target: ElementId,
@@ -666,6 +674,7 @@ impl ImeInput {
 /// Host-visible dispatch result. Listener invocation requests redraw/preparation;
 /// default_prevented lets a custom host skip its own keyboard/text defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InputResult {
     /// A callback ran or retained input state changed.
     pub changed: bool,

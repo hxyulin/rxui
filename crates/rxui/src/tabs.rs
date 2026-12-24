@@ -7,12 +7,14 @@ use taffy::prelude::{AlignItems, JustifyItems, TaffyAuto, fr, length, minmax};
 
 /// Selection proposal; the application updates its selected key in a listener.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TabChangeEvent {
     /// Stable application-owned tab key.
     pub key: Key,
 }
 /// Close proposal. The framework never removes application tabs itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TabCloseEvent {
     /// Tab whose close action was requested.
     pub key: Key,

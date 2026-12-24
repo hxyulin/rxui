@@ -327,12 +327,10 @@ impl Chunks {
     }
     pub fn caret(&self, position: TextPosition) -> Option<TextCaret> {
         let index = self.at_offset(position.byte_offset)?;
-        let caret = self.layout_of(index)?.caret(self.local(index, position))?;
-        Some(TextCaret {
-            position: self.global(index, caret.position),
-            origin: [caret.origin[0], caret.origin[1] + self.list[index].top],
-            ..caret
-        })
+        let mut caret = self.layout_of(index)?.caret(self.local(index, position))?;
+        caret.position = self.global(index, caret.position);
+        caret.origin[1] += self.list[index].top;
+        Some(caret)
     }
     /// Visual neighbor. Past a chunk's first or last line it crosses the paragraph
     /// break as a single layout does: in logical order, entering the adjacent line

@@ -1107,6 +1107,7 @@ impl StyleShadow {
 }
 /// A [`BoxShadow`] with its color resolved in the element's theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ResolvedShadow {
     /// Displacement from the element in logical units.
     pub offset: [f32; 2],
@@ -1348,6 +1349,7 @@ pub(crate) struct StateStyles {
 /// Fully resolved paint values for one element's current interaction state. No token
 /// lookup, ancestor traversal or theme allocation is required by the painter.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ResolvedPaint {
     /// Text color.
     pub color: Color,

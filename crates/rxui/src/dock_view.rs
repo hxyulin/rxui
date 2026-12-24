@@ -9,6 +9,7 @@ use taffy::prelude::{AlignItems, JustifyItems, TaffyAuto, auto, fr, length, line
 
 /// Request to open an application-provided menu for a dock header.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct DockContextEvent {
     /// Header's current group.
     pub group: DockNodeId,

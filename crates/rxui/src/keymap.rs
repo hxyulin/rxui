@@ -203,6 +203,7 @@ impl<T> ViewContext<'_, T> {
 
 /// A key sequence started, advanced or ended; see [`Element::on_key_sequence`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct KeySequenceEvent {
     /// The chords pressed so far, or `None` once the sequence ran a command, was
     /// cancelled or timed out.

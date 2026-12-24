@@ -40,6 +40,7 @@ pub(super) struct State {
 
 /// Link spans of a rich text element and their interaction state, for painting.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct LinkInfo<'a> {
     /// Byte range of each link span in the element's text, in link index order.
     /// Empty links have no geometry and never take hover or focus.

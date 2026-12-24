@@ -15,6 +15,7 @@ pub(crate) const DRAG_THRESHOLD: f32 = 6.;
 
 /// Asks an element's [`Element::on_drag_start`] listener for the dragged value.
 /// Nothing is dragged unless the listener calls [`Self::start`].
+#[non_exhaustive]
 pub struct DragStartEvent {
     /// The element whose listener runs.
     pub target: ElementId,
@@ -34,6 +35,7 @@ impl DragStartEvent {
     }
 }
 /// A dragged value over, or dropped on, a target for its type.
+#[non_exhaustive]
 pub struct DragEvent<P> {
     /// The value given to [`DragStartEvent::start`].
     pub payload: Rc<P>,
@@ -71,12 +73,14 @@ impl<P> fmt::Debug for DragEvent<P> {
 /// A target stopped being the one under the drag: the pointer left it, or the drag
 /// ended with or without a drop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DragLeaveEvent {
     /// The target that was left.
     pub target: ElementId,
 }
 /// A drag that started on this element ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DragEndEvent {
     /// Whether a target took the value. False after a cancellation, a rejection or
     /// a release outside every target.

@@ -96,6 +96,7 @@ impl TreeData {
 }
 /// One row in the cached visible preorder projection.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct TreeRow {
     node_index: usize,
     /// Hierarchy level starting at one.

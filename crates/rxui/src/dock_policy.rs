@@ -9,6 +9,7 @@ use std::rc::Rc;
 /// final event remains the application's responsibility. It should be inexpensive
 /// and free of side effects because pointer motion may evaluate it repeatedly.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DockDropQuery {
     /// Source surface, when explicitly bound to a workspace surface.
     pub source_surface: Option<DockSurfaceId>,

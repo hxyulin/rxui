@@ -27,6 +27,7 @@ impl From<String> for FontFamily {
 /// One face added by registered font data, as reported by the font itself.
 /// Select it with [`FontFamily::Named`] and one of its family names.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FontFace {
     /// Family names the face declares, without duplicate localized names.
     pub families: Vec<String>,
@@ -286,6 +287,7 @@ impl PartialEq for LinkTarget {
 /// Activation of a link span in a [`crate::rich_text`] element, delivered by a
 /// primary click, Enter on the focused link, or an assistive Click action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LinkEvent {
     /// Zero-based position of the link among the element's link spans, in text
     /// order, so one listener can serve generated links.

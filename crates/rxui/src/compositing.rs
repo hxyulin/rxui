@@ -7,6 +7,7 @@ use rxui_draw::{
 /// Offscreen composition counters. Allocations/passes/composites are cumulative;
 /// live layers/pixels describe currently cached resolved outputs (excluding MSAA storage).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LayerStats {
     /// Created/replaced layer storage, including resize, format or MSAA changes.
     pub allocations: u64,

@@ -85,6 +85,7 @@ pub enum ResizePhase {
 }
 /// Controlled resize proposal. Store position in application state in on_resize.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ResizeEvent {
     /// Proposed constrained position, retaining the configured fraction/pixels mode.
     pub position: SplitPosition,
@@ -97,6 +98,7 @@ pub struct ResizeEvent {
 }
 /// Numeric range and geometry snapshot for a scrollbar or split divider.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RangeInfo {
     /// Controlled logical axis.
     pub axis: Axis,
