@@ -4,14 +4,10 @@ struct Output {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
-    @location(2) clip: vec4<f32>,
-    @location(3) @interpolate(flat) clip_radii: vec4<f32>,
 };
 @vertex fn vertex_main(@builtin(vertex_index) index: u32,
     @location(0) origin_axis_x: vec4<f32>, @location(1) axis_y: vec4<f32>,
-    @location(2) source: vec4<f32>, @location(3) tint: vec4<f32>,
-    @location(7) clip_axes: vec4<f32>, @location(8) clip_offset_half: vec4<f32>,
-    @location(9) clip_radii: vec4<f32>) -> Output {
+    @location(2) source: vec4<f32>, @location(3) tint: vec4<f32>) -> Output {
     let corners = array(vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 0.0),
                         vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
     let corner = corners[index];
@@ -20,8 +16,6 @@ struct Output {
     output.position = vec4(destination * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
     output.uv = source.xy + corner * source.zw;
     output.tint = tint;
-    output.clip = clip_varying(destination, clip_axes, clip_offset_half);
-    output.clip_radii = clip_radii;
     return output;
 }
 // Retained instance positions stay immutable; the extra transform is per draw.
@@ -29,9 +23,7 @@ struct Output {
     @location(0) origin_axis_x: vec4<f32>, @location(1) axis_y: vec4<f32>,
     @location(2) source: vec4<f32>, @location(3) tint: vec4<f32>,
     @location(4) pixels: vec4<f32>, @location(5) normalized: vec4<f32>,
-    @location(6) translations: vec4<f32>,
-    @location(7) clip_axes: vec4<f32>, @location(8) clip_offset_half: vec4<f32>,
-    @location(9) clip_radii: vec4<f32>) -> Output {
+    @location(6) translations: vec4<f32>) -> Output {
     let corners = array(vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 0.0),
                         vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
     let corner = corners[index];
@@ -43,8 +35,6 @@ struct Output {
     output.position = vec4(destination * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
     output.uv = source.xy + corner * source.zw;
     output.tint = tint;
-    output.clip = clip_varying(destination, clip_axes, clip_offset_half);
-    output.clip_radii = clip_radii;
     return output;
 }
 fn tinted(color: vec4<f32>, input: Output) -> vec4<f32> {

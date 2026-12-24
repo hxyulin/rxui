@@ -473,7 +473,6 @@ pub struct RenderPass<'frame> {
     rounded_clips: Vec<crate::RoundedClip>,
     clip_stack_upload: Option<wgpu::BindGroup>,
     // The active clip's record for the current viewport size, uploaded on first use.
-    clip_upload: Option<(wgpu::Buffer, std::ops::Range<u64>)>,
 }
 
 impl<'frame> RenderPass<'frame> {
@@ -577,7 +576,6 @@ impl<'frame> RenderPass<'frame> {
             additional_colors: Vec::new(),
             rounded_clips: Vec::new(),
             clip_stack_upload: None,
-            clip_upload: None,
         };
         pass.apply_raster_state();
         Ok(pass)
@@ -789,7 +787,6 @@ impl<'frame> RenderPass<'frame> {
                 .collect(),
             rounded_clips: Vec::new(),
             clip_stack_upload: None,
-            clip_upload: None,
         };
         pass.apply_raster_state();
         Ok(pass)
@@ -922,7 +919,6 @@ impl<'frame> RenderPass<'frame> {
         validate_viewport(self.graphics.device(), viewport)?;
         if self.viewport[..4] != viewport[..4] {
             self.clip_stack_upload = None;
-            self.clip_upload = None;
         }
         self.raster_dirty |= self.viewport != viewport;
         self.viewport = viewport;
@@ -993,7 +989,6 @@ impl<'frame> RenderPass<'frame> {
         if self.rounded_clips != clips {
             self.rounded_clips.clear();
             self.rounded_clips.extend_from_slice(clips);
-            self.clip_upload = None;
             self.clip_stack_upload = None;
         }
         Ok(())
@@ -1005,7 +1000,6 @@ impl<'frame> RenderPass<'frame> {
         }
         clip.validate()?;
         self.rounded_clips.push(clip);
-        self.clip_upload = None;
         self.clip_stack_upload = None;
         Ok(())
     }
@@ -1065,21 +1059,6 @@ impl<'frame> RenderPass<'frame> {
         self.flush();
         self.inner
             .set_bind_group(1, self.group_one.as_ref().unwrap(), &[]);
-    }
-
-    // Binds the active clip record, or the shared disabled record, at `slot`.
-    pub(crate) fn bind_clip(&mut self, slot: u32) {
-        let Some(clip) = self.rounded_clip() else {
-            let graphics = self.graphics;
-            self.set_vertex_buffer(slot, graphics.no_clip(), 0..crate::clip::SIZE);
-            return;
-        };
-        if self.clip_upload.is_none() {
-            let record = clip.record(self.viewport_size());
-            self.clip_upload = Some(self.upload_instances(bytemuck::bytes_of(&record), 4));
-        }
-        let (buffer, range) = self.clip_upload.clone().unwrap();
-        self.set_vertex_buffer(slot, &buffer, range);
     }
 
     // Restores a scissor that was valid for this pass's attachment.

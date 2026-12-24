@@ -306,7 +306,6 @@ impl<'draw, 'frame> PreparedTextureDrawSession<'draw, 'frame> {
                 .set_vertex_buffer(0, &self.draws.buffer, 0..self.draws.buffer.size());
             self.dirty = false;
         }
-        self.pass.bind_clip(2);
         if self.builtin_clip {
             self.pass.bind_rounded_clips();
         }
@@ -335,7 +334,6 @@ fn record_parameters(pass: &mut RenderPass<'_>, parameters: &[Parameters], built
     if builtin_clip {
         pass.bind_rounded_clips();
     }
-    pass.bind_clip(2);
     for chunk in parameters.chunks(1024) {
         let first = pass.bind_instances(0, bytemuck::cast_slice(chunk), 64);
         pass.draw_instances(
@@ -944,7 +942,6 @@ impl TextureRenderer {
         pass.set_bind_group(0, &group, &[]);
         pass.set_vertex_buffer(0, &draws.buffer, 0..draws.buffer.size());
         pass.set_vertex_buffer(1, &buffer, range);
-        pass.bind_clip(2);
         pass.bind_rounded_clips();
         pass.draw(0..6, 0..draws.count);
         Ok(())
@@ -964,7 +961,6 @@ impl TextureRenderer {
         validate_prepared_viewport(pass, draws)?;
         self.setup_draw(pass, binding, material)?;
         pass.set_vertex_buffer(0, &draws.buffer, 0..draws.buffer.size());
-        pass.bind_clip(2);
         if material.shader.is_none() {
             pass.bind_rounded_clips();
         }
@@ -1331,7 +1327,6 @@ impl TextureRenderer {
                             buffers: &[
                                 Some(parameter_layout()),
                                 transformed.then(transform_layout),
-                                Some(clip_layout()),
                             ],
                         },
                         fragment: Some(wgpu::FragmentState {
@@ -1405,15 +1400,6 @@ struct PreparedTransform {
     pixels: [f32; 4],
     normalized: [f32; 4],
     translations: [f32; 4],
-}
-fn clip_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![7=>Float32x4,8=>Float32x4,9=>Float32x4];
-    wgpu::VertexBufferLayout {
-        array_stride: 0,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &ATTRIBUTES,
-    }
 }
 fn transform_layout() -> wgpu::VertexBufferLayout<'static> {
     const ATTRIBUTES: [wgpu::VertexAttribute; 3] =

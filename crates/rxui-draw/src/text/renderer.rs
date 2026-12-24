@@ -802,7 +802,6 @@ impl TextRenderer {
                     attributes: wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4]
                         .to_vec(),
                 },
-                crate::clip::layout(6),
             ];
             g.create_material(
                 options.pipeline.mesh(
@@ -1510,7 +1509,6 @@ impl TextRenderer {
             }
             TextGlyphs::Empty => unreachable!("returned above"),
         };
-        pass.bind_clip(2);
         pass.bind_rounded_clips();
         let mut previous = None;
         for batch in &text.data.batches {

@@ -347,7 +347,7 @@ impl PrimitiveRenderer {
             });
         let layout=VertexLayout {stride:STRIDE,step_mode:wgpu::VertexStepMode::Instance,
             attributes:wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4,5=>Float32x4].to_vec()};
-        let layouts = [layout, crate::clip::layout(8)];
+        let layouts = [layout];
         Self {
             graphics: g.clone(),
             material: g.create_material(
@@ -396,10 +396,10 @@ impl PrimitiveRenderer {
     ) -> Result<wgpu::RenderPipeline, Error> {
         if brushed && self.brush_material.is_none() {
             let limits = self.graphics.device().limits();
-            if limits.max_vertex_attributes < 11
+            if limits.max_vertex_attributes < 8
                 || u64::from(limits.max_vertex_buffer_array_stride) < BRUSH_STRIDE
                 || limits.max_buffer_size < BRUSH_STRIDE
-                || limits.max_inter_stage_shader_variables < 8
+                || limits.max_inter_stage_shader_variables < 6
             {
                 return Err(Error::UnsupportedBrushLimits);
             }
@@ -407,7 +407,7 @@ impl PrimitiveRenderer {
             self.brush_material = Some(crate::brush::material(
                 &self.graphics,
                 &self.material,
-                &[layout, crate::clip::layout(8)],
+                &[layout],
                 &crate::clip::shader(&self.graphics, include_str!("primitive.wgsl")),
                 include_str!("primitive_brush.wgsl"),
             )?);
@@ -492,7 +492,6 @@ impl<'frame> Session<'_, 'frame> {
         // viewport, or binding changes; it invalidates this state. Keep binding
         // lazy so empty/rejected draws never upload clips or replace app bindings.
         if !self.clips_bound {
-            self.pass.bind_clip(1);
             self.pass.bind_rounded_clips();
             self.clips_bound = true;
         }

@@ -209,7 +209,6 @@ impl PathRenderer {
                     wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4]
                         .to_vec(),
             },
-            crate::clip::layout(8),
         ];
         let material = graphics.create_material(
             options.mesh(
@@ -316,7 +315,7 @@ impl PathRenderer {
                 .device()
                 .limits()
                 .max_inter_stage_shader_variables
-                < 5
+                < 3
             {
                 return Err(Error::UnsupportedBrushLimits);
             }
@@ -575,7 +574,6 @@ fn record(
     } else {
         path.indices
     };
-    pass.bind_clip(2);
     pass.bind_rounded_clips();
     for chunk in parameters.chunks(capacity) {
         let first = pass.bind_instances(1, bytemuck::cast_slice(chunk), 64);

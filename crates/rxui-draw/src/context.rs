@@ -83,7 +83,6 @@ pub struct GraphicsContext {
     pub(crate) rounded_clip_capacity: usize,
     pub(crate) no_clip_stack: std::sync::Arc<std::sync::OnceLock<wgpu::BindGroup>>,
     pub(crate) clip_layout: std::sync::Arc<std::sync::OnceLock<wgpu::BindGroupLayout>>,
-    no_clip: std::sync::Arc<std::sync::OnceLock<wgpu::Buffer>>,
 }
 
 impl GraphicsContext {
@@ -108,18 +107,6 @@ impl GraphicsContext {
         self.writes_in_place
     }
 
-    /// Immutable per-draw record that disables rounded clipping, shared by renderers.
-    pub(crate) fn no_clip(&self) -> &wgpu::Buffer {
-        self.no_clip.get_or_init(|| {
-            use wgpu::util::DeviceExt;
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("RXUI drawing disabled clip"),
-                    contents: bytemuck::bytes_of(&crate::clip::DISABLED),
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
-        })
-    }
     /// Whether managed resources can be shared between these contexts.
     /// Native contexts compare instance and device. Device-only imports share
     /// resources through cloned contexts; independent imports are conservatively distinct.
@@ -416,7 +403,6 @@ impl GraphicsContext {
             queue,
             upload_pool: Default::default(),
             submission_lock: Default::default(),
-            no_clip: Default::default(),
             device_lost,
             no_clip_stack: Default::default(),
             clip_layout: Default::default(),
@@ -436,7 +422,6 @@ impl GraphicsContext {
             queue: queue.clone(),
             upload_pool: Default::default(),
             submission_lock: Default::default(),
-            no_clip: Default::default(),
             device_lost: Default::default(),
             no_clip_stack: Default::default(),
             clip_layout: Default::default(),
