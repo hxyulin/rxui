@@ -101,6 +101,26 @@ and bundles a single Latin font shows boxes for scripts and emoji that font lack
 bundle fallback fonts too, or keep `.system_fonts(true)`. The platform lists come
 from the pinned cosmic-text version through rxui-draw, and the locale is `en-US`.
 
+## Text without the shaper
+
+Most labels do not need the shaper each time they change. For each style, rxui-draw keeps a
+table with the glyph of each character and its advance before each other character. The
+shaper fills the table the first time a pair appears. The result equals a layout by
+cosmic-text exactly, so nothing else depends on which one ran.
+
+This applies to one paragraph of at most 256 bytes in one style, with ASCII, Latin-1 and
+common punctuation such as `…`, `—` and `“”`. Text with spans, letter spacing, tabs, line
+breaks, other scripts or characters missing from the font uses cosmic-text as a whole.
+So does the final layout of text that wraps onto several lines.
+
+A font can have rules over several characters, such as the ligature `ffi`, or a colon that
+rises between digits. rxui-draw reads these rules from the font and sends each word with
+such characters to the shaper. Fonts with Apple's `morx`, `mort` or `kerx` tables, such as
+Menlo and Helvetica Neue, send every word. Coding fonts with many ligatures send words with
+operators. See [the measurements](performance/text.md#short-labels).
+
+Up to 32 styles have a table at a time. Loading a font empties them all.
+
 ## Limits
 
 - Registering a font is synchronous on the UI thread. `Application` discovers the
