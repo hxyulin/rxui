@@ -102,13 +102,33 @@ impl<T> Rows<T> {
         self.changes.clear();
         self.changed.clear();
     }
+    // Stage application callbacks on handles to the old rows. Keep the live log intact.
+    fn snapshot(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            slots: self.slots,
+            free: self.free.clone(),
+            first: self.first + self.changes.len() as u64,
+            changes: Vec::new(),
+            changed: Vec::new(),
+        }
+    }
+    fn commit(&mut self, next: Self) -> Self {
+        assert_eq!(
+            next.first,
+            self.first + self.changes.len() as u64 + 1,
+            "list changed during replacement"
+        );
+        std::mem::replace(self, next)
+    }
     /// See [`ListValue::replace`].
     fn replace<K: Hash + Eq>(&mut self, rows: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K)
     where
         T: PartialEq,
     {
         let mut old: HashMap<K, Row<T>> = HashMap::with_capacity(self.rows.len());
-        for row in std::mem::take(&mut self.rows) {
+        // Reuse the staged allocation for the replacement rows.
+        for row in self.rows.drain(..) {
             match old.entry(key(&row)) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(row);
@@ -249,6 +269,7 @@ impl<T: 'static> ListValue<T> {
     /// # Panics
     /// If `index` is larger than the length.
     pub fn insert(&self, index: usize, data: T) -> RowId {
+        assert!(index <= self.0.rows.borrow().rows.len());
         self.change(|all| {
             let row = Row {
                 id: all.new_id(),
@@ -282,6 +303,8 @@ impl<T: 'static> ListValue<T> {
     /// # Panics
     /// If one of the rows does not exist.
     pub fn move_row(&self, from: usize, to: usize) {
+        let len = self.0.rows.borrow().rows.len();
+        assert!(from < len && to < len);
         if from != to {
             self.change(|all| {
                 let row = all.rows.remove(from);
@@ -295,10 +318,12 @@ impl<T: 'static> ListValue<T> {
     /// # Panics
     /// If there is no such row.
     pub fn set(&self, index: usize, data: T) {
+        assert!(index < self.0.rows.borrow().rows.len());
         self.change(|all| {
-            all.rows[index].data = Rc::new(data);
+            let old = std::mem::replace(&mut all.rows[index].data, Rc::new(data));
             let row = WeakRow::new(&all.rows[index]);
             all.record(Step::Set(index), Some(row));
+            old
         });
     }
     /// Replaces all rows. A row with the same key as an old one stays the same row, and counts
@@ -307,7 +332,9 @@ impl<T: 'static> ListValue<T> {
     where
         T: PartialEq,
     {
-        self.change(|all| all.replace(rows, key));
+        let mut next = self.0.rows.borrow().snapshot();
+        next.replace(rows, key);
+        self.change(|all| all.commit(next));
     }
 
     /// Gives the changes since `seen`, or none if all rows have to be compared. `new` gets the
@@ -394,6 +421,11 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> ListNode<T, F> {
     }
 }
 impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
+    fn busy(&self) -> bool {
+        self.list
+            .upgrade()
+            .is_some_and(|list| list.rows.try_borrow_mut().is_err())
+    }
     fn run(&self) {
         let new = self.rows();
         let Some(list) = self.list.upgrade() else {
@@ -402,9 +434,11 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
         let mut all = list.rows.borrow_mut();
         let same = |(a, b): (&Row<T>, &Row<T>)| a.id == b.id && Rc::ptr_eq(&a.data, &b.data);
         if all.rows.len() != new.len() || !all.rows.iter().zip(&new).all(same) {
-            all.rows = new;
+            let old = std::mem::replace(&mut all.rows, new);
             all.forget();
+            drop(all);
             list.follow.changed();
+            drop(old);
         }
     }
 }
@@ -445,22 +479,27 @@ where
     K: Hash + Eq,
     F: Fn(&T) -> K,
 {
-    /// Changes the rows, without telling the followers. Returns whether something differs.
-    fn update(&self, list: &Inner<T>) -> bool {
-        // The function can run twice.
-        let differs = Cell::new(false);
-        self.slot.track(|| {
+    fn update(&self, list: &Inner<T>) {
+        let next = self.slot.track(|| {
             self.source.read(|new| {
-                let mut all = list.rows.borrow_mut();
-                let is_same = all.rows.len() == new.len()
-                    && all.rows.iter().zip(new).all(|(old, new)| **old == *new);
-                if !is_same {
-                    all.replace(new.iter().cloned(), &self.key);
-                    differs.set(true);
-                }
-            });
+                let mut next = {
+                    let current = list.rows.borrow();
+                    if current.rows.len() == new.len()
+                        && current.rows.iter().zip(new).all(|(old, new)| **old == *new)
+                    {
+                        return None;
+                    }
+                    current.snapshot()
+                };
+                next.replace(new.iter().cloned(), &self.key);
+                Some(next)
+            })
         });
-        differs.get()
+        if let Some(next) = next {
+            let old = list.rows.borrow_mut().commit(next);
+            list.follow.changed();
+            drop(old);
+        }
     }
 }
 impl<S, T, K, F> Derive for RowsNode<S, T, F>
@@ -470,11 +509,14 @@ where
     K: Hash + Eq,
     F: Fn(&T) -> K,
 {
+    fn busy(&self) -> bool {
+        self.list
+            .upgrade()
+            .is_some_and(|list| list.rows.try_borrow_mut().is_err())
+    }
     fn run(&self) {
-        if let Some(list) = self.list.upgrade()
-            && self.update(&list)
-        {
-            list.follow.changed();
+        if let Some(list) = self.list.upgrade() {
+            self.update(&list);
         }
     }
 }
