@@ -4027,7 +4027,14 @@ impl Ui {
     /// This is keyboard navigation, so the focus ring becomes visible.
     pub fn focus_next(&mut self, reverse: bool) -> bool {
         let shown = self.set_keyboard_modality(true);
-        self.scoped_focus_next(reverse) | shown
+        self.scoped_focus_next(reverse, false) | shown
+    }
+    /// Like [`Self::focus_next`], but does not wrap: nothing has the focus after the last
+    /// control, so that Tab goes on in the page around the view.
+    #[cfg(feature = "web")]
+    pub(crate) fn focus_next_or_leave(&mut self, reverse: bool) -> bool {
+        let shown = self.set_keyboard_modality(true);
+        self.scoped_focus_next(reverse, true) | shown
     }
     /// When focus rings are drawn. The default shows them after keyboard navigation
     /// and on text inputs, and hides them after a pointer press, like CSS

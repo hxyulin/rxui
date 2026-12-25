@@ -155,6 +155,9 @@ class Check {
     await this.press(key);
     equal(`${key} kept from the browser`, await this.run(() => seen.kept), kept);
   }
+  async focusOn(id) {
+    equal("focused element", await this.run(() => document.activeElement.id), id);
+  }
   async focusInView() {
     const id = await this.run(() => document.activeElement.id);
     if (id === "outside" || id === "after") throw new Error(`the focus moved to "${id}"`);
@@ -330,13 +333,35 @@ const cases = [
     await t.stays({ shared: 2 });
     equal("scroll position", await t.run(() => scrollY), 0);
   }],
-  ["Tab stays in a view with one control", async (t) => {
-    await t.click(FIRST);
-    for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+  ["Tab enters and leaves the view at both ends", async (t) => {
+    // Two inputs and three buttons.
+    await t.run(() => document.getElementById("outside").focus());
+    for (const [key, start, first, end] of [
+      ["Tab", "a", "first texta", "after"],
+      ["Shift+Tab", "", "first texta", "outside"],
+      ["Tab", "b", "first textab", "after"],
+    ]) {
+      for (let stop = 0; stop < 5; stop++) {
+        await t.press(key);
+        await t.focusInView();
+        if (stop === 0 && start) await t.press("End", start);
+      }
+      await t.expect({ first });
       await t.press(key);
+      await t.focusOn(end);
+      await t.idle();
+    }
+  }],
+  ["Tab passes a view with one control", async (t) => {
+    await t.click(FIRST);
+    for (const [key, end] of [["Tab", "after"], ["Shift+Tab", "outside"]]) {
+      await t.press(key);
+      await t.focusOn(end);
+      await t.press(key === "Tab" ? "Shift+Tab" : "Tab");
       await t.focusInView();
     }
-    await t.works("first text");
+    await t.press("End", "?");
+    await t.works("first text?");
   }, { hash: "#single" }],
   ["read-only text leaves the page its keys", async (t) => {
     await t.click(LABEL);

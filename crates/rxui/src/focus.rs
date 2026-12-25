@@ -461,7 +461,31 @@ impl Ui {
         self.change_focus(Some(id));
         changed | self.reveal(id)
     }
-    pub(super) fn scoped_focus_next(&mut self, reverse: bool) -> bool {
+    /// The innermost scope around the focus that Tab does not leave.
+    fn focus_cycle(&self) -> Option<ElementId> {
+        let mut current = self.focused;
+        while let Some(id) = current {
+            if self.focus_properties(id).and_then(|p| p.scope) == Some(FocusScope::Cycle) {
+                break;
+            }
+            current = self.nodes.get(&id).and_then(|n| n.parent);
+        }
+        current
+    }
+    /// Moves focus from the page around the view to its first Tab stop, or its last. Focus
+    /// stays in a [`FocusScope::Cycle`], such as an open dialog.
+    #[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
+    pub(crate) fn focus_from_page(&mut self, reverse: bool) -> bool {
+        if self.is_prepared() && self.focus_cycle().is_none() {
+            self.change_focus(None);
+            self.focus_next(reverse);
+            return true;
+        }
+        self.set_keyboard_modality(true)
+    }
+    /// Moves focus to the next Tab stop. With `leave`, nothing has the focus after the last
+    /// one, instead of the first.
+    pub(super) fn scoped_focus_next(&mut self, reverse: bool, leave: bool) -> bool {
         if !self.is_prepared() {
             return false;
         }
@@ -469,15 +493,7 @@ impl Ui {
         if let Some(changed) = self.step_link_focus(reverse) {
             return changed;
         }
-        let mut current = self.focused;
-        let mut cycle = None;
-        while let Some(id) = current {
-            if self.focus_properties(id).and_then(|p| p.scope) == Some(FocusScope::Cycle) {
-                cycle = Some(id);
-                break;
-            }
-            current = self.nodes.get(&id).and_then(|n| n.parent);
-        }
+        let cycle = self.focus_cycle();
         // Tab leaves a roving group from its focused item in one step.
         let roving = self
             .focused
@@ -498,19 +514,20 @@ impl Ui {
         let order_index = self
             .focused
             .and_then(|id| self.order.iter().position(|other| *other == id));
-        let next = if reverse {
-            candidates
-                .iter()
-                .rev()
-                .find(|(index, _)| order_index.is_some_and(|i| *index < i))
-                .or_else(|| candidates.last())
+        let (next, end) = if reverse {
+            let next = (candidates.iter().rev())
+                .find(|(index, _)| order_index.is_some_and(|i| *index < i));
+            (next, candidates.last())
         } else {
-            candidates
-                .iter()
-                .find(|(index, _)| order_index.is_some_and(|i| *index > i))
-                .or_else(|| candidates.first())
+            let next =
+                (candidates.iter()).find(|(index, _)| order_index.is_some_and(|i| *index > i));
+            (next, candidates.first())
         };
-        let mut next = next.map(|(_, id)| *id);
+        if next.is_none() && leave && cycle.is_none() && self.focused.is_some() {
+            self.change_focus(None);
+            return true;
+        }
+        let mut next = next.or(end).map(|(_, id)| *id);
         if let Some(candidate) = next {
             let mut group = Some(candidate);
             while let Some(id) = group {

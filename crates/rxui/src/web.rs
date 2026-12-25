@@ -362,7 +362,8 @@ fn route_key(
     let mut caret = false;
     let used = if key.key == KeyboardKey::Tab {
         // A held Tab moves once, but its repeats must not move the page's focus either.
-        result.changed |= !key.repeat && ui.focus_next(key.modifiers.shift);
+        // Past the last control nothing has the focus, and the browser goes on in the page.
+        result.changed |= !key.repeat && ui.focus_next_or_leave(key.modifiers.shift);
         ui.focused_element().is_some()
     } else if let Some(id) = standard_shortcut(key, mac) {
         let unhandled = ui.dispatch_command_id(runtime, id)? == CommandStatus::Unhandled;
@@ -862,18 +863,37 @@ mod tests {
     }
 
     #[test]
-    fn tab_stays_in_a_view_with_one_control_and_leaves_one_without() {
+    fn tab_leaves_the_view_at_both_ends() {
         let shift = Modifiers {
             shift: true,
             ..Modifiers::default()
         };
-        let mut one = Keys::new(false, 1);
-        let mut none = Keys::new(false, 0);
-        for modifiers in [Modifiers::default(), shift] {
-            for repeat in [false, true] {
-                assert!(one.keeps("Tab", modifiers, repeat));
-                assert!(!none.keeps("Tab", modifiers, repeat));
+        for (buttons, modifiers) in [
+            (1, Modifiers::default()),
+            (3, shift),
+            (3, Modifiers::default()),
+        ] {
+            let mut keys = Keys::new(false, buttons);
+            let first = keys.ui.focused_element();
+            keys.ui.focus_from_page(modifiers.shift);
+            let start = keys.ui.focused_element();
+            assert_eq!(start == first, buttons == 1 || !modifiers.shift);
+            for _ in 1..buttons {
+                assert!(keys.keeps("Tab", modifiers, false));
             }
+            assert!(keys.ui.focused_element().is_some());
+            // The repeats of the Tab that reached the last control stay.
+            assert!(keys.keeps("Tab", modifiers, true));
+            assert!(!keys.keeps("Tab", modifiers, false));
+            assert_eq!(keys.ui.focused_element(), None);
+            assert!(!keys.keeps("Tab", modifiers, true));
+            // Without a page element to go to, the browser may leave the focus here.
+            assert!(keys.keeps("Tab", modifiers, false));
+            assert_eq!(keys.ui.focused_element(), start);
+        }
+        let mut none = Keys::new(false, 0);
+        for repeat in [false, true] {
+            assert!(!none.keeps("Tab", Modifiers::default(), repeat));
         }
         // Nothing to activate, so Space can scroll the page.
         assert!(!none.keeps(" ", Modifiers::default(), false));

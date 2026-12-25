@@ -121,9 +121,11 @@ version may contain breaking changes. The independently versioned
 - A child view inside a container that has to be built now waits for it. Before, the child
   view was evaluated first, also if the container was about to remove it, and could panic
   when it read state that had changed. Below a hidden container it waits until that is shown.
-- In the browser host, a held Tab no longer moves the focus out of the canvas, a held Space on
-  a button no longer scrolls the page, and Tab stays in a view with one control. Text that
-  cannot change leaves the page the keys that do nothing in it, such as Space and Page Down.
+- In the browser host, Tab and Shift+Tab leave the view after its last or first control, and
+  enter it at the first or last one. Before, Tab wrapped inside the view, and the rest of the
+  page was out of reach. A held Tab stays in the view.
+- In the browser host, a held Space on a button no longer scrolls the page. Text that cannot
+  change leaves the page the keys that do nothing in it, such as Space and Page Down.
 - On macOS, `WindowHandle::set_fullscreen` works while the window still animates into or out
   of fullscreen. Before, the window could stay fullscreen while `is_fullscreen` was false.
 - A box with `Element::border_colors` but no `border_color`, background or shadow now

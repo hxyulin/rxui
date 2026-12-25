@@ -232,12 +232,20 @@ These limits remain with WebGL2:
 | Wheel | Pixel, line and page deltas. The page scrolls only when the view did not use the wheel step. |
 | Pinch | A wheel event with Ctrl, which is how browsers report a trackpad pinch, goes to an `on_pinch` listener under the pointer. Without one it is a wheel event with Ctrl. One event zooms by 28% at most, because a mouse wheel with Ctrl looks the same. |
 | Cursor | `Ui::cursor` maps to the CSS `cursor` of the canvas. |
-| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal, Enter and Space activation. Keys that did something in the view do not reach the browser, nor do their repeats while the key is held. Text that cannot change keeps only the keys that move in it or select. While text has the focus on Windows and Linux, the browser gets Alt with Left, Right or Home. A key listener that only runs does not count; it calls `prevent_default` to keep a key, such as an arrow or Space that would scroll the page. Keys of an input method composition reach none of these. |
+| Keyboard | Key listeners, then `Keymap` shortcuts of application commands, overlay and control defaults, Tab and Shift+Tab focus traversal (see [Tab](#tab-and-the-page)), Enter and Space activation. Keys that did something in the view do not reach the browser, nor do their repeats while the key is held. Text that cannot change keeps only the keys that move in it or select. While text has the focus on Windows and Linux, the browser gets Alt with Left, Right or Home. A key listener that only runs does not count; it calls `prevent_default` to keep a key, such as an arrow or Space that would scroll the page. Keys of an input method composition reach none of these. |
 | Text | Typing, Backspace and Delete, arrows, Home and End, word and line movement and deletion, Shift selection, Enter and Escape, in text inputs, text areas and custom text clients. |
 | Input methods | Composition with preedit, and software keyboards. See [input methods](#input-methods-and-software-keyboards). |
 | Clipboard and history | Copy, cut, paste, select all, undo and redo. See [clipboard](#clipboard). |
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
 | Theme | The view follows the browser's preferences until the application chooses a theme. See [theme](#theme). |
+
+## Tab and the page
+
+The canvas is one part of the page's Tab order. Tab enters the view at its first control and
+Shift+Tab at its last. After the last control, or before the first, the browser moves the focus
+to the next element of the page. Inside a `FocusScope::Cycle`, such as an open dialog or menu,
+Tab still wraps. If the browser gives the canvas the focus from its own interface, such as the
+address bar, or from the page around a frame, the next Tab goes to the first control.
 
 ## What is missing
 
@@ -250,8 +258,6 @@ These limits remain with WebGL2:
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.
 - **Accent color.** Browsers do not report the system accent, so the theme keeps its own.
-- **Focus leaving the canvas.** Tab wraps inside the view and never moves to the
-  next page element.
 - **Key state on blur.** Keys held while the canvas loses focus get no release.
 - **Pointer precision.** Positions come from integer `offsetX` and `offsetY`,
   measured from the padding edge. Give the canvas no border or padding.

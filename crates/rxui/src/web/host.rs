@@ -324,6 +324,7 @@ impl WebCanvas {
             timer: Cell::new(None),
             capture: Cell::new(None),
             late_focus: Cell::new(None),
+            tab: Cell::new(None),
             callbacks: RefCell::new(None),
             claimed: RefCell::new(Claimed::default()),
             signal,
@@ -463,6 +464,8 @@ struct Host {
     /// The page's focus came or went while the view was in use, as when a listener focuses
     /// a page element. Holds whether it went.
     late_focus: Cell<Option<bool>>,
+    /// Tab is down, with or without Shift. If the canvas gets the focus now, Tab gave it.
+    tab: Cell<Option<bool>>,
     callbacks: RefCell<Option<Callbacks>>,
     claimed: RefCell<Claimed>,
     /// Asks [`Host::listen`] for a turn.
@@ -685,6 +688,12 @@ impl Host {
                 }
             })?;
         }
+        // Before anything on the page moves the focus.
+        self.listen_to(&self.window, "keydown", true, |host, event| {
+            let key: &KeyboardEvent = event.unchecked_ref();
+            host.tab.set((key.key() == "Tab").then(|| key.shift_key()));
+        })?;
+        self.listen_to(&self.window, "keyup", true, |host, _| host.tab.set(None))?;
         // Zoom and monitor changes alter the pixel ratio without resizing the box.
         self.on(&self.window, "resize", |host, _| host.request_frame())?;
         for query in PREFERENCES {
@@ -990,6 +999,7 @@ impl Host {
         let on_field = event.target().as_deref() == Some(self.field.input().as_ref());
         match name {
             "pointerdown" => {
+                self.tab.set(None);
                 self.field.touching.set(touch);
                 // Focusing dispatches `focus` synchronously, so do it before borrowing.
                 if self.field.holder.get() == Holder::Nothing {
@@ -1076,7 +1086,15 @@ impl Host {
             // Focus changes and cancellation hit nothing, so they also apply to a
             // collapsed canvas and to a view whose preparation fails.
             match name {
-                "focus" => Ok(state.ui.set_active(true)),
+                "focus" => {
+                    let active = state.ui.set_active(true);
+                    match self.tab.take() {
+                        Some(reverse) => state
+                            .prepare_input()
+                            .map(|ready| ready && state.ui.focus_from_page(reverse) || active),
+                        None => Ok(active),
+                    }
+                }
                 "blur" => {
                     self.release_capture();
                     state.deactivate()
