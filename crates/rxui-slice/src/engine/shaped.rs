@@ -3,11 +3,11 @@
 //! cosmic-text shapes words but does not let others keep them. So the cache holds whole
 //! paragraphs, and a changed paragraph is shaped again.
 use super::{
-    TextStyle, attrs, cosmic,
+    Caret, CaretLine, TextStyle, attrs, cosmic,
     images::{Face, Images, Pen},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use std::hash::BuildHasher;
+use std::{hash::BuildHasher, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Paragraphs to keep. When there are more, the older half goes.
@@ -37,8 +37,11 @@ impl std::fmt::Debug for ShapedLines {
 
 /// The paragraphs of a text. A line break at the end starts an empty one.
 pub(super) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
+    paragraph_ranges(text).map(|range| &text[range])
+}
+pub(super) fn paragraph_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
     let mut ended = true;
-    let lines = cosmic::LineIter::new(text).map(move |(range, ending)| (&text[range], ending));
+    let lines = cosmic::LineIter::new(text);
     lines
         .map(Some)
         .chain([None])
@@ -47,7 +50,7 @@ pub(super) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
                 ended = ending != cosmic::LineEnding::None;
                 Some(line)
             }
-            None => ended.then_some(""),
+            None => ended.then_some(text.len()..text.len()),
         })
 }
 
@@ -109,59 +112,35 @@ impl ShapedLines {
         lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
         self.laid.iter().fold(0., |width, line| width.max(line.w))
     }
-    /// Appends the places of a caret in one line. In text from right to left, a caret is at the
-    /// right of its character. A glyph for several characters is divided evenly.
+    /// Appends the lines of one paragraph without the carets at their ends. In text from right to
+    /// left, a caret is at the right of its character. A glyph for several characters is divided
+    /// evenly.
     pub fn carets(
         &mut self,
         fonts: &mut cosmic::FontSystem,
         family: Option<&str>,
         text: &str,
         style: &TextStyle,
-        out: &mut Vec<(usize, f32)>,
+        width: Option<f32>,
+        out: &mut Vec<CaretLine>,
     ) {
         let key = self.line(fonts, family, text, style);
         let line = &self.entries[&key].line;
-        lay_out(line, &mut self.scratch, &mut self.laid, text, style, None);
-        // Start, end, left, right and direction of what is drawn for the same characters.
-        let mut clusters: Vec<(usize, usize, f32, f32, bool)> = Vec::new();
-        for glyph in self.laid.iter().flat_map(|line| &line.glyphs) {
-            let (left, right) = (glyph.x, glyph.x + glyph.w);
-            match clusters.last_mut() {
-                Some(last) if (last.0, last.1) == (glyph.start, glyph.end) => {
-                    (last.2, last.3) = (last.2.min(left), last.3.max(right));
-                }
-                _ => clusters.push((glyph.start, glyph.end, left, right, glyph.level.is_rtl())),
-            }
+        lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+        // The spaces where a line breaks belong to it, but have no glyphs.
+        let first = |line: &cosmic::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
+        let mut start = 0;
+        for (n, line) in self.laid.iter().enumerate() {
+            let next = self.laid[n + 1..].iter().find_map(first);
+            let end = next.unwrap_or(text.len()).max(start);
+            let mut carets = Vec::new();
+            line_carets(line, &text[start..end], start, &mut carets);
+            out.push(CaretLine {
+                range: start..end,
+                carets,
+            });
+            start = end;
         }
-        clusters.sort_by_key(|c| c.0);
-        let mut last = 0.;
-        let mut clusters = clusters.into_iter().peekable();
-        let mut characters = text.grapheme_indices(true).map(|c| c.0).peekable();
-        while let Some(at) = characters.next() {
-            while clusters.peek().is_some_and(|c| c.1 <= at) {
-                clusters.next();
-            }
-            let Some(&(start, end, left, right, rtl)) = clusters.peek().filter(|c| c.0 <= at)
-            else {
-                out.push((at, last));
-                continue;
-            };
-            let mut inside = vec![at];
-            while let Some(more) = characters.next_if(|next| *next < end) {
-                inside.push(more);
-            }
-            // The first one usually starts the cluster. A mark of its own can come before.
-            debug_assert!(start <= at);
-            let edge = |part: f32| match rtl {
-                true => right - (right - left) * part,
-                false => left + (right - left) * part,
-            };
-            let count = inside.len() as f32;
-            let places = inside.into_iter().enumerate();
-            out.extend(places.map(|(n, at)| (at, edge(n as f32 / count))));
-            last = edge(1.);
-        }
-        out.push((text.len(), last));
     }
     #[expect(clippy::too_many_arguments, reason = "parts of one engine")]
     pub fn lay_out(
@@ -216,6 +195,56 @@ impl ShapedLines {
             }
         }
         size
+    }
+}
+/// Appends the places of the characters in one line, whose first byte is `first`.
+fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Vec<Caret>) {
+    // Start, end, left, right and direction of what is drawn for the same characters.
+    let mut clusters: Vec<(usize, usize, f32, f32, bool)> = Vec::new();
+    for glyph in &line.glyphs {
+        let (left, right) = (glyph.x, glyph.x + glyph.w);
+        match clusters.last_mut() {
+            Some(last) if (last.0, last.1) == (glyph.start, glyph.end) => {
+                (last.2, last.3) = (last.2.min(left), last.3.max(right));
+            }
+            _ => clusters.push((glyph.start, glyph.end, left, right, glyph.level.is_rtl())),
+        }
+    }
+    clusters.sort_by_key(|c| c.0);
+    let mut last = 0.;
+    let mut clusters = clusters.into_iter().peekable();
+    let mut characters = (text.grapheme_indices(true))
+        .map(|c| first + c.0)
+        .peekable();
+    while let Some(at) = characters.next() {
+        while clusters.peek().is_some_and(|c| c.1 <= at) {
+            clusters.next();
+        }
+        let Some(&(start, end, left, right, rtl)) = clusters.peek().filter(|c| c.0 <= at) else {
+            out.push(Caret {
+                at,
+                x: last,
+                end: last,
+            });
+            continue;
+        };
+        let mut inside = vec![at];
+        while let Some(more) = characters.next_if(|next| *next < end) {
+            inside.push(more);
+        }
+        // The first one usually starts the cluster. A mark of its own can come before.
+        debug_assert!(start <= at);
+        let edge = |part: f32| match rtl {
+            true => right - (right - left) * part,
+            false => left + (right - left) * part,
+        };
+        let count = inside.len() as f32;
+        out.extend(inside.into_iter().enumerate().map(|(n, at)| Caret {
+            at,
+            x: edge(n as f32 / count),
+            end: edge((n + 1) as f32 / count),
+        }));
+        last = edge(1.);
     }
 }
 fn shape(

@@ -9,8 +9,11 @@ use std::cell::RefCell;
 
 #[cfg(feature = "accessibility")]
 mod access;
+mod animation;
+mod areas;
 mod canvas;
 mod cases;
+mod commands;
 #[path = "../examples/shared/controls.rs"]
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]
@@ -20,6 +23,7 @@ mod disabled;
 #[path = "../examples/shared/dock.rs"]
 mod dock;
 mod docking;
+mod drag;
 mod edits;
 #[path = "../examples/shared/forms.rs"]
 mod forms;
@@ -29,13 +33,18 @@ mod layout;
 mod library;
 mod lists;
 mod page;
+mod places;
 mod popups;
 mod random;
 mod reactions;
 mod reuse;
+mod select;
 mod setup;
 mod spaces;
+mod tasks;
+mod tooltips;
 mod traps;
+mod undo;
 mod updates;
 mod variants;
 

@@ -110,7 +110,7 @@ pub fn combobox<V: 'static>(
             .width(220.)
             .placeholder("Search")
             .accessibility_controls(&list)
-            .on_change(|this, e, _| this.typed(e.value))
+            .on_propose(|this, text, _| this.typed(text))
             .on_focus(|this, inside, _| {
                 if !inside {
                     this.typing.open.set(false);

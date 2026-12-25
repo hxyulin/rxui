@@ -516,6 +516,8 @@ fn enter_on_a_checkbox_presses_the_default_button() {
     }
     // Everything else keeps both keys.
     t.click("tool");
+    t.key(Key::Tab);
+    t.key(Key::Tab.with_shift());
     t.key(Key::Enter);
     assert_eq!(state(&t), (false, 4));
     t.key(Key::Char(' '));

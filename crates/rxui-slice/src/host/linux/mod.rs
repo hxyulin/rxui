@@ -10,6 +10,7 @@ mod clipboard;
 mod desktop;
 mod display;
 mod dmabuf;
+mod drag;
 #[cfg(feature = "wgpu")]
 pub(super) mod gpu;
 #[cfg(feature = "wgpu")]
@@ -25,6 +26,7 @@ use super::{
     Accessibility, Canvas, ContentId, Create, Graphics, GraphicsError, HostError, Input, Message,
     Report, Shell, WindowOptions,
     capture::{Lock, Native},
+    drag::is_drop,
     guarded, sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
@@ -36,6 +38,7 @@ use desktop::{Desktop, X11Window};
 use display::Display;
 pub(super) use dmabuf::{Buffer, Importer};
 pub use dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Source};
+use drag::Router;
 use pacing::{Pace, Start};
 use pointer::{News, WaylandWindow};
 pub(super) use shm::Surface;
@@ -191,6 +194,8 @@ pub(super) struct State {
     seats: Option<Rc<Seats>>,
     /// On Wayland.
     display: Option<Arc<Display>>,
+    /// On Wayland.
+    router: Option<Router>,
     /// For the CPU on X11.
     x11: Option<x11::Connection>,
     /// On X11.
@@ -221,6 +226,10 @@ impl State {
                 .ok(),
         };
         Ok(Self {
+            router: display
+                .is_some()
+                .then(|| Router::new(event_loop.owned_display_handle()))
+                .flatten(),
             desktop: desktop.map(Rc::new),
             shell,
             windows: Vec::new(),
@@ -285,6 +294,9 @@ impl State {
         let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
+        if let Some(router) = &mut self.router {
+            router.add(&native);
+        }
         let output = self.output(&native)?;
         let surface = (self.display.as_ref())
             .and_then(|display| Some((display.clone(), display.surface(&native)?)));
@@ -646,6 +658,9 @@ impl State {
         let window = self.shell.contents.get(shown.content);
         shown.input.focus(false, window, &mut shown.system);
         let shown = self.windows.remove(at);
+        if let Some(router) = &mut self.router {
+            router.remove(shown.native.id());
+        }
         // The application can send its movables to another window here.
         self.shell.contents.0.close(shown.content);
     }
@@ -667,6 +682,7 @@ impl ApplicationHandler<Message> for State {
             state.shell.report(Report::Wake);
             state.take_presented();
             state.take_pointer();
+            state.take_drag();
             if state.waits_for_motion {
                 state.take_motion();
                 state.waits_for_motion = false;
@@ -738,6 +754,10 @@ impl State {
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());
         shown.access.event(&shown.native, event);
+        if is_drop(event, window) {
+            self.shell.contents.0.drop_drag();
+        }
+        let window = self.shell.contents.get(shown.content);
         match event {
             WindowEvent::CloseRequested => {
                 self.close(at);
@@ -768,10 +788,15 @@ impl State {
             shown.check_fullscreen(window);
         }
         shown.fulfill(window);
+        let content = shown.content;
+        self.follow_drag(content, event);
     }
     fn finish(&mut self, event_loop: &ActiveEventLoop) {
         for shown in (self.windows.iter_mut()).filter(|w| w.input.keyboard.is_active) {
             self.shell.contents.get(shown.content).set_time(time());
+        }
+        for shown in &mut self.windows {
+            shown.turn_files(self.shell.contents.get(shown.content));
         }
         self.fulfill();
         let mut result = self.turn();

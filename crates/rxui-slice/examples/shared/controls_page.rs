@@ -62,8 +62,8 @@ impl View for Controls {
                     .padding(6.)
                     .border(1.)
                     .border_color(line)
-                    .on_change(|this, e, _| {
-                        let digits = e.value.chars().filter(char::is_ascii_digit);
+                    .on_propose(|this, text, _| {
+                        let digits = text.chars().filter(char::is_ascii_digit);
                         this.port.set(digits.take(4).collect());
                     });
                 ui.label("Combobox");
