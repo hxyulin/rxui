@@ -187,10 +187,19 @@ pub(crate) enum What {
     Canvas(crate::canvas::Draw, Box<Drawing>),
     Each(Box<Each>),
 }
+/// Decides whether the content of a part shows.
+pub(crate) struct Condition {
+    pub run: Rc<dyn Fn() -> bool>,
+    pub birth: u32,
+    pub signature: u32,
+    pub is_met: bool,
+}
 /// Content of an element that runs again.
 pub(crate) struct Scope {
     pub birth: u32,
     pub what: What,
+    /// Only parts can have one.
+    pub condition: Option<Box<Condition>>,
     pub states: Vec<State>,
     pub hooks: Vec<Hook>,
     pub variant: u64,
@@ -202,6 +211,7 @@ impl Scope {
         Self {
             birth: 0,
             what,
+            condition: None,
             states: Vec::new(),
             hooks: Vec::new(),
             variant: 0,

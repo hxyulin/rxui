@@ -314,7 +314,7 @@ impl TestElement {
 /// struct Counter(Value<u32>);
 /// impl View for Counter {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-///         ui.label(self.0.map(|n| format!("{n} clicks")));
+///         ui.label(self.0.derive(|n| format!("{n} clicks")));
 ///         ui.button("More").on_click(|this, _| this.0.update(|n| *n += 1));
 ///     }
 /// }

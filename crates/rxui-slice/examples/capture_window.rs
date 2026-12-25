@@ -112,20 +112,23 @@ impl View for Capture {
             .show(|ui| {
                 ui.row().show(|ui| {
                     fact(ui, "Focus");
-                    ui.label(self.has_focus.map(|on| if *on { "yes" } else { "no" }));
+                    ui.label(self.has_focus.derive(|on| if *on { "yes" } else { "no" }));
                 });
                 ui.row().show(|ui| {
                     fact(ui, "Pointer");
-                    ui.label(self.lock.map(|lock| format!("{lock:?}")));
-                    ui.label(self.refused.map(|r| if *r { "  refused" } else { "" }));
+                    ui.label(self.lock.derive(|lock| format!("{lock:?}")));
+                    ui.label(self.refused.derive(|r| if *r { "  refused" } else { "" }));
                 });
                 ui.row().show(|ui| {
                     fact(ui, "Fullscreen");
-                    ui.label(self.is_fullscreen.map(|on| if *on { "yes" } else { "no" }));
+                    ui.label(
+                        self.is_fullscreen
+                            .derive(|on| if *on { "yes" } else { "no" }),
+                    );
                 });
                 ui.row().show(|ui| {
                     fact(ui, "Held keys");
-                    ui.label(self.keys.map(|keys| {
+                    ui.label(self.keys.derive(|keys| {
                         keys.iter()
                             .map(String::as_str)
                             .collect::<Vec<_>>()
@@ -139,8 +142,8 @@ impl View for Capture {
                 ui.row().show(|ui| {
                     fact(ui, "Motion");
                     let number = |[x, y]: &[f64; 2]| format!("{x:.1}, {y:.1}");
-                    ui.label(self.aim.map(number)).width(160.).tabular();
-                    ui.label(self.step.map(number)).tabular();
+                    ui.label(self.aim.derive(number)).width(160.).tabular();
+                    ui.label(self.step.derive(number)).tabular();
                 });
                 ui.text_input(&self.text)
                     .width(320.)
@@ -175,7 +178,9 @@ impl View for Capture {
                     for _ in 0..40 {
                         ui.row().gap(8.).show(|ui| {
                             for i in 0..30 {
-                                ui.label(self.frames.map(move |n| format!("{}", (n + i) % 1000)));
+                                ui.label(
+                                    self.frames.derive(move |n| format!("{}", (n + i) % 1000)),
+                                );
                             }
                         });
                     }

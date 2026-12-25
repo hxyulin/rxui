@@ -245,9 +245,12 @@ fn a_listener_can_focus_what_it_opens() {
                 this.0.set(this.3.get());
                 cx.focus(&this.1);
             });
-            ui.when(&self.0, |this, ui| {
-                ui.text_input(&this.2).reference(&this.1);
-            });
+            ui.when(
+                |this| this.0.get(),
+                |this, ui| {
+                    ui.text_input(&this.2).reference(&this.1);
+                },
+            );
         }
     }
     logged();

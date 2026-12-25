@@ -5,8 +5,8 @@
 //! the changes wait for the next refresh. A window draws at most once per refresh.
 //!
 //! A window without changes draws nothing. Then the thread sleeps until an event, a
-//! [`Writer`](crate::Writer) or a [`VideoWriter`] wakes it. A window that nobody can see draws
-//! nothing either.
+//! [`Writer`](crate::Writer), a [`Sender`](crate::Sender) or a [`VideoWriter`] wakes it. A window
+//! that nobody can see draws nothing either. Messages and handlers of changes still run then.
 //!
 //! What all systems share is here: input, content, videos and reports. Each system has a module
 //! with its `State`, which opens the windows and decides when a frame starts.
@@ -23,6 +23,7 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
 mod system;
+mod unseen;
 mod video;
 
 use crate::{Entity, FrameCounts, View, Window, scene::VideoId, set_waker};
@@ -41,6 +42,7 @@ use system::State;
 #[cfg(target_os = "linux")]
 pub use system::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix};
 pub use system::{Source, now};
+use unseen::Unseen;
 pub use video::{Arrival, Picture, VideoStream, VideoWriter};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 
@@ -202,6 +204,7 @@ struct Shell {
     opened: usize,
     /// The number of the last frame.
     frames: u64,
+    unseen: Unseen,
     report: Option<Reporter>,
     failure: Option<HostError>,
     #[cfg(target_os = "macos")]
@@ -254,6 +257,7 @@ impl Host {
             waiting: Vec::new(),
             opened: 0,
             frames: 0,
+            unseen: Unseen::default(),
             report: None,
             failure: None,
             #[cfg(target_os = "macos")]

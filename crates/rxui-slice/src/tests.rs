@@ -22,6 +22,7 @@ mod layout;
 mod lists;
 mod popups;
 mod random;
+mod reactions;
 mod traps;
 mod updates;
 mod variants;
