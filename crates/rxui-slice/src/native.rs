@@ -97,6 +97,8 @@ pub fn unlock_pointer() {
             shared.wishes.borrow_mut().push(Wish::Unlock);
         }
     });
+    #[cfg(target_arch = "wasm32")]
+    crate::value::wake();
 }
 
 /// The window around some elements. Calls do nothing after it closed.
@@ -118,6 +120,9 @@ impl WindowHandle {
     }
     fn wish(&self, wish: Wish) {
         self.0.wishes.borrow_mut().push(wish);
+        // Any code of a page can call this, and no event loop looks afterwards.
+        #[cfg(target_arch = "wasm32")]
+        crate::value::wake();
     }
     /// Hides the pointer and keeps it in its place, or in the window where the system has no lock.
     /// [`crate::Element::on_window`] tells the result, and [`crate::Element::on_motion`] gets how
@@ -157,7 +162,7 @@ impl WindowHandle {
 }
 
 #[cfg_attr(
-    not(feature = "window"),
+    not(any(feature = "window", all(target_arch = "wasm32", feature = "web"))),
     expect(dead_code, reason = "only the host needs it")
 )]
 impl Window {

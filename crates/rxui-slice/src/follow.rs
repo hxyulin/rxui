@@ -296,6 +296,8 @@ impl Follow {
     /// Queues all followers, once per epoch.
     pub fn changed(&self) {
         touch();
+        #[cfg(target_arch = "wasm32")]
+        crate::value::wake();
         let epoch = EPOCH.get();
         if self.queued.replace(epoch) == epoch || self.first.get() == Follower::NOBODY {
             return;

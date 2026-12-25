@@ -42,6 +42,11 @@ window = [
     "objc2-foundation/NSRunLoop",
 ]
 
+# A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
+web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+# WebGL2 for browsers without WebGPU. The download grows much.
+webgl = ["web", "wgpu", "wgpu/webgl"]
+
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
 log = "0.4.29"
@@ -145,6 +150,47 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"], opt
 # The state of a window and relative motion on X11, which winit does not tell well. softbuffer uses it too.
 x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], optional = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "0.2.129", optional = true }
+wasm-bindgen-futures = { version = "0.4.79", optional = true }
+web-sys = { version = "0.3.106", optional = true, features = [
+    "AddEventListenerOptions",
+    "CanvasRenderingContext2d",
+    "Clipboard",
+    "ClipboardEvent",
+    "CompositionEvent",
+    "CssStyleDeclaration",
+    "DataTransfer",
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "EventTarget",
+    "FocusOptions",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "ImageData",
+    "InputEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "Performance",
+    "PointerEvent",
+    "ResizeObserver",
+    "WebGl2RenderingContext",
+    "WebGlContextAttributes",
+    "WheelEvent",
+    "Window",
+    "console",
+] }
+
+# For the pages of the examples and of the browser check.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2.129"
+web-sys = { version = "0.3.106", features = ["Location"] }
+
 [dev-dependencies]
 png = "0.18"
 pollster = "1.0.1"
@@ -192,6 +238,21 @@ required-features = ["window"]
 [[example]]
 name = "controls_window"
 required-features = ["window"]
+
+[[example]]
+name = "web_dashboard"
+required-features = ["web"]
+
+[[example]]
+name = "web_hud"
+required-features = ["web"]
+
+# The page of the browser check. It is an example, because Cargo builds those for wasm32 without
+# running them.
+[[example]]
+name = "web_check"
+path = "tests/browser/page.rs"
+required-features = ["web"]
 
 [[test]]
 name = "linux_hardware_video"

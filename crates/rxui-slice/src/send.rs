@@ -14,7 +14,7 @@ use std::{
     fmt,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How many messages of a sender can wait, unless it has another limit.
@@ -136,10 +136,48 @@ impl<M> fmt::Display for SendError<M> {
 }
 impl<M> std::error::Error for SendError<M> {}
 
+/// When messages have to wait for the next frame.
+#[cfg(not(target_arch = "wasm32"))]
+struct Deadline(std::time::Instant);
+#[cfg(not(target_arch = "wasm32"))]
+impl Deadline {
+    fn after(budget: Duration) -> Self {
+        Self(std::time::Instant::now() + budget)
+    }
+    fn is_over(&self) -> bool {
+        std::time::Instant::now() >= self.0
+    }
+}
+/// The clock of the standard library panics in a browser, so this is the clock of the page.
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+struct Deadline(f64);
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+impl Deadline {
+    fn after(budget: Duration) -> Self {
+        Self(crate::web::now() + budget.as_secs_f64())
+    }
+    fn is_over(&self) -> bool {
+        crate::web::now() >= self.0
+    }
+}
+/// Without a host for a page there is no clock, so this counts messages.
+#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+struct Deadline(std::cell::Cell<u32>);
+#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+impl Deadline {
+    fn after(_: Duration) -> Self {
+        Self(std::cell::Cell::new(4096))
+    }
+    fn is_over(&self) -> bool {
+        self.0.set(self.0.get().saturating_sub(1));
+        self.0.get() == 0
+    }
+}
+
 /// The side of a [`Sender`] on the UI thread.
 trait Deliver {
     /// Handles some messages, at least one if there is any. Returns whether others wait.
-    fn deliver(&self, until: Instant) -> bool;
+    fn deliver(&self, until: &Deadline) -> bool;
 }
 struct End<V, M, F> {
     queue: Arc<Queue<M>>,
@@ -147,7 +185,7 @@ struct End<V, M, F> {
     f: F,
 }
 impl<V: 'static, M, F: Fn(&mut V, M, &mut Cx<'_, V>)> Deliver for End<V, M, F> {
-    fn deliver(&self, until: Instant) -> bool {
+    fn deliver(&self, until: &Deadline) -> bool {
         for _ in 0..TURN {
             // Without the entity, its `Closer` has emptied the queue.
             let Some(entity) = self.entity.upgrade() else {
@@ -160,7 +198,7 @@ impl<V: 'static, M, F: Fn(&mut V, M, &mut Cx<'_, V>)> Deliver for End<V, M, F> {
             if !more {
                 return false;
             }
-            if Instant::now() >= until {
+            if until.is_over() {
                 break;
             }
         }
@@ -239,18 +277,18 @@ pub(crate) fn deliver(budget: Duration) {
     if !is_waiting() {
         return;
     }
-    let until = Instant::now() + budget;
+    let until = Deadline::after(budget);
     // The sender stays the first one while it runs, so its rest is not lost after a panic.
     while let Some(id) = READY.with_borrow(|ready| ready.front().copied()) {
         let end = ENDS.with_borrow(|ends| ends.get(&id).cloned());
-        let more = end.is_some_and(|end| end.deliver(until));
+        let more = end.is_some_and(|end| end.deliver(&until));
         READY.with_borrow_mut(|ready| {
             ready.pop_front();
             if more {
                 ready.push_back(id);
             }
         });
-        if Instant::now() >= until {
+        if until.is_over() {
             return;
         }
     }
