@@ -2,6 +2,9 @@
 
 Status: draft for review. No code of 0.3 exists yet.
 
+Two parts have a page of their own: [templates and the `ui!` macro](design-0.3-templates.md), and
+[tools](design-0.3-tools.md) for hot reload, inspecting and profiling.
+
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
 and the GPU layer. It also changes the API: values that elements follow, an own type for each
 element, and shorter listeners. Views, entities, input and accessibility keep their model.
@@ -29,7 +32,7 @@ Other goals:
 - Drawing the gallery and the dashboard takes at most about 30 GPU draws each.
 - Memory and the time to the first frame do not get worse.
 
-Not goals: CSS compatibility, a markup language or macro for views, or our own shaper and font
+Not goals: CSS compatibility, a markup language in files of its own, or our own shaper and font
 rasterizer.
 
 ## Changes instead of scans
@@ -141,24 +144,8 @@ The storage of 0.3 works with templates from the start. There are two ways to ma
 2. **While compiling:** a `ui!` macro writes the template as constant data into the program. It is
    optional, and gives the last row of the table above.
 
-```rust,ignore
-ui! { ui, self =>
-    column gap=6 {
-        label "Signals"
-        for signal in self.signals {
-            row gap=4 {
-                label {signal.name} width=120
-                label "{signal.voltage:.1} V" width=80
-                button "Select" on_click=|this, _| this.select(signal.id)
-            }
-        }
-    }
-}
-```
-
-The macro turns `for` and `if` into `each` and `when`, and reports a plain field outside a part as
-an error. If all sizes in a row are fixed, it can also compute the places in it. It writes the
-same data as the functions, so both can be mixed, and other languages use the functions.
+The [page about templates](design-0.3-templates.md) shows the macro and the code it writes. Both
+ways give the same data, so they can be mixed, and other languages use the functions.
 
 A part of the gain needs no template. A formatter for numbers with few decimals took 0.4 instead
 of 0.9 thousand instructions, and gave the same text as Rust's for 3 million numbers.
@@ -187,8 +174,8 @@ release its scene too, because it can be written again from the elements.
 `Ui<'_, Self>` knows the type of the view, so a listener is only a closure:
 
 ```rust,ignore
-ui.button("Increase").on_click(|this, _cx| this.count += 1);
-ui.text_input(&self.name).on_change(|this, e, _cx| this.name = e.value.clone());
+ui.button("Save").on_click(|this, cx| this.save(cx));
+ui.text_input(&self.port).on_change(|this, e, _cx| this.port.set(digits(&e.value)));
 ```
 
 `cx.listener` goes away for these. Today 74 of 187 listeners in the examples ignore the event,
@@ -345,6 +332,83 @@ In a test with a HUD of about 300 elements over a 1080p video, 0.2 needs 2.5 mil
 per video frame although the HUD does not change, and 2.5 more to upload the planes. Drawing the
 planes alone needs 0.2. Scaling the HUD adds 5.6.
 
+## The other parts
+
+### State and order
+
+- State belongs to the UI thread. `Value::writer` and tasks bring data from other threads.
+- `set` changes the value at once. Bindings run later, once, before the next layout. So a binding
+  never sees half of an update, and ten changes in one frame cost one binding.
+- `map` takes one value, and `(&a, &b).map(...)` takes several. A binding must not set a value;
+  debug builds report it.
+- An entity still has weak references, observers and tasks that end with it.
+- A panic in a binding keeps the old property and is reported. A panic in `build` keeps the old
+  elements if there are any.
+
+### Style and theme
+
+- Styles for hover, pressed, focus and disabled are in the template. A change of state writes the
+  scene and does not lay out, because these styles cannot change sizes.
+- Colors of the theme are entries of a table on the GPU. A new theme writes that table. Density
+  and fonts lay out everything once.
+
+### Animation
+
+- `value.animate_to(x, spring)` and `.transition(...)` stay. Opacity, offset and scale are table
+  entries, so an animation writes one entry per frame and touches no element. Animated sizes lay
+  out, and the inspector marks them.
+- An element that `when` or `each` removes can stay in the scene until its exit animation ends.
+
+### Lists
+
+- `each` creates all rows and suits up to a few hundred.
+- `ui.list(&rows)` creates only rows in and near the view, and reuses the blocks of rows that
+  leave it. Heights are fixed, or measured when a row appears.
+- Both follow a `ListValue` or a function for rows that are not in memory, such as a log file.
+
+### Input, focus and text
+
+- Hit testing reads the arrays of places and clips. Listeners are in the template.
+- Capture and bubbling, pointer capture, raw keyboard, focus scopes, commands and keymaps keep
+  their behavior and tests.
+- The text editor, IME and undo stay. Their text layout moves to the trimmed copy.
+- `Application::device_event` also gets the time of the event, for relative mouse motion.
+
+### Overlays, docking and windows
+
+- Menus, popovers, dialogs, docking and native menus keep their behavior. Their content is a
+  closure that runs when they open.
+
+### Custom elements
+
+- A custom element measures itself and writes to the scene. It runs again only when its input
+  changes. Charts keep a buffer for points that are added at the end.
+- Drawing with wgpu needs the `wgpu` feature.
+
+### Accessibility
+
+- Roles and names are in the template, changing ones in the block. The tree for assistive
+  technology is made on first use and then updated from its queue.
+
+### Tests
+
+- `TestUi` stays, with input, `settle` and rendering. It also gives the counts of a frame.
+
+### Crates
+
+| Crate | Content |
+| --- | --- |
+| `rxui-core` | State, elements, templates, layout, input routing. No GPU and no window |
+| `rxui-text` | The trimmed text layout |
+| `rxui-draw` | Scene and backends |
+| `rxui-host` | Windows, event loop, frame timing |
+| `rxui-macros` | `ui!`, only with the `macros` feature |
+| `rxui` | Controls, docking, inspector and the public API |
+| `rxui-cli`, `draglet` | As today |
+
+Applications depend on `rxui` only. With the split, a change in a control does
+not compile the core and the text parts again, and state and layout are tested without a GPU.
+
 ## Backends
 
 A backend creates buffers and textures, applies changes, draws the list and presents. It knows
@@ -465,5 +529,8 @@ Bevy does. Applications ship statically linked.
 
 ## Open questions
 
-1. Should `margin` stay? Gaps, padding and spacers cover most of its 40 uses.
-2. Should system layers for panels, which scroll without drawing, be part of 0.3 or come later?
+1. Should `ui!` be in 0.3.0, or follow in a later 0.3 release? The core is the same either way.
+2. Should 0.3.0 wait for hot reload of templates and the new inspector pages? The causes and
+   counts have to be in the core from the start. The pages can come later.
+3. Should `margin` stay? The draft keeps it.
+4. System layers for panels, which scroll without drawing, come after 0.3.0.
