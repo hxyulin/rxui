@@ -31,6 +31,10 @@ impl Gpu {
         new.importer = self.importer.clone();
         Ok(new)
     }
+    /// Whether this is not a driver that draws with the CPU.
+    pub fn is_real(&self) -> bool {
+        self.adapter.get_info().device_type != wgpu::DeviceType::Cpu
+    }
     pub fn importer(&self) -> &GpuImporter {
         &self.importer
     }

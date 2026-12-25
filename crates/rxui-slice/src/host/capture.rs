@@ -57,6 +57,10 @@ pub(super) trait Native {
     fn unlock(&mut self);
     fn set_cursor_visible(&mut self, is_visible: bool);
     fn set_fullscreen(&mut self, is_fullscreen: bool);
+    /// Moves the window with the pointer, whose button is down.
+    fn drag(&mut self) -> Result<(), String> {
+        Err("this window cannot move".into())
+    }
 }
 
 /// Changes of fullscreen, one after the other.
@@ -289,6 +293,14 @@ impl Input {
                     Err(error) => log::warn!("the pointer was not locked: {error}"),
                 }
                 self.tell(window);
+            }
+            Wish::Drag => {
+                // Its release does not come.
+                self.buttons.clear();
+                window.cancel_buttons();
+                if let Err(error) = native.drag() {
+                    log::warn!("the window does not move: {error}");
+                }
             }
             Wish::Fullscreen(is_on) => {
                 if let Some(is_on) = self.capture.fullscreen.wish(is_on, now) {

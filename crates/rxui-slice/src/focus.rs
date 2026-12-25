@@ -3,6 +3,7 @@ use crate::{
     access::Role,
     app,
     input::{Data, EventState, Named, On, Reach},
+    menu,
     refs::{Request, take_requests},
     style::Look,
     tree::{Kind, NONE, Tree, flag},
@@ -435,8 +436,8 @@ impl Window {
     /// 4. `on_key` of the elements around it, from the inside outwards.
     /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, and Enter for the default
     ///    button of a dialog.
-    /// 6. The shortcuts for closing and quitting, if the window has them. See
-    ///    [`Self::set_shortcuts`].
+    /// 6. The shortcuts for closing and quitting, if the window has them, see
+    ///    [`Self::set_shortcuts`], and those of the menus, see [`crate::Cx::set_menus`].
     ///
     /// `cx.prevent_default()` ends this after the current step.
     ///
@@ -475,19 +476,28 @@ impl Window {
             Key::Enter if modifiers == Modifiers::default() => {
                 self.press_default_button(event.repeat)
             }
-            Key::Char(c) if self.has_shortcuts && event == key.with_command() => match c {
-                'w' => {
-                    crate::WindowHandle::of(&self.place).request_close();
-                    true
-                }
-                'q' => {
-                    app::request(app::Request::AskToQuit);
-                    true
-                }
-                _ => false,
-            },
-            _ => false,
+            _ => self.shortcut_pressed(event),
         }
+    }
+    /// Uses a key that no element wanted.
+    fn shortcut_pressed(&mut self, event: KeyEvent) -> bool {
+        // A held key does it once, and nothing else gets it.
+        let first = KeyEvent {
+            repeat: false,
+            ..event
+        };
+        let is = |key: char| self.has_shortcuts && first == Key::Char(key).with_command();
+        if is('w') || is('q') {
+            if !event.repeat {
+                match is('w') {
+                    true => self.handle().request_close(),
+                    false => app::request(app::Request::AskToQuit),
+                }
+            }
+            return true;
+        }
+        let item = menu::find(|item| item.is_enabled && item.shortcut == Some(first));
+        item.is_some_and(|item| event.repeat || self.choose(&item))
     }
     /// Whether Enter clicks a pressable element too. It does not change what a form contains, so
     /// that it can press the default button from there.

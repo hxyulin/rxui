@@ -79,9 +79,13 @@ impl Engine {
     /// # Errors
     ///
     /// Fails if no face can be used. The engine stays as it was.
-    pub fn load_font(&mut self, data: Vec<u8>) -> Result<(), InvalidFontError> {
+    pub fn load_font(
+        &mut self,
+        data: impl Into<Cow<'static, [u8]>>,
+    ) -> Result<(), InvalidFontError> {
         let mut db = self.fonts.db().clone();
-        let faces = db.load_font_source(cosmic::fontdb::Source::Binary(std::sync::Arc::new(data)));
+        let data = std::sync::Arc::new(data.into());
+        let faces = db.load_font_source(cosmic::fontdb::Source::Binary(data));
         if faces.is_empty() {
             return Err(InvalidFontError);
         }

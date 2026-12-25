@@ -3,11 +3,12 @@
 use crate::record::WARNINGS;
 use crate::{
     Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, PointerLock,
-    RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowHandle, WindowId, Windows,
+    RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowId, Windows,
     app::{self, Life, Opening, Stage},
     clipboard,
     edit::Press,
     focus::Key,
+    menu,
     native::Wish,
     scene::{GlyphUpload, Kind as Shape, Paint},
     source::hash,
@@ -397,6 +398,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         #[cfg(debug_assertions)]
         let before = WARNINGS.with_borrow(Vec::len);
         clipboard::use_own();
+        menu::forget();
         let mut windows = Windows::new();
         let current = windows.open(view, size, 1.);
         let mut test = Self {
@@ -509,7 +511,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// ```
     pub fn request_close(&mut self) -> bool {
         let id = self.current;
-        WindowHandle::of(&self.window().place.clone()).request_close();
+        self.window().handle().request_close();
         self.settle();
         !self.windows.ids().any(|w| w == id)
     }
@@ -523,6 +525,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// window closed. Most other methods panic then, because no window is left.
     pub fn has_quit(&self) -> bool {
         self.life.is_over
+    }
+    /// Chooses the item with this title in the menus of [`Cx::set_menus`]. The current window is the
+    /// one with the focus.
+    ///
+    /// # Panics
+    /// If there is no such item, or if it is disabled.
+    #[track_caller]
+    pub fn choose_menu(&mut self, title: &str) {
+        let item = menu::find(|item| item.title == title);
+        let item = item.unwrap_or_else(|| panic!("the menus have no {title:?}"));
+        let was_chosen = self.window().choose(&item);
+        assert!(was_chosen, "{title:?} is disabled or has no listener");
+        self.settle();
     }
     /// The text that the application copied last, or that the test gave to [`Self::copy`]. Each
     /// `TestUi` starts with an empty clipboard, which is not the one of the system.
@@ -640,9 +655,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                 repeat: false,
             });
         }
-        while let Some((button, _)) = window.pointer.held.last() {
-            window.pointer_cancelled(*button);
-        }
+        window.cancel_buttons();
         window.window_changed(match window.known().lock.is_active() {
             true => WindowEvent::Lock(PointerLock::Off),
             false => WindowEvent::LockRefused,
@@ -667,6 +680,8 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                         window.native.is_waiting.set(is_waiting);
                     }
                     Wish::Unlock => self.unlock(id),
+                    // The system has the pointer from now on.
+                    Wish::Drag => self.on(id).cancel_buttons(),
                     Wish::Fullscreen(is_on) => self.wishes_of(id).fullscreen = is_on,
                 }
             }

@@ -186,6 +186,9 @@ impl Native for X11Window {
             log::warn!("fullscreen did not change: {error}");
         }
     }
+    fn drag(&mut self) -> Result<(), String> {
+        self.native.drag_window().map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]

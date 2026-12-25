@@ -37,7 +37,7 @@ mod usage;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
     use meter::{Load, Mover, meter, process};
-    use rxui_slice::host::{Host, Report, WindowOptions};
+    use rxui_slice::{WindowOptions, host::{Report, video}};
     use std::{
         sync::{
             Arc,
@@ -56,21 +56,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("{}", samples::table(directory.as_ref())?);
         return Ok(());
     }
-    let mut host = Host::new(usage::engine(), backend::graphics()?)?;
+    let mut host = backend::app("org.example.hud")?.host()?;
     let hud = Hud::new();
     let writers: Vec<_> = hud.health.iter().map(Value::writer).collect();
-    let (stream, video) = host.video();
+    let (stream, video) = video();
     let has_video = !has("--still");
-    host.open(
-        WindowOptions {
-            title: "HUD over video".into(),
-            size: [1280., 720.],
-            is_fullscreen: has("--fullscreen"),
-            video: has_video.then_some(stream),
-            ..WindowOptions::default()
-        },
-        &Entity::new(hud),
-    );
+    let mut options = WindowOptions::new("HUD over video")
+        .size([1280., 720.])
+        .fullscreen(has("--fullscreen"));
+    if has_video {
+        options = options.video(stream);
+    }
 
     let meter = meter();
     let active = Arc::new(AtomicBool::new(true));
@@ -140,7 +136,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stopper.stop();
         (woken, load)
     });
-    host.run()?;
+    host.run(move |cx| {
+        cx.open_window(options, &Entity::new(hud));
+    })?;
     if seconds.is_some() {
         let (woken, load) = source.join().expect("the thread of the video panicked");
         meter.borrow_mut().load = load;

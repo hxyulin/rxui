@@ -52,7 +52,7 @@ mod tests {
         let texts = [Value::new("Grüße 日本 🎯".to_owned()), Value::default()];
         let view = Entity::new(Inputs(texts.clone()));
         let mut window = Window::new(&view, [400., 300.], 1.);
-        window.set_clipboard(Pasteboard(board.clone()));
+        crate::set_clipboard(Pasteboard(board.clone()));
         window.frame(&mut FakeText::default());
         let command = |window: &mut Window, c| {
             window.key_pressed(KeyEvent {

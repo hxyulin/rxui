@@ -81,6 +81,7 @@ pub(crate) enum Wish {
     Lock,
     Unlock,
     Fullscreen(bool),
+    Drag,
 }
 /// What an application can know about a window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -242,6 +243,13 @@ impl WindowHandle {
     pub fn set_fullscreen(&self, is_fullscreen: bool) {
         self.wish(Wish::Fullscreen(is_fullscreen));
     }
+    /// Moves the window with the pointer until the button is released. A listener for a pressed
+    /// button calls this, usually on the title bar of a window
+    /// [without a frame](crate::WindowOptions::frame). The system then has the pointer, so the
+    /// elements get no release of the button.
+    pub fn drag(&self) {
+        self.wish(Wish::Drag);
+    }
     /// Hides the pointer above the window without locking it. In a movable, this goes along to
     /// another window, and pauses while nothing shows the movable.
     pub fn set_cursor_hidden(&self, is_hidden: bool) {
@@ -302,6 +310,11 @@ impl Window {
     /// What the application knows about the window.
     pub(crate) fn known(&self) -> Known {
         self.native.known.get()
+    }
+    pub(crate) fn cancel_buttons(&mut self) {
+        while let Some((button, _)) = self.pointer.held.last() {
+            self.pointer_cancelled(*button);
+        }
     }
     /// Whether something in the window hides the pointer.
     pub(crate) fn hides_cursor(&self) -> bool {
@@ -365,6 +378,10 @@ impl Window {
         let agrees = self.tell_change(WindowEvent::CloseRequest { is_quit }, None);
         self.run_requests();
         agrees
+    }
+    /// The handle that [`crate::Cx::window`] gives to a view of this window.
+    pub fn handle(&self) -> WindowHandle {
+        WindowHandle::of(&self.place)
     }
     /// Whether Cmd+W and Cmd+Q on macOS, and Ctrl+W and Ctrl+Q elsewhere, close the window and quit
     /// the application. They only do so if nothing else used the key. Without a host, nothing can

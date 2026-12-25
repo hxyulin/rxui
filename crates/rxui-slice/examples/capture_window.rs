@@ -191,7 +191,7 @@ impl View for Capture {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::host::{Host, Report, WindowOptions};
+    use rxui_slice::{WindowOptions, host::Report};
     use std::{
         sync::{
             Arc,
@@ -203,7 +203,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let number = |name| value(name).map(|s| s.parse::<f64>()).transpose();
     let seconds = number("--seconds")?;
     let lose_link = number("--lose-link")?;
-    let mut host = Host::new(usage::engine(), backend::graphics()?)?;
+    let mut host = backend::app("org.example.capture")?.host()?;
     let delays = Delays::default();
     let capture = Capture {
         keys: Value::default(),
@@ -222,14 +222,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let link = capture.frames.writer();
     let (frames, has_load) = (capture.frames.clone(), capture.has_load);
-    let options = WindowOptions {
-        title: "Capture".into(),
-        size: [1200., 860.],
-        is_fullscreen: has("--fullscreen"),
-        background: [0.09, 0.1, 0.13, 1.],
-        ..WindowOptions::default()
-    };
-    host.open(options, &Entity::new(capture));
+    let options = WindowOptions::new("Capture")
+        .size([1200., 860.])
+        .fullscreen(has("--fullscreen"))
+        .background([0.09, 0.1, 0.13, 1.]);
 
     let is_lost = Arc::new(AtomicBool::new(false));
     let work = Rc::new(RefCell::new(Vec::new()));
@@ -263,7 +259,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stopper.stop();
         });
     }
-    host.run()?;
+    host.run(move |cx| {
+        cx.open_window(options, &Entity::new(capture));
+    })?;
     if seconds.is_some() {
         for (name, times) in [("motion to listener", &delays), ("work of a frame", &work)] {
             let mut times = times.borrow_mut();

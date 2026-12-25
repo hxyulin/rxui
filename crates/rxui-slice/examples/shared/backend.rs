@@ -4,7 +4,7 @@
     unused_imports,
     reason = "not every example needs all of it"
 )]
-use rxui_slice::host::Graphics;
+use rxui_slice::{App, Rendering, host::Graphics};
 
 /// The word after an option.
 pub fn value(name: &str) -> Option<String> {
@@ -14,7 +14,22 @@ pub fn value(name: &str) -> Option<String> {
 pub fn has(name: &str) -> bool {
     std::env::args().any(|a| a == name)
 }
-/// The backend of `--backend cpu|gpu`. The GPU is the default if it can be used.
+/// An application with a font of this computer and the backend of `--backend cpu|gpu`. Without the
+/// option, it is the default one.
+pub fn app(id: &str) -> Result<App, String> {
+    let rendering = match value("--backend").as_deref() {
+        None => Rendering::Auto,
+        Some("gpu" | "metal" | "wgpu") => Rendering::Gpu,
+        Some("cpu") => Rendering::Cpu,
+        _ => return Err("--backend needs cpu or gpu".into()),
+    };
+    let (font, family) = super::usage::font();
+    Ok(App::new(id)
+        .font(font)
+        .font_family(family)
+        .rendering(rendering))
+}
+/// The same as a backend. The GPU is the default if it can be used.
 pub fn graphics() -> Result<Graphics, String> {
     let gpu = GPU.ok_or("this build has no GPU backend");
     match value("--backend").as_deref() {

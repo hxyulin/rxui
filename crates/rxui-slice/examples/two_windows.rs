@@ -205,12 +205,12 @@ impl View for Counter {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::host::{Host, Report, WindowOptions};
+    use rxui_slice::{WindowOptions, host::{Report, video}};
     use std::cell::RefCell;
 
     meter::start();
     let seconds = value("--seconds").map(|s| s.parse()).transpose()?;
-    let mut host = Host::new(usage::engine(), backend::graphics()?)?;
+    let mut host = backend::app("org.example.windows")?.host()?;
     let counter = Counter {
         count: Value::new(0),
         seconds: Value::new(0),
@@ -218,7 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let writer = counter.seconds.writer();
     let every = has("--every").then(|| counter.seconds.clone());
     let counter = Entity::new(counter);
-    let (video, pictures) = host.video();
+    let (video, pictures) = video();
     let moves = Rc::new(Cell::new((0, 0)));
     let rate = value("--moves").map(|n| n.parse::<f64>()).transpose()?;
     let place = Value::new(0);
@@ -235,30 +235,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         task: None,
     }));
     let has_panel = !has("--plain");
-    for (number, title) in ["First", "Second"].into_iter().enumerate() {
-        let size = if has_panel {
-            [680., 340.]
-        } else {
-            [420., 340.]
-        };
-        let options = WindowOptions {
-            title: title.into(),
-            size,
-            background: [0.09, 0.1, 0.13, 1.],
-            ..WindowOptions::default()
-        };
-        if !has_panel {
-            host.open(options, &counter);
-            continue;
-        }
-        let desk = Desk {
-            number,
-            counter: counter.clone(),
-            panel: panel.clone(),
-            place: place.clone(),
-        };
-        host.open(options, &Entity::new(desk));
-    }
     if has_panel {
         std::thread::spawn(move || play(&pictures));
     }
@@ -287,7 +263,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             writer.set(second);
         }
     });
-    host.run()?;
+    host.run(move |cx| {
+        for (number, title) in ["First", "Second"].into_iter().enumerate() {
+            let size = if has_panel {
+                [680., 340.]
+            } else {
+                [420., 340.]
+            };
+            let options = WindowOptions::new(title)
+                .size(size)
+                .background([0.09, 0.1, 0.13, 1.]);
+            if !has_panel {
+                cx.open_window(options, &counter);
+                continue;
+            }
+            let desk = Desk {
+                number,
+                counter: counter.clone(),
+                panel: panel.clone(),
+                place: place.clone(),
+            };
+            cx.open_window(options, &Entity::new(desk));
+        }
+    })?;
     if let Some(run) = run {
         run.finish(value("--samples"))?;
         let [first, second] = *frames.borrow();

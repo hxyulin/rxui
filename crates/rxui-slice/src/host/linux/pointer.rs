@@ -196,6 +196,9 @@ impl Native for WaylandWindow {
     fn set_fullscreen(&mut self, is_fullscreen: bool) {
         (self.native).set_fullscreen(is_fullscreen.then_some(Fullscreen::Borderless(None)));
     }
+    fn drag(&mut self) -> Result<(), String> {
+        self.native.drag_window().map_err(|error| error.to_string())
+    }
 }
 impl Drop for WaylandWindow {
     fn drop(&mut self) {

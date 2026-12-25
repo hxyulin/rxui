@@ -1,0 +1,164 @@
+//! What belongs to the whole application.
+use super::{AppError, Graphics, Host};
+use crate::{Cx, app::Rendering, engine::Engine};
+use std::{borrow::Cow, fmt};
+
+/// The icon of all windows on X11, as rows of red, green, blue and alpha with 8 bits.
+///
+/// macOS takes the icon of the bundle, and Wayland that of the `.desktop` file with the ID of the
+/// application.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AppIcon {
+    pub(super) size: [u32; 2],
+    pub(super) pixels: Vec<u8>,
+}
+impl fmt::Debug for AppIcon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppIcon")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+impl AppIcon {
+    /// Makes an icon of a width and height in pixels. Alpha is not multiplied into the colors.
+    /// Returns `None` if the number of bytes does not fit, or if a side is zero.
+    pub fn from_rgba(size: [u32; 2], pixels: Vec<u8>) -> Option<Self> {
+        let bytes = u64::from(size[0]) * u64::from(size[1]) * 4;
+        (bytes > 0 && bytes == pixels.len() as u64).then_some(Self { size, pixels })
+    }
+}
+
+/// An application with windows, which holds what belongs to all of them.
+///
+/// ```no_run
+/// use rxui_slice::{App, Entity, Ui, View, WindowOptions};
+///
+/// struct Hello;
+/// impl View for Hello {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.label("Hello");
+///     }
+/// }
+/// fn main() -> Result<(), rxui_slice::AppError> {
+///     App::new("org.example.hello").run(|cx| {
+///         cx.open_window(WindowOptions::new("Hello"), &Entity::new(Hello));
+///     })
+/// }
+/// ```
+#[must_use = "`run` starts it"]
+pub struct App {
+    id: String,
+    icon: Option<AppIcon>,
+    fonts: Vec<Cow<'static, [u8]>>,
+    family: Option<String>,
+    has_system_fonts: Option<bool>,
+    rendering: Rendering,
+    has_shortcuts: bool,
+    keeps_running: bool,
+}
+impl fmt::Debug for App {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("App")
+            .field("id", &self.id)
+            .field("rendering", &self.rendering)
+            .finish_non_exhaustive()
+    }
+}
+impl App {
+    /// An application with this ID, such as `org.example.monitor`.
+    ///
+    /// Linux finds the `.desktop` file by it, with the name and the icon. Saved places of windows
+    /// belong to it too. It should never change, and has only letters, digits, dots, dashes and
+    /// underscores.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            icon: None,
+            fonts: Vec::new(),
+            family: None,
+            has_system_fonts: None,
+            rendering: Rendering::Auto,
+            has_shortcuts: true,
+            keeps_running: false,
+        }
+    }
+    /// Sets the icon of the windows on X11.
+    pub fn icon(mut self, icon: AppIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Adds a TrueType or OpenType font. The first call turns the search for installed fonts off,
+    /// which saves time and memory. [`Self::system_fonts`] turns it on again.
+    pub fn font(mut self, data: impl Into<Cow<'static, [u8]>>) -> Self {
+        self.fonts.push(data.into());
+        self
+    }
+    /// Selects the family of all text.
+    pub fn font_family(mut self, family: impl Into<String>) -> Self {
+        self.family = Some(family.into());
+        self
+    }
+    /// Whether text can use the installed fonts. Without [`Self::font`], it does.
+    pub fn system_fonts(mut self, are_used: bool) -> Self {
+        self.has_system_fonts = Some(are_used);
+        self
+    }
+    /// Selects what draws. It cannot change while the application runs.
+    pub fn rendering(mut self, rendering: Rendering) -> Self {
+        self.rendering = rendering;
+        self
+    }
+    /// Whether Cmd+W and Cmd+Q on macOS, and Ctrl+W and Ctrl+Q elsewhere, close a window and quit.
+    /// The default is `true`. A program that steers with the keyboard should turn this off.
+    pub fn shortcuts(mut self, are_on: bool) -> Self {
+        self.has_shortcuts = are_on;
+        self
+    }
+    /// Whether the application goes on without windows. By default it quits with the last one.
+    pub fn keep_running(mut self, keeps_running: bool) -> Self {
+        self.keeps_running = keeps_running;
+        self
+    }
+    /// Calls `start` once on this thread when the system is ready, and returns when the application
+    /// has quit. `start` usually opens the first window. An application that opens none waits for
+    /// one.
+    ///
+    /// On macOS, the process can end without a return from here, at the end of the session. So an
+    /// application stops devices and saves files in `on_unmount`, which always runs.
+    ///
+    /// # Errors
+    ///
+    /// Fails without a window system, outside of the main thread, with a font that cannot be used,
+    /// and if the first window cannot open.
+    pub fn run(self, start: impl FnOnce(&mut Cx<'_, ()>) + 'static) -> Result<(), AppError> {
+        self.host()?.run(start)
+    }
+    /// Prepares everything, and returns what [`Self::run`] uses. An application only needs this to
+    /// measure frames or to control the windows from another thread.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run`].
+    pub fn host(mut self) -> Result<Host, AppError> {
+        let mut engine = Engine::new();
+        if self.has_system_fonts.unwrap_or(self.fonts.is_empty()) {
+            engine.load_system_fonts();
+        }
+        for (at, font) in std::mem::take(&mut self.fonts).into_iter().enumerate() {
+            (engine.load_font(font)).map_err(|_| AppError::InvalidFont(at))?;
+        }
+        if let Some(family) = self.family.take() {
+            engine.set_family(family);
+        }
+        let mut host = match self.rendering {
+            Rendering::Gpu => Host::with_gpu(engine),
+            Rendering::Auto | Rendering::Cpu => Host::new(engine, Graphics::Cpu),
+        }?;
+        let shell = &mut host.state.shell;
+        shell.life.keeps_running = self.keeps_running;
+        shell.has_shortcuts = self.has_shortcuts;
+        shell.id = self.id;
+        shell.icon = self.icon;
+        Ok(host)
+    }
+}

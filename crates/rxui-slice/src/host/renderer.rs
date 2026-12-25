@@ -140,6 +140,18 @@ impl Renderer {
             good: 0,
         })
     }
+    /// Draws with the GPU, or with the CPU if there is none that helps.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn with_gpu_or_cpu(engine: Engine) -> Self {
+        Self {
+            backend: AnyBackend::gpu_or_cpu(),
+            engine,
+            videos: Vec::new(),
+            unknown: Vec::new(),
+            errors: 0,
+            good: 0,
+        }
+    }
     /// What draws.
     pub fn graphics(&self) -> Graphics {
         self.backend.graphics()
@@ -319,7 +331,15 @@ impl Renderer {
         Ok(has_picture)
     }
     fn video(&mut self, id: VideoId) -> Option<Rc<VideoStream>> {
-        let video = (self.videos.iter().filter_map(Weak::upgrade)).find(|v| v.id() == id);
+        let known = |videos: &[Weak<VideoStream>]| {
+            (videos.iter().filter_map(Weak::upgrade)).find(|v| v.id() == id)
+        };
+        let mut video = known(&self.videos);
+        if video.is_none() {
+            // The application can make one at any time.
+            super::video::take_new(&mut self.videos);
+            video = known(&self.videos);
+        }
         if video.is_none() && !self.unknown.contains(&id) {
             self.unknown.push(id);
             log::error!(

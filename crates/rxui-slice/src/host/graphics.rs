@@ -135,6 +135,24 @@ impl AnyBackend {
             Graphics::Cpu => Self::Cpu(Box::default()),
         })
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gpu_or_cpu() -> Self {
+        #[cfg(target_os = "macos")]
+        let gpu = Self::new(Graphics::Metal);
+        #[cfg(all(target_os = "linux", feature = "wgpu"))]
+        let gpu = Gpu::new().map_err(GraphicsError::from).and_then(|gpu| {
+            match gpu.is_real() || std::env::var_os("RXUI_SLICE_GPU").is_some() {
+                true => Ok(Self::Wgpu(Box::new(gpu))),
+                false => Err(WebGpuError::Gpu("only the CPU acts as one".into()).into()),
+            }
+        });
+        #[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "wgpu"))))]
+        let gpu: Result<Self, _> = Err("this build has no backend for it");
+        gpu.unwrap_or_else(|error| {
+            log::warn!("no usable GPU, so the CPU draws: {error}");
+            Self::Cpu(Box::default())
+        })
+    }
     /// Creates a backend in place of a broken one.
     pub fn again(&self) -> Result<Self, GraphicsError> {
         match self {

@@ -126,6 +126,18 @@ impl WindowOptions {
         self.is_fullscreen = is_fullscreen;
         self
     }
+    /// Whether the system draws a title bar and a border. The default is `true`. Without them, the
+    /// view needs its own place to move the window, see [`WindowHandle::drag`].
+    pub fn frame(mut self, has_frame: bool) -> Self {
+        self.has_frame = has_frame;
+        self
+    }
+    /// Keeps the window above others, also while it does not have the keyboard. Wayland does not
+    /// allow it, and ignores this.
+    pub fn always_on_top(mut self, is_on_top: bool) -> Self {
+        self.is_on_top = is_on_top;
+        self
+    }
     /// The straight sRGB color behind everything.
     pub fn background(mut self, color: [f32; 4]) -> Self {
         self.background = color;
