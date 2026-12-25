@@ -196,14 +196,17 @@ impl Pace {
         self.held = Some(start);
         self.is_armed = false;
         self.is_in_time = false;
+        // The frame was planned with the cost before it.
+        let current = self.current(start);
+        let planned = current.map(|refresh| self.late_start(refresh));
         let gpu = gpu_seconds - std::mem::replace(&mut self.gpu_seconds, gpu_seconds);
         let cost = (commit - start + gpu).min(MOST_COST);
         self.cost = (self.cost * 0.95).max(cost);
-        let Some(refresh) = self.current(start) else {
+        let (Some(refresh), Some(planned)) = (current, planned) else {
             return;
         };
         let delay = start - self.late_start(refresh);
-        self.is_in_time = (0. ..self.interval / 4.).contains(&delay);
+        self.is_in_time = start >= planned && delay < self.interval / 4.;
         if self.is_in_time {
             if self.pending.len() == MOST_PENDING {
                 self.pending.pop_front();
@@ -390,6 +393,20 @@ mod tests {
                 0.,
             );
             pace.presented(u64::from(index), 0.);
+        }
+    }
+    #[test]
+    fn a_slow_frame_leaves_out_no_later_refresh() {
+        let mut pace = Pace::new();
+        for index in 0..60 {
+            assert!(!pace.called(refresh(index)));
+            let Start::At(start) = pace.start(refresh(index).call) else {
+                panic!("it does not wait");
+            };
+            assert!(is_now(&mut pace, start), "frame {index}");
+            // The cost of the slow frame counts less with each one after it.
+            let own = if index == 5 { 0.002 } else { 0.0005 };
+            pace.drew(u64::from(index), start, start + own, 0.);
         }
     }
 }
