@@ -21,6 +21,15 @@ use std::{
     time::Duration,
 };
 
+// An edit can have changed the value even when its callback unwinds.
+struct Edit<'a>(&'a Follow);
+impl Drop for Edit<'_> {
+    fn drop(&mut self) {
+        count_set();
+        self.0.changed();
+    }
+}
+
 struct Inner<T> {
     follow: Follow,
     value: RefCell<T>,
@@ -94,10 +103,8 @@ impl<T: 'static> Value<T> {
     }
     /// Changes the value in place. It counts as changed in any case. See also [`Self::modify`].
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let result = f(&mut self.0.value.borrow_mut());
-        count_set();
-        self.0.follow.changed();
-        result
+        let _edit = Edit(&self.0.follow);
+        f(&mut self.0.value.borrow_mut())
     }
     /// Changes the value in place, and compares it with a copy of the old one. Its followers run
     /// only if it differs. [`Self::update`] needs no copy, but always counts as a change.
@@ -105,14 +112,13 @@ impl<T: 'static> Value<T> {
     where
         T: Clone + PartialEq,
     {
+        let old;
+        let edit = Edit(&self.0.follow);
         let mut value = self.0.value.borrow_mut();
-        let old = value.clone();
+        old = value.clone();
         let result = f(&mut value);
-        let differs = *value != old;
-        drop(value);
-        if differs {
-            count_set();
-            self.0.follow.changed();
+        if *value == old {
+            std::mem::forget(edit);
         }
         result
     }

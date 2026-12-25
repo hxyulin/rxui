@@ -102,6 +102,25 @@ impl<T> Rows<T> {
         self.changes.clear();
         self.changed.clear();
     }
+    // Stage application callbacks on handles to the old rows. Keep the live log intact.
+    fn snapshot(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            slots: self.slots,
+            free: self.free.clone(),
+            first: self.first + self.changes.len() as u64,
+            changes: Vec::new(),
+            changed: Vec::new(),
+        }
+    }
+    fn commit(&mut self, next: Self) -> Self {
+        assert_eq!(
+            next.first,
+            self.first + self.changes.len() as u64 + 1,
+            "list changed during replacement"
+        );
+        std::mem::replace(self, next)
+    }
     /// See [`ListValue::replace`].
     fn replace<K: Hash + Eq>(&mut self, rows: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K)
     where
@@ -249,6 +268,7 @@ impl<T: 'static> ListValue<T> {
     /// # Panics
     /// If `index` is larger than the length.
     pub fn insert(&self, index: usize, data: T) -> RowId {
+        assert!(index <= self.0.rows.borrow().rows.len());
         self.change(|all| {
             let row = Row {
                 id: all.new_id(),
@@ -282,6 +302,8 @@ impl<T: 'static> ListValue<T> {
     /// # Panics
     /// If one of the rows does not exist.
     pub fn move_row(&self, from: usize, to: usize) {
+        let len = self.0.rows.borrow().rows.len();
+        assert!(from < len && to < len);
         if from != to {
             self.change(|all| {
                 let row = all.rows.remove(from);
@@ -295,6 +317,7 @@ impl<T: 'static> ListValue<T> {
     /// # Panics
     /// If there is no such row.
     pub fn set(&self, index: usize, data: T) {
+        assert!(index < self.0.rows.borrow().rows.len());
         self.change(|all| {
             let old = std::mem::replace(&mut all.rows[index].data, Rc::new(data));
             let row = WeakRow::new(&all.rows[index]);
@@ -308,7 +331,9 @@ impl<T: 'static> ListValue<T> {
     where
         T: PartialEq,
     {
-        self.change(|all| all.replace(rows, key));
+        let mut next = self.0.rows.borrow().snapshot();
+        next.replace(rows, key);
+        self.change(|all| all.commit(next));
     }
 
     /// Gives the changes since `seen`, or none if all rows have to be compared. `new` gets the
@@ -453,22 +478,24 @@ where
     K: Hash + Eq,
     F: Fn(&T) -> K,
 {
-    /// Changes the rows, without telling the followers. Returns whether something differs.
-    fn update(&self, list: &Inner<T>) -> bool {
-        // The function can run twice.
-        let differs = Cell::new(false);
-        self.slot.track(|| {
+    fn update(&self, list: &Inner<T>) {
+        let next = self.slot.track(|| {
             self.source.read(|new| {
-                let mut all = list.rows.borrow_mut();
-                let is_same = all.rows.len() == new.len()
-                    && all.rows.iter().zip(new).all(|(old, new)| **old == *new);
-                if !is_same {
-                    all.replace(new.iter().cloned(), &self.key);
-                    differs.set(true);
+                let mut next = list.rows.borrow().snapshot();
+                if next.rows.len() == new.len()
+                    && next.rows.iter().zip(new).all(|(old, new)| **old == *new)
+                {
+                    return None;
                 }
-            });
+                next.replace(new.iter().cloned(), &self.key);
+                Some(next)
+            })
         });
-        differs.get()
+        if let Some(next) = next {
+            let old = list.rows.borrow_mut().commit(next);
+            list.follow.changed();
+            drop(old);
+        }
     }
 }
 impl<S, T, K, F> Derive for RowsNode<S, T, F>
@@ -484,10 +511,8 @@ where
             .is_some_and(|list| list.rows.try_borrow_mut().is_err())
     }
     fn run(&self) {
-        if let Some(list) = self.list.upgrade()
-            && self.update(&list)
-        {
-            list.follow.changed();
+        if let Some(list) = self.list.upgrade() {
+            self.update(&list);
         }
     }
 }

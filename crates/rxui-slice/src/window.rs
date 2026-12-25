@@ -713,7 +713,7 @@ impl Window {
             Content::When(run, fill) => {
                 condition = Some(Box::new(Condition {
                     run,
-                    birth: 0,
+                    birth: new_birth(),
                     signature: 0,
                     is_met: false,
                 }));
@@ -792,7 +792,7 @@ impl Window {
             }
             // It read other values. Its old followers die with the old birth number.
             let me = Follower {
-                birth: new_birth(),
+                birth: if known == 0 { me.birth } else { new_birth() },
                 ..me
             };
             let (is_met, reads) = follow::run(me, Follower::NOBODY, Track::Fresh, &*run);
@@ -829,8 +829,8 @@ impl Window {
         let mut rec = self.recorder(scope.states.clone());
         rec.last_variant = scope.variant;
         // The followers of the last run die with the old birth number.
-        scope.birth = new_birth();
-        let me = scope_follower(window, e, scope.birth);
+        let birth = new_birth();
+        let me = scope_follower(window, e, birth);
         let track = match scope.what {
             What::Build(_) => Track::Build,
             _ => Track::Fresh,
@@ -847,10 +847,18 @@ impl Window {
             });
         }));
         if result.is_err() {
+            // On the first failure only the partial run has subscriptions.
+            if scope.birth == 0 {
+                scope.birth = birth;
+            }
+            if let Some(condition) = &mut scope.condition {
+                condition.is_met = false;
+            }
             log::error!("a view or a part panicked, so its old elements stay");
             self.tree.need_extra(e).scope = Some(scope);
             return;
         }
+        scope.birth = birth;
         let old_states = std::mem::replace(&mut scope.states, rec.take_states());
         let other = scope.variant != rec.variant;
         scope.variant = rec.variant;
@@ -885,8 +893,8 @@ impl Window {
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
         };
-        scope.birth = new_birth();
-        let me = scope_follower(window, e, scope.birth);
+        let birth = new_birth();
+        let me = scope_follower(window, e, birth);
         let What::Canvas(draw, drawing) = &mut scope.what else {
             return;
         };
@@ -895,9 +903,14 @@ impl Window {
             follow::run(me, Follower::NOBODY, Track::Fresh, || draw(&mut canvas));
         }));
         if result.is_err() {
+            if scope.birth == 0 {
+                scope.birth = birth;
+            }
             log::error!("a canvas panicked, so its old shapes stay");
+            return;
         }
-        let is_new = result.is_ok() && !canvas.drawing.is_same(drawing);
+        scope.birth = birth;
+        let is_new = !canvas.drawing.is_same(drawing);
         if is_new {
             **drawing = canvas.drawing;
         }
@@ -930,12 +943,15 @@ impl Window {
         f: impl FnOnce(&mut Self, &mut Each) -> R,
     ) -> Option<R> {
         let mut scope = self.tree.extra_mut(e)?.scope.take()?;
-        let result = match &mut scope.what {
+        let result = catch_unwind(AssertUnwindSafe(|| match &mut scope.what {
             What::Each(each) => Some(f(self, each)),
             _ => None,
-        };
+        }));
         self.tree.need_extra(e).scope = Some(scope);
-        result
+        match result {
+            Ok(value) => value,
+            Err(error) => std::panic::resume_unwind(error),
+        }
     }
     fn set_rows(&mut self, e: u32, nodes: Rc<Vec<Vec<Node>>>, rows: Rc<dyn crate::each::RowSet>) {
         let birth = new_birth();
@@ -1099,22 +1115,22 @@ impl Window {
             };
             let count = rows.len();
             let range = window.visible_rows(e, &old, count);
+            if same_rows && range == old && window.tree.need_extra(e).rows == count as u32 {
+                return;
+            }
+            let kept = window.kept_rows(e, each, &range);
+            let places: Vec<_> = Each::places_in(range.clone(), &kept).collect();
+            let ids = rows.pull_rows(&places);
             let known = std::mem::replace(&mut window.tree.need_extra(e).rows, count as u32);
             if known != count as u32 || range.start != old.start {
                 window.tree.mark_layout(e);
                 window.tree.note(e);
             }
-            if same_rows && range == old {
-                return;
-            }
-            let kept = window.kept_rows(e, each, &range);
             if kept != each.kept {
                 window.tree.mark_layout(e);
             }
             each.range = Some(range);
             each.kept = kept;
-            let places: Vec<_> = each.places().collect();
-            let ids = rows.pull_rows(&places);
             window.apply_rows(e, each, &ids);
         });
     }
