@@ -141,6 +141,49 @@ pub(super) fn glyph_row(
         .for_each(|(p, c)| one(p, *c));
 }
 
+/// Copies rows of a glyph that was drawn above the color `under`, as long as all their pixels have
+/// that color. Returns how many. `pixels` and `ready` start at the first pixel of the glyph, and the
+/// strides are the pixels from one row to the next. Fewer than four pixels per row are not copied.
+///
+/// It is a function of its own because it is most of the work of a frame full of text, and has to
+/// keep all it needs in registers.
+#[inline(never)]
+pub(super) fn ready_rows(
+    mut pixels: &mut [u32],
+    stride: usize,
+    mut ready: &[u32],
+    ready_stride: usize,
+    width: usize,
+    under: u32,
+) -> usize {
+    let even = [under; 4];
+    let mut done = 0;
+    while let (Some(row), Some(new)) = (pixels.get_mut(..width), ready.get(..width))
+        && let (Some(first), Some(last)) = (new.first_chunk::<4>(), new.last_chunk::<4>())
+    {
+        // Both ends together are all pixels of a small glyph.
+        if row.first_chunk() != Some(&even) || row.last_chunk() != Some(&even) {
+            break;
+        }
+        if width > 8 {
+            if row.as_chunks().0.iter().any(|block| *block != even) {
+                break;
+            }
+            let blocks = row.as_chunks_mut::<4>().0.iter_mut().zip(new.as_chunks().0);
+            blocks.for_each(|(to, from)| *to = *from);
+        } else if let Some(to) = row.first_chunk_mut() {
+            *to = *first;
+        }
+        if let Some(to) = row.last_chunk_mut() {
+            *to = *last;
+        }
+        done += 1;
+        pixels = pixels.get_mut(stride..).unwrap_or_default();
+        ready = ready.get(ready_stride..).unwrap_or_default();
+    }
+    done
+}
+
 /// Factors of [`convert`], for numbers of a picture in 16 steps. The product with a number that
 /// was shifted has 32 steps per value of a color, after it lost its lower 16 bits.
 pub(super) mod factor {

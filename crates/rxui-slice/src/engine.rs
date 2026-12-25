@@ -357,7 +357,11 @@ impl Engine {
 
 /// Text without line breaks, which become spaces.
 fn one_line(text: &str) -> Cow<'_, str> {
-    if text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+    // Most text has none of the first bytes that a line break can have.
+    let may_break = |b: &u8| matches!(b, b'\n' | b'\r' | 0xe2);
+    if text.as_bytes().iter().any(may_break)
+        && text.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+    {
         let text = text.replace("\r\n", " ");
         text.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ")
             .into()

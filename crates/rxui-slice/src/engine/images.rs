@@ -53,6 +53,18 @@ impl Face {
     }
 }
 
+/// See [`Images::line`].
+#[derive(Debug)]
+pub(super) struct Line {
+    face: Face,
+    index: u32,
+    /// Physical per logical pixel.
+    scale: f32,
+    /// In physical pixels.
+    baseline: f32,
+    /// See [`quarter`].
+    quarter: (f32, u8),
+}
 /// A place in a texture, and the place of the image next to the origin of the glyph.
 #[derive(Clone, Copy, Debug)]
 struct Image {
@@ -169,13 +181,41 @@ impl Images {
         position: [f32; 2],
         pen: &mut Pen<'_>,
     ) {
-        let index = self.face(face);
-        let physical = position.map(|v| v * pen.scale);
-        let [(x, px), (y, py)] = physical.map(quarter);
-        let key = key(index, glyph, px | py << 2);
-        let image = match self.images.get(&key) {
+        let mut line = self.line(face, position[1], pen.scale);
+        self.draw_in_line(fonts, &mut line, glyph, position[0], pen.out);
+    }
+    /// What all glyphs of one face at one height share. `baseline` is in logical pixels.
+    #[inline]
+    pub fn line(&mut self, face: Face, baseline: f32, scale: f32) -> Line {
+        Line {
+            face,
+            index: self.face(face),
+            scale,
+            baseline: baseline * scale,
+            quarter: quarter(baseline * scale),
+        }
+    }
+    /// Appends a glyph whose origin is this far to the right, in logical pixels.
+    #[inline]
+    pub fn draw_in_line(
+        &mut self,
+        fonts: &mut super::fonts::Fonts,
+        line: &mut Line,
+        glyph: u16,
+        left: f32,
+        out: &mut Vec<Glyph>,
+    ) {
+        let (y, py) = line.quarter;
+        let physical = [left * line.scale, line.baseline];
+        let (x, px) = quarter(physical[0]);
+        let image = match self.images.get(&key(line.index, glyph, px | py << 2)) {
             Some(image) => *image,
-            None => self.load(fonts, face, glyph, [px, py]),
+            None => {
+                let image = self.load(fonts, line.face, glyph, [px, py]);
+                // The faces can have got other numbers.
+                line.index = self.face(line.face);
+                image
+            }
         };
         let Some(image) = image else {
             return;
@@ -184,7 +224,7 @@ impl Images {
             None => ([x, y], 1.),
             Some(texel) => (physical, texel),
         };
-        let inverse = 1. / pen.scale;
+        let inverse = 1. / line.scale;
         let texels = image.texels.map(f32::from);
         let rect = [
             (x + f32::from(image.left) * texel) * inverse,
@@ -193,7 +233,7 @@ impl Images {
             texels[3] * texel * inverse,
         ];
         if rect.iter().all(|v| v.is_finite()) {
-            pen.out.push(Glyph {
+            out.push(Glyph {
                 rect,
                 texels,
                 kind: image.kind,
