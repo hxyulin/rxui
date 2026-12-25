@@ -109,6 +109,23 @@ impl Light {
         let alpha = (over(light[3], u32::from(under[3]) * 257) + 128) / 257;
         u32::from_ne_bytes([color(0), color(1), color(2), alpha as u8])
     }
+    /// Changes the alpha of a pixel for a window system that mixes sRGB values. That adds the
+    /// pixel to the part of what is below that alpha leaves. The new part is the difference
+    /// between the pixel above white and above black, so both look the same as in linear light.
+    pub fn layer(&self, pixel: u32) -> u32 {
+        let [a, b, c, alpha] = pixel.to_ne_bytes();
+        if alpha == 0 || alpha == 255 {
+            return pixel;
+        }
+        let rest = (255 - u32::from(alpha)) * 257;
+        let left = |v: u8| {
+            let light = (u32::from(self.decode[usize::from(v)]) + rest).min(65535);
+            u32::from(self.encode[light as usize & 0xffff] - v)
+        };
+        // One alpha has to do for three colors.
+        let left = (left(a) + left(b) + left(c) + 1) / 3;
+        u32::from_ne_bytes([a, b, c, 255 - left as u8])
+    }
     /// Puts colors above a pixel, one after the other, and rounds once.
     #[inline(always)]
     pub fn layers<const N: usize>(&self, under: u32, layers: [(&[u32; 4], u32); N]) -> u32 {
@@ -151,6 +168,45 @@ mod tests {
         assert_eq!(half.to_ne_bytes(), [188, 188, 188, 255]);
         let alpha = light.mix(0, &[65535; 4], ONE / 2);
         assert_eq!(alpha.to_ne_bytes(), [188, 188, 188, 128]);
+    }
+    /// Values that a window system shows for a gray with an alpha above other grays, without
+    /// and with the changed alpha: the most that they differ from linear light, in steps of 255.
+    fn differences(gray: u8, alpha: f32) -> [f32; 2] {
+        let light = Light::new();
+        let ink = u32::from(light.decode[usize::from(gray)]);
+        let ink = [ink, ink, ink, 65535];
+        let pixel = light.mix(0, &ink, share(alpha));
+        let straight = (f32::from(gray) * alpha).round() as u8;
+        let straight = u32::from_ne_bytes([straight, straight, straight, pixel.to_ne_bytes()[3]]);
+        [straight, light.layer(pixel)].map(|pixel| {
+            let [v, .., a] = pixel.to_ne_bytes().map(f32::from);
+            let most = (0..=255u8).map(|under| {
+                let right = light.mix(
+                    u32::from_ne_bytes([under, under, under, 255]),
+                    &ink,
+                    share(alpha),
+                );
+                let shown = (v + f32::from(under) * (1. - a / 255.)).min(255.);
+                (shown - f32::from(right.to_ne_bytes()[0])).abs()
+            });
+            most.fold(0., f32::max)
+        })
+    }
+    #[test]
+    fn a_layer_looks_as_in_linear_light() {
+        for (gray, alpha, most) in [
+            (0, 0.5, 5.),
+            (22, 0.9, 12.),
+            (128, 0.5, 23.),
+            (255, 0.5, 19.),
+        ] {
+            let [without, with] = differences(gray, alpha);
+            assert!(with < most && with < without, "{gray} {alpha}");
+        }
+        let light = Light::new();
+        for pixel in [0, u32::from_ne_bytes([1, 2, 3, 255])] {
+            assert_eq!(light.layer(pixel), pixel);
+        }
     }
     #[test]
     fn linear_light_is_exact() {

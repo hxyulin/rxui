@@ -2,12 +2,19 @@
 //!
 //! A frame starts as late in a refresh as is safe, so that it shows the newest changes. This is
 //! only the policy, without a window system, so tests can run it.
+//!
+//! Metal tells when a frame was on the screen. This shows whether frames wait behind each other,
+//! and whether one started too late. For surfaces, the system tells nothing. They cannot wait
+//! behind each other, because the newest one replaces those before it. A late start stays
+//! unknown, so frames of surfaces keep more time free from the beginning.
 use std::collections::VecDeque;
 
 /// The longest wait for the display. One that is off never calls.
 const TIMEOUT: f64 = 0.05;
 /// Seconds that a late frame keeps free before the end of its refresh.
 const MARGIN: f64 = 0.002;
+/// The same if nothing tells that a frame was late.
+const BLIND_MARGIN: f64 = 0.003;
 /// How much a frame that came too late adds to that.
 const MORE_MARGIN: f64 = 0.001;
 /// No frame counts as slower, because the first ones say little about the rest.
@@ -76,9 +83,12 @@ pub(super) struct Pace {
     is_armed: bool,
     /// The thread woke too late for the last start, so this one is early.
     hurries: bool,
+    /// The system tells when a frame was on the screen.
+    has_times: bool,
 }
 impl Pace {
-    pub fn new() -> Self {
+    /// `has_times` says whether [`Self::presented`] will get the time of each frame.
+    pub fn new(has_times: bool) -> Self {
         Self {
             refresh: None,
             interval: 0.,
@@ -92,9 +102,10 @@ impl Pace {
             pause: DRAIN_PAUSE,
             cost: 0.,
             gpu_seconds: 0.,
-            margin: MARGIN,
+            margin: if has_times { MARGIN } else { BLIND_MARGIN },
             is_armed: false,
             hurries: false,
+            has_times,
         }
     }
     /// The display calls. Returns whether this refresh is left out to empty the queue.
@@ -184,11 +195,21 @@ impl Pace {
             // The display does not call yet, and the image can come at any time.
             return false;
         };
-        let gives_up = now > self.late_start(refresh) + self.margin / 2.;
+        // A Metal image wakes the thread when it is free. A surface does not.
+        let gives_up = !self.has_times || now > self.late_start(refresh) + self.margin / 2.;
         if gives_up {
             self.held = Some(refresh.call);
         }
+        if !self.has_times {
+            // The thread was not late.
+            self.is_armed = false;
+        }
         gives_up
+    }
+    /// A frame started, but nothing had changed.
+    pub fn drew_nothing(&mut self) {
+        // The thread was not late.
+        self.is_armed = false;
     }
     /// A frame started and went to the GPU, which so far worked for `gpu_seconds`. That
     /// includes only frames that have ended, so the last ones stand for the new one.
@@ -196,15 +217,18 @@ impl Pace {
         self.held = Some(start);
         self.is_armed = false;
         self.is_in_time = false;
+        // The frame was planned with the cost before it.
+        let current = self.current(start);
+        let planned = current.map(|refresh| self.late_start(refresh));
         let gpu = gpu_seconds - std::mem::replace(&mut self.gpu_seconds, gpu_seconds);
         let cost = (commit - start + gpu).min(MOST_COST);
         self.cost = (self.cost * 0.95).max(cost);
-        let Some(refresh) = self.current(start) else {
+        let (Some(refresh), Some(planned)) = (current, planned) else {
             return;
         };
         let delay = start - self.late_start(refresh);
-        self.is_in_time = (0. ..self.interval / 4.).contains(&delay);
-        if self.is_in_time {
+        self.is_in_time = start >= planned && delay < self.interval / 4.;
+        if self.is_in_time && self.has_times {
             if self.pending.len() == MOST_PENDING {
                 self.pending.pop_front();
             }
@@ -266,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_change_after_a_pause_starts_at_once_and_the_next_one_waits() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         assert!(is_now(&mut pace, 9.));
         // Two milliseconds before a call.
         let start = refresh(1).call - 0.002;
@@ -284,17 +308,17 @@ mod tests {
     }
     #[test]
     fn a_display_that_never_calls_only_delays_a_frame() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         pace.drew(1, 10., 10.0005, 0.);
         assert_eq!(pace.start(10.001), Start::At(10. + TIMEOUT));
         assert!(is_now(&mut pace, 10. + TIMEOUT));
-        let mut late = Pace::new();
+        let mut late = Pace::new(true);
         late.called(refresh(0));
         assert!(is_now(&mut late, 11.));
     }
     #[test]
     fn a_late_frame_starts_before_the_end_of_its_refresh() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         assert!(is_now(&mut pace, 9.));
         pace.drew(1, 9., 9.001, 0.001);
         pace.called(refresh(0));
@@ -318,7 +342,7 @@ mod tests {
     }
     #[test]
     fn a_late_frame_follows_the_refresh() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         pace.called(refresh(0));
         let Start::At(start) = pace.start(refresh(0).call) else {
             panic!("it does not wait");
@@ -331,7 +355,7 @@ mod tests {
     }
     #[test]
     fn a_refresh_without_an_image_is_given_up() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         assert!(!pace.no_image(9.));
         pace.called(refresh(0));
         let start = refresh(0).target - MARGIN;
@@ -368,19 +392,19 @@ mod tests {
     }
     #[test]
     fn a_queue_empties_once() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         assert_eq!(run(&mut pace, 600, 0, true), [26]);
     }
     #[test]
     fn leaving_out_refreshes_without_success_becomes_rare() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         // Ten seconds.
         let skipped = run(&mut pace, 1200, 0, false);
         assert!((2..=5).contains(&skipped.len()), "{skipped:?}");
     }
     #[test]
     fn frames_that_were_never_shown_do_not_count() {
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(true);
         for index in 0..100 {
             assert!(!pace.called(refresh(index)));
             pace.drew(
@@ -390,6 +414,73 @@ mod tests {
                 0.,
             );
             pace.presented(u64::from(index), 0.);
+        }
+    }
+    #[test]
+    fn frames_without_times_start_late_in_each_refresh() {
+        let mut pace = Pace::new(false);
+        let mut cost = 0.;
+        for index in 0..200 {
+            let refresh = refresh(index);
+            assert!(!pace.called(refresh), "a refresh is left out");
+            let Start::At(start) = pace.start(refresh.call) else {
+                panic!("it does not wait");
+            };
+            let free = refresh.target - start - cost;
+            assert!((free - BLIND_MARGIN).abs() < 1e-9, "{free}");
+            assert!(is_now(&mut pace, start));
+            // A slow frame makes the next ones start earlier for a while.
+            let own = if index == 50 { 0.002 } else { 0.0005 };
+            cost = f64::max(cost * 0.95, own);
+            pace.drew(u64::from(index), start, start + own, 0.);
+        }
+        assert!(pace.pending.is_empty());
+    }
+    #[test]
+    fn a_change_without_a_surface_waits_for_the_next_refresh() {
+        let mut pace = Pace::new(false);
+        // The display does not call yet.
+        assert!(!pace.no_image(9.));
+        assert!(is_now(&mut pace, 9.));
+        for index in 0..3 {
+            pace.called(refresh(index));
+            let Start::At(start) = pace.start(refresh(index).call) else {
+                panic!("it does not wait");
+            };
+            // The margin stays the same, because the thread was not late.
+            assert!((refresh(index).target - start - BLIND_MARGIN).abs() < 1e-9);
+            assert!(is_now(&mut pace, start) && pace.no_image(start));
+            assert!(!is_now(&mut pace, start + 0.0001));
+        }
+        pace.called(refresh(3));
+        assert!(is_now(&mut pace, refresh(3).target - BLIND_MARGIN));
+    }
+    #[test]
+    fn a_frame_without_a_change_does_not_count_as_late() {
+        let mut pace = Pace::new(true);
+        for index in 0..5 {
+            pace.called(refresh(index));
+            let Start::At(start) = pace.start(refresh(index).call) else {
+                panic!("it does not wait");
+            };
+            assert!((refresh(index).target - start - MARGIN).abs() < 1e-9);
+            assert!(is_now(&mut pace, start));
+            pace.drew_nothing();
+        }
+    }
+    #[test]
+    fn a_slow_frame_leaves_out_no_later_refresh() {
+        let mut pace = Pace::new(true);
+        for index in 0..60 {
+            assert!(!pace.called(refresh(index)));
+            let Start::At(start) = pace.start(refresh(index).call) else {
+                panic!("it does not wait");
+            };
+            assert!(start < refresh(index).target, "frame {index}");
+            assert!(is_now(&mut pace, start));
+            // The cost of the slow frame counts less with each one after it.
+            let own = if index == 5 { 0.002 } else { 0.0005 };
+            pace.drew(u64::from(index), start, start + own, 0.);
         }
     }
 }

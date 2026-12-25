@@ -287,6 +287,7 @@ fn a_frame_of_the_cpu_draws_all_that_changed() {
                 format: Format::Bgra,
                 age: if step < targets as u64 { 0 } else { targets },
                 newest: others.first().map(|o| bytemuck::cast_slice(o)),
+                is_layer: false,
             };
             let before = target.newest.map(<[u8]>::to_vec);
             cpu.draw(&mut scene, &frame, target).unwrap();
@@ -306,6 +307,7 @@ fn a_frame_of_the_cpu_draws_all_that_changed() {
                 format: Format::Bgra,
                 age: 0,
                 newest: None,
+                is_layer: false,
             };
             let mut copy = scene.clone();
             cpu.draw(&mut copy, &again, target).unwrap();

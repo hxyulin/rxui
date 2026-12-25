@@ -2,8 +2,9 @@
 #![cfg(all(target_os = "macos", feature = "window"))]
 use rxui_slice::{
     Entity, FrameCounts, Ui, Value, View, Window,
+    cpu::{CpuError, CpuTarget, Format},
     engine::Engine,
-    host::{Canvas, Picture, Renderer, VideoStream, VideoWriter},
+    host::{Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter},
     metal::{MetalError, OffscreenTexture},
     scene::{Paint, VideoId},
 };
@@ -26,19 +27,51 @@ impl View for Hud {
         });
     }
 }
+enum Memory {
+    Metal(OffscreenTexture),
+    Cpu(Vec<u8>),
+}
+impl Memory {
+    fn new(renderer: &mut Renderer) -> Self {
+        match renderer.metal() {
+            Some(metal) => Self::Metal(OffscreenTexture::new(metal, SIZE).unwrap()),
+            None => Self::Cpu(vec![0; (SIZE[0] * SIZE[1] * 4) as usize]),
+        }
+    }
+    fn draw(
+        &mut self,
+        renderer: &mut Renderer,
+        canvas: &mut Canvas,
+        size: [u32; 2],
+    ) -> Result<Option<FrameCounts>, GraphicsError> {
+        let pixels = match self {
+            Self::Metal(texture) => return renderer.draw(canvas, size, 1., texture.target()),
+            Self::Cpu(pixels) => pixels,
+        };
+        let target = CpuTarget {
+            pixels,
+            stride: SIZE[0] as usize * 4,
+            format: Format::Rgba,
+            age: 1,
+            newest: None,
+            is_layer: false,
+        };
+        renderer.draw(canvas, size, 1., target)
+    }
+}
 struct Test {
     renderer: Renderer,
     canvases: [Canvas; 2],
-    targets: [OffscreenTexture; 2],
+    targets: [Memory; 2],
     text: Value<String>,
     video: VideoWriter,
 }
 impl Test {
     /// Two windows with one entity. The first one also has a video.
-    fn new() -> Self {
+    fn new(graphics: Graphics) -> Self {
         let mut engine = Engine::new();
         engine.load_font(FONT.to_vec()).unwrap();
-        let mut renderer = Renderer::new(engine).unwrap();
+        let mut renderer = Renderer::new(engine, graphics).unwrap();
         let text = Value::new("One".to_owned());
         let view = Entity::new(Hud { text: text.clone() });
         let (stream, video) = VideoStream::new(VideoId(1), || ());
@@ -47,7 +80,7 @@ impl Test {
             let window = Window::new(&view, SIZE.map(|v| v as f32), 1.);
             Canvas::new(window, streams.next().flatten())
         });
-        let targets = [(); 2].map(|()| OffscreenTexture::new(renderer.metal(), SIZE).unwrap());
+        let targets = [(); 2].map(|()| Memory::new(&mut renderer));
         Self {
             renderer,
             canvases,
@@ -56,20 +89,23 @@ impl Test {
             video,
         }
     }
-    fn draw(&mut self, at: usize) -> Result<Option<FrameCounts>, MetalError> {
-        let target = self.targets[at].target();
-        (self.renderer).draw(&mut self.canvases[at], SIZE, 1., target)
+    fn draw(&mut self, at: usize) -> Result<Option<FrameCounts>, GraphicsError> {
+        self.targets[at].draw(&mut self.renderer, &mut self.canvases[at], SIZE)
     }
     /// The size of the target is wrong, which the backend refuses.
-    fn fail(&mut self, at: usize) -> MetalError {
-        let target = self.targets[at].target();
-        (self.renderer)
-            .draw(&mut self.canvases[at], [64, 64], 1., target)
+    fn fail(&mut self, at: usize) -> GraphicsError {
+        // The CPU can draw a frame that is smaller than its target.
+        let size = SIZE.map(|v| v + 1);
+        (self.targets[at])
+            .draw(&mut self.renderer, &mut self.canvases[at], size)
             .unwrap_err()
     }
     fn pictures(&mut self) -> [Vec<u8>; 2] {
-        let metal = self.renderer.metal();
-        self.targets.each_ref().map(|t| t.read(metal))
+        let renderer = &mut self.renderer;
+        self.targets.each_ref().map(|target| match target {
+            Memory::Metal(texture) => texture.read(renderer.metal().unwrap()),
+            Memory::Cpu(pixels) => pixels.clone(),
+        })
     }
 }
 fn picture(luma: u8) -> Picture {
@@ -82,8 +118,15 @@ fn picture(luma: u8) -> Picture {
 
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
-fn a_new_picture_runs_no_view_and_no_layout() {
-    let mut t = Test::new();
+fn a_new_picture_runs_no_view_and_no_layout_with_metal() {
+    a_new_picture_runs_no_view_and_no_layout(Graphics::Metal);
+}
+#[test]
+fn a_new_picture_runs_no_view_and_no_layout_with_the_cpu() {
+    a_new_picture_runs_no_view_and_no_layout(Graphics::Cpu);
+}
+fn a_new_picture_runs_no_view_and_no_layout(graphics: Graphics) {
+    let mut t = Test::new(graphics);
     assert!(t.draw(0).unwrap().is_some() && t.draw(1).unwrap().is_some());
     assert!(!t.canvases[0].needs_frame());
     // Nothing changed, so nothing is drawn.
@@ -109,8 +152,15 @@ fn a_new_picture_runs_no_view_and_no_layout() {
 
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
-fn errors_restore_all_windows_and_end_when_they_go_on() {
-    let mut t = Test::new();
+fn errors_restore_all_windows_and_end_when_they_go_on_with_metal() {
+    errors_restore_all_windows_and_end_when_they_go_on(Graphics::Metal);
+}
+#[test]
+fn errors_restore_all_windows_and_end_when_they_go_on_with_the_cpu() {
+    errors_restore_all_windows_and_end_when_they_go_on(Graphics::Cpu);
+}
+fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
+    let mut t = Test::new(graphics);
     t.video.send(picture(200));
     for at in [0, 1] {
         t.draw(at).unwrap();
@@ -120,17 +170,23 @@ fn errors_restore_all_windows_and_end_when_they_go_on() {
     // last picture.
     for expected in [false, true] {
         let error = t.fail(1);
-        assert_eq!(error, MetalError::InvalidTarget);
+        assert_eq!(
+            error,
+            match graphics {
+                Graphics::Metal => MetalError::InvalidTarget.into(),
+                Graphics::Cpu => CpuError::InvalidTarget.into(),
+            }
+        );
         let is_new = t.renderer.recover(error, &mut t.canvases).unwrap();
         assert_eq!(is_new, expected);
-        t.targets = [(); 2].map(|()| OffscreenTexture::new(t.renderer.metal(), SIZE).unwrap());
+        t.targets = [(); 2].map(|()| Memory::new(&mut t.renderer));
         for at in [0, 1] {
             assert!(t.canvases[at].needs_frame());
             assert!(t.draw(at).unwrap().is_some());
         }
         assert!(t.pictures() == before, "new backend: {is_new}");
     }
-    let error = MetalError::Gpu("stopped".into());
+    let error = GraphicsError::from(MetalError::Gpu("stopped".into()));
     let mut tries = 0;
     while (t.renderer.recover(error.clone(), &mut t.canvases)).is_ok() {
         tries += 1;

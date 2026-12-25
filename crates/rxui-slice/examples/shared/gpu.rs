@@ -31,6 +31,7 @@ impl Pictures {
             format: Format::Bgra,
             age: if self.frames > 2 { 2 } else { 0 },
             newest: (self.frames > 1).then_some(bytemuck::cast_slice(newest)),
+            is_layer: false,
         }
     }
 }

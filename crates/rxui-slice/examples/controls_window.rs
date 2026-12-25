@@ -3,9 +3,14 @@
 //! ```sh
 //! cargo run --release -p rxui-slice --features window --example controls_window
 //! ```
+//!
+//! `--backend cpu` draws without the GPU.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Entity, ListValue, Ui, Value, View, engine::Engine, scene::Paint};
 
+#[cfg(target_os = "macos")]
+#[path = "shared/backend.rs"]
+mod backend;
 #[path = "shared/controls.rs"]
 mod controls;
 #[path = "shared/dashboard.rs"]
@@ -62,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = Engine::new();
     engine.load_font(std::fs::read("/System/Library/Fonts/SFNS.ttf")?)?;
     engine.set_family("System Font");
-    let mut host = Host::new(engine)?;
+    let mut host = Host::new(engine, backend::graphics()?)?;
     let cities = [
         "Amsterdam",
         "Berlin",

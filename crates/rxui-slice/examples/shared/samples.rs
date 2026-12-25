@@ -7,11 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LOADS: [(&str, &str); 3] = [
-    ("video", "video at 60 pictures per second, and input"),
-    ("input", "input only"),
-    ("every", "a change on each refresh, and input"),
-];
+const LOADS: [&str; 3] = ["video", "input", "every"];
 
 type Samples = BTreeMap<String, Vec<f64>>;
 
@@ -45,7 +41,7 @@ fn ms(value: f64) -> String {
     }
 }
 
-/// Reads files with names as `video.metal.1`: the load, the version and the round.
+/// Reads files with names as `video.metal.1`: the load, the backend and the round.
 pub fn table(directory: &Path) -> io::Result<String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(directory)?
         .map(|entry| entry.map(|e| e.path()))
@@ -56,14 +52,13 @@ pub fn table(directory: &Path) -> io::Result<String> {
         name.split('.').nth(1).map(str::to_owned)
     };
     let versions: BTreeSet<String> = files.iter().filter_map(|f| name(f)).collect();
+    let heads = [
+        "", "", "input", "rounds", "95%", "screen", "95%", "video", "fps", "uneven", "left",
+        "pics", "work", "95%", "Minstr", "CPU", "MB", "MB end", "start", "idle",
+    ];
     let mut text = String::new();
-    for (load, title) in LOADS {
-        let heads = [
-            "version", "input", "rounds", "95%", "most", "refr.", "video", "95%", "commit", "gap",
-            "95%", "uneven", "fps", "lost", "pics", "left", "work", "wait95", "most", "idle",
-        ];
-        writeln!(text, "== {title}").expect("a string has room");
-        line(&mut text, &heads.map(String::from));
+    line(&mut text, &heads.map(String::from));
+    for load in LOADS {
         for version in &versions {
             let start = format!("{load}.{version}.");
             let named = files.iter().filter(|file| {
@@ -75,58 +70,60 @@ pub fn table(directory: &Path) -> io::Result<String> {
                 .iter()
                 .all(|run| run.get("gap").is_none_or(Vec::is_empty))
             {
-                writeln!(text, "{version:<14} no frame was on the screen").expect("as above");
+                writeln!(text, "{load:<6}{version:<6} no frames").expect("a string has room");
                 continue;
             }
-            line(&mut text, &row(version, &runs));
+            line(&mut text, &row(load, version, &runs));
         }
-        text.push('\n');
     }
     Ok(text)
 }
-fn row(version: &str, runs: &[Samples]) -> [String; 20] {
+fn row(load: &str, version: &str, runs: &[Samples]) -> [String; 20] {
     let all = |name: &str| -> Vec<f64> {
         let values = runs.iter().filter_map(|run| run.get(name));
-        values.flatten().copied().collect()
+        let values = values.flatten().copied();
+        values.filter(|v| v.is_finite()).collect()
     };
     let part = |name: &str, part: f64| percentile(&mut all(name), part);
     let sum = |name: &str| format!("{:.0}", all(name).iter().sum::<f64>());
+    // One number per round.
+    let mean = |name: &str| all(name).iter().sum::<f64>() / all(name).len() as f64;
     let rounds = runs.iter().map(|run| {
         let mut values = run.get("input").cloned().unwrap_or_default();
         ms(percentile(&mut values, 0.5))
     });
-    let refresh = part("refresh", 0.5);
     let gaps = all("gap");
     let middle = part("gap", 0.5);
+    let refresh = part("refresh", 0.5);
     let uneven = gaps.iter().filter(|g| (*g - middle).abs() > refresh / 2.);
     let uneven = uneven.count() as f64 / gaps.len() as f64 * 100.;
     let fps = gaps.len() as f64 / gaps.iter().sum::<f64>() * 1e3;
     [
+        load.to_owned(),
         version.to_owned(),
         ms(part("input", 0.5)),
         rounds.collect::<Vec<_>>().join("/"),
         ms(part("input", 0.95)),
-        ms(part("input", 1.)),
-        ms(part("input", 0.5) / refresh),
+        ms(part("shown-input", 0.5)),
+        ms(part("shown-input", 0.95)),
         ms(part("picture", 0.5)),
-        ms(part("picture", 0.95)),
-        ms(part("commit", 0.5)),
-        ms(middle),
-        ms(part("gap", 0.95)),
-        format!("{uneven:.0}%"),
         format!("{fps:.0}"),
-        sum("lost"),
-        sum("lost-pictures"),
+        format!("{uneven:.0}%"),
         sum("left-out"),
+        sum("skipped-pictures"),
         format!("{:.2}", part("work", 0.5) / 1e3),
-        format!("{:.2}", part("blocked", 0.95)),
-        format!("{:.2}", part("blocked", 1.)),
+        format!("{:.2}", part("work", 0.95) / 1e3),
+        format!("{:.2}", mean("instructions")),
+        format!("{:.2}", mean("cpu")),
+        format!("{:.0}", mean("memory")),
+        format!("{:.0}", mean("memory-end")),
+        format!("{:.0}", mean("first")),
         sum("idle-wakes"),
     ]
 }
 fn line(text: &mut String, cells: &[String; 20]) {
-    let [name, input, rounds, rest @ ..] = cells;
-    write!(text, "{name:<14}{input:>6}{rounds:>12}").expect("a string has room");
+    let [load, name, input, rounds, rest @ ..] = cells;
+    write!(text, "{load:<6}{name:<6}{input:>6}{rounds:>10}").expect("a string has room");
     for cell in rest {
         write!(text, "{cell:>7}").expect("as above");
     }

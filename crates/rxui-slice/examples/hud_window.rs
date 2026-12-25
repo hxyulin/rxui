@@ -8,13 +8,17 @@
 //! window, and prints the results. `--still` leaves out the video and its values. `--every` changes
 //! a value for each frame. `--input` moves the pointer about ten times a second with events that
 //! only this application gets. Nothing is drawn while the screen is off or locked. `--offscreen`
-//! measures the frames without a window.
+//! measures the frames without a window. `--backend cpu` draws without the GPU, and the video is
+//! then a layer of its own.
 //!
 //! To compare versions, `--samples FILE` writes all times to a file in place of the results, and
 //! `--table DIRECTORY` prints a table from such files with names as `video.metal.1`.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Align, Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
 
+#[cfg(target_os = "macos")]
+#[path = "shared/backend.rs"]
+mod backend;
 #[cfg(target_os = "macos")]
 #[path = "shared/meter.rs"]
 mod meter;
@@ -121,7 +125,7 @@ fn engine() -> Engine {
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use meter::{Mover, meter, process};
+    use meter::{Load, Mover, meter, process};
     use rxui_slice::host::{Host, Report, WindowOptions};
     use std::{
         sync::{
@@ -140,13 +144,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seconds = value("--seconds").map(|s| s.parse::<f64>()).transpose()?;
 
     if has("--offscreen") {
-        return offscreen();
+        return offscreen(backend::graphics()?);
     }
     if let Some(directory) = value("--table") {
         print!("{}", samples::table(directory.as_ref())?);
         return Ok(());
     }
-    let mut host = Host::new(engine())?;
+    let mut host = Host::new(engine(), backend::graphics()?)?;
     let hud = Hud::new();
     let writers: Vec<_> = hud.health.iter().map(Value::writer).collect();
     let (stream, video) = host.video();
@@ -165,6 +169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let active = Arc::new(AtomicBool::new(true));
     let mover = has("--input").then(|| Mover::new(active.clone()));
     let wakes = meter.borrow().wakes.clone();
+    let frames = meter.borrow().frames_drawn.clone();
     let file = value("--samples").cloned();
     let is_table = file.is_some();
     let refresh = std::rc::Rc::new(std::cell::Cell::new(f64::NAN));
@@ -184,7 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut meter = meter.borrow_mut();
             meter.report(report);
             // The window opens with an animation of the system.
-            if is_table && opened != Some(f64::INFINITY) && meter.has_shown() {
+            if is_table && opened != Some(f64::INFINITY) && meter.is_open() {
                 let now = rxui_slice::host::now();
                 if now - *opened.get_or_insert(now) > 0.4 {
                     opened = Some(f64::INFINITY);
@@ -195,15 +200,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let stopper = host.stopper();
     let source = std::thread::spawn(move || {
-        let pictures = if has_video {
-            play(&video, &writers, seconds)
-        } else {
-            std::thread::sleep(seconds.map_or(Duration::MAX, Duration::from_secs_f64));
-            0
-        };
+        let mut pictures = 0;
+        let load = Load::measure(&frames, || {
+            if has_video {
+                pictures = play(&video, &writers, seconds);
+            } else {
+                std::thread::sleep(seconds.map_or(Duration::MAX, Duration::from_secs_f64));
+            }
+        });
         active.store(false, Ordering::Relaxed);
         if seconds.is_none() {
-            return 0;
+            return (0, None);
         }
         // The last frames, and the refreshes until the display stops calling.
         let (settle, idle) = if is_table { (0.25, 0.25) } else { (1., 5.) };
@@ -221,11 +228,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         stopper.stop();
-        woken
+        (woken, load)
     });
     host.run()?;
     if seconds.is_some() {
-        let woken = source.join().expect("the thread of the video panicked");
+        let (woken, load) = source.join().expect("the thread of the video panicked");
+        meter.borrow_mut().load = load;
         match file {
             Some(file) => {
                 let mut all = meter.borrow_mut().samples();
@@ -241,11 +249,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// The work of the UI thread per frame, without a window and its events.
 #[cfg(target_os = "macos")]
-fn offscreen() -> Result<(), Box<dyn std::error::Error>> {
+fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::error::Error>> {
     use meter::{percentile, thread_usage};
     use rxui_slice::{
         Window,
-        host::{Canvas, Picture, Renderer, VideoStream, now},
+        cpu::{CpuTarget, Format},
+        host::{Canvas, Graphics, Picture, Renderer, VideoStream, now},
         metal::OffscreenTexture,
         scene::VideoId,
     };
@@ -259,13 +268,29 @@ fn offscreen() -> Result<(), Box<dyn std::error::Error>> {
         ("one label changes", false, true),
         ("both", true, true),
     ] {
-        let mut renderer = Renderer::new(engine())?;
+        // A layer shows the video of the CPU backend, so it draws nothing for a new picture.
+        if graphics == Graphics::Cpu && has_picture {
+            continue;
+        }
+        let mut renderer = Renderer::new(engine(), graphics)?;
         let hud = Hud::new();
         let health = hud.health.clone();
         let (stream, writer) = VideoStream::new(VideoId(1), || ());
         let window = Window::new(&Entity::new(hud), [1280., 720.], 2.);
-        let mut canvas = Canvas::new(window, Some(std::rc::Rc::new(stream)));
-        let texture = OffscreenTexture::new(renderer.metal(), [2560, 1440])?;
+        let (mut canvas, texture) = match renderer.metal() {
+            Some(metal) => (
+                Canvas::new(window, Some(std::rc::Rc::new(stream))),
+                Some(OffscreenTexture::new(metal, [2560, 1440])?),
+            ),
+            None => (Canvas::above(window), None),
+        };
+        // A window uses two surfaces in turn.
+        let bytes = if texture.is_some() {
+            0
+        } else {
+            2560 * 1440 * 4
+        };
+        let mut surfaces = [vec![0u8; bytes], vec![0u8; bytes]];
         let mut picture = Some(Picture {
             size: [1920, 1080],
             luma: vec![120; 1920 * 1080],
@@ -284,7 +309,22 @@ fn offscreen() -> Result<(), Box<dyn std::error::Error>> {
             // The clock of the CPU is then as slow as it is for a real video.
             std::thread::sleep(std::time::Duration::from_millis(12));
             let (before, start) = (thread_usage().0, now());
-            let drawn = renderer.draw(&mut canvas, [2560, 1440], 2., texture.target())?;
+            let drawn = match &texture {
+                Some(texture) => renderer.draw(&mut canvas, [2560, 1440], 2., texture.target()),
+                None => {
+                    let [pixels, newest] = &mut surfaces;
+                    let target = CpuTarget {
+                        pixels,
+                        stride: 2560 * 4,
+                        format: Format::Bgra,
+                        age: if index < 2 { 0 } else { 2 },
+                        newest: (index > 0).then_some(newest),
+                        is_layer: true,
+                    };
+                    renderer.draw(&mut canvas, [2560, 1440], 2., target)
+                }
+            }?;
+            surfaces.swap(0, 1);
             let (after, end) = (thread_usage().0, now());
             assert!(drawn.is_some(), "each frame has a change");
             if index >= 30 {

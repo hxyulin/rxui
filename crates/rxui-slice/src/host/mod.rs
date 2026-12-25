@@ -1,4 +1,4 @@
-//! Windows on macOS, drawn with Metal.
+//! Windows on macOS, drawn with Metal or the CPU, see [`Graphics`].
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
@@ -8,15 +8,22 @@
 //! After a window has nothing to draw for some refreshes, the display stops asking. Then the
 //! thread sleeps until an event, a [`Writer`](crate::Writer) or a [`VideoWriter`] wakes it. The
 //! display also stops for a window that nobody can see.
+//!
+//! The CPU draws into surfaces, which the window server shows without a copy. A video is then a
+//! layer of its own below the content, so a new picture draws nothing.
+mod graphics;
 mod keyboard;
 mod layer;
 mod pacing;
 mod renderer;
+mod stage;
+mod surface;
+#[cfg(test)]
+mod tests;
 mod video;
 
-use crate::{
-    Entity, FrameCounts, PointerButton, View, Window, metal::MetalError, scene::VideoId, set_waker,
-};
+use crate::{Entity, FrameCounts, PointerButton, View, Window, scene::VideoId, set_waker};
+pub use graphics::{Graphics, GraphicsError, Target};
 use keyboard::{Keyboard, Pasteboard};
 pub use layer::now;
 use layer::{Image, Layer};
@@ -29,6 +36,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use video::Follower;
 pub use video::{Arrival, Picture, VideoStream, VideoWriter};
 use winit::{
     application::ApplicationHandler,
@@ -55,7 +63,9 @@ pub enum HostError {
     /// The system could not create a window.
     Window(winit::error::OsError),
     /// Drawing failed, also with a new backend.
-    Metal(MetalError),
+    Graphics(GraphicsError),
+    /// The system has no memory for the content of a window.
+    NoSurface,
 }
 impl fmt::Display for HostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -63,14 +73,15 @@ impl fmt::Display for HostError {
             Self::Unsupported => f.write_str("windows need the main thread and macOS 14"),
             Self::EventLoop(error) => write!(f, "the event loop failed: {error}"),
             Self::Window(error) => write!(f, "no window: {error}"),
-            Self::Metal(error) => write!(f, "drawing failed: {error}"),
+            Self::Graphics(error) => write!(f, "drawing failed: {error}"),
+            Self::NoSurface => f.write_str("no memory for the content of a window"),
         }
     }
 }
 impl std::error::Error for HostError {}
-impl From<MetalError> for HostError {
-    fn from(error: MetalError) -> Self {
-        Self::Metal(error)
+impl From<GraphicsError> for HostError {
+    fn from(error: GraphicsError) -> Self {
+        Self::Graphics(error)
     }
 }
 
@@ -108,7 +119,7 @@ pub enum Report {
     Wake,
     /// The thread is about to sleep.
     Sleep,
-    /// A frame went to the GPU.
+    /// A frame went to the GPU, or surfaces of the CPU went to the window server.
     Frame {
         /// Windows count from zero in the order in which they were opened.
         window: usize,
@@ -116,7 +127,7 @@ pub enum Report {
         frame: u64,
         /// Before the first work of the frame.
         start: f64,
-        /// When the GPU got it.
+        /// When the GPU or the window server got it.
         commit: f64,
         /// After the last work.
         end: f64,
@@ -134,7 +145,8 @@ pub enum Report {
     /// A refresh got no frame although something changed, because all images were in use or
     /// frames waited behind each other.
     LeftOut,
-    /// A frame was on the screen. This comes when the thread wakes for another reason.
+    /// A frame was on the screen. This comes when the thread wakes for another reason. With
+    /// [`Graphics::Cpu`] it never comes, because the system does not tell the time.
     Presented {
         /// The number of the frame.
         frame: u64,
@@ -175,19 +187,19 @@ impl fmt::Debug for Host {
     }
 }
 impl Host {
-    /// Creates a host on the main thread.
+    /// Creates a host on the main thread, which draws all its windows in one way.
     ///
     /// # Errors
     ///
     /// Fails if this is not the main thread, or if there is no Metal device.
-    pub fn new(engine: crate::engine::Engine) -> Result<Self, HostError> {
+    pub fn new(engine: crate::engine::Engine, graphics: Graphics) -> Result<Self, HostError> {
         let event_loop = (EventLoop::with_user_event().build()).map_err(HostError::EventLoop)?;
         let proxy = event_loop.create_proxy();
         set_waker(move || {
             proxy.send_event(Message::Wake).ok();
         });
-        let mut renderer = Renderer::new(engine)?;
-        renderer.metal().prepare(layer::FORMAT)?;
+        let mut renderer = Renderer::new(engine, graphics)?;
+        prepare(&mut renderer)?;
         Ok(Self {
             state: State {
                 renderer,
@@ -215,9 +227,14 @@ impl Host {
     pub fn video(&mut self) -> (Rc<VideoStream>, VideoWriter) {
         self.videos += 1;
         let proxy = self.event_loop.create_proxy();
-        let (stream, writer) = VideoStream::new(VideoId(self.videos), move || {
+        let wake = move || {
             proxy.send_event(Message::Wake).ok();
-        });
+        };
+        let id = VideoId(self.videos);
+        let (stream, writer) = match self.state.renderer.graphics() {
+            Graphics::Metal => VideoStream::new(id, wake),
+            Graphics::Cpu => VideoStream::for_layers(id, wake),
+        };
         (Rc::new(stream), writer)
     }
     /// Sets what gets reports about each frame.
@@ -244,6 +261,14 @@ impl Host {
     }
 }
 
+/// Creates what the first frame would create otherwise.
+fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
+    if let Some(metal) = renderer.metal() {
+        metal.prepare(layer::FORMAT)?;
+    }
+    Ok(())
+}
+
 /// The time for the caret and for double clicks.
 fn time() -> Duration {
     Duration::from_secs_f64(now())
@@ -251,6 +276,8 @@ fn time() -> Duration {
 
 struct Shown {
     canvas: Canvas,
+    /// The video, if it has a layer of its own.
+    video: Option<Follower>,
     /// Dropped before the window that it belongs to.
     layer: Layer,
     native: winit::window::Window,
@@ -271,6 +298,10 @@ struct Shown {
 }
 impl Shown {
     fn needs_frame(&self) -> bool {
+        self.needs_content() || self.video.as_ref().is_some_and(Follower::is_behind)
+    }
+    /// Whether more than a video in its own layer can have changed.
+    fn needs_content(&self) -> bool {
         self.canvas.needs_frame() || self.canvas.size() != self.size
     }
     fn is_visible(&self) -> bool {
@@ -361,7 +392,7 @@ impl State {
     fn open(
         &mut self,
         event_loop: &ActiveEventLoop,
-        options: WindowOptions,
+        mut options: WindowOptions,
         create: Create,
     ) -> Result<(), HostError> {
         let attributes = winit::window::Window::default_attributes()
@@ -373,21 +404,28 @@ impl State {
         let wake = move || {
             proxy.send_event(Message::Wake).ok();
         };
-        let device = self.renderer.metal().device();
-        let layer = Layer::new(&native, device, wake)?;
+        let own_layer = options.video.take_if(|video| video.is_for_layers());
+        let layer = match self.renderer.metal() {
+            Some(metal) => Layer::metal(&native, metal.device(), wake)?,
+            None => Layer::cpu(&native, own_layer.is_some())?,
+        };
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
         window.set_colors(options.background, &options.colors);
         window.set_clipboard(Pasteboard);
         let mut shown = Shown {
-            canvas: Canvas::new(window, options.video),
+            canvas: match own_layer {
+                Some(_) => Canvas::above(window),
+                None => Canvas::new(window, options.video),
+            },
+            video: own_layer.map(Follower::new),
             layer,
             native,
             number: self.opened,
             size: [0; 2],
             scale: 1.,
-            pace: Pace::new(),
+            pace: Pace::new(self.renderer.graphics() == Graphics::Metal),
             refresh: None,
             idle: 0,
             buttons: 0,
@@ -400,44 +438,65 @@ impl State {
         self.windows.push(shown);
         // The window appears with its content.
         let at = self.windows.len() - 1;
-        if let Some(image) = self.windows[at].layer.first_image() {
-            self.draw(at, &image)?;
+        let size = self.windows[at].size;
+        if let Some(image) = self.windows[at].layer.first_image(size)? {
+            self.draw(at, Some(&image))?;
         }
         self.windows[at].layer.prepare_image();
         self.windows[at].native.set_visible(true);
         Ok(())
     }
-    /// Draws the changes of a window into an image. Returns whether the image was used.
-    fn draw(&mut self, at: usize, image: &Image) -> Result<bool, HostError> {
+    /// Draws the changes of a window into an image, if there is one, and shows them with a new
+    /// picture of a video in its own layer. Returns whether something was new.
+    fn draw(&mut self, at: usize, image: Option<&Image>) -> Result<bool, HostError> {
         let start = now();
         self.frames += 1;
         let frame = self.frames;
-        let presented = self.presented.clone();
-        image.on_presented(move |time| {
-            let mut presented = presented.lock().expect("lock poisoned");
-            presented.push((frame, time));
-        });
+        if let Some(Image::Drawable(drawable)) = image {
+            let presented = self.presented.clone();
+            drawable.on_presented(move |time| {
+                let mut presented = presented.lock().expect("lock poisoned");
+                presented.push((frame, time));
+            });
+        }
         let shown = &mut self.windows[at];
-        let (size, target) = (image.size(), image.target());
-        let result = (self.renderer).draw(&mut shown.canvas, size, shown.scale, target);
+        let (renderer, canvas, scale) = (&mut self.renderer, &mut shown.canvas, shown.scale);
+        let result = image.map_or(Ok(None), |image| {
+            let layer = &mut shown.layer;
+            layer.draw(image, |size, target| {
+                renderer.draw(canvas, size, scale, target)
+            })
+        });
         let counts = match result {
-            Ok(Some(counts)) => counts,
-            Ok(None) => {
-                shown.idle += 1;
-                return Ok(false);
-            }
+            Ok(counts) => counts,
             Err(error) => {
                 self.recover(error)?;
                 return Ok(true);
             }
         };
+        if counts.is_some() {
+            shown.layer.set_background(shown.canvas.background());
+        }
+        let is_metal = self.renderer.graphics() == Graphics::Metal;
+        let is_new = counts.is_some() && (is_metal || !shown.canvas.is_unchanged());
+        let video = shown.video.as_mut().and_then(Follower::take);
+        if !is_new && video.is_none() {
+            shown.pace.drew_nothing();
+            shown.idle += 1;
+            return Ok(false);
+        }
+        let (surface, arrival) = video.unzip();
+        (shown.layer).show(image.filter(|_| is_new), surface, shown.scale);
         let commit = now();
-        let gpu_seconds = self.renderer.metal().gpu_seconds();
+        let gpu_seconds = (self.renderer.metal()).map_or(0., |metal| metal.gpu_seconds());
         shown.pace.drew(frame, start, commit, gpu_seconds);
-        shown.layer.set_background(shown.canvas.background());
+        let (counts, picture) = (
+            counts.unwrap_or_default(),
+            arrival.or(shown.canvas.arrival()),
+        );
         shown.idle = 0;
         let (window, input) = (shown.number, shown.input.take());
-        let (refresh, picture) = (shown.refresh, shown.canvas.arrival());
+        let refresh = shown.refresh;
         self.report(Report::Frame {
             window,
             frame,
@@ -451,13 +510,14 @@ impl State {
         });
         Ok(true)
     }
-    fn recover(&mut self, error: MetalError) -> Result<(), HostError> {
+    fn recover(&mut self, error: GraphicsError) -> Result<(), HostError> {
         let canvases = self.windows.iter_mut().map(|shown| &mut shown.canvas);
         if self.renderer.recover(error, canvases)? {
-            self.renderer.metal().prepare(layer::FORMAT)?;
-            let device = self.renderer.metal().device().clone();
-            for shown in &mut self.windows {
-                shown.layer.set_device(&device);
+            prepare(&mut self.renderer)?;
+            if let Some(metal) = self.renderer.metal() {
+                for shown in &mut self.windows {
+                    shown.layer.set_device(metal.device());
+                }
             }
         }
         self.report(Report::Failed);
@@ -489,17 +549,21 @@ impl State {
             self.report(Report::Busy);
             return Ok(());
         }
-        let Some(image) = shown.layer.take_image(shown.size) else {
-            if shown.pace.no_image(now()) {
-                self.report(Report::LeftOut);
+        let mut image = None;
+        if shown.needs_content() {
+            image = shown.layer.take_image(shown.size)?;
+            if image.is_none() {
+                if shown.pace.no_image(now()) {
+                    self.report(Report::LeftOut);
+                }
+                return Ok(());
             }
-            return Ok(());
-        };
-        let was_used = self.draw(at, &image)?;
+        }
+        let was_used = self.draw(at, image.as_ref())?;
         let layer = &mut self.windows[at].layer;
         if was_used {
             layer.prepare_image();
-        } else {
+        } else if let Some(image) = image {
             layer.give_back(image);
         }
         Ok(())
@@ -523,6 +587,9 @@ impl State {
             }
             let running = visible && (needed || shown.idle < IDLE_REFRESHES);
             shown.layer.set_running(running);
+            if !visible {
+                shown.layer.free_unused();
+            }
             if !running {
                 shown.refresh = None;
                 shown.pace.stop();
