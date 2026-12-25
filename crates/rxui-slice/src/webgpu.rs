@@ -83,6 +83,18 @@ struct Video {
     size: [u32; 2],
     planes: [wgpu::Texture; 2],
     group: wgpu::BindGroup,
+    /// What keeps the planes if somebody else owns them.
+    keep: Option<Keep>,
+}
+/// What keeps the memory of a picture that somebody else owns.
+#[derive(Clone)]
+struct Keep(
+    #[expect(dead_code, reason = "only here to be dropped")] Arc<dyn std::any::Any + Send + Sync>,
+);
+impl std::fmt::Debug for Keep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Keep")
+    }
 }
 /// What wgpu reports outside of calls.
 #[derive(Debug, Default)]
@@ -127,6 +139,8 @@ pub struct WebGpu {
     /// In place of a texture that has no content yet.
     blank: wgpu::Texture,
     videos: FxHashMap<VideoId, Video>,
+    /// Frames that have not ended and read the memory of somebody else.
+    lent: Arc<AtomicU32>,
 }
 
 impl WebGpu {
@@ -211,6 +225,7 @@ impl WebGpu {
             glyph_group: None,
             blank: create_texture(device, wgpu::TextureFormat::R8Unorm, [1, 1]),
             videos: FxHashMap::default(),
+            lent: Arc::default(),
             device: device.clone(),
             queue: queue.clone(),
         }
@@ -579,9 +594,51 @@ impl WebGpu {
         self.queue.submit([encoder.finish()]);
         scene.running.fetch_add(1, Ordering::Relaxed);
         let running = scene.running.clone();
+        let keeps: Vec<Keep> = (frame.draws.iter())
+            .filter_map(|draw| match draw {
+                Draw::Video { video, .. } => self.videos.get(video)?.keep.clone(),
+                Draw::Instances(_) => None,
+            })
+            .collect();
+        let lent = (!keeps.is_empty()).then(|| {
+            self.lent.fetch_add(1, Ordering::Relaxed);
+            self.lent.clone()
+        });
         self.queue.on_submitted_work_done(move || {
             running.fetch_sub(1, Ordering::Relaxed);
+            drop(keeps);
+            if let Some(lent) = lent {
+                lent.fetch_sub(1, Ordering::Relaxed);
+            }
         });
+    }
+    /// Shows a picture that somebody else owns, without a copy. `keep` is dropped after the last
+    /// frame that reads it.
+    #[cfg(all(target_os = "linux", feature = "window"))]
+    pub(crate) fn set_video_textures(
+        &mut self,
+        video: VideoId,
+        size: [u32; 2],
+        planes: [wgpu::Texture; 2],
+        keep: Arc<dyn std::any::Any + Send + Sync>,
+    ) {
+        let group = bind_textures(&self.device, &self.layouts[1], planes.each_ref());
+        let picture = Video {
+            size,
+            planes,
+            group,
+            keep: Some(Keep(keep)),
+        };
+        self.videos.insert(video, picture);
+    }
+    /// Lets go of the memory of others that only ended frames read.
+    #[cfg(all(target_os = "linux", feature = "window"))]
+    pub(crate) fn free_finished(&mut self) {
+        if self.lent.load(Ordering::Relaxed) > 0
+            && let Err(error) = self.device.poll(wgpu::PollType::Poll)
+        {
+            report(&self.reports, WebGpuError::Gpu(error.to_string()));
+        }
     }
 }
 
@@ -628,7 +685,7 @@ impl Backend for WebGpu {
         if self
             .videos
             .get(&video)
-            .is_none_or(|v| v.size != picture.size)
+            .is_none_or(|v| v.size != picture.size || v.keep.is_some())
         {
             let planes = [
                 (wgpu::TextureFormat::R8Unorm, [width, height]),
@@ -643,6 +700,7 @@ impl Backend for WebGpu {
                     size,
                     planes,
                     group,
+                    keep: None,
                 },
             );
         }

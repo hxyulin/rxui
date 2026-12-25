@@ -34,7 +34,7 @@ use objc2_metal::{
 pub use offscreen::OffscreenTexture;
 use rustc_hash::FxHashMap;
 use std::{collections::VecDeque, ffi::c_void, ops::Range, ptr::NonNull};
-use video::Video;
+use video::{Keep, Video};
 
 type Device = ProtocolObject<dyn MTLDevice>;
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
@@ -171,8 +171,17 @@ pub struct Metal {
     finished: u64,
     /// The frames after `finished`, in the order of their numbers.
     running: VecDeque<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    /// Pictures of others that a running frame reads, with its number.
+    lent: Lending,
     gpu_seconds: f64,
     ranges: Vec<Range<u32>>,
+}
+#[derive(Default)]
+struct Lending(VecDeque<(u64, Keep)>);
+impl std::fmt::Debug for Lending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} pictures", self.0.len())
+    }
 }
 
 impl Metal {
@@ -211,6 +220,7 @@ impl Metal {
             frame: 0,
             finished: 0,
             running: VecDeque::new(),
+            lent: Lending::default(),
             gpu_seconds: 0.,
             ranges: Vec::new(),
         })
@@ -237,6 +247,49 @@ impl Metal {
         self.wait_for(self.frame);
     }
 
+    /// Shows a picture that somebody else owns, without a copy. Its two planes are as in
+    /// [`Nv12`]. `keep` is dropped after the last frame that reads it.
+    #[cfg(feature = "window")]
+    pub(crate) fn set_video_surface(
+        &mut self,
+        video: VideoId,
+        surface: &objc2_io_surface::IOSurfaceRef,
+        size: [u32; 2],
+        keep: Keep,
+    ) -> Result<(), MetalError> {
+        let formats = [MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm];
+        let plane = |index: usize| {
+            let [width, height] = size.map(|v| v as usize >> index);
+            // The system raises an exception for a texture that is larger than its plane.
+            if surface.width_of_plane(index) < width || surface.height_of_plane(index) < height {
+                return Err(MetalError::InvalidPicture);
+            }
+            // SAFETY: The caller limits the size to 16384, which every Mac supports.
+            let descriptor = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    formats[index],
+                    width,
+                    height,
+                    false,
+                )
+            };
+            descriptor.setStorageMode(MTLStorageMode::Shared);
+            descriptor.setUsage(MTLTextureUsage::ShaderRead);
+            (self.device)
+                .newTextureWithDescriptor_iosurface_plane(&descriptor, surface, index)
+                .ok_or(MetalError::OutOfMemory)
+        };
+        let planes = [plane(0)?, plane(1)?];
+        let lent = video::Lent { size, planes, keep };
+        self.videos.insert(video, Video::with(lent));
+        Ok(())
+    }
+    /// Lets go of everything that only ended frames read.
+    #[cfg(feature = "window")]
+    pub(crate) fn free_finished(&mut self) {
+        self.collect();
+    }
+
     /// Looks which frames have ended, without waiting.
     fn collect(&mut self) {
         while let Some(commands) = self.running.front() {
@@ -254,6 +307,14 @@ impl Metal {
             self.gpu_seconds += commands.GPUEndTime() - commands.GPUStartTime();
             self.finished += 1;
             self.running.pop_front();
+        }
+        while self
+            .lent
+            .0
+            .front()
+            .is_some_and(|(frame, _)| *frame <= self.finished)
+        {
+            self.lent.0.pop_front();
         }
     }
     /// Waits until a frame and all before it have ended.
@@ -568,7 +629,10 @@ impl Metal {
                     };
                     set_vertex_bytes(&encoder, &uniforms, 1);
                     counts.bytes += size_of::<VideoDraw>() as u64;
-                    let [luma, chroma] = video.planes(self.frame + 1);
+                    let ([luma, chroma], keep) = video.planes(self.frame + 1);
+                    if let Some(keep) = keep {
+                        self.lent.0.push_back((self.frame + 1, keep.clone()));
+                    }
                     // SAFETY: As above. The planes can be sampled as floats, and are not
                     // written before this frame has ended.
                     unsafe {

@@ -1,6 +1,8 @@
 //! Windows that wgpu draws.
+use super::{dmabuf::Buffer, gpu_import::GpuImporter};
 use crate::{
-    host::GraphicsError,
+    host::{GraphicsError, hardware::Lent},
+    scene::VideoId,
     webgpu::{WebGpu, WebGpuError},
 };
 use std::sync::Arc;
@@ -13,6 +15,7 @@ pub(in crate::host) struct Gpu {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    importer: GpuImporter,
     pub backend: WebGpu,
 }
 impl Gpu {
@@ -22,7 +25,29 @@ impl Gpu {
     }
     /// Creates a new device after this one was lost. Surfaces of the instance stay valid.
     pub fn again(&self) -> Result<Self, WebGpuError> {
-        Self::with_instance(self.instance.clone())
+        let mut new = Self::with_instance(self.instance.clone())?;
+        // Writers have the old one, and its formats are those of the same GPU.
+        self.importer.set_device(&new.device);
+        new.importer = self.importer.clone();
+        Ok(new)
+    }
+    pub fn importer(&self) -> &GpuImporter {
+        &self.importer
+    }
+    /// Shows a picture of a decoder. It returns after the last frame that reads it.
+    pub fn set_video_buffer(
+        &mut self,
+        video: VideoId,
+        lent: &Arc<Lent>,
+    ) -> Result<(), WebGpuError> {
+        let Buffer::Gpu(buffer) = &*lent.buffer.0 else {
+            return Err(WebGpuError::InvalidPicture);
+        };
+        let planes = buffer
+            .textures(&self.device)
+            .ok_or(WebGpuError::InvalidPicture)?;
+        (self.backend).set_video_textures(video, buffer.size(), planes, lent.clone());
+        Ok(())
     }
     fn with_instance(instance: wgpu::Instance) -> Result<Self, WebGpuError> {
         let no_gpu = |error: &dyn std::fmt::Display| WebGpuError::Gpu(error.to_string());
@@ -41,11 +66,13 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
             .map_err(|error| no_gpu(&error))?;
         let backend = WebGpu::new(&device, &queue);
+        let importer = GpuImporter::new(&adapter, &device);
         Ok(Self {
             instance,
             adapter,
             device,
             queue,
+            importer,
             backend,
         })
     }
@@ -144,3 +171,7 @@ impl Screen {
         gpu.queue.present(image);
     }
 }
+
+#[cfg(test)]
+#[path = "gpu_tests.rs"]
+mod tests;

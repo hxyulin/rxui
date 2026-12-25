@@ -1,8 +1,13 @@
 //! Pictures from another thread. A small hook until the core has an element for video.
 //!
 //! A picture goes into the content of a window, or into a layer of its own below the content. For
-//! a layer, the thread of the writer copies it into a surface, and the UI thread only shows that.
-use super::{now, system::Surface};
+//! a layer, the thread of the writer copies it into a surface, and the UI thread only shows that. A
+//! picture in the memory of a decoder needs no copy, see `hardware.rs`.
+use super::{
+    hardware::{Image, Lent, Refusal, VideoBuffer},
+    now,
+    system::{Importer, Source, Surface},
+};
 use crate::{
     scene::{Nv12, VideoId},
     valid::picture_is_valid,
@@ -53,7 +58,12 @@ pub struct Arrival {
 
 enum Content {
     Planes(Picture),
-    Surface(Arc<Surface>),
+    Image(Image),
+}
+/// A picture for a backend.
+pub(super) enum Shot<'a> {
+    Planes(Nv12<'a>),
+    Lent(&'a Arc<Lent>),
 }
 #[derive(Default)]
 struct Queue {
@@ -92,6 +102,7 @@ struct Shared {
     queue: Mutex<Queue>,
     /// For a stream that layers show.
     pool: Option<Mutex<Pool>>,
+    importer: Option<Importer>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -120,11 +131,51 @@ impl VideoWriter {
         match pool.fill(&planes) {
             Some(surface) => {
                 let lost = std::mem::take(&mut pool.lost);
-                self.replace(Content::Surface(surface), lost);
+                self.replace(Content::Image(Image::Copy(surface)), lost);
             }
             None => pool.lost += 1,
         }
         Some(picture)
+    }
+    /// Makes a buffer of a decoder known to the window system or the GPU, so that
+    /// [`Self::show`] can show it without a copy. Do this once for each buffer.
+    ///
+    /// On Linux, the source is a [`Dmabuf`](super::Dmabuf). On macOS, it is a `CVPixelBuffer`.
+    /// Import that for each picture, because its pool gets it back only when nobody keeps it.
+    ///
+    /// This can wait for the window system for some milliseconds, so it belongs to the thread of
+    /// the decoder.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the picture cannot be shown as it is. The [`Refusal`] says why. It is the same
+    /// for all buffers with the same description from the same decoder.
+    pub fn import(&self, source: Source<'_>) -> Result<VideoBuffer, Refusal> {
+        let importer = self.0.importer.as_ref().ok_or(Refusal::NoPlace)?;
+        let buffer = importer.import(source)?;
+        Ok(VideoBuffer(Arc::new(buffer)))
+    }
+    /// The formats that [`Self::import`] takes. A decoder that can choose should write one of
+    /// these. It is empty if there are none.
+    #[cfg(target_os = "linux")]
+    pub fn formats(&self) -> &[super::DmabufFormat] {
+        self.0.importer.as_ref().map_or(&[], Importer::formats)
+    }
+    /// Replaces the picture by one in a buffer of a decoder, without a copy.
+    ///
+    /// `keep` is what stops the decoder from using the buffer again, such as its frame. It is
+    /// dropped when nobody reads the buffer any more. This happens on the UI thread or on a
+    /// thread that calls this function, so its `Drop` has to be short. Until then, nobody may
+    /// write to the buffer, and it must not be shown again.
+    ///
+    /// Each window keeps up to three pictures: one that waits, one on the screen, and the one
+    /// before it. A decoder needs so many buffers more than it uses itself. With fewer, it has to
+    /// wait for the next `keep` to be dropped.
+    pub fn show(&self, buffer: &VideoBuffer, keep: impl Send + 'static) {
+        #[cfg(target_os = "linux")]
+        buffer.0.wait_until_written();
+        let lent = Arc::new(Lent::new(buffer, keep));
+        self.replace(Content::Image(Image::Lent(lent)), 0);
     }
     /// Puts a picture into the queue, after some that were lost. Returns the one that it
     /// replaces.
@@ -166,12 +217,22 @@ impl fmt::Debug for VideoStream {
 impl VideoStream {
     /// Makes a stream. `wake` runs on the thread of the writer when a picture waits.
     pub fn new(id: VideoId, wake: impl Fn() + Send + Sync + 'static) -> (Self, VideoWriter) {
-        Self::with_pool(id, None, Box::new(wake))
+        Self::with(id, None, None, Box::new(wake))
+    }
+    /// Makes a stream for the content, for a backend that takes buffers of a decoder.
+    #[cfg(any(target_os = "macos", feature = "wgpu"))]
+    pub(super) fn for_content(
+        id: VideoId,
+        importer: Importer,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> (Self, VideoWriter) {
+        Self::with(id, None, Some(importer), Box::new(wake))
     }
     /// Makes a stream for layers below the content.
     pub(super) fn for_layers(
         id: VideoId,
         create: Create,
+        importer: Importer,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> (Self, VideoWriter) {
         let pool = Pool {
@@ -179,16 +240,18 @@ impl VideoStream {
             surfaces: Vec::new(),
             lost: 0,
         };
-        Self::with_pool(id, Some(pool), Box::new(wake))
+        Self::with(id, Some(pool), Some(importer), Box::new(wake))
     }
-    fn with_pool(
+    fn with(
         id: VideoId,
         pool: Option<Pool>,
+        importer: Option<Importer>,
         wake: Box<dyn Fn() + Send + Sync>,
     ) -> (Self, VideoWriter) {
         let shared = Arc::new(Shared {
             queue: Mutex::default(),
             pool: pool.map(Mutex::new),
+            importer,
             wake,
         });
         let stream = Self {
@@ -226,15 +289,20 @@ impl VideoStream {
         let Some((new, arrival)) = queue.newest.take() else {
             return false;
         };
-        if let Some(Content::Planes(old)) = self.current.replace(Some(new)) {
+        let old = self.current.replace(Some(new));
+        if let Some(Content::Planes(old)) = old {
             queue.spare = Some(old);
+        } else {
+            // A decoder that gets its buffer back can send the next picture at once.
+            drop(queue);
+            drop(old);
         }
         self.arrival.set(arrival);
         self.version.set(self.version.get() + 1);
         true
     }
     /// Takes the newest picture, if there is one, and gives it to `f`.
-    pub(super) fn take<E>(&self, f: impl FnOnce(&Nv12<'_>) -> Result<(), E>) -> Result<(), E> {
+    pub(super) fn take<E>(&self, f: impl FnOnce(Shot<'_>) -> Result<(), E>) -> Result<(), E> {
         // The writer does not wait while the backend copies.
         if self.advance() {
             self.again(f)
@@ -243,9 +311,10 @@ impl VideoStream {
         }
     }
     /// Gives the last picture to `f` again.
-    pub(super) fn again<E>(&self, f: impl FnOnce(&Nv12<'_>) -> Result<(), E>) -> Result<(), E> {
+    pub(super) fn again<E>(&self, f: impl FnOnce(Shot<'_>) -> Result<(), E>) -> Result<(), E> {
         match &*self.current.borrow() {
-            Some(Content::Planes(picture)) => f(&picture.planes()),
+            Some(Content::Planes(picture)) => f(Shot::Planes(picture.planes())),
+            Some(Content::Image(Image::Lent(lent))) => f(Shot::Lent(lent)),
             _ => Ok(()),
         }
     }
@@ -267,13 +336,13 @@ impl Follower {
         self.version != self.stream.version() || self.stream.is_waiting()
     }
     /// The newest picture, if the layer does not have it.
-    pub fn take(&mut self) -> Option<(Arc<Surface>, Arrival)> {
+    pub fn take(&mut self) -> Option<(Image, Arrival)> {
         self.stream.advance();
         if std::mem::replace(&mut self.version, self.stream.version()) == self.version {
             return None;
         }
         match &*self.stream.current.borrow() {
-            Some(Content::Surface(surface)) => Some((surface.clone(), self.stream.arrival())),
+            Some(Content::Image(image)) => Some((image.clone(), self.stream.arrival())),
             _ => None,
         }
     }
@@ -303,8 +372,11 @@ mod tests {
         let take = || {
             let mut luma = None;
             stream
-                .take(|p| {
-                    luma = Some(p.luma[0]);
+                .take(|shot| {
+                    luma = match shot {
+                        Shot::Planes(planes) => Some(planes.luma[0]),
+                        Shot::Lent(_) => None,
+                    };
                     Ok::<_, ()>(())
                 })
                 .unwrap();
@@ -327,7 +399,7 @@ mod tests {
     #[test]
     fn a_surface_returns_when_no_window_shows_it() {
         let create = Box::new(Surface::nv12);
-        let (stream, writer) = VideoStream::for_layers(VideoId(1), create, || ());
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), create, Importer::Layer, || ());
         let stream = Rc::new(stream);
         let mut windows = [(); 2].map(|()| Follower::new(stream.clone()));
         let count = || {
@@ -346,7 +418,10 @@ mod tests {
             assert!(w.is_behind());
             w.take().unwrap()
         });
-        assert!(Arc::ptr_eq(&first.0, &second.0));
+        let (Image::Copy(a), Image::Copy(b)) = (&first.0, &second.0) else {
+            panic!("the writer copies");
+        };
+        assert!(Arc::ptr_eq(a, b));
         assert_eq!((first.1.skipped, second.1.skipped), (18, 18));
         assert!(!windows[0].is_behind() && windows[0].take().is_none());
         // Many windows that nobody can see keep old pictures.
