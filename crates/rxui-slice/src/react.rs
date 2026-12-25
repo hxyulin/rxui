@@ -13,7 +13,7 @@ use std::{
 };
 
 /// How often a handler can run in one frame.
-const MOST_RUNS: u32 = 100;
+pub(crate) const MOST_RUNS: u32 = 100;
 
 trait React {
     fn run(&self);

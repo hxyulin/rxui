@@ -3,7 +3,7 @@
 //! While a binding runs, each value that it reads notes it as a [`Follower`]. A change of the
 //! value puts its followers into the queue of their window. A follower whose birth number does
 //! not match any more belongs to something that is gone, and is ignored.
-use crate::{entity::is_updating, react, record::Site};
+use crate::{entity::is_updating, react};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
@@ -552,6 +552,8 @@ pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
 
 /// The function of a derived value.
 pub(crate) trait Derive {
+    /// An outer read still holds the published result.
+    fn busy(&self) -> bool;
     fn run(&self);
 }
 /// Lets the table find a function, which lives as long as `follow`.
@@ -565,7 +567,7 @@ struct DeriveEntry {
     signature: u32,
     /// Its sources changed, but it could not run yet.
     is_late: bool,
-    site: Site,
+    site: &'static std::panic::Location<'static>,
     node: Option<Weak<dyn Derive>>,
 }
 /// The place of a derived value in the table. Dropping it frees the place.
@@ -584,7 +586,7 @@ impl Drop for DeriveSlot {
 impl DeriveSlot {
     #[track_caller]
     pub fn new() -> Self {
-        let site = Site::here();
+        let site = std::panic::Location::caller();
         DERIVES.with_borrow_mut(|d| {
             let entry = DeriveEntry {
                 birth: new_birth(),
@@ -642,8 +644,8 @@ impl DeriveSlot {
         if known != 0 && reads.signature != known {
             // The old followers die with the old birth number.
             let birth = new_birth();
-            DERIVES.with_borrow_mut(|d| d[at].birth = birth);
             (result, reads) = run(me(birth), Follower::NOBODY, Track::Fresh, &mut f);
+            DERIVES.with_borrow_mut(|d| d[at].birth = birth);
         }
         DERIVES.with_borrow_mut(|d| {
             d[at].signature = reads.signature;
@@ -689,6 +691,7 @@ pub(crate) fn run_derives() {
     let _done = Done;
     let mut queue = Vec::new();
     let mut order = BTreeSet::new();
+    let mut runs = rustc_hash::FxHashMap::<u32, u32>::default();
     loop {
         take_queue(DERIVED, &mut queue);
         DERIVES.with_borrow(|d| {
@@ -708,9 +711,27 @@ pub(crate) fn run_derives() {
             live.then(|| entry.node.as_ref().and_then(Weak::upgrade))
                 .flatten()
         });
-        if let Some(node) = node
-            && let Err(panic) = catch_unwind(AssertUnwindSafe(|| node.run()))
-        {
+        let Some(node) = node else { continue };
+        if node.busy() {
+            // Only the next settlement can retry. The current one may be inside with().
+            LATER.with_borrow_mut(|l| {
+                l.push(Follower {
+                    element: at,
+                    binding: 0,
+                    window: DERIVED,
+                    birth,
+                })
+            });
+            continue;
+        }
+        let count = runs.entry(at).or_default();
+        if *count == react::MOST_RUNS {
+            let site = DERIVES.with_borrow(|d| d[at as usize].site);
+            log::error!("{site}: stopped derived feedback after {count} runs in one settlement");
+            continue;
+        }
+        *count += 1;
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| node.run())) {
             if !panic.is::<Late>() {
                 // The next change of a source runs it again.
                 let site = DERIVES.with_borrow(|d| d[at as usize].site);

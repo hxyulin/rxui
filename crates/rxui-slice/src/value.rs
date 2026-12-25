@@ -254,6 +254,11 @@ struct DeriveNode<T, F> {
     f: F,
 }
 impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
+    fn busy(&self) -> bool {
+        self.value
+            .upgrade()
+            .is_some_and(|value| value.value.try_borrow_mut().is_err())
+    }
     fn run(&self) {
         if let Some(value) = self.value.upgrade() {
             let new = self.slot.track(&self.f);
@@ -290,7 +295,7 @@ pub fn derive<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Derived<T>
     Derived { value, slot }
 }
 impl<T: 'static> Derived<T> {
-    /// Returns a copy that contains all changes so far.
+    /// Returns the latest result. During a nested read the outer result stays visible.
     pub fn get(&self) -> T
     where
         T: Clone,

@@ -395,6 +395,11 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> ListNode<T, F> {
     }
 }
 impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
+    fn busy(&self) -> bool {
+        self.list
+            .upgrade()
+            .is_some_and(|list| list.rows.try_borrow_mut().is_err())
+    }
     fn run(&self) {
         let new = self.rows();
         let Some(list) = self.list.upgrade() else {
@@ -473,6 +478,11 @@ where
     K: Hash + Eq,
     F: Fn(&T) -> K,
 {
+    fn busy(&self) -> bool {
+        self.list
+            .upgrade()
+            .is_some_and(|list| list.rows.try_borrow_mut().is_err())
+    }
     fn run(&self) {
         if let Some(list) = self.list.upgrade()
             && self.update(&list)

@@ -189,3 +189,10 @@ Opening costs more because the row with its 160 boxes is recorded before there i
 A single read normally compares the source ID directly. For a sequence of reads,
 RXUI checks that each source still has the follower. The signature helps discard
 obsolete subscriptions. A collision can cause an extra run but cannot hide a new source.
+
+### Nested reads
+
+A nested read during a derived value or list's `with` sees the outer result.
+The next read or settlement after the borrow ends retries the computation.
+RXUI stops a derived node after 100 runs in one settlement and logs its source location.
+Each node has its own limit, so longer chains can finish.
