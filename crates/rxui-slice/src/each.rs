@@ -4,7 +4,7 @@ use crate::{
     choose::Chosen,
     entity::{Cx, Entity},
     follow::Follower,
-    heights::{Height, Heights},
+    heights::{Height, Heights, pixels},
     icon::Icon,
     input::EventState,
     key::KeyId,
@@ -42,6 +42,8 @@ pub(crate) trait RowSet {
     /// The changes since the last call for a virtual list, or none if all rows can differ. Also
     /// brings the heights up to date, which stay away if all rows have the same.
     fn sync(&self, heights: &mut Option<Box<Heights>>) -> Option<Vec<Step>>;
+    /// Brings the heights to other sizes of the theme. Without them, [`Self::sync`] makes new ones.
+    fn follow_sizes(&self, heights: &mut Option<Box<Heights>>);
     /// Whether the content of a row decides its height.
     fn is_measured(&self) -> bool;
     /// An empty map from rows to records.
@@ -180,15 +182,8 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
         match &self.height {
             // The style of the list has it.
             Height::One(height) => (height.0, None),
-            Height::By(f) => {
-                let height = f(row);
-                assert!(
-                    height > 0. && height.is_finite(),
-                    "the height of a row is positive, not {height}"
-                );
-                (height, None)
-            }
-            Height::Measured(guess) => (*guess, Some(Row::id(row).slot)),
+            Height::By(f) => (pixels(f(row)), None),
+            Height::Measured(guess) => (pixels(*guess), Some(Row::id(row).slot)),
         }
     }
 }
@@ -198,6 +193,7 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
         let Height::Measured(guess) = self.height else {
             return;
         };
+        let guess = pixels(guess);
         // Two rows can share one. Then one of them has a bad guess.
         let slot = |at: usize| {
             let RowId { slot, birth } = source.id(at);
@@ -211,7 +207,9 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
         let known = heights.take().map(|h| h.by_slot()).unwrap_or_default();
         let height = |slot| known.get(&slot).copied().unwrap_or(guess);
         let rows = (0..len).map(slot).map(|slot| (height(slot), Some(slot)));
-        *heights = Some(Box::new(Heights::new(rows)));
+        let mut new = Heights::new(rows);
+        new.guess = guess;
+        *heights = Some(Box::new(new));
     }
 }
 impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
@@ -288,16 +286,32 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             return Some(steps.clone());
         }
         let known = heights.take().map(|h| h.by_slot()).unwrap_or_default();
-        *heights = Some(Box::new(list.with(|rows| {
+        let mut new = list.with(|rows| {
             Heights::new(rows.iter().map(|row| {
                 let (height, slot) = self.height_of(row);
                 let known = slot.and_then(|slot| known.get(&slot));
                 (known.copied().unwrap_or(height), slot)
             }))
-        })));
+        });
+        if let Height::Measured(guess) = self.height {
+            new.guess = pixels(guess);
+        }
+        *heights = Some(Box::new(new));
         self.seen.set(seen.get());
         // Without heights before, this is a new list.
         steps
+    }
+    fn follow_sizes(&self, heights: &mut Option<Box<Heights>>) {
+        match (&self.height, heights.as_deref_mut()) {
+            (Height::By(_), _) => *heights = None,
+            (Height::Measured(guess), Some(heights)) => {
+                let guess = pixels(*guess);
+                if guess != heights.guess {
+                    heights.scale_to(guess);
+                }
+            }
+            _ => {}
+        }
     }
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId> {
         let rows = match &self.list {
@@ -493,6 +507,8 @@ pub(crate) struct Each {
     pub kept: Vec<(RowId, usize)>,
     /// The heights of all rows of a virtual list, if they differ.
     pub heights: Option<Box<Heights>>,
+    /// The heights belong to other sizes of the theme.
+    pub has_old_sizes: bool,
 }
 impl Each {
     /// The places in the list of the rows that a virtual list has, in order.
