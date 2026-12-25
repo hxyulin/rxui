@@ -1,0 +1,571 @@
+//! The tree for assistive technology: made once, and then updated from a queue.
+use super::{ACCESS, CHILDREN, Fact, FactRun, Items};
+use crate::{
+    each::RowSet,
+    follow::{self, Follower, Reads, SELECTION, Track},
+    selection::take_found,
+    tree::{Kind, LAYER, NONE, ROOT},
+    window::Window,
+    words::Out,
+};
+use accesskit::{Affine, Node, NodeId, Rect, Role as Native, TreeId, TreeInfo, TreeUpdate};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
+
+/// The node of the window.
+const WINDOW: NodeId = NodeId(0);
+
+/// What a node stands for. It is in the highest bits of its ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub(super) enum Mark {
+    Element,
+    /// Has the place of what an element scrolls or scales, so that scrolling changes one place.
+    Content,
+    /// Has the children of a scroll area. They are apart from the place, because a node is always
+    /// sent with the whole list of its children.
+    Inner,
+    /// The text of an input. The ID comes from the text, so an old selection cannot hit a new one.
+    Text,
+    Item,
+}
+const LOW: u32 = 29;
+fn id(mark: Mark, birth: u32, low: u32) -> NodeId {
+    assert!(low < 1 << LOW, "there are too many elements");
+    NodeId((mark as u64) << 61 | u64::from(birth) << LOW | u64::from(low))
+}
+/// The mark, the birth number, and the index of the element or the key of the item.
+pub(super) fn parts(id: NodeId) -> (Mark, u32, u32) {
+    let mark = match id.0 >> 61 {
+        0 => Mark::Element,
+        1 => Mark::Content,
+        2 => Mark::Inner,
+        3 => Mark::Text,
+        _ => Mark::Item,
+    };
+    (mark, (id.0 >> LOW) as u32, (id.0 & ((1 << LOW) - 1)) as u32)
+}
+
+struct Entry {
+    /// What the adapter has.
+    node: Node,
+    /// The pass that described it, and the one that also looked at its children.
+    made: u32,
+    listed: u32,
+}
+/// What the adapter of the platform has.
+pub(crate) struct AccessTree {
+    nodes: FxHashMap<NodeId, Entry>,
+    /// The element for the birth number in the ID of an item.
+    owners: FxHashMap<u32, u32>,
+    /// Elements that refer to others which are not next to them.
+    far: FxHashSet<u32>,
+    pass: u32,
+    title: String,
+    scale: f32,
+    focus: NodeId,
+}
+impl AccessTree {
+    pub(super) fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(&id).map(|entry| &entry.node)
+    }
+    pub(super) fn owner(&self, birth: u32) -> Option<u32> {
+        self.owners.get(&birth).copied()
+    }
+    /// All nodes, for tests.
+    #[cfg(test)]
+    pub(crate) fn all(&self) -> FxHashMap<NodeId, Node> {
+        let nodes = self.nodes.iter();
+        nodes.map(|(id, entry)| (*id, entry.node.clone())).collect()
+    }
+}
+/// The work of one update.
+#[derive(Default)]
+struct Pass {
+    /// Elements to describe, like [`super::Changes::queue`].
+    work: Vec<u32>,
+    made: FxHashMap<NodeId, Node>,
+    /// Elements whose relations have to be found again.
+    relate: FxHashSet<u32>,
+    /// The relations of [`AccessTree::far`] can have changed.
+    is_far: bool,
+}
+/// What the functions of an element said.
+#[derive(Default)]
+pub(super) struct Facts {
+    pub label: Option<String>,
+    pub description: Option<String>,
+    pub value: Option<String>,
+    pub states: Vec<Fact>,
+    pub items: Items,
+}
+
+impl Window {
+    /// Makes the tree for assistive technology, and notes all changes from now on. The adapter of
+    /// the platform asks for it. This needs a [`Self::frame`] before it. `title` is the name of
+    /// the window.
+    ///
+    /// Without this call, accessibility costs nothing.
+    pub fn start_accessibility(&mut self, title: &str) -> TreeUpdate {
+        self.stop_accessibility();
+        self.tree.access.queue = Some(Vec::new());
+        let mut tree = Box::new(AccessTree {
+            nodes: FxHashMap::default(),
+            owners: FxHashMap::default(),
+            far: FxHashSet::default(),
+            pass: 0,
+            title: title.to_owned(),
+            scale: self.tree.scene.scale_factor,
+            focus: WINDOW,
+        });
+        let mut pass = Pass::default();
+        tree.pass = 1;
+        for root in [ROOT, LAYER] {
+            self.describe_new(&mut tree, &mut pass, root);
+        }
+        let update = self.finish_update(&mut tree, pass, true);
+        // From now on, they need a row more on both sides.
+        let kinds = self.tree.heads.iter().enumerate();
+        let lists = kinds.filter(|(_, head)| head.birth != 0 && head.kind == Kind::List);
+        let lists: Vec<_> = lists.map(|(e, _)| e as u32).collect();
+        self.tree.resized.extend(lists);
+        self.access = Some(tree);
+        update.expect("the first update has the whole tree")
+    }
+    /// Forgets the tree, because nobody uses it any more.
+    pub fn stop_accessibility(&mut self) {
+        self.access = None;
+        self.kept_row = None;
+        self.tree.access.queue = None;
+    }
+    /// Whether [`Self::start_accessibility`] was called and nobody stopped it.
+    pub fn has_accessibility(&self) -> bool {
+        self.access.is_some()
+    }
+    /// Gives what changed for assistive technology until the last [`Self::frame`]. Call it after
+    /// each frame. It does nothing while nobody uses it.
+    pub fn accessibility_update(&mut self) -> Option<TreeUpdate> {
+        let queue = std::mem::take(self.tree.access.queue.as_mut()?);
+        let mut tree = self.access.take()?;
+        let scale = self.tree.scene.scale_factor;
+        let mut pass = Pass {
+            work: queue,
+            ..Pass::default()
+        };
+        if std::mem::replace(&mut tree.scale, scale) != scale {
+            pass.work.extend([ROOT, LAYER]);
+        }
+        pass.work.sort_unstable();
+        pass.work.dedup();
+        tree.pass = tree.pass.wrapping_add(1).max(1);
+        let update = self.finish_update(&mut tree, pass, false);
+        self.access = Some(tree);
+        update
+    }
+    fn finish_update(
+        &mut self,
+        tree: &mut AccessTree,
+        mut pass: Pass,
+        is_first: bool,
+    ) -> Option<TreeUpdate> {
+        while let Some(noted) = pass.work.pop() {
+            let (e, children) = (noted & !CHILDREN, noted & CHILDREN != 0);
+            // It can be gone, or be an element that its parent has not shown yet.
+            let head = self.tree.heads.get(e as usize);
+            let Some(birth) = head.map(|h| h.birth).filter(|b| *b != 0) else {
+                continue;
+            };
+            let Some(entry) = tree.nodes.get(&id(Mark::Element, birth, e)) else {
+                continue;
+            };
+            if entry.made != tree.pass || children && entry.listed != tree.pass {
+                self.describe(tree, &mut pass, e, children);
+            }
+        }
+        // Both ends of a relation exist only now.
+        if pass.is_far {
+            pass.relate.extend(&tree.far);
+        }
+        for e in std::mem::take(&mut pass.relate) {
+            let id = self.element_id(e);
+            let Some(entry) = tree.nodes.get(&id) else {
+                tree.far.remove(&e);
+                continue;
+            };
+            let known = pass.made.remove(&id);
+            let mut node = known.unwrap_or_else(|| entry.node.clone());
+            self.relate(tree, &pass.made, e, &mut node);
+            pass.made.insert(id, node);
+        }
+        pass.made.insert(WINDOW, self.window_node(&tree.title));
+        let mut nodes = Vec::new();
+        for (id, node) in pass.made {
+            let entry = tree.nodes.entry(id).or_insert_with(empty);
+            if entry.node != node {
+                entry.node = node.clone();
+                nodes.push((id, node));
+            }
+        }
+        nodes.sort_unstable_by_key(|(id, _)| id.0);
+        let focus = self.focus_id(tree);
+        if std::mem::replace(&mut tree.focus, focus) == focus && nodes.is_empty() {
+            return None;
+        }
+        let info = is_first.then(|| {
+            let mut info = TreeInfo::new(WINDOW);
+            info.toolkit_name = Some("RXUI".into());
+            info.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
+            info
+        });
+        Some(TreeUpdate {
+            nodes,
+            tree: info,
+            tree_id: TreeId::ROOT,
+            focus,
+        })
+    }
+    fn window_node(&self, title: &str) -> Node {
+        let mut node = Node::new(Native::Window);
+        node.set_label(title);
+        let scale = f64::from(self.tree.scene.scale_factor);
+        let [width, height] = self.tree.scene.size.map(|v| f64::from(v) * scale);
+        node.set_bounds(Rect::new(0., 0., width, height));
+        node.set_children([ROOT, LAYER].map(|e| self.element_id(e)).to_vec());
+        node
+    }
+    /// The closest node around the element with the keyboard focus.
+    fn focus_id(&self, tree: &AccessTree) -> NodeId {
+        let live = |&&(e, birth): &&(u32, u32)| self.tree.is_live(e, birth);
+        let mut ids = (self.focus.iter().filter(live)).map(|f| id(Mark::Element, f.1, f.0));
+        let shown = ids.find(|id| tree.nodes.contains_key(id));
+        shown
+            .filter(|id| *id != self.element_id(ROOT))
+            .unwrap_or(WINDOW)
+    }
+    pub(super) fn element_id(&self, e: u32) -> NodeId {
+        id(Mark::Element, self.tree.heads[e as usize].birth, e)
+    }
+
+    fn describe_new(&mut self, tree: &mut AccessTree, pass: &mut Pass, e: u32) {
+        tree.nodes.insert(self.element_id(e), empty());
+        self.describe(tree, pass, e, true);
+    }
+    /// Describes an element, and with `children` also compares those with the ones that the
+    /// adapter has.
+    fn describe(&mut self, tree: &mut AccessTree, pass: &mut Pass, e: u32, children: bool) {
+        let own = self.element_id(e);
+        let birth = self.tree.heads[e as usize].birth;
+        let kind = self.tree.heads[e as usize].kind;
+        let facts = self.read_facts(e);
+        let mut node = self.element_node(e, &facts);
+        let holder = match kind {
+            Kind::Scroll | Kind::List => id(Mark::Inner, birth, e),
+            Kind::Fit => id(Mark::Content, birth, e),
+            _ => own,
+        };
+        let known = |tree: &AccessTree| {
+            let known = tree.node(holder);
+            known.map_or_else(Vec::new, |node| node.children().to_vec())
+        };
+        let mut extra = Vec::new();
+        if kind == Kind::Input {
+            extra.extend(self.text_run(e, &mut node, birth));
+        }
+        for item in &facts.items.all {
+            let id = id(Mark::Item, birth, item.key);
+            if !extra.iter().any(|(known, _)| *known == id) {
+                extra.push((id, self.item_node(e, item)));
+            }
+        }
+        if !facts.items.all.is_empty() {
+            tree.owners.insert(birth, e);
+        }
+        if let Some(active) = facts.items.active.map(|key| id(Mark::Item, birth, key))
+            && extra.iter().any(|(id, _)| *id == active)
+        {
+            node.set_active_descendant(active);
+        }
+        // The children of an input or of something that draws itself are described with it.
+        let has_own = !extra.is_empty() || kind == Kind::Input;
+        let mut shown = match children || has_own {
+            true => self.shown_children(e),
+            false => known(tree),
+        };
+        shown.extend(extra.iter().map(|(id, _)| *id));
+        if children || has_own {
+            let old = known(tree);
+            if old != shown {
+                let new: FxHashSet<_> = shown.iter().copied().collect();
+                for gone in old.into_iter().filter(|id| !new.contains(id)) {
+                    self.forget(tree, pass, gone);
+                }
+                pass.is_far = true;
+            }
+            for (id, node) in extra {
+                tree.nodes.entry(id).or_insert_with(empty);
+                pass.made.insert(id, node);
+            }
+            for &child in &shown {
+                if !tree.nodes.contains_key(&child) {
+                    self.describe_new(tree, pass, parts(child).2);
+                }
+                self.relate_field(pass, child);
+            }
+        }
+        match kind {
+            Kind::Scroll | Kind::List => {
+                let content = id(Mark::Content, birth, e);
+                node.set_children(vec![content]);
+                let scroll = self.tree.extra(e).map_or([0.; 2], |x| x.scroll);
+                let mut outer = Node::new(Native::GenericContainer);
+                outer.set_transform(Affine::translate((
+                    -f64::from(scroll[0]),
+                    -f64::from(scroll[1]),
+                )));
+                outer.set_children(vec![holder]);
+                tree.nodes.entry(content).or_insert_with(empty);
+                pass.made.insert(content, outer);
+                if children {
+                    let mut inner = Node::new(Native::GenericContainer);
+                    inner.set_children(shown);
+                    tree.nodes.entry(holder).or_insert_with(empty);
+                    pass.made.insert(holder, inner);
+                }
+            }
+            Kind::Fit => {
+                let size = self.tree.geometry[e as usize].size;
+                let (at, scale) = self.tree.canvas_place(e, size);
+                let mut content = Node::new(Native::GenericContainer);
+                content.set_transform(
+                    Affine::translate((f64::from(at[0]), f64::from(at[1])))
+                        * Affine::scale(f64::from(scale)),
+                );
+                content.set_children(shown);
+                node.set_children(vec![holder]);
+                tree.nodes.entry(holder).or_insert_with(empty);
+                pass.made.insert(holder, content);
+            }
+            _ => node.set_children(shown),
+        }
+        if e == LAYER && children {
+            // A dialog hides what is below it.
+            pass.work.push(ROOT);
+            let mut popup = self.tree.links[LAYER as usize].first;
+            while popup != NONE {
+                pass.work.push(popup);
+                popup = self.tree.links[popup as usize].next;
+            }
+        }
+        if self.access_of(e).is_some_and(|a| a.is_modal) {
+            pass.work.push(LAYER | CHILDREN);
+        }
+        if let Some((list, _)) = self.list_row(e)
+            && node.is_selected().is_some()
+        {
+            // The list, or an element that controls it, reads the selected row.
+            pass.relate.insert(list);
+            pass.is_far = true;
+        }
+        if self.is_related(e) {
+            pass.relate.insert(e);
+        }
+        match self.is_far(e) {
+            true => tree.far.insert(e),
+            false => tree.far.remove(&e),
+        };
+        pass.made.insert(own, node);
+        let entry = tree.nodes.entry(own).or_insert_with(empty);
+        entry.made = tree.pass;
+        if children {
+            entry.listed = tree.pass;
+        }
+    }
+    /// The label before a field can be another one now. The field can also be the first element of
+    /// `child`.
+    fn relate_field(&self, pass: &mut Pass, child: NodeId) {
+        let (Mark::Element, _, e) = parts(child) else {
+            return;
+        };
+        let first = match self.tree.heads[e as usize].kind {
+            Kind::Input => e,
+            Kind::Row | Kind::Column | Kind::Stack => self.tree.first_child(e),
+            _ => return,
+        };
+        if first != NONE && self.tree.heads[first as usize].kind == Kind::Input {
+            pass.relate.insert(first);
+        }
+    }
+    /// Forgets a node with all that is inside.
+    fn forget(&mut self, tree: &mut AccessTree, pass: &mut Pass, gone: NodeId) {
+        let Some(entry) = tree.nodes.remove(&gone) else {
+            return;
+        };
+        pass.made.remove(&gone);
+        for &child in entry.node.children() {
+            self.forget(tree, pass, child);
+        }
+        if let (Mark::Element, birth, _) = parts(gone) {
+            tree.owners.remove(&birth);
+        }
+    }
+    fn shown_children(&self, e: u32) -> Vec<NodeId> {
+        let mut all = Vec::new();
+        let mut child = self.tree.first_child(e);
+        while child != NONE {
+            if self.is_shown(child) {
+                all.push(self.element_id(child));
+            }
+            child = self.tree.next_child(child, e);
+        }
+        all
+    }
+
+    /// Runs what an application wrote for an element, and follows what it reads.
+    fn read_facts(&mut self, e: u32) -> Facts {
+        let Some(access) = self.access_of(e).cloned() else {
+            return Facts::default();
+        };
+        if access.facts.is_empty() && access.items.is_none() {
+            return Facts::default();
+        }
+        let row = self.tree.row_of(e).and_then(|(list, record, _)| {
+            let each = self.tree.each(list)?;
+            Some((list, record, each.rows.clone(), each.me))
+        });
+        let selection = row.as_ref().map_or(Follower::NOBODY, |row| Follower {
+            element: row.0,
+            binding: SELECTION,
+            ..row.3
+        });
+        let me = Follower {
+            element: e,
+            binding: ACCESS,
+            window: self.id,
+            birth: self.tree.heads[e as usize].birth,
+        };
+        let rows = row.as_ref().map(|row| (row.2.clone(), row.1));
+        let run = |track| -> Option<(Facts, Reads)> {
+            let read = || gather(&access.facts, access.items.as_deref(), rows.as_ref());
+            let run = || follow::run(me, selection, track, read);
+            let result = catch_unwind(AssertUnwindSafe(run));
+            if result.is_err() {
+                log::error!("a function for assistive technology panicked, so its result is empty");
+            }
+            result.ok()
+        };
+        if let Some(known) = self.tree.access.signatures.get(&e) {
+            let (facts, reads) = run(Track::Signature).unzip();
+            if reads.is_none_or(|reads| reads.signature == *known) {
+                return facts.unwrap_or_default();
+            }
+        }
+        // After a stop, it can follow some of the values already.
+        let result = run(Track::Again);
+        let found = take_found();
+        if let Some((list, ..)) = row
+            && !found.is_empty()
+        {
+            self.with_each(list, |_, each| {
+                let all = found.into_iter().map(|selection| {
+                    let selected = selection.now();
+                    (selection, selected)
+                });
+                each.selections.extend(all);
+            });
+        }
+        let Some((facts, reads)) = result else {
+            return Facts::default();
+        };
+        self.tree.access.signatures.insert(e, reads.signature);
+        facts
+    }
+    /// Sets the relations of a node. Only nodes that exist count, because the adapters stop the
+    /// program otherwise.
+    fn relate(&self, tree: &AccessTree, made: &FxHashMap<NodeId, Node>, e: u32, node: &mut Node) {
+        let shown = |e: u32| Some(self.element_id(e)).filter(|id| tree.nodes.contains_key(id));
+        let labels: Vec<_> = self
+            .labels_of(e, node.label().is_some())
+            .into_iter()
+            .filter_map(shown)
+            .collect();
+        match labels.is_empty() {
+            true => node.clear_labelled_by(),
+            false => node.set_labelled_by(labels),
+        }
+        let controlled = self.controlled(e);
+        match controlled.and_then(shown) {
+            Some(id) => node.set_controls(vec![id]),
+            None => node.clear_controls(),
+        }
+        let is_selected = |id: &NodeId| {
+            let node = made.get(id).or_else(|| tree.node(*id));
+            node.is_some_and(|n| n.is_selected() == Some(true))
+        };
+        let list = match self.tree.heads[e as usize].kind {
+            Kind::List => Some(e).filter(|e| self.tree.takes_focus(*e)),
+            _ => controlled.filter(|c| self.tree.heads[*c as usize].kind == Kind::List),
+        };
+        if let Some(list) = list {
+            let rows = self.shown_children(list);
+            match rows
+                .into_iter()
+                .filter(|r| shown(parts(*r).2).is_some())
+                .find(is_selected)
+            {
+                Some(row) => node.set_active_descendant(row),
+                None => node.clear_active_descendant(),
+            }
+        } else if controlled.is_none() && self.access_of(e).is_none_or(|a| a.items.is_none()) {
+            node.clear_active_descendant();
+        }
+    }
+}
+
+/// An ID that belongs to one text of one element.
+pub(super) fn text_id(birth: u32, text: &str) -> NodeId {
+    let mut hasher = DefaultHasher::new();
+    (birth, text).hash(&mut hasher);
+    NodeId((Mark::Text as u64) << 61 | hasher.finish() >> 3)
+}
+/// A node that nobody has seen yet.
+fn empty() -> Entry {
+    Entry {
+        node: Node::new(Native::Unknown),
+        made: 0,
+        listed: 0,
+    }
+}
+fn gather(
+    facts: &[FactRun],
+    items: Option<&dyn Fn(&mut Items)>,
+    row: Option<&(Rc<dyn RowSet>, u32)>,
+) -> Facts {
+    let mut all = Facts::default();
+    for fact in facts {
+        let mut out = Out::default();
+        let fact = match (fact, row) {
+            (FactRun::Shared(f), _) => f(&mut out),
+            (FactRun::Row(n) | FactRun::Selected(n), Some((rows, record))) => {
+                rows.fact(*n, *record, &mut out)
+            }
+            (FactRun::Row(_) | FactRun::Selected(_), None) => {
+                unreachable!("only elements of rows have these")
+            }
+        };
+        let text = || Some(out.as_str().to_owned());
+        match fact {
+            Fact::Label => all.label = text(),
+            Fact::Description => all.description = text(),
+            Fact::Value => all.value = text(),
+            state => all.states.push(state),
+        }
+    }
+    if let Some(items) = items {
+        items(&mut all.items);
+    }
+    all
+}

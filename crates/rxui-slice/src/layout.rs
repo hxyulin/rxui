@@ -179,6 +179,7 @@ impl Tree {
         }
         let old = std::mem::replace(&mut self.geometry[i].size, size);
         if old != size {
+            self.note(e);
             match self.has(e, flag::WRITTEN) {
                 true => self.mark_paint(e),
                 // It can reach into the window now.
@@ -242,6 +243,7 @@ impl Tree {
         let old = &mut self.geometry[e as usize].place;
         if *old != place {
             *old = place;
+            self.note(e);
             self.scene.spaces_changed = true;
             self.mark_moved(e);
         }
@@ -902,20 +904,23 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let [mut row, all] = self.extra(e).map_or([0; 2], |x| x.rows);
+        let [_, all] = self.extra(e).map_or([0; 2], |x| x.rows);
+        let places: Vec<_> = (self.each(e)).map_or_else(Vec::new, |each| each.places().collect());
         let height = all as f32 * style.row_height;
         let exact = Self::exact(style, limit);
         let natural = [0., height];
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a]).min(limit[a])));
         let mut child = self.first_child(e);
-        while child != NONE {
+        for row in places {
+            if child == NONE {
+                break;
+            }
             let limit = [size[0], style.row_height];
             self.set_stretched(child, self.stretches(child, [true; 2]), limit);
             self.layout(text, child, limit);
             // The number of a row can be too large for an exact `f32`, its place can be too.
             self.set_place(child, [0., (row as f64 * style.row_height as f64) as f32]);
-            row += 1;
             child = self.next_child(child, e);
         }
         self.set_content_size(e, [size[0], height.max(size[1])], size);
@@ -924,11 +929,14 @@ impl Tree {
     /// Keeps the offset of a scroll area within its content.
     fn set_content_size(&mut self, e: u32, content: [f32; 2], size: [f32; 2]) {
         let extra = self.need_extra(e);
-        extra.content_size = content;
+        let is_new = std::mem::replace(&mut extra.content_size, content) != content;
         let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
         if scroll != extra.scroll {
             extra.scroll = scroll;
             self.scene.spaces_changed = true;
+            self.note(e);
+        } else if is_new {
+            self.note(e);
         }
     }
 }

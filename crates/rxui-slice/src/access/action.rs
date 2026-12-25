@@ -1,0 +1,205 @@
+//! What assistive technology asks a window to do.
+use super::{
+    call,
+    describe::starts,
+    tree::{Mark, parts, text_id},
+};
+use crate::{
+    each::Each,
+    input::{Data, EventState, On},
+    tree::Kind,
+    window::Window,
+};
+use accesskit::{Action, ActionData, ActionRequest, ScrollUnit};
+
+/// How far one line scrolls.
+const LINE: f32 = 40.;
+
+impl Window {
+    /// Does what assistive technology asks for. Call [`Self::frame`] afterwards. Returns whether
+    /// the element still exists and can do it.
+    pub fn accessibility_action(&mut self, request: &ActionRequest) -> bool {
+        let Some(tree) = &self.access else {
+            return false;
+        };
+        if tree.node(request.target_node).is_none() {
+            return false;
+        }
+        let (mark, birth, low) = parts(request.target_node);
+        match mark {
+            Mark::Item => {
+                let Some(e) = tree.owner(birth).filter(|e| self.tree.is_live(*e, birth)) else {
+                    return false;
+                };
+                self.keep_row(e);
+                self.item_action(e, low, request.action)
+            }
+            Mark::Element if self.tree.is_live(low, birth) => {
+                self.keep_row(low);
+                self.element_action(low, request)
+            }
+            _ => false,
+        }
+    }
+    /// Keeps the row around an element, so that a screen reader does not lose its place when the
+    /// row leaves the visible area.
+    fn keep_row(&mut self, e: u32) {
+        for (row, _) in self.tree.path(e) {
+            let Some(record) = self.tree.record(row) else {
+                continue;
+            };
+            let list = self.tree.links[row as usize].parent;
+            let each = self.tree.each(list);
+            if let Some(Each {
+                range: Some(_),
+                records,
+                ..
+            }) = each
+            {
+                let id = records[record as usize].id;
+                let birth = self.tree.heads[list as usize].birth;
+                self.kept_row = Some(((list, birth), id));
+                return;
+            }
+        }
+    }
+    fn item_action(&mut self, e: u32, key: u32, action: Action) -> bool {
+        match action {
+            Action::ScrollIntoView => self.show_element(e),
+            Action::Click if !self.tree.is_disabled(e) => {
+                let Some(press) = self.access_of(e).and_then(|a| a.press.clone()) else {
+                    return false;
+                };
+                call(self.id, || press(key));
+                self.run_requests();
+                true
+            }
+            _ => false,
+        }
+    }
+    fn show_element(&mut self, e: u32) -> bool {
+        let named = (e, self.tree.heads[e as usize].birth);
+        self.reveals.push((named, None));
+        true
+    }
+    fn element_action(&mut self, e: u32, request: &ActionRequest) -> bool {
+        let is_enabled = !self.tree.is_disabled(e);
+        match (request.action, &request.data) {
+            (Action::ScrollIntoView, _) => self.show_element(e),
+            (Action::Focus, _) if self.tree.is_focusable(e) => {
+                self.set_focus(Some(e), true);
+                self.run_requests();
+                true
+            }
+            (Action::Blur, _) => {
+                self.set_focus(None, false);
+                self.run_requests();
+                true
+            }
+            (Action::Click, _) if is_enabled => self.click(e),
+            (Action::Expand | Action::Collapse, _) if is_enabled => {
+                let node = self
+                    .access
+                    .as_ref()
+                    .and_then(|t| t.node(request.target_node));
+                let is_open = node.and_then(|n| n.is_expanded());
+                // It has the wanted state already.
+                is_open == Some(request.action == Action::Collapse) && self.click(e)
+            }
+            (Action::SetValue, Some(ActionData::Value(text))) if is_enabled => {
+                self.replace_text(e, text)
+            }
+            (Action::SetValue, Some(ActionData::NumericValue(number))) if is_enabled => {
+                self.change_number(e, |_, _| *number)
+            }
+            (Action::Increment, _) if is_enabled => self.change_number(e, |now, step| now + step),
+            (Action::Decrement, _) if is_enabled => self.change_number(e, |now, step| now - step),
+            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection)))
+                if is_enabled =>
+            {
+                let ends = [selection.anchor, selection.focus];
+                let id = |text: &str| text_id(self.tree.heads[e as usize].birth, text);
+                let text = self.tree.texts[e as usize].as_str();
+                // The text can be another one by now.
+                if self.tree.input(e).is_none() || ends.iter().any(|end| end.node != id(text)) {
+                    return false;
+                }
+                let starts = starts(text);
+                let at = ends.map(|end| starts.get(end.character_index).copied());
+                let [Some(anchor), Some(caret)] = at else {
+                    return false;
+                };
+                self.select(e, anchor, caret);
+                true
+            }
+            (action, data) => self.scroll_action(e, action, data.as_ref()),
+        }
+    }
+    fn click(&mut self, e: u32) -> bool {
+        if self.tree.heads[e as usize].kind == Kind::Input && !self.hears_click(e) {
+            self.set_focus(Some(e), true);
+            self.run_requests();
+            return true;
+        }
+        let path = self.tree.path(e);
+        self.close_popups_outside(&path);
+        self.dispatch(&path, On::Click, &EventState::new(Data::None));
+        true
+    }
+    fn change_number(&mut self, e: u32, new: impl FnOnce(f64, f64) -> f64) -> bool {
+        let Some(access) = self.access_of(e) else {
+            return false;
+        };
+        let (Some([least, most, step]), Some(change)) = (access.range, access.change.clone())
+        else {
+            return false;
+        };
+        let node = self
+            .access
+            .as_ref()
+            .and_then(|t| t.node(self.element_id(e)));
+        let now = node.and_then(|n| n.numeric_value()).unwrap_or(least);
+        let number = new(now, step);
+        if number.is_nan() {
+            return false;
+        }
+        // Not `clamp`, because the application can have swapped the limits.
+        let number = number.min(most).max(least);
+        call(self.id, || change(number));
+        self.run_requests();
+        true
+    }
+    fn scroll_action(&mut self, e: u32, action: Action, data: Option<&ActionData>) -> bool {
+        if !self.tree.heads[e as usize].kind.scrolls() {
+            return false;
+        }
+        let size = self.tree.geometry[e as usize].size;
+        let step = |axis: usize| match data {
+            Some(ActionData::ScrollUnit(ScrollUnit::Item)) => {
+                let row = self.tree.style(e).layout.row_height;
+                if axis == 1 && row > 0. { row } else { LINE }
+            }
+            _ => size[axis],
+        };
+        let delta = match action {
+            Action::ScrollLeft => [-step(0), 0.],
+            Action::ScrollRight => [step(0), 0.],
+            Action::ScrollUp => [0., -step(1)],
+            Action::ScrollDown => [0., step(1)],
+            Action::SetScrollOffset => {
+                let Some(ActionData::SetScrollOffset(to)) = data else {
+                    return false;
+                };
+                let now = self.tree.extra(e).map_or([0.; 2], |x| x.scroll);
+                let delta = [to.x as f32 - now[0], to.y as f32 - now[1]];
+                if delta.iter().any(|d| d.is_nan()) {
+                    return false;
+                }
+                delta
+            }
+            _ => return false,
+        };
+        self.tree.scroll_by(e, delta);
+        true
+    }
+}

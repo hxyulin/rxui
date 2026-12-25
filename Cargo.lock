@@ -2697,6 +2697,9 @@ dependencies = [
 name = "rxui-slice"
 version = "0.2.0"
 dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "accesskit_winit",
  "arboard",
  "block2 0.6.2",
  "bytemuck",

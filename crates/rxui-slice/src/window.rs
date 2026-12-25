@@ -1,5 +1,6 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
+    access::ACCESS,
     each::{Each, Part, PartBind, Pulled, Record},
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
@@ -70,6 +71,10 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    /// The list and the row that assistive technology used last. The row stays.
+    pub(crate) kept_row: Option<(Named, RowId)>,
+    #[cfg(feature = "accessibility")]
+    pub(crate) access: Option<Box<crate::access::AccessTree>>,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -124,6 +129,9 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            kept_row: None,
+            #[cfg(feature = "accessibility")]
+            access: None,
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -288,7 +296,11 @@ impl Window {
             }
         }
         for f in &queue {
-            if f.binding < SELECTION && is_live(&self.tree, *f) {
+            if f.binding == ACCESS {
+                if is_live(&self.tree, *f) {
+                    self.tree.note(f.element);
+                }
+            } else if f.binding < SELECTION && is_live(&self.tree, *f) {
                 match self.tree.record(f.element) {
                     Some(record) => {
                         let list = self.tree.links[f.element as usize].parent;
@@ -507,6 +519,9 @@ impl Window {
             extra.binds = binds;
             extra.listeners = node.listeners;
         }
+        if let Some(access) = node.access {
+            self.tree.access.written.insert(e, access);
+        }
         self.set_reference(e, node.reference);
         if let Some(spec) = node.input {
             let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
@@ -541,6 +556,13 @@ impl Window {
             extra.binds = binds;
             extra.listeners = node.listeners;
         }
+        match node.access {
+            Some(access) => drop(self.tree.access.written.insert(e, access)),
+            None => drop(self.tree.access.written.remove(&e)),
+        }
+        // Whether its parent shows it can depend on this and on the listeners.
+        self.tree.note_children(self.tree.links[e as usize].parent);
+        self.tree.note(e);
         self.set_reference(e, node.reference);
         if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
             input.spec = *spec;
@@ -635,7 +657,11 @@ impl Window {
     }
 
     /// Runs `f` with the list of an element.
-    fn with_each<R>(&mut self, e: u32, f: impl FnOnce(&mut Self, &mut Each) -> R) -> Option<R> {
+    pub(crate) fn with_each<R>(
+        &mut self,
+        e: u32,
+        f: impl FnOnce(&mut Self, &mut Each) -> R,
+    ) -> Option<R> {
         let mut scope = self.tree.extra_mut(e)?.scope.take()?;
         let result = match &mut scope.what {
             What::Each(each) => Some(f(self, each)),
@@ -666,6 +692,7 @@ impl Window {
             selections: Vec::new(),
             me,
             range: is_list.then_some(0..0),
+            kept: Vec::new(),
             nodes,
         });
         for (part, node) in each.nodes.iter().enumerate() {
@@ -727,6 +754,7 @@ impl Window {
         new.by_slot = std::mem::take(&mut old.by_slot);
         new.signatures = std::mem::take(&mut old.signatures);
         new.range = old.range.take();
+        new.kept = std::mem::take(&mut old.kept);
         // They know the list already, so its rows do not find them again.
         new.selections = std::mem::take(&mut old.selections);
         for (new, old) in new.binds.iter_mut().zip(&old.binds) {
@@ -766,14 +794,48 @@ impl Window {
             let shown = [range.start as u32, count as u32];
             if std::mem::replace(&mut window.tree.need_extra(e).rows, shown) != shown {
                 window.tree.mark_layout(e);
+                window.tree.note(e);
             }
             if same_rows && range == old {
                 return;
             }
-            let ids = rows.pull_range(range.clone());
+            let kept = window.kept_rows(e, each, &range);
+            if kept != each.kept {
+                window.tree.mark_layout(e);
+            }
             each.range = Some(range);
+            each.kept = kept;
+            let places: Vec<_> = each.places().collect();
+            let ids = rows.pull_rows(&places);
             window.apply_rows(e, each, &ids);
         });
+    }
+    /// The rows that stay outside of `range`: the one with the keyboard focus, and the one that
+    /// assistive technology used last. Their blocks are not used for other rows.
+    fn kept_rows(&self, e: u32, each: &Each, range: &Range<usize>) -> Vec<(RowId, usize)> {
+        let has_row = |f: &&Named| self.tree.links[f.0 as usize].parent == e;
+        let focused = self.focus.iter().find(has_row).filter(|f| {
+            // The focus can be in something that is gone.
+            self.tree.is_live(f.0, f.1)
+        });
+        let focused = focused.and_then(|f| self.tree.record(f.0));
+        let focused = focused.map(|record| each.records[record as usize].id);
+        let named = (e, self.tree.heads[e as usize].birth);
+        let used = self.kept_row.filter(|k| k.0 == named).map(|k| k.1);
+        let mut kept: Vec<_> = [focused, used.filter(|id| Some(*id) != focused)]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| {
+                let record = each.record_of(id);
+                let at = record.and_then(|r| each.order.iter().position(|o| *o == r));
+                // Its place before the change, which is still right after scrolling.
+                let last = at.and_then(|at| each.places().nth(at)).unwrap_or(0);
+                Some((id, each.rows.position(id, last)?))
+            })
+            .filter(|(_, at)| !range.contains(at))
+            .collect();
+        kept.sort_unstable_by_key(|k| k.1);
+        kept
     }
     /// The rows that should exist. It stays the same while the visible ones are in it.
     fn visible_rows(&self, e: u32, old: &Range<usize>, count: usize) -> Range<usize> {
@@ -785,7 +847,10 @@ impl Window {
         let first = (scroll / height) as usize;
         let end = ((scroll + view) / height).ceil() as usize;
         let (first, end) = (first.min(count), end.min(count));
-        if old.start <= first && end <= old.end && old.end <= count {
+        // Assistive technology goes on from the last visible row to the one after it.
+        let edge = self.tree.access.queue.is_some() as usize;
+        let needed = first.saturating_sub(edge)..(end + edge).min(count);
+        if old.start <= needed.start && needed.end <= old.end && old.end <= count {
             return old.clone();
         }
         let more = ((end - first) / 2).max(4);
@@ -954,6 +1019,16 @@ impl Window {
                 self.run_row_bind(e, each, record, n as u16, false);
             }
             self.set_row_parts(each, record);
+            self.note_row(each, record);
+        }
+    }
+    /// Notes the elements of a row whose functions for assistive technology read its data.
+    fn note_row(&mut self, each: &Each, record: u32) {
+        let base = each.records[record as usize].base;
+        for (part, node) in (base..).zip(each.nodes.iter()) {
+            if node.access.is_some() {
+                self.tree.note(part);
+            }
         }
     }
     fn remove_row(&mut self, e: u32, each: &mut Each, record: u32) {
@@ -1055,6 +1130,7 @@ impl Window {
                         window.run_row_bind(e, each, record, n as u16, false);
                     }
                 }
+                window.note_row(each, record);
             }
         });
     }

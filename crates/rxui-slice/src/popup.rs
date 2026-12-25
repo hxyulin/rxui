@@ -46,7 +46,7 @@ pub(crate) struct PopupSpec {
 /// A popup that is open.
 pub(crate) struct Popup {
     pub element: u32,
-    holder: u32,
+    pub(crate) holder: u32,
     spec: Rc<PopupSpec>,
     /// What had the focus when it opened.
     before: Option<Named>,
@@ -65,8 +65,13 @@ impl Tree {
             parent => parent,
         }
     }
+    /// The open popup of a group.
+    pub(crate) fn popup_of(&self, holder: u32) -> Option<u32> {
+        let popup = self.popups.iter().find(|p| p.holder == holder);
+        popup.map(|p| p.element)
+    }
     /// The element that a popup is next to: the last one before its holder.
-    fn anchor(&self, holder: u32) -> u32 {
+    pub(crate) fn anchor(&self, holder: u32) -> u32 {
         let mut e = holder;
         loop {
             let mut before = self.links[e as usize].previous;
@@ -111,6 +116,7 @@ impl Tree {
     pub(crate) fn remove_popup(&mut self, holder: u32) {
         if let Some(at) = self.popups.iter().position(|p| p.holder == holder) {
             let popup = self.popups.remove(at);
+            self.note_anchor(holder);
             self.focus_back = popup.before;
             self.remove(popup.element);
         }
@@ -232,6 +238,7 @@ impl Window {
                 let element = self.tree.create(Kind::Popup, style, Words::EMPTY);
                 self.tree.need_extra(element).scope = Some(Box::new(Scope::new(what, site)));
                 self.tree.enter(element, LAYER, NONE);
+                self.tree.note_anchor(holder);
                 self.tree.popups.push(Popup {
                     element,
                     holder,

@@ -11,6 +11,7 @@
 #[cfg(test)]
 extern crate self as rxui_slice;
 
+mod access;
 mod check;
 pub mod cpu;
 mod each;
@@ -45,6 +46,7 @@ pub mod webgpu;
 mod window;
 mod words;
 
+pub use access::{Checked, Item, Items, Live, Role};
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, WeakEntity};
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};

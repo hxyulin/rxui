@@ -97,7 +97,7 @@ pub fn combobox<V: 'static>(
         Some(query) if now.open.get() => query,
         _ => value.get(),
     });
-    let open = typing.open.clone();
+    let (open, list) = (typing.open.clone(), typing.list.clone());
     let combo = Combo {
         typing,
         shown,
@@ -107,6 +107,7 @@ pub fn combobox<V: 'static>(
         ui.text_input(text)
             .width(220.)
             .placeholder("Search")
+            .accessibility_controls(&list)
             .on_change(|this, e, _| this.typed(e.value))
             .on_focus(|this, inside, _| {
                 if !inside {
@@ -156,6 +157,9 @@ pub fn combobox<V: 'static>(
                             true => LIT,
                             false => Paint::NONE,
                         }
+                    })
+                    .bind_accessibility_selected(|this, row| {
+                        this.typing.lit.get() == Some(Row::id(row))
                     })
                     .on_click(|this, row, _| this.choose_row(row))
                     .show(|ui| {
@@ -210,6 +214,7 @@ impl View for Filtered {
                         true => LIT,
                         false => Paint::NONE,
                     })
+                    .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
                     .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
                     .show(|ui| {
                         ui.text(|_, row, out| out.push(row)).fill_width();

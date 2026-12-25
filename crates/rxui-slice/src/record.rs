@@ -3,6 +3,7 @@
 //! A run first fills a [`Recorder`]. Only then the elements are compared and changed. So a panic
 //! in the middle of a run leaves everything as it was.
 use crate::{
+    access::Access,
     each::RowSet,
     edit::InputSpec,
     entity::Place,
@@ -125,6 +126,7 @@ pub(crate) struct Node {
     pub content: Option<Content>,
     pub reference: Option<ElementRef>,
     pub input: Option<Box<InputSpec>>,
+    pub access: Option<Rc<Access>>,
     pub site: Site,
 }
 
@@ -185,6 +187,7 @@ impl Recorder {
             content: None,
             reference: None,
             input: None,
+            access: None,
             site: Site::here(),
         });
         self.last()

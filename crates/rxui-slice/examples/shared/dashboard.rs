@@ -122,6 +122,7 @@ impl Dashboard {
                     true => BLUE,
                     false => Paint::NONE,
                 })
+                .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
                 .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
                 .show(|ui| {
                     ui.text(|_, row, out| out.push(&row.name)).width(160.);

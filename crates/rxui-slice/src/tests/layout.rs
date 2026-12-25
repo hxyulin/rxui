@@ -425,6 +425,8 @@ fn a_size_that_depends_on_itself_ends() {
         window: crate::Window::new(&crate::Entity::new(Loop), [100., 100.], 1.),
         engine: Default::default(),
         screen: Default::default(),
+        #[cfg(feature = "accessibility")]
+        reader: None,
     };
     let frame = t.window.frame(&mut t.engine);
     assert_eq!(super::logged().len(), 1, "{frame:?}");
