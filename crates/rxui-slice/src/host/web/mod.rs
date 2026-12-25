@@ -23,6 +23,8 @@ mod field;
 mod gpu;
 #[cfg(target_arch = "wasm32")]
 mod page;
+// Other systems compile it only for its tests.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod translate;
 
 // The parts of the other hosts that know no window system. They name their system as `super::system`

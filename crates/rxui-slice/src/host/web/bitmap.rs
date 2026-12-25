@@ -24,6 +24,9 @@ impl Bitmap {
     pub fn new(element: &HtmlCanvasElement, is_above: bool) -> Result<Option<Self>, JsValue> {
         let options = web_sys::js_sys::Object::new();
         Reflect::set(&options, &"alpha".into(), &is_above.into())?;
+        // The browser then keeps the canvas in its own memory. In Chromium, a frame that changes
+        // everything needs a fifth of the CPU time, and a small change needs the same.
+        Reflect::set(&options, &"willReadFrequently".into(), &true.into())?;
         let context = element.get_context_with_context_options("2d", &options)?;
         Ok(context.map(|context| Self {
             element: element.clone(),
