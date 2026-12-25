@@ -40,10 +40,23 @@ end of the GPU's work, with the example `whole_frame`:
 | A video frame below a HUD that did not change, without the upload | 0.6 | 0.31 | 0.49 |
 
 A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. The process needs about
-150 MB less with Metal than with wgpu. One of 25,600 labels that changes its size costs 0.82,
-because its column adds up all rows again.
+150 MB less with Metal than with wgpu. One of 25,600 labels that changes its size costs 0.37.
+Its row keeps its size, so the column does not add up all rows again.
 
-Windows, input, images and other systems are not measured yet.
+Controls and a dashboard, measured the same way:
+
+| Test | Metal | wgpu |
+| --- | ---: | ---: |
+| One key in a text input | 0.32 | 0.81 |
+| One arrow key in an open combobox | 0.33 | 0.85 |
+| One key in the filter of 10,000 rows | 2.33 | 3.08 |
+| Insert or remove a row in an `each` with 10,000 rows | 5.53 | 5.70 |
+| One number in the dashboard | 0.31 | 0.80 |
+| Creating the dashboard again | 3.11 | 3.69 |
+
+The dashboard takes one GPU draw when it is drawn completely.
+
+Images, other systems and frames in real windows are not measured yet.
 
 Other goals:
 
@@ -467,6 +480,9 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 
 - Menus, popovers, dialogs, docking and native menus keep their behavior. Their content is a
   closure that runs when they open.
+- **Open:** in the slice, a popup is placed next to the `stack` around it. That stack stretches like
+  any container, so a menu can end up far from its button. A popup needs to follow a named element
+  or the one before it instead.
 
 ### Custom elements
 
