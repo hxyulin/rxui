@@ -9,11 +9,14 @@
 //! it.
 mod check;
 mod each;
+pub mod engine;
 mod entity;
 mod follow;
 mod input;
 mod layout;
 mod list;
+#[cfg(target_os = "macos")]
+pub mod metal;
 mod paint;
 mod record;
 pub mod scene;
@@ -24,6 +27,8 @@ pub mod text;
 mod tree;
 mod value;
 mod view;
+#[cfg(feature = "wgpu")]
+pub mod webgpu;
 mod window;
 mod words;
 
