@@ -262,7 +262,7 @@ For labels, texts, buttons and inputs.
 | `text_role(TextRole::Heading)` | | Size, weight and role for screen readers together |
 | `italic()`, `monospace()`, `font_family(f)` | | |
 | `tabular()` | | Digits of the same width |
-| `text_align(Align)`, `wrap()` | | |
+| `text_align(Align)`, `wrap()` | | Without a width, a text with `wrap()` is at most as wide as the space that is left |
 | `selectable()` | | The user can select and copy. Also on a container |
 | `bind_text(\|this, out\| ..)` | | For a button: a text that you write |
 | `placeholder("..")`, `password()` | | For an input |

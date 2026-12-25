@@ -1,12 +1,9 @@
 //! One of several options, which are in a popup.
+use super::typed::Typed;
 use crate::{
-    Align, Binding, Color, Control, ElementRef, Icon, Key, KeyEvent, Listener, Role, Task, Ui,
-    Value, theme,
+    Align, Binding, Color, Control, Cx, ElementRef, Icon, Key, KeyEvent, Listener, Role, Ui, Value,
+    theme,
 };
-use std::time::Duration;
-
-/// How long typed letters belong to one search.
-const SEARCH: Duration = Duration::from_secs(1);
 
 /// One of several options in a popup, from [`select`].
 pub struct Select<T: 'static> {
@@ -65,9 +62,7 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
 struct SelectState {
     open: Value<bool>,
     lit: Value<Option<usize>>,
-    typed: Value<String>,
-    /// Ends the search.
-    forget: Value<Option<Task>>,
+    typed: Typed,
 }
 struct Scope<T: 'static> {
     set: Select<T>,
@@ -97,31 +92,17 @@ impl<T: Clone + PartialEq + 'static> Scope<T> {
         self.state.open.set(false);
         self.set.chosen.propose(self.set.options[at].value.clone());
     }
-    /// The next option that starts with the typed letters. The same letter again and again goes
-    /// through all options that start with it.
-    fn find(&self, c: char, from: Option<usize>) -> Option<usize> {
-        let mut typed = self.state.typed.get();
-        typed.extend(c.to_lowercase());
-        let search = |typed: &str, is_next: bool| {
-            let count = self.set.options.len();
-            let from = from.map_or(0, |at| at + usize::from(is_next));
-            (from..from + count).map(|at| at % count).find(|at| {
-                let option = &self.set.options[*at];
-                !option.is_disabled && option.label.to_lowercase().starts_with(typed)
-            })
+    /// The next option that starts with the typed letters.
+    fn find(&self, c: char, from: Option<usize>, cx: &mut Cx<'_, Self>) -> Option<usize> {
+        let options = &self.set.options;
+        let fits = |at: usize, typed: &str| {
+            !options[at].is_disabled && options[at].label.to_lowercase().starts_with(typed)
         };
-        let mut found = search(&typed, typed.chars().count() == 1);
-        if found.is_none() {
-            // The letter starts a new search. So the same one goes on to the next option.
-            typed = c.to_lowercase().collect();
-            found = search(&typed, true);
-        }
-        self.state.typed.set(typed);
-        found
+        self.state.typed.find(c, from, options.len(), fits, cx)
     }
     /// Returns the option to show, or none if the key means nothing here.
-    fn key(&self, e: &KeyEvent) -> Option<usize> {
-        let is_searching = self.state.typed.with(|typed| !typed.is_empty());
+    fn key(&self, e: &KeyEvent, cx: &mut Cx<'_, Self>) -> Option<usize> {
+        let is_searching = self.state.typed.is_active();
         if !self.state.open.get() {
             return match e.key {
                 Key::Up | Key::Down => {
@@ -129,7 +110,7 @@ impl<T: Clone + PartialEq + 'static> Scope<T> {
                     self.state.lit.get()
                 }
                 Key::Char(c) if c != ' ' || is_searching => {
-                    let next = self.find(c, self.chosen())?;
+                    let next = self.find(c, self.chosen(), cx)?;
                     self.choose(next);
                     Some(next)
                 }
@@ -143,7 +124,7 @@ impl<T: Clone + PartialEq + 'static> Scope<T> {
             (Key::Up, Some(lit)) => self.usable().rfind(|at| *at < lit).or(Some(lit)),
             (Key::Down | Key::Home | Key::PageUp, _) => self.usable().next(),
             (Key::Up | Key::End | Key::PageDown, _) => self.usable().next_back(),
-            (Key::Char(c), _) if c != ' ' || is_searching => self.find(c, lit),
+            (Key::Char(c), _) if c != ' ' || is_searching => self.find(c, lit, cx),
             (Key::Enter | Key::Char(' '), Some(lit)) if !e.is_repeat => {
                 self.choose(lit);
                 return Some(lit);
@@ -196,15 +177,11 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                     if m.control || m.meta || m.alt {
                         return;
                     }
-                    if let Some(row) = this.key(e) {
+                    if let Some(row) = this.key(e, cx) {
                         if this.state.open.get() {
                             cx.reveal(&this.rows[row]);
                         }
                         cx.prevent_default();
-                    }
-                    if let Key::Char(_) = e.key {
-                        let end = cx.after(SEARCH, |this, _| this.state.typed.set(String::new()));
-                        this.state.forget.update(|task| *task = Some(end));
                     }
                 })
                 .show(|ui| {

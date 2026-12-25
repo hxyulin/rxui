@@ -1,4 +1,4 @@
-//! Search by typing, as in a menu, a table and a tree.
+//! Search by typing, as in a select, a menu, a table and a tree.
 use crate::{Cx, Task, Value};
 use std::time::Duration;
 

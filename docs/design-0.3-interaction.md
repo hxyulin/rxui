@@ -110,7 +110,7 @@ ui.list(&self.messages, RowHeight::measured(40.), |ui| ...);            // 40 un
 - The first visible row stays at its place on the screen when heights or rows above it change. There are three
   exceptions: at offset zero, new rows at the start are visible; an area that stays at its end stays there; and
   a jump in the same frame wins.
-- `measured` is for text that wraps. A label wraps only with a width or `fill_width`. The scroll bar is an
+- `measured` is for text that wraps. A label wraps with `wrap()`. The scroll bar is an
   estimate until all rows were visible. A row that is empty counts as one pixel.
 - `by` runs for each row once, and again when the row changes. It does not follow values, and the height has to
   be positive. It can also return a name such as `theme::ROW_HEIGHT`. Rust needs the type of the row in the closure.

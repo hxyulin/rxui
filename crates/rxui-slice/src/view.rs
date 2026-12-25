@@ -1186,8 +1186,15 @@ macro_rules! text_methods {
                 italic() node { node.style.layout.font |= LayoutStyle::ITALIC; }
                 /// All digits have the same width.
                 tabular() node { node.style.layout.font |= LayoutStyle::TABULAR; }
-                /// Breaks lines instead of cutting the text, if the width is limited.
-                wrap() node { node.style.layout.font |= LayoutStyle::WRAP; }
+                /// Breaks lines instead of cutting the text. Without a width, it also does
+                /// [`Self::shrink_width`], so the text is at most as wide as the space that is left.
+                wrap() node {
+                    let style = &mut node.style.layout;
+                    style.font |= LayoutStyle::WRAP;
+                    if style.size[0].kind == Length::FIT {
+                        style.size[0] = Length::new(Length::SHRINK, 0.);
+                    }
+                }
             }
         }
     )*};

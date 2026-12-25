@@ -1,7 +1,7 @@
 # RXUI 0.3 design
 
-Status: agreed and tried. All parts of the core work in `crates/rxui-slice`. The ready-made controls, the tools and the
-move of `rxui` to this core are open.
+Status: agreed and tried. The core and the ready-made controls work in `crates/rxui-slice`. The tools and the move of `rxui`
+to this core are open.
 
 These parts have a page of their own. "Built" means that it works in the slice and has tests.
 
@@ -15,7 +15,7 @@ These parts have a page of their own. "Built" means that it works in the slice a
 | [Dialogs](design-0.3-dialogs.md) | Dialogs, order of keys, variants of rows, `TestUi` | Built |
 | [Style](design-0.3-style.md) | Theme, density, icons, fonts, rich text, shadows | Built |
 | [Application](design-0.3-app.md) | Start, windows, menus, files, embedding | Built for macOS and Linux |
-| [Controls](design-0.3-controls.md) | How a control is written, and the ready-made ones | The way is built, with three controls as examples |
+| [Controls](design-0.3-controls.md) | How a control is written, and the ready-made ones | Built |
 | [Accessibility](design-0.3-accessibility.md) | Roles, names and actions for screen readers | Built for macOS and Linux |
 | [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
 | [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
@@ -644,8 +644,8 @@ and no part. A new window size runs neither. All that was missing then is built 
 ## Order of work
 
 1. **Slice.** Done. It is a crate that is not published.
-2. **Controls.** The ready-made controls, written only with the public API.
-3. **Decision** of the owner to replace the core of `rxui`.
+2. **Controls.** Done. They use only the public API.
+3. **Decision** of the owner to replace the core of `rxui`. Done.
 4. **Core.** Its parts become the [crates](#crates). The tests of 0.2 that do not depend on flexbox have to pass.
 5. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
 6. **Examples, inspector and hot reload** move to the new core.
