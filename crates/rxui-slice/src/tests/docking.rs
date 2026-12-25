@@ -710,6 +710,72 @@ fn a_stored_layout_leaves_out_what_is_gone() {
     );
 }
 
+/// Two lists whose rows contain a movable, and one place for a row in full screen.
+struct Board {
+    lists: [ListValue<Movable>; 2],
+    large: Value<Option<Movable>>,
+}
+impl View for Board {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.part(|this, ui| match this.large.get() {
+            Some(movable) => {
+                ui.movable(&movable);
+            }
+            None => {
+                ui.row().show(|ui| {
+                    for list in &this.lists {
+                        ui.column().width(150.).show(|ui| {
+                            ui.each(list, |ui| {
+                                ui.part(|_, movable, ui| {
+                                    ui.movable(movable);
+                                });
+                            });
+                        });
+                    }
+                });
+            }
+        });
+    }
+}
+#[test]
+fn a_row_moves_to_another_list_and_to_full_screen() {
+    let log = Log::default();
+    let (a, b) = (editor("a", &log), editor("b", &log));
+    let input = a.peek(|e| e.input.clone());
+    let panels = [Movable::new(&a), Movable::new(&b)];
+    let board = Board {
+        lists: [ListValue::new(panels.clone()), ListValue::new([])],
+        large: Value::new(None),
+    };
+    let (lists, large) = (board.lists.clone(), board.large.clone());
+    let mut desk = Desk::default();
+    let id = desk.open(&Entity::new(board), [400., 500.], 1.);
+    desk.frames(false);
+    assert_eq!(take(&log), "build a build b mount a mount b");
+    a.update(|_, cx| cx.focus(&input));
+    desk.frames(false);
+    assert_eq!(take(&log), "focus true");
+    // To the other list, in another order, to full screen and back.
+    lists[0].remove(0);
+    lists[1].push(panels[0].clone());
+    desk.frames(false);
+    desk.check_screens("another list");
+    lists[0].insert(0, panels[0].clone());
+    lists[1].remove(0);
+    desk.frames(false);
+    desk.check_screens("back");
+    large.set(Some(panels[0].clone()));
+    desk.frames(false);
+    desk.check_screens("full screen");
+    assert!(!desk.text(id).contains(" b "), "{}", desk.text(id));
+    large.set(None);
+    desk.frames(false);
+    desk.check_screens("small");
+    assert!(desk.text(id).contains(" b "), "{}", desk.text(id));
+    assert_eq!(take(&log), "");
+    assert!(desk.on(id).text_committed("!"));
+    assert_eq!(a.peek(|e| e.text.get()), "abc!");
+}
 /// What the storage of all windows contains.
 fn usage(desk: &mut Desk) -> Vec<(&'static str, usize)> {
     let ids: Vec<_> = desk.windows.ids().collect();

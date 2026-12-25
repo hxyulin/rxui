@@ -7,7 +7,6 @@
 #[path = "shared/dock.rs"]
 mod dock;
 #[path = "shared/usage.rs"]
-#[allow(dead_code, reason = "only the instructions are needed")]
 mod usage;
 
 use dock::{Axis, Dock, DockArea, Layout as Places, Target};
