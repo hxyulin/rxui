@@ -1,8 +1,7 @@
 //! Making views with what belongs to them, and lists from vectors.
 use super::*;
 use crate::{
-    Derived, Handler, ListValue, Sender, Ui, Value, Values as _, WeakEntity, derive_rows,
-    value::settle_values,
+    Derived, ListValue, Listener, Sender, Sources as _, Ui, Value, WeakEntity, value::settle_values,
 };
 use std::{cell::Cell, collections::HashMap, fmt::Write as _, rc::Rc, time::Duration};
 
@@ -10,11 +9,11 @@ struct Link {
     speed: Value<u32>,
     seen: Vec<u32>,
     sender: Sender<u32>,
-    stop: Handler<()>,
+    stop: Listener<()>,
     me: WeakEntity<Self>,
 }
 fn link() -> Entity<Link> {
-    Entity::build(|cx| {
+    Entity::new_with(|cx| {
         let speed = Value::new(0);
         cx.on_change(&speed, |this: &mut Link, speed, _| this.seen.push(speed));
         assert!(cx.entity().upgrade().is_none());
@@ -22,7 +21,7 @@ fn link() -> Entity<Link> {
             speed,
             seen: Vec::new(),
             sender: cx.sender(|this, speed, _| this.speed.set(speed)),
-            stop: cx.handler(|this, (), _| this.speed.set(0)),
+            stop: cx.listener(|this, (), _| this.speed.set(0)),
             me: cx.entity().clone(),
         }
     })
@@ -49,7 +48,7 @@ fn an_entity_is_built_with_what_belongs_to_it() {
 }
 #[test]
 fn a_listener_gives_a_handler_to_the_view_that_it_makes() {
-    struct Dialog(Handler<u32>);
+    struct Dialog(Listener<u32>);
     struct Page {
         saved: Value<u32>,
         dialog: Option<Entity<Dialog>>,
@@ -59,8 +58,8 @@ fn a_listener_gives_a_handler_to_the_view_that_it_makes() {
         dialog: None,
     });
     page.update(|this, cx| {
-        let save = cx.handler(|this, n, _| this.saved.set(n));
-        this.dialog = Some(cx.new_entity(Dialog(save)));
+        let save = cx.listener(|this, n, _| this.saved.set(n));
+        this.dialog = Some(Entity::new(Dialog(save)));
     });
     let dialog = page.peek(|p| p.dialog.clone().unwrap());
     dialog.update(|dialog, _| dialog.0.call(5));
@@ -97,7 +96,7 @@ impl View for Events {
                 });
             },
         );
-        ui.list(&derive_rows(&self.all, |e| e.0), 20., |ui| {
+        ui.list(&self.all.derive_list_by(|e| e.0), 20., |ui| {
             ui.text(|_, event, out| write!(out, "{}", event.0));
         })
         .height(100.);
@@ -136,7 +135,7 @@ fn a_vector_shows_as_rows_that_stay() {
     least.set(3);
     assert_eq!(t.text(), "three four 3 2 4");
     assert_eq!(runs.get(), 0);
-    let list = derive_rows(&all, |e| e.0);
+    let list = all.derive_list_by(|e| e.0);
     all.set(vec![event(9, "nine")]);
     assert_eq!(list.with(|rows| rows[0].0), 9);
 }

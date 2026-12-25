@@ -1,8 +1,8 @@
 //! Messages from threads, handlers of changes, computed properties, and their warnings.
 use super::{Test, logged};
 use crate::{
-    Align, DerivedList, Entity, ListValue, Selection, SendError, Ui, Value, Values as _, View,
-    derive, scene::Paint, value::settle_values,
+    Align, DerivedList, Entity, ListValue, Selection, SendError, Sources as _, Ui, Value, View,
+    derive, scene::Color, value::settle_values,
 };
 use std::{cell::Cell, fmt::Write, rc::Rc, sync::Arc, thread, time::Duration};
 
@@ -227,7 +227,7 @@ fn a_message_can_end_its_entity_and_send_others() {
 struct Log(Vec<String>);
 #[test]
 fn handlers_run_once_for_all_changes_and_in_order() {
-    let (a, list, selection) = (Value::new(1), ListValue::new([1]), Selection::new());
+    let (a, list, selection) = (Value::new(1), ListValue::from([1]), Selection::new());
     let entity = Entity::new(Log::default());
     entity.update(|_, cx| {
         cx.on_change(&a, |this, a, _| this.0.push(format!("a{a}")));
@@ -323,24 +323,10 @@ fn handlers_that_change_each_other_end_with_a_report() {
 }
 
 #[test]
-fn modify_compares_afterwards() {
-    let value = Value::new(vec![1, 2]);
-    let runs = Rc::new(Cell::new(0));
-    let count = runs.clone();
-    let sum = value.derive(move |v| {
-        count.set(count.get() + 1);
-        v.iter().sum::<i32>()
-    });
-    value.modify(|v| v.sort_unstable());
-    assert_eq!((sum.get(), runs.get()), (3, 1));
-    assert_eq!(value.modify(|v| v.pop()), Some(2));
-    assert_eq!((sum.get(), runs.get()), (1, 2));
-}
-#[test]
 fn values_lists_and_derived_values_can_be_combined() {
-    let (a, list) = (Value::new(2), ListValue::new([1, 2, 3]));
+    let (a, list) = (Value::new(2), ListValue::from([1, 2, 3]));
     let double = a.derive(|a| a * 2);
-    let more: DerivedList<i32> = crate::derive_list(&list, |rows| rows.retain(|r| **r > 1));
+    let more: DerivedList<i32> = list.derive_list(|rows| rows.retain(|r| **r > 1));
     let all = (&a, &double, &more).derive(|a, double, rows| a + double + rows.len() as i32);
     let is_long = list.derive(|rows| rows.len() > 3);
     assert_eq!((all.get(), is_long.get()), (8, false));
@@ -364,14 +350,14 @@ impl View for Bound {
             .bind_offset(|this| [this.size.get(), 0.])
             .bind_translate(|this| [0., this.size.get()])
             .bind_opacity(|this| if this.on.get() { 1. } else { 0.5 })
-            .bind_background(|this| Paint::theme(u32::from(this.on.get())))
-            .bind_border_color(|_| Paint::theme(3))
+            .bind_background(|this| Color::theme(u32::from(this.on.get())))
+            .bind_border_color(|_| Color::theme(3))
             .bind_border(|this| this.size.get() / 10.)
             .bind_radius(|this| this.size.get() / 5.);
         ui.button("")
             .align_self(Align::Start, Align::Start)
             .bind_disabled(|this| !this.on.get())
-            .bind_color(|this| Paint::theme(u32::from(this.on.get())))
+            .bind_color(|this| Color::theme(u32::from(this.on.get())))
             .bind_text(|this, out| write!(out, "size{}", this.size.get()))
             .bind_font_size(|this| this.size.get())
             .bind_line_height(|this| this.size.get() / 10.)
@@ -386,7 +372,7 @@ impl View for Bound {
                 .bind_line_height(|_, row| **row * 4.)
                 .bind_border(|_, row| **row * 2.)
                 .bind_radius(|_, row| **row * 8.)
-                .bind_border_color(|_, _| Paint::theme(2));
+                .bind_border_color(|_, _| Color::theme(2));
         });
     }
 }
@@ -397,12 +383,12 @@ fn each_property_can_be_computed_from_the_view() {
         on: Value::new(false),
         size: Value::new(10.),
         plain: 3.,
-        rows: ListValue::new([0.5]),
+        rows: ListValue::from([0.5]),
     });
     let mut t = Test::of(&view, [400., 300.]);
     let shown = t.screen.shown();
     assert_eq!(shown[0].rect[2..], [30., 10.]);
-    assert_eq!((shown[0].opacity, shown[0].color), (0.5, Paint::theme(0)));
+    assert_eq!((shown[0].opacity, shown[0].color), (0.5, Color::theme(0)));
     t.click("size10");
     assert_eq!(t.text(), "size10 row5");
     view.peek(|v| v.on.set(true));
@@ -411,7 +397,7 @@ fn each_property_can_be_computed_from_the_view() {
     assert_eq!(t.text(), "size20 row10");
     let shown = t.screen.shown();
     assert_eq!(shown[0].rect[2..], [60., 20.]);
-    assert_eq!((shown[0].opacity, shown[0].color), (1., Paint::theme(1)));
+    assert_eq!((shown[0].opacity, shown[0].color), (1., Color::theme(1)));
     // A new window has no pointer over the button.
     t.window.pointer_moved([399., 299.]);
     t.frame();
@@ -494,7 +480,7 @@ fn a_row_stops_following_a_value_that_it_does_not_read_any_more() {
         }
     }
     let (known, live) = (Value::new(false), Value::new(1));
-    let list = ListValue::new([(known.clone(), live.clone())]);
+    let list = ListValue::from([(known.clone(), live.clone())]);
     let mut t = Test::new(Samples(list.clone()));
     live.set(20);
     assert_eq!(t.frame().bindings, 2);
@@ -616,7 +602,7 @@ fn a_row_of_another_variant_follows_only_its_own_values() {
         known: known.clone(),
         live: live.clone(),
     };
-    let list = ListValue::new([item(false)]);
+    let list = ListValue::from([item(false)]);
     let mut t = Test::new(Items(list.clone()));
     // The binding of the row gets a number of its own.
     for on in [true, false] {
@@ -650,7 +636,7 @@ fn messages_reach_a_view_in_a_test_of_an_application() {
     let mut t = crate::TestUi::new(Page(Value::new(0), Value::new(None)), [200., 100.]);
     let sender = t.view().update(|this, cx| {
         cx.on_change(&this.0, |this, sum, _| this.1.set(Some(sum)));
-        cx.sender(|this, n: u32, _| this.0.modify(|sum| *sum += n))
+        cx.sender(|this, n: u32, _| this.0.update(|sum| *sum += n))
     });
     let thread = std::thread::spawn(move || (1..=100).try_for_each(|n| sender.send(n)));
     assert!(thread.join().unwrap().is_ok());

@@ -14,7 +14,7 @@ use crate::{
     movable::Store,
     native::{self, Place, Shared},
     record::{
-        Around, Bound, Content, Fill, NO_PARENT, Node, OwnSpec, Recorder, References, Setting,
+        Around, Bound, Fill, NO_PARENT, Node, NodeContent, OwnSpec, Recorder, References, Setting,
         Shows, Site, Target, is_same_variant,
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
@@ -265,7 +265,7 @@ impl Window {
             checks: Default::default(),
         };
         let mut rec = window.recorder(Vec::new());
-        rec.add(Kind::Group, Words::EMPTY).content = Some(Content::Build(content));
+        rec.add(Kind::Group, Words::EMPTY).content = Some(NodeContent::Build(content));
         let nodes = rec.nodes;
         window.apply(window.tree.root, nodes);
         window
@@ -963,14 +963,14 @@ impl Window {
     }
 
     /// Gives an element its content, or replaces the functions of the content that it has.
-    fn set_content(&mut self, e: u32, content: Content, site: Site) {
+    fn set_content(&mut self, e: u32, content: NodeContent, site: Site) {
         let extra = self.tree.need_extra(e);
         let mut old = extra.scope.take();
         let known = old.is_some();
         let mut condition = None;
         let what = match content {
-            Content::Build(fill) => What::Build(fill),
-            Content::When(Shows { run, owner }, fill) => {
+            NodeContent::Build(fill) => What::Build(fill),
+            NodeContent::When(Shows { run, owner }, fill) => {
                 condition = Some(Box::new(Condition {
                     run,
                     owner,
@@ -980,7 +980,7 @@ impl Window {
                 }));
                 What::Part(fill)
             }
-            Content::Part(fill) => {
+            NodeContent::Part(fill) => {
                 if !self.rebuilding
                     && let Some(old) = old.take_if(|s| s.shows(&fill))
                 {
@@ -990,22 +990,22 @@ impl Window {
                 }
                 What::Part(fill)
             }
-            Content::Sized(fill) => What::Sized(fill),
-            Content::Popup(spec) => What::Popup(spec),
-            Content::Movable(movable) => What::Movable(movable),
-            Content::Canvas(draw) => {
+            NodeContent::Sized(fill) => What::Sized(fill),
+            NodeContent::Popup(spec) => What::Popup(spec),
+            NodeContent::Movable(movable) => What::Movable(movable),
+            NodeContent::Canvas(draw) => {
                 let drawing = match old.as_mut().map(|s| &mut s.what) {
                     Some(What::Canvas(_, drawing)) => std::mem::take(drawing),
                     _ => Box::default(),
                 };
                 What::Canvas(draw, drawing)
             }
-            Content::Each(nodes, rows) => {
+            NodeContent::Each(nodes, rows) => {
                 // The rows go through the scope, because their removal needs it.
                 extra.scope = old;
                 return self.set_rows(e, nodes, rows);
             }
-            Content::Row(_) => unreachable!("only templates have this content"),
+            NodeContent::Row(_) => unreachable!("only templates have this content"),
         };
         let keep = known && matches!(what, What::Build(_)) && !self.rebuilding;
         let is_sized = matches!(what, What::Sized(_) | What::Canvas(..));
@@ -1314,7 +1314,7 @@ impl Window {
         };
         for (part, node) in nodes.iter().enumerate() {
             let content = match node.content {
-                Some(Content::Row(n)) => Some((n, node.site)),
+                Some(NodeContent::Row(n)) => Some((n, node.site)),
                 _ => None,
             };
             #[cfg(debug_assertions)]

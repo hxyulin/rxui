@@ -8,7 +8,7 @@
 use rxui_slice::{
     Entity, FrameCounts, ListValue, Ui, Value, View, Window,
     scene::{GlyphUpload, Kind},
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    text::{Fit, FontStyle, Glyph, TextEngine},
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -61,13 +61,13 @@ fn instructions() -> u64 {
 /// Glyphs of a fixed width without a font.
 struct Fixed;
 impl TextEngine for Fixed {
-    fn measure(&mut self, text: &str, style: &TextStyle, _: Fit) -> [f32; 2] {
+    fn measure(&mut self, text: &str, style: &FontStyle, _: Fit) -> [f32; 2] {
         [text.len() as f32 * style.size * 0.5, style.line_height]
     }
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         _: Fit,
         _: f32,
         out: &mut Vec<Glyph>,
@@ -214,7 +214,7 @@ impl View for Panel {
     }
 }
 fn rows(count: usize) {
-    let signals = ListValue::new((0..count).map(|i| Signal {
+    let signals = ListValue::from_iter((0..count).map(|i| Signal {
         name: format!("signal.{i}.voltage"),
         voltage: Value::new(i as f64 * 0.37),
     }));
@@ -300,7 +300,7 @@ fn accessibility() {
             median(update)
         );
     }
-    let rows = ListValue::new((0..10_000).map(|i| Signal {
+    let rows = ListValue::from_iter((0..10_000).map(|i| Signal {
         name: format!("signal.{i}.voltage"),
         voltage: Value::new(i as f64),
     }));

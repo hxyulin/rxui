@@ -3,7 +3,7 @@
 //! cosmic-text shapes words but does not let others keep them. So the cache holds whole
 //! paragraphs, and a changed paragraph is shaped again.
 use super::{
-    Caret, CaretLine, Request, TextStyle, attrs, cosmic,
+    Caret, CaretLine, FontStyle, Request, attrs, cosmic,
     images::{Face, Images, Pen},
     request,
 };
@@ -70,7 +70,7 @@ impl ShapedLines {
         fonts: &mut cosmic::FontSystem,
         family: cosmic::Family<'_>,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
     ) -> u64 {
         self.clock += 1;
         let request = request(style);
@@ -106,7 +106,7 @@ impl ShapedLines {
         fonts: &mut cosmic::FontSystem,
         family: cosmic::Family<'_>,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
     ) -> f32 {
         let line = shape(fonts, family, text, style);
         lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
@@ -120,7 +120,7 @@ impl ShapedLines {
         fonts: &mut cosmic::FontSystem,
         family: cosmic::Family<'_>,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: Option<f32>,
         out: &mut Vec<CaretLine>,
     ) {
@@ -135,7 +135,7 @@ impl ShapedLines {
         fonts: &mut cosmic::FontSystem,
         family: cosmic::Family<'_>,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: Option<f32>,
         images: &mut Images,
         mut pen: Option<&mut Pen<'_>>,
@@ -248,7 +248,7 @@ fn shape(
     fonts: &mut cosmic::FontSystem,
     family: cosmic::Family<'_>,
     text: &str,
-    style: &TextStyle,
+    style: &FontStyle,
 ) -> cosmic::ShapeLine {
     let attrs = cosmic::AttrsList::new(&attrs(family, style));
     cosmic::ShapeLine::new(fonts, text, &attrs, cosmic::Shaping::Advanced, 8)
@@ -258,7 +258,7 @@ pub(super) fn lay_out(
     scratch: &mut cosmic::ShapeBuffer,
     laid: &mut Vec<cosmic::LayoutLine>,
     text: &str,
-    style: &TextStyle,
+    style: &FontStyle,
     width: Option<f32>,
 ) {
     // Without wrapping, cosmic-text can lose the first word of a line that starts against the

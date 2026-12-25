@@ -1,7 +1,7 @@
 //! Texts with several styles, and their links.
 use super::Test;
 use crate::{
-    Cursor, Entity, Find, Key, ListValue, PointerButton, TestUi, Ui, Value, View, scene::Paint,
+    Cursor, Entity, Find, Key, ListValue, PointerButton, TestUi, Ui, Value, View, scene::Color,
     theme, tree::Kind,
 };
 use std::fmt::Write;
@@ -45,9 +45,9 @@ fn label<V: View>(t: &Test<V>) -> u32 {
     t.kind(Kind::Label)
 }
 /// The colors of the letters, as runs.
-fn runs<V: View>(t: &mut Test<V>) -> Vec<(String, Paint)> {
+fn runs<V: View>(t: &mut Test<V>) -> Vec<(String, Color)> {
     t.frame();
-    let mut runs: Vec<(String, Paint)> = Vec::new();
+    let mut runs: Vec<(String, Color)> = Vec::new();
     for shape in t.screen.shown().iter().filter(|s| s.kind == 3) {
         match runs.last_mut() {
             Some(last) if last.1 == shape.color => last.0.push(shape.glyph),
@@ -127,7 +127,7 @@ fn tab_goes_through_the_links_and_enter_opens_them() {
     let rings = |t: &Test<Page>| {
         let shown = t.screen.shown();
         let boxes = shown.iter().filter(|s| s.kind == 1 && s.rect[3] > 15.);
-        let rings = boxes.filter(|s| s.color == Paint::NONE);
+        let rings = boxes.filter(|s| s.color == Color::NONE);
         rings.count()
     };
     // One for both parts of the link.
@@ -152,7 +152,7 @@ fn tab_goes_through_the_links_and_enter_opens_them() {
 fn links_in_rows_get_their_row() {
     let mut t = TestUi::new(
         Page {
-            rows: ListValue::new(vec![5, 6]),
+            rows: ListValue::from(vec![5, 6]),
             ..Page::default()
         },
         [500., 300.],
@@ -203,7 +203,7 @@ fn a_changed_text_looks_like_a_new_one() {
     let view = Entity::new(Random {
         step: Value::new(0),
         wide: Value::new(false),
-        rows: ListValue::new(vec![1, 2, 3]),
+        rows: ListValue::from(vec![1, 2, 3]),
     });
     let mut t = Test::of(&view, [320., 300.]);
     for step in 0..400u32 {

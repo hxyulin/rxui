@@ -2,7 +2,7 @@
 use super::{Screen, assert_close, difference, engine, new_screen, pixel, save, screens};
 use rxui_slice::{
     Canvas, Entity, Plot, Series, Stroke, Transform, Ui, View, Window, engine::Engine,
-    scene::Paint, text::TextEngine,
+    scene::Color, text::TextEngine,
 };
 
 #[path = "../../examples/shared/canvas.rs"]
@@ -10,7 +10,7 @@ mod views;
 use views::{Chart, Hud};
 
 const SIZE: [f32; 2] = [500., 320.];
-const WHITE: Paint = Paint::rgba(255, 255, 255, 255);
+const WHITE: Color = Color::rgba(255, 255, 255, 255);
 
 /// A window with a screen for each backend.
 struct Shown {
@@ -109,7 +109,7 @@ impl View for Shapes {
 }
 impl Shapes {
     fn draw(&self, c: &mut Canvas) {
-        let half = Paint::rgba(255, 255, 255, 128);
+        let half = Color::rgba(255, 255, 255, 128);
         for (i, width) in [0.3, 0.7, 1., 1.6, 3., 9.].into_iter().enumerate() {
             let y = 10. + i as f32 * 12.;
             for (x, flat) in [(10., false), (120., true)] {
@@ -131,21 +131,21 @@ impl Shapes {
                 [70. + angle.sin() * 40., 160. - angle.cos() * 40.]
             })
             .collect();
-        c.polygon(&star, half, None);
-        c.with(Transform::offset(100., 0.), |c| {
-            c.polygon(&star, Paint::NONE, Some(Stroke::new(6., half)));
+        c.fill_polygon(&star, half);
+        c.transformed(Transform::offset([100., 0.]), |c| {
+            c.polygon(&star, Stroke::new(6., half));
         });
         let zigzag: Vec<_> = (0..200)
             .map(|i| [240. + i as f32, if i % 2 == 0 { 120. } else { 200. }])
             .collect();
         c.polyline(&zigzag, Stroke::new(2., half));
-        c.with(
-            Transform::offset(40., 260.) * Transform::rotation(0.4),
+        c.transformed(
+            Transform::offset([40., 260.]) * Transform::rotation(0.4),
             |c| {
-                c.rect([-20., -10., 40., 20.], 4., WHITE);
+                c.fill_rect([-20., -10., 40., 20.], 4., WHITE);
             },
         );
-        c.rect([100.5, 250.25, 40., 20.], 4., half);
+        c.fill_rect([100.5, 250.25, 40., 20.], 4., half);
         let plot = Plot::new([160., 220., 330., 90.], -1. ..1.);
         c.series(&self.0, &plot, Stroke::new(3., half));
         // Cut at the sides, and far more samples than pixels.

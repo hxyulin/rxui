@@ -2,6 +2,7 @@
 use crate::{
     follow::{Follow, Followed, count_set, request_sweep},
     scene::{GAP, Instance},
+    seal::identity,
 };
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
@@ -46,11 +47,8 @@ impl fmt::Debug for Series {
         f.debug_tuple("Series").field(&self.samples()).finish()
     }
 }
-impl PartialEq for Series {
-    /// Whether both are handles to the same samples.
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
+identity! {
+    <> Series: |s: &Self| Rc::as_ptr(&s.0);
 }
 impl Series {
     /// Makes an empty series that keeps the last `size` samples.

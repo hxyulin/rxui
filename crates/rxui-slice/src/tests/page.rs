@@ -1,6 +1,6 @@
 //! What a window in a web page needs: Tab that leaves it, and a pointer that is taken away.
 use super::{Test, keys::focused};
-use crate::{Key, KeyEvent, Modifiers, Place, PointerButton, Ui, Value, View};
+use crate::{Key, KeyEvent, Modifiers, PointerButton, Ui, Value, View};
 
 struct Form {
     open: Value<bool>,
@@ -12,7 +12,7 @@ impl View for Form {
             ui.button("first")
                 .on_click(|this, _| this.clicks.update(|n| *n += 1));
             ui.button("last");
-            ui.popup(&self.open, Place::default(), |_, ui| {
+            ui.popup(&self.open, |_, ui| {
                 ui.button("in popup");
             });
         });
@@ -34,7 +34,7 @@ const BACK: KeyEvent = KeyEvent {
         alt: false,
         meta: false,
     },
-    repeat: false,
+    is_repeat: false,
 };
 
 #[test]

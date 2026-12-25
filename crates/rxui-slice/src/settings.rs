@@ -1,7 +1,7 @@
 //! What the user set in the system, as values.
 use crate::{
     Cx, Ui,
-    scene::Paint,
+    scene::Color,
     value::{Derived, Value},
 };
 use std::cell::{OnceCell, RefCell};
@@ -26,7 +26,7 @@ pub struct SystemState {
     /// See [`SystemSettings::reduce_transparency`].
     pub reduce_transparency: bool,
     /// See [`SystemSettings::accent_color`].
-    pub accent_color: Option<Paint>,
+    pub accent_color: Option<Color>,
 }
 /// What the user set in the system, from [`Cx::system`] or [`Ui::system`].
 ///
@@ -47,7 +47,7 @@ pub struct SystemSettings {
     /// The user wants no transparent surfaces. Linux does not tell this.
     pub reduce_transparency: Derived<bool>,
     /// The color that the user chose for highlights.
-    pub accent_color: Derived<Option<Paint>>,
+    pub accent_color: Derived<Option<Color>>,
 }
 struct Store {
     state: Value<SystemState>,

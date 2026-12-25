@@ -1,6 +1,6 @@
 //! Pictures without fonts and without a GPU.
 use super::*;
-use crate::scene::{Draw, Instance, Kind, Paint, Space, Write};
+use crate::scene::{Color, Draw, Instance, Kind, Space, Write};
 
 const SIZE: [u32; 2] = [300, 200];
 
@@ -13,9 +13,9 @@ impl Random {
         self.0 ^= self.0 << 5;
         self.0 % n
     }
-    fn paint(&mut self) -> Paint {
+    fn paint(&mut self) -> Color {
         let [r, g, b, a] = [(); 4].map(|()| self.below(256) as u8);
-        Paint::rgba(r, g, b, if a < 100 { 255 } else { a })
+        Color::rgba(r, g, b, if a < 100 { 255 } else { a })
     }
     /// A place in the picture, most often on a whole pixel.
     fn place(&mut self, n: u32) -> f32 {
@@ -265,8 +265,8 @@ fn a_moved_box_draws_nothing_far_from_it() {
     let instance = |rect, space| Instance {
         rect,
         shape: [0.; 4],
-        color: Paint::rgba(200, 90, 20, 255),
-        border_color: Paint::NONE,
+        color: Color::rgba(200, 90, 20, 255),
+        border_color: Color::NONE,
         border: 0.,
         space_kind: Instance::pack(space, Kind::Box),
     };

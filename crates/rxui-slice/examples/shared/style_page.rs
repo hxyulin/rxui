@@ -1,6 +1,6 @@
 //! One page with everything that `docs/design-0.3-style.md` describes.
 use rxui_slice::{
-    Align, Canvas, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, scene::Paint,
+    Align, Canvas, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, scene::Color,
     theme,
 };
 use std::fmt::{self, Write};
@@ -124,12 +124,12 @@ fn boxes(ui: &mut Ui<'_, Page>) {
         ui.label("Usual 0123").tabular();
         ui.label("Monospace 0123").monospace();
         ui.label("Italic 0123").italic();
-        ui.label("Bold 0123").weight(700);
+        ui.label("Bold 0123").font_weight(700);
     });
 }
 /// White text with a shadow above a bright or a busy picture.
 fn above_picture(ui: &mut Ui<'_, Page>, is_busy: bool) {
-    let white = Paint::rgba(255, 255, 255, 255);
+    let white = Color::rgba(255, 255, 255, 255);
     ui.stack().width(340.).height(90.).clip().show(|ui| {
         ui.canvas(move |_, c: &mut Canvas| picture(c, [340., 90.], is_busy))
             .fill_width()
@@ -137,7 +137,7 @@ fn above_picture(ui: &mut Ui<'_, Page>, is_busy: bool) {
         ui.column().padding(10.).gap(4.).show(|ui| {
             ui.label("12 : 7")
                 .font_size(32.)
-                .weight(600)
+                .font_weight(600)
                 .color(white)
                 .text_shadow(theme::TEXT_SHADOW);
             ui.label("Channel 4, 5.8 GHz")
@@ -149,7 +149,7 @@ fn above_picture(ui: &mut Ui<'_, Page>, is_busy: bool) {
 }
 /// White, or many small boxes of random colors.
 pub fn picture(c: &mut Canvas, [width, height]: [f32; 2], is_busy: bool) {
-    c.rect([0., 0., width, height], 0., Paint::rgba(255, 255, 255, 255));
+    c.fill_rect([0., 0., width, height], 0., Color::rgba(255, 255, 255, 255));
     if !is_busy {
         return;
     }
@@ -166,7 +166,7 @@ pub fn picture(c: &mut Canvas, [width, height]: [f32; 2], is_busy: bool) {
             2. + next(16.),
         ];
         let [r, g, b] = [next(255.), next(255.), next(255.)].map(|v| v as u8);
-        c.rect(rect, 0., Paint::rgba(r, g, b, 255));
+        c.fill_rect(rect, 0., Color::rgba(r, g, b, 255));
     }
 }
 fn buttons(ui: &mut Ui<'_, Page>) {

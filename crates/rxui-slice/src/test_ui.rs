@@ -13,9 +13,9 @@ use crate::{
     key::KeyId,
     menu,
     native::Wish,
-    scene::{GlyphUpload, Kind as Shape, Paint},
+    scene::{Color, GlyphUpload, Kind as Shape},
     settings::{self, SystemState},
-    text::{Fit, Glyph, RichText, TextEngine, TextPart, TextStyle},
+    text::{Fit, FontStyle, Glyph, RichText, TextEngine, TextPart},
     timer,
     tree::{Kind, NONE},
 };
@@ -35,7 +35,7 @@ impl FixedText {
     /// Lays text out, with a part of the free room of each line at its left.
     fn lay_out(
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         share: f32,
         out: &mut Vec<Glyph>,
@@ -89,13 +89,13 @@ impl FixedText {
     }
 }
 impl TextEngine for FixedText {
-    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2] {
+    fn measure(&mut self, text: &str, style: &FontStyle, fit: Fit) -> [f32; 2] {
         Self::lay_out(text, style, fit, 0., &mut Vec::new())
     }
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         _: f32,
         out: &mut Vec<Glyph>,
@@ -105,7 +105,7 @@ impl TextEngine for FixedText {
     fn aligned_glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: f32,
         share: f32,
         _: f32,
@@ -338,11 +338,11 @@ pub struct TestElement {
     /// It has the keyboard focus.
     pub has_focus: bool,
     /// The color of its text.
-    pub color: Paint,
+    pub color: Color,
     /// The background while nothing points at it.
-    pub background: Paint,
+    pub background: Color,
     /// The color of its border.
-    pub border_color: Paint,
+    pub border_color: Color,
     /// Size of its text in logical pixels.
     pub font_size: f32,
 }
@@ -762,8 +762,8 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         while let Some((code, _)) = window.raw_held.last() {
             window.raw_key(RawKeyEvent {
                 code: *code,
-                pressed: false,
-                repeat: false,
+                is_pressed: false,
+                is_repeat: false,
             });
         }
         window.cancel_buttons();

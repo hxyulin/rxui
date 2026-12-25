@@ -2,9 +2,9 @@
 //! from updates has to be the one that a new start gives.
 use super::{Test, controls, dashboard, lists::signal, logged};
 use crate::{
-    Checked, ElementRef, Entity, Find, Item, Items, Key, ListValue, Live, Movable, Place, Role,
-    Selection, TestUi, Ui, Value, Values, View, Window, WindowId, Windows,
-    scene::{Paint, VideoId},
+    Checked, ElementRef, Entity, Find, Key, ListValue, Live, Movable, Role, Selection, Sources,
+    TestUi, Ui, Value, View, Window, WindowId, Windows,
+    scene::{Color, VideoId},
     tree::Kind,
 };
 use accesskit::{
@@ -251,7 +251,7 @@ fn a_walk_reaches_all_rows_of_a_long_list_and_comes_back() {
 #[test]
 fn a_walk_reaches_rows_that_are_not_in_memory() {
     for height in [crate::RowHeight::from(20.), crate::RowHeight::measured(35.)] {
-        let squares = crate::Rows::new(Squares);
+        let squares = crate::LazyList::new(Squares);
         let list = Computed(squares, std::cell::Cell::new(Some(height)));
         walk(list, 3000, |at| format!("{}", at * at));
     }
@@ -270,7 +270,7 @@ impl crate::RowSource for Squares {
     }
 }
 struct Computed(
-    crate::Rows<Squares>,
+    crate::LazyList<Squares>,
     std::cell::Cell<Option<crate::RowHeight<usize>>>,
 );
 impl View for Computed {
@@ -399,7 +399,7 @@ impl View for Form {
                     .accessibility_checked(&self.on)
                     .on_click(|this, _| this.on.update(|on| *on = !*on))
                     .show(|ui| {
-                        ui.block().width(8.).height(8.).background(Paint::theme(0));
+                        ui.block().width(8.).height(8.).background(Color::theme(0));
                         ui.label("Logging");
                     });
                 ui.block()
@@ -412,12 +412,12 @@ impl View for Form {
                     .on_accessibility_change(|this, new, _| this.speed.set(new));
                 ui.button("Menu")
                     .on_click(|this, _| this.open.update(|open| *open = !*open));
-                ui.popup(&self.open, Place::default(), |_, ui| {
+                ui.popup(&self.open, |_, ui| {
                     ui.button("Close all");
                 });
                 ui.button("Delete…")
                     .on_click(|this, _| this.dialog.set(true));
-                ui.popup(&self.dialog, Place::default(), |_, ui| {
+                ui.popup(&self.dialog, |_, ui| {
                     ui.column()
                         .accessibility_role(Role::Dialog)
                         .accessibility_label("Delete everything?")
@@ -547,7 +547,7 @@ struct Search(ListValue<String>, Value<String>);
 impl View for Search {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.label("City");
-        let choose = ui.handler(|this: &mut Self, city: String, _| this.1.set(city));
+        let choose = ui.listener(|this: &mut Self, city: String, _| this.1.set(city));
         controls::combobox(ui, "city", &self.0, &self.1, choose);
     }
 }
@@ -602,7 +602,7 @@ fn a_text_area_has_a_run_for_each_paragraph() {
 #[test]
 fn a_combobox_reads_the_lit_row() {
     let cities = ["Bern", "Berlin", "Oslo"].map(str::to_owned);
-    let mut t = Test::new(Search(ListValue::new(cities), Value::default()));
+    let mut t = Test::new(Search(ListValue::from_iter(cities), Value::default()));
     t.start();
     let input = t.reader().named("City");
     assert_eq!(input.role(), Native::Label);
@@ -641,9 +641,9 @@ impl View for Plot {
             .focusable(true)
             .accessibility_role(Role::Group)
             .accessibility_label("Load")
-            .accessibility_items(|this, items: &mut Items| {
+            .accessibility_items(|this, items: &mut crate::AccessibilityItems| {
                 for (i, value) in this.0.get().iter().enumerate() {
-                    let item: &mut Item =
+                    let item: &mut crate::AccessibilityItem =
                         items.add(i as u32, Role::Button, [i as f32 * 10., 0., 10., *value]);
                     item.label(format!("day {i}")).value(value.to_string());
                     item.selected(this.1.get() == Some(i as u32)).pressable();
@@ -735,7 +735,7 @@ impl View for Side {
                     ui.label("between");
                 },
             );
-            ui.popup(&self.menu, Place::default(), |_, ui| {
+            ui.popup(&self.menu, |_, ui| {
                 for i in 0..3 {
                     ui.row()
                         .bind_accessibility_active(move |this| this.lit.get() == i)
@@ -802,23 +802,23 @@ impl View for Many {
                 |_, ui| {
                     ui.label("Before");
                     ui.row().show(|ui| {
-                        ui.block().height(3.).background(Paint::theme(1));
+                        ui.block().height(3.).background(Color::theme(1));
                     });
                 },
             );
             ui.text_input(&self.text)
                 .width(90.)
                 .accessibility_controls(&self.list);
-            ui.popup(&self.open, Place::default(), |this, ui| {
+            ui.popup(&self.open, |this, ui| {
                 ui.label(&this.text);
                 ui.button("More").on_click(|this, _| this.dialog.set(true));
-                ui.popup(&this.dialog, Place::default(), |this, ui| {
+                ui.popup(&this.dialog, |this, ui| {
                     ui.column().accessibility_modal(true).show(|ui| {
                         ui.text_input(&this.text);
                     });
                 });
             });
-            ui.fit([200., 40.]).height(30.).show(|ui| {
+            ui.scaled([200., 40.]).height(30.).show(|ui| {
                 ui.button("scaled").accessibility_hidden(&self.hidden);
             });
             ui.scroll().height(60.).show(|ui| {
@@ -861,7 +861,7 @@ fn updates_give_the_same_tree_as_a_new_start() {
             signal(&format!("s{}", r.below(99)), r.below(900).into())
         };
         let rows: Vec<_> = (0..60).map(|_| new(r)).collect();
-        let rows = ListValue::new(rows);
+        let rows = ListValue::from_iter(rows);
         let side = Entity::new(Side {
             rows: rows.clone(),
             text: Value::default(),
@@ -984,7 +984,7 @@ struct Pair {
 impl Pair {
     fn new() -> Self {
         let side = Entity::new(Side {
-            rows: ListValue::new((0..20).map(|i| signal(&format!("s{i}"), i.into()))),
+            rows: ListValue::from_iter((0..20).map(|i| signal(&format!("s{i}"), i.into()))),
             text: Value::new("load".into()),
             menu: Value::new(false),
             ask: Value::new(None),
@@ -1162,7 +1162,7 @@ impl View for Select {
                 .show(|ui| {
                     ui.text(|this, out| out.push(["V", "A", "W"][this.chosen.get()]));
                 });
-            ui.popup(&self.open, Place::default(), |_, ui| {
+            ui.popup(&self.open, |_, ui| {
                 for (i, unit) in ["V", "A", "W"].into_iter().enumerate() {
                     ui.row()
                         .accessibility_role(Role::Option)
@@ -1372,7 +1372,7 @@ impl View for Kinds {
 }
 #[test]
 fn rows_of_several_kinds_have_their_own_properties() {
-    let mut t = Test::new(Kinds(ListValue::new([1, 2, 3]), Selection::new()));
+    let mut t = Test::new(Kinds(ListValue::from([1, 2, 3]), Selection::new()));
     t.start();
     assert_eq!(
         t.reader().outline(),
@@ -1410,7 +1410,7 @@ impl View for Unnamed {
         ui.column().show(|ui| {
             ui.label("City");
             ui.text_input(&self.texts[1]).placeholder("None");
-            ui.popup(&self.open, Place::default(), |this, ui| {
+            ui.popup(&self.open, |this, ui| {
                 ui.list(&this.rows, 20., |ui| {
                     ui.text(|_, n, out| write!(out, "{}", **n));
                 });
@@ -1430,7 +1430,7 @@ fn a_field_and_a_popup_have_a_name_without_work_of_the_application() {
         texts: Default::default(),
         has_label: Value::new(false),
         open: Value::new(true),
-        rows: ListValue::new([1]),
+        rows: ListValue::from([1]),
     });
     t.start();
     let field = |t: &Test<Unnamed>| {
@@ -1463,7 +1463,7 @@ fn test_ui_finds_what_has_no_name() {
             texts: Default::default(),
             has_label: Value::new(false),
             open: Value::new(true),
-            rows: ListValue::new([1]),
+            rows: ListValue::from([1]),
         },
         [400., 300.],
     );
@@ -1515,7 +1515,7 @@ fn links_are_links_for_a_screen_reader() {
 }
 
 struct Chooser<S>(ListValue<u32>, S);
-impl<S: crate::RowSelection + 'static> View for Chooser<S> {
+impl<S: crate::AnySelection + 'static> View for Chooser<S> {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.list(&self.0, 20., |ui| {
             ui.row().height(20.).show(|ui| {
@@ -1528,7 +1528,7 @@ impl<S: crate::RowSelection + 'static> View for Chooser<S> {
 }
 #[test]
 fn a_list_with_a_selection_tells_the_chosen_row() {
-    let mut t = Test::new(Chooser(ListValue::new(0..50), Selection::new()));
+    let mut t = Test::new(Chooser(ListValue::from_iter(0..50), Selection::new()));
     t.start();
     let list = t.reader().role(Native::ListBox);
     assert!(!list.data().is_multiselectable());
@@ -1561,7 +1561,10 @@ fn a_list_with_a_selection_tells_the_chosen_row() {
 }
 #[test]
 fn a_list_with_many_chosen_rows_tells_the_active_one() {
-    let mut t = Test::new(Chooser(ListValue::new(0..50), crate::MultiSelection::new()));
+    let mut t = Test::new(Chooser(
+        ListValue::from_iter(0..50),
+        crate::MultiSelection::new(),
+    ));
     t.start();
     let list = t.reader().role(Native::ListBox);
     assert!(list.data().is_multiselectable());

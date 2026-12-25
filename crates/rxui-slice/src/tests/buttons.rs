@@ -1,6 +1,6 @@
 //! The looks of buttons and inputs.
 use super::Test;
-use crate::{Key, PointerButton, Ui, View, scene::Paint, theme, tree::Kind};
+use crate::{Key, PointerButton, Ui, View, scene::Color, theme, tree::Kind};
 
 struct Page;
 impl View for Page {
@@ -15,12 +15,12 @@ impl View for Page {
     }
 }
 /// The fill of the element with this text.
-fn fill(t: &mut Test<Page>, text: &str) -> Paint {
+fn fill(t: &mut Test<Page>, text: &str) -> Color {
     let [x, y, ..] = t.rect(t.find(text));
     t.frame();
     let shown = t.screen.shown();
     let found = shown.iter().find(|s| s.kind == 1 && s.rect[..2] == [x, y]);
-    found.map_or(Paint::NONE, |s| s.color)
+    found.map_or(Color::NONE, |s| s.color)
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn each_kind_reacts_to_the_pointer_with_its_colors() {
         ),
         (
             "quiet",
-            [Paint::NONE, theme::ROW_HOVER, theme::CONTROL_PRESSED],
+            [Color::NONE, theme::ROW_HOVER, theme::CONTROL_PRESSED],
         ),
         (
             "danger",

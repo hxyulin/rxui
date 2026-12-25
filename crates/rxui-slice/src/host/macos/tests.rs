@@ -15,7 +15,7 @@ use crate::{
         video::{Follower, Spot},
     },
     metal::{Metal, OffscreenTexture},
-    scene::{Paint, VideoId},
+    scene::{Color, VideoId},
 };
 use objc2::{
     rc::{Retained, autoreleasepool},
@@ -184,16 +184,16 @@ impl View for Hud {
                     .gap(6.)
                     .radius(8.)
                     .border(0.75)
-                    .border_color(Paint::rgba(128, 153, 182, 90))
-                    .background(Paint::rgba(14, 22, 34, alpha))
-                    .shadow(crate::Shadow::new(Paint::rgba(0, 0, 0, 120)).blur(8.))
+                    .border_color(Color::rgba(128, 153, 182, 90))
+                    .background(Color::rgba(14, 22, 34, alpha))
+                    .shadow(crate::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
                     .show(|ui| {
-                        ui.label(&self.text).color(Paint::rgba(255, 255, 255, 255));
+                        ui.label(&self.text).color(Color::rgba(255, 255, 255, 255));
                         ui.block()
                             .width(&self.width)
                             .height(12.)
                             .radius(1.)
-                            .background(Paint::rgba(91, 160, 255, 255));
+                            .background(Color::rgba(91, 160, 255, 255));
                     });
             }
         });
@@ -728,7 +728,7 @@ impl Inside {
 }
 impl View for Inside {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let panel = Paint::rgba(40, 90, 70, 255);
+        let panel = Color::rgba(40, 90, 70, 255);
         ui.stack().padding(21.5).background(panel).show(|ui| {
             ui.column().width(171.).height(113.).show(|ui| {
                 ui.scroll().height(100.).show(|ui| {
@@ -747,7 +747,7 @@ impl View for Inside {
                 ui.video(other).width(30.).height(20.);
             }
             // Over the video.
-            ui.label("REC 00:12").color(Paint::rgba(255, 255, 255, 255));
+            ui.label("REC 00:12").color(Color::rgba(255, 255, 255, 255));
         });
     }
 }

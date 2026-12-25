@@ -2,7 +2,7 @@
 //! a tooltip, popups, and a drag above a dock.
 use super::dock::{Axis, Dock, DockArea, Layout};
 use rxui_slice::{
-    Align, Entity, ListValue, Movable, MultiSelection, RowSelection, ScrollBars, Selection, Ui,
+    Align, AnySelection, Entity, ListValue, Movable, MultiSelection, ScrollBars, Selection, Ui,
     Value, View, theme,
 };
 use std::rc::Rc;
@@ -27,7 +27,7 @@ impl View for Panel {
 }
 impl States {
     pub fn new() -> Entity<Self> {
-        let rows = ListValue::new(NAMES);
+        let rows = ListValue::from_iter(NAMES);
         let (one, many) = (Selection::new(), MultiSelection::new());
         one.select(&rows.get(1).unwrap());
         for at in [1, 2, 4] {
@@ -51,17 +51,12 @@ impl States {
             dock: Movable::new(&Entity::new(DockArea::new(&dock, area))),
         })
     }
-    fn list(&self, selection: &impl RowSelection, ui: &mut Ui<'_, Self>) {
+    fn list(&self, selection: &impl AnySelection, ui: &mut Ui<'_, Self>) {
         ui.list(&self.rows, theme::ROW_HEIGHT, |ui| {
             ui.row()
                 .fill_height()
                 .align(Align::Center)
-                .paddings([
-                    theme::ROW_PADDING,
-                    0.0.into(),
-                    theme::ROW_PADDING,
-                    0.0.into(),
-                ])
+                .padding_x(theme::ROW_PADDING)
                 .radius(theme::RADIUS)
                 .hover_background(theme::ROW_HOVER)
                 .show(|ui| {
@@ -86,7 +81,7 @@ impl View for States {
                 ui.column().gap(60.).show(|ui| {
                     ui.button("Tooltip").tooltip("Saves all files");
                     ui.button("Card");
-                    ui.popup(&self.card, rxui_slice::Place::default(), |_, ui| {
+                    ui.popup(&self.card, |_, ui| {
                         ui.label("Above the content")
                             .padding(10.)
                             .radius(theme::RADIUS)

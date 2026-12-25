@@ -1,8 +1,8 @@
 //! Findings of two reviews, each with the program that showed it.
 use super::{Test, docking::Desk, logged};
 use crate::{
-    Command, Cx, Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View,
-    follow::repeat_numbers, key::KeyId, refs::request_count, scene::Paint, siblings::STEPS,
+    Command, Cx, Entity, ListValue, Listener, Movable, SendError, TestUi, Ui, Value, View,
+    follow::repeat_numbers, key::KeyId, refs::request_count, scene::Color, siblings::STEPS,
 };
 use std::{
     cell::RefCell,
@@ -47,7 +47,7 @@ impl View for Plain {
     }
 }
 fn plain() -> Entity<Plain> {
-    let rows = ListValue::new([10, 20]);
+    let rows = ListValue::from([10, 20]);
     Entity::new(Plain { n: 1, rows })
 }
 fn set(view: &Entity<Plain>, n: u32) {
@@ -171,7 +171,7 @@ fn a_plain_field_that_a_row_captured_is_reported() {
         }
     }
     logged();
-    let mut t = TestUi::new(Units("V", ListValue::new([1, 2])), [300., 200.]);
+    let mut t = TestUi::new(Units("V", ListValue::from([1, 2])), [300., 200.]);
     t.update(|this, _| this.1.push(3));
     assert_eq!(t.warnings(), []);
     t.update(|this, cx| {
@@ -266,11 +266,11 @@ fn the_function_of_a_sender_ends_with_its_last_clone_or_when_it_is_closed() {
 }
 #[test]
 fn a_handler_of_a_view_does_not_keep_it() {
-    type Kept = Rc<RefCell<Option<Handler<u32>>>>;
+    type Kept = Rc<RefCell<Option<Listener<u32>>>>;
     struct Keeps(Kept, #[expect(dead_code, reason = "counts handles")] Rc<()>);
     impl View for Keeps {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            *self.0.borrow_mut() = Some(ui.handler(|_, _, _| ()));
+            *self.0.borrow_mut() = Some(ui.listener(|_, _, _| ()));
         }
     }
     let (kept, guard) = (Rc::default(), Rc::new(()));
@@ -360,7 +360,7 @@ fn rows_get_new_fixed_text_next_to_a_binding() {
                 ui.each(&this.0, move |ui| {
                     ui.label(format!("width {n}")).bind_width(|_, _| 50.);
                     ui.label(format!("color {n}"))
-                        .bind_color(|_, _| Paint::theme(1))
+                        .bind_color(|_, _| Color::theme(1))
                         .bind_opacity(|_, _| 0.5);
                     // The number of bindings stays the same, but not what they set.
                     match n % 2 {
@@ -372,7 +372,7 @@ fn rows_get_new_fixed_text_next_to_a_binding() {
         }
     }
     let shown = Value::new(0);
-    let table = Table(ListValue::new([7]), shown.clone());
+    let table = Table(ListValue::from([7]), shown.clone());
     let mut t = TestUi::new(table, [400., 300.]);
     for n in [0, 1, 2, 4, 5] {
         shown.set(n);

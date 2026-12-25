@@ -2,7 +2,7 @@
 use super::{docking::Desk, *};
 use crate::{
     ListValue, Movable, Pose, Role, Spring, SystemState, TestUi, Ui, Value,
-    scene::{Paint, Space},
+    scene::{Color, Space},
 };
 use std::{fmt::Write as _, time::Duration};
 
@@ -28,15 +28,15 @@ impl View for Page {
                 .key("wide")
                 .width(&self.width)
                 .height(10.)
-                .background(Paint::rgba(1, 2, 3, 255));
+                .background(Color::rgba(1, 2, 3, 255));
             ui.row()
                 .key("box")
                 .width(50.)
                 .height(10.)
                 .transition(Spring::default())
                 .bind_background(|this| match this.is_on.get() {
-                    true => Paint::rgba(255, 255, 255, 255),
-                    false => Paint::theme(0),
+                    true => Color::rgba(255, 255, 255, 255),
+                    false => Color::theme(0),
                 })
                 .bind_opacity(|this| if this.is_on.get() { 1. } else { 0.5 })
                 .bind_translate(|this| [if this.is_on.get() { 40. } else { 0. }, 0.])
@@ -78,7 +78,7 @@ fn page() -> TestUi<Page> {
     let page = Page {
         fade: Value::new(1.),
         width: Value::new(10.),
-        rows: ListValue::new(0..2),
+        rows: ListValue::from_iter(0..2),
         text: Value::new("typed".into()),
         ..Page::default()
     };
@@ -201,7 +201,7 @@ fn a_transition_moves_the_picture_and_not_the_state() {
     let now = space(&mut t, e);
     assert!(now.opacity > 0.5 && now.opacity < 1., "{now:?}");
     assert!(now.offset[0] > x && now.offset[0] < x + 40., "{now:?}");
-    let Paint(gray) = color(&mut t);
+    let Color(gray) = color(&mut t);
     assert!((20..240).contains(&(gray & 255)), "{gray:x}");
     // The element is at its new place for the pointer.
     let place = t.find("in").rect;
@@ -209,7 +209,7 @@ fn a_transition_moves_the_picture_and_not_the_state() {
     run(&mut t, 60);
     let now = space(&mut t, e);
     assert_eq!((now.opacity, now.offset[0]), (1., x + 40.));
-    assert_eq!(color(&mut t), Paint::rgba(255, 255, 255, 255));
+    assert_eq!(color(&mut t), Color::rgba(255, 255, 255, 255));
     assert!(is_idle(&mut t));
     // A disabled element becomes paler with the same transition.
     t.update(|p, _| p.is_off.set(true));

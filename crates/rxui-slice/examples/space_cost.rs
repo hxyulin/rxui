@@ -26,7 +26,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, instructions},
     };
-    use rxui_slice::{Align, Entity, ListValue, Ui, Value, View, Window, scene::Paint};
+    use rxui_slice::{Align, Entity, ListValue, Ui, Value, View, Window, scene::Color};
 
     const SIZE: [u32; 2] = [900, 520];
     struct Item {
@@ -34,7 +34,7 @@ mod measure {
         on: Value<bool>,
     }
     fn items(count: usize) -> ListValue<Item> {
-        ListValue::new((0..count).map(|i| Item {
+        ListValue::from_iter((0..count).map(|i| Item {
             name: format!("row {i}"),
             on: Value::new(i % 3 == 0),
         }))
@@ -64,7 +64,7 @@ mod measure {
                         ui.block()
                             .width(10.)
                             .height(10.)
-                            .background(Paint::rgba(9, 99, 9, 255));
+                            .background(Color::rgba(9, 99, 9, 255));
                     });
                     ui.label("fades").opacity(&self.fade);
                     ui.list(&self.few, 20., |ui| {

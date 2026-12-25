@@ -46,7 +46,7 @@ impl View for Page {
 fn page() -> TestUi<Page> {
     let page = Page {
         address: Value::new("12 main road".into()),
-        lines: ListValue::new(["first line".to_owned(), "second line".to_owned()]),
+        lines: ListValue::from(["first line".to_owned(), "second line".to_owned()]),
         ..Page::default()
     };
     TestUi::new(page, [400., 300.])

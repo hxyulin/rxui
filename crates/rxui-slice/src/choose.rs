@@ -7,8 +7,8 @@ use crate::{
     input::Named,
     list::{RowId, Step},
     record::{NO_PARENT, Node, Target},
-    scene::Paint,
-    selection::{Choice, RowSelection, Seen},
+    scene::Color,
+    selection::{AnySelection, Choice, Seen},
     theme,
     tree::{Kind, NONE, flag},
     view::{Element, Ui, kinds},
@@ -57,7 +57,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::List> {
     /// With a [`MultiSelection`](crate::MultiSelection), Shift chooses all rows from the last
     /// chosen one. Command on a Mac, or Control, with a click or Space adds or releases a row, and
     /// with the arrow keys moves without choosing. Command or Control with A chooses all rows.
-    pub fn selection(mut self, selection: &impl RowSelection) -> Self {
+    pub fn selection(mut self, selection: &impl AnySelection) -> Self {
         let choice = selection.choice();
         let node = self.node();
         let look = &mut node.style.look;
@@ -144,9 +144,9 @@ impl Window {
             let mut style = *self.tree.named_style(e);
             (style.look.background, style.look.hover_background) = match is_chosen {
                 true if self.focused() == Some(each.me.element) => {
-                    (theme::ROW_SELECTED, Paint::NONE)
+                    (theme::ROW_SELECTED, Color::NONE)
                 }
-                true => (theme::ROW_SELECTED_INACTIVE, Paint::NONE),
+                true => (theme::ROW_SELECTED_INACTIVE, Color::NONE),
                 false => (own.background, own.hover_background),
             };
             self.tree.set_style(e, &style);

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     Clipboard, ElementRef, Entity, Key, KeyEvent, Modifiers, PointerButton, Ui, Value, View,
-    scene::Paint, tree::Kind,
+    scene::Color, tree::Kind,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -339,7 +339,7 @@ fn random_edits_agree_with_a_simple_model() {
             ui.when(
                 |this| this.2.get(),
                 |_, ui| {
-                    ui.block().height(10.).background(Paint::theme(1));
+                    ui.block().height(10.).background(Color::theme(1));
                 },
             );
             ui.scroll().height(100.).show(|ui| {

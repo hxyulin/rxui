@@ -5,8 +5,8 @@ use crate::{
     canvas::Canvas,
     each::Each,
     follow::{self, Follower, Track, touched},
-    record::{Bound, Content, NO_PARENT, Node, Setting, Site, found_mistake},
-    scene::Paint,
+    record::{Bound, NO_PARENT, Node, NodeContent, Setting, Site, found_mistake},
+    scene::Color,
     tree::{NONE, What},
     window::Window,
     words::Out,
@@ -121,7 +121,7 @@ impl Window {
         let shown = self.tree.scene.data.iter();
         let shown = shown.filter(|i| i.space_kind >> 24 != Kind::Empty as u32);
         let used = shown.flat_map(|i| [i.color, i.border_color]);
-        for at in used.filter_map(Paint::theme_index) {
+        for at in used.filter_map(Color::theme_index) {
             if at as usize >= count && MISSING.with_borrow_mut(|m| m.insert(at)) {
                 let name = match theme::COLORS.len() <= at as usize && at >= theme::RESERVED {
                     true => format!("`theme::own_color({})`", at - theme::RESERVED),
@@ -278,7 +278,8 @@ impl Window {
     /// Compares the functions of new templates with the rows, which still have the old ones.
     fn check_captured(&self, parent: u32, nodes: &[Node], found: &mut Vec<(Site, &'static str)>) {
         for (e, node) in self.pairs(parent, nodes) {
-            let (Some(Content::Each(new, rows)), Some(each)) = (&node.content, self.tree.each(e))
+            let (Some(NodeContent::Each(new, rows)), Some(each)) =
+                (&node.content, self.tree.each(e))
             else {
                 continue;
             };
@@ -364,7 +365,7 @@ impl Window {
             }
             let extra = self.tree.extra(e);
             let same_rows = match (&node.content, self.tree.each(e)) {
-                (Some(Content::Each(new, _)), Some(each)) => {
+                (Some(NodeContent::Each(new, _)), Some(each)) => {
                     new.len() == each.nodes.len()
                         && new
                             .iter()

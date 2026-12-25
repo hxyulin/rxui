@@ -11,7 +11,7 @@ mod usage;
 use forms::{SplitPosition, checkbox, select, split_row};
 use rxui_slice::{
     Align, Entity, FixedText, ListValue, PointerButton, RowUi, Ui, Value, View, Window,
-    scene::Paint,
+    scene::Color,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -136,8 +136,8 @@ fn template(ui: Row<'_, '_>) {
                     .border(1.)
                     .radius(3.)
                     .bind_background(|_, item| match item.on.get() {
-                        true => Paint::rgba(70, 120, 220, 255),
-                        false => Paint::NONE,
+                        true => Color::rgba(70, 120, 220, 255),
+                        false => Color::NONE,
                     })
                     .show(|ui| {
                         ui.label("✓")
@@ -145,9 +145,9 @@ fn template(ui: Row<'_, '_>) {
                             .align_self(Align::Center, Align::Center)
                             .bind_color(|_, item| {
                                 if item.on.get() {
-                                    Paint::rgba(230, 232, 238, 255)
+                                    Color::rgba(230, 232, 238, 255)
                                 } else {
-                                    Paint::NONE
+                                    Color::NONE
                                 }
                             });
                     });
@@ -165,7 +165,7 @@ fn faded(ui: Row<'_, '_>) {
     });
 }
 fn rows(name: &str, count: usize, is_virtual: bool, fill: fn(Row<'_, '_>)) {
-    let rows = ListValue::new((0..count).map(|i| Item {
+    let rows = ListValue::from_iter((0..count).map(|i| Item {
         name: format!("row {i}"),
         on: Value::new(false),
     }));

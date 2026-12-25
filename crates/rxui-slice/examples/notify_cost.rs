@@ -14,7 +14,7 @@ enum Kind {
     /// Each label is a function of the view.
     Functions,
     /// Each label follows a value of its own.
-    Values,
+    Sources,
     /// One list, whose rows have two functions of the view.
     Rows,
 }
@@ -38,7 +38,7 @@ impl View for Page {
                     ui.text(move |this, out| write!(out, "{}", shows(this)))
                         .width(60.);
                 }
-                Kind::Values => drop(ui.label(cell).width(60.)),
+                Kind::Sources => drop(ui.label(cell).width(60.)),
                 Kind::Rows => {}
             }
         }
@@ -68,7 +68,7 @@ fn page(name: &str, kind: Kind, count: usize) {
     let page = Entity::new(Page {
         kind,
         cells: (0..cells).map(|i| Value::new(i as u32)).collect(),
-        rows: ListValue::new(0..rows as u32),
+        rows: ListValue::from_iter(0..rows as u32),
         plain: 0,
         counter: counter.clone(),
     });
@@ -109,7 +109,7 @@ fn main() {
     println!("{:<35}{:>12}{:>14}", "elements", "the page", "a small view");
     for count in [400, 10_000] {
         page("functions of the view", Kind::Functions, count);
-        page("values", Kind::Values, count);
+        page("values", Kind::Sources, count);
         page("rows with two functions", Kind::Rows, count);
     }
 }

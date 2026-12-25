@@ -4,7 +4,7 @@ use super::{
     images::{Face, Pen},
     shaped,
 };
-use crate::text::{CaretLine, Fit, FontFamily, RichText, Span, TextPart, TextStyle};
+use crate::text::{CaretLine, Fit, FontFamily, FontStyle, RichText, Span, TextPart};
 use rustc_hash::FxBuildHasher;
 use std::{borrow::Cow, hash::BuildHasher, ops::Range};
 
@@ -23,8 +23,8 @@ pub(super) struct Shaped {
 }
 
 /// The style of the letters of a span.
-fn style_of(style: &TextStyle, span: &Span) -> TextStyle {
-    TextStyle {
+fn style_of(style: &FontStyle, span: &Span) -> FontStyle {
+    FontStyle {
         weight: match span.is_bold() {
             true => style.weight.max(BOLD),
             false => style.weight,
@@ -53,7 +53,7 @@ fn in_one_line<'a>(text: &'a str, spans: &'a [Span]) -> (Cow<'a, str>, Cow<'a, [
 }
 
 impl Engine {
-    fn shape_rich(&mut self, text: &str, spans: &[Span], style: &TextStyle) -> u64 {
+    fn shape_rich(&mut self, text: &str, spans: &[Span], style: &FontStyle) -> u64 {
         let request = super::request(style);
         let fonts: Box<[(usize, u32)]> = spans.iter().map(|s| (s.end(), s.font())).collect();
         let key = FxBuildHasher.hash_one((text, &fonts, request));
@@ -220,7 +220,7 @@ impl Engine {
         &mut self,
         text: &str,
         spans: &[Span],
-        style: &TextStyle,
+        style: &FontStyle,
         width: f32,
     ) -> Option<(String, Vec<Span>)> {
         let key = self.shape_rich(text, spans, style);
@@ -235,7 +235,7 @@ impl Engine {
             true => style.weight.max(BOLD),
             false => style.weight,
         };
-        let room = width - self.natural_width("…", &TextStyle { weight, ..*style });
+        let room = width - self.natural_width("…", &FontStyle { weight, ..*style });
         if room < 0. {
             return Some(Default::default());
         }

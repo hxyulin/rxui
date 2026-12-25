@@ -49,7 +49,7 @@ impl Deep {
         Self {
             kind,
             depth: Value::new(depth),
-            rows: ListValue::new([1]),
+            rows: ListValue::from([1]),
         }
     }
 }

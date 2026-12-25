@@ -1,17 +1,17 @@
 //! A line chart and a HUD that are drawn with `ui.canvas`.
 #![allow(dead_code, reason = "not every user needs all of it")]
 use rxui_slice::{
-    Align, Canvas, Lettering, Plot, Series, Stroke, Transform, Ui, Value, View, scene::Paint,
+    Align, Canvas, Plot, Series, Stroke, TextStyle, Transform, Ui, Value, View, scene::Color,
 };
 use std::f32::consts::PI;
 
-const TEXT: Paint = Paint::rgba(150, 158, 170, 255);
-const LINES: [Paint; 4] = [
-    Paint::rgba(91, 160, 255, 255),
-    Paint::rgba(255, 159, 67, 255),
-    Paint::rgba(72, 199, 142, 255),
+const TEXT: Color = Color::rgba(150, 158, 170, 255);
+const LINES: [Color; 4] = [
+    Color::rgba(91, 160, 255, 255),
+    Color::rgba(255, 159, 67, 255),
+    Color::rgba(72, 199, 142, 255),
     // The joins must not show.
-    Paint::rgba(240, 98, 146, 130),
+    Color::rgba(240, 98, 146, 130),
 ];
 
 /// Four lines above a grid with numbers.
@@ -48,8 +48,8 @@ impl Chart {
         let high = self.high.get();
         for i in 0..=5 {
             let y = (top + h * i as f32 / 5.).round();
-            c.rect([left, y, w, 1.], 0., Paint::rgba(52, 56, 64, 255));
-            let style = Lettering::new(11., TEXT).align(Align::End, Align::Center);
+            c.fill_rect([left, y, w, 1.], 0., Color::rgba(52, 56, 64, 255));
+            let style = TextStyle::new(11., TEXT).align(Align::End, Align::Center);
             let value = high * (1. - i as f32 / 5.);
             c.text([left - 6., y], format_args!("{value:.0}"), style.tabular());
         }
@@ -57,7 +57,7 @@ impl Chart {
             let x = left + w * i as f32 / 8.;
             let from = [x, top + h];
             c.line(from, [x, from[1] + 4.], Stroke::new(1., TEXT).flat());
-            let style = Lettering::new(11., TEXT).align(Align::Center, Align::Start);
+            let style = TextStyle::new(11., TEXT).align(Align::Center, Align::Start);
             c.text([x, from[1] + 6.], i * 250, style);
         }
         let plot = Plot::new(area, 0. ..high).jump(self.jump);
@@ -70,12 +70,12 @@ impl View for Chart {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.stack()
             .padding(20.)
-            .background(Paint::rgba(16, 18, 23, 255))
+            .background(Color::rgba(16, 18, 23, 255))
             .show(|ui| {
                 ui.stack()
                     .padding(8.)
                     .radius(8.)
-                    .background(Paint::rgba(28, 31, 38, 255))
+                    .background(Color::rgba(28, 31, 38, 255))
                     .show(|ui| {
                         ui.canvas(Self::draw);
                     });
@@ -106,34 +106,34 @@ impl Hud {
     }
     fn sight(&self, c: &mut Canvas) {
         let [w, h] = c.size();
-        let dark = Paint::rgba(0, 0, 0, 150);
-        let light = Paint::rgba(235, 240, 245, 255);
-        c.with(Transform::offset(w / 2., h / 2.), |c| {
+        let dark = Color::rgba(0, 0, 0, 150);
+        let light = Color::rgba(235, 240, 245, 255);
+        c.transformed(Transform::offset([w / 2., h / 2.]), |c| {
             for stroke in [Stroke::new(5., dark), Stroke::new(2., light)] {
                 for side in 0..4 {
-                    c.with(Transform::rotation(side as f32 * PI / 2.), |c| {
+                    c.transformed(Transform::rotation(side as f32 * PI / 2.), |c| {
                         c.line([10., 0.], [24., 0.], stroke);
                     });
                 }
             }
-            c.disk([0.; 2], 3.5, dark);
-            c.disk([0.; 2], 2., light);
+            c.fill_circle([0.; 2], 3.5, dark);
+            c.fill_circle([0.; 2], 2., light);
             let (start, sweep) = (140f32.to_radians(), 80f32.to_radians());
             let all = start..start + sweep;
             c.arc([0.; 2], 96., all.clone(), Stroke::new(8., dark));
-            let gray = Stroke::new(4., Paint::rgba(150, 155, 165, 120));
+            let gray = Stroke::new(4., Color::rgba(150, 155, 165, 120));
             c.arc([0.; 2], 96., all, gray);
             let hot = start..start + sweep * self.heat.get();
-            let amber = Stroke::new(4., Paint::rgba(255, 180, 50, 255));
+            let amber = Stroke::new(4., Color::rgba(255, 180, 50, 255));
             c.arc([0.; 2], 96., hot, amber);
         });
     }
     fn compass(&self, c: &mut Canvas) {
         let [w, h] = c.size();
-        let line = Paint::rgba(120, 220, 160, 255);
-        c.with(Transform::offset(w - 90., h / 2.), |c| {
+        let line = Color::rgba(120, 220, 160, 255);
+        c.transformed(Transform::offset([w - 90., h / 2.]), |c| {
             c.circle([0.; 2], 60., Stroke::new(1.5, line));
-            c.with(Transform::rotation(self.yaw.get()), |c| {
+            c.transformed(Transform::rotation(self.yaw.get()), |c| {
                 for tick in 0..36 {
                     let angle = tick as f32 * PI / 18.;
                     let (inner, width) = if tick % 9 == 0 { (44., 2.5) } else { (52., 1.) };
@@ -142,17 +142,18 @@ impl Hud {
                     c.line(ends[0], ends[1], Stroke::new(width, line).flat());
                 }
                 let needle = [[34., 0.], [-14., 12.], [-6., 0.], [-14., -12.]];
-                let edge = Stroke::new(1.5, Paint::rgba(255, 255, 255, 255));
-                c.polygon(&needle, Paint::rgba(40, 140, 90, 200), Some(edge));
+                let edge = Stroke::new(1.5, Color::rgba(255, 255, 255, 255));
+                c.fill_polygon(&needle, Color::rgba(40, 140, 90, 200));
+                c.polygon(&needle, edge);
             });
         });
     }
     fn map(&self, c: &mut Canvas) {
         let [_, h] = c.size();
-        c.with(
-            Transform::offset(20., h - 180.) * Transform::scale(1.6),
+        c.transformed(
+            Transform::offset([20., h - 180.]) * Transform::scale(1.6),
             |c| {
-                let edge = Stroke::new(1.5, Paint::rgba(200, 210, 220, 180));
+                let edge = Stroke::new(1.5, Color::rgba(200, 210, 220, 180));
                 let field = [
                     [0., 10.],
                     [10., 0.],
@@ -161,20 +162,21 @@ impl Hud {
                     [100., 90.],
                     [0., 90.],
                 ];
-                c.polygon(&field, Paint::rgba(30, 40, 52, 170), Some(edge));
+                c.fill_polygon(&field, Color::rgba(30, 40, 52, 170));
+                c.polygon(&field, edge);
                 let wall = [[20., 70.], [40., 45.], [55., 60.], [80., 30.]];
-                c.polyline(&wall, Stroke::new(5., Paint::rgba(255, 255, 255, 90)));
+                c.polyline(&wall, Stroke::new(5., Color::rgba(255, 255, 255, 90)));
                 for (i, at) in [[25., 25.], [62., 48.], [80., 72.]].into_iter().enumerate() {
                     let color = [LINES[0], LINES[1], LINES[2]][i];
                     c.target(i as u32, |c| {
-                        c.disk(at, 8., Paint::rgba(20, 24, 30, 255));
+                        c.fill_circle(at, 8., Color::rgba(20, 24, 30, 255));
                         c.circle(at, 8., Stroke::new(1.5, color));
                     });
-                    let style = Lettering::new(9., color).align(Align::Center, Align::Center);
-                    c.text(at, i + 1, style.weight(700));
+                    let style = TextStyle::new(9., color).align(Align::Center, Align::Center);
+                    c.text(at, i + 1, style.font_weight(700));
                     let turn = Transform::rotation(i as f32 * 0.9 + self.yaw.get());
-                    c.with(Transform::offset(at[0], at[1]) * turn, |c| {
-                        c.rect([9., -3., 5., 6.], 0., color);
+                    c.transformed(Transform::offset([at[0], at[1]]) * turn, |c| {
+                        c.fill_rect([9., -3., 5., 6.], 0., color);
                     });
                 }
             },

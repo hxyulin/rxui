@@ -2,7 +2,7 @@
 //! move, also to another window. It only uses what every application can use.
 #![allow(dead_code, reason = "each user of this file needs another part")]
 use rxui_slice::{
-    Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, scene::Paint, theme,
+    Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, scene::Color, theme,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -439,7 +439,7 @@ impl DockArea {
                     let visible = visible.clone();
                     let color = move |_: &Self| match visible.with(|v| v.as_ref() == Some(&name)) {
                         true => theme::ROW_SELECTED,
-                        false => Paint::NONE,
+                        false => Color::NONE,
                     };
                     let name = panel.clone();
                     ui.button(title)

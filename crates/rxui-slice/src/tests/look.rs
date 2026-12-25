@@ -1,9 +1,9 @@
 //! Themes and densities.
 use super::{Test, layout::Random, logged};
 use crate::{
-    ColorScheme, Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, Place, PointerButton,
+    ColorScheme, Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, PointerButton,
     ScrollBars, Selection, Shadow, Size, SystemState, TestUi, TextRole, Theme, ThemeMode, Themes,
-    Ui, Value, View, WindowOptions, scene::Paint, settings, theme, tree::Kind,
+    Ui, Value, View, WindowOptions, scene::Color, settings, theme, tree::Kind,
 };
 use std::cell::Cell;
 
@@ -12,7 +12,7 @@ fn themes() -> Themes {
     let light = Theme::light()
         .with_size(theme::BODY, 15.)
         .with_size(theme::ROW_HEIGHT, 31.)
-        .own_colors([Paint::rgb(0x112233)]);
+        .own_colors([Color::hex(0x112233)]);
     Themes {
         light,
         dark: Theme::dark().own_colors([theme::ACCENT]),
@@ -85,10 +85,10 @@ impl View for Page {
                 });
                 ui.canvas(|_, canvas| {
                     let size = canvas.theme().size(theme::BODY);
-                    canvas.rect([0., 0., size, 5.], 0., theme::DANGER);
+                    canvas.fill_rect([0., 0., size, 5.], 0., theme::DANGER);
                 })
                 .height(8.);
-                ui.popup(&self.popup, Place::default(), |this, ui| {
+                ui.popup(&self.popup, |this, ui| {
                     ui.label(&this.title).padding(theme::INPUT_PADDING);
                     ui.button("in the popup");
                 });
@@ -112,7 +112,7 @@ fn unchecked() -> Test<Page> {
 fn page() -> Test<Page> {
     let inner = Entity::new(Inner(Value::new("inner".into())));
     Test::new(Page {
-        rows: ListValue::new(0..200),
+        rows: ListValue::from_iter(0..200),
         title: Value::new("title".into()),
         height: Value::new(theme::CONTROL_HEIGHT),
         open: Value::new(true),
@@ -320,11 +320,11 @@ struct Broken {
 impl View for Broken {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let n = self.number.get();
-        let shadow = Shadow::new(theme::DANGER).offset(n, n).blur(n).spread(n);
+        let shadow = Shadow::new(theme::DANGER).offset([n, n]).blur(n).spread(n);
         ui.column()
             .gap(n)
             .padding(n)
-            .margins([n; 4])
+            .margin(n)
             .shadow(shadow)
             .show(|ui| {
                 ui.label("a")
@@ -360,7 +360,7 @@ impl View for Broken {
                     .bind_translate(|this| [this.number.get(); 2])
                     .bind_offset(|this| [this.number.get(); 2]);
                 ui.label("g").bind_width_fraction(|this| this.number.get());
-                ui.fit([n; 2]);
+                ui.scaled([n; 2]);
             });
     }
 }
@@ -418,7 +418,7 @@ impl View for Chosen {
 #[test]
 fn a_chosen_row_shows_whether_its_list_has_the_focus() {
     let view = Chosen {
-        rows: ListValue::new(0..50),
+        rows: ListValue::from_iter(0..50),
         selection: Selection::new(),
     };
     view.selection.select(&view.rows.get(1).unwrap());
@@ -429,7 +429,7 @@ fn a_chosen_row_shows_whether_its_list_has_the_focus() {
     let look = |t: &Test<Chosen>| {
         let shown = t.screen.shown();
         let row = |color| shown.iter().position(|s| s.color == color);
-        let ring = |s: &super::Shown| s.kind == 1 && s.color == Paint::NONE && s.rect == list;
+        let ring = |s: &super::Shown| s.kind == 1 && s.color == Color::NONE && s.rect == list;
         (
             row(theme::ROW_SELECTED),
             row(theme::ROW_SELECTED_INACTIVE),

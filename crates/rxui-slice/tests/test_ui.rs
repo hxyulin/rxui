@@ -1,8 +1,8 @@
 //! `TestUi` as an application uses it.
 use rxui_slice::{
-    Cursor, ElementRef, Entity, Find, Key, KeyCode, ListValue, Movable, Place, PointerLock,
-    RawKeyEvent, Role, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowId,
-    engine::Engine, scene::Paint, unlock_pointer,
+    Cursor, ElementRef, Entity, Find, Key, KeyCode, ListValue, Movable, PointerLock, RawKeyEvent,
+    Role, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowId, engine::Engine,
+    scene::Color, unlock_pointer,
 };
 use std::{fmt::Write, panic::catch_unwind, time::Duration};
 
@@ -17,7 +17,7 @@ struct Names {
 impl Names {
     fn new() -> Self {
         Self {
-            names: ListValue::new((0..40).map(|i| format!("name {i}"))),
+            names: ListValue::from_iter((0..40).map(|i| format!("name {i}"))),
             text: Value::default(),
             menu: Value::new(false),
             covered: Value::new(false),
@@ -49,7 +49,7 @@ impl View for Names {
                                 this.names.insert(0, name);
                             });
                         ui.button("More").on_click(|this, _| this.menu.set(true));
-                        ui.popup(&self.menu, Place::default(), |_, ui| {
+                        ui.popup(&self.menu, |_, ui| {
                             ui.button("Add").on_click(|this, _| this.menu.set(false));
                         });
                     });
@@ -57,12 +57,12 @@ impl View for Names {
                         ui.text(|_, name, out| out.push(name));
                     })
                     .height(100.);
-                    ui.label("quiet").opacity(0.5).color(Paint::theme(3));
+                    ui.label("quiet").opacity(0.5).color(Color::theme(3));
                 });
             ui.when(
                 |this| this.covered.get(),
                 |_, ui| {
-                    ui.block().background(Paint::theme(1));
+                    ui.block().background(Color::theme(1));
                 },
             );
         });
@@ -88,7 +88,7 @@ fn it_finds_what_is_visible() {
     assert_eq!((&*input.text, &*input.placeholder), ("", "New name"));
     assert!(t.find(Find::key("add")).is_disabled);
     assert_eq!(t.find("quiet").opacity, 0.5);
-    assert_eq!(t.find("quiet").color, Paint::theme(3));
+    assert_eq!(t.find("quiet").color, Color::theme(3));
     assert!(t.has("name 0") && t.has(Role::List) && !t.has("name 9"));
     assert_eq!(
         t.find_all(Find::containing("name").inside(Role::List))
@@ -190,7 +190,7 @@ impl View for Panel {
                 });
             })
             .on_raw_key(|this, e, _| {
-                let way = if e.pressed { "down" } else { "up" };
+                let way = if e.is_pressed { "down" } else { "up" };
                 this.heard.update(|heard| *heard += way);
             })
             .show(|ui| {

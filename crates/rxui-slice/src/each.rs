@@ -11,7 +11,7 @@ use crate::{
     list::{Row, RowId, Step},
     record::{Fill, Node, Run, Setting, Site, Target},
     rows::{Pull, Shown, outward},
-    scene::Paint,
+    scene::Color,
     selection::{Choice, Seen},
     style::Size,
     view::Ui,
@@ -82,7 +82,7 @@ pub(crate) type RowFill<V, T> = Box<dyn Fn(&V, &Row<T>, &mut Ui<'_, V>)>;
 pub(crate) enum RowBind<V, T> {
     Text(RowText<V, T>),
     Number(RowGet<V, T, f32>, fn(f32) -> Setting),
-    Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
+    Color(RowGet<V, T, Color>, fn(Color) -> Setting),
     Size(RowGet<V, T, Size>, fn(Size) -> Setting),
     Icon(RowGet<V, T, Option<Icon>>, fn(Option<Icon>) -> Setting),
     Bool(RowGet<V, T, bool>, fn(bool) -> Setting),
@@ -375,7 +375,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
                 Setting::Text
             }
             RowBind::Number(f, make) => make(f(view, row)),
-            RowBind::Paint(f, make) => make(f(view, row)),
+            RowBind::Color(f, make) => make(f(view, row)),
             RowBind::Size(f, make) => make(f(view, row)),
             RowBind::Icon(f, make) => make(f(view, row)),
             RowBind::Bool(f, make) => make(f(view, row)),
@@ -457,7 +457,7 @@ pub(crate) struct Template {
     pub binds: Vec<PartBind>,
     /// Number of the first binding in the [`RowSet`].
     pub first_bind: u16,
-    pub listeners: Vec<(u32, crate::record::Listener)>,
+    pub listeners: Vec<(u32, crate::record::NodeListener)>,
     /// Records of rows that are gone. Their elements are still reserved.
     pub free: Vec<u32>,
 }

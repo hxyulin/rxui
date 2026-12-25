@@ -3,7 +3,7 @@
 //! A run first fills a [`Recorder`]. Only then the elements are compared and changed. So a panic
 //! in the middle of a run leaves everything as it was.
 use crate::{
-    access::Access,
+    access::{Access, Checked},
     animation::Motion,
     each::RowSet,
     edit::InputSpec,
@@ -14,9 +14,8 @@ use crate::{
     movable::Movable,
     popup::PopupSpec,
     refs::ElementRef,
-    scene::Paint,
+    scene::Color,
     scroll::AreaSpec,
-    seal::Sealed,
     style::{Look, Size, Style},
     theme::Theme,
     tree::Kind,
@@ -106,9 +105,9 @@ pub enum Setting {
     Height(Size),
     WidthFraction(f32),
     HeightFraction(f32),
-    Background(Paint),
-    Color(Paint),
-    BorderColor(Paint),
+    Background(Color),
+    Color(Color),
+    BorderColor(Color),
     Opacity(f32),
     Translate([f32; 2]),
     Offset([f32; 2]),
@@ -238,7 +237,7 @@ pub(crate) enum Call {
     Row(u16),
 }
 #[derive(Clone)]
-pub(crate) struct Listener {
+pub(crate) struct NodeListener {
     pub on: On,
     pub capture: bool,
     /// Written inside of a control, so a click that it gets ends there.
@@ -254,7 +253,7 @@ pub(crate) struct Shows {
     pub owner: u32,
 }
 #[derive(Clone)]
-pub(crate) enum Content {
+pub(crate) enum NodeContent {
     /// A view. It runs once, and what it reads does not matter.
     Build(Fill),
     Part(Fill),
@@ -286,15 +285,14 @@ pub(crate) struct Node {
     pub style: Style,
     pub text: Words,
     pub binds: Vec<(Bound, Site, Target)>,
-    pub listeners: Vec<Listener>,
-    pub content: Option<Content>,
+    pub listeners: Vec<NodeListener>,
+    pub content: Option<NodeContent>,
     pub references: Option<Box<References>>,
     pub own: Option<Box<OwnSpec>>,
     pub access: Option<Rc<Access>>,
     pub site: Site,
 }
 impl Node {
-    /// Drops the functions for a property that gets another one, or a fixed value.
     /// Reports a look that cannot be drawn as it was written.
     #[cfg(debug_assertions)]
     pub fn check_look(&self) {
@@ -305,6 +303,7 @@ impl Node {
             );
         }
     }
+    /// Drops the functions for a property that gets another one, or a fixed value.
     pub fn unbind(&mut self, target: Target) {
         if !self.binds.is_empty() {
             // Those of a row are numbered.
@@ -501,7 +500,7 @@ impl Recorder {
     /// The last element with the same parent that shows something here, or else the parent.
     pub(crate) fn node_before(&self) -> Option<usize> {
         let is_before =
-            |n: &Node| n.parent == self.parent && !matches!(n.content, Some(Content::Popup(_)));
+            |n: &Node| n.parent == self.parent && !matches!(n.content, Some(NodeContent::Popup(_)));
         let before = self.nodes.iter().rposition(is_before);
         before.or((self.parent != NO_PARENT).then_some(self.parent as usize))
     }
@@ -610,166 +609,173 @@ impl Recorder {
     }
 }
 
-/// A part of an application that a control shows. It runs with the view that made it.
+/// Elements of an application that a control shows, from [`Ui::content`](crate::Ui::content). They
+/// belong to the view that made them.
 #[derive(Clone)]
-pub struct Slot(pub(crate) Fill);
+pub struct Content(pub(crate) Fill);
 
-/// A fixed property, or one that follows something.
-pub enum Prop<T> {
+/// A property that a control stores and passes on: `slider.width(impl Into<Prop<f32>>)`.
+///
+/// A builder takes the same for each property: a fixed value, a [`Value`] or a [`Derived`]. Values can
+/// be borrowed or moved. For a function of the view, use the `bind_` methods, such as
+/// [`bind_width`](crate::Element::bind_width).
+///
+/// ```
+/// use rxui_slice::{Color, Prop, Value};
+/// struct Lamp { color: Prop<Color> }
+/// fn lamp(color: impl Into<Prop<Color>>) -> Lamp {
+///     Lamp { color: color.into() }
+/// }
+/// let color = Value::new(Color::hex(0xff8800));
+/// lamp(&color);
+/// lamp(Color::NONE);
+/// ```
+pub struct Prop<T>(pub(crate) PropOf<T>);
+pub(crate) enum PropOf<T> {
     /// Never changes.
     Fixed(T),
     /// Runs again when a value that it reads changes.
     Bound(Rc<dyn Fn() -> T>),
 }
+impl<T: Clone> Clone for Prop<T> {
+    fn clone(&self) -> Self {
+        Self(match &self.0 {
+            PropOf::Fixed(value) => PropOf::Fixed(value.clone()),
+            PropOf::Bound(f) => PropOf::Bound(f.clone()),
+        })
+    }
+}
 impl<T: fmt::Debug> fmt::Debug for Prop<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Fixed(value) => f.debug_tuple("Fixed").field(value).finish(),
-            Self::Bound(_) => f.write_str("Bound"),
+        match &self.0 {
+            PropOf::Fixed(value) => f.debug_tuple("Prop").field(value).finish(),
+            PropOf::Bound(_) => f.write_str("Prop(..)"),
         }
     }
 }
-/// What a builder accepts for a property: a fixed value, a [`Value`] or a [`Derived`]. Values can be
-/// borrowed or moved. For a function of the view, use the `bind_` methods, such as
-/// [`bind_width`](crate::Element::bind_width).
-/// Only RXUI implements it.
-pub trait Property<T>: Sealed {
-    /// Converts it.
-    fn prop(self) -> Prop<T>;
-}
-/// What fills a box: a color, a value with one, or a [`Gradient`](crate::Gradient).
-pub trait Background: Sealed {
-    /// Converts it.
-    #[doc(hidden)]
-    fn fill(self) -> Filled;
-}
-#[doc(hidden)]
-#[expect(missing_debug_implementations, reason = "a function has none")]
-pub enum Filled {
-    Color(Prop<Paint>),
-    Gradient(crate::Gradient),
-}
-impl<T: Property<Paint> + Sealed> Background for T {
-    fn fill(self) -> Filled {
-        Filled::Color(self.prop())
+impl<T> Prop<T> {
+    fn bound(f: impl Fn() -> T + 'static) -> Self {
+        Self(PropOf::Bound(Rc::new(f)))
     }
 }
-impl Background for crate::Gradient {
-    fn fill(self) -> Filled {
-        Filled::Gradient(self)
+impl<T> From<T> for Prop<T> {
+    fn from(value: T) -> Self {
+        Self(PropOf::Fixed(value))
     }
 }
-macro_rules! fixed {
-    ($($t:ty),*) => {$(impl Property<$t> for $t {
-        fn prop(self) -> Prop<$t> { Prop::Fixed(self) }
-    })*};
+impl<T: Clone> From<&Prop<T>> for Prop<T> {
+    fn from(prop: &Prop<T>) -> Self {
+        prop.clone()
+    }
 }
-fixed!(f32, [f32; 2], Paint, bool, Size, Option<Icon>);
+macro_rules! followed {
+    ($($source:ident)*) => {$(
+        impl<T: Clone + 'static> From<&$source<T>> for Prop<T> {
+            fn from(value: &$source<T>) -> Self {
+                value.clone().into()
+            }
+        }
+        impl<T: Clone + 'static> From<$source<T>> for Prop<T> {
+            fn from(value: $source<T>) -> Self {
+                Self::bound(move || value.get())
+            }
+        }
+    )*};
+}
+followed!(Value Derived);
 /// Some properties also take another type that converts, such as a number for a size.
 macro_rules! converted {
     ($from:ty, $to:ty: $($source:ty)*) => {
-        impl Property<$to> for $from {
-            fn prop(self) -> Prop<$to> {
-                Prop::Fixed(self.into())
+        impl From<$from> for Prop<$to> {
+            fn from(value: $from) -> Self {
+                Self(PropOf::Fixed(value.into()))
             }
         }
-        $(impl Property<$to> for $source {
-            fn prop(self) -> Prop<$to> {
-                let value = self.clone();
-                Prop::Bound(Rc::new(move || value.get().into()))
+        $(impl From<$source> for Prop<$to> {
+            fn from(value: $source) -> Self {
+                let value = value.clone();
+                Self::bound(move || value.get().into())
             }
         })*
     };
 }
 converted!(f32, Size: &Value<f32> Value<f32> &Derived<f32> Derived<f32>);
+converted!(bool, Checked: &Value<bool> Value<bool> &Derived<bool> Derived<bool>);
 converted!(Icon, Option<Icon>: &Value<Icon> Value<Icon> &Derived<Icon> Derived<Icon>);
-impl<T: Clone + 'static> Property<T> for &Value<T> {
-    fn prop(self) -> Prop<T> {
-        let value = self.clone();
-        Prop::Bound(Rc::new(move || value.get()))
+
+/// What fills a box: what a [`Prop`] of a [`Color`] takes, or a [`Gradient`](crate::Gradient).
+#[derive(Clone, Debug)]
+pub struct Background(pub(crate) Filled);
+#[derive(Clone, Debug)]
+pub(crate) enum Filled {
+    Color(Prop<Color>),
+    Gradient(crate::Gradient),
+}
+impl From<crate::Gradient> for Background {
+    fn from(gradient: crate::Gradient) -> Self {
+        Self(Filled::Gradient(gradient))
     }
 }
-impl<T: Clone + 'static> Property<T> for &Derived<T> {
-    fn prop(self) -> Prop<T> {
-        let value = self.clone();
-        Prop::Bound(Rc::new(move || value.get()))
-    }
+macro_rules! filled {
+    ($($from:ty)*) => {$(impl From<$from> for Background {
+        fn from(color: $from) -> Self {
+            Self(Filled::Color(color.into()))
+        }
+    })*};
 }
-impl<T: Clone + 'static> Property<T> for Value<T> {
-    fn prop(self) -> Prop<T> {
-        (&self).prop()
-    }
-}
-impl<T: Clone + 'static> Property<T> for Derived<T> {
-    fn prop(self) -> Prop<T> {
-        (&self).prop()
+filled!(Color &Value<Color> Value<Color> &Derived<Color> Derived<Color> Prop<Color> &Prop<Color>);
+impl From<&Background> for Background {
+    fn from(fill: &Background) -> Self {
+        fill.clone()
     }
 }
 
-/// A text for [`IntoText`].
-pub enum TextSource {
+/// A text that a control stores and passes on: a text, formatted arguments, a [`Value`] or a
+/// [`Derived`]. Values can be borrowed or moved.
+///
+/// Labels, buttons, tooltips, names for screen readers and the title of a window take the same.
+/// [`Ui::text`](crate::Ui::text) takes a function instead.
+#[derive(Clone)]
+pub struct Text(pub(crate) TextSource);
+#[derive(Clone)]
+pub(crate) enum TextSource {
     Fixed(Words),
     Bound(Run),
 }
-/// What a label accepts: a text, formatted arguments, a [`Value`] or a [`Derived`]. Values can be
-/// borrowed or moved. [`Ui::text`](crate::Ui::text) takes a function instead.
-/// Only RXUI implements it.
-pub trait IntoText: Sealed {
-    #[doc(hidden)]
-    fn text(self) -> TextSource;
-}
-impl IntoText for &str {
-    fn text(self) -> TextSource {
-        TextSource::Fixed(Words::new(self))
-    }
-}
-impl IntoText for &String {
-    fn text(self) -> TextSource {
-        TextSource::Fixed(Words::new(self))
-    }
-}
-impl IntoText for String {
-    fn text(self) -> TextSource {
-        TextSource::Fixed(Words::new(&self))
-    }
-}
-impl IntoText for fmt::Arguments<'_> {
-    fn text(self) -> TextSource {
-        match self.as_str() {
-            Some(text) => text.text(),
-            None => self.to_string().text(),
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            TextSource::Fixed(words) => f.debug_tuple("Text").field(&words.as_str()).finish(),
+            TextSource::Bound(_) => f.write_str("Text(..)"),
         }
     }
 }
-/// The text of an input: a [`Value`] that it writes, or a text that only `on_propose` changes.
-/// Only RXUI implements it.
-pub trait InputText: Sealed {
-    #[doc(hidden)]
-    fn source(self) -> (TextSource, InputSpec);
-}
-impl InputText for &Value<String> {
-    fn source(self) -> (TextSource, InputSpec) {
-        let value = self.clone();
-        let spec = InputSpec {
-            write: Some(Rc::new(move |text| value.set(text.to_owned()))),
-            ..InputSpec::default()
-        };
-        (self.text(), spec)
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self(TextSource::Fixed(Words::new(text)))
     }
 }
-impl InputText for &Derived<String> {
-    fn source(self) -> (TextSource, InputSpec) {
-        (self.text(), InputSpec::default())
+impl From<&String> for Text {
+    fn from(text: &String) -> Self {
+        text.as_str().into()
     }
 }
-impl InputText for Value<String> {
-    fn source(self) -> (TextSource, InputSpec) {
-        (&self).source()
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        text.as_str().into()
     }
 }
-impl InputText for Derived<String> {
-    fn source(self) -> (TextSource, InputSpec) {
-        (&self).source()
+impl From<fmt::Arguments<'_>> for Text {
+    fn from(text: fmt::Arguments<'_>) -> Self {
+        match text.as_str() {
+            Some(text) => text.into(),
+            None => text.to_string().into(),
+        }
+    }
+}
+impl From<&Text> for Text {
+    fn from(text: &Text) -> Self {
+        text.clone()
     }
 }
 fn show<T: fmt::Display + 'static>(value: &T, out: &mut Out) -> Setting {
@@ -782,25 +788,19 @@ fn show<T: fmt::Display + 'static>(value: &T, out: &mut Out) -> Setting {
     write!(out, "{value}").expect("formatting a value works");
     Setting::Text
 }
-impl<T: fmt::Display + 'static> IntoText for &Value<T> {
-    fn text(self) -> TextSource {
-        let value = self.clone();
-        TextSource::Bound(Rc::new(move |out: &mut Out| value.with(|v| show(v, out))))
-    }
+macro_rules! shown {
+    ($($source:ident)*) => {$(
+        impl<T: fmt::Display + 'static> From<&$source<T>> for Text {
+            fn from(value: &$source<T>) -> Self {
+                value.clone().into()
+            }
+        }
+        impl<T: fmt::Display + 'static> From<$source<T>> for Text {
+            fn from(value: $source<T>) -> Self {
+                let run = move |out: &mut Out| value.with(|v| show(v, out));
+                Self(TextSource::Bound(Rc::new(run)))
+            }
+        }
+    )*};
 }
-impl<T: fmt::Display + 'static> IntoText for &Derived<T> {
-    fn text(self) -> TextSource {
-        let value = self.clone();
-        TextSource::Bound(Rc::new(move |out: &mut Out| value.with(|v| show(v, out))))
-    }
-}
-impl<T: fmt::Display + 'static> IntoText for Value<T> {
-    fn text(self) -> TextSource {
-        (&self).text()
-    }
-}
-impl<T: fmt::Display + 'static> IntoText for Derived<T> {
-    fn text(self) -> TextSource {
-        (&self).text()
-    }
-}
+shown!(Value Derived);

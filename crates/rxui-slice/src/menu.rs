@@ -1,6 +1,6 @@
 //! Menus of the application. macOS shows them, and their shortcuts work everywhere.
 use crate::{
-    Command, Cx, Handler,
+    Command, Cx, Listener,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     refs::in_window,
@@ -58,7 +58,7 @@ pub struct MenuItem {
     pub(crate) command: Option<Command>,
     pub(crate) is_enabled: bool,
     pub(crate) is_checked: bool,
-    pub(crate) run: Option<Handler<()>>,
+    pub(crate) run: Option<Listener<()>>,
 }
 impl fmt::Debug for MenuItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -117,9 +117,9 @@ impl MenuItem {
         self.is_checked = is_checked;
         self
     }
-    /// Runs a listener of a view, from [`Cx::handler`]. There, `cx.window()` is the window with the
+    /// Runs a listener of a view, from [`Cx::listener`]. There, `cx.window()` is the window with the
     /// focus. The item does nothing after the end of the view.
-    pub fn on_click(mut self, listener: Handler<()>) -> Self {
+    pub fn on_click(mut self, listener: Listener<()>) -> Self {
         self.run = Some(listener);
         self
     }
@@ -253,7 +253,7 @@ fn follow(menus: &MenuBar) {
                 .collect::<Vec<_>>()
         };
         let state = crate::derive(state);
-        crate::Entity::build(|cx| {
+        crate::Entity::new_with(|cx| {
             cx.on_change(&state, |(), _, _| IS_NEW.set(true));
         })
     });
@@ -333,7 +333,7 @@ impl<V: 'static> Cx<'_, V> {
     ///     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
     ///         let grid = MenuItem::command(&self.grid)
     ///             .checked(self.has_grid.get())
-    ///             .on_click(cx.handler(|this: &mut Self, (), cx| {
+    ///             .on_click(cx.listener(|this: &mut Self, (), cx| {
     ///                 this.has_grid.update(|has| *has = !*has);
     ///                 this.set_menus(cx);
     ///             }));

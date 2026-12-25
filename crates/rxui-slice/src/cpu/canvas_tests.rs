@@ -202,7 +202,7 @@ fn a_thin_series_looks_like_all_samples() {
         let mut instances = vec![Instance {
             rect: [10., 10., 280., 180.],
             shape: [left, step, 100., 1.8],
-            color: Paint::rgba(255, 255, 255, 255),
+            color: Color::rgba(255, 255, 255, 255),
             border: width,
             space_kind: Instance::pack(0, Kind::Series),
             ..Instance::default()

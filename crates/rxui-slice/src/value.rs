@@ -1,13 +1,13 @@
-//! Values that elements follow.
+//! Sources that elements follow.
 use crate::{
     animation,
     follow::{
         self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep,
     },
-    list::{DerivedList, ListValue, Row, RowId},
+    list::{DerivedList, ListValue, Row, RowId, derive_rows},
     react,
-    seal::Sealed,
+    seal::{Sealed, identity},
     selection::{MultiSelection, Selection},
     send, timer,
 };
@@ -15,6 +15,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fmt,
+    hash::Hash,
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
@@ -46,6 +47,17 @@ impl<T> Followed for Inner<T> {
 ///
 /// A clone is another handle to the same value. The value belongs to its thread; see
 /// [`Value::writer`] for others.
+///
+/// **`==` compares the handles, not the content:** two values are equal if they are clones of the same
+/// one. So a struct with values can be the item of a [dialog](crate::Ui::dialog), and a key of a map.
+/// `Rc` differs here. To compare the content, write `a.get() == b.get()`.
+///
+/// ```
+/// use rxui_slice::Value;
+/// let (a, b) = (Value::new(1), Value::new(1));
+/// assert!(a == a.clone() && a != b);
+/// assert!(a.get() == b.get());
+/// ```
 pub struct Value<T>(Rc<Inner<T>>);
 impl<T> Clone for Value<T> {
     fn clone(&self) -> Self {
@@ -56,6 +68,10 @@ impl<T: fmt::Debug> fmt::Debug for Value<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Value").field(&self.0.value).finish()
     }
+}
+identity! {
+    <T> Value<T>: |v: &Self| Rc::as_ptr(&v.0);
+    <T> Derived<T>: |v: &Self| Rc::as_ptr(&v.value.0);
 }
 impl<T: Default + 'static> Default for Value<T> {
     fn default() -> Self {
@@ -103,26 +119,11 @@ impl<T: 'static> Value<T> {
             drop(retired);
         }
     }
-    /// Changes the value in place. It counts as changed in any case. See also [`Self::modify`].
+    /// Changes the value in place. It counts as changed in any case. Only
+    /// [`Self::set`] compares.
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let _edit = Edit(&self.0.follow);
         f(&mut self.0.value.borrow_mut())
-    }
-    /// Changes the value in place, and compares it with a copy of the old one. Its followers run
-    /// only if it differs. [`Self::update`] needs no copy, but always counts as a change.
-    pub fn modify<R>(&self, f: impl FnOnce(&mut T) -> R) -> R
-    where
-        T: Clone + PartialEq,
-    {
-        let old;
-        let edit = Edit(&self.0.follow);
-        let mut value = self.0.value.borrow_mut();
-        old = value.clone();
-        let result = f(&mut value);
-        if *value == old {
-            std::mem::forget(edit);
-        }
-        result
     }
     /// Computes another value from this one, see [`derive()`].
     #[track_caller]
@@ -239,17 +240,18 @@ impl Source for MultiSelection {
     }
 }
 
-/// Two to four sources that give one value, as in `(&a, &b).derive(|a, b| a + b)`. For others, use
+/// Two to four sources that give one value, as in `(&a, &b).derive(|a, b| a + b)`. The function gets
+/// references. For others, use
 /// [`derive()`].
 /// Only RXUI implements it.
-pub trait Values<F, R>: Sealed {
+pub trait Sources<F, R>: Sealed {
     /// Computes a value from all of them, see [`derive()`].
     fn derive(self, f: F) -> Derived<R>;
 }
-macro_rules! values {
+macro_rules! sources {
     ($($source:ident $name:ident),*) => {
         impl<$($source: Source,)*> Sealed for ($(&$source,)*) {}
-        impl<$($source: Source,)* R, F> Values<F, R> for ($(&$source,)*)
+        impl<$($source: Source,)* R, F> Sources<F, R> for ($(&$source,)*)
         where
             R: PartialEq + 'static,
             F: Fn($(&$source::Item),*) -> R + 'static,
@@ -258,20 +260,21 @@ macro_rules! values {
             fn derive(self, f: F) -> Derived<R> {
                 let ($($name,)*) = self;
                 $(let $name = $name.clone();)*
-                derive(move || values!(@read [$($name)*] f $($name)*))
+                derive(move || sources!(@read [$($name)*] f $($name)*))
             }
         }
     };
     (@read [] $f:ident $($name:ident)*) => { $f($($name),*) };
     (@read [$first:ident $($rest:ident)*] $f:ident $($name:ident)*) => {
-        $first.read(|$first| values!(@read [$($rest)*] $f $($name)*))
+        $first.read(|$first| sources!(@read [$($rest)*] $f $($name)*))
     };
 }
-values!(A a, B b);
-values!(A a, B b, C c);
-values!(A a, B b, C c, D d);
+sources!(A a, B b);
+sources!(A a, B b, C c);
+sources!(A a, B b, C c, D d);
 
-/// A value that is computed from others. See [`derive()`].
+/// A value that is computed from others. See [`derive()`]. `==` compares the handles, as for a
+/// [`Value`].
 pub struct Derived<T> {
     value: Value<T>,
     slot: Rc<DeriveSlot>,
@@ -353,6 +356,27 @@ impl<T: 'static> Derived<T> {
     pub fn derive<R: PartialEq + 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Derived<R> {
         let value = self.clone();
         derive(move || value.with(&f))
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> Value<Vec<T>> {
+    /// Makes a list from the vector. `key` names each item: a row stays the same row as long as the
+    /// vector has an item with its key, and only a row whose item differs runs its bindings again. Of
+    /// items with equal keys, only the first can stay.
+    ///
+    /// Each change compares and may clone all items. So a [`ListValue`] suits a list that changes
+    /// often or has many rows. Call this for a field or in `build`. In a part, each run makes new
+    /// rows.
+    #[track_caller]
+    pub fn derive_list_by<K: Hash + Eq>(&self, key: impl Fn(&T) -> K + 'static) -> DerivedList<T> {
+        derive_rows(self, key)
+    }
+}
+impl<T: Clone + PartialEq + 'static> Derived<Vec<T>> {
+    /// Makes a list from the vector, see [`Value::derive_list_by`].
+    #[track_caller]
+    pub fn derive_list_by<K: Hash + Eq>(&self, key: impl Fn(&T) -> K + 'static) -> DerivedList<T> {
+        derive_rows(self, key)
     }
 }
 

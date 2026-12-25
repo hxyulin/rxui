@@ -1,7 +1,7 @@
 use super::{Test, layout::Random, logged};
 use crate::{
     ElementRef, Entity, Key, KeyCode, KeyEvent, ListValue, Modifiers, PointerButton, RawKeyEvent,
-    Row, Ui, Value, View, scene::Paint,
+    Row, Ui, Value, View, scene::Color,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -191,7 +191,7 @@ fn the_focus_scrolls_to_its_element() {
             ui.on_mount(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(700).unwrap())));
         }
     }
-    let mut t = Test::new(Areas(ListValue::new(0..1000), ElementRef::new()));
+    let mut t = Test::new(Areas(ListValue::from_iter(0..1000), ElementRef::new()));
     let shown = t.screen.text();
     assert_eq!(shown, "698 699 700");
     t.window.key_pressed(Key::Tab);
@@ -216,7 +216,7 @@ fn a_row_with_the_focus_stays_while_its_list_scrolls() {
             .reference(&self.1);
         }
     }
-    let rows = ListValue::new((0..1000).map(|i| Value::new(i.to_string())));
+    let rows = ListValue::from_iter((0..1000).map(|i| Value::new(i.to_string())));
     let mut t = Test::new(Fields(rows.clone(), ElementRef::new()));
     t.window.key_pressed(Key::Tab);
     t.frame();
@@ -250,7 +250,7 @@ fn moving_the_focus_never_ends_outside_of_the_tree() {
                                 .key(k)
                                 .width(5.)
                                 .height(5.)
-                                .background(Paint::theme(1))
+                                .background(Color::theme(1))
                                 .focusable(k % 2 == 0);
                         }
                     });
@@ -327,7 +327,7 @@ impl View for Game {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column()
             .on_raw_key(|this, e, cx| {
-                let log = format!("{:?} {}", e.code, e.pressed);
+                let log = format!("{:?} {}", e.code, e.is_pressed);
                 this.log.borrow_mut().push(log);
                 if this.playing.get() {
                     cx.prevent_default();
@@ -350,8 +350,8 @@ fn raw_keys_come_first_and_can_replace_the_others() {
     let mut tab = |pressed| {
         let raw = RawKeyEvent {
             code: KeyCode::Tab,
-            pressed,
-            repeat: false,
+            is_pressed: pressed,
+            is_repeat: false,
         };
         if !t.window.raw_key(raw) && pressed {
             t.window.key_pressed(Key::Tab);
@@ -384,7 +384,11 @@ impl View for Moving {
     }
 }
 fn raw(name: &'static str) -> impl Fn(&mut Moving, &RawKeyEvent, &mut crate::Cx<'_, Moving>) {
-    move |this, e, _| this.log.borrow_mut().push(format!("{name} {}", e.pressed))
+    move |this, e, _| {
+        this.log
+            .borrow_mut()
+            .push(format!("{name} {}", e.is_pressed))
+    }
 }
 #[test]
 fn a_held_key_belongs_to_the_elements_that_got_its_press() {
@@ -393,8 +397,8 @@ fn a_held_key_belongs_to_the_elements_that_got_its_press() {
     let key = |t: &mut Test<Moving>, pressed, repeat| {
         t.window.raw_key(RawKeyEvent {
             code: KeyCode::Char('W'),
-            pressed,
-            repeat,
+            is_pressed: pressed,
+            is_repeat: repeat,
         });
         take(&log)
     };

@@ -1,6 +1,6 @@
 //! What content can depend on, and content that belongs to one item.
 use crate::{
-    record::{Content, Recorder},
+    record::{NodeContent, Recorder},
     seal::{Core, Sealed},
     value::{Derived, Source, Value},
     view::{Element, Ui, kinds},
@@ -118,7 +118,7 @@ impl<V: 'static> Ui<'_, V> {
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
         let (entity, place, value) = (self.entity().clone(), self.place(), value.clone());
-        self.group(Content::Part(Rc::new(move |rec| {
+        self.group(NodeContent::Part(Rc::new(move |rec| {
             value.read(|item| {
                 start(rec, item);
                 entity.read(|view| f(view, item, &mut Ui::at(rec, &entity, place)));

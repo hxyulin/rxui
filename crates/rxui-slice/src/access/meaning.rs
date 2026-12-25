@@ -1,7 +1,7 @@
 //! What an element means to its user: its role, name and state.
 //!
 //! This needs no tree for assistive technology, so tests can use it too.
-use super::{Access, Checked, Fact, FactRun, Items, Role};
+use super::{Access, AccessibilityItems, Checked, Fact, FactRun, Role};
 use crate::rich::links;
 use crate::{
     each::RowSet,
@@ -30,7 +30,7 @@ pub(crate) struct Facts {
     pub is_invalid: bool,
     pub is_hidden: bool,
     pub tooltip: Option<String>,
-    pub items: Items,
+    pub items: AccessibilityItems,
 }
 /// The functions of an element, ready to run.
 pub(crate) struct Asker {
@@ -76,9 +76,9 @@ impl Asker {
             all.description.clone_from(&all.tooltip);
         }
         if let Some(run) = &self.access.items {
-            let mut items = Items {
+            let mut items = AccessibilityItems {
                 size: self.size,
-                ..Items::default()
+                ..AccessibilityItems::default()
             };
             match catch_unwind(AssertUnwindSafe(|| run(&mut items))) {
                 Ok(()) => all.items = items,
@@ -121,7 +121,7 @@ impl Window {
         })
     }
     /// Adds the links of a text to what the application wrote.
-    pub(super) fn add_links(&self, e: u32, items: &mut Items) {
+    pub(super) fn add_links(&self, e: u32, items: &mut AccessibilityItems) {
         if !self.tree.has_links(e) {
             return;
         }

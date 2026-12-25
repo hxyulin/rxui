@@ -148,7 +148,7 @@ impl WebCanvas {
         self
     }
     /// Selects the family of all text.
-    pub fn family(mut self, family: impl Into<String>) -> Self {
+    pub fn font_family(mut self, family: impl Into<String>) -> Self {
         self.family = Some(family.into());
         self
     }
@@ -912,7 +912,7 @@ impl Host {
                             control: by_word && !mac,
                             ..Modifiers::default()
                         },
-                        repeat: false,
+                        is_repeat: false,
                     })
                 }
             }
@@ -1104,8 +1104,8 @@ impl State {
         window.set_modifiers(modifiers);
         let raw = RawKeyEvent {
             code: key_code(&code),
-            pressed,
-            repeat: event.repeat(),
+            is_pressed: pressed,
+            is_repeat: event.repeat(),
         };
         let was_used = self.input.raw_key(window, code.clone(), raw);
         if !pressed && name == "Meta" && has_mac_keys() {
@@ -1137,7 +1137,7 @@ impl State {
         window.key_pressed(KeyEvent {
             key,
             modifiers,
-            repeat,
+            is_repeat: repeat,
         }) || text.is_some_and(|text| window.text_committed(text))
             // The browser would do something with the hidden field.
             || has_input && matches!(key, Key::Enter | Key::Backspace | Key::Delete)

@@ -7,7 +7,7 @@ use rxui_slice::{
     cpu::{CpuError, CpuTarget, Format},
     engine::Engine,
     host::{Canvas, GraphicsError, Picture, Renderer, VideoStream, VideoWriter},
-    scene::{Paint, VideoId},
+    scene::{Color, VideoId},
 };
 use std::rc::Rc;
 
@@ -24,7 +24,7 @@ impl View for Hud {
             ui.block()
                 .width(30.)
                 .height(10.)
-                .background(Paint::rgba(200, 40, 40, 255));
+                .background(Color::rgba(200, 40, 40, 255));
         });
     }
 }

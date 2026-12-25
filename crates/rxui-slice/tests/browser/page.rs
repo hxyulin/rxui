@@ -3,7 +3,7 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use rxui_slice::{
     Canvas, ElementRef, Gradient, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View,
-    scene::Paint,
+    scene::Color,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -26,7 +26,7 @@ impl View for Form {
                     .height(30.)
                     .padding(4.)
                     .border(1.)
-                    .border_color(Paint::rgba(120, 130, 150, 255));
+                    .border_color(Color::rgba(120, 130, 150, 255));
             }
             ui.button("Count")
                 .height(30.)
@@ -74,7 +74,7 @@ struct Shapes(Series);
 impl View for Shapes {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         // From red to blue, to the right and down.
-        let [red, blue] = [Paint::rgba(255, 0, 0, 255), Paint::rgba(0, 0, 255, 255)];
+        let [red, blue] = [Color::rgba(255, 0, 0, 255), Color::rgba(0, 0, 255, 255)];
         ui.row().show(|ui| {
             ui.block()
                 .width(100.)
@@ -86,16 +86,12 @@ impl View for Shapes {
                 .background(Gradient::down(red, blue));
         });
         ui.canvas(|this, c: &mut Canvas| {
-            let color = Paint::rgba(255, 0, 0, 255);
+            let color = Color::rgba(255, 0, 0, 255);
             let thick = Stroke::new(20., color);
-            c.rect([20., 20., 40., 40.], 0., color);
+            c.fill_rect([20., 20., 40., 40.], 0., color);
             c.line([100., 40.], [180., 40.], thick);
             c.arc([240., 40.], 20., 0. ..3., thick);
-            c.polygon(
-                &[[20., 100.], [80., 100.], [80., 160.], [20., 160.]],
-                color,
-                None,
-            );
+            c.fill_polygon(&[[20., 100.], [80., 100.], [80., 160.], [20., 160.]], color);
             c.polyline(&[[100., 130.], [140., 130.], [180., 130.]], thick);
             let plot = Plot::new([200., 100., 100., 60.], 0. ..2.);
             c.series(&this.0, &plot, thick);
@@ -125,10 +121,10 @@ impl View for Native {
         ui.stack()
             .width(400.)
             .height(300.)
-            .background(Paint::rgba(14, 22, 34, 255))
+            .background(Color::rgba(14, 22, 34, 255))
             .on_raw_key(|this, e, cx| {
-                this.log(format!("key {:?} {}", e.code, e.pressed));
-                let Some(window) = cx.window().filter(|_| e.pressed) else {
+                this.log(format!("key {:?} {}", e.code, e.is_pressed));
+                let Some(window) = cx.window().filter(|_| e.is_pressed) else {
                     return;
                 };
                 match e.code {
@@ -154,7 +150,7 @@ impl View for Native {
                 }
             })
             .on_window(|this, event, _| this.log(format!("{event:?}")))
-            .on_motion(|this, e, _| this.log(format!("motion {:?}", e.delta)))
+            .on_raw_motion(|this, e, _| this.log(format!("motion {:?}", e.delta)))
             .on_pointer_down(|this, e, _| {
                 this.log(format!("down {:?}", e.button.expect("a press has one")))
             })
@@ -185,7 +181,7 @@ mod page {
         static LABELS: RefCell<Vec<Value<String>>> = const { RefCell::new(Vec::new()) };
     }
     fn rows() -> ListValue<String> {
-        ListValue::new((0..10_000).map(|i| {
+        ListValue::from_iter((0..10_000).map(|i| {
             format!("Row {i:05} with a text that is as long as a line of a small log file")
         }))
     }

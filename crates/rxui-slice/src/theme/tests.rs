@@ -2,7 +2,7 @@ use super::*;
 use crate::ColorScheme;
 
 /// Contrast of a text color on what is behind it, with the surface below that.
-fn on(theme: &Theme, text: Paint, fill: Paint, under: Paint) -> f32 {
+fn on(theme: &Theme, text: Color, fill: Color, under: Color) -> f32 {
     let of = |name| {
         let [r, g, b, a] = theme.color(name);
         [decode(r), decode(g), decode(b), a]
@@ -51,7 +51,7 @@ fn all_themes_are_complete_and_readable() {
         for accent in [
             0x3a6fe5, 0x10a37f, 0xffc600, 0xf74f9e, 0x8c8c8c, 0xffffff, 0,
         ] {
-            let theme = Theme::generate(ThemeSeed::new(scheme, Paint::rgb(accent)));
+            let theme = Theme::generate(ThemeSeed::new(scheme, Color::hex(accent)));
             assert_eq!(theme.is_dark(), scheme == ColorScheme::Dark);
             themes.push((format!("{scheme:?} {accent:06x}"), theme));
         }
@@ -71,14 +71,14 @@ fn the_names_have_the_numbers_of_the_table() {
     }
     assert_eq!(own_color(0).theme_index(), Some(64));
     assert_eq!(Theme::dark().color(own_color(3)), MAGENTA);
-    let theme = Theme::dark().own_colors([Paint::rgb(0xff0000), DANGER]);
+    let theme = Theme::dark().own_colors([Color::hex(0xff0000), DANGER]);
     assert_eq!(theme.color(own_color(0)), [1., 0., 0., 1.]);
     assert_eq!(theme.color(own_color(1)), theme.color(DANGER));
     assert_eq!(theme.table().len(), 66);
 }
 #[test]
 fn a_theme_can_change_sizes_and_shadows() {
-    let ring = Shadow::new(Paint::rgb(0xffffff)).spread(1.);
+    let ring = Shadow::new(Color::hex(0xffffff)).spread(1.);
     let theme = Theme::dark()
         .with_size(RADIUS, 0.)
         .with_shadow(POPOVER_SHADOW, ring);

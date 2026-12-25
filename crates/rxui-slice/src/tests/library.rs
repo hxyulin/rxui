@@ -5,8 +5,8 @@ use super::{
     logged,
 };
 use crate::{
-    Binding, Checked, Control, Cursor, ElementRef, Entity, Find, Key, KeyEvent, ListValue, Movable,
-    PointerButton, Role, Slot, Task, TestUi, Ui, Value, View, Windows, scene::Paint,
+    Binding, Checked, Content, Control, Cursor, ElementRef, Entity, Find, Key, KeyEvent, ListValue,
+    Movable, PointerButton, Role, Task, TestUi, Ui, Value, View, Windows, scene::Color,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -82,7 +82,7 @@ fn a_checkbox_follows_the_pointer_and_the_keys() {
     assert!(on.get());
     // A held key does not press again.
     t.key(KeyEvent {
-        repeat: true,
+        is_repeat: true,
         ..Key::Char(' ').into()
     });
     assert!(on.get());
@@ -138,7 +138,7 @@ fn an_application_can_refuse() {
         move |ui| {
             let (set, may) = (on.clone(), may.clone());
             ui.add(
-                checkbox(&on, "Share").on_change(ui.handler(move |_, new, _| {
+                checkbox(&on, "Share").on_propose(ui.listener(move |_, new, _| {
                     if may.get() {
                         set.set(new);
                     }
@@ -168,14 +168,14 @@ fn a_derived_value_needs_a_listener() {
             ui.add(checkbox(number.derive(|n| *n > 1), "fixed"));
             let set = number.clone();
             let large = checkbox(number.derive(|n| *n > 1), "large");
-            ui.add(large.on_change(ui.handler(move |_, on, _| set.set(if on { 5 } else { 0 }))));
+            ui.add(large.on_propose(ui.listener(move |_, on, _| set.set(if on { 5 } else { 0 }))));
         }
     });
     t.click("fixed");
     assert_eq!(number.get(), 1);
     let errors = logged();
     assert!(
-        errors.len() == 1 && errors[0].contains("on_change"),
+        errors.len() == 1 && errors[0].contains("on_propose"),
         "{errors:?}"
     );
     t.click("large");
@@ -557,7 +557,7 @@ fn panes(size: [f32; 2], at: &Value<SplitPosition>, log: &Log) -> TestUi<Page> {
         ui.add(
             split_row(&at, ui.content(ran("left")), ui.content(ran("right")))
                 .min(50., 100.)
-                .on_commit(ui.handler(move |_, at, _| done.add(format!("{at:?}")))),
+                .on_commit(ui.listener(move |_, at, _| done.add(format!("{at:?}")))),
         );
     })
 }
@@ -670,13 +670,13 @@ fn a_split_commits_what_the_application_made_of_it() {
             let empty = ui.content(|_, _| ());
             ui.add(
                 split_row(&at, empty.clone(), empty)
-                    .on_change(ui.handler(move |_, new, _| {
+                    .on_propose(ui.listener(move |_, new, _| {
                         let SplitPosition::Pixels(new) = new else {
                             return;
                         };
                         set.set(SplitPosition::Pixels((new / 50.).round() * 50.));
                     }))
-                    .on_commit(ui.handler(move |_, at, _| log.add(format!("{at:?}")))),
+                    .on_commit(ui.listener(move |_, at, _| log.add(format!("{at:?}")))),
             );
         }
     });
@@ -704,7 +704,7 @@ fn a_control_works_in_a_row() {
     }
     let rows: Vec<_> = (0..3).map(|_| Value::new(false)).collect();
     let mut t = TestUi::new(
-        Rows(ListValue::new(rows.clone()), Value::new(0)),
+        Rows(ListValue::from_iter(rows.clone()), Value::new(0)),
         [400., 300.],
     );
     t.click(Find::text("done").nth(1));
@@ -1039,7 +1039,7 @@ fn a_task_ends_with_its_handle_or_its_entity() {
 #[test]
 fn a_binding_reads_and_proposes() {
     let value = Value::new(1);
-    let mut binding = Binding::from(&value);
+    let binding = Binding::from(&value);
     binding.propose(2);
     assert_eq!((value.get(), binding.get()), (2, 2));
     // A listener decides alone.
@@ -1048,10 +1048,10 @@ fn a_binding_reads_and_proposes() {
         let (log, handler) = (log.clone(), Rc::clone(&handler));
         move |ui| {
             let log = log.clone();
-            *handler.borrow_mut() = Some(ui.handler(move |_, n: i32, _| log.add(n.to_string())));
+            *handler.borrow_mut() = Some(ui.listener(move |_, n: i32, _| log.add(n.to_string())));
         }
     });
-    binding.on_change(handler.take().unwrap());
+    let binding = binding.on_propose(handler.take().unwrap());
     t.update(|_, _| binding.propose(3));
     assert_eq!((binding.get(), log.take().as_str()), (2, "3"));
 }
@@ -1097,7 +1097,7 @@ fn a_listener_that_forgets_to_notify_gets_a_warning() {
 
 #[test]
 fn plain_settings_of_a_control_are_new_after_each_run() {
-    struct Colored(Paint, Slot);
+    struct Colored(Color, Content);
     impl<V: 'static> Control<V> for Colored {
         fn show(self, ui: &mut Ui<'_, V>) {
             ui.control(self, |this, ui| {
@@ -1111,7 +1111,7 @@ fn plain_settings_of_a_control_are_new_after_each_run() {
         move |ui| {
             let red = red.clone();
             ui.part(move |_, ui| {
-                let color = Paint::rgba(if red.get() { 255 } else { 0 }, 0, 0, 255);
+                let color = Color::rgba(if red.get() { 255 } else { 0 }, 0, 0, 255);
                 let inside = ui.content(|_, ui| {
                     ui.add(Counter("n".into()));
                 });
@@ -1126,6 +1126,6 @@ fn plain_settings_of_a_control_are_new_after_each_run() {
     assert!(t.has("n1"));
     assert_eq!(
         t.find(Find::key("box")).background,
-        Paint::rgba(255, 0, 0, 255)
+        Color::rgba(255, 0, 0, 255)
     );
 }

@@ -2,6 +2,8 @@
 use crate::{
     follow::{Follow, Followed, count_set, request_sweep},
     list::{Row, RowId},
+    seal::identity,
+    value::{Derived, derive},
 };
 use rustc_hash::FxHashSet;
 use std::{
@@ -282,17 +284,17 @@ impl Choice {
     }
 }
 
-/// A [`Selection`] or a [`MultiSelection`], for
+/// A [`Selection`] or a [`MultiSelection`]. Only RXUI implements it. See
 /// [`Element::selection`](crate::Element::selection).
-pub trait RowSelection: private::Choose {}
+pub trait AnySelection: private::Choose {}
 mod private {
     pub trait Choose {
         #[doc(hidden)]
         fn choice(&self) -> super::Choice;
     }
 }
-impl RowSelection for Selection {}
-impl RowSelection for MultiSelection {}
+impl AnySelection for Selection {}
+impl AnySelection for MultiSelection {}
 impl private::Choose for Selection {
     fn choice(&self) -> Choice {
         self.0.clone()
@@ -322,6 +324,10 @@ pub(crate) fn take_found() -> Vec<Choice> {
 /// It also works for lists that are made from others, because those have the same rows.
 #[derive(Clone)]
 pub struct Selection(Choice);
+identity! {
+    <> Selection: |s: &Self| Rc::as_ptr(&s.0.0);
+    <> MultiSelection: |s: &Self| Rc::as_ptr(&s.0.0);
+}
 impl Default for Selection {
     fn default() -> Self {
         Self::new()
@@ -356,6 +362,15 @@ impl Selection {
     pub fn get(&self) -> Option<RowId> {
         self.0.follow();
         self.0.now()
+    }
+    /// Computes a value from the selected row, see [`derive()`](crate::derive()).
+    #[track_caller]
+    pub fn derive<R: PartialEq + 'static>(
+        &self,
+        f: impl Fn(Option<RowId>) -> R + 'static,
+    ) -> Derived<R> {
+        let selection = self.clone();
+        derive(move || f(selection.get()))
     }
     /// Whether a row is selected. A binding of a row that asks this runs only when the answer for
     /// its row changes.
@@ -426,6 +441,15 @@ impl MultiSelection {
     /// Whether no row is selected.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+    /// Computes a value from the selected rows, see [`derive()`](crate::derive()).
+    #[track_caller]
+    pub fn derive<R: PartialEq + 'static>(
+        &self,
+        f: impl Fn(&[RowId]) -> R + 'static,
+    ) -> Derived<R> {
+        let selection = self.clone();
+        derive(move || f(&selection.get()))
     }
     /// The row that the arrow keys move from. It does not have to be selected.
     pub fn active(&self) -> Option<RowId> {

@@ -1359,7 +1359,7 @@ mod tests {
     fn rows_take_over_the_layout_of_the_one_before() {
         let texts = |n: usize| (0..n).map(|i| Value::new("x".repeat(i)));
         let view = Entity::new(Table {
-            rows: ListValue::new(texts(20)),
+            rows: ListValue::from_iter(texts(20)),
             labels: ["short", "much longer"].map(|t| Value::new(t.to_owned())),
         });
         let mut text = Engine::new();

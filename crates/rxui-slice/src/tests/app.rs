@@ -33,7 +33,7 @@ impl Page {
         self.log.borrow_mut().push(format!("{} {what}", self.name));
     }
     fn asked(name: &'static str, log: &Log) -> Entity<Self> {
-        Entity::build(|cx| {
+        Entity::new_with(|cx| {
             cx.on_close_request(|this: &mut Self, request, cx| {
                 this.note(if request.is_quit() { "quit?" } else { "close?" });
                 if this.is_changed.get() && !this.is_given_up.get() {
@@ -519,7 +519,7 @@ impl View for Tools {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(|this, cx| {
             let open =
-                cx.handler(|this: &mut Self, (), _| this.log.borrow_mut().push("open".into()));
+                cx.listener(|this: &mut Self, (), _| this.log.borrow_mut().push("open".into()));
             let file = Menu::new("File")
                 .item(MenuItem::command(&this.open).on_click(open))
                 .item(MenuItem::command(&this.save));

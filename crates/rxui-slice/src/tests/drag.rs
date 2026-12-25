@@ -130,7 +130,7 @@ impl View for Page {
 }
 fn page() -> TestUi<Page> {
     let page = Page {
-        items: ListValue::new(0..30),
+        items: ListValue::from_iter(0..30),
         has_source: Value::new(true),
         ..Page::default()
     };

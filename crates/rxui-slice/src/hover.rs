@@ -3,13 +3,13 @@ use crate::{
     entity::Cx,
     input::On,
     popup::{Place, Side},
-    record::{Call, Listener, Site, Slot, report},
+    record::{Call, Content, NodeListener, Site, report},
     seal::CORE,
     style::Align,
     timer::Task,
     tooltip::OPEN_DELAY,
     value::Value,
-    view::{Control, Element, Surface, Ui, kinds},
+    view::{AnyUi, Control, Element, Ui, kinds},
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -62,7 +62,8 @@ impl<V: 'static> Ui<'_, V> {
         self.element()
     }
 }
-/// Where a popup is. Without these, it is directly below the element and starts at the same edge.
+/// Where a popup or a hover card is. Without these, it is directly below the element and starts at the
+/// same edge.
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Popup> {
     fn place(&mut self) -> &mut Place {
         let place = self.popup_spec().place.as_mut();
@@ -80,7 +81,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Popup> {
     }
     /// Room between the element and the popup.
     pub fn distance(mut self, distance: f32) -> Self {
-        self.place().gap = distance;
+        self.place().distance = distance;
         self
     }
     /// The popup is at least as wide as the element.
@@ -90,7 +91,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Popup> {
     }
 }
 struct HoverCard {
-    content: Slot,
+    content: Content,
     /// The number of the element in the recorder.
     around: Option<usize>,
 }
@@ -107,13 +108,15 @@ impl<V: 'static> Control<V> for HoverCard {
                 let Some(around) = around else {
                     return;
                 };
-                ui.recorder(CORE).nodes[around].listeners.push(Listener {
-                    on,
-                    capture: false,
-                    of_control: false,
-                    call: Call::View(call),
-                    site: Site::here(),
-                });
+                ui.recorder(CORE).nodes[around]
+                    .listeners
+                    .push(NodeListener {
+                        on,
+                        capture: false,
+                        of_control: false,
+                        call: Call::View(call),
+                        site: Site::here(),
+                    });
             };
             listen(
                 On::Hover,
@@ -130,10 +133,8 @@ impl<V: 'static> Control<V> for HoverCard {
                     });
                 }),
             );
-            ui.popup(&card.open, Place::default(), move |_, ui| {
-                ui.insert(&content)
-            })
-            .on_hover(|card, inside, cx| card.later(*inside, cx));
+            ui.popup(&card.open, move |_, ui| ui.insert(&content))
+                .on_hover(|card, inside, cx| card.later(inside, cx));
         });
     }
 }

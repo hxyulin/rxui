@@ -2,13 +2,13 @@
 use rxui_slice::{
     Entity, FixedText, Plot, Series, Shadow, Stroke, Transform, Ui, Value, View, Window,
     cpu::{Cpu, CpuTarget, Format},
-    scene::{Backend, Paint},
+    scene::{Backend, Color},
     text::TextEngine,
 };
 
 const SIZE: [usize; 2] = [120, 90];
-const RED: Paint = Paint::rgba(200, 30, 30, 255);
-const BLUE: Paint = Paint::rgba(30, 30, 200, 120);
+const RED: Color = Color::rgba(200, 30, 30, 255);
+const BLUE: Color = Color::rgba(30, 30, 200, 120);
 
 /// One of the numbers is far away, or not a number.
 struct Far {
@@ -58,9 +58,9 @@ impl View for Far {
                 canvas.line([0., 2.], [of(8, 50.), 20.], line);
                 canvas.polyline([[0., 9.], [10., of(9, 3.)], [20., 9.]].as_slice(), line);
                 canvas.circle([30., of(10, 9.)], 6., line);
-                canvas.disk([50., 9.], of(11, 6.), BLUE);
-                canvas.with(Transform::offset(of(12, 0.), 0.), |canvas| {
-                    canvas.rect([60., 2., 9., 9.], 2., BLUE);
+                canvas.fill_circle([50., 9.], of(11, 6.), BLUE);
+                canvas.transformed(Transform::offset([of(12, 0.), 0.]), |canvas| {
+                    canvas.fill_rect([60., 2., 9., 9.], 2., BLUE);
                     let plot = Plot::new([70., 2., 40., 16.], -1. ..1.);
                     canvas.series(&this.series, &plot, line);
                 });

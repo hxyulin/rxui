@@ -11,7 +11,7 @@ use crate::{
     files::FileRequest,
     follow,
     native::{self, Place, Shared, WindowHandle},
-    record::{Fill, IntoText, TextSource},
+    record::{Fill, Text, TextSource},
     theme::Theme,
     value::{Derived, derive},
     view::{View, build},
@@ -48,8 +48,8 @@ pub(crate) enum Title {
     Live(Derived<String>),
 }
 impl Title {
-    fn new(text: impl IntoText) -> Self {
-        match text.text() {
+    fn new(text: Text) -> Self {
+        match text.0 {
             TextSource::Fixed(text) => Self::Fixed(text.as_str().to_owned()),
             TextSource::Bound(write) => Self::Live(derive(move || {
                 let mut out = Out::default();
@@ -92,9 +92,9 @@ pub struct WindowOptions {
 impl WindowOptions {
     /// A window of 800 by 600 with this title. The title can be a text, a [`Value`](crate::Value)
     /// or a [`Derived`], like that of a label, and then follows its changes.
-    pub fn new(title: impl IntoText) -> Self {
+    pub fn new(title: impl Into<Text>) -> Self {
         Self {
-            title: Title::new(title),
+            title: Title::new(title.into()),
             size: [800., 600.],
             min_size: None,
             max_size: None,

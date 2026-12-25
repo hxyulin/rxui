@@ -188,8 +188,8 @@ impl Input {
         while let Some((_, code)) = self.keyboard.down.pop() {
             window.raw_key(RawKeyEvent {
                 code,
-                pressed: false,
-                repeat: false,
+                is_pressed: false,
+                is_repeat: false,
             });
         }
         while let Some(button) = self.buttons.pop() {

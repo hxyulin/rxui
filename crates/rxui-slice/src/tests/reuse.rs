@@ -1,6 +1,6 @@
 //! What closes gives back its places, also after many rounds.
 use super::Test;
-use crate::{Entity, ListValue, Movable, Place, Ui, Value, View, scene::Paint};
+use crate::{Entity, ListValue, Movable, Ui, Value, View, scene::Color};
 
 /// Everything that can close. All of it follows a value that stays.
 struct Page {
@@ -76,8 +76,8 @@ impl View for Page {
                 }
             });
         });
-        ui.popup(&self.open, Place::default(), |this, ui| {
-            ui.label(&this.long).background(Paint::theme(1));
+        ui.popup(&self.open, |this, ui| {
+            ui.label(&this.long).background(Color::theme(1));
             ui.each(&this.rows, |ui| {
                 ui.button("choice");
             });
@@ -120,7 +120,7 @@ fn what_closes_gives_its_places_back() {
     let mut t = Test::new(Page {
         open: Value::new(false),
         round: Value::new(0),
-        rows: ListValue::new(0..40),
+        rows: ListValue::from_iter(0..40),
         long: Value::new(0),
         movable: Value::new(None),
     });

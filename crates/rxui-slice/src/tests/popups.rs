@@ -3,7 +3,7 @@ use super::{
     keys::{focused, shift},
 };
 use crate::{
-    Align, ElementRef, Key, ListValue, Place, PointerButton, Side, Ui, Value, View, scene::Paint,
+    Align, ElementRef, Key, ListValue, PointerButton, Side, Ui, Value, View, scene::Color,
     tree::Kind,
 };
 
@@ -35,14 +35,8 @@ impl View for Menu {
             ui.button("anchor")
                 .width(100.)
                 .on_click(|this, _| this.open.update(|o| *o = !*o));
-            let place = Place {
-                side: self.side,
-                gap: 2.,
-                match_width: true,
-                ..Place::default()
-            };
-            ui.popup(&self.open, place, |this, ui| {
-                ui.scroll().background(Paint::theme(3)).show(|ui| {
+            ui.popup(&self.open, |this, ui| {
+                ui.scroll().background(Color::theme(3)).show(|ui| {
                     for i in 0..this.rows {
                         ui.label(format!("row{i}")).on_click(move |this, _| {
                             this.chosen.set(format!("row{i}"));
@@ -51,17 +45,14 @@ impl View for Menu {
                     }
                 });
                 ui.button("more").on_click(|this, _| this.more.set(true));
-                ui.popup(
-                    &this.more,
-                    Place {
-                        side: Side::Right,
-                        ..Place::default()
-                    },
-                    |_, ui| {
-                        ui.button("inner");
-                    },
-                );
-            });
+                ui.popup(&this.more, |_, ui| {
+                    ui.button("inner");
+                })
+                .side(Side::Right);
+            })
+            .side(self.side)
+            .distance(2.)
+            .match_width();
             ui.label("below the anchor");
             ui.block().height(400.);
         });
@@ -179,16 +170,13 @@ fn the_focus_goes_into_a_popup_and_back() {
     impl View for Dialog {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.button("open").on_click(|this, _| this.0.set(true));
-            let place = Place {
-                align: Align::End,
-                ..Place::default()
-            };
-            ui.popup(&self.0, place, |this, ui| {
+            ui.popup(&self.0, |this, ui| {
                 ui.on_mount(|this, cx| cx.focus(&this.1));
                 ui.label("text");
                 ui.button("ok");
                 ui.text_input(&this.2).reference(&this.1);
-            });
+            })
+            .align(Align::End);
             ui.button("other");
         }
     }
@@ -228,7 +216,7 @@ fn a_popup_goes_with_its_place() {
                         .align_self(Align::Start, Align::Start)
                         .show(|ui| {
                             ui.label("anchor");
-                            ui.popup(&this.1, Place::default(), |this, ui| {
+                            ui.popup(&this.1, |this, ui| {
                                 ui.list(&this.2, 20., |ui| {
                                     ui.text(|_, n, out| out.push(&n.to_string()));
                                 })
@@ -240,7 +228,7 @@ fn a_popup_goes_with_its_place() {
         }
     }
     let (shown, open) = (Value::new(true), Value::new(true));
-    let rows = ListValue::new([1, 2]);
+    let rows = ListValue::from([1, 2]);
     let mut t = Test::new(Outer(shown.clone(), open, rows.clone()));
     assert_eq!(t.screen.text(), "anchor 1 2");
     let styles = t.window.tree.styles.len();
@@ -274,7 +262,7 @@ fn a_popup_is_next_to_the_element_before_it() {
     impl View for Bar {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let popup = |ui: &mut Ui<'_, Self>, n: usize| {
-                ui.popup(&self.0[n], Place::default(), |_, ui| {
+                ui.popup(&self.0[n], |_, ui| {
                     ui.block().width(10.).height(10.);
                 });
             };

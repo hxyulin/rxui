@@ -5,9 +5,9 @@
 //! those that the window needs for each row, without the data of the application.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
 use rxui_slice::{
-    Entity, ListValue, RowHeight, RowSource, RowUi, Rows, Ui, View, Window,
+    Entity, LazyList, ListValue, RowHeight, RowSource, RowUi, Ui, View, Window,
     scene::{GlyphUpload, Kind},
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    text::{Fit, FontStyle, Glyph, TextEngine},
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -60,7 +60,7 @@ fn instructions() -> u64 {
 /// Glyphs of a fixed width without a font. Lines break between any two characters.
 struct Fixed;
 impl TextEngine for Fixed {
-    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2] {
+    fn measure(&mut self, text: &str, style: &FontStyle, fit: Fit) -> [f32; 2] {
         let width = text.len() as f32 * style.size * 0.5;
         match fit {
             Fit::Wrap(room) if width > room && room > 0. => {
@@ -72,7 +72,7 @@ impl TextEngine for Fixed {
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         _: f32,
         out: &mut Vec<Glyph>,
@@ -130,7 +130,7 @@ impl RowSource for File {
 }
 struct Page {
     lines: ListValue<Line>,
-    file: Rows<File>,
+    file: LazyList<File>,
     heights: Heights,
 }
 impl View for Page {
@@ -170,8 +170,8 @@ fn measure(window: &mut Window, frames: usize, mut change: impl FnMut(&mut Windo
 }
 fn list(heights: Heights) {
     let is_source = matches!(heights, Heights::Source | Heights::SourceMeasured);
-    let lines = ListValue::new((0..if is_source { 0 } else { COUNT }).map(line));
-    let file = Rows::new(File((0..COUNT as u64).collect()));
+    let lines = ListValue::from_iter((0..if is_source { 0 } else { COUNT }).map(line));
+    let file = LazyList::new(File((0..COUNT as u64).collect()));
     let insert = |at: Option<usize>, i: usize| match is_source {
         true => file.update(|file| {
             let at = at.unwrap_or(file.0.len());

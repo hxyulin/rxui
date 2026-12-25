@@ -12,13 +12,13 @@ use std::{
 };
 
 /// Gives rows to a list that shows only some of them, such as the lines of a large file or the open
-/// nodes of a tree. [`Rows`] is the handle that a list takes.
+/// nodes of a tree. [`LazyList`] is the handle that a list takes.
 ///
 /// These functions run while the list lays itself out, so they must not wait. A row that has to be
 /// loaded can be a variant: the item is an `Option`, [`Self::row`] asks a thread and returns none,
-/// and the message of the thread calls [`Rows::update`].
+/// and the message of the thread calls [`LazyList::update`].
 ///
-/// They do not follow what they read, and they must not call [`Rows::update`] themselves.
+/// They do not follow what they read, and they must not call [`LazyList::update`] themselves.
 pub trait RowSource: 'static {
     /// The data of a row. After an update, only the rows on the screen that differ run their
     /// bindings again.
@@ -72,19 +72,21 @@ impl<S> Followed for Inner<S> {
 ///   they need all rows.
 ///
 /// A clone is another handle to the same rows.
-pub struct Rows<S>(Rc<Inner<S>>);
-impl<S> Clone for Rows<S> {
+pub struct LazyList<S>(Rc<Inner<S>>);
+impl<S> Clone for LazyList<S> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
-impl<S> fmt::Debug for Rows<S> {
+impl<S> fmt::Debug for LazyList<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let version = self.0.version.get();
-        f.debug_struct("Rows").field("updates", &version).finish()
+        f.debug_struct("LazyList")
+            .field("updates", &version)
+            .finish()
     }
 }
-impl<S: RowSource> Rows<S> {
+impl<S: RowSource> LazyList<S> {
     /// Makes a handle.
     pub fn new(source: S) -> Self {
         Self(Rc::new(Inner {
@@ -109,7 +111,7 @@ impl<S: RowSource> Rows<S> {
         f(&self.0.source.borrow())
     }
 }
-impl<S: RowSource> Source for Rows<S> {
+impl<S: RowSource> Source for LazyList<S> {
     type Item = S;
     fn read<R>(&self, f: impl FnOnce(&S) -> R) -> R {
         self.with(f)
@@ -136,7 +138,7 @@ pub(crate) trait Pull<T> {
 }
 /// What one list has of a source.
 struct Pulls<S: RowSource> {
-    rows: Rows<S>,
+    rows: LazyList<S>,
     /// The rows that exist now, so that scrolling does not make them again.
     known: RefCell<FxHashMap<RowId, Row<S::Item>>>,
     /// The version of `known`.
@@ -181,8 +183,8 @@ impl<S: RowSource> Pull<S::Item> for Pulls<S> {
     }
 }
 
-/// What [`Ui::list`](crate::Ui::list) shows: a [`ListValue`], a [`DerivedList`] or [`Rows`].
-pub trait ListRows<T>: private::Show<T> {}
+/// What [`Ui::list`](crate::Ui::list) shows: a [`ListValue`], a [`DerivedList`] or [`LazyList`].
+pub trait AnyList<T>: private::Show<T> {}
 mod private {
     pub trait Show<T> {
         #[doc(hidden)]
@@ -190,9 +192,9 @@ mod private {
         fn shown(&self) -> super::Shown<T>;
     }
 }
-impl<T> ListRows<T> for &ListValue<T> {}
-impl<T> ListRows<T> for &DerivedList<T> {}
-impl<S: RowSource> ListRows<S::Item> for &Rows<S> {}
+impl<T> AnyList<T> for &ListValue<T> {}
+impl<T> AnyList<T> for &DerivedList<T> {}
+impl<S: RowSource> AnyList<S::Item> for &LazyList<S> {}
 #[expect(private_interfaces, reason = "only this crate calls it")]
 impl<T> private::Show<T> for &ListValue<T> {
     fn shown(&self) -> Shown<T> {
@@ -202,11 +204,11 @@ impl<T> private::Show<T> for &ListValue<T> {
 #[expect(private_interfaces, reason = "only this crate calls it")]
 impl<T> private::Show<T> for &DerivedList<T> {
     fn shown(&self) -> Shown<T> {
-        Shown::List(crate::ListSource::list(self, crate::seal::CORE))
+        Shown::List(crate::StoredList::list(self, crate::seal::CORE))
     }
 }
 #[expect(private_interfaces, reason = "only this crate calls it")]
-impl<S: RowSource> private::Show<S::Item> for &Rows<S> {
+impl<S: RowSource> private::Show<S::Item> for &LazyList<S> {
     fn shown(&self) -> Shown<S::Item> {
         Shown::Source(Box::new(Pulls {
             rows: (*self).clone(),

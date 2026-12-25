@@ -3,10 +3,10 @@ mod bars;
 
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
 use rxui_slice::{
-    Align, Entity, Key, ListValue, Place, Selection, Ui, Value, View, Window,
+    Align, Entity, Key, ListValue, Selection, Ui, Value, View, Window,
     cpu::{Cpu, CpuScene, CpuTarget, Format},
     engine::Engine,
-    scene::{Backend, Frame, Paint, VideoId},
+    scene::{Backend, Color, Frame, VideoId},
     text::TextEngine,
 };
 use std::time::Duration;
@@ -30,14 +30,14 @@ struct Panel {
 }
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let [text, surface, accent] = [0, 1, 2].map(Paint::theme);
+        let [text, surface, accent] = [0, 1, 2].map(Color::theme);
         ui.column().padding(10.5).gap(6.).show(|ui| {
             ui.row()
                 .padding(6.)
                 .gap(8.)
                 .radius(6.)
                 .background(surface)
-                .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 160)).blur(6.))
+                .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 160)).blur(6.))
                 .show(|ui| {
                     ui.label(&self.title).font_size(18.).color(text);
                     ui.button("Press").padding(4.).radius(4.).background(accent);
@@ -74,23 +74,20 @@ impl View for Panel {
                     });
                 ui.stack().show(|ui| {
                     ui.label("anchor").color(text);
-                    let place = Place {
-                        gap: 3.,
-                        align: Align::Center,
-                        ..Place::default()
-                    };
-                    ui.popup(&self.popup, place, move |this, ui| {
+                    ui.popup(&self.popup, move |this, ui| {
                         ui.column()
                             .padding(5.)
                             .radius(4.)
                             .background(surface)
-                            .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 160)).blur(8.))
+                            .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 160)).blur(8.))
                             .show(|ui| {
                                 ui.label(&this.title).color(text);
                                 ui.block().fill_width().height(1.).background(accent);
                                 ui.label("in a popup").color(text);
                             });
-                    });
+                    })
+                    .distance(3.)
+                    .align(Align::Center);
                 });
             });
             ui.scroll().height(150.).width(300.).show(|ui| {
@@ -98,15 +95,15 @@ impl View for Panel {
                     ui.row()
                         .gap(5.)
                         .bind_background(|this, row| match this.selection.is_selected(row) {
-                            true => Paint::theme(2),
-                            false => Paint::NONE,
+                            true => Color::theme(2),
+                            false => Color::NONE,
                         })
                         .show(|ui| {
                             ui.text(|_, row, out| out.push(&row.get()))
                                 .width(120.)
-                                .color(Paint::theme(0));
+                                .color(Color::theme(0));
                             ui.text(|_, row, out| out.number(row.with(String::len) as f64, 1))
-                                .color(Paint::theme(0));
+                                .color(Color::theme(0));
                         });
                 });
             });
@@ -170,7 +167,7 @@ fn random_panel(r: &mut u32) -> Entity<Panel> {
         open: Value::new(false),
         fade: Value::new(0.6),
         width: Value::new(40.),
-        rows: ListValue::new((0..30).map(|_| random_row(r))),
+        rows: ListValue::from_iter((0..30).map(|_| random_row(r))),
         selection: Selection::new(),
         typed: Value::default(),
         popup: Value::new(false),
@@ -343,7 +340,7 @@ mod shared {
     use crate::{CpuPicture, Offscreen};
     #[cfg(target_os = "macos")]
     use rxui_slice::metal::OffscreenTexture;
-    use rxui_slice::text::{Fit, TextStyle};
+    use rxui_slice::text::{Fit, FontStyle};
 
     struct Shown<T: Offscreen> {
         window: Window,
@@ -374,7 +371,7 @@ mod shared {
             open: Value::new(true),
             fade: Value::new(0.6),
             width: Value::new(40.),
-            rows: ListValue::new((0..30).map(|i| Value::new(format!("row {i}")))),
+            rows: ListValue::from_iter((0..30).map(|i| Value::new(format!("row {i}")))),
             selection: Selection::new(),
             typed: Value::new("typed".to_owned()),
             popup: Value::new(false),
@@ -429,11 +426,11 @@ mod shared {
         let mut out = Vec::new();
         for step in 0.. {
             assert!(step < 400, "the textures never fill");
-            let style = TextStyle {
+            let style = FontStyle {
                 size: 400. + step as f32 * 0.25,
                 line_height: 500.,
                 weight: 400,
-                ..TextStyle::default()
+                ..FontStyle::default()
             };
             text.glyphs("MW", &style, Fit::Line, 1., &mut out);
             if text.generation() > 0 {

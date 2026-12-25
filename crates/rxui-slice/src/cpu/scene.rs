@@ -720,7 +720,7 @@ fn split(list: &[Item], other: &[Item]) -> (Vec<Item>, Vec<Item>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Paint, Write};
+    use crate::scene::{Color, Write};
 
     const SIZE: [u32; 2] = [200, 200];
     fn space_at(y: f32) -> Space {
@@ -734,7 +734,7 @@ mod tests {
     fn boxed(rect: [f32; 4], space: u32) -> Instance {
         Instance {
             rect,
-            color: Paint::rgba(9, 9, 9, 255),
+            color: Color::rgba(9, 9, 9, 255),
             space_kind: Instance::pack(space, Kind::Box),
             ..Instance::default()
         }

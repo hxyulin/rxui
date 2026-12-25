@@ -18,7 +18,7 @@ mod font_rules;
 use crate::{
     icon::Icon,
     scene::GlyphUpload,
-    text::{Caret, CaretLine, Fit, FontFamily, Glyph, RichText, TextEngine, TextPart, TextStyle},
+    text::{Caret, CaretLine, Fit, FontFamily, FontStyle, Glyph, RichText, TextEngine, TextPart},
 };
 use cosmic_text as cosmic;
 use families::Families;
@@ -166,7 +166,7 @@ impl Engine {
     fn lay_out(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         mut pen: Option<Pen<'_>>,
     ) -> [f32; 2] {
@@ -230,7 +230,7 @@ impl Engine {
         }
     }
     /// How many bytes of a text that is too wide can stay before an ellipsis.
-    fn cut(&mut self, text: &str, style: &TextStyle, width: f32) -> Option<usize> {
+    fn cut(&mut self, text: &str, style: &FontStyle, width: f32) -> Option<usize> {
         use std::hash::{BuildHasher, Hash};
         let mut key = rustc_hash::FxBuildHasher.build_hasher();
         text.hash(&mut key);
@@ -275,7 +275,7 @@ impl Engine {
     fn lines_of(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         share: f32,
         out: &mut Vec<CaretLine>,
@@ -334,7 +334,7 @@ impl Engine {
     fn paragraph_carets(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         limit: f32,
         out: &mut Vec<CaretLine>,
     ) {
@@ -362,7 +362,7 @@ impl Engine {
             out.push(first);
         }
     }
-    fn natural_width(&mut self, text: &str, style: &TextStyle) -> f32 {
+    fn natural_width(&mut self, text: &str, style: &FontStyle) -> f32 {
         let family = self.families.of(style.family);
         match self.simple.shape(&mut self.fonts, family, text, style) {
             Some(run) => run.width(style.size),
@@ -391,11 +391,11 @@ fn blank_line_break(c: char) -> char {
 
 /// What decides the glyphs of a text, apart from its size.
 type Request = (u16, FontFamily, bool, bool);
-fn request(style: &TextStyle) -> Request {
+fn request(style: &FontStyle) -> Request {
     (style.weight, style.family, style.italic, style.tabular)
 }
 /// How cosmic-text finds the font of a style.
-fn attrs<'a>(family: cosmic::Family<'a>, style: &TextStyle) -> cosmic::Attrs<'a> {
+fn attrs<'a>(family: cosmic::Family<'a>, style: &FontStyle) -> cosmic::Attrs<'a> {
     let mut features = cosmic::FontFeatures::new();
     if style.tabular {
         features.set(cosmic::FeatureTag::new(b"tnum"), 1);
@@ -410,12 +410,12 @@ fn attrs<'a>(family: cosmic::Family<'a>, style: &TextStyle) -> cosmic::Attrs<'a>
         .font_features(features)
 }
 
-fn usable(style: &TextStyle) -> bool {
+fn usable(style: &FontStyle) -> bool {
     style.size.is_finite() && style.size > 0. && style.line_height.is_finite()
 }
 
 impl TextEngine for Engine {
-    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2] {
+    fn measure(&mut self, text: &str, style: &FontStyle, fit: Fit) -> [f32; 2] {
         if !usable(style) {
             return [0.; 2];
         }
@@ -424,7 +424,7 @@ impl TextEngine for Engine {
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         raster_scale: f32,
         out: &mut Vec<Glyph>,
@@ -442,7 +442,7 @@ impl TextEngine for Engine {
     fn aligned_glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: f32,
         share: f32,
         raster_scale: f32,
@@ -490,7 +490,7 @@ impl TextEngine for Engine {
     fn caret_lines(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         share: f32,
         out: &mut Vec<CaretLine>,

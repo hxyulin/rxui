@@ -13,7 +13,7 @@
 //! lost. `--load` changes 1,200 labels with each frame. `--seconds N` stops after this time, and
 //! prints how long relative motion took from the mouse to the listener.
 use rxui_slice::{
-    Entity, KeyCode, PointerLock, Ui, Value, View, WindowEvent, host::now, scene::Paint,
+    Entity, KeyCode, PointerLock, Ui, Value, View, WindowEvent, host::now, scene::Color,
     unlock_pointer,
 };
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
@@ -52,7 +52,7 @@ impl Capture {
 }
 impl View for Capture {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let line = Paint::rgba(70, 76, 90, 255);
+        let line = Color::rgba(70, 76, 90, 255);
         let fact = |ui: &mut Ui<'_, Self>, name: &str| {
             ui.label(name.to_owned()).width(130.);
         };
@@ -60,9 +60,9 @@ impl View for Capture {
             .padding(20.)
             .gap(10.)
             .on_raw_key(|this, e, cx| {
-                this.log(|| format!("key {:?} {} {}", e.code, e.pressed, e.repeat));
+                this.log(|| format!("key {:?} {} {}", e.code, e.is_pressed, e.is_repeat));
                 let name = format!("{:?}", e.code);
-                this.keys.update(|keys| match e.pressed {
+                this.keys.update(|keys| match e.is_pressed {
                     true => keys.insert(name),
                     false => keys.remove(&name),
                 });
@@ -72,7 +72,7 @@ impl View for Capture {
                     // Nothing else may use the keys, such as the input.
                     cx.prevent_default();
                 }
-                if !e.pressed || e.repeat {
+                if !e.is_pressed || e.is_repeat {
                     return;
                 }
                 match e.code {
@@ -87,7 +87,7 @@ impl View for Capture {
                     _ => {}
                 }
             })
-            .on_motion(|this, e, _| {
+            .on_raw_motion(|this, e, _| {
                 let delay = now() - e.time;
                 this.delays.borrow_mut().push(delay);
                 this.log(|| format!("motion {:?} {:.6}", e.delta, delay));
@@ -157,7 +157,7 @@ impl View for Capture {
                 ui.stack()
                     .height(160.)
                     .radius(8.)
-                    .background(Paint::rgba(14, 22, 34, 255))
+                    .background(Color::rgba(14, 22, 34, 255))
                     .on_pointer_down(|this, e, cx| {
                         this.log(|| format!("button {:?} true", e.button));
                         this.buttons.update(|n| *n += 1);

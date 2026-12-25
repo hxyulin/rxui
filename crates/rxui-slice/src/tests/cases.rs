@@ -5,7 +5,7 @@ use super::{
     dashboard::{Dashboard, wave},
     keys::{focused, shift},
 };
-use crate::{ElementRef, Key, ListValue, PointerButton, Row, Ui, Value, View, scene::Paint};
+use crate::{ElementRef, Key, ListValue, PointerButton, Row, Ui, Value, View, scene::Color};
 
 struct Form {
     fonts: ListValue<String>,
@@ -22,7 +22,7 @@ impl View for Form {
                 false => &this.font,
             };
             let written = value.clone();
-            let choose = ui.handler(move |_, font: String, _| written.set(font));
+            let choose = ui.listener(move |_, font: String, _| written.set(font));
             combobox(ui, "font", &this.fonts, value, choose);
         });
         ui.button("after");
@@ -32,7 +32,7 @@ fn form(count: usize) -> Test<Form> {
     let names = ["Mono", "Sans", "Serif", "Sans Bold"];
     let more = (0..count).map(|i| format!("Font {i}"));
     let t = Test::new(Form {
-        fonts: ListValue::new(names.into_iter().map(str::to_owned).chain(more)),
+        fonts: ListValue::from_iter(names.into_iter().map(str::to_owned).chain(more)),
         font: Value::new("Mono".into()),
         other: Value::new("Serif".into()),
         second: Value::new(false),
@@ -43,7 +43,7 @@ fn form(count: usize) -> Test<Form> {
 /// The places and texts of the rows that have the color of the lit one.
 fn lit_rows<V: View>(t: &Test<V>) -> Vec<([f32; 4], String)> {
     let shown = t.screen.shown();
-    let color = Paint::rgba(52, 78, 128, 255);
+    let color = Color::rgba(52, 78, 128, 255);
     let rows = shown.iter().enumerate().filter(|(_, s)| s.color == color);
     rows.map(|(i, b)| {
         let [_, top, _, height] = b.rect;
@@ -221,10 +221,10 @@ impl View for Steppers {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.part(|this, ui| {
             // The application decides about this one, and never goes above two.
-            let changed = ui.handler(|this, new: i32, _| this.volume.set(new.min(2)));
+            let changed = ui.listener(|this, new: i32, _| this.volume.set(new.min(2)));
             stepper(ui, "volume", Some(&this.volume), changed);
             for key in ["left", "right"] {
-                let changed = ui.handler(|this, new, _| this.told.set(new));
+                let changed = ui.listener(|this, new, _| this.told.set(new));
                 stepper(ui, key, None, changed);
             }
             if this.more.get() {

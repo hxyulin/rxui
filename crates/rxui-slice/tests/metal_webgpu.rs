@@ -17,10 +17,10 @@ use rxui_slice::{
     cpu::{Cpu, CpuError, CpuScene, CpuTarget, Format},
     engine::Engine,
     scene::{
-        Backend, Counts, Draw, Frame, GlyphUpload, Instance, Kind, Nv12, Paint, Space, VideoId,
+        Backend, Color, Counts, Draw, Frame, GlyphUpload, Instance, Kind, Nv12, Space, VideoId,
         Write,
     },
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    text::{Fit, FontStyle, Glyph, TextEngine},
     webgpu::{WebGpu, WebGpuError, WebGpuScene},
 };
 
@@ -301,10 +301,10 @@ impl Scene {
             glyphs: Vec::new(),
         }
     }
-    fn text(&mut self, engine: &mut Engine, text: &str, style: &TextStyle, at: [f32; 2]) {
+    fn text(&mut self, engine: &mut Engine, text: &str, style: &FontStyle, at: [f32; 2]) {
         let mut glyphs = Vec::new();
         engine.glyphs(text, style, Fit::Line, self.scale, &mut glyphs);
-        let paint = Paint::rgba(255, 255, 255, 255);
+        let paint = Color::rgba(255, 255, 255, 255);
         (self.instances).extend(glyphs.iter().map(|glyph| instance(glyph, at, paint, 0)));
     }
     fn take_glyphs(&mut self, engine: &mut Engine) {
@@ -366,7 +366,7 @@ impl Scene {
         pictures
     }
 }
-fn instance(glyph: &Glyph, at: [f32; 2], color: Paint, space: u32) -> Instance {
+fn instance(glyph: &Glyph, at: [f32; 2], color: Color, space: u32) -> Instance {
     let [x, y, w, h] = glyph.rect;
     Instance {
         rect: [at[0] + x, at[1] + y, w, h],
@@ -376,7 +376,7 @@ fn instance(glyph: &Glyph, at: [f32; 2], color: Paint, space: u32) -> Instance {
         ..Instance::default()
     }
 }
-fn boxed(rect: [f32; 4], radius: f32, color: Paint, space: u32) -> Instance {
+fn boxed(rect: [f32; 4], radius: f32, color: Color, space: u32) -> Instance {
     Instance {
         rect,
         shape: [radius; 4],
@@ -388,18 +388,18 @@ fn boxed(rect: [f32; 4], radius: f32, color: Paint, space: u32) -> Instance {
 /// Down, or to the right if `right` is 1. The second color is half transparent.
 fn gradient(rect: [f32; 4], radius: f32, right: f32, space: u32) -> Instance {
     Instance {
-        border_color: Paint::theme(1),
+        border_color: Color::theme(1),
         border: right,
         space_kind: Instance::pack(space, Kind::Gradient),
-        ..boxed(rect, radius, Paint::rgba(40, 90, 220, 255), space)
+        ..boxed(rect, radius, Color::rgba(40, 90, 220, 255), space)
     }
 }
-fn style(size: f32) -> TextStyle {
-    TextStyle {
+fn style(size: f32) -> FontStyle {
+    FontStyle {
         size,
         line_height: (size * 1.4).round(),
         weight: 400,
-        ..TextStyle::default()
+        ..FontStyle::default()
     }
 }
 fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
@@ -458,34 +458,34 @@ fn mixed(engine: &mut Engine, scale: f32) -> Scene {
         Instance {
             rect: [20., 20., 100., 50.],
             shape: [12.; 4],
-            color: Paint::rgba(0, 0, 0, 160),
+            color: Color::rgba(0, 0, 0, 160),
             border: 6.,
             space_kind: Instance::pack(0, Kind::Shadow),
             ..Instance::default()
         },
         Instance {
-            border_color: Paint::rgba(255, 220, 0, 200),
+            border_color: Color::rgba(255, 220, 0, 200),
             border: 1.5,
-            ..boxed([20.3, 18.7, 100., 50.], 12., Paint::theme(0), 0)
+            ..boxed([20.3, 18.7, 100., 50.], 12., Color::theme(0), 0)
         },
         Instance::default(),
         Instance {
             shape: [0., 40., 8., 3.],
-            ..boxed([140., 20., 50., 30.], 0., Paint::theme(1), 0)
+            ..boxed([140., 20., 50., 30.], 0., Color::theme(1), 0)
         },
-        boxed([0., 0., 60., 30.], 5., Paint::rgba(90, 200, 90, 255), 1),
-        boxed([10., 90., 90., 0.4], 0., Paint::rgba(255, 255, 255, 255), 0),
+        boxed([0., 0., 60., 30.], 5., Color::rgba(90, 200, 90, 255), 1),
+        boxed([10., 90., 90., 0.4], 0., Color::rgba(255, 255, 255, 255), 0),
         gradient([210., 20., 60., 80.], 0., 0., 0),
         gradient([280.3, 20.6, 100.5, 40.], 8., 1., 0),
         gradient([280., 70., 100., 30.], 15., 0., 0),
         gradient([60., 0., 30., 30.], 4., 1., 1),
         // The table has no such color.
-        boxed([210., 110., 20., 20.], 0., Paint::theme(9), 0),
+        boxed([210., 110., 20., 20.], 0., Color::theme(9), 0),
     ];
     scene.text(engine, "Boxes, 12.5 V", &style(14.), [30., 30.]);
     let mut glyphs = Vec::new();
     engine.glyphs("Scaled", &style(13.), Fit::Line, scale * 1.5, &mut glyphs);
-    let paint = Paint::rgba(255, 240, 230, 255);
+    let paint = Color::rgba(255, 240, 230, 255);
     (scene.instances).extend(glyphs.iter().map(|g| instance(g, [4., 4.], paint, 1)));
     scene.take_glyphs(engine);
     scene
@@ -552,7 +552,7 @@ fn partial_writes_give_the_same_picture_as_a_full_write_in_every_buffer() {
             for label in labels {
                 let first = label * 6;
                 for (i, instance) in scene.instances[first..first + 6].iter_mut().enumerate() {
-                    instance.color = Paint::rgba((frame * 17) as u8, 255, (i * 40) as u8, 255);
+                    instance.color = Color::rgba((frame * 17) as u8, 255, (i * 40) as u8, 255);
                     instance.rect[0] += if frame % 2 == 0 { 1. } else { -1. };
                 }
                 let start = data.len() as u32;
@@ -583,7 +583,7 @@ fn a_growing_scene_keeps_its_instances() {
     let size = [256, 256];
     let at = |i: u32| {
         let (x, y) = (i % 32 * 8, i / 32 * 8);
-        let color = Paint::rgba((i * 7) as u8, (i * 13) as u8, 200, 255);
+        let color = Color::rgba((i * 7) as u8, (i * 13) as u8, 200, 255);
         boxed([x as f32, y as f32, 7., 7.], 1., color, 0)
     };
     for (name, mut screen) in screens(size) {
@@ -601,7 +601,7 @@ fn a_growing_scene_keeps_its_instances() {
                 };
             scene.instances.extend((old..new).map(at));
             // The first instance changes too, so that buffers have something to catch up.
-            scene.instances[0].color = Paint::rgba(new as u8, 0, 0, 255);
+            scene.instances[0].color = Color::rgba(new as u8, 0, 0, 255);
             let mut data = vec![scene.instances[0]];
             data.extend_from_slice(&scene.instances[old as usize..]);
             let writes = [
@@ -632,7 +632,7 @@ fn a_scene_can_shrink_and_grow_again() {
         let place = [(i % 8 * 8) as f32, (i / 8 * 8) as f32, 7., 7.];
         boxed(place, 1., color, 0)
     };
-    let (red, green) = (Paint::rgba(255, 0, 0, 255), Paint::rgba(0, 255, 0, 255));
+    let (red, green) = (Color::rgba(255, 0, 0, 255), Color::rgba(0, 255, 0, 255));
     for (name, mut screen) in screens(size) {
         let mut scene = Scene::new(size, 1.);
         scene.instances = (0..64).map(|i| at(i, red)).collect();
@@ -666,7 +666,7 @@ fn a_change_outside_of_a_smaller_scene_is_left_out() {
     let size = [64, 64];
     let at = |i: u32| {
         let place = [(i % 8 * 8) as f32, (i % 64 / 8 * 8) as f32, 7., 7.];
-        boxed(place, 1., Paint::rgba(0, i as u8 | 1, 0, 255), 0)
+        boxed(place, 1., Color::rgba(0, i as u8 | 1, 0, 255), 0)
     };
     for (name, mut screen) in screens(size) {
         let mut scene = Scene::new(size, 1.);
@@ -706,7 +706,7 @@ fn changed_spaces_reach_every_buffer() {
         space(place, 1., 1. - (step % 4) as f32 / 8., EVERYWHERE)
     };
     let boxes = |count: usize| {
-        let color = Paint::rgba(90, 200, 40, 255);
+        let color = Color::rgba(90, 200, 40, 255);
         (0..count).map(move |i| boxed([1., 1., 7., 7.], 1., color, i as u32))
     };
     for (name, mut screen) in screens(size) {
@@ -874,7 +874,7 @@ fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
         rect: [0., 0., 1024., 1024.],
         // Away from the empty texels around the block.
         shape: [2., 2., 12., 12.],
-        color: Paint::rgba(255, 255, 255, 255),
+        color: Color::rgba(255, 255, 255, 255),
         space_kind: Instance::pack(0, Kind::Glyph),
         ..Instance::default()
     };
@@ -907,7 +907,7 @@ fn spaces_move_scale_fade_and_clip() {
     let size = [100, 100];
     let mut scene = Scene::new(size, 2.);
     scene.background = [0., 0., 0., 1.];
-    let white = Paint::rgba(255, 255, 255, 255);
+    let white = Color::rgba(255, 255, 255, 255);
     scene.instances = vec![boxed([5., 5., 10., 10.], 0., white, 1)];
     // The box is at 10 + 5 * 2 = 20 to 40 in logical pixels, and at 40 to 80 in physical ones.
     // The clip leaves 45 to 71: it holds whole pixels, as a scissor.
@@ -977,8 +977,8 @@ fn a_new_theme_writes_only_the_colors() {
     let mut scene = Scene::new(size, 1.);
     scene.colors = vec![[1., 0., 0., 1.], [0., 128. / 255., 0., 1.]];
     scene.instances = vec![
-        boxed([0., 0., 8., 16.], 0., Paint::theme(0), 0),
-        boxed([8., 0., 8., 16.], 0., Paint::theme(1), 0),
+        boxed([0., 0., 8., 16.], 0., Color::theme(0), 0),
+        boxed([8., 0., 8., 16.], 0., Color::theme(1), 0),
     ];
     for (name, mut screen) in screens(size) {
         scene.draw(&mut *screen);
@@ -1011,7 +1011,7 @@ fn a_scene_can_shrink_in_every_buffer() {
     let size = [16, 16];
     let of = |count: usize, green: u8| {
         let mut scene = Scene::new(size, 1.);
-        let paint = Paint::rgba(0, green, 0, 255);
+        let paint = Color::rgba(0, green, 0, 255);
         scene.instances = vec![boxed([0., 0., 16., 16.], 0., paint, 0); count];
         scene
     };
@@ -1066,7 +1066,7 @@ fn video_keeps_its_aspect_and_colors() {
     scene.instances = vec![boxed(
         [40., 40., 20., 20.],
         0.,
-        Paint::rgba(0, 0, 255, 255),
+        Color::rgba(0, 0, 255, 255),
         0,
     )];
     scene.draws = vec![video, Draw::Instances(0..1)];
@@ -1338,7 +1338,7 @@ fn boxes_and_shadows_look_as_in_0_2() {
                 scene.instances.push(Instance {
                     rect,
                     shape: radii,
-                    color: Paint::theme(2),
+                    color: Color::theme(2),
                     border: 3. + i as f32,
                     space_kind: Instance::pack(0, Kind::Shadow),
                     ..Instance::default()
@@ -1354,8 +1354,8 @@ fn boxes_and_shadows_look_as_in_0_2() {
             scene.instances.push(Instance {
                 rect,
                 shape: radii,
-                color: Paint::theme(0),
-                border_color: Paint::theme(1),
+                color: Color::theme(0),
+                border_color: Color::theme(1),
                 border: width,
                 space_kind: Instance::pack(0, Kind::Box),
             });
@@ -1399,12 +1399,12 @@ fn compare_text(name: &str, fonts: &[&[u8]], family: &str, lines: &[Line], toler
         let mut y = 4.;
         for &Line(text, size, weight, tabular) in lines {
             let line_height = (size * 1.4).round();
-            let style = TextStyle {
+            let style = FontStyle {
                 size,
                 line_height,
                 weight,
                 tabular,
-                ..TextStyle::default()
+                ..FontStyle::default()
             };
             scene.text(&mut engine, text, &style, [x, y]);
             let mut style = rxui_draw::TextStyle::new()

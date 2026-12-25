@@ -7,7 +7,7 @@
 //!
 //! The arithmetic follows cosmic-text step by step, since layouts must not depend on the path.
 use super::{
-    Caret, Request, TextStyle, attrs, cosmic,
+    Caret, FontStyle, Request, attrs, cosmic,
     font_rules::{CHARS, FontRules, char_index},
     images::{Face, Images, Pen},
     request,
@@ -117,7 +117,7 @@ impl Simple {
         fonts: &mut cosmic::FontSystem,
         family: cosmic::Family<'_>,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
     ) -> Option<Run<'_>> {
         if text.is_empty() || text.len() > MAX_LEN {
             return None;
@@ -164,7 +164,7 @@ impl Learned {
     fn new(
         fonts: &mut cosmic::FontSystem,
         family: cosmic::Family<'_>,
-        style: &TextStyle,
+        style: &FontStyle,
     ) -> Option<Self> {
         let attrs = cosmic::AttrsList::new(&attrs(family, style));
         let line = cosmic::ShapeLine::new(fonts, " ", &attrs, cosmic::Shaping::Advanced, 8);
@@ -379,7 +379,7 @@ impl Run<'_> {
     }
     pub fn draw(
         &self,
-        style: &TextStyle,
+        style: &FontStyle,
         images: &mut Images,
         fonts: &mut cosmic::FontSystem,
         pen: &mut Pen<'_>,

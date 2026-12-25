@@ -2,18 +2,18 @@
 //! the public interface, and the page about controls explains them.
 #![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
-    Align, Binding, Control, Cursor, ElementRef, Handler, Key, KeyEvent, Place, Role, Slot, Task,
-    Ui, Value, scene::Paint,
+    Align, Binding, Content, Control, Cursor, ElementRef, Key, KeyEvent, Listener, Role, Task, Ui,
+    Value, scene::Color,
 };
 use std::time::Duration;
 
-const ACCENT: Paint = Paint::rgba(70, 120, 220, 255);
-const BORDER: Paint = Paint::rgba(90, 96, 110, 255);
-const INPUT: Paint = Paint::rgba(28, 30, 36, 255);
-const PANEL: Paint = Paint::rgba(36, 39, 47, 255);
-const LIT: Paint = Paint::rgba(52, 78, 128, 255);
-const TEXT: Paint = Paint::rgba(230, 232, 238, 255);
-const MUTED: Paint = Paint::rgba(150, 156, 170, 255);
+const ACCENT: Color = Color::rgba(70, 120, 220, 255);
+const BORDER: Color = Color::rgba(90, 96, 110, 255);
+const INPUT: Color = Color::rgba(28, 30, 36, 255);
+const PANEL: Color = Color::rgba(36, 39, 47, 255);
+const LIT: Color = Color::rgba(52, 78, 128, 255);
+const TEXT: Color = Color::rgba(230, 232, 238, 255);
+const MUTED: Color = Color::rgba(150, 156, 170, 255);
 
 /// A box with a mark and a text. See [`checkbox`].
 pub struct Checkbox {
@@ -27,8 +27,8 @@ pub fn checkbox(on: impl Into<Binding<bool>>, label: &str) -> Checkbox {
     }
 }
 impl Checkbox {
-    pub fn on_change(mut self, f: Handler<bool>) -> Self {
-        self.on.on_change(f);
+    pub fn on_propose(mut self, f: Listener<bool>) -> Self {
+        self.on = self.on.on_propose(f);
         self
     }
 }
@@ -57,7 +57,7 @@ impl<V: 'static> Control<V> for Checkbox {
                             ui.label("✓")
                                 .font_size(11.)
                                 .align_self(Align::Center, Align::Center)
-                                .bind_color(|this| if this.on.get() { TEXT } else { Paint::NONE });
+                                .bind_color(|this| if this.on.get() { TEXT } else { Color::NONE });
                         });
                     ui.label(&this.label).color(TEXT);
                 });
@@ -89,8 +89,8 @@ impl<T: Clone + PartialEq + 'static> Select<T> {
         text.clone_into(&mut self.placeholder);
         self
     }
-    pub fn on_change(mut self, f: Handler<T>) -> Self {
-        self.chosen.on_change(f);
+    pub fn on_propose(mut self, f: Listener<T>) -> Self {
+        self.chosen = self.chosen.on_propose(f);
         self
     }
 }
@@ -162,7 +162,7 @@ impl<T: Clone + PartialEq + 'static> SelectScope<T> {
             Key::Home => 0,
             Key::End => last,
             Key::Char(c) if c != ' ' || is_searching => self.find(c, lit)?,
-            Key::Enter | Key::Char(' ') if !e.repeat => {
+            Key::Enter | Key::Char(' ') if !e.is_repeat => {
                 self.choose(lit);
                 lit
             }
@@ -181,7 +181,9 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
         };
         ui.control(scope, |this, ui| {
             ui.row()
-                .paddings([10., 4., 8., 4.])
+                .padding_left(10.)
+                .padding_right(8.)
+                .padding_y(4.)
                 .gap(8.)
                 .align(Align::Center)
                 .background(INPUT)
@@ -228,12 +230,7 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                     .fill_width();
                     ui.label("▾").color(MUTED);
                 });
-            let place = Place {
-                gap: 4.,
-                match_width: true,
-                ..Place::default()
-            };
-            ui.popup(&this.state.open, place, |this, ui| {
+            ui.popup(&this.state.open, |this, ui| {
                 ui.scroll()
                     .max_height(240.)
                     .padding(4.)
@@ -247,6 +244,8 @@ impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
                         }
                     });
             })
+            .distance(4.)
+            .match_width()
             .accessibility_role(Role::ListBox);
         });
     }
@@ -260,15 +259,17 @@ fn option<T: Clone + PartialEq>(
     ui.row()
         .key(i)
         .reference(row)
-        .paddings([6., 4., 8., 4.])
+        .padding_left(6.)
+        .padding_right(8.)
+        .padding_y(4.)
         .gap(6.)
         .radius(4.)
         .bind_background(move |this| match this.state.lit.get() == i {
             true => LIT,
-            false => Paint::NONE,
+            false => Color::NONE,
         })
         .on_hover(move |this, inside, _| {
-            if *inside {
+            if inside {
                 this.state.lit.set(i);
             }
         })
@@ -282,7 +283,7 @@ fn option<T: Clone + PartialEq>(
                 if this.chosen() == Some(i) {
                     TEXT
                 } else {
-                    Paint::NONE
+                    Color::NONE
                 }
             });
             ui.label(label).color(TEXT);
@@ -305,13 +306,13 @@ pub struct SplitRow {
     position: Binding<SplitPosition>,
     min: [f32; 2],
     label: String,
-    commit: Option<Handler<SplitPosition>>,
-    panes: [Slot; 2],
+    commit: Option<Listener<SplitPosition>>,
+    panes: [Content; 2],
 }
 pub fn split_row(
     position: impl Into<Binding<SplitPosition>>,
-    first: Slot,
-    second: Slot,
+    first: Content,
+    second: Content,
 ) -> SplitRow {
     SplitRow {
         position: position.into(),
@@ -331,12 +332,12 @@ impl SplitRow {
         text.clone_into(&mut self.label);
         self
     }
-    pub fn on_change(mut self, f: Handler<SplitPosition>) -> Self {
-        self.position.on_change(f);
+    pub fn on_propose(mut self, f: Listener<SplitPosition>) -> Self {
+        self.position = self.position.on_propose(f);
         self
     }
     /// Runs once at the end of a drag, and after a key.
-    pub fn on_commit(mut self, f: Handler<SplitPosition>) -> Self {
+    pub fn on_commit(mut self, f: Listener<SplitPosition>) -> Self {
         self.commit = Some(f);
         self
     }

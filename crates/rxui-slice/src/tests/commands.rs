@@ -29,7 +29,7 @@ impl View for Page {
                     ui.button("Disk").command(&self.save);
                     ui.button("Menu")
                         .on_click(|this, _| this.is_open.set(!this.is_open.get()));
-                    ui.popup(&self.is_open, crate::Place::default(), |_, ui| {
+                    ui.popup(&self.is_open, |_, ui| {
                         for name in ["save", "help"] {
                             ui.part(move |this: &Self, ui| {
                                 let command = if name == "save" {
@@ -88,7 +88,7 @@ fn the_focus_decides_which_element_gets_a_command() {
     assert!(!t.key(save.with_alt()));
     assert!(!t.key(Key::Char('s')));
     assert!(t.key(KeyEvent {
-        repeat: true,
+        is_repeat: true,
         ..save
     }));
     assert_eq!(seen(&mut t), [""; 0]);

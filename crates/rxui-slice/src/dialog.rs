@@ -3,8 +3,8 @@ use crate::{
     entity::Cx,
     input::{Data, EventState, Named, On},
     popup::{Popup, PopupSpec},
-    record::{Content, Recorder},
-    scene::Paint,
+    record::{NodeContent, Recorder},
+    scene::Color,
     seal::CORE,
     source::DialogState,
     style::Look,
@@ -65,7 +65,7 @@ impl<V: 'static> Ui<'_, V> {
         let (entity, place) = (self.entity().clone(), self.place());
         let of_control = self.is_control();
         let (item, open) = (item.clone(), item.openness(CORE));
-        self.group(Content::Popup(Rc::new(PopupSpec {
+        self.group(NodeContent::Popup(Rc::new(PopupSpec {
             open,
             request: None,
             place: None,
@@ -83,7 +83,7 @@ impl<V: 'static> Ui<'_, V> {
 }
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
     pub(crate) fn popup_spec(&mut self) -> &mut PopupSpec {
-        let Some(Content::Popup(spec)) = &mut self.node().content else {
+        let Some(NodeContent::Popup(spec)) = &mut self.node().content else {
             unreachable!("only popups and dialogs have this method");
         };
         Rc::get_mut(spec).expect("nobody has the new content yet")
@@ -113,7 +113,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Dialog> {
     }
     /// The color between the dialog and what is behind it. Without a color, the dialog still
     /// keeps the pointer.
-    pub fn backdrop(mut self, color: Paint) -> Self {
+    pub fn backdrop(mut self, color: Color) -> Self {
         self.popup_spec().backdrop = color;
         self
     }

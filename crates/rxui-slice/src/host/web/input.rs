@@ -70,13 +70,13 @@ impl Input {
     pub fn raw_key(&mut self, window: &mut Window, place: String, event: RawKeyEvent) -> bool {
         let down = &mut self.keyboard.down;
         let known = down.iter().position(|(held, _)| *held == place);
-        match (event.pressed, known) {
-            (true, None) if event.repeat => return false,
+        match (event.is_pressed, known) {
+            (true, None) if event.is_repeat => return false,
             (true, None) => down.push((place, event.code)),
             // The browser lost the release.
-            (true, Some(_)) if !event.repeat => {
+            (true, Some(_)) if !event.is_repeat => {
                 window.raw_key(RawKeyEvent {
-                    pressed: false,
+                    is_pressed: false,
                     ..event
                 });
             }
@@ -93,8 +93,8 @@ impl Input {
         while let Some((_, code)) = self.keyboard.down.pop() {
             window.raw_key(RawKeyEvent {
                 code,
-                pressed: false,
-                repeat: false,
+                is_pressed: false,
+                is_repeat: false,
             });
         }
     }
