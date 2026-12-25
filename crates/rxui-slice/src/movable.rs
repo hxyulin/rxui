@@ -18,6 +18,7 @@ use crate::{
     popup::{Blocked, Popup},
     record::{Around, Fill},
     seal::identity,
+    spaces::space_flag,
     style::Styles,
     tree::{Extra, Fitted, Geometry, Head, Kind, Link, NONE, Room, Scope, Tree, What, flag},
     value::Value,
@@ -340,7 +341,7 @@ impl Tree {
         }
         const SCENE: u16 = flag::WRITTEN | flag::PAINT | flag::MOVED;
         self.heads[i].flags &= !SCENE;
-        self.heads[i].spaces = 0;
+        self.heads[i].spaces &= space_flag::FAR_OUT;
         if left.window != self.window {
             // The other window does not see it any more.
             self.heads[i].flags &= !(flag::HOVER | flag::PRESSED);

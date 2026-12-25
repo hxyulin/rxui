@@ -16,6 +16,7 @@ use crate::{
     refs::ElementRef,
     rich::Span,
     scroll::Area,
+    spaces::space_flag,
     style::{Align, Justify, Length, Style, Styles},
     theme::{self, Theme},
     words::Words,
@@ -113,7 +114,7 @@ pub(crate) mod flag {
     pub const NATURAL: [u16; 2] = [1 << 1, 1 << 15];
     /// The size does not depend on the text.
     pub const STEADY: u16 = 1 << 2;
-    /// Something inside is outside of the element.
+    /// Something inside is outside of the element. See [`super::Tree::outside`].
     pub const OVERFLOW: u16 = 1 << 3;
     /// In the paint queue because the element looks different.
     pub const PAINT: u16 = 1 << 4;
@@ -132,6 +133,10 @@ pub(crate) mod flag {
     /// The size, or something inside, depends on the limit of the width or height.
     pub const LIMITED: [u16; 2] = [1 << 13, 1 << 14];
 }
+
+/// Most of what is outside of its parent is the room for a border of the focus. It is not further
+/// away than this, so a list can still tell which of its rows are near a place.
+pub(crate) const NEAR: f32 = 8.;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Link {
@@ -800,6 +805,21 @@ impl Tree {
     /// The style to start from for [`Self::set_style`], which has the names of sizes.
     pub fn named_style(&self, e: u32) -> &Style {
         self.styles.named(self.heads[e as usize].style)
+    }
+    /// How far something inside can be outside of an element. A group has no size, so nothing is
+    /// known about it.
+    #[inline]
+    pub fn outside(&self, e: u32) -> f32 {
+        let head = &self.heads[e as usize];
+        if head.kind == Kind::Group {
+            f32::INFINITY
+        } else if head.flags & flag::OVERFLOW == 0 {
+            0.
+        } else if head.spaces & space_flag::FAR_OUT == 0 {
+            NEAR
+        } else {
+            f32::INFINITY
+        }
     }
     pub fn has(&self, e: u32, flags: u16) -> bool {
         self.heads[e as usize].flags & flags != 0

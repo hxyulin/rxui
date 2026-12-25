@@ -1,9 +1,11 @@
 //! One pass goes down with limits and comes back with sizes.
 use crate::{
     heights::Heights,
+    scene::Color,
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, RichText, TextEngine},
-    tree::{Fitted, Kind, Link, NONE, Tree, flag},
+    spaces::space_flag,
+    tree::{Fitted, Kind, Link, NEAR, NONE, Tree, flag},
 };
 use std::cell::Cell;
 
@@ -130,7 +132,9 @@ impl Tree {
                 }
                 let state = |tree: &Self| {
                     let flags = flag::OVERFLOW | flag::LIMITED[0] | flag::LIMITED[1];
-                    (tree.geometry[i].size, tree.heads[i].flags & flags)
+                    let head = &tree.heads[i];
+                    let far = head.spaces & space_flag::FAR_OUT;
+                    (tree.geometry[i].size, head.flags & flags, far)
                 };
                 let before = state(self);
                 self.layout(text, e, limit);
@@ -189,11 +193,13 @@ impl Tree {
     fn layout_now(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
         let i = e as usize;
         let flags = self.heads[i].flags;
+        let was_far = self.heads[i].spaces & space_flag::FAR_OUT;
         if flags & flag::LAYOUT != 0 && flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
         const LIMITED: u16 = flag::LIMITED[0] | flag::LIMITED[1];
         self.heads[i].flags &= !(flag::LAYOUT | flag::OVERFLOW | flag::STEADY | LIMITED);
+        self.heads[i].spaces &= !space_flag::FAR_OUT;
         for (probing, flag) in self.probing.into_iter().zip(flag::NATURAL) {
             if probing {
                 self.heads[i].flags |= flag;
@@ -280,7 +286,8 @@ impl Tree {
                 self.note_area(e);
             }
         } else if self.has(e, flag::OVERFLOW)
-            && flags & flag::OVERFLOW == 0
+            && (flags & flag::OVERFLOW == 0
+                || self.heads[i].spaces & space_flag::FAR_OUT > was_far)
             && !self.has(e, flag::WRITTEN)
         {
             // Its content can reach into the window now.
@@ -354,6 +361,10 @@ impl Tree {
             let copied = tree.heads[like as usize].flags & COPIED;
             let flags = &mut tree.heads[e as usize].flags;
             *flags = *flags & !(COPIED | flag::LAYOUT) | copied;
+            if copied & flag::OVERFLOW != 0 {
+                let far = tree.heads[like as usize].spaces & space_flag::FAR_OUT;
+                tree.heads[e as usize].spaces |= far;
+            }
             tree.note(e);
             true
         });
@@ -602,12 +613,24 @@ impl Tree {
         // Rounding in sums of sizes must not count.
         const SLACK: f32 = 0.01;
         let g = &self.geometry[child as usize];
-        let outside =
-            (0..2).any(|a| g.place[a] < -SLACK || g.place[a] + g.size[a] > size[a] + SLACK);
+        let is_outside = |by: f32| {
+            (0..2).any(|a| g.place[a] < -by || g.place[a] + g.size[a] > size[a] + by)
+        };
         let look = &self.style(child).look;
         let cut = look.clip != 0 || self.heads[child as usize].kind.has_space();
-        if outside || look.grouped != 0 || !cut && self.has(child, flag::OVERFLOW) {
-            self.heads[e as usize].flags |= flag::OVERFLOW;
+        if !(is_outside(SLACK) || look.grouped != 0 || !cut && self.has(child, flag::OVERFLOW)) {
+            return;
+        }
+        let more = if cut { 0. } else { self.outside(child) };
+        // A shadow is around the child, and a translation can move it anywhere.
+        let is_far = is_outside(NEAR - more)
+            || more == f32::INFINITY
+            || look.grouped != 0
+            || look.shadow_color != Color::NONE;
+        let head = &mut self.heads[e as usize];
+        head.flags |= flag::OVERFLOW;
+        if is_far {
+            head.spaces |= space_flag::FAR_OUT;
         }
     }
     /// Whether a child takes the size that its parent offers. A spacer does so only along the
