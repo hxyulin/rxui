@@ -124,7 +124,7 @@ pub use heights::RowHeight;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub use host::{App, AppError, AppIcon};
 pub use icon::{Icon, IconError};
-pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent};
+pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent, WheelPhase};
 pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
 pub use menu::{Menu, MenuBar, MenuItem, MenuRole};
 pub use movable::Movable;

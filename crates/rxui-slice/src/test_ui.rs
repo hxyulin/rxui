@@ -3,8 +3,8 @@
 use crate::record::WARNINGS;
 use crate::{
     Checked, ColorScheme, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent,
-    PointerButton, PointerLock, RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowId,
-    Windows,
+    PointerButton, PointerLock, RawKeyEvent, Role, View, Warning, WheelPhase, Window, WindowEvent,
+    WindowId, Windows,
     app::{self, Life, Opening, Stage},
     clipboard,
     edit::Press,
@@ -1170,6 +1170,18 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.hover(what);
         let moved = self.window().wheel(delta);
         self.window().end_wheel();
+        self.settle();
+        moved
+    }
+    /// Gives one step of a gesture on a touchpad to an element. Returns whether an area or a listener
+    /// used it.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn scroll_in(&mut self, what: impl Into<Find>, phase: WheelPhase, delta: [f32; 2]) -> bool {
+        self.hover(what);
+        let moved = self.window().wheel_in(phase, delta);
         self.settle();
         moved
     }

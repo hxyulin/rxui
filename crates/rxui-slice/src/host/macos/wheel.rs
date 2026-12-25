@@ -1,31 +1,27 @@
 //! The phases of a touchpad.
-use crate::host::input::WheelStep;
+use crate::WheelPhase;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSEventPhase, NSEventType};
-use winit::event::TouchPhase;
 
-/// What the event of the wheel that is handled now means for its gesture. The phase of winit does
-/// not tell whether fingers did it or the momentum after them.
-pub(in crate::host) fn wheel_step(phase: TouchPhase) -> WheelStep {
+/// The phase of the event of the wheel that is handled now. That of winit does not tell whether
+/// fingers did it or the momentum after them. Without an event, it is `other`.
+pub(in crate::host) fn wheel_phase(other: WheelPhase) -> WheelPhase {
     let event = MainThreadMarker::new()
         .and_then(|thread| NSApplication::sharedApplication(thread).currentEvent())
         .filter(|event| event.r#type() == NSEventType::ScrollWheel);
-    event.map_or(phase.into(), |event| {
-        step_of(event.phase(), event.momentumPhase())
+    event.map_or(other, |event| {
+        phase_of(event.phase(), event.momentumPhase())
     })
 }
-fn step_of(fingers: NSEventPhase, momentum: NSEventPhase) -> WheelStep {
+fn phase_of(fingers: NSEventPhase, momentum: NSEventPhase) -> WheelPhase {
     let ends = NSEventPhase::Ended | NSEventPhase::Cancelled;
-    if momentum.intersects(ends) {
-        WheelStep::End
-    } else if !momentum.is_empty() {
-        WheelStep::Move
-    } else if fingers.intersects(NSEventPhase::MayBegin | NSEventPhase::Began) {
-        WheelStep::Start
-    } else if fingers.intersects(ends) {
-        WheelStep::Leave
-    } else {
-        WheelStep::Move
+    match () {
+        () if momentum.intersects(ends) => WheelPhase::MomentumEnded,
+        () if !momentum.is_empty() => WheelPhase::Momentum,
+        () if fingers.intersects(ends) => WheelPhase::Ended,
+        () if fingers.intersects(NSEventPhase::MayBegin | NSEventPhase::Began) => WheelPhase::Began,
+        () if !fingers.is_empty() => WheelPhase::Changed,
+        () => WheelPhase::None,
     }
 }
 
@@ -37,21 +33,25 @@ mod tests {
     fn momentum_belongs_to_the_gesture_before_it() {
         type Phase = NSEventPhase;
         let none = Phase::empty();
-        let steps = [
-            (Phase::MayBegin, none, WheelStep::Start),
-            (Phase::Began, none, WheelStep::Start),
-            (Phase::Changed, none, WheelStep::Move),
-            (Phase::Stationary, none, WheelStep::Move),
-            (Phase::Ended, none, WheelStep::Leave),
-            (none, Phase::Began, WheelStep::Move),
-            (none, Phase::Changed, WheelStep::Move),
-            (none, Phase::Ended, WheelStep::End),
-            (Phase::Cancelled, none, WheelStep::Leave),
+        let phases = [
+            (Phase::MayBegin, none, WheelPhase::Began),
+            (Phase::Began, none, WheelPhase::Began),
+            (Phase::Changed, none, WheelPhase::Changed),
+            (Phase::Stationary, none, WheelPhase::Changed),
+            (Phase::Ended, none, WheelPhase::Ended),
+            (none, Phase::Began, WheelPhase::Momentum),
+            (none, Phase::Changed, WheelPhase::Momentum),
+            (none, Phase::Ended, WheelPhase::MomentumEnded),
+            (Phase::Cancelled, none, WheelPhase::Ended),
             // A mouse has no phases.
-            (none, none, WheelStep::Move),
+            (none, none, WheelPhase::None),
         ];
-        for (fingers, momentum, step) in steps {
-            assert_eq!(step_of(fingers, momentum), step, "{fingers:?} {momentum:?}");
+        for (fingers, momentum, phase) in phases {
+            assert_eq!(
+                phase_of(fingers, momentum),
+                phase,
+                "{fingers:?} {momentum:?}"
+            );
         }
     }
 }

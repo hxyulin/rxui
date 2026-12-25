@@ -1,10 +1,9 @@
 //! Plays the person, without a window. `RXUI_HANDS_PICTURES=folder` also draws each step.
 use super::*;
 use rxui_slice::{
-    ColorScheme, Find, Key, Role, SystemState, TestUi,
+    ColorScheme, Find, Key, Role, SystemState, TestUi, WheelPhase,
     render::{engine::Engine, text::TextEngine},
 };
-use scrolling::Phase;
 use std::{path::PathBuf, time::Duration};
 
 const SIZE: [f32; 2] = [980., 680.];
@@ -98,14 +97,14 @@ fn scrolling_marks_what_it_sees() {
     };
     beside([60., 0.]);
     beside([0., 60.]);
-    tell(Phase::Momentum, false);
-    tell(Phase::Began, false);
+    tell(WheelPhase::Momentum, false);
+    tell(WheelPhase::Began, false);
     beside([0., -5.]);
-    (0..6).for_each(|_| tell(Phase::Changed, true));
+    (0..6).for_each(|_| tell(WheelPhase::Changed, true));
     // The test cannot hold a gesture, so the steps at the end only come from here.
-    tell(Phase::Began, true);
+    tell(WheelPhase::Began, true);
     t.scroll(Find::key("small"), [0., 2000.]);
-    (0..6).for_each(|_| tell(Phase::Changed, true));
+    (0..6).for_each(|_| tell(WheelPhase::Changed, true));
     for name in ["both", "momentum", "crosses", "stays"] {
         has_seen(&t, &format!("scroll {name}"));
     }

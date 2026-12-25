@@ -53,7 +53,7 @@ pub use crate::host::{
 #[cfg(feature = "wgpu")]
 use crate::webgpu::WebGpu;
 use crate::{
-    Cursor, Entity, KeyEvent, PointerButton, RawKeyEvent, View, WindowEvent, app,
+    Cursor, Entity, KeyEvent, PointerButton, RawKeyEvent, View, WheelPhase, WindowEvent, app,
     cpu::{Cpu, CpuScene, CpuTarget, Format},
     engine::Engine,
     scene::{Backend, Color},
@@ -268,6 +268,10 @@ impl<B: Backend> Embedded<B> {
     /// Turns the wheel by a distance below the pointer. Returns whether the view used it.
     pub fn wheel(&mut self, delta: [f32; 2]) -> bool {
         self.window.wheel(delta)
+    }
+    /// As [`Self::wheel`], if the program knows the phase of a gesture on a touchpad.
+    pub fn wheel_in(&mut self, phase: WheelPhase, delta: [f32; 2]) -> bool {
+        self.window.wheel_in(phase, delta)
     }
     /// A key went down. Returns whether the view used it. If not, a key that writes something also
     /// needs [`Self::write`].

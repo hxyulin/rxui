@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     Cursor, Density, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, Rendering,
-    ThemeMode, Themes, View, Window as Content, app,
+    ThemeMode, Themes, View, WheelPhase, Window as Content, app,
     clipboard::set_clipboard,
     close,
     engine::Engine,
@@ -1045,7 +1045,9 @@ impl State {
             "pointerup" => {
                 let scrolled = self.finger.take().is_some_and(|finger| finger.scrolls);
                 match scrolled {
-                    true => self.content.wheel_held(false),
+                    true => {
+                        self.content.wheel_in(WheelPhase::Ended, [0.; 2]);
+                    }
                     false => self.mouse(at, 0),
                 }
                 // A finger that is gone is above nothing.
@@ -1064,20 +1066,25 @@ impl State {
                 };
                 let by = [finger.at[0] - at[0], finger.at[1] - at[1]];
                 if finger.scrolls || by[0].hypot(by[1]) > SLOP {
-                    if !std::mem::replace(&mut finger.scrolls, true) {
-                        self.input.cancel_buttons(window);
-                        window.wheel_held(true);
-                    }
+                    let is_first = !std::mem::replace(&mut finger.scrolls, true);
                     finger.at = at;
-                    window.wheel(by);
+                    let phase = match is_first {
+                        true => {
+                            self.input.cancel_buttons(window);
+                            WheelPhase::Began
+                        }
+                        false => WheelPhase::Changed,
+                    };
+                    window.wheel_in(phase, by);
                 }
                 false
             }
         }
     }
     fn cancel_pointer(&mut self) {
-        self.finger = None;
-        self.content.wheel_held(false);
+        if self.finger.take().is_some_and(|finger| finger.scrolls) {
+            self.content.wheel_in(WheelPhase::Ended, [0.; 2]);
+        }
         self.input.cancel_buttons(&mut self.content);
         self.input.has_left = true;
         self.content.pointer_left();

@@ -1,6 +1,6 @@
 //! The wheel and touchpads. All steps of one gesture go to one area.
 use crate::{
-    input::{Data, EventState, Named, On, WheelEvent},
+    input::{Data, EventState, Named, On, WheelEvent, WheelPhase},
     timer,
     tree::Kind,
     window::Window,
@@ -31,24 +31,49 @@ impl Window {
     /// The first step of a gesture chooses the closest area that can move in its main direction.
     /// The others go there too, also when it is at its end. The gesture is over after 150 ms
     /// without a step, or when the pointer moves by more than 4 pixels. A host that knows more
-    /// calls [`Self::wheel_held`] or [`Self::end_wheel`].
+    /// calls [`Self::wheel_in`], or [`Self::wheel_held`] and [`Self::end_wheel`].
     ///
     /// With Shift, a wheel without an axis for it scrolls sideways; see [`Self::set_modifiers`].
     pub fn wheel(&mut self, delta: [f32; 2]) -> bool {
+        self.wheel_in(WheelPhase::None, delta)
+    }
+    /// As [`Self::wheel`], for a host that knows the phase of the gesture. A step that only begins or
+    /// ends one has a delta of zero. Listeners get it too.
+    pub fn wheel_in(&mut self, phase: WheelPhase, delta: [f32; 2]) -> bool {
+        if phase == WheelPhase::Began {
+            self.end_wheel();
+            self.wheel_held(true);
+        }
+        let was_used = self.wheel_step(phase, delta);
+        match phase {
+            WheelPhase::Ended => self.wheel_held(false),
+            WheelPhase::MomentumEnded => self.end_wheel(),
+            _ => {}
+        }
+        was_used
+    }
+    fn wheel_step(&mut self, phase: WheelPhase, delta: [f32; 2]) -> bool {
         let Some(position) = self.pointer.position else {
             return false;
         };
-        self.dismiss_tooltip();
+        let has_moved = delta != [0.; 2];
+        if has_moved {
+            self.dismiss_tooltip();
+        }
         let path = self.pointer.hovered.clone();
         let modifiers = self.modifiers;
         let event = EventState::new(Data::Wheel(WheelEvent {
             position,
             delta,
+            phase,
             modifiers,
         }));
         self.dispatch(&path, On::Wheel, &event);
         if event.prevented.get() {
             return true;
+        }
+        if !has_moved {
+            return false;
         }
         let [x, y] = delta;
         let delta = if modifiers.shift && x == 0. {

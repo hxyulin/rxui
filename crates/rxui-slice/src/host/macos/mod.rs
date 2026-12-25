@@ -49,7 +49,7 @@ use pacing::{Pace, Start};
 use pasteboard::Pasteboard;
 use std::sync::{Arc, Mutex};
 pub(super) use surface::Surface;
-pub(super) use wheel::wheel_step;
+pub(super) use wheel::wheel_phase;
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
