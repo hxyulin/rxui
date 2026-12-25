@@ -413,6 +413,9 @@ impl TextEngine for Engine {
         let pixels = size * raster_scale;
         (pixels.is_finite() && pixels > 0.).then(|| self.images.icon(icon, size, raster_scale))?
     }
+    fn shadow(&mut self, glyph: &Glyph, blur: f32, spread: f32) -> Option<Glyph> {
+        self.images.shadow(glyph, blur, spread)
+    }
     fn texture_size(&self) -> u32 {
         self.images.texture_size()
     }

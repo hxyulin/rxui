@@ -57,7 +57,7 @@ fn cpu(random: &mut Random) -> Cpu {
     cpu
 }
 fn random_instance(r: &mut Random) -> Instance {
-    let kind = [Kind::Box, Kind::Shadow, Kind::Glyph, Kind::ColorGlyph][r.below(4) as usize];
+    let kind = [Kind::Box, Kind::Shadow, Kind::Glyph, Kind::ColorGlyph, Kind::Gradient][r.below(5) as usize];
     let rect = [
         r.place(280),
         r.place(180),
@@ -178,7 +178,7 @@ fn all_processors_draw_the_same_pixels() {
             sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
         }
     }
-    assert_eq!(sum, 0x9338_5fbf_70a7_9f78, "{sum:#x}");
+    assert_eq!(sum, 0xb682_f7dd_0fee_a752, "{sum:#x}");
 }
 
 /// Many small and large changes to a scene with all kinds of instances.

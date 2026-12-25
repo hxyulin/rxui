@@ -12,13 +12,13 @@ use crate::{
     movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
-        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
+        Background, Bound, Call, Content, Fill, Filled, Hook, InputText, IntoText, Listener, Node, Prop, Property,
         Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
     source::hash,
-    style::{Align, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
+    style::{Align, Gradient, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
     text::FontFamily,
     theme::{self, Theme},
     tree::Kind,
@@ -802,10 +802,22 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         set(self.ui, self.at, width, Setting::Border, Target::Border);
         self
     }
-    /// Fill color.
+    /// Fill color, or a [`Gradient`].
     #[track_caller]
-    pub fn background(self, value: impl Property<Paint>) -> Self {
-        self.box_color(value.prop(), Setting::Background, Target::Background)
+    pub fn background(mut self, fill: impl Background) -> Self {
+        match fill.fill() {
+            Filled::Color(color) => {
+                self.box_color(color, Setting::Background, Target::Background)
+            }
+            Filled::Gradient(Gradient { colors, direction }) => {
+                let node = self.node();
+                node.unbind(Target::Background);
+                let look = &mut node.style.look;
+                [look.background, look.background_end] = colors;
+                look.changes = look.changes & !(Look::DOWN | Look::RIGHT) | direction;
+                self
+            }
+        }
     }
     /// Color of the border, which also needs [`Self::border`].
     #[track_caller]
@@ -977,6 +989,20 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
             node.style.look.set_shadow(shadow);
             node.style.look.changes &= !Look::TEXT_SHADOW;
         }
+        /// A border only at the top, beside those of other sides. All have one color.
+        ///
+        /// Such a border ends where a round corner starts. Debug builds report that.
+        border_top(width: impl Into<Size>) node { node.style.look.border_side(1, width.into()); }
+        /// A border at the right, like [`Self::border_top`].
+        border_right(width: impl Into<Size>) node { node.style.look.border_side(2, width.into()); }
+        /// A border at the bottom, like [`Self::border_top`].
+        border_bottom(width: impl Into<Size>) node { node.style.look.border_side(3, width.into()); }
+        /// A border at the left, like [`Self::border_top`].
+        border_left(width: impl Into<Size>) node { node.style.look.border_side(0, width.into()); }
+        /// Radii of the corners, from the top left clockwise.
+        radii(corners: [impl Into<Size>; 4]) node {
+            node.unbind(Target::Radius);
+            node.style.look.radii = corners.map(|c| c.into().0); }
         /// Fill color under the pointer.
         hover_background(color: Paint) node { node.style.look.hover_background = color; }
         /// Fill color while pressed.
@@ -1464,6 +1490,24 @@ macro_rules! icons {
     )*};
 }
 icons!(Label Button);
+macro_rules! text_shadows {
+    ($($kind:ident)*) => {$(
+        impl<U: Surface> Element<'_, U, kinds::$kind> {
+            /// A shadow of the letters and icons, such as [`theme::TEXT_SHADOW`] above a picture. It
+            /// replaces the shadow of the box.
+            ///
+            /// Each letter needs a second image. Many texts whose size changes fill the texture
+            /// for them, so a dark box behind the text is better there.
+            pub fn text_shadow(mut self, shadow: Shadow) -> Self {
+                let look = &mut self.node().style.look;
+                look.set_shadow(shadow);
+                look.changes |= Look::TEXT_SHADOW;
+                self
+            }
+        }
+    )*};
+}
+text_shadows!(Label Button);
 impl<U: Surface> Element<'_, U, kinds::Icon> {
     properties! {
         /// Width and height, [`theme::ICON_SIZE`] by default.

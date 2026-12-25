@@ -151,6 +151,14 @@ impl TextEngine for FixedText {
             kind: Shape::Glyph,
         })
     }
+    fn shadow(&mut self, glyph: &Glyph, blur: f32, spread: f32) -> Option<Glyph> {
+        let more = blur * 1.5 + spread;
+        let [x, y, width, height] = glyph.rect;
+        Some(Glyph {
+            rect: [x - more, y - more, width + more * 2., height + more * 2.],
+            ..*glyph
+        })
+    }
     fn texture_size(&self) -> u32 {
         1
     }

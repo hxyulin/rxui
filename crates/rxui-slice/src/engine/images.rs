@@ -80,6 +80,9 @@ pub(super) struct Images {
     images: FxHashMap<u64, Option<Image>>,
     /// By icon and size in physical pixels.
     icons: FxHashMap<(Icon, u32), Option<Image>>,
+    /// By the image that has the shadow, with whether it is in the texture for colors, its place in the texture, and by blur and spread in
+    /// 64ths of a texel.
+    shadows: FxHashMap<(bool, [u16; 2], [u32; 2]), Option<Image>>,
     raster: Raster,
 }
 impl Default for Images {
@@ -111,6 +114,7 @@ impl Images {
             last: None,
             images: FxHashMap::default(),
             icons: FxHashMap::default(),
+            shadows: FxHashMap::default(),
             raster: Raster::default(),
         }
     }
@@ -238,6 +242,44 @@ impl Images {
             kind: image.kind,
         })
     }
+    /// The shadow of an image that is in a texture.
+    pub fn shadow(&mut self, glyph: &Glyph, blur: f32, spread: f32) -> Option<Glyph> {
+        let [x, y, width, height] = glyph.texels.map(|v| v as usize);
+        let texel = glyph.rect[2] / glyph.texels[2];
+        let steps = [blur, spread].map(|v| (v.max(0.) / texel * 64.).round() as u32);
+        let key = (glyph.kind == Kind::ColorGlyph, [x as u16, y as u16], steps);
+        let image = match self.shadows.get(&key) {
+            Some(image) => *image,
+            None => {
+                let atlas = match glyph.kind {
+                    Kind::ColorGlyph => &self.color,
+                    _ => &self.mask,
+                };
+                let texels = atlas.coverage([x, y, width, height]);
+                let [blur, spread] = steps.map(|v| v as f32 / 64.);
+                let image = drawn::shadow(&texels, [width, height], blur / 2., spread);
+                let generation = self.generation;
+                let image = image.and_then(|image| self.store(&image, None));
+                if self.generation != generation {
+                    // The glyph is gone too, so the whole frame is written again.
+                    return None;
+                }
+                self.shadows.insert(key, image);
+                image
+            }
+        }?;
+        let texels = image.texels.map(f32::from);
+        Some(Glyph {
+            rect: [
+                glyph.rect[0] + f32::from(image.left) * texel,
+                glyph.rect[1] + f32::from(image.top) * texel,
+                texels[2] * texel,
+                texels[3] * texel,
+            ],
+            texels,
+            kind: image.kind,
+        })
+    }
     fn store(&mut self, image: &swash::scale::image::Image, free: Option<f32>) -> Option<Image> {
         let place = image.placement;
         let size = [place.width, place.height];
@@ -266,6 +308,7 @@ impl Images {
                 self.color.clear();
                 self.images.clear();
                 self.icons.clear();
+                self.shadows.clear();
                 self.faces.clear();
                 self.last = None;
             } else {

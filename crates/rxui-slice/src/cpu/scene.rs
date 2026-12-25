@@ -206,7 +206,7 @@ impl CpuScene {
         };
         let (area, is_exact) = match kind(instance) {
             Kind::Empty => return (Area::NONE, true),
-            Kind::Box | Kind::Shadow => match Shape::new(instance, place) {
+            Kind::Box | Kind::Shadow | Kind::Gradient => match Shape::new(instance, place) {
                 Some(shape) => (shape.area(), by == [0; 2] || shape.moves_exactly(by)),
                 None => return (Area::NONE, true),
             },

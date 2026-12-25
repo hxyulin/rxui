@@ -184,6 +184,12 @@ pub trait TextEngine {
     fn icon(&mut self, _icon: Icon, _size: f32, _raster_scale: f32) -> Option<Glyph> {
         None
     }
+    /// The shadow of a glyph or an icon that this engine gave in the same frame, wider by `spread`
+    /// and with a soft edge of `blur` as in CSS, both in logical pixels. It lies directly below the
+    /// glyph. Nothing for an engine without shadows of text.
+    fn shadow(&mut self, _glyph: &Glyph, _blur: f32, _spread: f32) -> Option<Glyph> {
+        None
+    }
     /// Side length of the glyph textures.
     fn texture_size(&self) -> u32;
     /// Takes the glyph images that are new since the last call, for

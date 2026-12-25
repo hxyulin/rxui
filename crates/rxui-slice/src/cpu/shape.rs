@@ -44,6 +44,7 @@ pub(super) fn kind(instance: &Instance) -> Kind {
         6 => Kind::Arc,
         7 => Kind::Path,
         8 => Kind::Series,
+        9 => Kind::Gradient,
         _ => Kind::Empty,
     }
 }
@@ -143,7 +144,11 @@ impl Shape {
             true => [0.; 4],
             false => fitted(instance.shape.map(|r| r * place.scale), size),
         };
-        let border = (instance.border * place.scale).max(0.);
+        let border = match kind(instance) {
+            // It has the direction there.
+            Kind::Gradient => 0.,
+            _ => (instance.border * place.scale).max(0.),
+        };
         Some(Self {
             low,
             high,
@@ -169,6 +174,11 @@ impl Shape {
             pixel(r + more),
             pixel(b + more),
         ])
+    }
+    /// How far a pixel is from the left or the top, from 0 to 1.
+    pub fn part(&self, axis: usize, pixel: i32) -> f32 {
+        let at = pixel as f32 + 0.5 - self.low[axis];
+        (at / (self.high[axis] - self.low[axis])).clamp(0., 1.)
     }
     /// A square box on whole pixels, without a border.
     fn is_plain(&self) -> bool {

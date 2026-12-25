@@ -8,7 +8,7 @@ use crate::{
     icon::Icon,
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
-    style::{Align, Length},
+    style::{Align, Length, Look},
     text::{Fit, Glyph, RichText, TextEngine},
     tree::{Kind, NONE, Room, Tree, flag},
     words::Words,
@@ -727,13 +727,20 @@ impl Tree {
             }
             () => look.background,
         };
+        let gradient = match look.changes & (Look::DOWN | Look::RIGHT) {
+            direction if direction != 0 && background == look.background => direction,
+            _ => 0,
+        };
         let (border, border_color) = match head.flags & flag::FOCUS != 0 && !self.has_links(e) {
             true => (look.borders[0].max(2.), look.focus_border),
+            false if look.changes & Look::SIDES != 0 => (0., look.border_color),
             false => (look.borders[0], look.border_color),
         };
         let has_border = border > 0. && border_color != Paint::NONE;
-        let has_shadow = look.shadow_color != Paint::NONE;
-        if has_shadow || has_border || background != Paint::NONE {
+        let has_sides = look.changes & Look::SIDES != 0 && !has_border;
+        let has_shadow =
+            look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
+        if has_shadow || has_sides || has_border || background != Paint::NONE {
             let [x, y] = spot.at.map(snap);
             let rect = [
                 x,
@@ -761,6 +768,16 @@ impl Tree {
                     ..Instance::default()
                 });
             }
+            if gradient != 0 {
+                self.scene.data.push(Instance {
+                    color: background,
+                    border_color: look.background_end,
+                    border: if gradient == Look::RIGHT { 1. } else { 0. },
+                    space_kind: Instance::pack(spot.space, Shape::Gradient),
+                    ..shape
+                });
+            }
+            let background = if gradient != 0 { Paint::NONE } else { background };
             if has_border || background != Paint::NONE {
                 self.scene.data.push(Instance {
                     color: background,
@@ -769,6 +786,9 @@ impl Tree {
                     space_kind: Instance::pack(spot.space, Shape::Box),
                     ..shape
                 });
+            }
+            if has_sides {
+                push_sides(&mut self.scene.data, look, &shape, spot, snap);
             }
         } else if look.changes != 0
             || look.hover_background != Paint::NONE
@@ -835,6 +855,12 @@ impl Tree {
             (true, true) => Fit::Wrap(room + SLACK),
             (false, true) => Fit::Ellipsis(room + SLACK),
         };
+        let text_shadow = (look.changes & Look::TEXT_SHADOW != 0).then_some((
+            look.shadow_color,
+            look.shadow_offset,
+            [look.shadow, look.shadow_spread],
+        ));
+        let letters = self.scene.data.len();
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
@@ -906,9 +932,7 @@ impl Tree {
         let [x, y] = at.map(snap);
         if !parts.is_empty() {
             self.write_rich(e, &glyphs, &parts, spot, [x, y]);
-            self.scene.glyphs = glyphs;
-            return;
-        }
+        } else {
         self.scene.data.extend(glyphs.iter().map(|g| Instance {
             rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
             shape: g.texels,
@@ -916,7 +940,98 @@ impl Tree {
             space_kind: Instance::pack(spot.space, g.kind),
             ..Instance::default()
         }));
+        }
         self.scene.glyphs = glyphs;
+        if let Some((color, offset, size)) = text_shadow {
+            self.add_text_shadow(text, letters, spot, color, offset.map(snap), size);
+        }
+    }
+    /// Puts the shadows of all letters, icons and lines below them. They start at `first`.
+    #[cold]
+    fn add_text_shadow(
+        &mut self,
+        text: &mut dyn TextEngine,
+        first: usize,
+        spot: Spot,
+        color: Paint,
+        [x, y]: [f32; 2],
+        [blur, spread]: [f32; 2],
+    ) {
+        let mut shadows = Vec::new();
+        for letter in &self.scene.data[first..] {
+            let kind = letter.space_kind >> 24;
+            let [left, top, width, height] = letter.rect;
+            if kind == Shape::Box as u32 && letter.color != Paint::NONE {
+                shadows.push(Instance {
+                    rect: [
+                        left + x - spread,
+                        top + y - spread,
+                        width + spread * 2.,
+                        height + spread * 2.,
+                    ],
+                    shape: [spread.max(0.); 4],
+                    color,
+                    border: blur / 2.,
+                    space_kind: Instance::pack(spot.space, Shape::Shadow),
+                    ..Instance::default()
+                });
+            }
+            let glyph = Glyph {
+                rect: letter.rect,
+                texels: letter.shape,
+                kind: match kind {
+                    kind if kind == Shape::Glyph as u32 => Shape::Glyph,
+                    kind if kind == Shape::ColorGlyph as u32 => Shape::ColorGlyph,
+                    _ => continue,
+                },
+            };
+            if let Some(shadow) = text.shadow(&glyph, blur, spread) {
+                let [left, top, width, height] = shadow.rect;
+                shadows.push(Instance {
+                    rect: [left + x, top + y, width, height],
+                    shape: shadow.texels,
+                    color,
+                    space_kind: Instance::pack(spot.space, shadow.kind),
+                    ..Instance::default()
+                });
+            }
+        }
+        self.scene.data.splice(first..first, shadows);
+    }
+}
+/// Adds a thin box for each side with a border. It ends where a round corner starts.
+#[cold]
+fn push_sides(
+    data: &mut Vec<Instance>,
+    look: &Look,
+    shape: &Instance,
+    spot: Spot,
+    snap: impl Fn(f32) -> f32,
+) {
+    let [x, y, width, height] = shape.rect;
+    let [left, top, right, bottom] = look.borders.map(|b| snap(b).max(0.));
+    for (side, wide) in [left, top, right, bottom].into_iter().enumerate() {
+        if wide <= 0. {
+            continue;
+        }
+        let [mut start, mut end] = Look::ends(side).map(|corner| shape.shape[corner]);
+        let is_upright = side % 2 == 0;
+        if is_upright {
+            // A corner belongs to the other side, so a border that is half transparent is even.
+            (start, end) = (start.max(top), end.max(bottom));
+        }
+        let rect = match side {
+            0 => [x, y + start, wide, height - start - end],
+            1 => [x + start, y, width - start - end, wide],
+            2 => [x + width - wide, y + start, wide, height - start - end],
+            _ => [x + start, y + height - wide, width - start - end, wide],
+        };
+        data.push(Instance {
+            rect,
+            color: look.border_color,
+            space_kind: Instance::pack(spot.space, Shape::Box),
+            ..Instance::default()
+        });
     }
 }
 

@@ -704,6 +704,8 @@ impl Window {
             true => Vec::new(),
             false => self.first_binds(e, &mut node),
         };
+        #[cfg(debug_assertions)]
+        node.check_look();
         let style = self.tree.styles.add(&node.style);
         self.tree.fill(e, node.kind, style, node.text);
         let needs_extra = has_content
@@ -1084,6 +1086,8 @@ impl Window {
                 Some(Content::Row(n)) => Some((n, node.site)),
                 _ => None,
             };
+            #[cfg(debug_assertions)]
+            node.check_look();
             template.parts.push(Part {
                 kind: node.kind,
                 parent: node.parent,

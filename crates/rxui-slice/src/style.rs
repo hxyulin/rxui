@@ -159,6 +159,35 @@ impl Shadow {
     }
 }
 
+/// Two colors that change into each other, for [`background`](crate::Element::background).
+///
+/// ```
+/// use rxui_slice::{Gradient, theme};
+/// const PANEL: Gradient = Gradient::down(theme::RAISED, theme::SURFACE);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gradient {
+    pub(crate) colors: [Paint; 2],
+    /// A flag in [`Look::changes`].
+    pub(crate) direction: u32,
+}
+impl Gradient {
+    /// From the top to the bottom.
+    pub const fn down(top: Paint, bottom: Paint) -> Self {
+        Self {
+            colors: [top, bottom],
+            direction: Look::DOWN,
+        }
+    }
+    /// From the left to the right.
+    pub const fn right(left: Paint, right: Paint) -> Self {
+        Self {
+            colors: [left, right],
+            direction: Look::RIGHT,
+        }
+    }
+}
+
 /// What a text is, which sets its size and weight. See
 /// [`text_role`](crate::Element::text_role).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -298,6 +327,28 @@ impl Look {
     pub const RIGHT: u32 = 4;
     /// Another flag there: the shadow is that of the text.
     pub const TEXT_SHADOW: u32 = 8;
+    /// Another flag there: the borders differ.
+    pub const SIDES: u32 = 16;
+    /// Sets the border of one side. Others stay, unless all had the same one before.
+    pub fn border_side(&mut self, side: usize, width: Size) {
+        if self.changes & Self::SIDES == 0 {
+            self.borders = [0.; 4];
+            self.changes |= Self::SIDES;
+        }
+        self.borders[side] = width.0;
+    }
+    /// Whether a border on one side touches a round corner, which it does not follow.
+    #[cfg(debug_assertions)]
+    pub fn cuts_corner(&self) -> bool {
+        self.changes & Self::SIDES != 0
+            && (0..4).any(|side| {
+                self.borders[side] != 0. && Self::ends(side).iter().any(|c| self.radii[*c] != 0.)
+            })
+    }
+    /// The corners at the ends of a side.
+    pub const fn ends(side: usize) -> [usize; 2] {
+        [[0, 3], [0, 1], [1, 2], [3, 2]][side]
+    }
     pub fn set_shadow(&mut self, shadow: Shadow) {
         self.shadow_color = shadow.color;
         self.shadow_offset = shadow.offset.map(|o| o.0);

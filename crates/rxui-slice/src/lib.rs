@@ -84,14 +84,14 @@ pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list, deri
 pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_pointer};
 pub use popup::{Place, Side};
-pub use record::{InputText, IntoText, Prop, Property, Slot, Warning};
+pub use record::{Background, InputText, IntoText, Prop, Property, Slot, Warning};
 pub use refs::ElementRef;
 pub use rich::{Span, Styled};
 pub use selection::Selection;
 pub use send::{SendError, Sender};
 pub use series::Series;
 pub use source::{DialogState, OpenState};
-pub use style::{Align, Justify, Shadow, Size, TextRole};
+pub use style::{Align, Gradient, Justify, Shadow, Size, TextRole};
 pub use text::FontFamily;
 pub use test_ui::{Find, FixedText, TestElement, TestUi, Wishes};
 pub use theme::{ColorScheme, Density, Theme, ThemeMode, ThemeSeed, Themes};

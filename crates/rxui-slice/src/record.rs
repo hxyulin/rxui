@@ -142,7 +142,10 @@ impl Setting {
             Self::FontSize(size) => style.layout.font_size = size.0,
             Self::LineHeight(factor) => style.layout.line_height = clean(factor),
             Self::Radius(radius) => style.look.radii = [radius.0; 4],
-            Self::Border(width) => style.look.borders = [width.0; 4],
+            Self::Border(width) => {
+                style.look.borders = [width.0; 4];
+                style.look.changes &= !Look::SIDES;
+            }
             Self::LeadingIcon(icon) => style.layout.icons[0] = Icon::code(icon),
             Self::TrailingIcon(icon) => style.layout.icons[1] = Icon::code(icon),
             Self::IconSize(size) => style.layout.icon_size = size.0,
@@ -238,6 +241,16 @@ pub(crate) struct Node {
 }
 impl Node {
     /// Drops the functions for a property that gets another one, or a fixed value.
+    /// Reports a look that cannot be drawn as it was written.
+    #[cfg(debug_assertions)]
+    pub fn check_look(&self) {
+        if self.style.look.cuts_corner() {
+            report(
+                self.site,
+                "a border on some sides does not follow round corners. It ends where they start",
+            );
+        }
+    }
     pub fn unbind(&mut self, target: Target) {
         if !self.binds.is_empty() {
             // Those of a row are numbered.
@@ -516,6 +529,28 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
 pub trait Property<T> {
     /// Converts it.
     fn prop(self) -> Prop<T>;
+}
+/// What fills a box: a color, a value with one, or a [`Gradient`](crate::Gradient).
+pub trait Background {
+    /// Converts it.
+    #[doc(hidden)]
+    fn fill(self) -> Filled;
+}
+#[doc(hidden)]
+#[expect(missing_debug_implementations, reason = "a function has none")]
+pub enum Filled {
+    Color(Prop<Paint>),
+    Gradient(crate::Gradient),
+}
+impl<T: Property<Paint>> Background for T {
+    fn fill(self) -> Filled {
+        Filled::Color(self.prop())
+    }
+}
+impl Background for crate::Gradient {
+    fn fill(self) -> Filled {
+        Filled::Gradient(self)
+    }
 }
 macro_rules! fixed {
     ($($t:ty),*) => {$(impl Property<$t> for $t {

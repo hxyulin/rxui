@@ -85,6 +85,9 @@ pub enum Kind {
     /// Then the entries of the ring follow.
     /// A sample of [`GAP`] or more is missing.
     Series = 8,
+    /// A rounded box with a gradient from `color` to `border_color`. It goes down, or to the right
+    /// if `border` is more than 0. The colors mix in linear light, premultiplied with their alpha.
+    Gradient = 9,
 }
 /// The smallest value of a [`Kind::Series`] that means that there is no sample.
 pub const GAP: f32 = 1e30;
