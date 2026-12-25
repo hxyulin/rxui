@@ -21,7 +21,9 @@ use crate::{
     series::Series,
     siblings::{Searches, want},
     text::TextEngine,
-    tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
+    tree::{
+        Condition, Kind, MOST_DEPTH, NONE, Scope, Tree, ViewBind, What, check_depth, scope_follower,
+    },
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
     words::{Out, Words},
@@ -80,6 +82,8 @@ pub struct Window {
     queue: Vec<Follower>,
     /// How often an element was left for the next frame since the layout was complete.
     rests: FxHashMap<u32, u8>,
+    /// How many views and parts run inside of each other now.
+    nested: usize,
     /// `build` of all views runs again.
     pub(crate) rebuilding: bool,
     /// An element that had the focus in another place, and the movable that brought it.
@@ -163,6 +167,7 @@ impl Window {
             out: Out::default(),
             queue: Vec::new(),
             rests: Default::default(),
+            nested: 0,
             rebuilding: false,
             came_with_focus: None,
             pointer: Pointer::default(),
@@ -265,6 +270,8 @@ impl Window {
     /// Handles messages, runs what follows a change, lays out and writes the scene. The backend needs the new
     /// images of `text` before it draws; see [`Backend`](crate::scene::Backend).
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
+        // A panic can have ended the last frame.
+        self.nested = 0;
         run_deferred();
         receive(FRAME_BUDGET);
         self.tree.end_movables();
@@ -597,9 +604,18 @@ impl Window {
                 rest = next;
             }
         }
+        if scopes.is_empty() {
+            return;
+        }
+        // Views and parts alone have no layout, which would notice this.
+        self.nested += 1;
+        if self.nested > MOST_DEPTH {
+            check_depth(self.nested);
+        }
         for (e, content, site) in scopes {
             self.set_content(e, content, site);
         }
+        self.nested -= 1;
     }
     /// Runs the bindings of a node for the first time.
     fn first_binds(&mut self, e: u32, node: &mut Node) -> Vec<ViewBind> {
@@ -948,9 +964,19 @@ impl Window {
         let me = scope_follower(self.home, e, birth);
         let is_list = self.tree.heads[e as usize].kind == Kind::List;
         let mut first_bind = 0;
+        let depth = self.tree.depth_of(e);
         let templates: Vec<_> = nodes
             .iter()
             .map(|nodes| {
+                // The elements of a row are created together, so nothing else notices this.
+                let mut depths: Vec<usize> = Vec::with_capacity(nodes.len());
+                for node in nodes {
+                    depths.push(depths.get(node.parent as usize).map_or(depth, |d| *d) + 1);
+                }
+                let most = depths.into_iter().max().unwrap_or(0);
+                if most > MOST_DEPTH {
+                    check_depth(most);
+                }
                 let roots = nodes.iter().filter(|n| n.parent == NO_PARENT).count();
                 assert!(
                     !is_list || roots == 1,

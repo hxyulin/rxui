@@ -15,6 +15,7 @@ mod cases;
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]
 mod dashboard;
+mod depth;
 mod dialogs;
 mod disabled;
 #[path = "../examples/shared/dock.rs"]

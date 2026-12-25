@@ -330,6 +330,17 @@ pub(crate) struct Tree {
     pub laid_out: u32,
     pub shaped: u32,
 }
+/// How many elements, parts and views can be inside of each other. Layout and drawing recurse. A level
+/// takes up to 5 KB of the stack in a debug build, and a thread of a test has 2 MB.
+pub(crate) const MOST_DEPTH: usize = 256;
+#[cold]
+pub(crate) fn check_depth(depth: usize) {
+    assert!(
+        depth <= MOST_DEPTH,
+        "more than {MOST_DEPTH} elements, parts and views are inside of each other. Show deep data as \
+         rows with an indent, and look for a part or a view that shows itself"
+    );
+}
 impl Tree {
     /// Makes the roots of a window in `store`.
     pub fn new(window: u16, store: &mut Store) -> Self {
@@ -726,6 +737,8 @@ impl Tree {
         head.flags |= flag::LAYOUT;
         let depth = self.depth(e);
         if self.layout_queue.len() <= depth {
+            // Everything that a parent gets comes here, before anything recurses into it.
+            check_depth(depth);
             self.layout_queue.resize_with(depth + 1, Vec::new);
         }
         self.layout_queue[depth].push(e);

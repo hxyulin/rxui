@@ -635,6 +635,7 @@ An input is found by its name: `t.click((Role::TextInput, "Search"))`.
 | An element between a popup and its button | The popup is at the wrong element | Write the popup right after its button |
 | `offset` outside a `stack` | Nothing | `translate`, or a `stack` |
 | `focusable(true)` with `on_click` | Space and Enter do nothing | `pressable()` |
+| More than 256 elements, parts and views inside of each other, or a view that shows itself | A panic that says so | Rows with an indent for deep data |
 
 ## Not designed in detail
 
