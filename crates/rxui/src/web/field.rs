@@ -53,6 +53,8 @@ pub(super) struct Field {
     preedit: RefCell<Preedit>,
     mode: Cell<Mode>,
     session: Cell<(Option<ElementId>, u64)>,
+    /// What assistive technology is told about the focused text.
+    description: RefCell<Vec<(&'static str, String)>>,
     /// Applied position in the window, and height.
     place: Cell<[f64; 3]>,
     /// Where `left: 0; top: 0` is in the window. A transformed ancestor moves it.
@@ -83,6 +85,7 @@ impl Field {
             preedit: RefCell::default(),
             mode: Cell::default(),
             session: Cell::default(),
+            description: RefCell::default(),
             place: Cell::new([f64::NAN; 3]),
             origin: Cell::default(),
         })
@@ -100,6 +103,8 @@ impl Field {
             ("autocorrect", "off"),
             ("spellcheck", "false"),
             ("enterkeyhint", "enter"),
+            // Without the focus it is no control of the page.
+            ("aria-hidden", "true"),
         ] {
             input.set_attribute(name, value)?;
         }
@@ -127,11 +132,41 @@ impl Field {
         let old = self.input();
         let document = old.owner_document().ok_or("the input has no document")?;
         let new = Self::create_input(&document)?;
+        for (name, value) in self.description.borrow().iter() {
+            new.set_attribute(name, value)?;
+        }
         self.frame.append_child(&new)?;
         self.input.replace(new);
         self.mode.take();
         self.place.set([f64::NAN; 3]);
         Ok(old)
+    }
+    /// Describes the focused control to assistive technology with these attributes.
+    pub(super) fn describe(&self, next: Vec<(&'static str, String)>) -> Result<(), JsValue> {
+        let input = self.input();
+        let mut old = self.description.borrow_mut();
+        for (name, _) in old.iter() {
+            if !next.iter().any(|(n, _)| n == name) {
+                input.remove_attribute(name)?;
+            }
+        }
+        for new in &next {
+            if !old.contains(new) {
+                input.set_attribute(new.0, &new.1)?;
+            }
+        }
+        *old = next;
+        Ok(())
+    }
+    /// Shows the input to assistive technology, or hides it unless it still has the focus.
+    pub(super) fn expose(&self, exposed: bool) -> Result<(), JsValue> {
+        if exposed {
+            self.input().remove_attribute("aria-hidden")
+        } else if self.active(&self.input()) {
+            Ok(())
+        } else {
+            self.input().set_attribute("aria-hidden", "true")
+        }
     }
     /// Gives the page's focus to the element that the view's focus needs. Leaves it alone
     /// while it is elsewhere on the page.
@@ -218,6 +253,11 @@ impl Field {
         self.holder.set(Holder::Canvas);
         self.focus(Holder::Field)
     }
+    /// Takes the focus back from the mirror, whose elements never keep it.
+    pub(super) fn regain(&self) -> Result<(), JsValue> {
+        let holder = self.holder.replace(Holder::Nothing);
+        self.focus(holder)
+    }
     fn focus(&self, holder: Holder) -> Result<(), JsValue> {
         if self.holder.replace(holder) == holder {
             return Ok(());
@@ -226,9 +266,10 @@ impl Field {
         options.set_prevent_scroll(true);
         self.moving.set(true);
         let focused = if holder == Holder::Field {
-            self.input().focus_with_options(&options)
+            self.expose(true)
+                .and_then(|()| self.input().focus_with_options(&options))
         } else {
-            self.canvas.focus_with_options(&options)
+            (self.canvas.focus_with_options(&options)).and_then(|()| self.expose(false))
         };
         self.moving.set(false);
         focused
@@ -236,12 +277,12 @@ impl Field {
     /// Whether the page's focus is on the canvas or the field, also while the window itself
     /// has none, as during a permission prompt.
     pub(super) fn keeps_focus(&self) -> bool {
+        self.active(&self.canvas) || self.active(&self.input())
+    }
+    fn active(&self, element: &HtmlElement) -> bool {
         let root = self.canvas.get_root_node();
-        js_sys::Reflect::get(&root, &"activeElement".into()).is_ok_and(|active| {
-            [self.canvas.as_ref(), self.input().as_ref()]
-                .iter()
-                .any(|own: &&JsValue| js_sys::Object::is(&active, own))
-        })
+        js_sys::Reflect::get(&root, &"activeElement".into())
+            .is_ok_and(|active| js_sys::Object::is(&active, element))
     }
     /// Forgets the composition. Later events of it are ignored.
     pub(super) fn clear(&self) {

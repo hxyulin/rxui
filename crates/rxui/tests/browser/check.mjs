@@ -55,7 +55,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 function instrument({ adapter }) {
   const seen = {
     frameTime: 0, draws: [], devices: [], deviceTime: 0, contexts: [], pastes: 0, kept: null,
-    adapter, killNext: 0, loseInNextShader: false, webgl: null,
+    changes: 0, adapter, killNext: 0, loseInNextShader: false, webgl: null,
   };
   window.seen = seen;
   addEventListener("paste", () => seen.pastes++);
@@ -198,6 +198,93 @@ class Check {
     await this.expect({ first: `${text}!` });
     await this.drawnAfter(time);
   }
+  /**
+   * The browser's own accessibility tree, as `role "name" = value [states]` with the names of
+   * children left out. This is what the browser hands to a screen reader.
+   */
+  async tree() {
+    this.devtools ??= await this.page.context().newCDPSession(this.page);
+    const { nodes } = await this.devtools.send("Accessibility.getFullAXTree");
+    const states = ["checked", "expanded", "disabled", "invalid", "level", "live", "roledescription",
+      "keyshortcuts", "valuemin", "valuemax"];
+    const plain = ["none", "generic", "StaticText", "InlineTextBox"];
+    const known = new Map(nodes.map((node) => [node.nodeId, node]));
+    // The browser lists them level by level; readers go from child to child.
+    const inOrder = (node) =>
+      [node, ...(node.childIds ?? []).filter((id) => known.has(id))
+        .flatMap((id) => inOrder(known.get(id)))];
+    return inOrder(nodes[0]).filter((node) => !node.ignored).map((node) => {
+      const properties = (node.properties ?? []).filter(({ name, value }) =>
+        states.includes(name) && value.value !== "false" && value.value !== false);
+      return {
+        role: node.role.value,
+        name: node.name?.value ?? "",
+        text: [
+          node.role.value,
+          JSON.stringify(node.name?.value ?? ""),
+          ...(node.value ? [`= ${node.value.value}`] : []),
+          ...(node.description?.value ? [`(${node.description.value})`] : []),
+          ...properties.map(({ name, value }) => `${name}:${value.value}`),
+        ].join(" "),
+        plain: plain.includes(node.role.value),
+      };
+    });
+  }
+  /** Checks one node of the accessibility tree. */
+  async reads(text) {
+    const end = Date.now() + 5000;
+    for (;;) {
+      const tree = (await this.tree()).filter((node) => !node.plain).map((node) => node.text);
+      if (tree.includes(text)) return;
+      if (Date.now() > end) throw new Error(`no ${text} in:\n${tree.join("\n")}`);
+      await this.pause(20);
+    }
+  }
+  /** Role, name and text of the control that a screen reader is told has the focus. */
+  focused() {
+    return this.run(() => {
+      const holder = document.activeElement;
+      const target = document.getElementById(holder.getAttribute("aria-activedescendant"));
+      return target && [target.role ?? "slider", target.ariaLabel, target.textContent];
+    });
+  }
+  async focusReads(expected) {
+    const text = JSON.stringify(expected);
+    await this.until(`the focus on ${text}`, (text) => {
+      const target = document.getElementById(
+        document.activeElement.getAttribute("aria-activedescendant"));
+      return JSON.stringify(target && [target.role ?? "slider", target.ariaLabel,
+        target.textContent]) === text;
+    }, text);
+  }
+  /** Does something to an element of the mirror, as assistive technology would. */
+  assist(role, name, action) {
+    return this.page.getByRole(role, { name }).evaluate(action);
+  }
+  async controls(expected) {
+    await this.until(`controls ${expected}`,
+      (expected) => JSON.stringify(page.controls()) === expected, JSON.stringify(expected));
+  }
+  /** Counts the changes of the mirror from now on. */
+  watch() {
+    return this.run(() => {
+      seen.changes = 0;
+      new MutationObserver((changes) => { seen.changes += changes.length; }).observe(
+        document.getElementById("rxui-rxui-0"),
+        { attributes: true, characterData: true, childList: true, subtree: true });
+    });
+  }
+  changes() {
+    return this.run(() => seen.changes);
+  }
+  /** Checks that the mirror lies on the canvas. */
+  async aligned() {
+    const [canvas, mirror] = await this.run(() => ["rxui", "rxui-rxui-0"].map((id) => {
+      const { x, y, width, height } = document.getElementById(id).getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    }));
+    equal("place of the mirror", mirror, canvas);
+  }
   async notBlank() {
     const picture = (await this.page.locator("#rxui").screenshot()).toString("base64");
     const colors = await this.run(async (picture) => {
@@ -229,6 +316,7 @@ function equal(what, actual, expected) {
 const readClipboard = () => navigator.clipboard.readText();
 const LOST_AGAIN = /^rxui: the graphics device was lost again/;
 const WEBGL = { adapter: false };
+const CONTROLS = { hash: "#controls" };
 
 // Name, steps and options. `errors` are the console errors that belong to the case.
 const cases = [
@@ -386,6 +474,178 @@ const cases = [
     // The browser reports an unhandled rejection a little later.
     await t.pause(200);
   }],
+  ["accessibility: roles, names and states", async (t) => {
+    for (const text of [
+      'group "Demo"',
+      'heading "Settings" level:1',
+      'button "Save" (Writes the file) keyshortcuts:Control+S',
+      'checkbox "Wrap lines"',
+      'slider "Volume" = 0 valuemin:0 valuemax:10',
+      'textbox "Name" = first text',
+      'textbox "Secret"',
+      'link "manual"',
+      'list "Items"',
+    ]) await t.reads(text);
+    // A sentence keeps its order around the link.
+    const texts = (await t.tree()).filter((node) => node.role === "StaticText");
+    const names = texts.map((node) => node.name);
+    const at = names.indexOf("Read the ");
+    equal("sentence", names.slice(at, at + 3), ["Read the ", "manual", " first."]);
+    equal("hidden text field", (await t.tree()).filter((n) => n.role === "textbox").length, 2);
+    await t.aligned();
+    const item = t.page.getByRole("listitem").nth(2);
+    equal("position", await item.evaluate((e) => [e.ariaPosInSet, e.ariaSetSize]), ["3", "50"]);
+    // The box of an element is where the canvas shows it.
+    const box = await t.page.getByRole("checkbox").boundingBox();
+    await t.page.mouse.click(box.x + 8, box.y + box.height / 2);
+    await t.reads('checkbox "Wrap lines" checked:true');
+  }, CONTROLS],
+  ["accessibility: focus follows Tab", async (t) => {
+    await t.run(() => document.getElementById("outside").focus());
+    const stops = [
+      ["button", "Save", ""],
+      ["checkbox", "Wrap lines", ""],
+      ["slider", "Volume", ""],
+      ["textbox", "Name", "first text"],
+      null,
+      ["link", null, "manual"],
+      ["button", "Old", ""],
+    ];
+    for (const stop of stops) {
+      await t.press("Tab");
+      await t.focusReads(stop);
+      // The browser has it on the canvas or the text field, never on the mirror.
+      equal("mirror has the focus", await t.run(() =>
+        document.getElementById("rxui-rxui-0").contains(document.activeElement)), false);
+    }
+    await t.press("Tab");
+    await t.focusOn("after");
+    await t.press("Shift+Tab");
+    await t.focusReads(stops.at(-1));
+    for (const stop of stops.slice(0, -1).reverse()) {
+      await t.press("Shift+Tab");
+      await t.focusReads(stop);
+    }
+    await t.press("Shift+Tab");
+    await t.focusOn("outside");
+    await t.idle();
+  }, CONTROLS],
+  ["accessibility: actions", async (t) => {
+    await t.assist("button", "Save", (e) => e.click());
+    await t.controls(["1", "false", "0", "", "0"]);
+    // The answer is there at once.
+    equal("saves", await t.assist("button", "Save", (e) => {
+      e.click();
+      return e.nextSibling.textContent;
+    }), "Saved 2 times");
+    await t.assist("checkbox", "Wrap lines", (e) => e.click());
+    await t.assist("link", "manual", (e) => e.click());
+    await t.controls(["2", "true", "0", "", "1"]);
+    const up = (e) => {
+      e.stepUp();
+      for (const name of ["input", "change"]) e.dispatchEvent(new Event(name, { bubbles: true }));
+      return e.value;
+    };
+    equal("volume", await t.assist("slider", "Volume", up), "1");
+    await t.controls(["2", "true", "1", "", "1"]);
+    await t.run(() => page.lock());
+    equal("refused volume", await t.assist("slider", "Volume", up), "1");
+    // Focus from outside the view, inside it, and to text.
+    await t.run(() => document.getElementById("outside").focus());
+    await t.assist("button", "Save", (e) => e.focus());
+    await t.focusOn("rxui");
+    await t.focusReads(["button", "Save", ""]);
+    await t.press("Enter");
+    await t.controls(["3", "true", "1", "", "1"]);
+    await t.assist("checkbox", "Wrap lines", (e) => e.focus());
+    await t.focusOn("rxui");
+    await t.focusReads(["checkbox", "Wrap lines", ""]);
+    await t.assist("textbox", "Name", (e) => e.focus());
+    await t.focusReads(["textbox", "Name", "first text"]);
+    await t.press("End");
+    await t.page.keyboard.insertText("漢");
+    await t.expect({ first: "first text漢" });
+    await t.focusReads(["textbox", "Name", "first text漢"]);
+  }, CONTROLS],
+  ["accessibility: changed and removed elements", async (t) => {
+    await t.watch();
+    await t.run(() => page.save());
+    await t.reads('button "Save" (Writes the file) keyshortcuts:Control+S');
+    await t.until("the new text", () =>
+      document.getElementById("rxui-rxui-0").textContent.includes("Saved 1 times"));
+    // The text itself, or a live region stays silent.
+    equal("changes", await t.changes(), 1);
+    await t.assist("button", "Old", (e) => e.focus());
+    await t.focusReads(["button", "Old", ""]);
+    await t.press("Enter");
+    await t.until("the removal", () => !document.querySelector('[aria-label="Old"]'));
+    equal("focus on a removed element", await t.focused(), null);
+    // Content that the page adds moves both.
+    await t.run(() => document.body.prepend(document.createElement("h1"), "Text above"));
+    await t.aligned();
+  }, CONTROLS],
+  ["accessibility: a password stays in the view", async (t) => {
+    await t.assist("textbox", "Secret", (e) => e.focus());
+    await t.page.keyboard.type("hunter2");
+    await t.controls(["0", "false", "0", "hunter2", "0"]);
+    await t.reads('textbox "Secret" = •••••••');
+    const field = await t.run(() => {
+      const { type, value, ariaLabel, attributes } = document.activeElement;
+      return [type, value, ariaLabel, "aria-activedescendant" in attributes, "role" in attributes];
+    });
+    equal("focused field", field, ["password", "", "Secret", false, false]);
+    for (const text of [await t.page.content(), JSON.stringify(await t.tree())]) {
+      if (text.includes("hunter2")) throw new Error("the password is in the page");
+    }
+  }, CONTROLS],
+  ["accessibility: scrolling settles on the exact place", async (t) => {
+    const list = await t.page.getByRole("list").boundingBox();
+    await t.page.mouse.move(list.x + 20, list.y + 10);
+    await t.idle();
+    await t.watch();
+    for (let i = 0; i < 30; i++) await t.page.mouse.wheel(0, 40);
+    await t.idle();
+    const gap = await t.run(() => {
+      const list = document.querySelector('[role="list"]').getBoundingClientRect();
+      const last = [...document.querySelectorAll('[role="listitem"]')].at(-1);
+      return Math.abs(list.bottom - last.getBoundingClientRect().bottom);
+    });
+    if (gap > 1) throw new Error(`the last item is ${gap} px off`);
+  }, CONTROLS],
+  ["accessibility: no work without a change", async (t) => {
+    await t.assist("textbox", "Name", (e) => e.focus());
+    await t.focusReads(["textbox", "Name", "first text"]);
+    await t.pause(200);
+    await t.watch();
+    // The caret blinks and the pointer lights up controls.
+    const time = await t.now();
+    await t.page.mouse.move(60, 80);
+    await t.page.mouse.move(60, 100);
+    await t.pause(1100);
+    await t.drawnAfter(time + 500);
+    equal("changes", await t.changes(), 0);
+    await t.run(() => document.getElementById("outside").focus());
+    await t.idle();
+    equal("changes", await t.changes(), 0);
+  }, CONTROLS],
+  ["accessibility: nothing is left after unmounting", async (t) => {
+    await t.press("Tab", "Tab");
+    await t.focusReads(["button", "Save", ""]);
+    await t.run(() => page.unmount());
+    equal("elements", await t.run(() =>
+      [...document.body.children].map((e) => e.id || e.localName)),
+      ["outside", "rxui", "after", "script"]);
+    equal("canvas attributes", await t.run(() => {
+      const names = document.getElementById("rxui").getAttributeNames();
+      return names.filter((name) => !["width", "height", "style"].includes(name))
+        .map((name) => [name, document.getElementById("rxui").getAttribute(name)]);
+    }), [["id", "rxui"], ["tabindex", "0"], ["role", "img"], ["aria-label", "Demo"]]);
+  }, CONTROLS],
+  ["accessibility: switched off", async (t) => {
+    equal("mirror", await t.run(() => document.getElementById("rxui-rxui-0")), null);
+    equal("role", await t.run(() => document.getElementById("rxui").role), "img");
+    await t.works("first text");
+  }, { hash: "#silent" }],
   ["theme", async (t) => {
     await t.expect({ theme: "light" });
     const time = await t.now();

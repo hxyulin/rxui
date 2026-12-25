@@ -26,10 +26,13 @@
 // The translation below has no browser dependency, so native test runs cover it.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+mod aria;
 #[cfg(target_arch = "wasm32")]
 mod field;
 #[cfg(target_arch = "wasm32")]
 mod host;
+#[cfg(target_arch = "wasm32")]
+mod mirror;
 #[cfg(target_arch = "wasm32")]
 mod services;
 mod theme;

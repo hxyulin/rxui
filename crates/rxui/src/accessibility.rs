@@ -426,6 +426,33 @@ impl AccessKitTree {
             runs,
         }
     }
+    /// A published node.
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    pub(crate) fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(&id).map(Arc::as_ref)
+    }
+    /// Whether [`Self::update`] could publish something, and whether that can wait.
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    pub(crate) fn due(&self, ui: &Ui, scale: f32) -> Due {
+        let next = ui.semantic_key();
+        let Some(key) = &self.key else {
+            return Due::Now;
+        };
+        if *key == next && self.scale == scale {
+            Due::Never
+        } else if (key.focus, key.link_focus, key.text_revision, key.composing)
+            != (
+                next.focus,
+                next.link_focus,
+                next.text_revision,
+                next.composing,
+            )
+        {
+            Due::Now
+        } else {
+            Due::Later
+        }
+    }
     fn allocate(&mut self) -> NodeId {
         let id = NodeId(self.next_id);
         self.next_id = self
@@ -1001,8 +1028,17 @@ impl AccessKitTree {
         })
     }
 }
+/// When a tree has to be updated.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(crate) enum Due {
+    /// Nothing has changed.
+    Never,
+    Later,
+    /// The focus or the focused text has changed.
+    Now,
+}
 /// Identity of the window's node.
-const ROOT: NodeId = NodeId(0);
+pub(crate) const ROOT: NodeId = NodeId(0);
 /// What one update compares nodes against, and what it has to publish.
 struct Pass<'a> {
     ui: &'a Ui,
