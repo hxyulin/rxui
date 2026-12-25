@@ -19,6 +19,16 @@ pub(super) struct Pen<'a> {
     /// Physical per logical pixel.
     pub scale: f32,
     pub out: &'a mut Vec<Glyph>,
+    /// The width for the lines, and the part of the free room that is at their left.
+    pub aligned: Option<(f32, f32)>,
+}
+impl Pen<'_> {
+    /// Where a line of some width starts, on a whole physical pixel.
+    pub fn start_of_line(&self, width: f32) -> f32 {
+        self.aligned.map_or(0., |(room, share)| {
+            ((room - width).max(0.) * share * self.scale).round() / self.scale
+        })
+    }
 }
 
 /// Font and size of consecutive glyphs.

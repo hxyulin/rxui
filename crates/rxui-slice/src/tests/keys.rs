@@ -112,7 +112,8 @@ fn keys_go_from_the_focus_outwards() {
     assert!(!t.window.key_pressed(Key::Up));
     assert_eq!(take(&log), "first Up last Up");
     assert!(t.window.key_pressed(Key::Char(' ')));
-    assert_eq!(take(&log), "first Char(' ') last Char(' ') click a");
+    // The focused button uses it, so nothing around the button gets it.
+    assert_eq!(take(&log), "first Char(' ') click a");
     t.window.key_pressed(Key::End);
     assert_eq!(take(&log), "first End");
     // The listener of the outer element only runs when the focus leaves all of it.

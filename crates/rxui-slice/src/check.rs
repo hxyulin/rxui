@@ -79,6 +79,7 @@ impl Window {
                 continue;
             }
             let mut rec = self.recorder(scope.states.clone());
+            rec.last_variant = scope.variant;
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
                 _ => FORGOTTEN,
@@ -117,9 +118,11 @@ impl Window {
     fn check_rows(&self, each: &Each, found: &mut Vec<(Site, &'static str)>) {
         for &record in &each.order {
             let base = each.records[record as usize].base;
-            for (n, bind) in each.binds.iter().enumerate() {
+            let template = each.template_of(record);
+            for (n, bind) in template.binds.iter().enumerate() {
                 let mut out = Out::default();
-                let setting = quietly(|| each.rows.run(n as u16, record, &mut out));
+                let n = template.first_bind + n as u16;
+                let setting = quietly(|| each.rows.run(n, record, &mut out));
                 if setting.is_some_and(|s| !self.shows(base + bind.part, s, &out)) {
                     found.push((bind.site, PLAIN));
                 }
@@ -151,7 +154,13 @@ impl Window {
             }
             let extra = self.tree.extra(e);
             let same_rows = match (&node.content, self.tree.each(e)) {
-                (Some(Content::Each(new, _)), Some(each)) => same_template(new, &each.nodes),
+                (Some(Content::Each(new, _)), Some(each)) => {
+                    new.len() == each.nodes.len()
+                        && new
+                            .iter()
+                            .zip(&*each.nodes)
+                            .all(|(a, b)| same_template(a, b))
+                }
                 _ => true,
             };
             if style != *self.tree.style(e)

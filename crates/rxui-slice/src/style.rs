@@ -88,7 +88,7 @@ pub(crate) struct LayoutStyle {
     /// Added to the place in a stack.
     pub offset: [f32; 2],
     pub gap: f32,
-    /// [`Align::code`] of the children across the direction, or zero.
+    /// [`Align::code`] of the children across the direction, or of the text, or zero.
     pub align: u32,
     pub justify: u32,
     /// [`Align::code`] of this element in each axis, or zero.
@@ -98,6 +98,7 @@ pub(crate) struct LayoutStyle {
     /// Size of the canvas of `ui.fit`.
     pub canvas: [f32; 2],
     pub font_size: f32,
+    /// A factor of the font size.
     pub line_height: f32,
     pub weight: u32,
     pub tabular: u32,
@@ -125,7 +126,8 @@ pub(crate) struct Look {
     pub grouped: u32,
     /// Content outside of the element is cut.
     pub clip: u32,
-    /// Whether it can have the keyboard focus: 0 if its kind can, 1 for yes and 2 for no.
+    /// Whether it can have the keyboard focus: 0 if its kind can, 1 for yes and 2 for no. With
+    /// [`Self::DEFAULT_BUTTON`], if it is the one of its dialog.
     pub focusable: u32,
     /// The element and its content get no input.
     pub disabled: u32,
@@ -136,6 +138,8 @@ pub(crate) struct Look {
     pub changes: u32,
 }
 impl Look {
+    /// A flag in [`Self::focusable`], because each field makes every style longer.
+    pub const DEFAULT_BUTTON: u32 = 4;
     /// What is disabled is paler.
     pub fn shown_opacity(&self) -> f32 {
         let part = if self.disabled != 0 { 0.4 } else { 1. };
@@ -164,7 +168,7 @@ impl Style {
             row_height: 0.,
             canvas: [0.; 2],
             font_size: 14.,
-            line_height: 20.,
+            line_height: 10. / 7.,
             weight: 400,
             tabular: 0,
             wrap: 0,
@@ -195,10 +199,16 @@ impl LayoutStyle {
     pub fn text(&self) -> TextStyle {
         TextStyle {
             size: self.font_size,
-            line_height: self.line_height,
+            line_height: self.line(),
             weight: self.weight as u16,
             tabular: self.tabular != 0,
         }
+    }
+    /// Distance between lines in logical pixels. It is a whole number, unless the text is tiny, as
+    /// on a canvas with units of its own.
+    pub fn line(&self) -> f32 {
+        let height = self.font_size * self.line_height;
+        if height >= 4. { height.round() } else { height }
     }
     pub fn clamp(&self, axis: usize, size: f32) -> f32 {
         size.min(self.max[axis]).max(self.min[axis]).max(0.)

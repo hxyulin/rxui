@@ -49,6 +49,7 @@ fn the_table_gives_the_glyphs_of_the_shaper() {
             let mut pen = Pen {
                 scale,
                 out: &mut out,
+                aligned: None,
             };
             let Engine {
                 fonts,
@@ -141,6 +142,35 @@ fn text_wraps_and_breaks_lines() {
     assert_eq!((glyphs.len(), below.count()), (6, 3));
 }
 
+#[test]
+fn each_line_is_aligned_in_the_width() {
+    let mut engine = engine();
+    let style = style(14.);
+    // The last line of each is short. Arabic starts at the right without an alignment.
+    for text in [
+        "One line",
+        "Some words that wrap here",
+        "مرحبا بالعالم مرحبا بالعالم",
+    ] {
+        let width = 100.;
+        for share in [0., 0.5, 1.] {
+            let mut out = Vec::new();
+            let size = engine.aligned_glyphs(text, &style, width, share, 2., &mut out);
+            assert_eq!(size, engine.measure(text, &style, Fit::Wrap(width)));
+            for line in 0..(size[1] / 20.) as usize {
+                let inside = out.iter().filter(|g| (g.rect[1] / 20.) as usize == line);
+                let (left, right) = inside.fold((f32::MAX, 0f32), |(left, right), g| {
+                    (left.min(g.rect[0]), right.max(g.rect[0] + g.rect[2]))
+                });
+                let free = left + width - right;
+                assert!(
+                    (left - free * share).abs() < 3.,
+                    "{text:?}, line {line}, {share}: {left} of {free}"
+                );
+            }
+        }
+    }
+}
 #[test]
 fn an_ellipsis_shows_as_much_as_fits() {
     let mut engine = engine();

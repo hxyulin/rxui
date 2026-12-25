@@ -66,10 +66,12 @@ pub(crate) enum On {
     Key,
     RawKey,
     Focus,
+    /// Enter in an input.
+    Submit,
 }
 #[derive(Debug)]
 pub(crate) enum Data {
-    /// A click by a key.
+    /// A click by a key, and what has no data.
     None,
     /// Each element gets it with its own [`PointerEvent::local`].
     Pointer(Cell<PointerEvent>),
@@ -131,6 +133,15 @@ impl EventState {
     }
 }
 
+/// Which listeners get an event. A key goes to the focused element first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    All,
+    /// Those that capture it, and those of the first element of the path.
+    Focused,
+    /// The others.
+    Around,
+}
 /// An element and its birth number, which shows whether it still is the same one.
 pub(crate) type Named = (u32, u32);
 /// What a pointer did last. It belongs to the window, so a view in two places has it twice.
@@ -203,14 +214,18 @@ impl Tree {
     fn is_solid(&self, e: u32) -> bool {
         let head = &self.heads[e as usize];
         let look = &self.style(e).look;
-        matches!(head.kind, Kind::Label | Kind::Button | Kind::Input)
-            || head.kind.scrolls()
+        matches!(
+            head.kind,
+            Kind::Label | Kind::Button | Kind::Input | Kind::Dialog
+        ) || head.kind.scrolls()
             || look.background != Paint::NONE
             || look.hover_background != Paint::NONE
             || self.extra(e).is_some_and(|x| !x.listeners.is_empty())
-            || self.row_of(e).is_some_and(|(list, _, part)| {
-                self.each(list)
-                    .is_some_and(|each| each.listeners.iter().any(|l| l.0 == part))
+            || self.row_of(e).is_some_and(|(list, record, part)| {
+                self.each(list).is_some_and(|each| {
+                    let listeners = &each.template_of(record).listeners;
+                    listeners.iter().any(|l| l.0 == part)
+                })
             })
     }
     /// Whether an element, or one around it, is disabled.
@@ -303,7 +318,8 @@ impl Window {
         if let Some((list, record, part)) = self.tree.row_of(e)
             && let Some(each) = self.tree.each(list)
         {
-            for (_, listener) in each.listeners.iter().filter(|l| l.0 == part) {
+            let listeners = &each.template_of(record).listeners;
+            for (_, listener) in listeners.iter().filter(|l| l.0 == part) {
                 if let Call::Row(n) = listener.call
                     && wanted(&listener)
                 {
@@ -319,10 +335,18 @@ impl Window {
     /// Gives an event to the elements of a path, first from the root and then back. Returns the
     /// element that captured the pointer.
     pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
-        self.dispatch_all(path, on, event);
+        self.dispatch_part(path, on, event, Reach::All);
         self.run_requests();
     }
-    fn dispatch_all(&mut self, path: &[Named], on: On, event: &EventState) {
+    /// Gives an event to some of the elements. The caller runs the requests.
+    pub(crate) fn dispatch_part(
+        &mut self,
+        path: &[Named],
+        on: On,
+        event: &EventState,
+        reach: Reach,
+    ) {
+        let focused = path.first().copied();
         // What is disabled still scrolls, and knows whether the pointer is above it.
         let is_disabled = |&(e, birth): &Named| {
             self.tree.is_live(e, birth) && self.tree.style(e).look.disabled != 0
@@ -334,6 +358,10 @@ impl Window {
         };
         let down = path.iter().rev().map(|e| (e, true));
         for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
+            let is_first = capture || Some(e) == focused;
+            if reach != Reach::All && is_first != (reach == Reach::Focused) {
+                continue;
+            }
             if event.stopped.get() {
                 return;
             }

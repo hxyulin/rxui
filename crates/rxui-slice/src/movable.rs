@@ -186,14 +186,15 @@ impl Tree {
     /// The parent, and for a popup the element that holds it.
     fn around(&self, e: u32) -> u32 {
         match self.heads[e as usize].kind {
-            Kind::Popup => {
+            Kind::Popup | Kind::Dialog => {
                 let popup = self.popups.iter().find(|p| p.element == e);
                 popup.map_or(NONE, |p| p.holder)
             }
             _ => self.links[e as usize].parent,
         }
     }
-    fn is_inside(&self, mut e: u32, root: u32) -> bool {
+    /// Whether an element is in another one, or in a popup that was opened there.
+    pub fn is_inside(&self, mut e: u32, root: u32) -> bool {
         while e != NONE && e != root {
             e = self.around(e);
         }
@@ -340,7 +341,7 @@ impl Tree {
         let mut all = Vec::new();
         self.collect(root, &mut all);
         for &popup in &parts[1..] {
-            self.enter(popup, self.layer, NONE);
+            self.enter_popup(popup);
             self.collect(popup, &mut all);
         }
         for &e in &all {
@@ -348,6 +349,16 @@ impl Tree {
         }
         self.mark_layout(holder);
         self.rehomed = true;
+    }
+    /// Puts a popup of a movable into this window, as if it opened now.
+    fn enter_popup(&mut self, element: u32) {
+        let Some(at) = self.popups.iter().position(|p| p.element == element) else {
+            return;
+        };
+        let popup = self.popups.remove(at);
+        let at = self.popup_slot(popup.holder, &popup.spec);
+        self.enter(element, self.layer, self.popup_from(at));
+        self.popups.insert(at, popup);
     }
     fn enter_window(&mut self, e: u32) {
         let head = self.heads[e as usize];
@@ -426,6 +437,7 @@ impl Window {
         if self.tree.links[root as usize].parent != holder {
             self.tree.hide(root);
             self.tree.show(root, holder);
+            self.arrange_focus_of_popups(root);
             let id = self.id;
             let mut notes = self.tree.focused.iter();
             let had_focus = notes
@@ -436,6 +448,19 @@ impl Window {
             }
         } else if self.rebuilding {
             self.run_movable(root, queue);
+        }
+    }
+    /// A popup gives the focus back when it closes. If what had it before did not move along, that
+    /// is what has the focus in this window now.
+    fn arrange_focus_of_popups(&mut self, root: u32) {
+        for at in 0..self.tree.popups.len() {
+            let popup = &self.tree.popups[at];
+            if self.tree.has_popup(popup)
+                && self.tree.is_inside(popup.holder, root)
+                && self.focus_target(&popup.before).is_none()
+            {
+                self.tree.popups[at].before = self.focus.clone();
+            }
         }
     }
     fn build_movable(&mut self, holder: u32, movable: &Movable) {
@@ -563,6 +588,8 @@ impl Window {
             return;
         }
         self.drop_waiting_focus();
+        // If it is behind a dialog now, that takes the focus and gives it back here.
+        self.focus_later(e);
         let new = self.tree.path(e);
         let mut old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
@@ -574,7 +601,9 @@ impl Window {
         self.focus_input(e, true);
         self.tree.note_focus(self.id, Some((e, birth)));
         // The elements in the movable know it already.
-        let known = new.iter().position(|e| e.0 == root).map_or(0, |at| at + 1);
+        let end = new.iter().position(|e| e.0 == root);
+        // Events of a dialog end in it, so then all of them are in the movable.
+        let known = end.map_or(new.len(), |at| at + 1);
         old.extend(&new[..known]);
         self.tell_difference(&old, &new, On::Focus);
     }

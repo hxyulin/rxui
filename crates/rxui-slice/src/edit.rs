@@ -6,6 +6,7 @@ use crate::{
     follow::{self, Follower, Track},
     refs::in_window,
     scene::{Instance, Kind as Shape, Paint},
+    style::Align,
     text::{Fit, TextEngine},
     tree::{Tree, flag},
     window::Window,
@@ -98,6 +99,9 @@ impl Input {
             caret_box: Instance::default(),
             caret_slot: 0,
         }
+    }
+    pub fn is_composing(&self) -> bool {
+        self.composition.is_some()
     }
     fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
@@ -214,9 +218,10 @@ impl Tree {
                 }
                 let end = input.carets.iter().fold(0f32, |x, c| x.max(c.1));
                 let at = input.place(caret);
-                let scroll = match input.has_focus {
+                let scroll = match input.has_focus && end > room {
                     true => input.scroll.min(at).max(at - room).min(end - room).max(0.),
-                    false => 0.,
+                    // What is not used is before the text.
+                    false => (end - room).min(0.) * Align::share(layout.align),
                 };
                 if std::mem::replace(&mut input.scroll, scroll) != scroll {
                     self.scene.spaces_changed = true;
@@ -244,15 +249,26 @@ impl Tree {
         let selection = input.selection();
         if input.has_focus && !selection.is_empty() && input.composition.is_none() {
             let [from, to] = [selection.start, selection.end].map(|at| input.place(at));
-            all.push(bar(from, to, 0., layout.line_height, SELECTION));
+            all.push(bar(from, to, 0., layout.line(), SELECTION));
         }
-        let (shown, color) = match shown.is_empty() {
+        let is_empty = shown.is_empty();
+        let (shown, color) = match is_empty {
             true => (Cow::Borrowed(&*input.spec.placeholder), PLACEHOLDER),
             false => (shown, color),
         };
         let mut glyphs = Vec::new();
         if !shown.is_empty() {
-            text.glyphs(&shown, &layout.text(), Fit::Line, raster, &mut glyphs);
+            let size = text.glyphs(&shown, &layout.text(), Fit::Line, raster, &mut glyphs);
+            if is_empty {
+                // The space starts at the caret, which is where the text would be.
+                let room =
+                    self.geometry[e as usize].size[0] - layout.padding[0] - layout.padding[2];
+                let by = size[0].min(room.max(0.)) * Align::share(layout.align);
+                let by = (by * raster).round() / raster;
+                for glyph in &mut glyphs {
+                    glyph.rect[0] -= if by.is_finite() { by } else { 0. };
+                }
+            }
         }
         all.extend(glyphs.iter().map(|g| Instance {
             rect: g.rect,
@@ -263,10 +279,10 @@ impl Tree {
         }));
         if !composed.is_empty() {
             let [from, to] = [composed.start, composed.end].map(|at| input.place(at));
-            all.push(bar(from, to, layout.line_height - 2., 1., style.look.color));
+            all.push(bar(from, to, layout.line() - 2., 1., style.look.color));
         }
         let x = input.place(caret);
-        let caret_box = bar(x, x + 1.5, 1., layout.line_height - 2., style.look.color);
+        let caret_box = bar(x, x + 1.5, 1., layout.line() - 2., style.look.color);
         self.scene.data.extend(all);
         self.shaped += 1;
         let slot = self.scene.data.len() - first;
@@ -456,8 +472,9 @@ impl Window {
         }
         self.run_requests();
     }
-    /// Does what a key does in an input. Returns whether it does something.
-    pub(crate) fn input_key(&mut self, event: KeyEvent) -> bool {
+    /// Does what a key does in an input. Returns whether it does something. Up and Down only move
+    /// the caret after the elements around the input did not want them, which is `late`.
+    pub(crate) fn input_key(&mut self, event: KeyEvent, late: bool) -> bool {
         let KeyEvent { key, modifiers, .. } = event;
         let Some(e) = self.current_input() else {
             return false;
@@ -483,8 +500,10 @@ impl Window {
             Key::Right if caret != anchor && !modifiers.shift => selection.end,
             Key::Left | Key::Backspace => before(text, caret),
             Key::Right | Key::Delete => after(text, caret),
-            Key::Home | Key::Up => 0,
-            Key::End | Key::Down => text.len(),
+            Key::Home => 0,
+            Key::End => text.len(),
+            Key::Up if late => 0,
+            Key::Down if late => text.len(),
             _ => return false,
         };
         if matches!(key, Key::Backspace | Key::Delete) {

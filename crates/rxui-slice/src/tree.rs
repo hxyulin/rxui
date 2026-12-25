@@ -10,7 +10,7 @@ use crate::{
     record::{Hook, Listener, Run, Site, State},
     refs::ElementRef,
     scene::Paint,
-    style::{Length, Style, Styles},
+    style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
 use rustc_hash::FxHashMap;
@@ -42,6 +42,8 @@ pub(crate) enum Kind {
     Layer,
     /// Children below each other, next to an anchor.
     Popup,
+    /// Children in the middle of the window, which it covers.
+    Dialog,
     /// The children count as children of its parent.
     Group,
     /// Content that can move to another place or window, with its children above each other.
@@ -69,6 +71,12 @@ impl Kind {
             // A spacer only takes room along its row or column.
             Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List => {
                 style.layout.size = fill
+            }
+            Self::Dialog => {
+                style.layout.size = fill;
+                style.layout.padding = [16.; 4];
+                style.layout.align = Align::Center.code();
+                style.layout.justify = Justify::Center as u32;
             }
             _ => {}
         }
@@ -266,10 +274,10 @@ pub(crate) struct Tree {
     pub scene: Scene,
     /// Functions to call because something appeared or left, in this order.
     pub hooks: Vec<Rc<dyn Fn()>>,
-    /// In the order in which they opened.
+    /// From back to front.
     pub popups: Vec<Popup>,
-    /// What had the focus before a popup that closed.
-    pub focus_back: Option<Named>,
+    /// What had the focus before a popup that closed, and the elements around it.
+    pub focus_back: Option<Vec<Named>>,
     /// The movables that exist.
     pub homes: Homes,
     /// The element with the focus of each window.
@@ -495,13 +503,15 @@ impl Tree {
     }
     /// Gives back what a list holds beside its rows.
     pub fn drop_template(&mut self, each: &Each) {
-        for part in &each.parts {
-            self.styles.release(part.style);
-        }
-        // The places of removed rows are still reserved.
-        for &record in &each.free {
-            let base = each.records[record as usize].base;
-            self.free.extend(base..base + each.parts.len() as u32);
+        for template in &each.templates {
+            for part in &template.parts {
+                self.styles.release(part.style);
+            }
+            // The places of removed rows are still reserved.
+            for &record in &template.free {
+                let base = each.records[record as usize].base;
+                self.free.extend(base..base + template.parts.len() as u32);
+            }
         }
     }
     pub fn is_live(&self, e: u32, birth: u32) -> bool {
@@ -564,7 +574,8 @@ impl Tree {
                 let list = self.links[e as usize].parent;
                 let each = self.each(list)?;
                 let part = start.checked_sub(each.records[record as usize].base)?;
-                return ((part as usize) < each.parts.len()).then_some((list, record, part));
+                let parts = each.template_of(record).parts.len();
+                return ((part as usize) < parts).then_some((list, record, part));
             }
             e = self.links[e as usize].parent;
             if e == NONE {

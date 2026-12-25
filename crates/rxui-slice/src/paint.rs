@@ -6,7 +6,7 @@
 //! written again.
 use crate::{
     scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
-    style::Length,
+    style::{Align, Length},
     text::{Fit, Glyph, TextEngine},
     tree::{Kind, NONE, Room, Tree, flag},
     words::Words,
@@ -503,7 +503,7 @@ impl Tree {
             } else if kind == Kind::Input {
                 let layout = &self.style(e).layout;
                 let scroll = self.input(e).map_or(0., |i| i.scroll);
-                let top = (size[1] - layout.line_height) / 2.;
+                let top = (size[1] - layout.line()) / 2.;
                 // The caret can be directly at the edge.
                 let left = (layout.padding[0] - 2.).max(0.);
                 let right = size[0] - (layout.padding[2] - 2.).max(0.);
@@ -1061,14 +1061,30 @@ impl Tree {
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
-        let got = text.glyphs(words.as_str(), &layout.text(), fit, raster, &mut glyphs);
+        let (words, font) = (words.as_str(), layout.text());
+        // A button without an alignment moves all lines of its text together.
+        let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
+        let got = match aligned {
+            true => {
+                let share = Align::share(layout.align);
+                text.aligned_glyphs(words, &font, room, share, raster, &mut glyphs)
+            }
+            false => text.glyphs(words, &font, fit, raster, &mut glyphs),
+        };
         let mut at = [
             spot.at[0] + layout.padding[0],
             spot.at[1] + layout.padding[1],
         ];
+        if !aligned && (layout.align > 1 || head.kind == Kind::Button) {
+            // Zero means that the kind decides.
+            let share = match layout.align {
+                0 => 0.5,
+                align => Align::share(align),
+            };
+            at[0] += ((room - got[0]) * share).max(0.);
+        }
         if head.kind == Kind::Button {
             let height = size[1] - layout.padding[1] - layout.padding[3];
-            at[0] += ((room - got[0]) / 2.).max(0.);
             at[1] += (height - got[1]) / 2.;
         }
         let [x, y] = at.map(snap);

@@ -188,6 +188,14 @@ impl ShapedLines {
                 if let Some(pen) = &mut pen {
                     let (ascent, descent) = (line.max_ascent, line.max_descent);
                     let baseline = size[1] + (style.line_height - (ascent + descent)) / 2. + ascent;
+                    // A line from right to left is at the right already.
+                    let start = match pen.aligned {
+                        Some(_) => {
+                            let left = line.glyphs.iter().fold(f32::INFINITY, |x, g| x.min(g.x));
+                            pen.start_of_line(line.w) - if left.is_finite() { left } else { 0. }
+                        }
+                        None => 0.,
+                    };
                     for glyph in &line.glyphs {
                         let face = Face {
                             font: glyph.font_id,
@@ -198,7 +206,7 @@ impl ShapedLines {
                             size: (glyph.font_size * pen.scale).to_bits(),
                         };
                         let position = [
-                            glyph.x + glyph.font_size * glyph.x_offset,
+                            start + glyph.x + glyph.font_size * glyph.x_offset,
                             baseline + glyph.y - glyph.font_size * glyph.y_offset,
                         ];
                         images.draw(fonts, face, glyph.glyph_id, position, pen);

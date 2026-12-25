@@ -1,6 +1,6 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
-    each::{Each, Part, PartBind, Pulled, Record},
+    each::{Each, Part, PartBind, Pulled, Record, Template},
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
@@ -499,9 +499,11 @@ impl Window {
                     | (Some(What::Build(_)), Some(Content::Build(_)))
                     | (Some(What::Part(_)), Some(Content::Part(_)))
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
-                    | (Some(What::Popup(_)), Some(Content::Popup(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))
                     | (Some(What::Movable(_)), Some(Content::Movable(_)))
+            ) || matches!(
+                (scope.map(|s| &s.what), content),
+                (Some(What::Popup(a)), Some(Content::Popup(b))) if a.is_dialog() == b.is_dialog()
             );
             if self.tree.heads[e as usize].kind == node.kind
                 && extra.and_then(|x| x.key) == node.key
@@ -654,6 +656,7 @@ impl Window {
         self.counts.parts += 1;
         let size = self.tree.geometry[e as usize].size;
         let mut rec = self.recorder(scope.states.clone());
+        rec.last_variant = scope.variant;
         // The followers of the last run die with the old birth number.
         scope.birth = new_birth();
         let me = scope_follower(window, e, scope.birth);
@@ -680,10 +683,15 @@ impl Window {
         scope.variant = rec.variant;
         let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());
         self.tree.need_extra(e).scope = Some(scope);
-        if other {
+        let old_hooks = if other {
+            // The old content leaves completely, also if the same view writes the new one.
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
-        }
+            self.tree.queue_hooks(&old_hooks, &[], true);
+            Vec::new()
+        } else {
+            old_hooks
+        };
         self.apply(e, rec.nodes);
         // What is inside appears first.
         self.tree.queue_hooks(&old_hooks, &rec.hooks, true);
@@ -709,53 +717,38 @@ impl Window {
         self.tree.need_extra(e).scope = Some(scope);
         result
     }
-    fn set_rows(&mut self, e: u32, nodes: Rc<Vec<Node>>, rows: Rc<dyn crate::each::RowSet>) {
+    fn set_rows(&mut self, e: u32, nodes: Rc<Vec<Vec<Node>>>, rows: Rc<dyn crate::each::RowSet>) {
         let birth = new_birth();
         let me = scope_follower(self.home, e, birth);
         let is_list = self.tree.heads[e as usize].kind == Kind::List;
-        let roots = nodes.iter().filter(|n| n.parent == NO_PARENT).count();
-        assert!(
-            !is_list || roots == 1,
-            "a row of `ui.list` is one element, not {roots}"
-        );
+        let mut first_bind = 0;
+        let templates: Vec<_> = nodes
+            .iter()
+            .map(|nodes| {
+                let roots = nodes.iter().filter(|n| n.parent == NO_PARENT).count();
+                assert!(
+                    !is_list || roots == 1,
+                    "each kind of row of `ui.list` is one element, not {roots}"
+                );
+                let template = self.template(nodes, first_bind);
+                first_bind += template.binds.len() as u16;
+                template
+            })
+            .collect();
         let mut each = Box::new(Each {
-            parts: Vec::with_capacity(nodes.len()),
-            binds: Vec::new(),
-            listeners: Vec::new(),
+            nodes,
+            most_binds: templates.iter().map(|t| t.binds.len()).max().unwrap_or(0),
+            templates,
+            kinds: Vec::new(),
             rows,
             records: Vec::new(),
-            free: Vec::new(),
             order: Vec::new(),
             by_slot: Vec::new(),
             signatures: Vec::new(),
             selections: Vec::new(),
             me,
             range: is_list.then_some(0..0),
-            nodes,
         });
-        for (part, node) in each.nodes.iter().enumerate() {
-            let content = match node.content {
-                Some(Content::Row(n)) => Some((n, node.site)),
-                _ => None,
-            };
-            each.parts.push(Part {
-                kind: node.kind,
-                parent: node.parent,
-                style: self.tree.styles.add(&node.style),
-                text: node.text.clone(),
-                needs_extra: content.is_some(),
-                content,
-            });
-            for (_, site) in &node.binds {
-                each.binds.push(PartBind {
-                    part: part as u32,
-                    site: *site,
-                    reads_selection: false,
-                });
-            }
-            let listeners = node.listeners.iter().cloned();
-            each.listeners.extend(listeners.map(|l| (part as u32, l)));
-        }
 
         let old = self.tree.need_extra(e).scope.take().map(|s| *s);
         let mut birth = birth;
@@ -782,32 +775,86 @@ impl Window {
         }));
         self.sync_list(e, false);
     }
-    /// Moves the rows of a list to a template with the same structure. All bindings run when the
+    fn template(&mut self, nodes: &[Node], first_bind: u16) -> Template {
+        let mut template = Template {
+            parts: Vec::with_capacity(nodes.len().max(1)),
+            binds: Vec::new(),
+            first_bind,
+            listeners: Vec::new(),
+            free: Vec::new(),
+        };
+        for (part, node) in nodes.iter().enumerate() {
+            let content = match node.content {
+                Some(Content::Row(n)) => Some((n, node.site)),
+                _ => None,
+            };
+            template.parts.push(Part {
+                kind: node.kind,
+                parent: node.parent,
+                style: self.tree.styles.add(&node.style),
+                text: node.text.clone(),
+                needs_extra: content.is_some(),
+                content,
+            });
+            for (_, site) in &node.binds {
+                template.binds.push(PartBind {
+                    part: part as u32,
+                    site: *site,
+                    reads_selection: false,
+                });
+            }
+            let listeners = node.listeners.iter().cloned();
+            template
+                .listeners
+                .extend(listeners.map(|l| (part as u32, l)));
+        }
+        if nodes.is_empty() {
+            // A row without elements needs a place too, where the next one can go.
+            template.parts.push(Part {
+                kind: Kind::Group,
+                parent: NO_PARENT,
+                style: self.tree.styles.add(&Kind::Group.style()),
+                text: Words::EMPTY,
+                needs_extra: false,
+                content: None,
+            });
+        }
+        template
+    }
+    /// Moves the rows of a list to templates with the same structure. All bindings run when the
     /// rows are assigned afterwards.
     fn retemplate(&mut self, new: &mut Each, old: &mut Each) {
         new.me = old.me;
         new.records = std::mem::take(&mut old.records);
-        new.free = std::mem::take(&mut old.free);
+        new.kinds = std::mem::take(&mut old.kinds);
         new.order = std::mem::take(&mut old.order);
         new.by_slot = std::mem::take(&mut old.by_slot);
         new.signatures = std::mem::take(&mut old.signatures);
         new.range = old.range.take();
         // They know the list already, so its rows do not find them again.
         new.selections = std::mem::take(&mut old.selections);
-        for (new, old) in new.binds.iter_mut().zip(&old.binds) {
-            new.reads_selection = old.reads_selection;
-        }
-        for (part, (a, b)) in new.parts.iter().zip(&old.parts).enumerate() {
-            let bound = new.nodes[part].binds.len();
-            if a.style == b.style && a.text.as_bytes() == b.text.as_bytes() {
-                continue;
+        let pairs = new.templates.iter_mut().zip(&mut old.templates);
+        for (kind, (new_one, old_one)) in pairs.enumerate() {
+            new_one.free = std::mem::take(&mut old_one.free);
+            for (a, b) in new_one.binds.iter_mut().zip(&old_one.binds) {
+                a.reads_selection = b.reads_selection;
             }
-            for &record in &new.order {
-                let e = new.records[record as usize].base + part as u32;
-                let style = *self.tree.styles.get(a.style);
-                self.tree.set_style(e, &style);
-                if bound == 0 {
-                    self.tree.set_text(e, a.text.as_str());
+            for (part, (a, b)) in new_one.parts.iter().zip(&old_one.parts).enumerate() {
+                if a.style == b.style && a.text.as_bytes() == b.text.as_bytes() {
+                    continue;
+                }
+                let node = new.nodes[kind].get(part);
+                let is_bound = node.is_some_and(|n| !n.binds.is_empty());
+                for &record in &new.order {
+                    if !new.kinds.is_empty() && usize::from(new.kinds[record as usize]) != kind {
+                        continue;
+                    }
+                    let e = new.records[record as usize].base + part as u32;
+                    let style = *self.tree.styles.get(a.style);
+                    self.tree.set_style(e, &style);
+                    if !is_bound {
+                        self.tree.set_text(e, a.text.as_str());
+                    }
                 }
             }
         }
@@ -881,7 +928,8 @@ impl Window {
                 }
                 Step::Set(at) => {
                     let record = each.order[at];
-                    self.assign_row(e, each, pulled, record);
+                    let next = Self::first_element(each, at + 1);
+                    each.order[at] = self.assign_row(e, each, pulled, record, next);
                 }
             }
         }
@@ -925,12 +973,15 @@ impl Window {
                 next = each.records[record as usize].base;
             }
         }
-        let new = rows.iter().filter(|r| r.0.is_none()).count();
-        let more = new.saturating_sub(each.free.len());
-        if more > 0 {
-            self.tree.expect(more * each.parts.len());
-            each.records.reserve_exact(more);
-            each.signatures.reserve_exact(more * each.binds.len());
+        // With several templates, the arrays grow as they need to.
+        if let [template] = &each.templates[..] {
+            let new = rows.iter().filter(|r| r.0.is_none()).count();
+            let more = new.saturating_sub(template.free.len());
+            if more > 0 {
+                self.tree.expect(more * template.parts.len());
+                each.records.reserve_exact(more);
+                each.signatures.reserve_exact(more * each.most_binds);
+            }
         }
         each.order.reserve_exact(rows.len());
         for (pulled, (record, stays, next)) in rows.into_iter().enumerate() {
@@ -939,8 +990,7 @@ impl Window {
                     if !stays {
                         self.move_row(e, each, record, next);
                     }
-                    self.assign_row(e, each, pulled, record);
-                    record
+                    self.assign_row(e, each, pulled, record, next)
                 }
                 None => self.add_row(e, each, pulled, ids[pulled], next),
             };
@@ -952,13 +1002,17 @@ impl Window {
             each.record_of(id).is_none(),
             "a list contains the same row twice"
         );
-        let record = match each.free.pop() {
+        let kind = each.kind_of_pulled(pulled);
+        let record = match each.templates[kind].free.pop() {
             Some(record) => record,
             None => {
-                let base = self.tree.reserve(each.parts.len());
+                let base = self.tree.reserve(each.templates[kind].parts.len());
                 each.records.push(Record { base, id });
+                if each.templates.len() > 1 {
+                    each.kinds.push(kind as u8);
+                }
                 each.signatures
-                    .resize(each.records.len() * each.binds.len(), 0);
+                    .resize(each.records.len() * each.most_binds, 0);
                 each.records.len() as u32 - 1
             }
         };
@@ -971,7 +1025,7 @@ impl Window {
         each.rows.assign(pulled, record);
 
         let base = each.records[record as usize].base;
-        for (part, p) in (base..).zip(&each.parts) {
+        for (part, p) in (base..).zip(&each.templates[kind].parts) {
             self.tree.styles.retain(p.style, 1);
             self.tree.fill(part, p.kind, p.style, p.text.clone());
             if p.needs_extra {
@@ -981,12 +1035,11 @@ impl Window {
                 self.tree.set_record(part, record);
             }
         }
-        let binds = each.binds.len();
-        for n in 0..binds {
-            each.signatures[record as usize * binds + n] = 0;
+        for n in 0..each.templates[kind].binds.len() {
+            each.signatures[record as usize * each.most_binds + n] = 0;
             self.run_row_bind(e, each, record, n as u16, true);
         }
-        for (part, p) in (base..).zip(&each.parts) {
+        for (part, p) in (base..).zip(&each.templates[kind].parts) {
             match p.parent {
                 NO_PARENT => self.tree.enter(part, e, next),
                 parent => self.tree.enter(part, base + parent, NONE),
@@ -999,7 +1052,7 @@ impl Window {
     /// Gives the parts of a row functions with its current data, and runs them.
     fn set_row_parts(&mut self, each: &Each, record: u32) {
         let base = each.records[record as usize].base;
-        for (part, p) in (base..).zip(&each.parts) {
+        for (part, p) in (base..).zip(&each.template_of(record).parts) {
             if let Some((n, site)) = p.content {
                 let what = What::Part(each.rows.part(n, record));
                 let extra = self.tree.need_extra(part);
@@ -1013,17 +1066,34 @@ impl Window {
             }
         }
     }
-    fn assign_row(&mut self, e: u32, each: &mut Each, pulled: usize, record: u32) {
+    /// Gives a row its current data. If it needs another template now, it becomes a new record
+    /// before `next`. Returns the record.
+    fn assign_row(
+        &mut self,
+        e: u32,
+        each: &mut Each,
+        pulled: usize,
+        record: u32,
+        next: u32,
+    ) -> u32 {
+        if each.templates.len() > 1 && each.kind_of_pulled(pulled) != each.kind_of(record) {
+            let id = each.records[record as usize].id;
+            self.remove_row(e, each, record);
+            return self.add_row(e, each, pulled, id, next);
+        }
         if each.rows.assign(pulled, record) {
-            for n in 0..each.binds.len() {
+            for n in 0..each.template_of(record).binds.len() {
                 self.run_row_bind(e, each, record, n as u16, false);
             }
             self.set_row_parts(each, record);
         }
+        record
     }
     fn remove_row(&mut self, e: u32, each: &mut Each, record: u32) {
         let Record { base, id } = each.records[record as usize];
-        for (part, p) in (base..).zip(&each.parts) {
+        let kind = each.kind_of(record);
+        let template = &mut each.templates[kind];
+        for (part, p) in (base..).zip(&template.parts) {
             if p.content.is_some() {
                 self.tree.remove_children(part);
             }
@@ -1031,17 +1101,17 @@ impl Window {
                 self.tree.unlink(part);
             }
         }
-        for part in base..base + each.parts.len() as u32 {
+        for part in base..base + template.parts.len() as u32 {
             self.tree.clear(part);
         }
+        template.free.push(record);
         each.by_slot[id.slot as usize] = u32::MAX;
-        each.free.push(record);
         each.rows.release(record);
         self.tree.mark_layout(e);
     }
     fn move_row(&mut self, e: u32, each: &Each, record: u32, next: u32) {
         let base = each.records[record as usize].base;
-        for (part, p) in (base..).zip(&each.parts) {
+        for (part, p) in (base..).zip(&each.template_of(record).parts) {
             if p.parent == NO_PARENT {
                 self.tree.reorder(part, e, next);
             }
@@ -1049,7 +1119,8 @@ impl Window {
         self.tree.mark_layout(e);
     }
     fn run_row_bind(&mut self, list: u32, each: &mut Each, record: u32, n: u16, is_new: bool) {
-        let at = record as usize * each.binds.len() + n as usize;
+        let at = record as usize * each.most_binds + n as usize;
+        let kind = each.kind_of(record);
         let known = each.signatures[at];
         let base = each.records[record as usize].base;
         let me = self.bind_follower(base, n, self.tree.heads[base as usize].birth);
@@ -1058,7 +1129,9 @@ impl Window {
             binding: SELECTION,
             ..each.me
         };
-        let bind = &mut each.binds[n as usize];
+        let template = &mut each.templates[kind];
+        let number = template.first_bind + n;
+        let bind = &mut template.binds[n as usize];
         let rows = &*each.rows;
         let result = self.run_bind(bind.site, |out| -> (Setting, Reads) {
             let first = match known {
@@ -1067,12 +1140,15 @@ impl Window {
                 0 => Track::Again,
                 _ => Track::Signature,
             };
-            let (setting, reads) = follow::run(me, selection, first, || rows.run(n, record, out));
+            let (setting, reads) =
+                follow::run(me, selection, first, || rows.run(number, record, out));
             if known == 0 || reads.signature == known {
                 return (setting, reads);
             }
             out.clear();
-            follow::run(me, selection, Track::Again, || rows.run(n, record, out))
+            follow::run(me, selection, Track::Again, || {
+                rows.run(number, record, out)
+            })
         });
         // Also after a panic, because the selection has noted the list already.
         if result.as_ref().is_none_or(|(_, reads)| reads.selection) {
@@ -1115,8 +1191,9 @@ impl Window {
                 let Some(record) = each.record_of(id) else {
                     continue;
                 };
-                for n in 0..each.binds.len() {
-                    if each.binds[n].reads_selection {
+                let kind = each.kind_of(record);
+                for n in 0..each.templates[kind].binds.len() {
+                    if each.templates[kind].binds[n].reads_selection {
                         window.run_row_bind(e, each, record, n as u16, false);
                     }
                 }

@@ -13,6 +13,7 @@ extern crate self as rxui_slice;
 
 mod check;
 pub mod cpu;
+mod dialog;
 mod each;
 mod edit;
 pub mod engine;
@@ -33,7 +34,9 @@ mod record;
 mod refs;
 pub mod scene;
 mod selection;
+mod source;
 mod style;
+mod test_ui;
 #[cfg(test)]
 mod tests;
 pub mod text;
@@ -57,7 +60,9 @@ pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot};
 pub use refs::ElementRef;
 pub use selection::Selection;
+pub use source::{DialogState, OpenState, Source};
 pub use style::{Align, Justify};
+pub use test_ui::{Find, FixedText, Role, TestElement, TestUi};
 pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};
 pub use window::{FrameCounts, Window};

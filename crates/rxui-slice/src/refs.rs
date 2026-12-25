@@ -38,7 +38,7 @@ impl ElementRef {
         here.or(places.first()).copied()
     }
     /// The element in one window.
-    fn place_in(&self, window: u16) -> Option<Named> {
+    pub(crate) fn place_in(&self, window: u16) -> Option<Named> {
         let places = self.0.borrow();
         places.iter().find(|p| p.0 == window).map(|p| p.1)
     }
