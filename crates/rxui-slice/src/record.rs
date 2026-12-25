@@ -294,6 +294,9 @@ pub(crate) struct Node {
     /// A container that waits for its children.
     #[cfg(debug_assertions)]
     pub needs_show: bool,
+    /// The application chose a width of the border, which can be 0.
+    #[cfg(debug_assertions)]
+    pub has_border: bool,
 }
 impl Node {
     /// Drops the functions for a property that gets another one, or a fixed value.
@@ -483,6 +486,8 @@ impl Recorder {
             site: Site::here(),
             #[cfg(debug_assertions)]
             needs_show: false,
+            #[cfg(debug_assertions)]
+            has_border: false,
         });
         self.last()
     }

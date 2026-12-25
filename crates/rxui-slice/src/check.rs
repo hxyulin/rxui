@@ -141,6 +141,7 @@ pub(crate) fn check_nodes(nodes: &[Node]) {
         if has_color
             && !matches!(node.kind, Kind::Button | Kind::Input)
             && look.borders == [0.; 4]
+            && !node.has_border
             && !is_bound(Target::Border)
         {
             report(node.site, "`border_color` shows nothing without a `border`");
