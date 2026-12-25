@@ -67,7 +67,7 @@ impl Asker {
                 Fact::Checked(checked) => all.checked = Some(checked),
                 Fact::Selected(selected) => all.selected = Some(selected),
                 Fact::Active(active) => all.active = active,
-                Fact::Expanded(is_open) => all.expanded = Some(is_open),
+                Fact::Expanded(is_open) => all.expanded = is_open,
                 Fact::Number(number) => all.number = Some(number),
                 Fact::Level(level) => all.level = Some(level),
                 Fact::Invalid(is_invalid) => all.is_invalid = is_invalid,
