@@ -229,18 +229,18 @@ impl View for Rows {
                         .height(20.)
                         .focusable(true)
                         .on_double_click(|this, row, _| {
-                            let name = format!("open {}", &**row);
+                            let name = format!("open {}", **row);
                             this.seen.push(name);
                         })
                         .on_context_menu(|this, row, e, _| {
-                            let text = format!("menu {} {:?}", &**row, e.position);
+                            let text = format!("menu {} {:?}", **row, e.position);
                             this.seen.push(text);
                         })
                         .on_shortcut(Key::Delete, |this, row, _| {
-                            this.seen.push(format!("delete {}", &**row));
+                            this.seen.push(format!("delete {}", **row));
                         })
                         .show(|ui| {
-                            ui.text(|_, row, out| write!(out, "{}", &**row));
+                            ui.text(|_, row, out| write!(out, "{}", **row));
                             ui.button("x")
                                 .on_click(|this, _, cx| {
                                     let held = cx.modifiers().shift;

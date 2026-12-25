@@ -12,6 +12,7 @@
 //! with its `State`, which opens the windows and decides when a frame starts.
 mod access;
 mod capture;
+mod drag;
 mod graphics;
 mod hardware;
 mod input;
@@ -364,7 +365,8 @@ fn sleep<'a>(
             .wakes_at()
             .filter(|_| input.keyboard.is_active);
         let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);
-        next = [next, caret, capture].into_iter().flatten().min();
+        let files = input.files.wakes_at().map(Duration::from_secs_f64);
+        next = [next, caret, capture, files].into_iter().flatten().min();
     }
     event_loop.set_control_flow(match next {
         Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),

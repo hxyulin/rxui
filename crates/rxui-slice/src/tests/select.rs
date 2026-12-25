@@ -35,7 +35,7 @@ impl View for Page {
                     ui.label("a long text that does not fit").width(50.);
                     ui.each(&self.lines, |ui| {
                         ui.row().on_click(|this, _, _| this.clicks += 1).show(|ui| {
-                            ui.text(|_, row, out| write!(out, "{}", &**row));
+                            ui.text(|_, row, out| write!(out, "{}", **row));
                         });
                     });
                     ui.text_input(&self.address).height(20.);

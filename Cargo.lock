@@ -2706,6 +2706,7 @@ dependencies = [
  "block2 0.6.2",
  "bytemuck",
  "cosmic-text",
+ "draglet",
  "log",
  "memmap2",
  "objc2 0.6.5",

@@ -325,8 +325,10 @@ impl Window {
         let first = (a.0, a.1.start).min((b.0, b.1.start));
         let last = (a.0, a.1.end).max((b.0, b.1.end));
         let mut selected = FxHashMap::default();
-        for n in first.0..=last.0 {
-            let e = labels[n];
+        for (n, &e) in labels.iter().enumerate() {
+            if !(first.0..=last.0).contains(&n) {
+                continue;
+            }
             let start = if n == first.0 { first.1 } else { 0 };
             let end = match n == last.0 {
                 true => last.1,
