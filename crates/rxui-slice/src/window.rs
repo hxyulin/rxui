@@ -6,7 +6,7 @@ use crate::{
     input::Pointer,
     list::{RowId, Step},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
-    scene::{Draw, Frame, GlyphUpload},
+    scene::{Draw, Frame},
     text::TextEngine,
     tree::{Kind, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, settle_values},
@@ -50,9 +50,6 @@ pub struct Window {
     background: [f32; 4],
     colors: Vec<[f32; 4]>,
     send_colors: bool,
-    send_glyphs: bool,
-    uploads: Vec<GlyphUpload>,
-    texture_size: u32,
     draws: Vec<Draw>,
     counts: FrameCounts,
     out: Out,
@@ -96,10 +93,6 @@ impl Window {
             background: [0., 0., 0., 1.],
             colors: Vec::new(),
             send_colors: true,
-            // The engine may have given its images to an earlier window.
-            send_glyphs: true,
-            uploads: Vec::new(),
-            texture_size: 0,
             draws: Vec::new(),
             counts: FrameCounts::default(),
             out: Out::default(),
@@ -145,12 +138,12 @@ impl Window {
         self.run_scope(self.tree.links[ROOT as usize].first);
         self.rebuilding = false;
     }
-    /// The next frame contains the whole scene. Needed after a backend failed to draw one.
+    /// The next frame contains the whole scene. Needed after a backend failed to draw one. A new
+    /// backend also needs [`TextEngine::upload_again`].
     pub fn invalidate_scene(&mut self) {
         self.tree.scene.rewrite = true;
         self.tree.scene.send_spaces = true;
         self.send_colors = true;
-        self.send_glyphs = true;
     }
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
@@ -165,7 +158,8 @@ impl Window {
             || self.tree.layout_queue.iter().any(|q| !q.is_empty())
     }
 
-    /// Runs what follows a change, lays out and writes the scene.
+    /// Runs what follows a change, lays out and writes the scene. The backend needs the new
+    /// images of `text` before it draws; see [`Backend`](crate::scene::Backend).
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
         run_deferred();
         settle_values();
@@ -190,11 +184,6 @@ impl Window {
             self.update_hover();
         }
         self.tree.paint(text);
-        if std::mem::take(&mut self.send_glyphs) {
-            text.upload_again();
-        }
-        self.uploads = text.take_uploads();
-        self.texture_size = text.texture_size();
         let scene = &self.tree.scene;
         self.draws.clear();
         let segments = scene.segments.iter().filter(|s| !s.is_empty());
@@ -228,8 +217,6 @@ impl Window {
             data: &scene.data,
             spaces: send_spaces.then_some(&scene.spaces),
             colors: send_colors.then_some(&self.colors),
-            glyph_texture_size: self.texture_size,
-            glyphs: &self.uploads,
             draws: &self.draws,
         }
     }

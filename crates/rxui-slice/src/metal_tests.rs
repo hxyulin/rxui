@@ -47,8 +47,6 @@ fn a_frame_cannot_reach_outside_of_its_buffers() {
             data,
             spaces: None,
             colors: None,
-            glyph_texture_size: 16,
-            glyphs: &[],
             draws,
         }
     }
@@ -82,11 +80,10 @@ fn a_frame_cannot_reach_outside_of_its_buffers() {
         (upload([0, u32::MAX, 1, 1], 1), false),
         (upload([0, 0, 2, 2], 3), false),
     ] {
-        let glyphs = [glyph];
-        let frame = Frame {
-            glyphs: &glyphs,
-            ..frame(&data, &[], &[])
-        };
-        assert_eq!(check_frame(&frame).is_ok(), valid, "{glyphs:?}");
+        assert_eq!(
+            check_glyphs(16, std::slice::from_ref(&glyph)).is_ok(),
+            valid,
+            "{glyph:?}"
+        );
     }
 }

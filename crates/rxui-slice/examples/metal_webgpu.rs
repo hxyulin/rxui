@@ -61,7 +61,7 @@ mod measure {
             }
         }
         /// A frame without changes.
-        fn frame<'a>(&'a self, engine: &Engine) -> Frame<'a> {
+        fn frame(&self) -> Frame<'_> {
             Frame {
                 size: self.size,
                 scale_factor: 1.,
@@ -71,15 +71,13 @@ mod measure {
                 data: &[],
                 spaces: None,
                 colors: None,
-                glyph_texture_size: engine.texture_size(),
-                glyphs: &[],
                 draws: &self.draws,
             }
         }
         /// Sends everything.
         fn first(&self, engine: &mut Engine, gpu: &mut Gpu) {
             let count = self.instances.len() as u32;
-            let glyphs = engine.take_uploads();
+            gpu.set_glyphs(engine);
             gpu.draw(&Frame {
                 writes: &[Write {
                     at: 0,
@@ -88,8 +86,7 @@ mod measure {
                 data: &self.instances,
                 spaces: Some(&self.spaces),
                 colors: Some(&[[1.; 4]]),
-                glyphs: &glyphs,
-                ..self.frame(engine)
+                ..self.frame()
             });
             gpu.wait();
         }
@@ -185,21 +182,20 @@ mod measure {
                     data: start..data.len() as u32,
                 });
             }
-            let glyphs = engine.take_uploads();
             if changed > 0 {
                 clock.end(parts, 0);
             }
             assert_eq!(engine.generation(), 0);
             let clock = Clock::start();
+            gpu.set_glyphs(&mut engine);
             gpu.draw(&Frame {
                 writes: &writes,
                 data: &data,
-                glyphs: &glyphs,
-                ..content.frame(&engine)
+                ..content.frame()
             });
             clock.end(parts, 1);
         });
-        (parts, busy(gpu, &content.frame(&engine)))
+        (parts, busy(gpu, &content.frame()))
     }
 
     /// Eight panels with a shadow, a bar of 13 cells and six numbers: 304 instances.
@@ -276,10 +272,10 @@ mod measure {
                 clock.end(parts, 0);
             }
             let clock = Clock::start();
-            gpu.draw(&content.frame(&engine));
+            gpu.draw(&content.frame());
             clock.end(parts, 1);
         });
-        (parts, busy(gpu, &content.frame(&engine)))
+        (parts, busy(gpu, &content.frame()))
     }
     fn run(
         gpu: &mut Gpu,

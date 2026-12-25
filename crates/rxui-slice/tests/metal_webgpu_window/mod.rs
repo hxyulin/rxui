@@ -1,6 +1,8 @@
 //! From values to pixels: a window that changes has to look like a new one, on each backend.
 use super::{ARABIC, COLOR, FAMILY, SOURCE_SANS, Screen, assert_close, save, screens};
-use rxui_slice::{Entity, ListValue, Ui, Value, View, Window, engine::Engine, scene::Paint};
+use rxui_slice::{
+    Entity, ListValue, Ui, Value, View, Window, engine::Engine, scene::Paint, text::TextEngine,
+};
 
 const SIZE: [f32; 2] = [360., 300.];
 const COLORS: [[f32; 4]; 3] = [
@@ -86,8 +88,10 @@ fn below(state: &mut u32, n: u32) -> u32 {
 type Screens = Vec<(&'static str, Box<dyn Screen>)>;
 fn show(window: &mut Window, engine: &mut Engine, screens: &mut Screens) {
     window.frame(engine);
+    let (size, glyphs) = (engine.texture_size(), engine.take_uploads());
     let frame = window.scene();
     for (_, screen) in screens {
+        screen.glyphs(size, &glyphs);
         screen.draw(&frame);
     }
 }
@@ -147,6 +151,7 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
                 // As after a frame that failed: a new backend gets everything again from the same engine.
                 old_screens = screens(physical);
                 old.invalidate_scene();
+                text.upload_again();
                 show(&mut old, &mut text, &mut old_screens);
             }
             if step % 10 != 9 {
@@ -166,6 +171,136 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
                 save(&format!("window-{scale}-{step}-{name}"), &new, physical);
                 assert_close("the changed window", changed, name, &new, 0);
             }
+        }
+    }
+}
+
+/// Several windows with one engine and one Metal backend.
+#[cfg(target_os = "macos")]
+mod shared {
+    use super::*;
+    use rxui_slice::{
+        metal::{Metal, MetalScene, OffscreenTexture},
+        scene::Backend,
+        text::{Fit, TextStyle},
+    };
+
+    struct Shown {
+        window: Window,
+        scene: MetalScene,
+        texture: OffscreenTexture,
+    }
+    impl Shown {
+        fn new(metal: &Metal, view: &Entity<Panel>, scale: f32) -> Self {
+            let size = SIZE.map(|v| (v * scale) as u32);
+            Self {
+                window: window(view, scale),
+                scene: MetalScene::default(),
+                texture: OffscreenTexture::new(metal, size).unwrap(),
+            }
+        }
+        /// Returns how many instances were written.
+        fn draw(&mut self, metal: &mut Metal, engine: &mut Engine) -> u32 {
+            self.window.frame(engine);
+            let glyphs = engine.take_uploads();
+            metal.set_glyphs(engine.texture_size(), &glyphs).unwrap();
+            let (frame, target) = (self.window.scene(), self.texture.target());
+            metal
+                .draw(&mut self.scene, &frame, target)
+                .unwrap()
+                .instances
+        }
+    }
+    fn panel(title: &str) -> Entity<Panel> {
+        Entity::new(Panel {
+            title: Value::new(title.to_owned()),
+            open: Value::new(true),
+            fade: Value::new(0.6),
+            width: Value::new(40.),
+            rows: ListValue::new((0..30).map(|i| Value::new(format!("row {i}")))),
+        })
+    }
+    /// The picture of a window that has everything for itself.
+    fn alone(view: &Entity<Panel>, scale: f32) -> Vec<u8> {
+        let mut metal = Metal::new().unwrap();
+        let mut shown = Shown::new(&metal, view, scale);
+        shown.draw(&mut metal, &mut engine());
+        shown.texture.read(&mut metal)
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU; run with -- --ignored"]
+    fn windows_share_an_engine_and_its_textures() {
+        let views = [panel("Voltage"), panel("Current")];
+        // The first view is in two windows of different scale.
+        let places = [(&views[0], 1.), (&views[0], 2.), (&views[1], 1.)];
+        let mut metal = Metal::new().unwrap();
+        let mut text = engine();
+        let mut all = places.map(|(view, scale)| Shown::new(&metal, view, scale));
+        for shown in &mut all {
+            assert!(shown.draw(&mut metal, &mut text) > 0);
+        }
+        let check = |metal: &mut Metal, all: &mut [Shown; 3], step: &str| {
+            for (i, (view, scale)) in places.into_iter().enumerate() {
+                let found = all[i].texture.read(metal);
+                assert!(found == alone(view, scale), "window {i} after {step}");
+            }
+        };
+        check(&mut metal, &mut all, "the start");
+
+        // Two windows follow the value, and the third one has nothing to do.
+        views[0].read(|v| v.title.set("Größe 77".into()));
+        assert!(all[0].window.needs_frame() && all[1].window.needs_frame());
+        assert!(!all[2].window.needs_frame());
+        let written = [0, 1, 2].map(|i| all[i].draw(&mut metal, &mut text));
+        assert!(written[0] > 0 && written[1] > 0, "{written:?}");
+        assert_eq!(written[2], 0);
+        check(&mut metal, &mut all, "a change");
+
+        // Large glyphs fill the textures until the engine empties them.
+        let mut out = Vec::new();
+        for step in 0.. {
+            assert!(step < 400, "the textures never fill");
+            let style = TextStyle {
+                size: 400. + step as f32 * 0.25,
+                line_height: 500.,
+                weight: 400,
+                tabular: false,
+            };
+            text.glyphs("MW", &style, Fit::Line, 1., &mut out);
+            if text.generation() > 0 {
+                break;
+            }
+        }
+        // Each window writes everything again in its next frame, whenever that is.
+        assert!(all[0].draw(&mut metal, &mut text) > 0);
+        assert_eq!(all[0].draw(&mut metal, &mut text), 0);
+        assert!(all[1].draw(&mut metal, &mut text) > 0);
+        assert!(all[2].draw(&mut metal, &mut text) > 0);
+        check(&mut metal, &mut all, "the textures were emptied");
+        assert!(all.iter_mut().all(|s| s.draw(&mut metal, &mut text) == 0));
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU; run with -- --ignored"]
+    fn a_new_backend_restores_all_windows() {
+        let view = panel("Voltage");
+        let mut metal = Metal::new().unwrap();
+        let mut text = engine();
+        let mut all = [1., 2.].map(|scale| Shown::new(&metal, &view, scale));
+        for shown in &mut all {
+            shown.draw(&mut metal, &mut text);
+        }
+        let before = all.each_ref().map(|s| s.texture.read(&mut metal));
+        metal = Metal::new().unwrap();
+        text.upload_again();
+        for (shown, before) in all.iter_mut().zip(before) {
+            let size = shown.window.scene().size;
+            shown.scene = MetalScene::default();
+            shown.texture = OffscreenTexture::new(&metal, size).unwrap();
+            shown.window.invalidate_scene();
+            shown.draw(&mut metal, &mut text);
+            assert!(shown.texture.read(&mut metal) == before);
         }
     }
 }

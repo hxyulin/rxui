@@ -2,9 +2,11 @@
 #![allow(unsafe_code)]
 use objc2_metal::MTLTexture;
 use rxui_slice::{
-    metal::{Metal, OffscreenTexture},
+    engine::Engine,
+    metal::{Metal, MetalScene, OffscreenTexture},
     scene::{Backend, Frame, Nv12, VideoId},
-    webgpu::WebGpu,
+    text::TextEngine,
+    webgpu::{WebGpu, WebGpuScene},
 };
 
 unsafe extern "C" {
@@ -22,8 +24,8 @@ pub fn usage() -> (u64, u64) {
 
 /// A backend with a picture to draw to.
 pub enum Gpu {
-    Metal(Box<Metal>, OffscreenTexture),
-    Wgpu(Box<WebGpu>, wgpu::TextureView),
+    Metal(Box<(Metal, MetalScene)>, OffscreenTexture),
+    Wgpu(Box<(WebGpu, WebGpuScene)>, wgpu::TextureView),
 }
 impl Gpu {
     /// Creates a backend that has its pipelines.
@@ -33,7 +35,7 @@ impl Gpu {
             let texture = OffscreenTexture::new(&metal, size).unwrap();
             let format = texture.target().texture.pixelFormat();
             metal.prepare(format).unwrap();
-            return Self::Metal(Box::new(metal), texture);
+            return Self::Metal(Box::new((metal, MetalScene::default())), texture);
         }
         // The same device as in 0.2.
         let instance = wgpu::Instance::default();
@@ -61,31 +63,48 @@ impl Gpu {
         });
         let mut gpu = WebGpu::new(&device, &queue);
         gpu.prepare(wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-        Self::Wgpu(Box::new(gpu), texture.create_view(&Default::default()))
+        Self::Wgpu(
+            Box::new((gpu, WebGpuScene::default())),
+            texture.create_view(&Default::default()),
+        )
+    }
+    /// Takes the new glyph images, which has to come before [`Self::draw`].
+    pub fn set_glyphs(&mut self, engine: &mut Engine) {
+        let (size, glyphs) = (engine.texture_size(), engine.take_uploads());
+        match self {
+            Self::Metal(gpu, _) => gpu.0.set_glyphs(size, &glyphs).unwrap(),
+            Self::Wgpu(gpu, _) => gpu.0.set_glyphs(size, &glyphs).unwrap(),
+        }
     }
     pub fn draw(&mut self, frame: &Frame<'_>) {
         match self {
-            Self::Metal(gpu, texture) => drop(gpu.draw(frame, texture.target()).unwrap()),
-            Self::Wgpu(gpu, view) => drop(gpu.draw(frame, view).unwrap()),
+            Self::Metal(gpu, texture) => {
+                let (gpu, scene) = &mut **gpu;
+                gpu.draw(scene, frame, texture.target()).unwrap();
+            }
+            Self::Wgpu(gpu, view) => {
+                let (gpu, scene) = &mut **gpu;
+                gpu.draw(scene, frame, view).unwrap();
+            }
         }
     }
     pub fn set_video(&mut self, picture: &Nv12<'_>) {
         match self {
-            Self::Metal(gpu, _) => gpu.set_video(VideoId(1), picture).unwrap(),
-            Self::Wgpu(gpu, _) => gpu.set_video(VideoId(1), picture).unwrap(),
+            Self::Metal(gpu, _) => gpu.0.set_video(VideoId(1), picture).unwrap(),
+            Self::Wgpu(gpu, _) => gpu.0.set_video(VideoId(1), picture).unwrap(),
         }
     }
     #[allow(dead_code, reason = "only one of the examples needs it")]
     pub fn ready(&mut self) -> bool {
         match self {
-            Self::Metal(gpu, _) => gpu.ready(),
-            Self::Wgpu(gpu, _) => gpu.ready(),
+            Self::Metal(gpu, _) => gpu.0.ready(&mut gpu.1),
+            Self::Wgpu(gpu, _) => gpu.0.ready(&mut gpu.1),
         }
     }
     pub fn wait(&mut self) {
         match self {
-            Self::Metal(gpu, _) => gpu.wait(),
-            Self::Wgpu(gpu, _) => gpu.wait(),
+            Self::Metal(gpu, _) => gpu.0.wait(),
+            Self::Wgpu(gpu, _) => gpu.0.wait(),
         }
     }
 }

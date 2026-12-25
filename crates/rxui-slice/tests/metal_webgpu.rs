@@ -8,7 +8,7 @@ use rxui_draw::{
     TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
 };
 #[cfg(target_os = "macos")]
-use rxui_slice::metal::{Metal, MetalError, OffscreenTexture};
+use rxui_slice::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
 use rxui_slice::{
     engine::Engine,
     scene::{
@@ -16,7 +16,7 @@ use rxui_slice::{
         Write,
     },
     text::{Fit, Glyph, TextEngine, TextStyle},
-    webgpu::{WebGpu, WebGpuError},
+    webgpu::{WebGpu, WebGpuError, WebGpuScene},
 };
 
 #[path = "metal_webgpu_window/mod.rs"]
@@ -30,6 +30,7 @@ const FAMILY: &str = "Source Sans 3";
 
 /// A backend with a picture to draw to.
 trait Screen {
+    fn glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]);
     fn draw(&mut self, frame: &Frame<'_>) -> Counts;
     fn video(&mut self, video: VideoId, picture: &Nv12<'_>);
     fn read(&mut self) -> Vec<u8>;
@@ -37,6 +38,7 @@ trait Screen {
 #[cfg(target_os = "macos")]
 struct MetalScreen {
     metal: Metal,
+    scene: MetalScene,
     texture: OffscreenTexture,
 }
 #[cfg(target_os = "macos")]
@@ -44,13 +46,24 @@ impl MetalScreen {
     fn new(size: [u32; 2]) -> Self {
         let metal = Metal::new().unwrap();
         let texture = OffscreenTexture::new(&metal, size).unwrap();
-        Self { metal, texture }
+        Self {
+            metal,
+            scene: MetalScene::default(),
+            texture,
+        }
+    }
+    fn try_draw(&mut self, frame: &Frame<'_>) -> Result<Counts, MetalError> {
+        let target = self.texture.target();
+        self.metal.draw(&mut self.scene, frame, target)
     }
 }
 #[cfg(target_os = "macos")]
 impl Screen for MetalScreen {
     fn draw(&mut self, frame: &Frame<'_>) -> Counts {
-        self.metal.draw(frame, self.texture.target()).unwrap()
+        self.try_draw(frame).unwrap()
+    }
+    fn glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) {
+        self.metal.set_glyphs(size, glyphs).unwrap();
     }
     fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
         self.metal.set_video(video, picture).unwrap();
@@ -62,6 +75,7 @@ impl Screen for MetalScreen {
 struct WgpuScreen {
     graphics: GraphicsContext,
     gpu: WebGpu,
+    scene: WebGpuScene,
     texture: wgpu::Texture,
 }
 impl WgpuScreen {
@@ -86,17 +100,21 @@ impl WgpuScreen {
         Self {
             graphics,
             gpu,
+            scene: WebGpuScene::default(),
             texture,
         }
     }
     fn try_draw(&mut self, frame: &Frame<'_>) -> Result<Counts, WebGpuError> {
         let view = self.texture.create_view(&Default::default());
-        self.gpu.draw(frame, &view)
+        self.gpu.draw(&mut self.scene, frame, &view)
     }
 }
 impl Screen for WgpuScreen {
     fn draw(&mut self, frame: &Frame<'_>) -> Counts {
         self.try_draw(frame).unwrap()
+    }
+    fn glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) {
+        self.gpu.set_glyphs(size, glyphs).unwrap();
     }
     fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
         self.gpu.set_video(video, picture).unwrap();
@@ -198,6 +216,7 @@ impl Scene {
     }
     /// Sends everything.
     fn draw(&self, screen: &mut dyn Screen) -> Counts {
+        screen.glyphs(self.glyph_size, &self.glyphs);
         self.with_frame(|frame| screen.draw(frame))
     }
     fn with_frame<R>(&self, f: impl FnOnce(&Frame<'_>) -> R) -> R {
@@ -211,7 +230,6 @@ impl Scene {
             data: &self.instances,
             spaces: Some(&self.spaces),
             colors: Some(&self.colors),
-            glyphs: &self.glyphs,
             draws: &self.draws(),
             ..self.unchanged()
         })
@@ -227,8 +245,6 @@ impl Scene {
             data: &[],
             spaces: None,
             colors: None,
-            glyph_texture_size: self.glyph_size,
-            glyphs: &[],
             draws: &[],
         }
     }
@@ -530,12 +546,12 @@ fn glyphs_survive_a_larger_texture() {
                 data: 0..scene.instances.len() as u32 - old,
             }];
             let initial = frame == 0;
+            screen.glyphs(scene.glyph_size, &scene.glyphs);
             screen.draw(&Frame {
                 writes: &writes,
                 data: &scene.instances[old as usize..],
                 spaces: initial.then_some(&scene.spaces),
                 colors: initial.then_some(&scene.colors),
-                glyphs: &scene.glyphs,
                 draws: &scene.draws(),
                 ..scene.unchanged()
             });
@@ -565,6 +581,7 @@ fn a_replaced_glyph_does_not_change_running_frames() {
     let size = [1024, 1024];
     let mut metal = Metal::new().unwrap();
     let textures = [(); 3].map(|()| OffscreenTexture::new(&metal, size).unwrap());
+    let mut scenes = [(); 3].map(|()| MetalScene::default());
     let mut scene = Scene::new(size, 1.);
     // Each layer adds a little light, and there are enough of them that a frame is still
     // running when the next one is written.
@@ -577,14 +594,15 @@ fn a_replaced_glyph_does_not_change_running_frames() {
         ..Instance::default()
     };
     scene.instances = vec![glyph; 200];
-    scene.glyph_size = 64;
-    for (step, texture) in textures.iter().enumerate() {
-        scene.glyphs = vec![GlyphUpload {
+    // Each picture belongs to another window of the same backend.
+    for (step, (texture, window)) in textures.iter().zip(&mut scenes).enumerate() {
+        let glyphs = [GlyphUpload {
             texture: rxui_slice::scene::GlyphTexture::Mask,
             rect: [0, 0, 16, 16],
             pixels: vec![[1, 2, 3][step]; 256],
         }];
-        scene.with_frame(|frame| metal.draw(frame, texture.target()).unwrap());
+        metal.set_glyphs(64, &glyphs).unwrap();
+        scene.with_frame(|frame| metal.draw(window, frame, texture.target()).unwrap());
     }
     let light = textures.map(|texture| {
         let picture = texture.read(&mut metal);
@@ -810,9 +828,8 @@ fn a_new_backend_restores_the_picture_after_a_lost_device() {
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn a_frame_with_everything_restores_the_picture_after_an_error() {
     let mut engine = engine();
-    let mut scene = mixed(&mut engine, 1.);
+    let scene = mixed(&mut engine, 1.);
     let bad = [Draw::Instances(0..10_000)];
-    engine.upload_again();
     let mut screen = WgpuScreen::new(scene.size);
     // A frame without the tables cannot be the first one.
     let first = screen.try_draw(&scene.unchanged());
@@ -826,14 +843,12 @@ fn a_frame_with_everything_restores_the_picture_after_an_error() {
     assert_eq!(screen.try_draw(&frame), Err(WebGpuError::InvalidFrame));
     let partial = screen.try_draw(&scene.unchanged());
     assert_eq!(partial, Err(WebGpuError::IncompleteFrame));
-    scene.take_glyphs(&mut engine);
     scene.draw(&mut screen);
     assert!(screen.read() == before);
     #[cfg(target_os = "macos")]
     {
         let mut screen = MetalScreen::new(scene.size);
-        let target = screen.texture.target();
-        let first = screen.metal.draw(&scene.unchanged(), target);
+        let first = screen.try_draw(&scene.unchanged());
         assert_eq!(first, Err(MetalError::IncompleteFrame));
         scene.draw(&mut screen);
         let before = screen.read();
@@ -841,10 +856,9 @@ fn a_frame_with_everything_restores_the_picture_after_an_error() {
             draws: &bad,
             ..scene.unchanged()
         };
-        let target = screen.texture.target();
-        let error = screen.metal.draw(&frame, target);
+        let error = screen.try_draw(&frame);
         assert_eq!(error, Err(MetalError::InvalidFrame));
-        let partial = screen.metal.draw(&scene.unchanged(), target);
+        let partial = screen.try_draw(&scene.unchanged());
         assert_eq!(partial, Err(MetalError::IncompleteFrame));
         scene.draw(&mut screen);
         assert!(screen.read() == before);
@@ -860,7 +874,7 @@ fn ready_does_not_wait() {
         let mut screen = MetalScreen::new(scene.size);
         let mut refused = 0;
         for _ in 0..200 {
-            if screen.metal.ready() {
+            if screen.metal.ready(&mut screen.scene) {
                 scene.draw(&mut screen);
             } else {
                 refused += 1;
@@ -868,12 +882,12 @@ fn ready_does_not_wait() {
         }
         println!("Metal was busy {refused} times of 200");
         screen.metal.wait();
-        assert!(screen.metal.ready());
+        assert!(screen.metal.ready(&mut screen.scene));
     }
     let mut screen = WgpuScreen::new(scene.size);
     let mut refused = 0;
     for _ in 0..200 {
-        if screen.gpu.ready() {
+        if screen.gpu.ready(&mut screen.scene) {
             scene.draw(&mut screen);
         } else {
             refused += 1;
@@ -881,7 +895,7 @@ fn ready_does_not_wait() {
     }
     println!("wgpu was busy {refused} times of 200");
     screen.gpu.wait();
-    assert!(screen.gpu.ready());
+    assert!(screen.gpu.ready(&mut screen.scene));
 }
 
 /// The same content drawn by 0.2.

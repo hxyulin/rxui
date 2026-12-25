@@ -26,7 +26,7 @@ impl Glyphs {
             .max(1);
         let stride = (side * texel).next_multiple_of(alignment);
         let buffer = SharedBuffer::new(device, stride * side)?;
-        // `check_frame` limits the size to what every Mac supports.
+        // `check_glyphs` limits the size to what every Mac supports.
         let texture = linear_texture(&buffer, format, [side, side], 0, stride)?;
         Ok(Self {
             buffer,
@@ -39,7 +39,7 @@ impl Glyphs {
     pub fn texture(&self) -> &Texture {
         &self.texture
     }
-    /// Writes a block that `check_frame` accepted. Frames may be running.
+    /// Writes a block that `check_glyphs` accepted. Frames may be running.
     pub fn write(&mut self, device: &Device, upload: &GlyphUpload) -> Result<(), MetalError> {
         let [x, y, width, height] = upload.rect.map(|v| v as usize);
         if width == 0 || height == 0 {

@@ -1,0 +1,191 @@
+//! What all windows share: fonts, glyph textures, videos and the GPU. No window system is here,
+//! so tests can draw the same frames to a texture.
+use super::video::VideoStream;
+use crate::{
+    FrameCounts, Window,
+    engine::Engine,
+    metal::{Metal, MetalError, MetalScene, MetalTarget},
+    scene::{Backend, Draw, Frame},
+    text::TextEngine,
+};
+use std::rc::Rc;
+
+/// Good frames after which earlier errors no longer count.
+const GOOD_FRAMES: u32 = 60;
+/// Errors in a row that a new backend did not end.
+const MOST_ERRORS: u32 = 5;
+
+/// The content of one window with its part of the backend.
+#[derive(Debug)]
+pub struct Canvas {
+    /// The elements.
+    pub window: Window,
+    scene: MetalScene,
+    video: Option<Rc<VideoStream>>,
+    /// The picture in the last frame.
+    version: u64,
+    /// The last frame, to notice one that would be the same.
+    draws: Vec<Draw>,
+    new_draws: Vec<Draw>,
+    size: [u32; 2],
+    background: [f32; 4],
+}
+impl Canvas {
+    /// Shows a window, above a video that fills it if there is one.
+    pub fn new(window: Window, video: Option<Rc<VideoStream>>) -> Self {
+        Self {
+            window,
+            scene: MetalScene::default(),
+            video,
+            version: 0,
+            draws: Vec::new(),
+            new_draws: Vec::new(),
+            size: [0; 2],
+            background: [0.; 4],
+        }
+    }
+    /// Whether the next frame can differ from the last one.
+    pub fn needs_frame(&self) -> bool {
+        self.size == [0; 2]
+            || self.window.needs_frame()
+            || (self.video.as_ref()).is_some_and(|v| v.version() != self.version || v.is_waiting())
+    }
+    /// The next frame contains everything.
+    fn start_again(&mut self) {
+        self.scene = MetalScene::default();
+        self.window.invalidate_scene();
+        self.size = [0; 2];
+    }
+    /// The size of the last frame in pixels, or zeros before the first one.
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+    /// The color behind everything in the last frame.
+    pub fn background(&self) -> [f32; 4] {
+        self.background
+    }
+}
+
+/// Fonts and GPU for all windows of the thread.
+#[derive(Debug)]
+pub struct Renderer {
+    metal: Metal,
+    engine: Engine,
+    errors: u32,
+    good: u32,
+}
+impl Renderer {
+    /// Uses the default device of this Mac.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no device or if it cannot run the shaders.
+    pub fn new(engine: Engine) -> Result<Self, MetalError> {
+        Ok(Self {
+            metal: Metal::new()?,
+            engine,
+            errors: 0,
+            good: 0,
+        })
+    }
+    /// The backend.
+    pub fn metal(&mut self) -> &mut Metal {
+        &mut self.metal
+    }
+    /// Whether [`Self::draw`] can start now without waiting for the GPU.
+    pub fn ready(&mut self, canvas: &mut Canvas) -> bool {
+        self.metal.ready(&mut canvas.scene)
+    }
+    /// Draws all changes into a target of a size in pixels. Returns `None` if the last frame
+    /// already shows everything; nothing is drawn then.
+    ///
+    /// # Errors
+    ///
+    /// Fails if this frame or an earlier one failed. Call [`Self::recover`] then.
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        size: [u32; 2],
+        scale: f32,
+        target: MetalTarget<'_>,
+    ) -> Result<Option<FrameCounts>, MetalError> {
+        // A layer gives the size of an image, which can be older than the size of the window.
+        let logical = size.map(|v| v as f32 / scale);
+        canvas.window.resize(logical, scale);
+        let mut has_picture = false;
+        if let Some(video) = &canvas.video {
+            video.take(|picture| self.metal.set_video(video.id(), picture))?;
+            has_picture = video.version() != canvas.version;
+            canvas.version = video.version();
+        }
+        let counts = canvas.window.frame(&mut self.engine);
+        // Before the next window, which can empty the textures.
+        let glyphs = self.engine.take_uploads();
+        self.metal
+            .set_glyphs(self.engine.texture_size(), &glyphs)
+            .inspect_err(|_| self.engine.upload_again())?;
+        let frame = canvas.window.scene();
+        canvas.new_draws.clear();
+        if let Some(video) = &canvas.video {
+            canvas.new_draws.push(Draw::Video {
+                video: video.id(),
+                rect: [0., 0., logical[0], logical[1]],
+                space: 0,
+            });
+        }
+        canvas.new_draws.extend_from_slice(frame.draws);
+        let is_same = !has_picture
+            && frame.writes.is_empty()
+            && frame.spaces.is_none()
+            && frame.colors.is_none()
+            && frame.background == canvas.background
+            && size == canvas.size
+            && canvas.new_draws == canvas.draws;
+        if is_same {
+            return Ok(None);
+        }
+        (canvas.size, canvas.background) = (size, frame.background);
+        std::mem::swap(&mut canvas.draws, &mut canvas.new_draws);
+        let frame = Frame {
+            draws: &canvas.draws,
+            ..frame
+        };
+        self.metal.draw(&mut canvas.scene, &frame, target)?;
+        self.good += 1;
+        if self.good >= GOOD_FRAMES {
+            self.errors = 0;
+        }
+        Ok(Some(counts))
+    }
+    /// Prepares all windows for another try after an error. The first error only writes all
+    /// scenes again. A further one soon after it also creates a new backend. Returns whether
+    /// there is one, because layers then need its device.
+    ///
+    /// # Errors
+    ///
+    /// Gives the error back if errors go on, or fails if there is no new backend.
+    pub fn recover<'a>(
+        &mut self,
+        error: MetalError,
+        canvases: impl IntoIterator<Item = &'a mut Canvas>,
+    ) -> Result<bool, MetalError> {
+        self.good = 0;
+        self.errors += 1;
+        if self.errors > MOST_ERRORS {
+            return Err(error);
+        }
+        log::warn!("a frame failed and is drawn again: {error}");
+        let is_new = self.errors > 1;
+        if is_new {
+            self.metal = Metal::new()?;
+            self.engine.upload_again();
+        }
+        for canvas in canvases {
+            canvas.start_again();
+            if let Some(video) = canvas.video.as_ref().filter(|_| is_new) {
+                video.again(|picture| self.metal.set_video(video.id(), picture))?;
+            }
+        }
+        Ok(is_new)
+    }
+}

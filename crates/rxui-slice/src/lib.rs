@@ -12,6 +12,8 @@ mod each;
 pub mod engine;
 mod entity;
 mod follow;
+#[cfg(all(target_os = "macos", feature = "window"))]
+pub mod host;
 mod input;
 mod layout;
 mod list;

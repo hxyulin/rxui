@@ -36,7 +36,7 @@ pub struct Glyph {
     pub kind: Kind,
 }
 
-/// Shapes text and keeps the glyph textures.
+/// Shapes text and keeps the glyph textures. One engine serves all windows of a thread.
 pub trait TextEngine {
     /// Size of a text in logical pixels. It needs no glyph images.
     fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2];
@@ -52,11 +52,12 @@ pub trait TextEngine {
     ) -> [f32; 2];
     /// Side length of the glyph textures.
     fn texture_size(&self) -> u32;
-    /// Takes the glyph images that are new since the last call.
+    /// Takes the glyph images that are new since the last call, for
+    /// [`Backend::set_glyphs`](crate::scene::Backend::set_glyphs).
     fn take_uploads(&mut self) -> Vec<GlyphUpload>;
-    /// Gives all glyph images again with the next [`Self::take_uploads`], for a new backend or
-    /// after a frame that failed.
+    /// Gives all glyph images again with the next [`Self::take_uploads`], for a new backend.
     fn upload_again(&mut self);
-    /// Increases when texels moved, so that all glyphs have to be written again.
+    /// Increases when texels moved, so that all glyphs of all windows have to be written again.
+    /// Each window compares it in its next frame. Until then, its last picture stays right.
     fn generation(&self) -> u32;
 }
