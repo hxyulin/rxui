@@ -400,7 +400,7 @@ fn random_changes_leave_nothing_behind() {
                 .animate_to(r.below(10) as f32 / 9., Spring::default()),
             4 => p.by.animate_to([r.below(50) as f32, 0.], Spring::default()),
             5 => drop(p.rows.push(step)),
-            6 if p.rows.len() > 0 => drop(p.rows.remove(r.below(p.rows.len() as u32) as usize)),
+            6 if !p.rows.is_empty() => drop(p.rows.remove(r.below(p.rows.len() as u32) as usize)),
             _ => {}
         });
         t.settle();

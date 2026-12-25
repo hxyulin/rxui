@@ -131,7 +131,7 @@ mod measure {
             *now += Duration::from_millis(16);
             window.set_time(*now);
             if t % TURN == 0 {
-                turn(&page, t / TURN % 2 == 0);
+                turn(&page, (t / TURN).is_multiple_of(2));
             }
             window.frame(&mut engine);
             let frame = window.scene();

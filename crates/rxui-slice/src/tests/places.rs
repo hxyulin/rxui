@@ -94,7 +94,7 @@ fn holder(content: &Movable) -> Entity<Holder> {
     })
 }
 fn control(c: char) -> KeyEvent {
-    Key::Char(c).with_command().into()
+    Key::Char(c).with_command()
 }
 fn said(parts: &Entity<Parts>) -> String {
     parts.read(|p| p.log.update(std::mem::take)).join(", ")

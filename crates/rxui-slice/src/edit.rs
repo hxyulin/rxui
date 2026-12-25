@@ -743,7 +743,7 @@ impl Window {
         true
     }
     /// Whether an input has the focus that takes unfinished text. The one for a password does not.
-    #[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
+    #[cfg(feature = "window")]
     pub(crate) fn takes_composition(&self) -> bool {
         let input = self.focused_input().and_then(|(e, _)| self.tree.input(e));
         input.is_some_and(|input| !input.spec.is_password)
