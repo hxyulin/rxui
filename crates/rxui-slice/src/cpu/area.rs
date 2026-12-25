@@ -1,6 +1,6 @@
 //! Rectangles of whole pixels.
 
-/// Left, top, right and bottom. An empty one is [`Area::NONE`].
+/// Left, top, right and bottom. An empty one has no pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Area(pub [i32; 4]);
 impl Area {
