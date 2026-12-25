@@ -210,7 +210,7 @@ ui.add(
 ### Cost
 
 Heap in the core for each one, from 2,000 in one window with a stand-in for text. The example `control_cost`
-measures it.
+measures it. The numbers on this page are from an M5 Max at `dfe152e`, with one codegen unit.
 
 The last two columns are thousands of instructions. The last one is a frame after the value of one control
 changed.
@@ -218,29 +218,35 @@ changed.
 | | Bytes | Create | One change |
 | --- | ---: | ---: | ---: |
 | Label | 101 | 3.0 | |
-| Button with a listener | 338 | 3.6 | |
-| Checkbox | 1,724 | 14.1 | 14.7 |
-| Switch | 1,764 | 13.8 | 17.8 |
-| Disclosure | 1,285 | 9.9 | 13.2 |
-| Radio, three options | 7,147 | 52 | 20.6 |
-| Segmented, three options | 5,475 | 40 | 22.2 |
-| Tabs, three pages | 8,799 | 89 | 17.7 |
-| Select, closed, three options | 2,961 | 20.5 | 10.7 |
-| Combobox, closed | 3,398 | 21.4 | 17.6 |
-| Slider | 1,966 | 14.9 | 13.6 |
-| Progress | 817 | 7.6 | 12.4 |
-| Number field | 3,629 | 32 | 15.1 |
-| Text input | 1,063 | 9.0 | 15.3 |
-| Text input in a field | 1,803 | 19.2 | 15.3 |
-| Callout | 884 | 13.6 | |
-| Split with two labels | 4,395 | 43 | 20.2 |
-| Toolbar, 10 buttons | 42,000 | 317 | 11.9 |
-| Menu, closed, 10 items | 6,100 | 41 | 11.4 |
-| Toasts, none | 11,200 | 56 | |
+| Button with a listener | 266 | 3.6 | |
+| Checkbox | 1,620 | 14.2 | 15.4 |
+| Switch | 1,660 | 13.9 | 18.6 |
+| Disclosure | 1,173 | 10.0 | 13.5 |
+| Radio, three options | 6,835 | 53 | 21.6 |
+| Segmented, three options | 5,163 | 41 | 22.5 |
+| Tabs, three pages | 8,487 | 90 | 18.2 |
+| Select, closed, three options | 2,937 | 20.7 | 10.9 |
+| Combobox, closed | 3,422 | 22.0 | 18.1 |
+| Slider | 1,934 | 15.4 | 14.2 |
+| Progress | 785 | 7.8 | 12.6 |
+| Number field | 3,581 | 34 | 15.4 |
+| Text input | 1,079 | 9.1 | 15.7 |
+| Text input in a field | 1,819 | 19.4 | 15.7 |
+| Callout | 884 | 13.7 | |
+| Split with two labels | 4,363 | 43 | 20.4 |
+| Toolbar, 10 buttons | 42,000 | 311 | 11.5 |
+| Menu, closed, 10 items | 6,100 | 41 | 11.0 |
+| Toasts, none | 11,100 | 55 | |
 
 A change runs only the bindings of its control. A pane of a split is a part of its own. The last three are from
 one control in a window of its own. The change of a toolbar and of an open menu is a check mark. To open the menu
-costs 220 thousand instructions, and to show a toast 110.
+costs 220 thousand instructions, and to show a toast 100.
+
+The bytes of a checkbox are: 400 for four elements, 340 for what three of them have besides, 170 for the state
+of the control, and 210 for the role and the functions for assistive technology. The rest is for one listener,
+three bindings, what follows the value, and spare room in arrays that grow. Two controls of one kind never share
+a state by mistake, because each place has a key of 128 bits. These keys are about 8 % of the instructions for a
+new checkbox.
 
 **A mark should change its color and not its opacity.** Each element with a changing opacity has an entry in a
 table, and one change goes through the whole table. With 10,000 checkboxes in one window, a click cost 4,800
@@ -270,12 +276,12 @@ popup. So what has to stay belongs to the item. For properties of the control, s
 
 | `ui.list` with | Memory | Create | A click | Scroll by 3 pixels | Scroll by a page |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Only a text | 42 KB | 292 | | 14.9 | 233 |
-| A checkbox in a part | 175 KB | 1,180 | 14.4 | 26.1 | 942 |
-| The same elements in the template | 86 KB | 711 | 12.9 | 14.5 | 545 |
+| Only a text | 42 KB | 296 | | 15.2 | 234 |
+| A checkbox in a part | 171 KB | 1,212 | 15.2 | 15.1 | 934 |
+| The same elements in the template | 86 KB | 703 | 13.1 | 14.8 | 543 |
 
-The checkbox costs more for a scroll by 3 pixels, because the room for the border of its focus is outside of
-its place in the layout. The core then looks at each such row.
+The room for the border of the focus of the checkbox is outside of its place in the layout. This costs nothing
+for a scroll by 3 pixels, because the core knows that it is at most 8 pixels away.
 
 So a checkbox in each row of `ui.list` is fine today. With `ui.each`, all 10,000 rows exist. The checkbox then
 takes 2.8 KB per row, and its elements in the template take 0.4 KB.
@@ -441,8 +447,8 @@ the same reason, `on_propose` of a control takes `ui.listener(...)` and not a cl
 
 | | Memory | Create | One cell | Select a row | Scroll by 3 pixels | Scroll by a page | Move an edge | Sort |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `ui.list` with 8 texts | 185 KB | 818 | 10.8 | 14.1 | 19.5 | 582 | | |
-| Table | 441 KB | 1,655 | 10.8 | 14.2 | 20.8 | 801 | 771 | 3,370 |
+| `ui.list` with 8 texts | 185 KB | 810 | 10.3 | 13.4 | 19.3 | 578 | | |
+| Table | 440 KB | 1,651 | 10.4 | 13.5 | 20.5 | 792 | 779 | 3,346 |
 
 The sort is mostly `sort_by_key` of the application.
 
@@ -479,8 +485,8 @@ ui.add(
 | Enter, double click | `on_open`. Without it, opens or closes a branch. At a leaf, Enter goes on to the dialog |
 | Others | As in a [list with a selection](#a-list-with-a-selection) |
 
-With 11,000 nodes of which 6,000 are shown, a tree takes 344 KB and 4,244 thousand instructions to create. A
-selected node costs 14 thousand. To open or close a branch costs 4,010, because it looks at all nodes. This is about
+With 11,000 nodes of which 6,000 are shown, a tree takes 343 KB and 4,073 thousand instructions to create. A
+selected node costs 14 thousand. To open or close a branch costs 3,841, because it looks at all nodes. This is about
 one millisecond.
 
 **Limits:** a tree has one column. Assistive technology reads the level and whether a node is open. It cannot open

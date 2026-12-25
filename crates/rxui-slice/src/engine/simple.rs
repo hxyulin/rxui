@@ -333,17 +333,20 @@ impl Learned {
 /// before a digit. `chars` ends with an entry for the end of the text.
 fn has_plain_breaks(chars: &[Char]) -> bool {
     let mut before = b' ';
-    chars[..chars.len() - 1].iter().zip(&chars[1..]).all(|(c, next)| {
-        let [c, next] = [c, next].map(|c| c.index.wrapping_add(b' '));
-        let is_plain = match c {
-            b' ' => true,
-            b'.' | b',' => before != b' ',
-            b'-' => before == b' ' && next.is_ascii_digit(),
-            _ => c.is_ascii_alphanumeric(),
-        };
-        before = c;
-        is_plain
-    })
+    chars[..chars.len() - 1]
+        .iter()
+        .zip(&chars[1..])
+        .all(|(c, next)| {
+            let [c, next] = [c, next].map(|c| c.index.wrapping_add(b' '));
+            let is_plain = match c {
+                b' ' => true,
+                b'.' | b',' => before != b' ',
+                b'-' => before == b' ' && next.is_ascii_digit(),
+                _ => c.is_ascii_alphanumeric(),
+            };
+            before = c;
+            is_plain
+        })
 }
 /// The first place after `start` where such a text can break, or its end.
 fn plain_break(chars: &[Char], start: usize) -> usize {

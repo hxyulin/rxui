@@ -1,7 +1,5 @@
 //! A window that nobody uses costs nothing: no frame, no timer and no wakeup.
-use crate::{
-    Key, ListValue, Menu, MenuItem, Pose, Spring, TestUi, Ui, Value, View, controls::*,
-};
+use crate::{Key, ListValue, Menu, MenuItem, Pose, Spring, TestUi, Ui, Value, View, controls::*};
 use std::time::Duration;
 
 type Fill = fn(&mut Ui<'_, All>, &All);
@@ -127,7 +125,9 @@ const CONTROLS: [(&str, Fill); 24] = [
     ("table", |ui, this| {
         let table = table(&this.names, 20.)
             .column(1, "Name", Width::fill(100.), |_, name, out| out.push(name))
-            .column(2, "Again", Width::fixed(100.), |_, name, out| out.push(name));
+            .column(2, "Again", Width::fixed(100.), |_, name, out| {
+                out.push(name)
+            });
         ui.add(table).height(60.);
     }),
     ("tabs", |ui, this| {
@@ -137,8 +137,9 @@ const CONTROLS: [(&str, Fill); 24] = [
         ui.text_area(&this.text).height(60.);
     }),
     ("toasts", |ui, this| {
-        ui.button("save")
-            .on_click(|this, _| drop(this.messages.push(Toast::new("Saved"))));
+        ui.button("save").on_click(|this, _| {
+            this.messages.push(Toast::new("Saved"));
+        });
         ui.add(toasts(&this.messages));
     }),
     ("toolbar", |ui, _| {
@@ -157,8 +158,7 @@ const CONTROLS: [(&str, Fill); 24] = [
         .height(30.);
     }),
     ("popup", |ui, this| {
-        ui.button("open")
-            .on_click(|this, _| this.on.set(true));
+        ui.button("open").on_click(|this, _| this.on.set(true));
         ui.popup(&this.on, |_, ui| {
             ui.label("inside");
         });
@@ -183,7 +183,10 @@ fn a_window_rests_again_after_its_controls_were_used() {
         let mut was_open = false;
         for step in 0..60u32 {
             // Everywhere in the upper part, where the control is.
-            let at = [25. + (step % 10) as f32 * 37., 25. + (step / 10) as f32 * 14.];
+            let at = [
+                25. + (step % 10) as f32 * 37.,
+                25. + (step / 10) as f32 * 14.,
+            ];
             t.window().pointer_moved(at);
             t.window().wheel([0., 10.]);
             t.advance(Duration::from_secs(1));

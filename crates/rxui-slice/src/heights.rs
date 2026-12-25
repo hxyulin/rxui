@@ -205,8 +205,8 @@ impl Heights {
         for _ in 0..gone {
             self.remove(first);
         }
-        for at in first..first + new {
-            self.insert(at, guess, Some(slots[at]));
+        for (at, slot) in slots.iter().enumerate().skip(first).take(new) {
+            self.insert(at, guess, Some(*slot));
         }
         true
     }

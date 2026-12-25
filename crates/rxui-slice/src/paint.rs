@@ -1331,7 +1331,11 @@ impl Tree {
             let is_free = by == f32::INFINITY || e == tree.root || e == tree.layer;
             let is_right = is_free || contains([-by, -by, w + by, h + by], all);
             let text = &tree.texts[e as usize];
-            assert!(is_right, "{:?} {text:?}: {all:?} in {w}x{h}, {by}", head.kind);
+            assert!(
+                is_right,
+                "{:?} {text:?}: {all:?} in {w}x{h}, {by}",
+                head.kind
+            );
             is_known.then_some(all)
         }
         for root in [self.root, self.layer] {

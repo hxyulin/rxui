@@ -2,9 +2,9 @@
 use crate::{
     heights::Heights,
     scene::Color,
+    spaces::space_flag,
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, RichText, TextEngine},
-    spaces::space_flag,
     tree::{Fitted, Kind, Link, NEAR, NONE, Tree, flag},
 };
 use std::cell::Cell;
@@ -286,8 +286,7 @@ impl Tree {
                 self.note_area(e);
             }
         } else if self.has(e, flag::OVERFLOW)
-            && (flags & flag::OVERFLOW == 0
-                || self.heads[i].spaces & space_flag::FAR_OUT > was_far)
+            && (flags & flag::OVERFLOW == 0 || self.heads[i].spaces & space_flag::FAR_OUT > was_far)
             && !self.has(e, flag::WRITTEN)
         {
             // Its content can reach into the window now.
@@ -613,9 +612,8 @@ impl Tree {
         // Rounding in sums of sizes must not count.
         const SLACK: f32 = 0.01;
         let g = &self.geometry[child as usize];
-        let is_outside = |by: f32| {
-            (0..2).any(|a| g.place[a] < -by || g.place[a] + g.size[a] > size[a] + by)
-        };
+        let is_outside =
+            |by: f32| (0..2).any(|a| g.place[a] < -by || g.place[a] + g.size[a] > size[a] + by);
         let look = &self.style(child).look;
         let cut = look.clip != 0 || self.heads[child as usize].kind.has_space();
         if !(is_outside(SLACK) || look.grouped != 0 || !cut && self.has(child, flag::OVERFLOW)) {

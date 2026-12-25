@@ -1,42 +1,116 @@
 # What a frame costs in 0.3
 
-These are the costs of the trial of 0.3 after the work on speed of 2026-12-26. "First" is the trial
-without dialogs, canvas, docking, accessibility and tables of spaces. "Before" has all of them.
-"After" has all of them and the changes below.
+These are the costs of the trial of 0.3 at `dfe152e`, from 2026-12-26. All numbers are millions of CPU
+instructions of the whole process per frame, as medians. They come from the examples `whole_frame` and
+`core_cost` with one codegen unit. Small differences of up to 0.005 are noise. With wgpu on macOS they
+are up to 0.04.
 
-All numbers are millions of CPU instructions of the whole process per frame on an M5 Max, as medians.
-They come from `whole_frame` and `core_cost` with one codegen unit. Small differences of up to 0.005
-are noise.
+## Whole frames
 
-| Whole frame, CPU backend | First | Before | After |
+On an M5 Max:
+
+| | Target | CPU | Metal | wgpu |
+| --- | ---: | ---: | ---: | ---: |
+| 400 labels, one changes | 0.5 | 0.056 | 0.31 | 0.68 |
+| 400 labels, one gets another width | 0.6 | 0.18 | 0.37 | 0.73 |
+| 400 labels, all change | 3 | 4.46 | 1.90 | 2.27 |
+| 400 labels, all get another width | | 6.55 | 3.09 | 3.54 |
+| 25,600 labels, all change | | 406 | 75 | 75 |
+| 10,000 rows, one comes or goes | | 3.90 | 4.20 | 4.45 |
+| Dashboard, one number changes | | 0.063 | 0.33 | 0.64 |
+| Dashboard, a line chart changes | | 1.12 | 0.80 | 1.16 |
+| Dashboard, creation | | 3.11 | 3.36 | 3.88 |
+| List, scrolls by 8 pixels | | 3.16 | 0.35 | 0.70 |
+| List, all is drawn again at 2200x1040 | | 5.62 | 0.33 | 0.52 |
+
+On Linux with an Intel chip and its own graphics. Only instructions of the program count there, and
+not those of the system:
+
+| | Target | CPU | wgpu |
 | --- | ---: | ---: | ---: |
-| 400 labels, one changes | 0.060 | 0.062 | 0.060 |
-| 400 labels, all change | 6.05 | 6.48 | 5.60 |
-| 400 labels, all get another width | 7.94 | 8.46 | 7.50 |
-| 25,600 labels, all change | 414 | 440 | 414 |
-| 10,000 rows, one comes or goes | 5.33 | 5.38 | 4.21 |
-| Dashboard, a line chart changes | 1.10 | 1.11 | 1.00 |
-| Dashboard, creation | 2.85 | 3.24 | 2.99 |
-| List, scrolls by 8 pixels | 3.12 | 3.23 | 3.23 |
-| List, all is drawn again at 2200x1040 | 7.60 | 8.21 | 6.35 |
+| 400 labels, one changes | 0.5 | 0.029 | 0.12 |
+| 400 labels, one gets another width | 0.6 | 0.14 | 0.16 |
+| 400 labels, all change | 3 | 4.96 | 1.99 |
+| 400 labels, all get another width | | 7.64 | 3.40 |
+| 10,000 rows, one comes or goes | | 4.50 | 4.59 |
+| Dashboard, one number changes | | 0.036 | 0.12 |
+| Dashboard, a line chart changes | | 1.29 | 0.64 |
+| Dashboard, creation | | 3.20 | 3.23 |
+| List, scrolls by 8 pixels | | 1.54 | 0.14 |
+| List, all is drawn again at 2200x1040 | | 8.02 | 0.11 |
 
-| Without a backend | First | Before | After |
-| --- | ---: | ---: | ---: |
-| Create 400 labels | 1.97 | 2.06 | 1.67 |
-| Create 6,400 rows | 39.7 | 40.8 | 27.0 |
-| Create 25,600 rows | 158 | 163 | 107 |
-| Pointer moves over 10,000 rows | – | 0.82 | 0.34 |
+wgpu misses two targets on macOS, where the Metal backend is there for that. On Linux it meets all of
+them. The reason is [the price of a frame](#what-wgpu-costs) on Metal.
+
+The core alone, with a stand-in for text and without a backend:
+
+| | Instructions |
+| --- | ---: |
+| Create 400 labels | 1.67 |
+| Create 6,400 rows | 26.9 |
+| Create 25,600 rows | 107 |
+| One label changes | 0.010 |
+| A pointer moves over 10,000 rows | 0.34 |
+
+## Where 400 changed labels go
+
+With the CPU this frame needs 4.46 million instructions, and the target is 3. Nothing is laid out, because
+the labels have fixed sizes. The parts, rounded:
+
+| Part | Instructions |
+| --- | ---: |
+| Bindings write 400 texts | 0.2 |
+| Shape the texts and write 2,331 glyphs into the scene | 1.36 |
+| Compare the instances, and collect the 20 areas that changed | 0.8 |
+| Fill the background, and find what is in each area | 0.3 |
+| Draw the glyphs, about 740 for each | 1.7 |
+
+A glyph has 7x10 pixels, so 740 instructions are about ten per pixel. To meet the target, a third of all
+parts would have to go. No single part is large enough for that. The frame takes less than half a
+millisecond, and few windows change 400 texts at once.
+
+A glyph above one color is kept as pixels that only have to be copied, up to 128 KB for each thread that
+draws. This does not help where texts overlap. The 25,600 labels are on rows of 0.4 pixels, and cost 6 %
+more by it.
 
 ## What made the difference
 
 - A row takes over the layout of the row before it if both have the same sizes. Debug builds compute
   each copy again and compare.
-- The CPU backend draws glyphs in blocks of four pixels.
+- The CPU backend copies glyphs that it has drawn above the same color before, and draws others in blocks
+  of four pixels.
+- Plain English text finds its line breaks without the tables of Unicode.
 - Styles are found by a hash that is kept.
-- Layout, hit test and drawing pass children that did not change with fewer calls.
-- The places of closed rows are used again. Before, each round of closing and opening 1,000 rows kept
-  about 400 KB. Now 733 KB stay after 100 rounds. The arrays do not shrink: about 96 bytes per element
-  stay for what opens next.
+- Layout, hit test and drawing pass children that did not change with fewer calls. A child that is up to 8
+  pixels outside of its parent does not change this. Most of them are there for the border of the focus.
+- The places of closed rows are used again. The arrays do not shrink: about 96 bytes per element stay for
+  what opens next.
+
+## A window that nobody uses
+
+It draws no frame, has no timer and wakes no thread. Tests check this for each ready-made control, at
+rest and after its use, after an animation, and with an open tooltip. Only `spinner()` and the
+caret of an input with the focus go on.
+
+A window, a dialog and a popup with 15 controls were opened and closed 1,000 times each. After the first
+100 rounds, the memory of the core and of the text engine grew by 144 bytes in each case.
+
+## Compile time and size
+
+The example `contacts` has a list with a search, details, commands and undo in 176 lines, of which 32 are
+tests. It uses the default features and `window`. Times are seconds on an M5 Max without a shared cache:
+
+| | Debug | Release |
+| --- | ---: | ---: |
+| From nothing | 15.0 | 21.5 |
+| After a change in one line | 0.42 | 0.70 |
+| Size without symbols | 21.2 MB | 5.5 MB |
+
+The closest example of 0.2 is `command_palette`, a dialog with a filtered list in 125 lines. It takes 20.8
+and 23.6 seconds from nothing, and 0.48 and 0.62 after a change. In release it has 11.0 MB.
+
+The program contains 40,000 lines of LLVM IR, of 1,500 functions. No generic function stands out. The largest
+group is the sorting of the rows by the application.
 
 ## Memory of a small window
 
@@ -90,7 +164,9 @@ it.
 
 ## What wgpu costs
 
-One changed label costs 0.64 million instructions with wgpu on Metal, and 0.32 with the Metal backend.
+On macOS, one changed label costs 0.64 to 0.68 million instructions with wgpu, and 0.31 with the Metal
+backend. The core needs 0.014 of them. A frame in which nothing changes costs 0.51 already, so no change
+in RXUI can bring a changed label below the target of 0.5.
 
 | wgpu alone, with waiting for the GPU | |
 | --- | ---: |
@@ -101,10 +177,3 @@ One changed label costs 0.64 million instructions with wgpu on Metal, and 0.32 w
 A write through the queue costs 0.3, because wgpu creates an upload buffer and a second list of commands
 for it. So the backend has upload buffers of its own. They are mapped again when the GPU has read them,
 and the frame copies from them in its own list. Browsers still write through the queue.
-
-| Whole frame with wgpu | Queue | Own buffers |
-| --- | ---: | ---: |
-| 400 labels, none changes | 0.47 | 0.47 |
-| 400 labels, one changes | 0.80 | 0.64 |
-| 400 labels, all change | 2.56 | 2.36 |
-| 25,600 labels, all change | 86.5 | 81.6 |
