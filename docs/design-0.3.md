@@ -37,7 +37,7 @@ visits nothing else. There is a queue for each kind of work:
 
 | Queue | Filled by | Work |
 | --- | --- | --- |
-| Views | A state change that the view read | Evaluate the view and compare its description |
+| Views | A state change that the view read | Run the view, which writes what differs |
 | Values | A change of a `Value` that an element follows | Compute the property and store it |
 | Layout | A different size, limit or list of children | Lay out the closest parent whose size cannot change |
 | Scene | A different place or look | Write the element's part of the scene |
@@ -48,7 +48,73 @@ full pass, as `cx.memo` does today.
 
 ## API
 
-The examples below were compiled against a mock of the types. Names can still change.
+The examples below were compiled against a prototype or a mock. Names can still change.
+
+### Views write into the tree
+
+In 0.2, a view returns a description, and RXUI compares it with the elements it keeps. In 0.3, a
+view writes to those elements directly:
+
+```rust,ignore
+impl View for Panel {
+    fn view(&self, ui: &mut Ui<'_, Self>) {
+        ui.label(format_args!("Count: {}", self.count));
+        ui.button("Increase").on_click(|this, _cx| this.count += 1);
+        ui.column().gap(6.).show(|ui| {
+            for signal in &self.signals {
+                ui.row().key(signal.id).show(|ui| {
+                    ui.label(&signal.name).width(120.);
+                    ui.label(&signal.voltage).width(80.);
+                });
+            }
+        });
+    }
+}
+```
+
+Each call finds the element at its place, by kind and key, and compares each property where it
+is stored. Elements that were not written are removed. So a view still runs again after a
+change, and ordinary `if` and `for` work. Only the description in between is gone.
+
+A part that depends on a value is skipped by moving past its elements. Reusable parts are
+functions that take `ui`, and content is passed as a closure.
+
+This has consequences:
+
+- A panic in a view leaves its elements half written. RXUI marks the view so that the next frame
+  writes it again. 0.2 kept the old elements.
+- An element cannot be stored and added later. A closure takes its place.
+- A container without `show` adds nothing. The compiler warns about it.
+
+### Why this model
+
+One screen was built in seven ways on the same simple element tree. A row has two labels and a
+button that captures its number. Numbers are thousands of CPU instructions for 100 rows on an M5
+Max. Layout and drawing are not included. Code is the size of 200 different views without that
+of an empty program, optimized.
+
+| Model | Known from | One value changes | View runs again | Create | Bytes per row | Code |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Describe and compare | React, RXUI 0.2 | 5.1 | 524 | 543 | 665 | 803 KB |
+| Typed descriptions | SwiftUI, Xilem | 2.1 | 181 | 371 | 829 | 312 KB |
+| **Write into the tree** | Compose | 1.9 | 182 | 352 | 656 | 384 KB |
+| The same, numbers compared before formatting | | 1.9 | 94 | 363 | 697 | not measured |
+| Template per type with bindings | Svelte, Slint | 1.5 | 138 | 342 | 659 | 448 KB |
+| Signals and effects | Solid, Leptos | 1.5 | does not run | 663 | 1,155 | 1,628 KB |
+| Change elements by hand | AppKit, Qt | 1.4 | does not run | 356 | 672 | not measured |
+
+"One value changes" runs only the part of that row, where a model has parts. Formatting the
+number is most of the last 1.4.
+
+- **Signals everywhere** are as fast as code by hand for one change. But each property pays for
+  them, also those that never change: twice the time to create, more memory and the most code.
+- **Templates** are the fastest that can keep plain fields. But lists, conditions and captured
+  variables need functions of their own instead of `if`, `for` and closures. They can come later
+  for rows of tables, below the same API.
+- **Typed descriptions** make a type of each view, which appears in errors and signatures and
+  makes other languages harder.
+- **Writing into the tree** together with values has the low cost of signals where data changes
+  often, and nobody pays for it elsewhere.
 
 ### Values
 
@@ -61,10 +127,9 @@ struct Panel {
     filter: Value<String>,
 }
 
-column()
-    .child(label(format!("Count: {}", self.count)))
-    .child(label(self.voltage.map(|v| format!("{v:.1} V"))))
-    .child(text_input(&self.filter))
+ui.label(format_args!("Count: {}", self.count));
+ui.label(self.voltage.map(|v| format!("{v:.1} V")));
+ui.text_input(&self.filter);
 ```
 
 - **Fields** such as `count` work as today. A change evaluates the view.
@@ -90,11 +155,11 @@ window once per frame, however often the thread writes.
 
 ### Listeners
 
-Listeners take the context and the closure directly:
+`Ui<'_, Self>` knows the type of the view, so a listener is only a closure:
 
 ```rust,ignore
-button("Increase").on_click(cx, |this, _cx| this.count += 1)
-text_input(self.name.clone()).on_change(cx, |this, e, _cx| this.name = e.value.clone())
+ui.button("Increase").on_click(|this, _cx| this.count += 1);
+ui.text_input(&self.name).on_change(|this, e, _cx| this.name = e.value.clone());
 ```
 
 `cx.listener` goes away for these. Today 74 of 187 listeners in the examples ignore the event,
@@ -102,12 +167,12 @@ and the others have to write its type, because Rust cannot infer it through `cx.
 
 ### A type for each element
 
-`label`, `button` and `text_input` return types of their own. Layout, style and pointer methods
-are in shared traits in the prelude. Methods of one element exist only there. Today all 175 or so
-methods are on `Element`, and `label("x").on_change(...)` compiles and panics when it runs.
+`ui.label`, `ui.button` and `ui.text_input` return builders of their own types. Layout, style
+and pointer methods are in shared traits in the prelude. Methods of one element exist only
+there. Today all 175 or so methods are on `Element`, and `label("x").on_change(...)` compiles
+and panics when it runs.
 
-`Element` stays for storing elements of different types. The typed builders are thin wrappers
-over the same data, so the core does not become generic.
+The builders are thin wrappers over functions that are not generic, so each view adds little code.
 
 ## Element storage
 
@@ -262,13 +327,14 @@ class Panel(View):
     def __init__(self):
         self.count = 0
         self.voltage = Value(0.0)
+        self.filter = Value("")
 
-    def view(self, cx):
-        return column(
-            label(f"Count: {self.count}"),
-            label(self.voltage.format("{:.1} V")),
-            button("Increase", on_click=self.increase),
-        )
+    def view(self, ui):
+        ui.label(f"Count: {self.count}")
+        ui.label(self.voltage.format("{:.1} V"))
+        ui.button("Increase", on_click=self.increase)
+        with ui.row(gap=6):
+            ui.text_input(self.filter)
 ```
 
 `voltage.set(3.2)` updates the label without running Python code for the frame. Formats of
@@ -276,7 +342,8 @@ values run natively for this reason.
 
 What this asks of the core:
 
-- Views, listeners and elements are ordinary data behind a few non-generic entry points.
+- A view is a series of calls to functions that are not generic. C and Python call the same
+  ones, and no objects for elements have to cross the border.
 - Elements and their properties are listed in one table, from which the C functions, the C++
   header and the Python types are generated. The Rust API stays written by hand, and a test
   compares it with the table.
