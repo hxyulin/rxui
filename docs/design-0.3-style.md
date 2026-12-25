@@ -143,17 +143,19 @@ without this page.
 
 | | Before | With style |
 | --- | ---: | ---: |
-| Create 400 labels | 1,689 | 1,681 |
-| Create 25,600 labels | 88,312 | 86,875 |
-| Change one of 400 | 9.9 | 9.9 |
-| Change one of 400, with a new width | 25.7 | 25.5 |
+| Create 400 labels | 1,681 | 1,679 |
+| Create 25,600 labels | 87,225 | 86,874 |
+| Change one of 400 | 10.0 | 10.0 |
+| Change one of 400, with a new width | 25.7 | 25.6 |
 | Change all 400 | 712 | 696 |
-| Create 100 rows | 617 | 632 |
-| Create 6,400 rows | 26,817 | 26,924 |
+| Create 100 rows | 624 | 627 |
+| Create 6,400 rows | 26,812 | 26,928 |
+| Remove 6,400 rows | 3,078 | 3,130 |
+| Bytes for each of 100 rows | 1,504 | 1,518 |
 | Bytes for each of 6,400 rows | 466 | 466 |
 
-Creating 100 rows costs 2.4% more. That is about 15,000 instructions once, and the difference hardly grows with
-the rows.
+The first list of a process varies by some percent from run to run. Removing rows costs 1.7% more, and the reason is
+not known.
 
 ### Which windows share a theme
 
