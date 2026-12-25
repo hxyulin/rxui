@@ -331,8 +331,12 @@ impl Window {
                 _ => self.sync_selection(f.element),
             }
         }
+        // Only a part can take a movable away, so this is not needed for each binding.
+        if !self.tree.homes.list.is_empty() {
+            queue.retain(|f| f.binding >= SELECTION || !is_live(&self.tree, *f) || !self.waits(*f));
+        }
         for f in queue.iter() {
-            if f.binding < SELECTION && is_live(&self.tree, *f) && !self.waits(*f) {
+            if f.binding < SELECTION && is_live(&self.tree, *f) {
                 self.home = f.window;
                 match self.tree.record(f.element) {
                     Some(record) => {
