@@ -43,8 +43,12 @@ pub(crate) trait RowSet {
 
 /// Computes a property of a row.
 pub(crate) type RowGet<V, T, R> = Box<dyn Fn(&V, &Row<T>) -> R>;
+/// Writes a text of a row.
+pub(crate) type RowText<V, T> = Box<dyn Fn(&V, &Row<T>, &mut Out) -> fmt::Result>;
+/// Records the content of a part of a row.
+pub(crate) type RowFill<V, T> = Box<dyn Fn(&V, &Row<T>, &mut Ui<'_, V>)>;
 pub(crate) enum RowBind<V, T> {
-    Text(Box<dyn Fn(&V, &Row<T>, &mut Out) -> fmt::Result>),
+    Text(RowText<V, T>),
     Number(RowGet<V, T, f32>, fn(f32) -> Setting),
     Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
     Shared(Run),
@@ -53,7 +57,7 @@ pub(crate) type RowCall<V, T> = Box<dyn Fn(&mut V, &Row<T>, &EventState, &mut Cx
 pub(crate) struct RowPart<V: 'static, T> {
     /// Shows nothing if this is false.
     pub condition: Option<RowGet<V, T, bool>>,
-    pub fill: Box<dyn Fn(&V, &Row<T>, &mut Ui<'_, V>)>,
+    pub fill: RowFill<V, T>,
 }
 /// The functions of a template. They exist once for each list, not for each row.
 pub struct RowFns<V: 'static, T> {

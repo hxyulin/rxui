@@ -4,6 +4,7 @@ use crate::{
     text::{Fit, TextEngine},
     tree::{Fitted, Kind, LAYER, NONE, ROOT, Tree, flag},
 };
+use std::cell::Cell;
 
 /// The width of an input without another one. Its text does not decide it.
 const INPUT_WIDTH: f32 = 160.;
@@ -29,12 +30,19 @@ struct Flexible {
 }
 
 /// In which axes a parent gives its size to containers without a size of their own.
-#[derive(Clone, Copy)]
 struct Stretch {
     /// The size of the parent is known before that of the children.
     now: [bool; 2],
     /// Also where the children decide the size of the parent first.
     all: [bool; 2],
+    /// A child got the size of its content first and needs [`Tree::finish`].
+    waits: Cell<bool>,
+}
+impl Stretch {
+    fn new(now: [bool; 2], all: [bool; 2]) -> Self {
+        let waits = Cell::new(false);
+        Self { now, all, waits }
+    }
 }
 
 fn sides(sides: &[f32; 4]) -> [f32; 2] {
@@ -87,6 +95,9 @@ impl Tree {
         limit: [f32; 2],
         axes: [bool; 2],
     ) -> [f32; 2] {
+        if axes == [false; 2] {
+            return self.layout(text, e, limit);
+        }
         let old = self.probing;
         self.probing = [0, 1].map(|a| old[a] || axes[a]);
         let size = self.layout(text, e, limit);
@@ -132,6 +143,7 @@ impl Tree {
             }
         }
         let kind = self.heads[i].kind;
+        let asks = self.asks_children(e);
         let size = match kind {
             // A window gives everything to a container that is alone in it.
             Kind::Column if e == ROOT && self.has_one_child(e) => {
@@ -157,11 +169,12 @@ impl Tree {
             Kind::Group => unreachable!("a group has no size"),
         };
         for (axis, flag) in flag::LIMITED.into_iter().enumerate() {
-            match own[axis] {
-                Length::FIXED => self.heads[i].flags &= !flag,
-                // The children have set it.
-                Length::FIT if kind != Kind::List && (kind != Kind::Scroll || axis == 0) => {}
-                _ => self.heads[i].flags |= flag,
+            // Otherwise the children have set it.
+            if !asks[axis] {
+                match own[axis] {
+                    Length::FIXED => self.heads[i].flags &= !flag,
+                    _ => self.heads[i].flags |= flag,
+                }
             }
         }
         let old = std::mem::replace(&mut self.geometry[i].size, size);
@@ -283,7 +296,7 @@ impl Tree {
         child: u32,
         limit: [f32; 2],
         probe: [bool; 2],
-        stretch: Stretch,
+        stretch: &Stretch,
     ) -> [f32; 2] {
         let now = self.stretches(child, stretch.now);
         let all = match stretch.now == stretch.all {
@@ -294,6 +307,7 @@ impl Tree {
             self.set_stretched(child, now, limit);
             return self.probe(text, child, limit, probe);
         }
+        stretch.waits.set(true);
         let flags = self.heads[child as usize].flags;
         if flags & flag::LAYOUT == 0
             && let Some(fitted) = self.fitted.get_mut(&child)
@@ -318,6 +332,15 @@ impl Tree {
         };
         self.fitted.insert(child, fitted);
         size
+    }
+    /// The axes in which the children decide whether an element depends on its limit.
+    fn asks_children(&self, e: u32) -> [bool; 2] {
+        let kind = self.heads[e as usize].kind;
+        let size = self.style(e).layout.size;
+        [0, 1].map(|a| {
+            let hides = kind == Kind::List || kind == Kind::Scroll && a == 1;
+            size[a].kind == Length::FIT && !hides
+        })
     }
     /// Notes whether a child depends on the limit of this element.
     fn note_limited(&mut self, e: u32, child: u32, main: Option<usize>) {
@@ -400,12 +423,9 @@ impl Tree {
         if scrolls {
             inner[main] = f32::INFINITY;
         }
-        let mut stretch = Stretch {
-            now: [false; 2],
-            all: [false; 2],
-        };
-        stretch.all[cross] = style.align == 0;
-        stretch.now[cross] = stretch.all[cross] && exact[cross].is_some();
+        let mut all = [false; 2];
+        all[cross] = style.align == 0;
+        let stretch = &Stretch::new(all.map(|all| all && exact[cross].is_some()), all);
         let least = (style.min[cross] - padding[cross]).max(0.);
         // Known when the first child that fills the parent across the direction is found. Those
         // before it do not depend on it.
@@ -500,7 +520,7 @@ impl Tree {
 
         let across_all =
             exact[cross].unwrap_or_else(|| style.clamp(cross, across + padding[cross]));
-        if late || stretch.now != stretch.all {
+        if late || stretch.waits.get() {
             let mut room = [0.; 2];
             room[cross] = (across_all - padding[cross]).max(0.);
             used += self.finish(text, e, [late; 2], Some(main), room, stretch);
@@ -534,6 +554,7 @@ impl Tree {
                 _ => {}
             }
         }
+        let asks = self.asks_children(e) != [false; 2];
         let mut child = self.first_child(e);
         while child != NONE {
             let layout = &self.style(child).layout;
@@ -548,7 +569,9 @@ impl Tree {
             place[main] = at + margin[main];
             place[cross] = style.padding[cross] + margin[cross] + free * Align::share(align);
             self.set_place(child, place);
-            self.note_limited(e, child, Some(main));
+            if asks {
+                self.note_limited(e, child, Some(main));
+            }
             if !scrolls {
                 self.note_overflow(e, child, size);
             }
@@ -565,7 +588,7 @@ impl Tree {
         e: u32,
         axis: usize,
         inner: [f32; 2],
-        stretch: Stretch,
+        stretch: &Stretch,
     ) -> f32 {
         let mut most = 0f32;
         let mut child = self.first_child(e);
@@ -593,7 +616,7 @@ impl Tree {
         inner: [f32; 2],
         left: f32,
         least: Option<f32>,
-        stretch: Stretch,
+        stretch: &Stretch,
     ) -> (f32, f32, bool) {
         let mut left = left.max(0.);
         let (mut sum, mut across, mut late) = (0., 0f32, false);
@@ -712,7 +735,7 @@ impl Tree {
         late: [bool; 2],
         main: Option<usize>,
         room: [f32; 2],
-        stretch: Stretch,
+        stretch: &Stretch,
     ) -> f32 {
         let mut more = 0.;
         let mut child = self.first_child(e);
@@ -758,10 +781,7 @@ impl Tree {
             [0, 1].map(|a| exact[a].unwrap_or(limit[a].min(style.max[a]))),
             padding,
         );
-        let stretch = Stretch {
-            now: exact.map(|e| e.is_some()),
-            all: [true; 2],
-        };
+        let stretch = &Stretch::new(exact.map(|e| e.is_some()), [true; 2]);
         let mut others_decide = [false; 2];
         for axis in 0..2 {
             // There is no direction in a stack, so each axis is like one across it.
@@ -782,13 +802,16 @@ impl Tree {
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
         let room = less(size, padding);
         let late = [0, 1].map(|a| inner[a].is_infinite() || others_decide[a]);
-        if late != [false; 2] || stretch.now != stretch.all {
+        if late != [false; 2] || stretch.waits.get() {
             self.finish(text, e, late, None, room, stretch);
         }
         self.place_stack(e, style, room);
+        let asks = self.asks_children(e) != [false; 2];
         let mut child = self.first_child(e);
         while child != NONE {
-            self.note_limited(e, child, None);
+            if asks {
+                self.note_limited(e, child, None);
+            }
             self.note_overflow(e, child, size);
             child = self.next_child(child, e);
         }
@@ -802,7 +825,7 @@ impl Tree {
         e: u32,
         inner: [f32; 2],
         others_decide: [bool; 2],
-        stretch: Stretch,
+        stretch: &Stretch,
     ) -> [f32; 2] {
         let mut content = [0f32; 2];
         let mixed = others_decide != [false; 2];
@@ -853,10 +876,7 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let stretch = Stretch {
-            now: [true; 2],
-            all: [true; 2],
-        };
+        let stretch = &Stretch::new([true; 2], [true; 2]);
         self.stack_children(text, e, style.canvas, [false; 2], stretch);
         self.place_stack(
             e,
