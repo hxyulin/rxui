@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = |title: &str, size| WindowOptions {
         title: title.into(),
         size,
-        background: [0.09, 0.1, 0.13, 1.],
+        background: Some([0.09, 0.1, 0.13, 1.]),
         is_fullscreen: has("--fullscreen"),
         ..WindowOptions::default()
     };

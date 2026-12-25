@@ -5,10 +5,10 @@ use crate::{
     focus::{Key, KeyEvent},
     follow::{self, Follower, Track},
     refs::in_window,
-    scene::{Instance, Kind as Shape, Paint},
+    scene::{Instance, Kind as Shape},
     style::Align,
     text::{Fit, TextEngine},
-    timer,
+    theme, timer,
     tree::{Tree, flag},
     window::Window,
     words::Words,
@@ -16,8 +16,6 @@ use crate::{
 use std::{borrow::Cow, ops::Range, rc::Rc, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
-const SELECTION: Paint = Paint::rgba(64, 110, 190, 160);
-const PLACEHOLDER: Paint = Paint::rgba(150, 150, 158, 255);
 /// The caret is visible and hidden for this long.
 const BLINK: Duration = Duration::from_millis(530);
 /// Presses that follow each other within this time select a word, and then everything.
@@ -268,13 +266,15 @@ impl Tree {
         };
         let mut all = Vec::new();
         let selection = input.selection();
+        let mut selected = 0f32..0.;
         if input.has_focus && !selection.is_empty() && input.composition.is_none() {
             let [from, to] = [selection.start, selection.end].map(|at| input.place(at));
-            all.push(bar(from, to, 0., layout.line(), SELECTION));
+            all.push(bar(from, to, 0., layout.line(), theme::SELECTION));
+            selected = from.min(to)..from.max(to);
         }
         let is_empty = shown.is_empty();
         let (shown, color) = match is_empty {
-            true => (Cow::Borrowed(&*input.spec.placeholder), PLACEHOLDER),
+            true => (Cow::Borrowed(&*input.spec.placeholder), theme::TEXT_MUTED),
             false => (shown, color),
         };
         let mut glyphs = Vec::new();
@@ -294,16 +294,19 @@ impl Tree {
         all.extend(glyphs.iter().map(|g| Instance {
             rect: g.rect,
             shape: g.texels,
-            color,
+            color: match selected.contains(&(g.rect[0] + g.rect[2] / 2.)) {
+                true => theme::SELECTION_TEXT,
+                false => color,
+            },
             space_kind: Instance::pack(space, g.kind),
             ..Instance::default()
         }));
         if !composed.is_empty() {
             let [from, to] = [composed.start, composed.end].map(|at| input.place(at));
-            all.push(bar(from, to, layout.line() - 2., 1., style.look.color));
+            all.push(bar(from, to, layout.line() - 2., 1., theme::PREEDIT));
         }
         let x = input.place(caret);
-        let caret_box = bar(x, x + 1.5, 1., layout.line() - 2., style.look.color);
+        let caret_box = bar(x, x + 1.5, 1., layout.line() - 2., theme::CARET);
         self.scene.data.extend(all);
         self.shaped += 1;
         let slot = self.scene.data.len() - first;

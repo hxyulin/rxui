@@ -133,7 +133,7 @@ pub struct WebCanvas {
     fonts: Vec<Vec<u8>>,
     family: Option<String>,
     rendering: Rendering,
-    background: [f32; 4],
+    background: Option<[f32; 4]>,
     colors: Vec<[f32; 4]>,
     is_above: bool,
 }
@@ -145,7 +145,7 @@ impl WebCanvas {
             fonts: Vec::new(),
             family: None,
             rendering: Rendering::Auto,
-            background: [0., 0., 0., 1.],
+            background: None,
             colors: Vec::new(),
             is_above: false,
         }
@@ -165,12 +165,12 @@ impl WebCanvas {
         self.rendering = rendering;
         self
     }
-    /// Sets the straight sRGB color behind everything.
+    /// Sets the straight sRGB color behind everything. By default, it is that of the theme.
     pub fn background(mut self, color: [f32; 4]) -> Self {
-        self.background = color;
+        self.background = Some(color);
         self
     }
-    /// Sets the colors of the theme as straight sRGB.
+    /// Replaces the first colors of the theme, as straight sRGB.
     pub fn colors(mut self, colors: impl Into<Vec<[f32; 4]>>) -> Self {
         self.colors = colors.into();
         self

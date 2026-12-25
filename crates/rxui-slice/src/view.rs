@@ -1,6 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
-    access::RowFact,
+    access::{Role, RowFact},
     canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
@@ -17,7 +17,8 @@ use crate::{
     refs::ElementRef,
     scene::{Paint, VideoSource},
     source::hash,
-    style::{Align, Justify, Length, Look},
+    style::{Align, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole},
+    theme::{self, Theme},
     tree::Kind,
     value::Source,
     words::{Out, Words},
@@ -416,16 +417,17 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn list<T: 'static>(
         &mut self,
         list: impl ListSource<T>,
-        row_height: f32,
+        row_height: impl Into<Size>,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
     ) -> Element<'_, Self, kinds::Area> {
+        let row_height = row_height.into();
         assert!(
-            row_height > 0. && row_height.is_finite(),
-            "the height of a row is positive, not {row_height}"
+            row_height.number().is_some() || row_height.0 > 0. && row_height.0.is_finite(),
+            "the height of a row is positive, not {row_height:?}"
         );
         let content = self.template(&list, f);
         let node = add(self.rec, Kind::List);
-        node.style.layout.row_height = row_height;
+        node.style.layout.row_height = row_height.0;
         node.content = Some(content);
         self.element()
     }
@@ -605,7 +607,13 @@ impl<'a, V: 'static> Ui<'a, V> {
     }
     /// Width and height of the window. A part that calls this follows them.
     pub fn window_size(&self) -> [f32; 2] {
-        self.rec.window_size.get()
+        self.rec.around.size.get()
+    }
+    /// The theme of the window, for calculations: `ui.theme().size(theme::ROW_HEIGHT) * 2.`. A part
+    /// that calls this runs again with another theme or density. A property does not need it, because
+    /// it takes the names.
+    pub fn theme(&self) -> Theme {
+        self.rec.around.theme.get()
     }
 }
 pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
@@ -742,9 +750,9 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     }
     properties! {
         /// A fixed width.
-        width f32, Width;
+        width Size, Width;
         /// A fixed height.
-        height f32, Height;
+        height Size, Height;
         /// A part of the limit, from 0 to 1.
         width_fraction f32, WidthFraction;
         /// A part of the limit, from 0 to 1.
@@ -754,14 +762,14 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
         /// Radius of the corners.
-        radius f32, Radius;
+        radius Size, Radius;
     }
     /// Width of the border, inside the element.
     #[track_caller]
-    pub fn border(mut self, width: impl Property<f32>) -> Self {
+    pub fn border(mut self, width: impl Property<Size>) -> Self {
         let width = width.prop();
         if matches!(width, Prop::Bound(_)) {
-            self.node().style.look.changes = 1;
+            self.node().style.look.changes |= 1;
         }
         set(self.ui, self.at, width, Setting::Border, Target::Border);
         self
@@ -779,7 +787,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     #[track_caller]
     fn box_color(mut self, prop: Prop<Paint>, make: fn(Paint) -> Setting, target: Target) -> Self {
         if matches!(prop, Prop::Bound(_)) {
-            self.node().style.look.changes = 1;
+            self.node().style.look.changes |= 1;
         }
         set(self.ui, self.at, prop, make, target);
         self
@@ -906,31 +914,40 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         shrink_height() node {
             node.unbind(Target::Height); node.style.layout.size[1] = Length::new(Length::SHRINK, 0.); }
         /// The smallest width. It wins over the largest one.
-        min_width(width: f32) node { node.style.layout.min[0] = width; }
+        min_width(width: impl Into<Size>) node { node.style.layout.min[0] = width.into().0; }
         /// The smallest height. It wins over the largest one.
-        min_height(height: f32) node { node.style.layout.min[1] = height; }
+        min_height(height: impl Into<Size>) node { node.style.layout.min[1] = height.into().0; }
         /// The largest width.
-        max_width(width: f32) node { node.style.layout.max[0] = width; }
+        max_width(width: impl Into<Size>) node { node.style.layout.max[0] = width.into().0; }
         /// The largest height.
-        max_height(height: f32) node { node.style.layout.max[1] = height; }
+        max_height(height: impl Into<Size>) node { node.style.layout.max[1] = height.into().0; }
         /// Room around the element.
-        margin(all: f32) node { node.style.layout.margin = [all; 4]; }
+        margin(all: impl Into<Size>) node { node.style.layout.margin = [all.into().0; 4]; }
         /// Room around the element: left, top, right and bottom.
-        margins(sides: [f32; 4]) node { node.style.layout.margin = sides; }
+        margins(sides: [impl Into<Size>; 4]) node {
+            node.style.layout.margin = sides.map(|s| s.into().0); }
         /// Room inside the element.
-        padding(all: f32) node { node.style.layout.padding = [all; 4]; }
+        padding(all: impl Into<Size>) node { node.style.layout.padding = [all.into().0; 4]; }
         /// Room inside the element: left, top, right and bottom.
-        paddings(sides: [f32; 4]) node { node.style.layout.padding = sides; }
+        paddings(sides: [impl Into<Size>; 4]) node {
+            node.style.layout.padding = sides.map(|s| s.into().0); }
+        /// As high as the content, but at least [`theme::CONTROL_HEIGHT`], as buttons and inputs
+        /// are. [`Self::height`] and other sizes replace this rule.
+        control_height() node {
+            node.unbind(Target::Height);
+            node.style.layout.size[1] = Length::new(Length::FIT, theme::CONTROL_HEIGHT.0);
+        }
         /// Place in the room that a parent has, horizontally and vertically. A row or column
         /// only uses the one across its direction. A container without a size then fits its
         /// content.
         align_self(x: Align, y: Align) node {
             node.style.layout.align_self = [x.code(), y.code()];
         }
-        /// A shadow with the standard deviation `blur`.
-        shadow(blur: f32, color: Paint) node {
-            node.style.look.shadow = blur;
-            node.style.look.shadow_color = color;
+        /// A shadow below the box of the element, such as [`theme::POPOVER_SHADOW`]. An element
+        /// has one shadow, so this replaces that of its text.
+        shadow(shadow: Shadow) node {
+            node.style.look.set_shadow(shadow);
+            node.style.look.changes &= !Look::TEXT_SHADOW;
         }
         /// Fill color under the pointer.
         hover_background(color: Paint) node { node.style.look.hover_background = color; }
@@ -948,7 +965,7 @@ macro_rules! text_methods {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             properties! {
                 /// Size of the font.
-                font_size f32, FontSize;
+                font_size Size, FontSize;
                 /// Distance between lines, as a factor of the font size. The distance is a
                 /// whole number of logical pixels.
                 line_height f32, LineHeight;
@@ -960,14 +977,27 @@ macro_rules! text_methods {
                 /// Weight of the font, such as 400 or 700.
                 weight(weight: u16) node { node.style.layout.weight = weight.into(); }
                 /// All digits have the same width.
-                tabular() node { node.style.layout.tabular = 1; }
+                tabular() node { node.style.layout.font |= LayoutStyle::TABULAR; }
                 /// Breaks lines instead of cutting the text, if the width is limited.
-                wrap() node { node.style.layout.wrap = 1; }
+                wrap() node { node.style.layout.font |= LayoutStyle::WRAP; }
             }
         }
     )*};
 }
 text_methods!(Label Button Input);
+impl<U: Surface> Element<'_, U, kinds::Label> {
+    /// Sets size and weight for what the text is. A screen reader hears that a subheading, a
+    /// heading or a title is a heading.
+    pub fn text_role(mut self, role: TextRole) -> Self {
+        let layout = &mut self.node().style.layout;
+        layout.font_size = role.size().0;
+        layout.weight = if role.is_heading() { 600 } else { 400 };
+        match role.is_heading() {
+            true => self.accessibility_role(Role::Heading),
+            false => self,
+        }
+    }
+}
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
     /// The view or the control that listeners get.
     pub(crate) fn view(&self) -> &Entity<V> {
@@ -1019,7 +1049,7 @@ macro_rules! line_methods {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             numbers! {
                 /// Room between two children.
-                gap(gap: f32) node { node.style.layout.gap = gap; }
+                gap(gap: impl Into<Size>) node { node.style.layout.gap = gap.into().0; }
                 /// Place of the children across the direction. Containers without a size then
                 /// fit their content instead of filling the parent.
                 align(align: Align) node { node.style.layout.align = align.code(); }
@@ -1178,6 +1208,36 @@ listeners! {
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
+/// Bindings of sizes, whose functions give a number or a name.
+macro_rules! size_bindings {
+    ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $setting:ident $($mark:ident)?;)*) => {
+        /// Sizes that a function of the view computes. It runs again when a value that it reads
+        /// changes.
+        impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
+            $($(#[$doc])+
+            #[track_caller]
+            pub fn $name<S: Into<Size>>(self, f: impl Fn(&V) -> S + 'static) -> Self {
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
+                let entity = self.ui.entity.clone();
+                let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f).into()));
+                self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
+                self
+            })*
+        }
+        /// Sizes that a function computes for each row.
+        impl<V: 'static, T: 'static $(, $k)?> Element<'_, RowUi<'_, V, T>, $kind> {
+            $($(#[$doc])+
+            #[track_caller]
+            pub fn $name<S: Into<Size>>(self, f: impl Fn(&V, &Row<T>) -> S + 'static) -> Self {
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
+                let f = Box::new(move |view: &V, row: &Row<T>| f(view, row).into());
+                let bind = RowBind::Size(f, Setting::$setting);
+                self.ui.bind_row(self.at, bind, Site::here(), Target::$setting);
+                self
+            })*
+        }
+    };
+}
 macro_rules! bindings {
     ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
         /// Properties that a function of the view computes. It runs again when a value that it
@@ -1186,7 +1246,7 @@ macro_rules! bindings {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
-                $(self.ui.rec.nodes[self.at as usize].style.look.$mark = 1;)?
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let entity = self.ui.entity.clone();
                 let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f)));
                 self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
@@ -1198,7 +1258,7 @@ macro_rules! bindings {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V, &Row<T>) -> $t + 'static) -> Self {
-                $(self.ui.rec.nodes[self.at as usize].style.look.$mark = 1;)?
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let bind = RowBind::$row(Box::new(f), Setting::$setting);
                 self.ui.bind_row(self.at, bind, Site::here(), Target::$setting);
                 self
@@ -1208,10 +1268,6 @@ macro_rules! bindings {
 }
 bindings! {
     [K] K;
-    /// See [`Self::width`].
-    bind_width f32, Number Width;
-    /// See [`Self::height`].
-    bind_height f32, Number Height;
     /// See [`Self::width_fraction`].
     bind_width_fraction f32, Number WidthFraction;
     /// See [`Self::height_fraction`].
@@ -1220,10 +1276,6 @@ bindings! {
     bind_color Paint, Paint Color;
     /// See [`Self::offset`].
     bind_offset [f32; 2], Pair Offset;
-    /// See [`Self::radius`].
-    bind_radius f32, Number Radius;
-    /// See [`Self::border`].
-    bind_border f32, Number Border changes;
     /// See [`Self::background`].
     bind_background Paint, Paint Background changes;
     /// See [`Self::border_color`].
@@ -1235,11 +1287,25 @@ bindings! {
     /// See [`Self::disabled`].
     bind_disabled bool, Bool Disabled grouped;
 }
+size_bindings! {
+    [K] K;
+    /// See [`Self::width`].
+    bind_width Width;
+    /// See [`Self::height`].
+    bind_height Height;
+    /// See [`Self::radius`].
+    bind_radius Radius;
+    /// See [`Self::border`].
+    bind_border Border changes;
+}
 macro_rules! text_bindings {
-    ($($kind:ident)*) => {$(bindings! {
+    ($($kind:ident)*) => {$(size_bindings! {
         [] kinds::$kind;
         /// See [`Self::font_size`].
-        bind_font_size f32, Number FontSize;
+        bind_font_size FontSize;
+    }
+    bindings! {
+        [] kinds::$kind;
         /// See [`Self::line_height`].
         bind_line_height f32, Number LineHeight;
     })*};

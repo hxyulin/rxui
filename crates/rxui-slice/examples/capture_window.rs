@@ -226,7 +226,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         title: "Capture".into(),
         size: [1200., 860.],
         is_fullscreen: has("--fullscreen"),
-        background: [0.09, 0.1, 0.13, 1.],
+        background: Some([0.09, 0.1, 0.13, 1.]),
         ..WindowOptions::default()
     };
     host.open(options, &Entity::new(capture));

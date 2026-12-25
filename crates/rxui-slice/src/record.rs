@@ -12,7 +12,8 @@ use crate::{
     popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
-    style::Style,
+    style::{Look, Size, Style},
+    theme::Theme,
     tree::Kind,
     value::{Derived, Value},
     words::{Out, Words},
@@ -94,8 +95,8 @@ pub(crate) fn found_mistake(site: Site, level: log::Level, message: &str) {
 pub enum Setting {
     /// The text is in the buffer.
     Text,
-    Width(f32),
-    Height(f32),
+    Width(Size),
+    Height(Size),
     WidthFraction(f32),
     HeightFraction(f32),
     Background(Paint),
@@ -105,10 +106,10 @@ pub enum Setting {
     Translate([f32; 2]),
     Offset([f32; 2]),
     Disabled(bool),
-    FontSize(f32),
+    FontSize(Size),
     LineHeight(f32),
-    Radius(f32),
-    Border(f32),
+    Radius(Size),
+    Border(Size),
 }
 impl Setting {
     /// Writes everything but the text.
@@ -116,25 +117,28 @@ impl Setting {
         use crate::style::Length;
         match self {
             Self::Text => {}
-            Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
-            Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
+            Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w.0),
+            Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h.0),
             Self::WidthFraction(part) => {
                 style.layout.size[0] = Length::new(Length::FRACTION, part);
             }
             Self::HeightFraction(part) => {
                 style.layout.size[1] = Length::new(Length::FRACTION, part);
             }
-            Self::Background(paint) => style.look.background = paint,
+            Self::Background(paint) => {
+                style.look.background = paint;
+                style.look.changes &= !(Look::DOWN | Look::RIGHT);
+            }
             Self::Color(paint) => style.look.color = paint,
             Self::BorderColor(paint) => style.look.border_color = paint,
             Self::Opacity(opacity) => style.look.opacity = opacity,
             Self::Translate(by) => style.look.translate = by,
             Self::Offset(offset) => style.layout.offset = offset,
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
-            Self::FontSize(size) => style.layout.font_size = size,
+            Self::FontSize(size) => style.layout.font_size = size.0,
             Self::LineHeight(factor) => style.layout.line_height = factor,
-            Self::Radius(radius) => style.look.radius = radius,
-            Self::Border(width) => style.look.border = width,
+            Self::Radius(radius) => style.look.radii = [radius.0; 4],
+            Self::Border(width) => style.look.borders = [width.0; 4],
         }
     }
 }
@@ -305,6 +309,12 @@ impl Kept {
         Some(self.old[at].value.clone())
     }
 }
+/// What parts can read of the window that shows them.
+#[derive(Clone)]
+pub(crate) struct Around {
+    pub size: Value<[f32; 2]>,
+    pub theme: Value<Theme>,
+}
 /// Collects elements in the order of the calls, parents before their children.
 pub struct Recorder {
     pub(crate) nodes: Vec<Node>,
@@ -314,14 +324,14 @@ pub struct Recorder {
     pub(crate) undo: Undo,
     /// The element of the last control of `ui.add`, if only its order tells it apart from others.
     pub(crate) repeated: Option<u32>,
-    pub(crate) window_size: Value<[f32; 2]>,
+    pub(crate) around: Around,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
     /// The variant of the last run.
     pub(crate) last_variant: u64,
 }
 impl Recorder {
-    pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>) -> Self {
+    pub(crate) fn new(states: Vec<State>, around: Around) -> Self {
         Self {
             nodes: Vec::new(),
             parent: NO_PARENT,
@@ -332,7 +342,7 @@ impl Recorder {
             hooks: Vec::new(),
             undo: Undo::default(),
             repeated: None,
-            window_size,
+            around,
             variant: 0,
             last_variant: 0,
         }
@@ -378,7 +388,7 @@ impl Recorder {
     }
     /// A recorder for the template of a list.
     pub(crate) fn template(&self) -> Self {
-        Self::new(Vec::new(), self.window_size.clone())
+        Self::new(Vec::new(), self.around.clone())
     }
     /// The states of this run, for the next one.
     pub(crate) fn take_states(&mut self) -> Vec<State> {
@@ -502,7 +512,24 @@ macro_rules! fixed {
         fn prop(self) -> Prop<$t> { Prop::Fixed(self) }
     })*};
 }
-fixed!(f32, [f32; 2], Paint, bool);
+fixed!(f32, [f32; 2], Paint, bool, Size);
+/// A number is a size too.
+macro_rules! sizes {
+    ($($source:ty)*) => {
+        impl Property<Size> for f32 {
+            fn prop(self) -> Prop<Size> {
+                Prop::Fixed(self.into())
+            }
+        }
+        $(impl Property<Size> for $source {
+            fn prop(self) -> Prop<Size> {
+                let value = self.clone();
+                Prop::Bound(Rc::new(move || value.get().into()))
+            }
+        })*
+    };
+}
+sizes!(&Value<f32> Value<f32> &Derived<f32> Derived<f32>);
 impl<T: Clone + 'static> Property<T> for &Value<T> {
     fn prop(self) -> Prop<T> {
         let value = self.clone();

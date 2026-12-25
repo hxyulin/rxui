@@ -18,7 +18,7 @@ fn style(size: f32) -> TextStyle {
         size,
         line_height: 20.,
         weight: 400,
-        tabular: false,
+        ..TextStyle::default()
     }
 }
 fn glyphs(engine: &mut Engine, text: &str, style: &TextStyle, fit: Fit) -> ([f32; 2], Vec<Glyph>) {

@@ -11,8 +11,42 @@ pub struct TextStyle {
     pub line_height: f32,
     /// CSS weight, such as 400 or 700.
     pub weight: u16,
+    /// The font.
+    pub family: FontFamily,
+    /// Slanted. A font without such letters is slanted by the engine.
+    pub italic: bool,
     /// All digits have the same width.
     pub tabular: bool,
+}
+
+impl Default for TextStyle {
+    /// The usual text of a window, 13 pixels high.
+    fn default() -> Self {
+        Self {
+            size: 13.,
+            line_height: 18.,
+            weight: 400,
+            family: FontFamily::SANS_SERIF,
+            italic: false,
+            tabular: false,
+        }
+    }
+}
+
+/// A font family by number. The application gives it a font with
+/// [`Engine::font_family`](crate::engine::Engine::font_family).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FontFamily(pub(crate) u16);
+impl FontFamily {
+    /// The usual font for text. By default it is one of the system.
+    pub const SANS_SERIF: Self = Self(0);
+    /// A font whose letters all have the same width.
+    pub const MONOSPACE: Self = Self(1);
+    /// A family of the application, which gives the numbers from 0 itself. Without a font, it
+    /// looks like [`Self::SANS_SERIF`].
+    pub const fn own(number: u16) -> Self {
+        Self(number + 2)
+    }
 }
 
 /// How a text fits into a width.
@@ -93,4 +127,9 @@ pub trait TextEngine {
     /// Increases when texels moved, so that all glyphs of all windows have to be written again.
     /// Each window compares it in its next frame. Until then, its last picture stays right.
     fn generation(&self) -> u32;
+    /// Differs after a font was added or a family got another one, so that all texts have to be
+    /// measured again.
+    fn fonts(&self) -> u32 {
+        0
+    }
 }

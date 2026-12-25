@@ -115,7 +115,7 @@ mod measure {
             .border(0.75)
             .border_color(Paint::rgba(128, 153, 182, 90))
             .background(Paint::rgba(14, 22, 34, 231))
-            .shadow(4., Paint::rgba(0, 0, 0, 120))
+            .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 120)).blur(8.))
             .show(|ui| {
                 ui.label(health).font_size(22.).weight(600).tabular();
                 ui.row().gap(3.).show(|ui| {

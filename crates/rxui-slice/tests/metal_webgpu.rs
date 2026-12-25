@@ -390,7 +390,7 @@ fn style(size: f32) -> TextStyle {
         size,
         line_height: (size * 1.4).round(),
         weight: 400,
-        tabular: false,
+        ..TextStyle::default()
     }
 }
 fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
@@ -1385,6 +1385,7 @@ fn compare_text(name: &str, fonts: &[&[u8]], family: &str, lines: &[Line], toler
                 line_height,
                 weight,
                 tabular,
+                ..TextStyle::default()
             };
             scene.text(&mut engine, text, &style, [x, y]);
             let mut style = rxui_draw::TextStyle::new()

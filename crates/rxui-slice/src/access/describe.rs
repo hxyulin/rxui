@@ -310,11 +310,13 @@ impl Window {
         run.set_value(&*text);
         run.set_character_lengths(lengths);
         let layout = &self.tree.style(e).layout;
-        let at = [layout.padding[0] - input.scroll, layout.padding[1]];
+        let room = self.tree.geometry[e as usize].size[1] - layout.padding[3] - layout.padding[1];
+        let top = layout.padding[1] + (room - layout.line()) / 2.;
+        let at = [layout.padding[0] - input.scroll, top];
         let is_known = carets.iter().map(|c| c.0).eq(starts.iter().copied())
             && carets.windows(2).all(|pair| pair[0].1 <= pair[1].1);
         let width = carets.last().map_or(0., |c| c.1);
-        run.set_bounds(rect(at, [width, layout.line_height]));
+        run.set_bounds(rect(at, [width, layout.line()]));
         if is_known {
             run.set_text_direction(TextDirection::LeftToRight);
             run.set_character_positions(

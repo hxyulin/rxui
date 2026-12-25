@@ -187,7 +187,7 @@ impl View for Hud {
                     .border(0.75)
                     .border_color(Paint::rgba(128, 153, 182, 90))
                     .background(Paint::rgba(14, 22, 34, alpha))
-                    .shadow(4., Paint::rgba(0, 0, 0, 120))
+                    .shadow(crate::Shadow::new(Paint::rgba(0, 0, 0, 120)).blur(8.))
                     .show(|ui| {
                         ui.label(&self.text).color(Paint::rgba(255, 255, 255, 255));
                         ui.block()

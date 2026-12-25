@@ -8,6 +8,7 @@ use crate::{
     record::{Fill, Run, Setting, Site},
     scene::Paint,
     selection::Selection,
+    style::Size,
     view::Ui,
     words::{Out, Words},
 };
@@ -59,6 +60,7 @@ pub(crate) enum RowBind<V, T> {
     Text(RowText<V, T>),
     Number(RowGet<V, T, f32>, fn(f32) -> Setting),
     Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
+    Size(RowGet<V, T, Size>, fn(Size) -> Setting),
     Bool(RowGet<V, T, bool>, fn(bool) -> Setting),
     Pair(RowGet<V, T, [f32; 2]>, fn([f32; 2]) -> Setting),
     Shared(Run),
@@ -201,6 +203,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             }
             RowBind::Number(f, make) => make(f(view, row)),
             RowBind::Paint(f, make) => make(f(view, row)),
+            RowBind::Size(f, make) => make(f(view, row)),
             RowBind::Bool(f, make) => make(f(view, row)),
             RowBind::Pair(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),

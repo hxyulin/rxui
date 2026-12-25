@@ -455,8 +455,13 @@ impl Tree {
             return true;
         }
         let size = self.geometry[e as usize].size;
-        // A shadow ends after three standard deviations.
-        let more = self.style(e).look.shadow * 3.;
+        // A shadow ends after three standard deviations, each half of its blur.
+        let look = &self.style(e).look;
+        let mut more = 0.;
+        if look.shadow_color != Paint::NONE {
+            let [x, y] = look.shadow_offset;
+            more = (look.shadow * 1.5 + look.shadow_spread).max(0.) + x.abs().max(y.abs());
+        }
         let rect = [
             spot.at[0] - more,
             spot.at[1] - more,
@@ -722,8 +727,8 @@ impl Tree {
             () => look.background,
         };
         let (border, border_color) = match head.flags & flag::FOCUS != 0 {
-            true => (look.border.max(2.), look.focus_border),
-            false => (look.border, look.border_color),
+            true => (look.borders[0].max(2.), look.focus_border),
+            false => (look.borders[0], look.border_color),
         };
         let has_border = border > 0. && border_color != Paint::NONE;
         let has_shadow = look.shadow_color != Paint::NONE;
@@ -735,18 +740,24 @@ impl Tree {
                 snap(spot.at[0] + size[0]) - x,
                 snap(spot.at[1] + size[1]) - y,
             ];
-            let radius = look.radius.min(rect[2] / 2.).min(rect[3] / 2.).max(0.);
+            let most = (rect[2] / 2.).min(rect[3] / 2.);
             let shape = Instance {
                 rect,
-                shape: [radius; 4],
+                shape: look.radii.map(|r| r.min(most).max(0.)),
                 ..Instance::default()
             };
             if has_shadow {
+                let by = look.shadow_spread;
+                let [left, top] = [0, 1].map(|a| rect[a] + look.shadow_offset[a] - by);
+                let [width, height] = [2, 3].map(|a| (rect[a] + by * 2.).max(0.));
                 self.scene.data.push(Instance {
+                    rect: [left, top, width, height],
+                    // Square corners stay square.
+                    shape: shape.shape.map(|r| if r > 0. { (r + by).max(0.) } else { 0. }),
                     color: look.shadow_color,
-                    border: look.shadow,
+                    border: look.shadow / 2.,
                     space_kind: Instance::pack(spot.space, Shape::Shadow),
-                    ..shape
+                    ..Instance::default()
                 });
             }
             if has_border || background != Paint::NONE {
@@ -813,7 +824,7 @@ impl Tree {
         // Room for rounding in the sum of the text and its padding.
         const SLACK: f32 = 0.01;
         let limited = layout.size[0].kind != Length::FIT || layout.max[0].is_finite();
-        let fit = match (layout.wrap != 0, limited) {
+        let fit = match (layout.wraps(), limited) {
             (_, false) => Fit::Line,
             (true, true) => Fit::Wrap(room + SLACK),
             (false, true) => Fit::Ellipsis(room + SLACK),

@@ -108,7 +108,7 @@ mod measure {
             size,
             line_height: (size * 1.3).round(),
             weight,
-            tabular: false,
+            ..TextStyle::default()
         }
     }
     fn glyph(glyph: &Glyph, [x, y]: [f32; 2]) -> Instance {

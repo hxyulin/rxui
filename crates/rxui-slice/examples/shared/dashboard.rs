@@ -172,7 +172,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                 .padding(12.)
                 .gap(6.)
                 .radius(8.)
-                .shadow(shadow, Paint::rgba(0, 0, 0, color))
+                .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, color)).blur(shadow * 2.))
                 .clip()
                 .border(1.)
                 .border_color(LINE)

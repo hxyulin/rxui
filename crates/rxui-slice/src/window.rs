@@ -10,13 +10,14 @@ use crate::{
     list::{RowId, Step},
     movable::Store,
     native::{self, Place, Shared},
-    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
+    record::{Around, Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
     text::TextEngine,
+    theme::{self, Theme},
     tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
@@ -32,6 +33,9 @@ use std::{
 
 /// How often content may change the size that it depends on.
 const MOST_ROUNDS: u32 = 4;
+
+/// The version of the fonts before the first frame.
+const NO_FONTS: u32 = u32::MAX;
 
 /// Work of one frame in the core. It is the same on each computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,14 +58,27 @@ pub struct FrameCounts {
     pub draws: u32,
 }
 
+/// What a window has of its own, instead of the theme of the application.
+#[derive(Default)]
+struct WindowLook {
+    theme: Option<Theme>,
+    background: Option<[f32; 4]>,
+    /// Replaces the first colors of the table.
+    colors: Vec<[f32; 4]>,
+    /// The version of [`theme::look`] that the window shows. Zero if that has to be looked up.
+    version: u32,
+}
+
 /// The elements of one window with their state, layout and scene.
 pub struct Window {
     pub(crate) tree: Tree,
     pub(crate) id: u16,
     /// The queue for what the running content follows: that of the window or of a movable.
     pub(crate) home: u16,
-    pub(crate) size: Value<[f32; 2]>,
-    background: [f32; 4],
+    /// What parts of it can follow.
+    pub(crate) around: Around,
+    look: WindowLook,
+    /// The table of colors.
     colors: Vec<[f32; 4]>,
     send_colors: bool,
     draws: Vec<Draw>,
@@ -128,9 +145,14 @@ impl Window {
         scale_factor: f32,
         store: &mut Store,
     ) -> Self {
+        #[cfg(test)]
+        crate::theme::set_test_sizes();
         let id = follow::open_queue();
         let (native, place) = native::enter(id);
         let mut tree = Tree::new(id, store);
+        let theme = theme::look().theme;
+        tree.theme = theme.clone();
+        tree.versions = [tree.styles.update_sizes(), NO_FONTS];
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
         tree.scene.rewrite = true;
@@ -142,8 +164,11 @@ impl Window {
             tree,
             id,
             home: id,
-            size: Value::new(size),
-            background: [0., 0., 0., 1.],
+            around: Around {
+                size: Value::new(size),
+                theme: Value::new(theme),
+            },
+            look: WindowLook::default(),
             colors: Vec::new(),
             send_colors: true,
             draws: Vec::new(),
@@ -186,9 +211,9 @@ impl Window {
             scene.size = size;
             scene.table.all_changed = true;
             scene.table.is_stale = true;
-            self.size.set(size);
+            self.around.size.set(size);
             for queue in self.tree.homes.shown(self.id) {
-                self.tree.homes.list[&queue].size.set(size);
+                self.tree.homes.list[&queue].around.size.set(size);
             }
             for root in [self.tree.root, self.tree.layer] {
                 self.tree.geometry[root as usize].limit = size;
@@ -196,12 +221,58 @@ impl Window {
             }
         }
     }
-    /// Sets the colors of the theme, as straight sRGB. This writes only their table.
-    pub fn set_colors(&mut self, background: [f32; 4], colors: &[[f32; 4]]) {
-        self.background = background;
-        if self.colors != colors {
-            self.colors = colors.to_vec();
-            self.send_colors = true;
+    /// Replaces the background and the first colors of the theme, as straight sRGB. Without a
+    /// background, it is that of the theme.
+    pub fn set_colors(&mut self, background: impl Into<Option<[f32; 4]>>, colors: &[[f32; 4]]) {
+        self.look.background = background.into();
+        self.look.colors = colors.to_vec();
+        self.look.version = 0;
+    }
+    /// Gives this window a theme of its own, or that of the application again. Only its colors
+    /// count, because all windows share their sizes.
+    pub fn set_theme(&mut self, theme: impl Into<Option<Theme>>) {
+        self.look.theme = theme.into();
+        self.look.version = 0;
+    }
+    /// The theme that this window shows after the next frame.
+    pub fn theme(&self) -> Theme {
+        let theirs = theme::look().theme;
+        match &self.look.theme {
+            Some(own) => own.clone().sized_like(&theirs),
+            None => theirs,
+        }
+    }
+    /// Shows the current theme, density and fonts.
+    fn update_look(&mut self, text: &dyn TextEngine) {
+        let version = theme::version();
+        if self.look.version != version {
+            self.look.version = version;
+            let theme = self.theme();
+            let mut colors = theme.table().to_vec();
+            let own = &self.look.colors;
+            colors.resize(colors.len().max(own.len()), [0.; 4]);
+            colors[..own.len()].copy_from_slice(own);
+            if self.colors != colors {
+                self.colors = colors;
+                self.send_colors = true;
+            }
+            self.tree.theme = theme.clone();
+            for queue in self.tree.homes.shown(self.id) {
+                self.tree.homes.list[&queue].around.theme.set(theme.clone());
+            }
+            self.around.theme.set(theme);
+        }
+        let versions = [self.tree.styles.update_sizes(), text.fonts()];
+        if versions != self.tree.versions {
+            // Nothing was measured before the first frame.
+            let is_first = self.tree.versions == [versions[0], NO_FONTS];
+            self.tree.versions = versions;
+            let id = self.id;
+            let homes = self.tree.homes.list.values_mut();
+            homes.filter(|h| h.window == id).for_each(|h| h.versions = versions);
+            if !is_first {
+                self.tree.lay_out_all();
+            }
         }
     }
     /// Runs `build` of all views again, for example after new code was loaded. Elements stay
@@ -245,6 +316,7 @@ impl Window {
             || scene.moved
             || scene.table.is_stale
             || self.send_colors
+            || self.look.version != theme::version()
             || !self.tree.resized.is_empty()
             || self.tree.layout_queue.iter().any(|q| !q.is_empty())
     }
@@ -255,6 +327,7 @@ impl Window {
         run_deferred();
         receive(FRAME_BUDGET);
         self.tree.end_movables();
+        self.update_look(text);
         self.counts.values = follow::take_values_set();
         self.flush();
         self.close_disabled();
@@ -306,7 +379,10 @@ impl Window {
         counts.instances = self.tree.scene.data.len() as u32;
         counts.draws = self.draws.len() as u32;
         #[cfg(debug_assertions)]
-        self.check();
+        {
+            self.check();
+            self.check_colors(self.colors.len());
+        }
         counts
     }
     /// The result of the last [`Self::frame`]. Each frame has to reach the backend once.
@@ -319,7 +395,7 @@ impl Window {
                 .size
                 .map(|v| (v * scene.scale_factor).round().max(0.) as u32),
             scale_factor: scene.scale_factor,
-            background: self.background,
+            background: self.look.background.unwrap_or(self.colors[0]),
             instances: scene.end,
             writes: &scene.writes,
             data: &scene.data,
@@ -331,7 +407,7 @@ impl Window {
     }
 
     pub(crate) fn recorder(&self, states: Vec<crate::record::State>) -> Recorder {
-        Recorder::new(states, self.size_value())
+        Recorder::new(states, self.around().clone())
     }
 
     /// Runs parts and bindings whose values changed, each once.
@@ -459,7 +535,7 @@ impl Window {
         if let Setting::Text = setting {
             self.tree.set_text(e, self.out.as_str());
         } else {
-            let mut style = *self.tree.style(e);
+            let mut style = *self.tree.named_style(e);
             setting.apply(&mut style);
             self.tree.set_style(e, &style);
         }
@@ -877,7 +953,8 @@ impl Window {
     }
     /// Draws a canvas. After a panic, the old shapes stay.
     fn run_canvas(&mut self, e: u32) {
-        let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
+        let size = self.tree.geometry[e as usize].size;
+        let mut canvas = Canvas::new(size, self.around().theme.clone());
         let window = self.home;
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
@@ -1071,7 +1148,7 @@ impl Window {
                         continue;
                     }
                     let e = new.records[record as usize].base + part as u32;
-                    let style = *self.tree.styles.get(a.style);
+                    let style = *self.tree.styles.named(a.style);
                     self.tree.set_style(e, &style);
                     if !is_bound {
                         self.tree.set_text(e, a.text.as_str());
@@ -1454,7 +1531,7 @@ impl Window {
                     self.tree.texts[e as usize] = Words::new(self.out.as_str());
                 }
                 _ if is_new => {
-                    let mut style = *self.tree.style(e);
+                    let mut style = *self.tree.named_style(e);
                     setting.apply(&mut style);
                     let new = self.tree.styles.add(&style);
                     let old = std::mem::replace(&mut self.tree.heads[e as usize].style, new);

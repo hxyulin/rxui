@@ -103,9 +103,9 @@ pub struct WindowOptions {
     pub is_fullscreen: bool,
     /// Width and height of the content in logical pixels.
     pub size: [f32; 2],
-    /// Straight sRGB color behind everything.
-    pub background: [f32; 4],
-    /// The colors of the theme as straight sRGB.
+    /// Straight sRGB color behind everything. By default, it is that of the theme.
+    pub background: Option<[f32; 4]>,
+    /// Colors that replace the first ones of the theme, as straight sRGB.
     pub colors: Vec<[f32; 4]>,
     /// A video that fills the window below the elements.
     pub video: Option<Rc<VideoStream>>,
@@ -116,7 +116,7 @@ impl Default for WindowOptions {
             title: String::new(),
             is_fullscreen: false,
             size: [800., 600.],
-            background: [0., 0., 0., 1.],
+            background: None,
             colors: Vec::new(),
             video: None,
         }

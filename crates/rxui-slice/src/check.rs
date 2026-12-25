@@ -6,13 +6,14 @@ use crate::{
     each::Each,
     follow::{self, Follower, Track, touched},
     record::{Bound, Content, NO_PARENT, Node, Setting, Site, found_mistake},
+    scene::Paint,
     tree::{Condition, NONE, What},
     window::Window,
     words::Out,
 };
 use log::Level;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
 };
@@ -104,7 +105,28 @@ fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
     catch_unwind(AssertUnwindSafe(run)).ok()
 }
 
+thread_local! {
+    /// Numbers of colors without a value that were reported already.
+    static MISSING: RefCell<HashSet<u32>> = RefCell::default();
+}
 impl Window {
+    /// Reports colors of the theme that have no value, once for each number.
+    pub(crate) fn check_colors(&self, count: usize) {
+        use crate::{scene::Kind, theme};
+        // The entries after a shape are numbers, and have the kind of an empty one.
+        let shown = self.tree.scene.data.iter();
+        let shown = shown.filter(|i| i.space_kind >> 24 != Kind::Empty as u32);
+        let used = shown.flat_map(|i| [i.color, i.border_color]);
+        for at in used.filter_map(Paint::theme_index) {
+            if at as usize >= count && MISSING.with_borrow_mut(|m| m.insert(at)) {
+                let name = match theme::COLORS.len() <= at as usize && at >= theme::RESERVED {
+                    true => format!("`theme::own_color({})`", at - theme::RESERVED),
+                    false => format!("the color {at}"),
+                };
+                log::warn!("the theme has no value for {name}, so it is magenta");
+            }
+        }
+    }
     /// Turns the check of debug builds on or off. It costs as much as building everything.
     pub fn set_checks(&mut self, on: bool) {
         self.checks.on = on;
@@ -167,7 +189,8 @@ impl Window {
                 continue;
             }
             if let What::Canvas(draw, drawing) = &scope.what {
-                let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
+                let size = self.tree.geometry[e as usize].size;
+                let mut canvas = Canvas::new(size, self.around().theme.clone());
                 let done = quietly_as(Track::Signature, || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));
@@ -223,7 +246,7 @@ impl Window {
         if let Setting::Text = setting {
             return self.tree.texts[e as usize].as_str() == out.as_str();
         }
-        let now = self.tree.style(e);
+        let now = self.tree.named_style(e);
         let mut style = *now;
         setting.apply(&mut style);
         style == *now
@@ -276,7 +299,7 @@ impl Window {
                 }
                 _ => true,
             };
-            if style != *self.tree.style(e)
+            if style != *self.tree.named_style(e)
                 || text != self.tree.texts[e as usize].as_str()
                 || extra.and_then(|x| x.key) != node.key
                 || !same_rows

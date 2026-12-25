@@ -28,6 +28,7 @@ mod keys;
 mod layout;
 mod library;
 mod lists;
+mod look;
 mod page;
 mod popups;
 mod random;
@@ -263,6 +264,7 @@ impl<V: View> Test<V> {
         let size = self.window.tree.scene.size;
         let new = Self::of(&self.view, size);
         assert_eq!(self.screen.shown(), new.screen.shown(), "{what}");
+        assert_eq!(self.screen.colors, new.screen.colors, "{what}");
     }
 }
 
