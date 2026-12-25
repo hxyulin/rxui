@@ -191,6 +191,16 @@ impl std::fmt::Debug for Lending {
     }
 }
 
+impl Drop for Metal {
+    fn drop(&mut self) {
+        // Retaining the texture alone cannot prevent a decoder from recycling its pixels.
+        // Keep destruction on the caller's thread, including during backend recovery.
+        if let Some(&(last, _)) = self.lent.0.back() {
+            self.wait_for(last);
+        }
+    }
+}
+
 impl Metal {
     /// Uses the default device of this Mac.
     ///
@@ -905,3 +915,46 @@ fn set_vertex_bytes<T: bytemuck::Pod>(encoder: &Encoder, value: &T, index: usize
 #[cfg(test)]
 #[path = "metal_tests.rs"]
 mod tests;
+
+#[test]
+#[ignore = "requires a native GPU"]
+fn backend_drop_finishes_outstanding_decoder_reads() {
+    let mut metal = Metal::new().unwrap();
+    let lease = Arc::new(());
+    let size = [1024, 1024];
+    let target = OffscreenTexture::new(&metal, size).unwrap();
+    let mut scene = MetalScene::default();
+    // Keep the submission busy long enough to observe premature teardown.
+    let instance = Instance {
+        rect: [0., 0., 1024., 1024.],
+        color: crate::scene::Paint::rgba(255, 255, 255, 128),
+        space_kind: Instance::pack(0, crate::scene::Kind::Box),
+        ..Instance::default()
+    };
+    let frame = Frame {
+        size,
+        scale_factor: 1.,
+        background: [0.; 4],
+        instances: 200,
+        writes: &[crate::scene::Write {
+            at: 0,
+            data: 0..200,
+        }],
+        data: &[instance; 200],
+        spaces: &[Space {
+            offset: [0.; 2],
+            scale: 1.,
+            opacity: 1.,
+            clip: [0., 0., 1024., 1024.],
+        }],
+        changed_spaces: std::slice::from_ref(&(0..1)),
+        colors: Some(&[]),
+        draws: &[Draw::Instances(0..200)],
+    };
+    metal.draw(&mut scene, &frame, target.target()).unwrap();
+    metal.lent.0.push_back((metal.frame, lease.clone()));
+    let last = metal.running.back().unwrap().clone();
+    drop(metal);
+    assert_eq!(Arc::strong_count(&lease), 1);
+    assert_eq!(last.status(), MTLCommandBufferStatus::Completed);
+}

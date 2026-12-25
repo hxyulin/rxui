@@ -230,18 +230,19 @@ impl GpuBuffer {
         Some(textures.1.clone())
     }
     /// Waits for the last writer that the kernel knows. Vulkan does not do that.
-    pub fn wait_until_written(&self) {
-        let mut files =
-            (self.layout.planes.each_ref()).map(|plane| PollFd::new(&plane.file, PollFlags::IN));
-        for file in &mut files {
-            // A decoder that hangs must not stop the thread for ever.
-            let limit = rustix::time::Timespec {
-                tv_sec: 1,
-                tv_nsec: 0,
-            };
-            if let Err(error) = poll(std::slice::from_mut(file), Some(&limit)) {
-                log::debug!("cannot wait for a picture: {error}");
-            }
-        }
+    pub fn wait_until_written(&self) -> Result<(), Refusal> {
+        let start = std::time::Instant::now();
+        crate::host::hardware::wait_planes(
+            || start.elapsed(),
+            |i, left| {
+                let mut files = [PollFd::new(&self.layout.planes[i].file, PollFlags::IN)];
+                let limit = rustix::time::Timespec::try_from(left).map_err(|_| Refusal::Fence)?;
+                match poll(&mut files, Some(&limit)) {
+                    Ok(0) => Ok(false),
+                    Ok(1) if files[0].revents() == PollFlags::IN => Ok(true),
+                    _ => Err(Refusal::Fence),
+                }
+            },
+        )
     }
 }

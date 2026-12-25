@@ -184,7 +184,9 @@ pub fn play(
                         socket: decoder.socket.clone(),
                         index: message.index,
                     };
-                    video.show(&buffers[&message.index], frame);
+                    video
+                        .show(&buffers[&message.index], frame)
+                        .map_err(io::Error::other)?;
                 }
                 3 => {
                     memory.insert(message.index, File::from(files.remove(0)));
