@@ -1,6 +1,6 @@
 //! Elements that get no input.
 use super::{Test, keys::focused};
-use crate::{Key, ListValue, Ui, Value, View};
+use crate::{Key, ListValue, Ui, Value, View, theme};
 
 struct Form {
     busy: Value<bool>,
@@ -91,4 +91,28 @@ fn rows_are_disabled_one_by_one() {
     t.frame();
     t.click("row");
     assert_eq!(t.view.peek(|v| v.clicks.get()), 10);
+}
+/// A primary button gets other colors while it, or what is around it, is disabled.
+#[test]
+fn a_disabled_accent_is_painted_again() {
+    struct Page([Value<bool>; 2]);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().disabled(&self.0[0]).show(|ui| {
+                ui.button("save").primary().disabled(&self.0[1]);
+            });
+        }
+    }
+    let mut t = Test::new(Page([Value::new(false), Value::new(false)]));
+    let mut show = |at: usize, is_disabled| {
+        t.view.peek(|v| v.0[at].set(is_disabled));
+        t.frame();
+        t.compare_with_new("a disabled accent");
+        let data: Vec<_> = t.screen.shown().iter().map(|s| s.color).collect();
+        [theme::ACCENT, theme::DISABLED_ACCENT].map(|c| data.contains(&c))
+    };
+    for at in [0, 1] {
+        assert_eq!(show(at, true), [false, true]);
+        assert_eq!(show(at, false), [true, false]);
+    }
 }

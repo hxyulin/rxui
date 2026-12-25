@@ -120,6 +120,11 @@ colors! {
     /// The color of [`TEXT_SHADOW`].
     TEXT_SHADOW_COLOR;
 }
+/// What is disabled shows these instead of [`ACCENT`] and [`ACCENT_TEXT`]. An application does not see
+/// them. See [`Theme::with_disabled_accent`].
+pub(crate) const DISABLED_ACCENT: Color = Color::theme(RESERVED - 1);
+pub(crate) const DISABLED_ACCENT_TEXT: Color = Color::theme(RESERVED - 2);
+
 /// A color of the application, which gives the numbers from 0 itself. Each theme gets their values
 /// from [`Theme::with_own_colors`].
 ///
@@ -347,6 +352,26 @@ impl Theme {
             sizes: BALANCED,
             own_sizes: Vec::new(),
         }))
+        .with_disabled_accent()
+    }
+    /// Sets the two colors that [`ACCENT`] and [`ACCENT_TEXT`] have in what is disabled. Dark text on
+    /// an accent that fades to a dark background nearly disappears, so a faint accent with bright
+    /// text replaces both there.
+    fn with_disabled_accent(mut self) -> Self {
+        let light = |name| {
+            let [r, g, b, a] = self.color(name);
+            luminance([decode(r), decode(g), decode(b), a])
+        };
+        let new = match self.is_dark() && light(ACCENT_TEXT) < light(ACCENT) {
+            true => [ACCENT_SUBTLE, FOCUS],
+            false => [ACCENT, ACCENT_TEXT],
+        };
+        let new = new.map(|name| self.color(name));
+        let colors = &mut Arc::make_mut(&mut self.0).colors;
+        for (name, color) in [DISABLED_ACCENT, DISABLED_ACCENT_TEXT].into_iter().zip(new) {
+            colors[name.theme_index().expect("it is a name") as usize] = color;
+        }
+        self
     }
     /// Replaces a color, for example `theme::ACCENT`. The colors for hover and pressed do not
     /// follow by themselves, but [`Self::generate`] calculates them.
@@ -360,7 +385,7 @@ impl Theme {
         let colors = &mut Arc::make_mut(&mut self.0).colors;
         colors.resize(colors.len().max(at + 1), MAGENTA);
         colors[at] = color;
-        self
+        self.with_disabled_accent()
     }
     /// Gives values to the colors of the application, from [`own_color(0)`](own_color) on.
     #[must_use]
