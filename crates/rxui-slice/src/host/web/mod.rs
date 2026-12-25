@@ -22,6 +22,8 @@ mod field;
 #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
 mod gpu;
 #[cfg(target_arch = "wasm32")]
+mod input;
+#[cfg(target_arch = "wasm32")]
 mod page;
 // Other systems compile it only for its tests.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -30,12 +32,23 @@ mod translate;
 // The parts of the other hosts that know no window system. They name their system as `super::system`
 // and the clock as `super::now`.
 #[cfg(target_arch = "wasm32")]
+#[path = "../capture.rs"]
+#[allow(dead_code, reason = "a page tells changes by events")]
+mod capture;
+#[cfg(target_arch = "wasm32")]
 #[path = "../graphics.rs"]
 mod graphics;
+#[cfg(target_arch = "wasm32")]
+#[path = "../hardware.rs"]
+#[allow(dead_code, reason = "a page has no decoder")]
+mod hardware;
 #[cfg(target_arch = "wasm32")]
 #[path = "../renderer.rs"]
 #[allow(dead_code, reason = "the page needs only a part")]
 mod renderer;
+#[cfg(target_arch = "wasm32")]
+#[path = "../unseen.rs"]
+mod unseen;
 #[cfg(target_arch = "wasm32")]
 #[path = "../video.rs"]
 #[allow(dead_code, reason = "a page shows videos with its own elements")]
@@ -45,10 +58,14 @@ mod system {
     #[cfg(feature = "wgpu")]
     pub(super) use super::gpu;
 
-    /// A page has no surfaces of its own.
-    #[derive(Debug)]
-    pub enum Surface {}
-    impl Surface {
+    /// A page has no surfaces of its own, and no memory of a decoder.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Nothing {}
+    pub use Nothing as Surface;
+    pub(super) use Nothing as Buffer;
+    pub(super) use Nothing as Importer;
+    pub(super) type Source<'a> = &'a Nothing;
+    impl Nothing {
         pub fn size(&self) -> [u32; 2] {
             match *self {}
         }
@@ -58,11 +75,14 @@ mod system {
         pub fn set_planes(&mut self, _: &crate::scene::Nv12<'_>) -> bool {
             match *self {}
         }
+        pub fn import(&self, _: Source<'_>) -> Result<Buffer, super::hardware::Refusal> {
+            match *self {}
+        }
     }
 }
 /// Seconds since the page started.
 #[cfg(target_arch = "wasm32")]
-fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     let performance = web_sys::window().and_then(|window| window.performance());
     performance.map_or(0., |performance| performance.now() / 1e3)
 }

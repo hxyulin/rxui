@@ -73,6 +73,19 @@ pub fn key_code(code: &str) -> KeyCode {
     match code {
         "Backquote" => KeyCode::Backquote,
         "Enter" => KeyCode::Enter,
+        "Escape" => KeyCode::Escape,
+        "Tab" => KeyCode::Tab,
+        "Space" => KeyCode::Space,
+        "ShiftLeft" => KeyCode::ShiftLeft,
+        "ShiftRight" => KeyCode::ShiftRight,
+        "ControlLeft" => KeyCode::ControlLeft,
+        "ControlRight" => KeyCode::ControlRight,
+        "AltLeft" => KeyCode::AltLeft,
+        "AltRight" => KeyCode::AltRight,
+        "ArrowLeft" => KeyCode::Left,
+        "ArrowRight" => KeyCode::Right,
+        "ArrowUp" => KeyCode::Up,
+        "ArrowDown" => KeyCode::Down,
         _ => KeyCode::Other,
     }
 }
@@ -154,6 +167,7 @@ mod tests {
         assert_eq!(key_code("KeyW"), KeyCode::Char('W'));
         assert_eq!(key_code("Digit3"), KeyCode::Char('3'));
         assert_eq!(key_code("F12"), KeyCode::Function(12));
+        assert_eq!(key_code("ArrowUp"), KeyCode::Up);
         assert_eq!(key_code("Fn"), KeyCode::Other);
     }
     #[test]

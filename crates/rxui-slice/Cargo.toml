@@ -12,7 +12,7 @@ repository.workspace = true
 [features]
 default = ["wgpu"]
 # The backend that runs everywhere and is the reference for pixels.
-wgpu = ["dep:wgpu"]
+wgpu = ["dep:ash", "dep:wgpu"]
 # Windows on macOS and Linux, drawn with the CPU or the GPU. On Linux, the GPU needs `wgpu`.
 window = [
     "dep:winit",
@@ -25,6 +25,7 @@ window = [
     "dep:wayland-backend",
     "dep:wayland-client",
     "dep:wayland-protocols",
+    "dep:x11rb",
     "dep:block2",
     "dep:objc2-app-kit",
     "dep:objc2-core-foundation",
@@ -33,7 +34,11 @@ window = [
     "dep:objc2-io-surface",
     "dep:objc2-quartz-core",
     "objc2-metal/block2",
+    "objc2-metal/objc2-io-surface",
+    "objc2-foundation/NSNotification",
     "objc2-foundation/NSObjCRuntime",
+    "objc2-foundation/NSOperation",
+    "objc2-foundation/block2",
     "objc2-foundation/NSRunLoop",
 ]
 
@@ -130,9 +135,11 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7.0", default-features = false, optional = true }
+# The version of wgpu. Asks Vulkan which memory of a decoder it can read.
+ash = { version = "0.38.0", default-features = false, optional = true }
 memmap2 = { version = "0.9.12", optional = true }
 pollster = { version = "1.0.1", optional = true }
-rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "time"], optional = true }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "fs", "time"], optional = true }
 # Only for X11. See `src/host/linux/shm.rs` for Wayland.
 # 0.7.3 needs another version of the toolkit than winit.
 smithay-clipboard = { version = "=0.7.2", optional = true }
@@ -140,6 +147,8 @@ softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "
 wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"], optional = true }
 wayland-client = { version = "0.31.15", optional = true }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
+# The state of a window and relative motion on X11, which winit does not tell well. softbuffer uses it too.
+x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2.129", optional = true }
@@ -191,12 +200,18 @@ rxui-draw.workspace = true
 taffy = { workspace = true, features = ["taffy_tree"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+# Buffers as a decoder has them.
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["CVPixelBufferPool"] }
 # Draws layers into a texture, also without a screen.
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "CARenderer",
     "CATransform3D",
     "objc2-core-video",
 ] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Gets the pictures of a decoder in another program.
+rustix = { version = "1.1.7", default-features = false, features = ["net", "time"] }
 
 # Only the Metal backend, some loops of the CPU backend, and the layers and surfaces of a window may allow unsafe code, in their own modules.
 [lints.rust]
@@ -217,6 +232,10 @@ name = "two_windows"
 required-features = ["window"]
 
 [[example]]
+name = "capture_window"
+required-features = ["window"]
+
+[[example]]
 name = "controls_window"
 required-features = ["window"]
 
@@ -234,3 +253,7 @@ required-features = ["web"]
 name = "web_check"
 path = "tests/browser/page.rs"
 required-features = ["web"]
+
+[[test]]
+name = "linux_hardware_video"
+harness = false

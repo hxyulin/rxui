@@ -3,12 +3,14 @@ use super::{
     bitmap::Bitmap,
     field::{Edit, Field, Holder},
     graphics::{Graphics, GraphicsError},
+    input::{Input, PageWindow},
     now,
     renderer::{Canvas, Renderer},
-    translate::{BUTTONS, is_composing, key, key_code, picture_size, text, wheel_distance},
+    translate::{is_composing, key, key_code, picture_size, text, wheel_distance},
+    unseen::Unseen,
 };
 use crate::{
-    Clipboard, Entity, Key, KeyEvent, Modifiers, RawKeyEvent, View, Window as Content,
+    Clipboard, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, View, Window as Content,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
     set_waker,
@@ -195,8 +197,8 @@ impl WebCanvas {
                 .iter()
                 .any(|p| platform.contains(p)),
         );
-        let element = (page.document())
-            .and_then(|document| document.get_element_by_id(&self.id))
+        let document = page.document().ok_or(WebError::NoPage)?;
+        let element = (document.get_element_by_id(&self.id))
             .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
             .ok_or(WebError::NoCanvas(self.id))?;
         let mut engine = Engine::new();
@@ -213,6 +215,10 @@ impl WebCanvas {
         content.set_tab_leaves(true);
         let transfer = Rc::<RefCell<Transfer>>::default();
         content.set_clipboard(PageClipboard(transfer.clone()));
+        let native = PageWindow {
+            document,
+            element: element.clone(),
+        };
         Host::start(
             page,
             element,
@@ -225,7 +231,11 @@ impl WebCanvas {
                 output,
                 transfer,
                 css: [0.; 2],
-                buttons: 0,
+                input: Input {
+                    has_left: true,
+                    ..Input::default()
+                },
+                native,
                 finger: None,
             },
         )
@@ -328,8 +338,8 @@ struct State {
     transfer: Rc<RefCell<Transfer>>,
     /// The size of the canvas. Zero before the first frame.
     css: [f64; 2],
-    /// The bits of `MouseEvent.buttons` that the window knows.
-    buttons: u16,
+    input: Input,
+    native: PageWindow,
     finger: Option<Finger>,
 }
 
@@ -381,6 +391,29 @@ struct Recovery {
 thread_local! {
     /// All canvases of the page, for [`set_waker`].
     static HOSTS: RefCell<Vec<Weak<Host>>> = const { RefCell::new(Vec::new()) };
+    static UNSEEN: RefCell<Unseen> = RefCell::default();
+    /// Whether the timer for [`UNSEEN`] runs.
+    static LOOKS: Cell<bool> = const { Cell::new(false) };
+}
+/// Handles messages and changes that no frame takes in time, because the page is hidden. A browser
+/// runs the timers of a hidden page only about once in a second, or later still.
+fn look() {
+    // Handlers run in here, and wake the page again.
+    LOOKS.set(true);
+    let mut unseen = UNSEEN.take();
+    let next = unseen.turn(now());
+    UNSEEN.set(unseen);
+    let Some((time, page)) = next.zip(web_sys::window()) else {
+        return LOOKS.set(false);
+    };
+    let run = Closure::once_into_js(look);
+    let wait = ((time - now()) * 1e3).ceil().max(0.) as i32;
+    let result =
+        page.set_timeout_with_callback_and_timeout_and_arguments_0(run.unchecked_ref(), wait);
+    if let Err(error) = result {
+        LOOKS.set(false);
+        report(&WebError::from(error));
+    }
 }
 
 impl Host {
@@ -415,6 +448,9 @@ impl Host {
                     .filter_map(Weak::upgrade)
                     .for_each(|host| host.request_frame());
             });
+            if !LOOKS.get() {
+                look();
+            }
         });
         host.request_frame();
         Ok(host)
@@ -499,6 +535,15 @@ impl Host {
             host.tab.set(None);
             Ok(())
         })?;
+        for name in ["pointerlockchange", "pointerlockerror", "fullscreenchange"] {
+            let Some(document) = self.page.document() else {
+                return Err(WebError::NoPage);
+            };
+            self.on(&document, name, false, move |host, _| {
+                host.with(|state| state.window_event(name));
+                Ok(())
+            })?;
+        }
         // Zoom and another screen change the scale, and maybe not the size.
         self.on(&self.page, "resize", false, |host, _| {
             host.is_resized.set(true);
@@ -535,6 +580,7 @@ impl Host {
         // A canvas that has the focus gets no event for it.
         if self.element.matches(":focus")? {
             self.field.holder.set(Holder::Canvas);
+            self.with(|state| state.focus(true));
         }
         Ok(())
     }
@@ -611,6 +657,14 @@ impl Host {
             state.canvas.window.set_time(time);
         }
         let result = f(&mut state);
+        let State {
+            canvas,
+            input,
+            native,
+            ..
+        } = &mut *state;
+        // Browsers allow fullscreen and a lock only while the event of a press runs, so now.
+        input.fulfill(&mut canvas.window, native, now());
         let window = &state.canvas.window;
         let is_visible = !state.css.contains(&0.);
         if is_visible && state.canvas.needs_frame() {
@@ -734,13 +788,24 @@ impl Host {
                 false
             }
             "pointerleave" => {
-                if state.buttons == 0 {
+                state.input.has_left = true;
+                if state.input.buttons.is_empty() {
                     state.canvas.window.pointer_left();
                 }
                 false
             }
             _ if is_touch => state.finger(name, at),
             _ => {
+                if name == "pointerdown" {
+                    // No button was down before.
+                    state.input.bits = 0;
+                }
+                let delta = [event.movement_x(), event.movement_y()].map(f64::from);
+                if name == "pointermove" && delta != [0.; 2] {
+                    let time = event.time_stamp() / 1e3;
+                    let motion = MotionEvent { delta, time };
+                    state.input.motion(&mut state.canvas.window, motion);
+                }
                 state.mouse(at, event.buttons());
                 false
             }
@@ -758,7 +823,9 @@ impl Host {
         let at = [event.offset_x() as f32, event.offset_y() as f32];
         let was_used = self.with(|state| {
             let delta = [event.delta_x(), event.delta_y()];
-            state.canvas.window.pointer_moved(at);
+            if !state.input.capture.lock().is_active() {
+                state.canvas.window.pointer_moved(at);
+            }
             (state.canvas.window).wheel(wheel_distance(delta, event.delta_mode(), state.css))
         });
         if was_used == Some(true) {
@@ -777,6 +844,7 @@ impl Host {
                 });
                 let tab = self.tab.take();
                 self.with(|state| {
+                    state.focus(true);
                     tab.is_some_and(|back| state.canvas.window.focus_from_outside(back))
                 });
             }
@@ -785,7 +853,8 @@ impl Host {
                 self.field.clear();
                 self.with(|state| {
                     state.canvas.window.composition_changed("", 0);
-                    state.cancel_pointer();
+                    state.finger = None;
+                    state.focus(false);
                 });
             }
             "keydown" | "keyup" => {
@@ -910,15 +979,28 @@ impl State {
         Ok(true)
     }
     fn mouse(&mut self, at: [f32; 2], buttons: u16) {
-        let window = &mut self.canvas.window;
-        window.pointer_moved(at);
-        let before = std::mem::replace(&mut self.buttons, buttons);
-        // With more than one button, the browser tells the others by events that look like moves.
-        for (bit, button) in BUTTONS {
-            match (before & bit != 0, buttons & bit != 0) {
-                (false, true) => window.pointer_pressed(button),
-                (true, false) => window.pointer_released(button),
-                _ => {}
+        self.input.mouse(&mut self.canvas.window, at, buttons);
+    }
+    /// The canvas got the keyboard, or lost it.
+    fn focus(&mut self, has_focus: bool) {
+        (self.input).focus(has_focus, &mut self.canvas.window, &mut self.native);
+    }
+    /// The pointer lock or fullscreen changed, whoever asked for it.
+    fn window_event(&mut self, name: &str) {
+        let (window, native) = (&mut self.canvas.window, &mut self.native);
+        match name {
+            "pointerlockerror" => self.input.lock_refused(window, native),
+            "pointerlockchange" if native.has_lock() => self.input.lock_started(window, native),
+            "pointerlockchange" => {
+                // The user can end it with Escape at any time. A request can still wait, if the
+                // lock before it ends only now.
+                if self.input.capture.lock().is_active() {
+                    self.input.let_go(window, native);
+                }
+            }
+            _ => {
+                let is_on = native.is_fullscreen();
+                self.input.fullscreen_ended(is_on, window, native, now());
             }
         }
     }
@@ -926,6 +1008,7 @@ impl State {
     fn finger(&mut self, name: &str, at: [f32; 2]) -> bool {
         match name {
             "pointerdown" => {
+                self.input.bits = 0;
                 self.mouse(at, 1);
                 self.finger = Some(Finger { at, scrolls: false });
                 false
@@ -936,6 +1019,7 @@ impl State {
                     self.mouse(at, 0);
                 }
                 // A finger that is gone is above nothing.
+                self.input.has_left = true;
                 self.canvas.window.pointer_left();
                 !scrolled
             }
@@ -951,8 +1035,7 @@ impl State {
                 let by = [finger.at[0] - at[0], finger.at[1] - at[1]];
                 if finger.scrolls || by[0].hypot(by[1]) > SLOP {
                     if !std::mem::replace(&mut finger.scrolls, true) {
-                        window.pointer_cancelled();
-                        self.buttons = 0;
+                        self.input.cancel_buttons(window);
                     }
                     finger.at = at;
                     window.wheel(by);
@@ -963,17 +1046,17 @@ impl State {
     }
     fn cancel_pointer(&mut self) {
         self.finger = None;
-        if std::mem::take(&mut self.buttons) != 0 {
-            self.canvas.window.pointer_cancelled();
-        }
+        self.input.cancel_buttons(&mut self.canvas.window);
+        self.input.has_left = true;
         self.canvas.window.pointer_left();
     }
     /// Returns whether the page must not use the key.
     fn key(&mut self, event: &KeyboardEvent, pressed: bool) -> bool {
-        if is_composing(event.is_composing(), event.key_code()) {
+        let window = &mut self.canvas.window;
+        // An input method can take a key between its press and its release.
+        if pressed && is_composing(event.is_composing(), event.key_code()) {
             return false;
         }
-        let window = &mut self.canvas.window;
         let (name, code) = (event.key(), event.code());
         let mut modifiers = Modifiers {
             shift: event.shift_key(),
@@ -986,7 +1069,12 @@ impl State {
             pressed,
             repeat: event.repeat(),
         };
-        if window.raw_key(raw) {
+        let was_used = self.input.raw_key(window, code.clone(), raw);
+        if !pressed && name == "Meta" && has_mac_keys() {
+            // Browsers on a Mac do not tell the release of a key while Command is held.
+            self.input.release_keys(window);
+        }
+        if was_used {
             return true;
         }
         if !pressed {

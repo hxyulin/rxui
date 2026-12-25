@@ -67,7 +67,7 @@ fn a_cancelled_pointer_does_not_click() {
     let mut t = form();
     t.window.pointer_moved([5., 5.]);
     t.window.pointer_pressed(PointerButton::Primary);
-    t.window.pointer_cancelled();
+    t.window.pointer_cancelled(PointerButton::Primary);
     t.window.pointer_released(PointerButton::Primary);
     assert_eq!(t.view.peek(|v| v.clicks.get()), 0);
     t.click("first");

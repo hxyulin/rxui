@@ -1,5 +1,6 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
+    canvas::Drawing,
     each::Each,
     edit::Input,
     follow::{Follower, new_birth},
@@ -9,7 +10,7 @@ use crate::{
     record::{Hook, Listener, Run, Site, State},
     refs::ElementRef,
     scene::Paint,
-    style::{Length, Style, Styles},
+    style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
 use rustc_hash::FxHashMap;
@@ -35,12 +36,16 @@ pub(crate) enum Kind {
     Fit,
     /// Its size decides the content.
     Sized,
+    /// Its size decides the content, which are shapes.
+    Canvas,
     /// Rows in and near the visible area.
     List,
     /// What is above everything else, a tree of its own.
     Layer,
     /// Children below each other, next to an anchor.
     Popup,
+    /// Children in the middle of the window, which it covers.
+    Dialog,
     /// The children count as children of its parent.
     Group,
 }
@@ -64,8 +69,14 @@ impl Kind {
                 style.look.background = Paint::rgba(28, 28, 32, 255);
             }
             // A spacer only takes room along its row or column.
-            Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List => {
+            Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List | Self::Canvas => {
                 style.layout.size = fill
+            }
+            Self::Dialog => {
+                style.layout.size = fill;
+                style.layout.padding = [16.; 4];
+                style.layout.align = Align::Center.code();
+                style.layout.justify = Justify::Center as u32;
             }
             _ => {}
         }
@@ -73,7 +84,10 @@ impl Kind {
     }
     /// Whether the children are in a space of their own.
     pub fn has_space(self) -> bool {
-        matches!(self, Self::Scroll | Self::Fit | Self::List | Self::Input)
+        matches!(
+            self,
+            Self::Scroll | Self::Fit | Self::List | Self::Input | Self::Canvas
+        )
     }
     pub fn scrolls(self) -> bool {
         matches!(self, Self::Scroll | Self::List)
@@ -169,12 +183,23 @@ pub(crate) enum What {
     Part(crate::record::Fill),
     Sized(crate::record::SizedFill),
     Popup(Rc<PopupSpec>),
+    /// The function, and what it drew.
+    Canvas(crate::canvas::Draw, Box<Drawing>),
     Each(Box<Each>),
+}
+/// Decides whether the content of a part shows.
+pub(crate) struct Condition {
+    pub run: Rc<dyn Fn() -> bool>,
+    pub birth: u32,
+    pub signature: u32,
+    pub is_met: bool,
 }
 /// Content of an element that runs again.
 pub(crate) struct Scope {
     pub birth: u32,
     pub what: What,
+    /// Only parts can have one.
+    pub condition: Option<Box<Condition>>,
     pub states: Vec<State>,
     pub hooks: Vec<Hook>,
     pub variant: u64,
@@ -186,6 +211,7 @@ impl Scope {
         Self {
             birth: 0,
             what,
+            condition: None,
             states: Vec::new(),
             hooks: Vec::new(),
             variant: 0,
@@ -254,10 +280,10 @@ pub(crate) struct Tree {
     pub scene: Scene,
     /// Functions to call because something appeared or left, in this order.
     pub hooks: Vec<Rc<dyn Fn()>>,
-    /// In the order in which they opened.
+    /// From back to front.
     pub popups: Vec<Popup>,
-    /// What had the focus before a popup that closed.
-    pub focus_back: Option<Named>,
+    /// What had the focus before a popup that closed, and the elements around it.
+    pub focus_back: Option<Vec<Named>>,
     pub laid_out: u32,
     pub shaped: u32,
 }
@@ -460,13 +486,15 @@ impl Tree {
     }
     /// Gives back what a list holds beside its rows.
     pub fn drop_template(&mut self, each: &Each) {
-        for part in &each.parts {
-            self.styles.release(part.style);
-        }
-        // The places of removed rows are still reserved.
-        for &record in &each.free {
-            let base = each.records[record as usize].base;
-            self.free.extend(base..base + each.parts.len() as u32);
+        for template in &each.templates {
+            for part in &template.parts {
+                self.styles.release(part.style);
+            }
+            // The places of removed rows are still reserved.
+            for &record in &template.free {
+                let base = each.records[record as usize].base;
+                self.free.extend(base..base + template.parts.len() as u32);
+            }
         }
     }
     pub fn is_live(&self, e: u32, birth: u32) -> bool {
@@ -515,6 +543,18 @@ impl Tree {
         };
         (record != NONE).then_some(record)
     }
+    pub fn drawing(&self, e: u32) -> Option<&Drawing> {
+        match &self.extra(e)?.scope.as_ref()?.what {
+            What::Canvas(_, drawing) => Some(drawing),
+            _ => None,
+        }
+    }
+    pub fn drawing_mut(&mut self, e: u32) -> Option<&mut Drawing> {
+        match &mut self.extra_mut(e)?.scope.as_mut()?.what {
+            What::Canvas(_, drawing) => Some(drawing),
+            _ => None,
+        }
+    }
     pub fn each(&self, e: u32) -> Option<&Each> {
         match &self.extra(e)?.scope.as_ref()?.what {
             What::Each(each) => Some(each),
@@ -529,7 +569,8 @@ impl Tree {
                 let list = self.links[e as usize].parent;
                 let each = self.each(list)?;
                 let part = start.checked_sub(each.records[record as usize].base)?;
-                return ((part as usize) < each.parts.len()).then_some((list, record, part));
+                let parts = each.template_of(record).parts.len();
+                return ((part as usize) < parts).then_some((list, record, part));
             }
             e = self.links[e as usize].parent;
             if e == NONE {

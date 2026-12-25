@@ -6,7 +6,7 @@
 //! written again.
 use crate::{
     scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
-    style::Length,
+    style::{Align, Length},
     text::{Fit, Glyph, TextEngine},
     tree::{Kind, LAYER, NONE, ROOT, Room, Tree, flag},
     words::Words,
@@ -108,6 +108,8 @@ pub(crate) struct Scene {
     videos: Vec<Video>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
     pub blinking: Option<u32>,
+    /// Canvases with new samples.
+    pub grown: Vec<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
     glyphs: Vec<Glyph>,
@@ -478,7 +480,7 @@ impl Tree {
             } else if kind == Kind::Input {
                 let layout = &self.style(e).layout;
                 let scroll = self.input(e).map_or(0., |i| i.scroll);
-                let top = (size[1] - layout.line_height) / 2.;
+                let top = (size[1] - layout.line()) / 2.;
                 // The caret can be directly at the edge.
                 let left = (layout.padding[0] - 2.).max(0.);
                 let right = size[0] - (layout.padding[2] - 2.).max(0.);
@@ -558,6 +560,10 @@ impl Tree {
             self.scene.start_write(at);
             self.scene.data.push(caret);
             self.scene.finish_write(at + 1);
+        }
+        // What was written completely has them already.
+        for e in std::mem::take(&mut self.scene.grown) {
+            self.write_samples(e);
         }
         self.scene.writes.retain(|w| !w.data.is_empty());
         #[cfg(debug_assertions)]
@@ -919,6 +925,27 @@ impl Tree {
         (room.capacity > 0).then_some(room.at + room.capacity)
     }
 
+    fn write_samples(&mut self, e: u32) {
+        let room = self.rooms[e as usize];
+        // What is not in the scene is written when it enters.
+        if !self.has(e, flag::WRITTEN) {
+            return;
+        }
+        let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
+            return;
+        };
+        drawing.write_samples(|slot, entries| {
+            if !entries.is_empty() {
+                self.scene.start_write(room.at + slot);
+                self.scene.data.extend_from_slice(entries);
+                let end = room.at + slot + entries.len() as u32;
+                self.scene.finish_write(end);
+            }
+        });
+        if let Some(place) = self.drawing_mut(e) {
+            *place = drawing;
+        }
+    }
     /// Appends the instances of an element without its content.
     fn write_element(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
         let i = e as usize;
@@ -1016,6 +1043,19 @@ impl Tree {
             });
             return;
         }
+        if head.kind == Kind::Canvas {
+            let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
+                return;
+            };
+            let Spot { space, raster, .. } = self.start_of(self.spaces_of(e)[1]);
+            let scene = &mut self.scene;
+            let (glyphs, data) = (&mut scene.glyphs, &mut scene.data);
+            self.shaped += drawing.write(text, space, raster, first, glyphs, data);
+            if let Some(place) = self.drawing_mut(e) {
+                *place = drawing;
+            }
+            return;
+        }
         let words = &self.texts[i];
         if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {
             return;
@@ -1033,14 +1073,30 @@ impl Tree {
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
-        let got = text.glyphs(words.as_str(), &layout.text(), fit, raster, &mut glyphs);
+        let (words, font) = (words.as_str(), layout.text());
+        // A button without an alignment moves all lines of its text together.
+        let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
+        let got = match aligned {
+            true => {
+                let share = Align::share(layout.align);
+                text.aligned_glyphs(words, &font, room, share, raster, &mut glyphs)
+            }
+            false => text.glyphs(words, &font, fit, raster, &mut glyphs),
+        };
         let mut at = [
             spot.at[0] + layout.padding[0],
             spot.at[1] + layout.padding[1],
         ];
+        if !aligned && (layout.align > 1 || head.kind == Kind::Button) {
+            // Zero means that the kind decides.
+            let share = match layout.align {
+                0 => 0.5,
+                align => Align::share(align),
+            };
+            at[0] += ((room - got[0]) * share).max(0.);
+        }
         if head.kind == Kind::Button {
             let height = size[1] - layout.padding[1] - layout.padding[3];
-            at[0] += ((room - got[0]) / 2.).max(0.);
             at[1] += (height - got[1]) / 2.;
         }
         let [x, y] = at.map(snap);

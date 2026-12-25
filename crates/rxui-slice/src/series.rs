@@ -1,0 +1,249 @@
+//! Samples that a canvas draws as a line.
+use crate::{
+    follow::{Follow, Followed, count_set, request_sweep},
+    scene::{GAP, Instance},
+};
+use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
+
+/// The most samples that a series can keep. The GPU looks at all samples in and next to a pixel,
+/// so many more would take it too long.
+const MOST: usize = 1 << 20;
+
+struct Ring {
+    values: Vec<f32>,
+    size: usize,
+    /// The number of samples ever added. The next one goes to this place modulo the size.
+    end: u64,
+    /// Samples before this one are gone.
+    start: u64,
+    /// The first sample after the last `clear`.
+    origin: u64,
+}
+struct Inner {
+    follow: Follow,
+    ring: RefCell<Ring>,
+}
+impl Followed for Inner {
+    fn follow(&self) -> &Follow {
+        &self.follow
+    }
+}
+
+/// The last samples of something that is measured at equal steps.
+///
+/// A clone is another handle to the same samples. [`Canvas::series`](crate::Canvas::series) draws
+/// them, and follows them without running the closure of the canvas again.
+///
+/// Drawing takes time in proportion to the samples in a column of pixels. With far more samples
+/// than pixels, add the smallest and the largest of several samples instead of all.
+#[derive(Clone)]
+pub struct Series(Rc<Inner>);
+impl fmt::Debug for Series {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Series").field(&self.samples()).finish()
+    }
+}
+impl PartialEq for Series {
+    /// Whether both are handles to the same samples.
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Series {
+    /// Makes an empty series that keeps the last `size` samples.
+    ///
+    /// # Panics
+    /// If `size` is less than 2 or more than 1,048,576.
+    pub fn new(size: usize) -> Self {
+        assert!(
+            (2..=MOST).contains(&size),
+            "a series keeps from 2 to {MOST} samples, not {size}"
+        );
+        Self(Rc::new(Inner {
+            follow: Follow::new(),
+            ring: RefCell::new(Ring {
+                values: Vec::new(),
+                size,
+                end: 0,
+                start: 0,
+                origin: 0,
+            }),
+        }))
+    }
+    /// Adds a sample. If the series is full, the oldest one goes. A sample that is not a finite
+    /// number, or not below 1e30, leaves a gap in the line.
+    pub fn push(&self, sample: f32) {
+        self.extend([sample]);
+    }
+    /// Adds samples in this order.
+    ///
+    /// # Panics
+    /// If the iterator uses this series.
+    pub fn extend(&self, samples: impl IntoIterator<Item = f32>) {
+        {
+            let ring = &mut *self.0.ring.borrow_mut();
+            for sample in samples {
+                let is_sample = sample.is_finite() && sample < GAP;
+                let sample = if is_sample { sample } else { f32::MAX };
+                let at = (ring.end % ring.size as u64) as usize;
+                match ring.values.get_mut(at) {
+                    Some(old) => *old = sample,
+                    None => ring.values.push(sample),
+                }
+                ring.end += 1;
+            }
+            ring.start = ring.start.max(ring.end.saturating_sub(ring.size as u64));
+        }
+        self.changed();
+    }
+    /// Removes all samples. The next one still gets the next number.
+    pub fn clear(&self) {
+        {
+            let ring = &mut *self.0.ring.borrow_mut();
+            (ring.start, ring.origin) = (ring.end, ring.end);
+        }
+        self.changed();
+    }
+    fn changed(&self) {
+        count_set();
+        self.0.follow.changed();
+    }
+    /// How many samples it keeps at most.
+    pub fn size(&self) -> usize {
+        self.0.ring.borrow().size
+    }
+    /// The numbers of the samples that it has. The first sample ever has the number 0. A binding
+    /// or a part that calls this runs again for each sample.
+    pub fn samples(&self) -> Range<u64> {
+        self.follow();
+        let ring = self.0.ring.borrow();
+        ring.start..ring.end
+    }
+    /// The sample with a number, unless it is gone or a gap. It follows like
+    /// [`Self::samples`].
+    pub fn get(&self, number: u64) -> Option<f32> {
+        self.follow();
+        self.0.ring.borrow().get(number)
+    }
+    /// The smallest and the largest sample, for example for the scale of a chart. It reads all
+    /// samples, and follows like [`Self::samples`].
+    pub fn range(&self) -> Option<[f32; 2]> {
+        self.follow();
+        let ring = self.0.ring.borrow();
+        let all = (ring.start..ring.end).filter_map(|n| ring.get(n));
+        all.fold(None, |range: Option<[f32; 2]>, v| {
+            let [low, high] = range.unwrap_or([v; 2]);
+            Some([low.min(v), high.max(v)])
+        })
+    }
+    pub(crate) fn follow(&self) {
+        if self.0.follow.read() {
+            request_sweep(self.0.clone());
+        }
+    }
+
+    /// The samples without following them.
+    pub(crate) fn known(&self) -> Range<u64> {
+        let ring = self.0.ring.borrow();
+        ring.start..ring.end
+    }
+    /// The first sample after the last [`Self::clear`].
+    pub(crate) fn origin(&self) -> u64 {
+        self.0.ring.borrow().origin
+    }
+    /// The entry of the scene with the state of the ring. `lead` is the place of the oldest
+    /// sample on its line.
+    pub(crate) fn head(&self, lead: f32) -> Instance {
+        let ring = self.0.ring.borrow();
+        let first = ring.start % ring.size as u64;
+        Instance::data(&[
+            ring.size as f32,
+            first as f32,
+            (ring.end - ring.start) as f32,
+            lead,
+        ])
+    }
+    /// How many entries the ring has.
+    pub(crate) fn entries(&self) -> usize {
+        self.size().div_ceil(Instance::DATA)
+    }
+    /// Appends some entries of the ring.
+    pub(crate) fn write(&self, entries: Range<usize>, out: &mut Vec<Instance>) {
+        let ring = self.0.ring.borrow();
+        for entry in entries {
+            let start = (entry * Instance::DATA).min(ring.values.len());
+            let end = (start + Instance::DATA).min(ring.values.len());
+            out.push(Instance::data(&ring.values[start..end]));
+        }
+    }
+    /// The entries with samples that were added after the sample `end` came.
+    pub(crate) fn entries_since(&self, end: u64) -> [Range<usize>; 2] {
+        let ring = self.0.ring.borrow();
+        let size = ring.size as u64;
+        if ring.end == end {
+            return [0..0, 0..0];
+        }
+        let all = 0..ring.size.div_ceil(Instance::DATA);
+        if ring.end - end >= size {
+            return [all, 0..0];
+        }
+        let entry = |n: u64| (n % size) as usize / Instance::DATA;
+        let (first, last) = (entry(end), entry(ring.end - 1));
+        match end % size <= (ring.end - 1) % size {
+            true => [first..last + 1, 0..0],
+            // It went over the end of the ring.
+            false if first <= last => [all, 0..0],
+            false => [0..last + 1, first..all.end],
+        }
+    }
+}
+impl Ring {
+    fn get(&self, number: u64) -> Option<f32> {
+        let value = (self.start..self.end)
+            .contains(&number)
+            .then(|| self.values[(number % self.size as u64) as usize]);
+        value.filter(|v| *v < GAP)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_series_keeps_the_last_samples() {
+        let series = Series::new(30);
+        assert_eq!(series.range(), None);
+        series.extend((0..100).map(|v| v as f32));
+        series.push(f32::NAN);
+        assert_eq!(series.samples(), 71..101);
+        assert_eq!(series.range(), Some([71., 99.]));
+        assert_eq!((series.get(70), series.get(71)), (None, Some(71.)));
+        assert_eq!(series.get(100), None);
+        series.clear();
+        assert_eq!((series.samples(), series.range()), (101..101, None));
+    }
+    /// The entries that are written have all samples that are new.
+    #[test]
+    fn new_samples_change_their_entries() {
+        for size in [2, 11, 30, 33, 100] {
+            for start in 0..size as u64 * 2 {
+                for count in 0..size as u64 + 3 {
+                    let series = Series::new(size);
+                    series.extend((0..start).map(|v| v as f32));
+                    let mut entries = Vec::new();
+                    series.write(0..series.entries(), &mut entries);
+                    series.extend((start..start + count).map(|v| v as f32));
+                    for part in series.entries_since(start) {
+                        let mut new = Vec::new();
+                        series.write(part.clone(), &mut new);
+                        entries[part].copy_from_slice(&new);
+                    }
+                    let mut all = Vec::new();
+                    series.write(0..series.entries(), &mut all);
+                    assert_eq!(entries, all, "{size} {start} {count}");
+                }
+            }
+        }
+    }
+}

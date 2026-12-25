@@ -54,8 +54,9 @@ function instrument({ adapter }) {
 
 const FIRST = 25, SECOND = 65, BUTTON = 105, LIST = 200;
 class Check {
-  constructor(page) {
+  constructor(page, backend) {
     this.page = page;
+    this.backend = backend;
   }
   run(f, argument) {
     return this.page.evaluate(f, argument);
@@ -78,6 +79,17 @@ class Check {
       const state = JSON.stringify(await this.run(() => page.state()));
       if (state === expected) return;
       if (Date.now() > end) throw new Error(`expected ${expected}, got ${state}`);
+      await this.pause(20);
+    }
+  }
+  /** Collects what the view `native` hears until it heard `last`. */
+  async hears(last) {
+    const heard = [];
+    const end = Date.now() + 3000;
+    for (;;) {
+      heard.push(...await this.run(() => page.log()));
+      if (heard.includes(last)) return heard;
+      if (Date.now() > end) throw new Error(`no ${last} in ${JSON.stringify(heard)}`);
       await this.pause(20);
     }
   }
@@ -305,6 +317,77 @@ const cases = [
     await t.press("a");
     await t.expect("first", "second", 0);
   }],
+  ["messages arrive, also without frames", async (t) => {
+    await t.run(() => page.send(1));
+    await t.expect("first", "second", 1);
+    // A hidden page gets no frames.
+    await t.run(() => { window.requestAnimationFrame = () => 1; });
+    await t.run(() => page.send(60_000));
+    await t.expect("first", "second", 60_001);
+    await t.run(() => page.send(2));
+    await t.expect("first", "second", 60_003);
+  }],
+  ["a canvas shows its shapes", async (t) => {
+    // In pixels: rectangle, line, arc, polygon, polyline and series.
+    const places = [[40, 40], [140, 40], [240, 60], [50, 130], [140, 130], [250, 130]];
+    const drawn = (await t.colors(...places.map((p) => p.map((v) => v * 2))))
+      .map(([red]) => red > 200);
+    // WebGL2 leaves out the shapes with a list of points.
+    const has = t.backend !== "webgl2";
+    equal("shapes", drawn, [true, true, true, has, has, has]);
+  }, { view: "shapes" }],
+  ["keys and buttons are released when the page loses the focus", async (t) => {
+    await t.click(LIST);
+    equal("events", await t.hears("up Primary"), ["Focus(true)", "down Primary", "up Primary"]);
+    await t.page.keyboard.down("a");
+    await t.page.keyboard.down("ShiftLeft");
+    await t.page.mouse.down();
+    await t.hears("down Primary");
+    await t.run(() => document.getElementById("after").focus());
+    equal("events", await t.hears("Focus(false)"),
+      ["key ShiftLeft false", "key Char('A') false", "up Primary", "Focus(false)"]);
+    await t.page.keyboard.up("ShiftLeft");
+    await t.page.keyboard.up("a");
+    await t.move(LIST + 10);
+    await t.page.mouse.up();
+    await t.pause(100);
+    equal("later events", await t.run(() => page.log()), []);
+    await t.click(LIST);
+    equal("events", await t.hears("up Primary"), ["Focus(true)", "down Primary", "up Primary"]);
+  }, { view: "native" }],
+  ["the pointer lock", async (t) => {
+    await t.click(LIST);
+    await t.hears("up Primary");
+    await t.press("l");
+    await t.hears("Lock(Locked)");
+    equal("pointer", await t.run(() => document.getElementById("rxui").style.cursor), "none");
+    await t.move(LIST + 7, 45);
+    await t.hears("motion [5.0, 7.0]");
+    await t.press("u");
+    await t.hears("Lock(Off)");
+    equal("pointer", await t.run(() => document.getElementById("rxui").style.cursor), "");
+    equal("lock", await t.run(() => document.pointerLockElement), null);
+    // The browser or the user ends it.
+    await t.press("l");
+    await t.hears("Lock(Locked)");
+    await t.page.keyboard.down("a");
+    await t.run(() => document.exitPointerLock());
+    const heard = await t.hears("Lock(Off)");
+    equal("last events", heard.slice(-2), ["key Char('A') false", "Lock(Off)"]);
+    await t.page.keyboard.up("a");
+  }, { view: "native" }],
+  ["fullscreen", async (t) => {
+    await t.click(LIST);
+    await t.press("f");
+    await t.hears("Fullscreen(true)");
+    equal("element", await t.run(() => document.fullscreenElement?.id), "rxui");
+    await t.press("f");
+    await t.hears("Fullscreen(false)");
+    await t.press("f");
+    await t.hears("Fullscreen(true)");
+    await t.run(() => document.exitFullscreen());
+    await t.hears("Fullscreen(false)");
+  }, { view: "native" }],
   ["a lost device comes back", async (t) => {
     await t.drawsAfter("the loss", () => t.run(() => seen.devices[0].destroy()));
     await t.pause(300);
@@ -349,11 +432,11 @@ try {
           if (message.type() === "error") errors.push(message.text());
         });
         await page.addInitScript(instrument, { adapter: backend === "webgpu" });
-        await page.goto(`${origin}/?view=form${gpu}${options.query ?? ""}`);
+        await page.goto(`${origin}/?view=${options.view ?? "form"}${gpu}${options.query ?? ""}`);
         await page.waitForFunction(() => window.page && seen.frames > 0, null,
           { polling: 20, timeout: 10_000 });
         equal("backend", await page.evaluate(() => page.drawn), gpu ? "gpu" : "cpu");
-        await steps(new Check(page));
+        await steps(new Check(page, backend));
         if (errors.length) throw new Error(`errors in the console: ${errors.join("; ")}`);
         console.log(`ok    ${backend}: ${name}`);
       } catch (error) {

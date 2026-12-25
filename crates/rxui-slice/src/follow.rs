@@ -3,10 +3,12 @@
 //! While a binding runs, each value that it reads notes it as a [`Follower`]. A change of the
 //! value puts its followers into the queue of their window. A follower whose birth number does
 //! not match any more belongs to something that is gone, and is ignored.
+use crate::{entity::is_updating, react, record::Site};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
     collections::BTreeSet,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::{Rc, Weak},
 };
 
@@ -15,9 +17,9 @@ use std::{
 pub(crate) struct Follower {
     /// Index of the element, or of the derived value.
     pub element: u32,
-    /// Number of the binding, or [`SCOPE`] or [`SELECTION`].
+    /// Number of the binding, or [`SCOPE`], [`SELECTION`] or [`CONDITION`].
     pub binding: u16,
-    /// Number of the window, or [`DERIVED`].
+    /// Number of the window, or [`DERIVED`] or [`REACTIONS`].
     pub window: u16,
     /// A number that is used once per thread. Zero means nobody.
     pub birth: u32,
@@ -34,8 +36,14 @@ impl Follower {
 pub(crate) const SCOPE: u16 = u16::MAX;
 /// The binding number of a list whose rows read the selection.
 pub(crate) const SELECTION: u16 = u16::MAX - 1;
+/// The binding number of the condition of a part.
+pub(crate) const CONDITION: u16 = u16::MAX - 2;
 /// The window number of derived values.
 const DERIVED: u16 = 0;
+/// The window number of the handlers of [`crate::Cx::on_change`].
+pub(crate) const REACTIONS: u16 = 1;
+/// Windows count from this number.
+const FIRST_WINDOW: usize = 2;
 
 /// What is running now, for reads of values.
 struct Current {
@@ -69,14 +77,18 @@ thread_local! {
     static DERIVES: RefCell<Vec<DeriveEntry>> = const { RefCell::new(Vec::new()) };
     static FREE_DERIVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static DERIVING: Cell<bool> = const { Cell::new(false) };
+    /// Derived values that need an entity which was being updated.
+    static LATER: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
 }
 
+#[inline]
 fn next(cell: &'static std::thread::LocalKey<Cell<u32>>) -> u32 {
     let n = cell.get();
     // Zero is reserved, and numbers may repeat only after 4 billion of them.
     cell.set(n.checked_add(1).unwrap_or(1));
     n
 }
+#[inline]
 pub(crate) fn new_birth() -> u32 {
     next(&NEXT_BIRTH)
 }
@@ -116,6 +128,7 @@ pub(crate) enum Track {
 }
 
 /// Runs `f` as the binding `me`. The former state comes back even if `f` panics.
+#[inline]
 pub(crate) fn run<R>(
     me: Follower,
     list: Follower,
@@ -347,6 +360,8 @@ pub(crate) fn sweep(window: u16, live: impl Fn(Follower) -> bool) {
                 live(f)
             } else if f.window == DERIVED {
                 derive_is_live(f)
+            } else if f.window == REACTIONS {
+                react::is_live(f.birth)
             } else {
                 QUEUES.with_borrow(|q| q.get(f.window as usize).is_some_and(Option::is_some))
             }
@@ -354,12 +369,18 @@ pub(crate) fn sweep(window: u16, live: impl Fn(Follower) -> bool) {
     }
 }
 
-/// Reserves a queue and returns the number of the window.
-pub(crate) fn open_queue() -> u16 {
+/// Makes sure that the queues that belong to no window exist.
+pub(crate) fn prepare_queues() {
     QUEUES.with_borrow_mut(|queues| {
-        if queues.is_empty() {
+        while queues.len() < FIRST_WINDOW {
             queues.push(Some(Vec::new()));
         }
+    });
+}
+/// Reserves a queue and returns the number of the window.
+pub(crate) fn open_queue() -> u16 {
+    prepare_queues();
+    QUEUES.with_borrow_mut(|queues| {
         let free = queues.iter().position(Option::is_none);
         let at = free.unwrap_or_else(|| {
             queues.push(None);
@@ -372,15 +393,22 @@ pub(crate) fn open_queue() -> u16 {
 pub(crate) fn close_queue(window: u16) {
     QUEUES.with_borrow_mut(|q| q[window as usize] = None);
 }
-pub(crate) fn is_queued(window: u16) -> bool {
+fn is_filled(window: u16) -> bool {
     QUEUES.with_borrow(|q| {
-        let filled = |i: u16| {
-            q.get(i as usize)
-                .and_then(Option::as_ref)
-                .is_some_and(|q| !q.is_empty())
-        };
-        filled(window) || filled(DERIVED)
+        q.get(window as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|q| !q.is_empty())
     })
+}
+pub(crate) fn is_queued(window: u16) -> bool {
+    is_filled(window) || is_filled(DERIVED) || has_reactions() || has_later()
+}
+/// Whether handlers of [`crate::Cx::on_change`] have to run.
+pub(crate) fn has_reactions() -> bool {
+    is_filled(REACTIONS)
+}
+fn has_later() -> bool {
+    LATER.with_borrow(|l| !l.is_empty())
 }
 /// Moves the queue of a window into `out`, sorted and without duplicates.
 pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
@@ -408,6 +436,9 @@ struct DeriveEntry {
     birth: u32,
     level: u32,
     signature: u32,
+    /// Its sources changed, but it could not run yet.
+    is_late: bool,
+    site: Site,
     node: Option<Weak<dyn Derive>>,
 }
 /// The place of a derived value in the table. Dropping it frees the place.
@@ -424,12 +455,16 @@ impl Drop for DeriveSlot {
     }
 }
 impl DeriveSlot {
+    #[track_caller]
     pub fn new() -> Self {
+        let site = Site::here();
         DERIVES.with_borrow_mut(|d| {
             let entry = DeriveEntry {
                 birth: new_birth(),
                 level: 0,
                 signature: 0,
+                is_late: false,
+                site,
                 node: None,
             };
             match FREE_DERIVES.with_borrow_mut(Vec::pop) {
@@ -447,7 +482,19 @@ impl DeriveSlot {
     /// Brings derived values up to date and notes that the running one depends on this one.
     pub fn read(&self) {
         run_derives();
-        let level = DERIVES.with_borrow(|d| d[self.0 as usize].level);
+        let (level, late) = DERIVES.with_borrow(|d| {
+            let entry = &d[self.0 as usize];
+            (entry.level, entry.is_late.then_some(entry.site))
+        });
+        if cfg!(debug_assertions)
+            && let Some(site) = late
+        {
+            log::warn!(
+                "{site}: a derived value was read while an entity that it needs is updated, so it \
+                 still has its last result. Read it before or after the update, or derive it from \
+                 values"
+            );
+        }
         CURRENT.with(|c| c.level.set(c.level.get().max(level + 1)));
     }
     /// Runs the function of this derived value and notes what it reads.
@@ -474,6 +521,7 @@ impl DeriveSlot {
         DERIVES.with_borrow_mut(|d| {
             d[at].signature = reads.signature;
             d[at].level = reads.level;
+            d[at].is_late = false;
         });
         result
     }
@@ -484,15 +532,26 @@ fn derive_is_live(f: Follower) -> bool {
             .is_some_and(|e| e.birth == f.birth)
     })
 }
+/// Ends the running function of a derived value, which runs again after the update.
+struct Late;
+/// Leaves the function of a derived value, because it needs an entity that is being updated. Does
+/// nothing if a derived value is not running, or if it has no result yet.
+#[cold]
+pub(crate) fn leave_derive() {
+    if DERIVING.get() {
+        // Not a panic for the application, so no message shows.
+        resume_unwind(Box::new(Late));
+    }
+}
 /// Runs derived values whose sources changed, those that others depend on first.
 pub(crate) fn run_derives() {
-    let waiting = QUEUES.with_borrow(|q| {
-        q.first()
-            .and_then(Option::as_ref)
-            .is_some_and(|q| !q.is_empty())
-    });
-    if !waiting || DERIVING.replace(true) {
+    let later = has_later() && !is_updating();
+    if !(later || is_filled(DERIVED)) || DERIVING.replace(true) {
         return;
+    }
+    if later {
+        let later = LATER.take();
+        QUEUES.with_borrow_mut(|q| q[DERIVED as usize].get_or_insert_default().extend(later));
     }
     struct Done;
     impl Drop for Done {
@@ -522,16 +581,23 @@ pub(crate) fn run_derives() {
             live.then(|| entry.node.as_ref().and_then(Weak::upgrade))
                 .flatten()
         });
-        if let Some(node) = node {
-            node.run();
+        if let Some(node) = node
+            && let Err(panic) = catch_unwind(AssertUnwindSafe(|| node.run()))
+        {
+            if !panic.is::<Late>() {
+                // The next change of a source runs it again.
+                let site = DERIVES.with_borrow(|d| d[at as usize].site);
+                log::error!("{site}: a derived value panicked, so it keeps its last result");
+                continue;
+            }
+            DERIVES.with_borrow_mut(|d| d[at as usize].is_late = true);
+            let me = Follower {
+                element: at,
+                binding: 0,
+                window: DERIVED,
+                birth,
+            };
+            LATER.with_borrow_mut(|l| l.push(me));
         }
     }
-}
-/// Makes sure that the queue of derived values exists before the first window opens.
-pub(crate) fn prepare_derives() {
-    QUEUES.with_borrow_mut(|q| {
-        if q.is_empty() {
-            q.push(Some(Vec::new()));
-        }
-    });
 }

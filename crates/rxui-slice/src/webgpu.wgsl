@@ -23,11 +23,20 @@ const BOX = 1u;
 const SHADOW = 2u;
 const GLYPH = 3u;
 const COLOR_GLYPH = 4u;
+const LINE = 5u;
+const ARC = 6u;
+const PATH = 7u;
+const SERIES = 8u;
+// Numbers of an instance, and those that belong to the shape before it.
+const WORDS = 12u;
+const DATA = 11u;
+const GAP = 1e30;
 
 @group(0) @binding(0) var<uniform> frame: Uniforms;
 // Bindings 1 and 2 are the tables, which `space_at` and `color_at` read. They are in
 // `webgpu_buffers.wgsl`, or in `webgpu_textures.wgsl` for WebGL2, which has no storage buffers.
 @group(0) @binding(3) var linear_sampler: sampler;
+// Binding 4 has the instances again, for the points of a path or series. `number_at` reads it.
 // Coverage and color glyphs, or brightness and color of a video.
 @group(1) @binding(0) var first: texture_2d<f32>;
 @group(1) @binding(1) var second: texture_2d<f32>;
@@ -66,7 +75,10 @@ fn fitted(r: vec4f, size: vec2f) -> vec4f {
 
 struct Fragment {
     @builtin(position) position: vec4f,
-    @location(0) local: vec2f,  // From the center of a box, or in a glyph texture.
+    // From the center of a box or arc, from the left top of another shape, or in a glyph
+    // texture.
+    @location(0) local: vec2f,
+    // For the shapes of a canvas, the pixels per unit, and the radius or the index.
     @location(1) @interpolate(flat) half_size: vec2f,
     @location(2) @interpolate(flat) radii: vec4f,
     @location(3) @interpolate(flat) color: vec4f,
@@ -76,12 +88,14 @@ struct Fragment {
 };
 
 @vertex fn instance_vertex(@builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) index: u32,
     @location(0) rect: vec4f, @location(1) shape: vec4f, @location(2) paints: vec2u,
     @location(3) border: f32, @location(4) space_kind: u32) -> Fragment {
     var out: Fragment;
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
-    if kind == 0u || kind > COLOR_GLYPH || space_index >= frame.spaces { return out; }
+    if kind == 0u || kind > SERIES || space_index >= frame.spaces { return out; }
+    if kind >= PATH && !HAS_NUMBERS { return out; }
     let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let pixels = space.scale * frame.scale;
@@ -89,6 +103,30 @@ struct Fragment {
     out.kind = kind;
     out.color = paint_color(paints.x);
     out.color.a *= space.opacity;
+    if kind >= LINE {
+        let half_size = rect.zw * 0.5 * pixels;
+        if any(half_size <= vec2f(0.0)) { return out; }
+        // A series ends at its area.
+        let extent = half_size + select(1.0, 0.0, kind == SERIES);
+        let center = low + half_size;
+        let point = clipped(center + (corner * 2.0 - 1.0) * extent, space.clip);
+        out.position = clip_position(point);
+        out.local = (point - select(low, center, kind == ARC)) / pixels;
+        out.half_size = vec2f(pixels, f32(index));
+        out.radii = shape;
+        out.border = border;
+        if kind == ARC {
+            out.half_size.y = (rect.z - abs(border)) * 0.5;
+            let end = select(vec2f(cos(shape.y), sin(shape.y)), vec2f(-1.0, 0.0),
+                shape.y >= 3.1415925);
+            out.radii = vec4f(cos(shape.x), sin(shape.x), end);
+        }
+        if kind == PATH && border > 0.0 {
+            out.border_color = paint_color(paints.y);
+            out.border_color.a *= space.opacity;
+        }
+        return out;
+    }
     if kind >= GLYPH {
         var size = rect.zw * pixels;
         // An image with one texel per pixel belongs on whole pixels. Half a pixel goes down.
@@ -173,7 +211,117 @@ fn premultiplied(color: vec4f, coverage: f32) -> vec4f {
     return vec4f(color.rgb * alpha, alpha);
 }
 
+// The shapes of a canvas. Distances are in units of the canvas until they become a coverage.
+fn number(index: u32, n: u32) -> f32 {
+    return number_at((index + 1u + n / DATA) * WORDS + n % DATA);
+}
+// Share of a pixel inside a line, from the distance to its middle. All in pixels.
+fn line_coverage(distance: f32, width: f32) -> f32 {
+    return saturate(0.5 + width * 0.5 - distance) - saturate(0.5 - width * 0.5 - distance);
+}
+fn squared_distance(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+    let d = b - a;
+    let q = p - a;
+    let e = q - d * saturate(dot(q, d) / max(dot(d, d), 1e-12));
+    return dot(e, e);
+}
+fn segment_coverage(p: vec2f, a: vec2f, b: vec2f, width: f32, pixels: f32) -> f32 {
+    if width >= 0.0 {
+        return line_coverage(sqrt(squared_distance(p, a, b)) * pixels, width * pixels);
+    }
+    let size = length(b - a);
+    let u = (b - a) / max(size, 1e-6);
+    let q = p - a;
+    let along = dot(q, u);
+    let inside = saturate((size - along) * pixels + 0.5) - saturate(-along * pixels + 0.5);
+    return inside * line_coverage(abs(q.x * u.y - q.y * u.x) * pixels, -width * pixels);
+}
+// `turn` has the directions of the middle and, seen from there, of the end.
+fn arc_coverage(p: vec2f, radius: f32, turn: vec4f, width: f32, pixels: f32) -> f32 {
+    let q = vec2f(dot(p, turn.xy), abs(turn.x * p.y - turn.y * p.x));
+    let end = turn.zw;
+    // Negative before the end.
+    let beyond = end.x * q.y - end.y * q.x;
+    let ring = abs(length(p) - radius);
+    if width >= 0.0 {
+        let distance = select(length(q - end * radius), ring, beyond <= 0.0);
+        return line_coverage(distance * pixels, width * pixels);
+    }
+    var inside = select(0.0, 1.0, beyond <= 0.0);
+    if dot(end, q) > 0.0 { inside = saturate(0.5 - beyond * pixels); }
+    return inside * line_coverage(ring * pixels, -width * pixels);
+}
+// The cover of the fill and of the line.
+fn path_coverage(p: vec2f, index: u32, count: u32, closed: bool, width: f32, pixels: f32)
+    -> vec2f {
+    var nearest = 1e30;
+    // Each edge separates inside and outside, so no edge shows in the middle of a shape.
+    var is_inside = false;
+    let last = count - 1u;
+    var a = vec2f(number(index, last * 2u), number(index, last * 2u + 1u));
+    for (var i = 0u; i < count; i += 1u) {
+        let b = vec2f(number(index, i * 2u), number(index, i * 2u + 1u));
+        if i > 0u || closed {
+            nearest = min(nearest, squared_distance(p, a, b));
+            if (a.y <= p.y) != (b.y <= p.y)
+                && a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) < p.x {
+                is_inside = !is_inside;
+            }
+        }
+        a = b;
+    }
+    let distance = sqrt(nearest) * pixels;
+    let inside = select(-distance, distance, is_inside);
+    return vec2f(select(0.0, saturate(0.5 + inside), closed),
+        line_coverage(distance, width * pixels));
+}
+// `scale` has the start of the line, the step, the value at the top and the height of 1.
+fn series_point(index: u32, i: u32, scale: vec4f) -> vec3f {
+    let ring = vec2u(u32(number(index, 0u)), u32(number(index, 1u)));
+    let value = number(index, DATA + (ring.y + i) % ring.x);
+    let y = clamp((scale.z - value) * scale.w, -1e4, 1e4);
+    return vec3f(scale.x + (number(index, 3u) + f32(i)) * scale.y, y, value);
+}
+fn series_coverage(p: vec2f, index: u32, scale: vec4f, width: f32, pixels: f32) -> f32 {
+    let last = number(index, 2u) - 1.0;
+    let reach = width * 0.5 + 0.5 / pixels;
+    let lead = number(index, 3u);
+    let first = clamp(floor((p.x - reach - scale.x) / scale.y) - lead, 0.0, max(last, 0.0));
+    let end = clamp(ceil((p.x + reach - scale.x) / scale.y) - lead, 0.0, max(last, 0.0));
+    var nearest = 1e30;
+    var a = series_point(index, u32(first), scale);
+    for (var i = u32(first) + 1u; i <= u32(end); i += 1u) {
+        let b = series_point(index, i, scale);
+        if a.z < GAP && b.z < GAP {
+            nearest = min(nearest, squared_distance(p, a.xy, b.xy));
+        }
+        a = b;
+    }
+    return line_coverage(sqrt(nearest) * pixels, width * pixels);
+}
+fn canvas_color(in: Fragment) -> vec4f {
+    let pixels = in.half_size.x;
+    let index = u32(in.half_size.y);
+    if in.kind == LINE {
+        return premultiplied(in.color,
+            segment_coverage(in.local, in.radii.xy, in.radii.zw, in.border, pixels));
+    }
+    if in.kind == ARC {
+        return premultiplied(in.color,
+            arc_coverage(in.local, in.half_size.y, in.radii, in.border, pixels));
+    }
+    if in.kind == SERIES {
+        return premultiplied(in.color,
+            series_coverage(in.local, index, in.radii, in.border, pixels));
+    }
+    let cover =
+        path_coverage(in.local, index, u32(in.radii.x), in.radii.y > 0.0, in.border, pixels);
+    let line = premultiplied(in.border_color, cover.y);
+    return line + premultiplied(in.color, cover.x) * (1.0 - line.a);
+}
+
 @fragment fn instance_fragment(in: Fragment) -> @location(0) vec4f {
+    if in.kind >= LINE { return canvas_color(in); }
     if in.kind == GLYPH {
         return premultiplied(in.color, textureSampleLevel(first, linear_sampler, in.local, 0.0).r);
     }

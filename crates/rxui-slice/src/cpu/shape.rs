@@ -40,6 +40,10 @@ pub(super) fn kind(instance: &Instance) -> Kind {
         2 => Kind::Shadow,
         3 => Kind::Glyph,
         4 => Kind::ColorGlyph,
+        5 => Kind::Line,
+        6 => Kind::Arc,
+        7 => Kind::Path,
+        8 => Kind::Series,
         _ => Kind::Empty,
     }
 }
@@ -47,7 +51,7 @@ pub(super) const fn space(instance: &Instance) -> usize {
     (instance.space_kind & 0xff_ffff) as usize
 }
 /// The first pixel whose center is not before an edge.
-fn pixel(edge: f32) -> f32 {
+pub(super) fn pixel(edge: f32) -> f32 {
     (edge - 0.5).ceil()
 }
 /// An edge after adding a place to an offset. The sum is not exact far down in a list, so one

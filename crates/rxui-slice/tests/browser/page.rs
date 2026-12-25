@@ -1,7 +1,10 @@
 //! The page of the browser check and of the measurements in a browser: views, and functions that
 //! tell the scripts their state. `check.mjs` builds, serves and drives it.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-use rxui_slice::{ElementRef, ListValue, Ui, Value, View, scene::Paint};
+use rxui_slice::{
+    Canvas, ElementRef, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View, scene::Paint,
+};
+use std::{cell::RefCell, rc::Rc};
 
 /// Two inputs, a button and a list.
 struct Form {
@@ -62,20 +65,82 @@ impl View for Rows {
     }
 }
 
+/// One of each kind of shape. The check looks at the middle of them.
+struct Shapes(Series);
+impl View for Shapes {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this, c: &mut Canvas| {
+            let color = Paint::rgba(255, 0, 0, 255);
+            let thick = Stroke::new(20., color);
+            c.rect([20., 20., 40., 40.], 0., color);
+            c.line([100., 40.], [180., 40.], thick);
+            c.arc([240., 40.], 20., 0. ..3., thick);
+            c.polygon(
+                &[[20., 100.], [80., 100.], [80., 160.], [20., 160.]],
+                color,
+                None,
+            );
+            c.polyline(&[[100., 130.], [140., 130.], [180., 130.]], thick);
+            let plot = Plot::new([200., 100., 100., 60.], 0. ..2.);
+            c.series(&this.0, &plot, thick);
+        });
+    }
+}
+
+/// Writes down what the window tells. The keys L, U and F lock and unlock the pointer and change
+/// fullscreen.
+struct Native(Rc<RefCell<Vec<String>>>);
+impl Native {
+    fn log(&self, text: String) {
+        self.0.borrow_mut().push(text);
+    }
+}
+impl View for Native {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.stack()
+            .width(400.)
+            .height(300.)
+            .background(Paint::rgba(14, 22, 34, 255))
+            .on_raw_key(|this, e, cx| {
+                this.log(format!("key {:?} {}", e.code, e.pressed));
+                let Some(window) = cx.window().filter(|_| e.pressed) else {
+                    return;
+                };
+                match e.code {
+                    KeyCode::Char('L') => window.lock_pointer(),
+                    KeyCode::Char('U') => window.unlock_pointer(),
+                    KeyCode::Char('F') => window.set_fullscreen(!window.is_fullscreen()),
+                    _ => {}
+                }
+            })
+            .on_window(|this, change, _| this.log(format!("{change:?}")))
+            .on_motion(|this, e, _| this.log(format!("motion {:?}", e.delta)))
+            .on_pointer_down(|this, e, _| {
+                this.log(format!("down {:?}", e.button.expect("a press has one")))
+            })
+            .on_pointer_up(|this, e, _| {
+                this.log(format!("up {:?}", e.button.expect("a release has one")))
+            })
+            .show(|_| {});
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use super::{Form, Grid, Rows};
+    use super::{Form, Grid, Native, Rows, Shapes};
     use rxui_slice::{
-        ElementRef, Entity, ListValue, Value,
+        ElementRef, Entity, ListValue, Sender, Series, Value,
         web::{Rendering, WebApp, WebCanvas, WebError, log_panics},
     };
-    use std::cell::RefCell;
+    use std::{cell::RefCell, rc::Rc};
     use wasm_bindgen::{JsError, prelude::wasm_bindgen};
 
     thread_local! {
         static APP: RefCell<Option<WebApp>> = const { RefCell::new(None) };
         static FORM: RefCell<Option<[Value<String>; 2]>> = const { RefCell::new(None) };
         static CLICKS: Value<u32> = Value::new(0);
+        static LOG: Rc<RefCell<Vec<String>>> = Rc::default();
+        static SENDER: RefCell<Option<Sender<u32>>> = const { RefCell::new(None) };
         static LABELS: RefCell<Vec<Value<String>>> = const { RefCell::new(Vec::new()) };
     }
     fn rows() -> ListValue<String> {
@@ -104,6 +169,16 @@ mod page {
                 canvas.mount(|| Entity::new(Grid(cells))).await
             }
             "list" => canvas.mount(|| Entity::new(Rows(rows()))).await,
+            "shapes" => {
+                let series = Series::new(16);
+                (0..16).for_each(|_| series.push(1.));
+                canvas.mount(|| Entity::new(Shapes(series))).await
+            }
+            "native" => {
+                canvas
+                    .mount(|| Entity::new(Native(LOG.with(Rc::clone))))
+                    .await
+            }
             _ => {
                 let [first, second] = ["first", "second"].map(|text| Value::new(text.to_owned()));
                 FORM.set(Some([first.clone(), second.clone()]));
@@ -114,7 +189,12 @@ mod page {
                     rows: rows(),
                     list: ElementRef::default(),
                 };
-                canvas.mount(|| Entity::new(form)).await
+                let form = Entity::new(form);
+                let sender = form.update(|_, cx| {
+                    cx.sender(|form: &mut Form, n, _| form.clicks.update(|clicks| *clicks += n))
+                });
+                SENDER.set(Some(sender));
+                canvas.mount(|| form).await
             }
         };
         let app = app?;
@@ -135,6 +215,20 @@ mod page {
         });
         state.push(CLICKS.with(Value::get).to_string());
         state
+    }
+    /// What the view `native` heard since the last call.
+    #[wasm_bindgen]
+    pub fn log() -> Vec<String> {
+        LOG.with(|log| log.take())
+    }
+    /// Sends messages that each add one click.
+    #[wasm_bindgen]
+    pub fn send(count: u32) {
+        SENDER.with_borrow(|sender| {
+            for _ in 0..count {
+                sender.as_ref().map(|sender| sender.send(1).is_ok());
+            }
+        });
     }
     /// Changes the first text from outside of the view.
     #[wasm_bindgen]

@@ -153,15 +153,17 @@ impl Tree {
             Kind::Input => {
                 self.heads[i].flags |= flag::STEADY;
                 let padding = style.padding[1] + style.padding[3];
-                let natural = [INPUT_WIDTH, style.line_height + padding];
+                let natural = [INPUT_WIDTH, style.line() + padding];
                 let exact = Self::exact(&style, limit);
                 [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
             }
             Kind::Row => self.line(text, e, 0, &style, limit),
-            Kind::Column | Kind::Scroll | Kind::Popup => self.line(text, e, 1, &style, limit),
+            Kind::Column | Kind::Scroll | Kind::Popup | Kind::Dialog => {
+                self.line(text, e, 1, &style, limit)
+            }
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
-            Kind::Stack | Kind::Sized | Kind::Spacer | Kind::Video => {
+            Kind::Stack | Kind::Sized | Kind::Spacer | Kind::Video | Kind::Canvas => {
                 self.stack(text, e, &style, limit)
             }
             // Its popups are laid out and placed when everything else is finished.
@@ -195,7 +197,7 @@ impl Tree {
         if old != size && kind == Kind::Input {
             self.touch_input(e, false);
         }
-        if matches!(kind, Kind::Sized | Kind::List) && (is_new || old != size) {
+        if matches!(kind, Kind::Sized | Kind::List | Kind::Canvas) && (is_new || old != size) {
             self.resized.push(e);
         }
         size
@@ -222,7 +224,7 @@ impl Tree {
         };
         let room = (exact[0].unwrap_or(most) - padding[0]).max(0.);
         let wraps = style.wrap != 0 && room.is_finite();
-        let mut content = [0., style.line_height];
+        let mut content = [0., style.line()];
         if wraps || exact[0].is_none() {
             let fit = match wraps {
                 true => Fit::Wrap(room),

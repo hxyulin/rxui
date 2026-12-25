@@ -1,17 +1,19 @@
 //! Tests of the core with a fake text engine and a fake backend.
+pub(crate) use crate::test_ui::FixedText as FakeText;
 use crate::{
     Entity, FrameCounts, View, Window,
-    scene::{Draw, Frame, GlyphUpload, Instance, Kind as Shape, Paint, Space},
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    scene::{Draw, Frame, Instance, Kind as Shape, Paint, Space},
     tree::{Kind, LAYER, NONE, ROOT},
 };
 use std::cell::RefCell;
 
+mod canvas;
 mod cases;
 #[path = "../examples/shared/controls.rs"]
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]
 mod dashboard;
+mod dialogs;
 mod disabled;
 mod edits;
 mod input;
@@ -21,74 +23,10 @@ mod lists;
 mod page;
 mod popups;
 mod random;
+mod reactions;
+mod traps;
 mod updates;
-
-/// Each character is half as wide as the font size. Lines break between any two characters.
-#[derive(Default)]
-pub(crate) struct FakeText {
-    pub generation: u32,
-}
-impl TextEngine for FakeText {
-    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2] {
-        self.glyphs(text, style, fit, 1., &mut Vec::new())
-    }
-    fn glyphs(
-        &mut self,
-        text: &str,
-        style: &TextStyle,
-        fit: Fit,
-        _: f32,
-        out: &mut Vec<Glyph>,
-    ) -> [f32; 2] {
-        let advance = style.size / 2.;
-        let count = text.chars().count();
-        let (most, wraps) = match fit {
-            Fit::Line => (count, false),
-            Fit::Wrap(width) => ((width / advance) as usize, true),
-            Fit::Ellipsis(width) => ((width / advance) as usize, false),
-        };
-        let most = most.max(1);
-        let cut = !wraps && count > most;
-        for (i, c) in text.chars().enumerate() {
-            let (line, column) = if wraps { (i / most, i % most) } else { (0, i) };
-            if cut && i >= most {
-                break;
-            }
-            let c = if cut && i == most - 1 { '…' } else { c };
-            if c != ' ' {
-                out.push(Glyph {
-                    rect: [
-                        column as f32 * advance,
-                        line as f32 * style.line_height,
-                        advance,
-                        style.line_height,
-                    ],
-                    texels: [c as u32 as f32, 0., 1., 1.],
-                    kind: Shape::Glyph,
-                });
-            }
-        }
-        let lines = if wraps {
-            count.div_ceil(most).max(1)
-        } else {
-            1
-        };
-        [
-            count.min(most) as f32 * advance,
-            lines as f32 * style.line_height,
-        ]
-    }
-    fn texture_size(&self) -> u32 {
-        1
-    }
-    fn take_uploads(&mut self) -> Vec<GlyphUpload> {
-        Vec::new()
-    }
-    fn upload_again(&mut self) {}
-    fn generation(&self) -> u32 {
-        self.generation
-    }
-}
+mod variants;
 
 /// Keeps what a backend keeps, and checks each frame.
 #[derive(Default)]

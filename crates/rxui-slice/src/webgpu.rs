@@ -83,6 +83,18 @@ struct Video {
     size: [u32; 2],
     planes: [wgpu::Texture; 2],
     group: wgpu::BindGroup,
+    /// What keeps the planes if somebody else owns them.
+    keep: Option<Keep>,
+}
+/// What keeps the memory of a picture that somebody else owns.
+#[derive(Clone)]
+struct Keep(
+    #[expect(dead_code, reason = "only here to be dropped")] Arc<dyn std::any::Any + Send + Sync>,
+);
+impl std::fmt::Debug for Keep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Keep")
+    }
 }
 /// What wgpu reports outside of calls.
 #[derive(Debug, Default)]
@@ -175,6 +187,8 @@ pub struct WebGpu {
     /// In place of a texture that has no content yet.
     blank: wgpu::Texture,
     videos: FxHashMap<VideoId, Video>,
+    /// Frames that have not ended and read the memory of somebody else.
+    lent: Arc<AtomicU32>,
 }
 
 impl WebGpu {
@@ -245,18 +259,22 @@ impl WebGpu {
             false => buffer(binding, vertex, storage),
             true => texture(binding, vertex, false),
         };
+        let mut scene = vec![
+            buffer(0, vertex, wgpu::BufferBindingType::Uniform),
+            table(1),
+            table(2),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: fragment,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+        if !has_table_textures {
+            scene.push(buffer(4, fragment, storage));
+        }
         let layouts = [
-            layout(&[
-                buffer(0, vertex, wgpu::BufferBindingType::Uniform),
-                table(1),
-                table(2),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ]),
+            layout(&scene),
             layout(&[texture(0, fragment, true), texture(1, fragment, true)]),
         ];
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -282,6 +300,7 @@ impl WebGpu {
             glyph_group: None,
             blank: create_texture(device, wgpu::TextureFormat::R8Unorm, [1, 1]),
             videos: FxHashMap::default(),
+            lent: Arc::default(),
             device: device.clone(),
             queue: queue.clone(),
         }
@@ -420,11 +439,11 @@ impl WebGpu {
         if scene.instances.is_none() || size < needed {
             // Room for half as much again, as in the Metal backend.
             let room = (size / 2 * 3).next_multiple_of(INSTANCE);
-            let buffer = create_buffer(
-                &self.device,
-                needed.max(room),
-                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
-            );
+            let mut usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC;
+            if !self.has_table_textures {
+                usage |= wgpu::BufferUsages::STORAGE;
+            }
+            let buffer = create_buffer(&self.device, needed.max(room), usage);
             if let Some(old) = &scene.instances {
                 // The writes of this frame go into the new buffer, so the copy has to be
                 // submitted before them.
@@ -433,6 +452,7 @@ impl WebGpu {
                 self.queue.submit([encoder.finish()]);
             }
             scene.instances = Some(buffer);
+            scene.tables = None;
         }
         let buffer = scene.instances.as_ref().expect("created above");
         // Neighboring writes become one, because each costs wgpu a copy command.
@@ -507,19 +527,27 @@ impl WebGpu {
             counts.bytes += bytes.len() as u64;
         }
         if scene.tables.is_none()
-            && let (Some(uniforms), Some(spaces), Some(colors)) =
-                (&scene.uniforms, &scene.spaces, &scene.colors)
+            && let (Some(uniforms), Some(spaces), Some(colors), Some(instances)) = (
+                &scene.uniforms,
+                &scene.spaces,
+                &scene.colors,
+                &scene.instances,
+            )
         {
             let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            let entries = [
+                entry(0, uniforms.as_entire_binding()),
+                entry(1, spaces.resource()),
+                entry(2, colors.resource()),
+                entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
+                entry(4, instances.as_entire_binding()),
+            ];
+            // WebGL2 cannot read the instances again.
+            let count = entries.len() - usize::from(self.has_table_textures);
             scene.tables = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("RXUI tables"),
                 layout: &self.layouts[0],
-                entries: &[
-                    entry(0, uniforms.as_entire_binding()),
-                    entry(1, spaces.resource()),
-                    entry(2, colors.resource()),
-                    entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
-                ],
+                entries: &entries[..count],
             }));
         }
     }
@@ -646,9 +674,51 @@ impl WebGpu {
         self.queue.submit([encoder.finish()]);
         scene.running.fetch_add(1, Ordering::Relaxed);
         let running = scene.running.clone();
+        let keeps: Vec<Keep> = (frame.draws.iter())
+            .filter_map(|draw| match draw {
+                Draw::Video { video, .. } => self.videos.get(video)?.keep.clone(),
+                Draw::Instances(_) => None,
+            })
+            .collect();
+        let lent = (!keeps.is_empty()).then(|| {
+            self.lent.fetch_add(1, Ordering::Relaxed);
+            self.lent.clone()
+        });
         self.queue.on_submitted_work_done(move || {
             running.fetch_sub(1, Ordering::Relaxed);
+            drop(keeps);
+            if let Some(lent) = lent {
+                lent.fetch_sub(1, Ordering::Relaxed);
+            }
         });
+    }
+    /// Shows a picture that somebody else owns, without a copy. `keep` is dropped after the last
+    /// frame that reads it.
+    #[cfg(all(target_os = "linux", feature = "window"))]
+    pub(crate) fn set_video_textures(
+        &mut self,
+        video: VideoId,
+        size: [u32; 2],
+        planes: [wgpu::Texture; 2],
+        keep: Arc<dyn std::any::Any + Send + Sync>,
+    ) {
+        let group = bind_textures(&self.device, &self.layouts[1], planes.each_ref());
+        let picture = Video {
+            size,
+            planes,
+            group,
+            keep: Some(Keep(keep)),
+        };
+        self.videos.insert(video, picture);
+    }
+    /// Lets go of the memory of others that only ended frames read.
+    #[cfg(all(target_os = "linux", feature = "window"))]
+    pub(crate) fn free_finished(&mut self) {
+        if self.lent.load(Ordering::Relaxed) > 0
+            && let Err(error) = self.device.poll(wgpu::PollType::Poll)
+        {
+            report(&self.reports, WebGpuError::Gpu(error.to_string()));
+        }
     }
 }
 
@@ -695,7 +765,7 @@ impl Backend for WebGpu {
         if self
             .videos
             .get(&video)
-            .is_none_or(|v| v.size != picture.size)
+            .is_none_or(|v| v.size != picture.size || v.keep.is_some())
         {
             let planes = [
                 (wgpu::TextureFormat::R8Unorm, [width, height]),
@@ -710,6 +780,7 @@ impl Backend for WebGpu {
                     size,
                     planes,
                     group,
+                    keep: None,
                 },
             );
         }

@@ -87,8 +87,8 @@ impl Dashboard {
                 };
                 ui.block()
                     .width(step.max(2.))
-                    .height(self.line.map(move |line| ends(line).1))
-                    .offset(self.line.map(move |line| [i as f32 * step, ends(line).0]))
+                    .bind_height(move |this| this.line.with(|line| ends(line).1))
+                    .bind_offset(move |this| [i as f32 * step, this.line.with(|line| ends(line).0)])
                     .background(BLUE);
             }
             // Above the lines.
@@ -164,14 +164,14 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                 ui.text(move |_, out| out.number(number.get(), 1))
                     .fill_width()
                     .font_size(24.)
-                    .line_height(30.)
+                    .line_height(1.25)
                     .weight(600)
                     .tabular();
                 ui.row().gap(2.).height(32.).align(Align::End).show(|ui| {
                     for i in 0..24 {
                         ui.block()
                             .fill_width()
-                            .height(card.bars.map(move |bars| bars[i] * 32.))
+                            .height(card.bars.derive(move |bars| bars[i] * 32.))
                             .radius(1.)
                             .background(BLUE);
                     }
@@ -217,7 +217,7 @@ impl View for Dashboard {
                 ui.row().gap(8.).align(Align::Center).show(|ui| {
                     ui.label("Overview")
                         .font_size(20.)
-                        .line_height(28.)
+                        .line_height(1.4)
                         .weight(700);
                     ui.spacer();
                     for name in ["Refresh", "Share", "Export", "Range", "Filter", "Settings"] {
@@ -243,9 +243,10 @@ impl View for Dashboard {
                         ui.stack()
                             .paddings([12., 4., 12., 4.])
                             .radius(6.)
-                            .background(
-                                self.tab.map(move |tab| if *tab == i { BLUE } else { CARD }),
-                            )
+                            .bind_background(move |this| match this.tab.get() == i {
+                                true => BLUE,
+                                false => CARD,
+                            })
                             .on_click(move |this, _| this.tab.set(i))
                             .show(|ui| {
                                 ui.label(name);

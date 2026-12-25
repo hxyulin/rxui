@@ -282,6 +282,28 @@ impl TextEngine for Engine {
         let pen = Pen {
             scale: raster_scale,
             out,
+            aligned: None,
+        };
+        self.lay_out(text, style, fit, Some(pen))
+    }
+    fn aligned_glyphs(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        width: f32,
+        share: f32,
+        raster_scale: f32,
+        out: &mut Vec<Glyph>,
+    ) -> [f32; 2] {
+        // The sum of a text and its padding is rounded.
+        let fit = Fit::Wrap(width + 0.01);
+        if !usable(style) || !raster_scale.is_finite() || raster_scale <= 0. {
+            return self.measure(text, style, fit);
+        }
+        let pen = Pen {
+            scale: raster_scale,
+            out,
+            aligned: Some((width, share)),
         };
         self.lay_out(text, style, fit, Some(pen))
     }

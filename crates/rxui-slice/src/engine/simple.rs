@@ -396,7 +396,7 @@ impl Run<'_> {
         let ascent = (style.size * self.face.ascent).max(0.);
         let descent = (style.size * self.face.descent).max(0.);
         let baseline = (style.line_height - (ascent + descent)) / 2. + ascent;
-        let mut x = 0.;
+        let mut x = pen.start_of_line(self.width(style.size));
         for glyph in self.glyphs {
             let position = [x + style.size * glyph.offset, baseline];
             images.draw(fonts, face, glyph.id, position, pen);

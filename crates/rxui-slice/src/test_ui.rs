@@ -1,0 +1,672 @@
+//! A window without a screen, for the tests of applications.
+use crate::{
+    Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, View, Window,
+    edit::Press,
+    focus::Key,
+    scene::{GlyphUpload, Kind as Shape, Paint},
+    source::hash,
+    text::{Fit, Glyph, TextEngine, TextStyle},
+    tree::{Kind, LAYER, NONE, ROOT},
+};
+use std::{fmt, hash::Hash, time::Duration};
+
+/// Frames after one action, before [`TestUi::settle`] gives up.
+const MOST_FRAMES: usize = 32;
+
+/// Text without fonts, so that tests give the same sizes everywhere.
+///
+/// Each character is half as wide as the font size. Lines break between any two characters.
+#[derive(Clone, Debug, Default)]
+pub struct FixedText {
+    pub(crate) generation: u32,
+}
+impl FixedText {
+    /// Lays text out, with a part of the free room of each line at its left.
+    fn lay_out(
+        text: &str,
+        style: &TextStyle,
+        fit: Fit,
+        share: f32,
+        out: &mut Vec<Glyph>,
+    ) -> [f32; 2] {
+        let advance = style.size / 2.;
+        let count = text.chars().count();
+        let (most, wraps) = match fit {
+            Fit::Line => (count, false),
+            Fit::Wrap(width) => ((width / advance) as usize, true),
+            Fit::Ellipsis(width) => ((width / advance) as usize, false),
+        };
+        let most = most.max(1);
+        let cut = !wraps && count > most;
+        for (i, c) in text.chars().enumerate() {
+            let (line, column) = if wraps { (i / most, i % most) } else { (0, i) };
+            if cut && i >= most {
+                break;
+            }
+            let c = if cut && i == most - 1 { '…' } else { c };
+            let left = match fit {
+                Fit::Wrap(width) if share > 0. => {
+                    let length = (count - line * most).min(most);
+                    ((width - length as f32 * advance) * share).max(0.).round()
+                }
+                _ => 0.,
+            };
+            if c != ' ' {
+                out.push(Glyph {
+                    rect: [
+                        left + column as f32 * advance,
+                        line as f32 * style.line_height,
+                        advance,
+                        style.line_height,
+                    ],
+                    // The tests of this crate read the character here.
+                    texels: [c as u32 as f32, 0., 1., 1.],
+                    kind: Shape::Glyph,
+                });
+            }
+        }
+        let lines = if wraps {
+            count.div_ceil(most).max(1)
+        } else {
+            1
+        };
+        [
+            count.min(most) as f32 * advance,
+            lines as f32 * style.line_height,
+        ]
+    }
+}
+impl TextEngine for FixedText {
+    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2] {
+        Self::lay_out(text, style, fit, 0., &mut Vec::new())
+    }
+    fn glyphs(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        fit: Fit,
+        _: f32,
+        out: &mut Vec<Glyph>,
+    ) -> [f32; 2] {
+        Self::lay_out(text, style, fit, 0., out)
+    }
+    fn aligned_glyphs(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        width: f32,
+        share: f32,
+        _: f32,
+        out: &mut Vec<Glyph>,
+    ) -> [f32; 2] {
+        Self::lay_out(text, style, Fit::Wrap(width), share, out)
+    }
+    fn texture_size(&self) -> u32 {
+        1
+    }
+    fn take_uploads(&mut self) -> Vec<GlyphUpload> {
+        Vec::new()
+    }
+    fn upload_again(&mut self) {}
+    fn generation(&self) -> u32 {
+        self.generation
+    }
+}
+
+/// What an element is for its user, as far as [`TestUi`] tells elements apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Role {
+    /// Text that is only shown.
+    Label,
+    /// A button.
+    Button,
+    /// A text input.
+    Input,
+    /// Rows of `ui.list`.
+    List,
+    /// The content of a popup.
+    Popup,
+    /// A dialog with the backdrop around its content.
+    Dialog,
+    /// Any other element, such as a row or an area that scrolls.
+    Container,
+}
+impl Role {
+    fn of(kind: Kind) -> Self {
+        match kind {
+            Kind::Label => Self::Label,
+            Kind::Button => Self::Button,
+            Kind::Input => Self::Input,
+            Kind::List => Self::List,
+            Kind::Popup => Self::Popup,
+            Kind::Dialog => Self::Dialog,
+            _ => Self::Container,
+        }
+    }
+}
+
+/// Which element a test means.
+///
+/// A text means the element that shows exactly this text. A [`Role`] and a pair such as
+/// `(Role::Button, "Save")` work too.
+#[derive(Clone, Default)]
+pub struct Find {
+    text: Option<String>,
+    is_part: bool,
+    role: Option<Role>,
+    key: Option<u64>,
+    reference: Option<ElementRef>,
+    inside: Option<Box<Find>>,
+    nth: Option<usize>,
+}
+impl Find {
+    /// The element with this whole text. An empty input also has the text of its placeholder.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: Some(text.into()),
+            ..Self::default()
+        }
+    }
+    /// An element whose text contains this one.
+    pub fn containing(text: impl Into<String>) -> Self {
+        Self {
+            is_part: true,
+            ..Self::text(text)
+        }
+    }
+    /// An element with this role.
+    pub fn role(role: Role) -> Self {
+        Self {
+            role: Some(role),
+            ..Self::default()
+        }
+    }
+    /// The element that got this key from [`Element::key`](crate::Element::key). Numbers need the
+    /// type that they have there.
+    pub fn key(key: impl Hash) -> Self {
+        Self {
+            key: Some(hash(key)),
+            ..Self::default()
+        }
+    }
+    /// The element that got this reference.
+    pub fn reference(reference: &ElementRef) -> Self {
+        Self {
+            reference: Some(reference.clone()),
+            ..Self::default()
+        }
+    }
+    /// Only inside of another element. The content of a popup is inside of the elements around
+    /// the place where the popup is written.
+    #[must_use]
+    pub fn inside(mut self, other: impl Into<Self>) -> Self {
+        self.inside = Some(Box::new(other.into()));
+        self
+    }
+    /// The one with this number of those that fit, from zero in the order of drawing.
+    #[must_use]
+    pub fn nth(mut self, n: usize) -> Self {
+        self.nth = Some(n);
+        self
+    }
+}
+impl fmt::Debug for Find {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.role {
+            Some(role) => write!(f, "{role:?}")?,
+            None => f.write_str("element")?,
+        }
+        if let Some(text) = &self.text {
+            let how = if self.is_part { "containing " } else { "" };
+            write!(f, " {how}{text:?}")?;
+        }
+        if self.key.is_some() {
+            f.write_str(" with the key")?;
+        }
+        if self.reference.is_some() {
+            f.write_str(" with the reference")?;
+        }
+        if let Some(n) = self.nth {
+            write!(f, " number {n}")?;
+        }
+        match &self.inside {
+            Some(other) => write!(f, " inside of {other:?}"),
+            None => Ok(()),
+        }
+    }
+}
+impl From<&str> for Find {
+    fn from(text: &str) -> Self {
+        Self::text(text)
+    }
+}
+impl From<&String> for Find {
+    fn from(text: &String) -> Self {
+        Self::text(text)
+    }
+}
+impl From<Role> for Find {
+    fn from(role: Role) -> Self {
+        Self::role(role)
+    }
+}
+impl From<(Role, &str)> for Find {
+    fn from((role, text): (Role, &str)) -> Self {
+        Self {
+            role: Some(role),
+            ..Self::text(text)
+        }
+    }
+}
+impl From<&ElementRef> for Find {
+    fn from(reference: &ElementRef) -> Self {
+        Self::reference(reference)
+    }
+}
+
+/// How an element was when a test found it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TestElement {
+    /// Its own text, without an ellipsis where it is cut. Empty for a container.
+    pub text: String,
+    /// What an input shows while it is empty.
+    pub placeholder: String,
+    /// What it is.
+    pub role: Role,
+    /// Left, top, width and height in logical pixels of the window.
+    pub rect: [f32; 4],
+    /// The part of [`Self::rect`] that no area around it cuts off. Something can still be above.
+    pub visible: [f32; 4],
+    /// Product of its opacity and those around it. What is disabled is paler.
+    pub opacity: f32,
+    /// It, or something around it, is disabled.
+    pub is_disabled: bool,
+    /// It has the keyboard focus.
+    pub has_focus: bool,
+    /// The color of its text.
+    pub color: Paint,
+    /// The background while nothing points at it.
+    pub background: Paint,
+    /// The color of its border.
+    pub border_color: Paint,
+    /// Size of its text in logical pixels.
+    pub font_size: f32,
+}
+impl TestElement {
+    /// The middle of the visible part.
+    pub fn center(&self) -> [f32; 2] {
+        let [x, y, w, h] = self.visible;
+        [x + w / 2., y + h / 2.]
+    }
+}
+
+/// A view in a window without a screen, for tests.
+///
+/// It finds visible elements by what the user sees, and uses them with the pointer and the
+/// keyboard. Each action also runs the frames that follow from it. If a test finds no element or
+/// more than one, it panics with a list of what is there.
+///
+/// ```
+/// use rxui_slice::{Role, TestUi, Ui, Value, View};
+///
+/// struct Counter(Value<u32>);
+/// impl View for Counter {
+///     fn build(&self, ui: &mut Ui<'_, Self>) {
+///         ui.label(self.0.derive(|n| format!("{n} clicks")));
+///         ui.button("More").on_click(|this, _| this.0.update(|n| *n += 1));
+///     }
+/// }
+///
+/// let mut t = TestUi::new(Counter(Value::new(0)), [400., 300.]);
+/// t.click((Role::Button, "More"));
+/// assert!(t.has("1 clicks"));
+/// ```
+#[derive(Debug)]
+pub struct TestUi<V: 'static, E = FixedText> {
+    view: Entity<V>,
+    window: Window,
+    engine: E,
+    time: Duration,
+}
+impl<V: View> TestUi<V> {
+    /// Shows a view in a window of this size in logical pixels.
+    pub fn new(view: V, size: [f32; 2]) -> Self {
+        Self::of(&Entity::new(view), size)
+    }
+    /// Shows a view that something else has too, such as another window.
+    pub fn of(view: &Entity<V>, size: [f32; 2]) -> Self {
+        Self::with_engine(view, size, FixedText::default())
+    }
+}
+impl<V: View, E: TextEngine> TestUi<V, E> {
+    /// Uses other texts than [`FixedText`], such as an [`Engine`](crate::engine::Engine) with the
+    /// fonts of the application.
+    pub fn with_engine(view: &Entity<V>, size: [f32; 2], engine: E) -> Self {
+        let mut test = Self {
+            view: view.clone(),
+            window: Window::new(view, size, 1.),
+            engine,
+            time: Duration::ZERO,
+        };
+        test.settle();
+        test
+    }
+
+    /// Runs one frame, also if nothing changed. Tests of the cost of a change need it.
+    pub fn frame(&mut self) -> FrameCounts {
+        let counts = self.window.frame(&mut self.engine);
+        // A frame that no one takes is still waiting.
+        self.window.scene();
+        counts
+    }
+    /// Runs frames until nothing is left to do. Needed after a change outside of [`Self::update`].
+    ///
+    /// # Panics
+    /// If each of many frames asks for another one.
+    pub fn settle(&mut self) {
+        for _ in 0..MOST_FRAMES {
+            if !self.window.needs_frame() {
+                return;
+            }
+            self.frame();
+        }
+        panic!("the window still changes after {MOST_FRAMES} frames");
+    }
+    /// The view.
+    pub fn view(&self) -> &Entity<V> {
+        &self.view
+    }
+    /// Reads the view.
+    pub fn read<R>(&self, f: impl FnOnce(&V) -> R) -> R {
+        self.view.read(f)
+    }
+    /// Changes the view.
+    pub fn update<R>(&mut self, f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R) -> R {
+        let result = self.view.update(f);
+        self.settle();
+        result
+    }
+    /// The window, for what this type does not have. [`Self::settle`] shows the result.
+    pub fn window(&mut self) -> &mut Window {
+        &mut self.window
+    }
+    /// Lets time pass, for the caret and for double clicks.
+    pub fn advance(&mut self, by: Duration) {
+        self.time += by;
+        self.window.set_time(self.time);
+        self.settle();
+    }
+    /// Changes the size of the window.
+    pub fn resize(&mut self, size: [f32; 2]) {
+        self.window.resize(size, 1.);
+        self.settle();
+    }
+
+    /// The element that fits.
+    ///
+    /// # Panics
+    /// If it is not visible, or if several fit.
+    #[track_caller]
+    pub fn find(&self, what: impl Into<Find>) -> TestElement {
+        self.describe(self.one(&what.into()))
+    }
+    /// All visible elements that fit, in the order of drawing.
+    pub fn find_all(&self, what: impl Into<Find>) -> Vec<TestElement> {
+        let all = self.all(&what.into());
+        all.into_iter().map(|e| self.describe(e)).collect()
+    }
+    /// Whether an element that fits is visible.
+    pub fn has(&self, what: impl Into<Find>) -> bool {
+        !self.all(&what.into()).is_empty()
+    }
+    /// All visible texts in the order of drawing.
+    pub fn texts(&self) -> Vec<String> {
+        let all = self.visible().into_iter().map(|e| self.own_text(e));
+        all.filter(|t| !t.is_empty()).map(str::to_owned).collect()
+    }
+    /// The element with the keyboard focus, also if it is not visible.
+    pub fn focused(&self) -> Option<TestElement> {
+        self.window.focused().map(|e| self.describe(e))
+    }
+
+    /// Clicks in the middle of the visible part of an element. It is never the second click of a
+    /// double click.
+    ///
+    /// # Panics
+    /// As [`Self::find`], and if something else gets the click because it is above the element.
+    #[track_caller]
+    pub fn click(&mut self, what: impl Into<Find>) {
+        self.hover(what);
+        self.window.press = Press::default();
+        self.press_and_release();
+        self.settle();
+    }
+    /// Clicks twice in the middle of the visible part of an element, within a tenth of a second.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn double_click(&mut self, what: impl Into<Find>) {
+        self.click(what);
+        self.advance(Duration::from_millis(100));
+        self.press_and_release();
+        self.settle();
+    }
+    /// Clicks at a position in the window, whatever is there.
+    pub fn click_at(&mut self, position: [f32; 2]) {
+        self.window.pointer_moved(position);
+        self.settle();
+        self.window.press = Press::default();
+        self.press_and_release();
+        self.settle();
+    }
+    fn press_and_release(&mut self) {
+        self.window.pointer_pressed(PointerButton::Primary);
+        self.settle();
+        self.window.pointer_released(PointerButton::Primary);
+    }
+    /// Moves the pointer to the middle of the visible part of an element.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn hover(&mut self, what: impl Into<Find>) {
+        let what = what.into();
+        let e = self.one(&what);
+        let position = self.describe(e).center();
+        let tree = &self.window.tree;
+        let hit = tree.hit(position);
+        let mut at = hit.unwrap_or(NONE);
+        while at != e {
+            assert!(
+                at != NONE,
+                "the pointer does not reach {what:?} at {position:?}, but {}",
+                hit.map_or("nothing".into(), |e| self.line(e))
+            );
+            at = tree.links[at as usize].parent;
+        }
+        self.window.pointer_moved(position);
+        self.settle();
+    }
+    /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
+    /// something scrolled.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn scroll(&mut self, what: impl Into<Find>, delta: [f32; 2]) -> bool {
+        self.hover(what);
+        let moved = self.window.wheel(delta);
+        self.settle();
+        moved
+    }
+    /// Presses a key. Returns whether something used it.
+    pub fn key(&mut self, key: impl Into<KeyEvent>) -> bool {
+        let used = self.window.key_pressed(key);
+        self.settle();
+        used
+    }
+    /// Types a text into the input with the focus, one key after the other. Listeners get the
+    /// keys first, as from a keyboard.
+    ///
+    /// # Panics
+    /// If a letter goes nowhere, because no input has the focus.
+    #[track_caller]
+    pub fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = Key::Char(c.to_lowercase().next().unwrap_or(c));
+            let used = match c.is_uppercase() {
+                true => self.key(key.with_shift()),
+                false => self.key(key),
+            };
+            if !used {
+                let mut buffer = [0; 4];
+                assert!(
+                    self.window.text_committed(c.encode_utf8(&mut buffer)),
+                    "no input has the focus, so {c:?} of {text:?} goes nowhere"
+                );
+                self.settle();
+            }
+        }
+    }
+
+    /// Visible elements in the order of drawing.
+    fn visible(&self) -> Vec<u32> {
+        let tree = &self.window.tree;
+        let [w, h] = tree.scene.size;
+        let mut all = Vec::new();
+        for root in [ROOT, LAYER] {
+            self.collect(root, [0., 0., w, h], 1., &mut all);
+        }
+        all
+    }
+    fn collect(&self, e: u32, clip: [f32; 4], opacity: f32, all: &mut Vec<u32>) {
+        let tree = &self.window.tree;
+        let kind = tree.heads[e as usize].kind;
+        let look = &tree.style(e).look;
+        let opacity = opacity * look.shown_opacity();
+        if opacity <= 0. {
+            return;
+        }
+        let visible = overlap(tree.window_rect(e), clip);
+        if !matches!(kind, Kind::Group | Kind::Layer) && visible[2] > 0. && visible[3] > 0. {
+            all.push(e);
+        }
+        let cuts = look.clip != 0 || kind.has_space();
+        let clip = if cuts { visible } else { clip };
+        let mut child = tree.first_child(e);
+        while child != NONE {
+            self.collect(child, clip, opacity, all);
+            child = tree.next_child(child, e);
+        }
+    }
+    fn own_text(&self, e: u32) -> &str {
+        self.window.tree.texts[e as usize].as_str()
+    }
+    fn placeholder(&self, e: u32) -> &str {
+        let input = self.window.tree.input(e);
+        input.map_or("", |i| &i.spec.placeholder)
+    }
+    fn fits(&self, e: u32, what: &Find) -> bool {
+        let tree = &self.window.tree;
+        let has_text = |wanted: &String| {
+            let shown = match self.own_text(e) {
+                "" => self.placeholder(e),
+                text => text,
+            };
+            match what.is_part {
+                true => shown.contains(wanted.as_str()),
+                false => shown == wanted,
+            }
+        };
+        let is_inside = |other: &Find| {
+            let around = tree.path(e).into_iter().skip(1);
+            around.into_iter().any(|(e, _)| self.fits(e, other))
+        };
+        let named = |r: &ElementRef| r.place_in(tree.window).is_some_and(|place| place.0 == e);
+        what.role
+            .is_none_or(|r| r == Role::of(tree.heads[e as usize].kind))
+            && what.text.as_ref().is_none_or(has_text)
+            && what
+                .key
+                .is_none_or(|key| tree.extra(e).and_then(|x| x.key) == Some(key))
+            && what.reference.as_ref().is_none_or(named)
+            && what.inside.as_deref().is_none_or(is_inside)
+    }
+    fn all(&self, what: &Find) -> Vec<u32> {
+        let mut all = self.visible();
+        all.retain(|e| self.fits(*e, what));
+        match what.nth {
+            Some(n) => all.get(n).copied().into_iter().collect(),
+            None => all,
+        }
+    }
+    #[track_caller]
+    fn one(&self, what: &Find) -> u32 {
+        let list = |all: &[u32]| all.iter().map(|e| self.line(*e)).collect::<String>();
+        match self.all(what)[..] {
+            [e] => e,
+            [] => {
+                let mut all = self.visible();
+                all.retain(|e| {
+                    Role::of(self.window.tree.heads[*e as usize].kind) != Role::Container
+                });
+                panic!("no {what:?} is visible. There are:{}", list(&all))
+            }
+            ref several => panic!(
+                "{} elements fit {what:?}. `inside`, a role or `nth` choose one:{}",
+                several.len(),
+                list(several)
+            ),
+        }
+    }
+    /// One line about an element, for a message.
+    fn line(&self, e: u32) -> String {
+        let found = self.describe(e);
+        let text = match (&*found.text, &*found.placeholder) {
+            ("", placeholder) => placeholder,
+            (text, _) => text,
+        };
+        format!("\n  {:?} {text:?} at {:?}", found.role, found.rect)
+    }
+    fn describe(&self, e: u32) -> TestElement {
+        let tree = &self.window.tree;
+        let style = tree.style(e);
+        let rect = tree.window_rect(e);
+        let [w, h] = tree.scene.size;
+        let mut visible = overlap(rect, [0., 0., w, h]);
+        let mut opacity = style.look.shown_opacity();
+        let mut at = tree.links[e as usize].parent;
+        while at != NONE {
+            let look = &tree.style(at).look;
+            opacity *= look.shown_opacity();
+            if look.clip != 0 || tree.heads[at as usize].kind.has_space() {
+                visible = overlap(visible, tree.window_rect(at));
+            }
+            at = tree.links[at as usize].parent;
+        }
+        TestElement {
+            text: self.own_text(e).to_owned(),
+            placeholder: self.placeholder(e).to_owned(),
+            role: Role::of(tree.heads[e as usize].kind),
+            rect,
+            visible,
+            opacity,
+            is_disabled: tree.is_disabled(e),
+            has_focus: self.window.focused() == Some(e),
+            color: style.look.color,
+            background: style.look.background,
+            border_color: style.look.border_color,
+            font_size: style.layout.font_size,
+        }
+    }
+}
+
+/// The common part of two areas with left, top, width and height.
+fn overlap(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let [x, y] = [0, 1].map(|i| a[i].max(b[i]));
+    let [w, h] = [0, 1].map(|i| ((a[i] + a[i + 2]).min(b[i] + b[i + 2]) - [x, y][i]).max(0.));
+    [x, y, w, h]
+}

@@ -1,7 +1,8 @@
 # RXUI 0.3 in a browser
 
 Status: tried in the slice. `src/host/web` shows a view in a canvas, `examples/web_dashboard` and
-`examples/web_hud` are pages with it, and `tests/browser` checks and measures it.
+`examples/web_hud` are pages with it, and `tests/browser` checks and measures it. The measurements
+are from before the canvas, the dialogs, senders and reactions were merged.
 
 ```rust
 WebCanvas::new("app")
@@ -101,8 +102,9 @@ hint matters more than any other choice here.
 - WebGL2 has no storage buffers. If the device allows fewer than two in a shader stage, the spaces
   and colors lie in `Rgba32Float` textures, which the vertex shader reads with `textureLoad`. The
   instances stay a vertex buffer. The two ways differ in one small file of WGSL each.
-- A shader that reads the instances as storage does not work there. It has to get what it needs from
-  the vertex shader or from such a texture.
+- The fragment shader reads the points of paths and series from the instances as storage. WebGL2
+  cannot do that. So polygons, polylines and series of a canvas are left out there, without an
+  error. All other shapes are drawn. The CPU backend and WebGPU draw everything.
 - A WebGPU canvas has no sRGB format, only a view with one. WebGL2 has the format, but no views.
 - Adapter and device come asynchronously, so `mount` is asynchronous.
 - A canvas keeps its first kind of context. So the host asks for a WebGPU device before it takes the
@@ -118,6 +120,8 @@ after it. So the host is a set of listeners, and a frame is one `requestAnimatio
 | Part | Shared | Reason |
 | --- | --- | --- |
 | `Renderer`, `Canvas`, `AnyBackend` | Yes | They know no window system |
+| `Capture`: release of held input, pointer lock, fullscreen | Yes | It asks a trait for the system |
+| `Unseen`: messages without frames | Yes | It only needs a clock |
 | `Host`, `Shell`, `HostError`, `Report` | No | They contain winit |
 | Pointer and keys | No | They translate events of winit |
 | Pacing, surfaces | No | The browser paces, and one bitmap is enough |
@@ -135,7 +139,17 @@ canvas, and gives no clipboard events. 0.2 came to the same result.
 - **Resizing** draws inside of the `ResizeObserver`, before the browser shows the page. Otherwise it
   stretches the old picture for one frame.
 - **Pointer** events with capture. A finger that moves scrolls, unless an element captured the
-  pointer. A browser can cancel a pointer, so the core has `pointer_cancelled`.
+  pointer. If the browser cancels a pointer or a finger scrolls, each button that is down goes to
+  `pointer_cancelled`.
+- **Raw keys** count from their press in the canvas to their release. If the canvas or the page
+  loses the focus, all held keys and buttons are released. Browsers on a Mac do not tell the release
+  of a key while Command is held, so the release of Command releases the others too.
+- **Focus of the window** means that the canvas or its hidden field has the focus.
+- **Pointer lock and fullscreen** use the interfaces of the browser. It allows them only in answer
+  to a click or a key, so the host asks for them before the event ends. The lock is `Waiting`
+  until the browser tells the result. The user can end both with Escape, and the application hears
+  it.
+  Motion is what the browser gives as `movementX` and `movementY`, whose unit depends on it.
 - **Wheel.** The page scrolls if nothing in the canvas did. `wheel` returns true if a listener
   prevented it, or the page would scroll then.
 - **Clipboard.** The browser gives the text only in its own `copy`, `cut` and `paste` events. So the
@@ -144,13 +158,18 @@ canvas, and gives no clipboard events. 0.2 came to the same result.
 - **Tab** leaves the canvas at both ends. The core has `set_tab_leaves` and `focus_from_outside` for
   it. Tab stays inside of an open popup.
 - **Keys of a Mac.** One build runs on all systems, so Command or Control is a question at run time.
-  `Modifiers::command` and `word` are no longer `const` for it.
+  All places ask `has_mac_keys`, and `Modifiers::command` and `word` are no longer `const` for it.
 
 ## Threads and clocks
 
-The core needed one change, the wake described above.
+The core needed two changes: the wake described above, and a clock for senders.
 
-- It uses no system clock. The host gives it the time of the animation frame.
+- The clock of the standard library panics in a browser. `cx.sender` limits the time of its
+  handlers, and uses the clock of the page there. Without the feature `web`, it counts messages.
+- Messages wait for a frame as elsewhere. If none takes them for 50 ms, a timer handles them,
+  because a hidden page gets no frames. Browsers run the timers of a hidden page about once in a second or
+  later. Each time handles messages for 10 ms, so a flood can fill a sender there. The check stops
+  the frames of a visible page instead of hiding it.
 - `Value::writer` compiles and works. Without other threads, its lock is always free.
 - The CPU backend asks how many threads there are. A browser gives no answer, so it takes one.
 - Nothing in the core blocks. An application must not block either, because the page would stop.

@@ -4,6 +4,7 @@ use super::{
     area::{Area, Damage},
     light::{Ink, Light},
     shape::{Image, Place, Shape, kind, space},
+    stroke,
     video::{Picture, VideoPlace},
 };
 use crate::scene::{Draw, Frame, Instance, Kind, Space, VideoId};
@@ -178,6 +179,10 @@ impl CpuScene {
                 let image = Image::new(instance, place);
                 (image.area(), image.is_steady)
             }
+            // Its edges are between pixels, so it is drawn again at each other place.
+            kind @ (Kind::Line | Kind::Arc | Kind::Path | Kind::Series) => {
+                (stroke::area(instance, kind, place), by == [0; 2])
+            }
         };
         (area.and(place.clip), is_exact)
     }
@@ -271,6 +276,7 @@ impl CpuScene {
             // Neighbors are often near each other, as the glyphs of a text.
             let (mut gone, mut come) = (Area::NONE, Area::NONE);
             let mut gone_moves = false;
+            let mut numbers = Vec::new();
             for (i, new) in (write.at as usize..).zip(data) {
                 let old = self.instances[i];
                 let is_glyph = matches!(kind(new), Kind::Glyph | Kind::ColorGlyph);
@@ -279,6 +285,12 @@ impl CpuScene {
                     continue;
                 }
                 any = true;
+                if kind(new) == Kind::Empty && kind(&old) == Kind::Empty {
+                    // Unused, or numbers for the shape before it.
+                    self.instances[i] = *new;
+                    numbers.push((i, old));
+                    continue;
+                }
                 let area = self.area_of(new);
                 let before = std::mem::replace(&mut self.areas[i], area);
                 self.instances[i] = *new;
@@ -298,6 +310,7 @@ impl CpuScene {
                 damage.add(come);
                 self.update_chunks(write.at as usize..write.at as usize + data.len());
             }
+            self.change_numbers(&numbers, &mut damage);
         }
         if frame.spaces.is_some() {
             let changed: Vec<bool> = (0..old.len().max(self.places.len()))
@@ -335,6 +348,38 @@ impl CpuScene {
             }
         }
         (self.damage, self.shift) = (damage, shift);
+    }
+    /// Finds what differs because of numbers that follow a shape. If the shape itself changed,
+    /// it is in the damage already.
+    fn change_numbers(&self, numbers: &[(usize, Instance)], damage: &mut Damage) {
+        let mut owner = None;
+        let mut last = 0;
+        let mut changed = Area::NONE;
+        for (i, before) in numbers {
+            // Between two entries can be another shape.
+            let known = owner.filter(|_| *i == last + 1);
+            last = *i;
+            owner = known.or_else(|| {
+                (self.instances[..*i].iter()).rposition(|other| kind(other) != Kind::Empty)
+            });
+            let Some(at) = owner else { continue };
+            let areas = match kind(&self.instances[at]) {
+                Kind::Path => [self.areas[at], Area::NONE],
+                Kind::Series => {
+                    let place = &self.places[space(&self.instances[at])];
+                    stroke::changed_series(&self.instances, at, i - at, before, place)
+                        .map(|area| area.and(self.areas[at]))
+                }
+                _ => continue,
+            };
+            for area in areas {
+                if !is_near(changed, area) {
+                    damage.add(std::mem::take(&mut changed));
+                }
+                changed = changed.around(area);
+            }
+        }
+        damage.add(changed);
     }
     /// Whether moving pixels saves more than it costs. All that stays at its place in the area
     /// has to be drawn again, and the area of an element without a clip is the whole window.
