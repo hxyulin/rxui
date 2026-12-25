@@ -19,13 +19,13 @@
   </head>
   <body>
     <button id="outside">Outside</button>
-    <canvas id="rxui" tabindex="0"></canvas>
+    <canvas id="rxui" tabindex="0" role="img" aria-label="Demo"></canvas>
     <button id="after">After</button>
     <script type="module">
       import * as page from "./browser_check.js";
       await page.default();
       if (location.hash === "#focused") document.getElementById("rxui").focus();
-      await page.mount(location.hash === "#single");
+      await page.mount(location.hash.slice(1));
       window.page = page;
     </script>
   </body>

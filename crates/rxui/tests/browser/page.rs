@@ -4,6 +4,7 @@
 #[cfg(target_arch = "wasm32")]
 mod page {
     use rxui::{
+        Element,
         prelude::*,
         sleep,
         web::{WebApp, WebCanvas},
@@ -16,8 +17,7 @@ mod page {
     use wasm_bindgen::{JsCast, JsError, prelude::wasm_bindgen};
 
     struct Page {
-        /// Shows only the first input.
-        single: bool,
+        rows: Rows,
         first: String,
         second: String,
         keys: u32,
@@ -26,10 +26,147 @@ mod page {
         focus: FocusHandle,
         /// Whether the last build of the view had the dark theme.
         dark: Rc<Cell<bool>>,
+        controls: Controls,
+    }
+    #[derive(PartialEq)]
+    enum Rows {
+        All,
+        /// Only the first input.
+        Single,
+        /// What the accessibility cases look at.
+        Controls,
+        /// Standard controls with parts that depend on each other.
+        Parts,
+    }
+    #[derive(Default)]
+    struct Controls {
+        saves: u32,
+        wrap: bool,
+        volume: f32,
+        password: String,
+        links: u32,
+        /// Refuses new volumes.
+        locked: bool,
+        removed: bool,
+        reveal: bool,
+    }
+    impl Page {
+        fn controls(&self, cx: &mut ViewContext<'_, Self>) -> Element {
+            let controls = &self.controls;
+            let item = |index: usize| {
+                row()
+                    .key(index)
+                    .accessibility_role(SemanticRole::ListItem)
+                    .accessibility_position_in_set(index)
+                    .child(label(format!("Item {index}")))
+            };
+            column()
+                .fill_width()
+                .padding(10.)
+                .gap(4.)
+                .child(label("Settings").accessibility_role(SemanticRole::Heading))
+                .child(
+                    button("Save")
+                        .key("save")
+                        .accessibility_description("Writes the file")
+                        .accessibility_shortcut("Ctrl+S")
+                        .on_click(cx.listener(|page, _, _| page.controls.saves += 1)),
+                )
+                .child(
+                    label(format!("Saved {} times", controls.saves))
+                        .accessibility_live(LivePoliteness::Polite),
+                )
+                .child(
+                    checkbox(controls.wrap, "Wrap lines")
+                        .key("wrap")
+                        .on_change(cx.listener(|page, event: &ToggleEvent, _| {
+                            page.controls.wrap = event.checked;
+                        })),
+                )
+                .child(
+                    slider(controls.volume)
+                        .key("volume")
+                        .range(0., 10.)
+                        .step(1.)
+                        .accessibility_label("Volume")
+                        .on_change(cx.listener(|page, event: &SliderEvent, _| {
+                            if !page.controls.locked {
+                                page.controls.volume = event.value;
+                            }
+                        })),
+                )
+                .child(
+                    text_input(self.first.clone())
+                        .key("name")
+                        .accessibility_label("Name")
+                        .on_change(cx.listener(|page, event: &TextChangeEvent, _| {
+                            page.first = event.value.clone();
+                        })),
+                )
+                .child(
+                    text_input(controls.password.clone())
+                        .key("password")
+                        .password(!controls.reveal)
+                        .accessibility_label("Secret")
+                        .on_change(cx.listener(|page, event: &TextChangeEvent, _| {
+                            page.controls.password = event.value.clone();
+                        })),
+                )
+                .child(rich_text([
+                    span("Read the "),
+                    link(
+                        "manual",
+                        cx.listener(|page, _: &LinkEvent, _| page.controls.links += 1),
+                    ),
+                    span(" first."),
+                ]))
+                .children((!controls.removed).then(|| {
+                    button("Old")
+                        .key("old")
+                        .on_click(cx.listener(|page, _, _| page.controls.removed = true))
+                }))
+                .child(
+                    column()
+                        .key("items")
+                        .height(40.)
+                        .fill_width()
+                        .scroll_y()
+                        .accessibility_role(SemanticRole::List)
+                        .accessibility_label("Items")
+                        .accessibility_set_size(50)
+                        .children((0..20).map(item)),
+                )
+        }
+    }
+    impl Page {
+        fn parts(&self, cx: &mut ViewContext<'_, Self>) -> Element {
+            let undo = link("Undo", cx.listener(|_, _: &LinkEvent, _| {}));
+            column()
+                .fill_width()
+                .padding(10.)
+                .gap(4.)
+                .child(
+                    radio_group()
+                        .options(["Left", "Right"].map(|side| choice(side, side)))
+                        .selected("Left")
+                        .accessibility_label("Side"),
+                )
+                .child(
+                    rich_text([span("Saved. "), undo, span(" now")])
+                        .accessibility_role(SemanticRole::Status),
+                )
+                .child(disclosure(cx, "Details", label("More text")).expanded(true))
+        }
     }
     impl View for Page {
         fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
             self.dark.set(cx.theme() == Theme::dark());
+            if self.rows == Rows::Controls {
+                return self.controls(cx);
+            }
+            if self.rows == Rows::Parts {
+                return self.parts(cx);
+            }
             // The script clicks in the middle of these rows, which are 40 px apart.
             let column = column()
                 .fill_width()
@@ -45,7 +182,7 @@ mod page {
                             page.first = event.value.clone();
                         })),
                 );
-            if self.single {
+            if self.rows == Rows::Single {
                 return column;
             }
             column
@@ -123,13 +260,21 @@ mod page {
     }
 
     #[wasm_bindgen]
-    pub async fn mount(single: bool) -> Result<(), JsError> {
+    pub async fn mount(kind: &str) -> Result<(), JsError> {
         rxui::web::log_panics();
+        let rows = match kind {
+            "single" => Rows::Single,
+            "controls" => Rows::Controls,
+            "parts" => Rows::Parts,
+            _ => Rows::All,
+        };
         let app = WebCanvas::new("rxui")
+            .accessibility(kind != "silent")
             .font(include_bytes!("../fonts/SourceSans3-Regular.otf").as_slice())
             .mount(|cx| {
                 cx.new(|_| Page {
-                    single,
+                    rows,
+                    controls: Controls::default(),
                     first: "first text".into(),
                     second: "second".into(),
                     keys: 0,
@@ -163,6 +308,38 @@ mod page {
                 ]
             })?)
         })
+    }
+    #[wasm_bindgen]
+    pub fn unmount() {
+        APP.take();
+    }
+    /// Saves, wrapping, volume, password and followed links.
+    #[wasm_bindgen]
+    pub fn controls() -> Result<Vec<String>, JsError> {
+        update(|page, _| {
+            let c = &page.controls;
+            vec![
+                c.saves.to_string(),
+                c.wrap.to_string(),
+                c.volume.to_string(),
+                c.password.clone(),
+                c.links.to_string(),
+            ]
+        })
+    }
+    #[wasm_bindgen]
+    pub fn save() -> Result<(), JsError> {
+        update(|page, _| page.controls.saves += 1)
+    }
+    /// Shows the password as text, or hides it again.
+    #[wasm_bindgen]
+    pub fn reveal(shown: bool) -> Result<(), JsError> {
+        update(|page, _| page.controls.reveal = shown)
+    }
+    /// Lets the view refuse new volumes.
+    #[wasm_bindgen]
+    pub fn lock() -> Result<(), JsError> {
+        update(|page, _| page.controls.locked = true)
     }
     #[wasm_bindgen]
     pub fn leave_in_update() -> Result<(), JsError> {

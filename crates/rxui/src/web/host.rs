@@ -2,7 +2,9 @@
 use super::{
     Recovery, buffer_size, command_edit, composing, css_cursor,
     field::{Field, Holder, Mode, TextFocus},
-    logical_key, needs_geometry, next_wake, physical_key, pinch_delta, pointer_button, route_key,
+    logical_key,
+    mirror::{Mirror, MirrorError},
+    needs_geometry, next_wake, physical_key, pinch_delta, pointer_button, route_key,
     services::{Services, read_text},
     theme::Themes,
     wheel_delta,
@@ -11,8 +13,8 @@ use crate::tasks::{sleep, web::PageExecutor};
 use crate::{
     AppContext, ApplicationError, ColorScheme, CommandId, CommandStatus, EffectCycle, ElementId,
     Entity, InputResult, KeyEvent, Modifiers, PinchPhase, PointerButton, PointerButtons,
-    PointerEvent, Runtime, SpawnError, SystemPreferences, TextInputEvent, TextMeasure, Theme,
-    ThemeColor, Ui, UiError, UiPainter, View,
+    PointerEvent, Runtime, SemanticAction, SpawnError, SystemPreferences, TextInputEvent,
+    TextMeasure, Theme, ThemeColor, Ui, UiError, UiPainter, View,
 };
 use rxui_draw::{FrameError, GraphicsContext, RenderTarget, SurfaceOptions, wgpu};
 use std::{
@@ -24,9 +26,9 @@ use std::{
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
-    AddEventListenerOptions, ClipboardEvent, CssStyleDeclaration, Event, EventTarget,
-    HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver,
-    WebGl2RenderingContext, WebGlContextAttributes, WheelEvent, Window, console,
+    AddEventListenerOptions, ClipboardEvent, CssStyleDeclaration, Element, Event, EventTarget,
+    FocusEvent, HtmlCanvasElement, KeyboardEvent, Node, PointerEvent as DomPointerEvent,
+    ResizeObserver, WebGl2RenderingContext, WebGlContextAttributes, WheelEvent, Window, console,
 };
 
 /// Longest run of task results before frames and input get their turn, as natively.
@@ -148,6 +150,14 @@ impl From<ApplicationError> for WebError {
         Self::Application(error)
     }
 }
+impl From<MirrorError> for WebError {
+    fn from(error: MirrorError) -> Self {
+        match error {
+            MirrorError::Ui(error) => error.into(),
+            MirrorError::Dom(error) => error.into(),
+        }
+    }
+}
 impl From<JsValue> for WebError {
     fn from(error: JsValue) -> Self {
         Self::Dom(format!("{error:?}"))
@@ -212,6 +222,7 @@ pub struct WebCanvas {
     id: String,
     fonts: Vec<Arc<[u8]>>,
     theme: Option<Theme>,
+    accessibility: bool,
 }
 impl WebCanvas {
     /// Selects the canvas by its element id.
@@ -220,6 +231,7 @@ impl WebCanvas {
             id: canvas_id.into(),
             fonts: Vec::new(),
             theme: None,
+            accessibility: true,
         }
     }
     /// Registers TrueType or OpenType data. Browsers expose no system fonts, so
@@ -232,6 +244,13 @@ impl WebCanvas {
     /// preferences, as [`ThemeMode::System`](crate::ThemeMode::System) does.
     pub fn theme(mut self, theme: Theme) -> Self {
         self.theme = Some(theme);
+        self
+    }
+    /// Tells assistive technology what the view shows, through invisible elements over the
+    /// canvas (default true). A browser cannot tell whether anyone uses them, so they are kept
+    /// up to date all the time. Set false when the page describes the canvas itself.
+    pub fn accessibility(mut self, enabled: bool) -> Self {
+        self.accessibility = enabled;
         self
     }
     /// Creates the WebGPU surface, or a WebGL2 one where the `webgl` feature is on and the
@@ -291,6 +310,10 @@ impl WebCanvas {
             ui.set_theme(theme)?;
         }
         let field = Field::new(&canvas)?;
+        let mirror = match self.accessibility {
+            true => Some(RefCell::new(Mirror::new(&canvas, &field)?)),
+            false => None,
+        };
         let host = Rc::new_cyclic(|this| Host {
             this: this.clone(),
             mac: apple(),
@@ -299,6 +322,7 @@ impl WebCanvas {
             window,
             canvas,
             field,
+            mirror,
             state: RefCell::new(State {
                 runtime,
                 services,
@@ -319,6 +343,7 @@ impl WebCanvas {
                 blink_at: 0.,
                 cursor: "",
                 drawn: None,
+                mirror_at: None,
             }),
             frame: Cell::new(None),
             timer: Cell::new(None),
@@ -354,8 +379,9 @@ impl WebCanvas {
 
 /// A mounted view.
 ///
-/// Dropping it removes the listeners, restores the canvas `tabindex`, `touch-action`
-/// and `cursor` the host changed, and stops drawing.
+/// Dropping it removes the listeners, restores what the host changed on the canvas, and stops
+/// drawing. That is `tabindex`, `touch-action` and `cursor`, and with accessibility also
+/// `role`, `aria-owns` and `aria-activedescendant`.
 pub struct WebApp<T: View> {
     host: Rc<Host>,
     root: Entity<T>,
@@ -452,6 +478,8 @@ struct Host {
     window: Window,
     canvas: HtmlCanvasElement,
     field: Field,
+    /// None without accessibility.
+    mirror: Option<RefCell<Mirror>>,
     state: RefCell<State>,
     /// The next frame is drawn even if RXUI sees no change.
     redraw: Cell<bool>,
@@ -583,6 +611,8 @@ struct State {
     /// Paint revision and buffer size of the last drawn frame. The browser keeps the
     /// canvas until the next one.
     drawn: Option<(u64, [u32; 2])>,
+    /// Frame-clock milliseconds of an update of the mirror that waits.
+    mirror_at: Option<f64>,
 }
 
 /// What the host schedules after input or a frame.
@@ -700,6 +730,24 @@ impl Host {
             if let Some(list) = self.window.match_media(query)? {
                 self.on(&list, "change", |host, _| host.preferences_changed())?;
             }
+        }
+        if let Some(mirror) = &self.mirror {
+            let root = mirror.borrow().root.clone();
+            for name in ["click", "focusin", "keydown", "input", "change"] {
+                self.on(&root, name, move |host, event| {
+                    if let Err(error) = host.assist(name, event) {
+                        report(&error);
+                    }
+                })?;
+            }
+            // The canvas can be fixed, sticky, or in a scroll container that the mirror is not in.
+            self.listen_to(&self.window, "scroll", true, |host, event| {
+                // The document itself for the page.
+                let area = event.target().and_then(|t| t.dyn_into::<Node>().ok());
+                if area.is_some_and(|area| area.contains(Some(&host.canvas))) {
+                    host.align();
+                }
+            })?;
         }
         if let Some(callbacks) = self.callbacks.borrow().as_ref() {
             callbacks.observer.observe(&self.canvas);
@@ -961,8 +1009,91 @@ impl Host {
             self.request_frame();
         }
         self.wake_at(schedule.wake);
+        // The description comes first, or a screen reader reads the old one.
+        if let Some(mirror) = &self.mirror
+            && mirror.borrow().focus != schedule.text.session.0
+            && let Ok(mut state) = self.state.try_borrow_mut()
+            // The next frame reports an error.
+            && matches!(state.prepare_input(), Ok(true))
+        {
+            self.describe(&mut state, true);
+        }
         self.field.sync(&schedule.text)?;
         Ok(())
+    }
+    /// Updates the mirror from the prepared view, or leaves that for later. `now` does not. An
+    /// error is only reported, because the view works without the mirror.
+    fn describe(&self, state: &mut State, now: bool) {
+        let Some(mirror) = &self.mirror else {
+            return;
+        };
+        let mut mirror = mirror.borrow_mut();
+        let updated = if state.suspended {
+            mirror.clear(&self.field).map_err(WebError::from)
+        } else if state.ui.is_prepared() {
+            let time = self.elapsed_ms();
+            let next = mirror.update(&state.ui, state.scale, time, now, &self.field);
+            next.map(|at| state.mirror_at = at).map_err(WebError::from)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = updated {
+            report(&error);
+        }
+    }
+    fn align(&self) {
+        if let Some(mirror) = &self.mirror
+            && let Err(error) = mirror.borrow().align()
+        {
+            report(&WebError::from(error));
+        }
+    }
+    /// Does what assistive technology asks for through an element of the mirror.
+    fn assist(&self, name: &str, event: &Event) -> Result<(), WebError> {
+        let Some(mirror) = &self.mirror else {
+            return Ok(());
+        };
+        let request = mirror.borrow().request(name, event);
+        let action = request.and_then(|request| mirror.borrow().tree.action(request));
+        let done = match action {
+            Some(action) => {
+                event.prevent_default();
+                self.semantic_action(action)
+            }
+            None => Ok(()),
+        };
+        match name {
+            // The view has the focus on the control now, and the page has it on the holder.
+            "focusin" if self.field.holder.get() == Holder::Nothing => self.canvas.focus()?,
+            "focusin" if !self.field.keeps_focus() => self.field.regain()?,
+            "input" | "change" => mirror.borrow().settle(event),
+            _ => {}
+        }
+        done
+    }
+    fn semantic_action(&self, action: SemanticAction) -> Result<(), WebError> {
+        let mut state = self.state.try_borrow_mut().map_err(|_| WebError::Busy)?;
+        if !state.prepare_input()? {
+            return Ok(());
+        }
+        let State {
+            ui,
+            runtime,
+            painter,
+            ..
+        } = &mut *state;
+        let changed = ui.semantic_action(runtime, action, painter)?;
+        if changed {
+            state.show_caret(self.elapsed_ms());
+        }
+        let schedule = state.finish_input(changed);
+        if changed && matches!(state.prepare_input(), Ok(true)) {
+            // The answer is read at once.
+            self.describe(&mut state, true);
+        }
+        drop(state);
+        self.after_input(schedule)?;
+        self.menu_fallback()
     }
     fn frame(&self) {
         self.frame.set(None);
@@ -974,12 +1105,18 @@ impl Host {
         if self.redraw.take() {
             state.drawn = None;
         }
+        state.mirror_at = None;
         let rect = self.canvas.get_bounding_client_rect();
-        let schedule = state.draw(
+        let mut schedule = state.draw(
             [rect.width() as f32, rect.height() as f32],
             self.window.device_pixel_ratio() as f32,
             self.elapsed_ms(),
         );
+        if let Ok(schedule) = &mut schedule {
+            self.describe(&mut state, false);
+            self.align();
+            schedule.wake = next_wake(schedule.wake, state.mirror_at);
+        }
         drop(state);
         self.recover();
         if let Err(error) = self.after_input(schedule) {
@@ -987,6 +1124,11 @@ impl Host {
             // per input or resize instead of sixty times a second.
             report(&error);
         }
+    }
+    fn mirrored(&self, target: Option<EventTarget>) -> bool {
+        let element = target.and_then(|t| t.dyn_into::<Element>().ok());
+        let root = self.mirror.as_ref().map(|m| m.borrow().root.clone());
+        element.is_some_and(|e| root.is_some_and(|root| root.contains(Some(&e))))
     }
     fn event(&self, name: &str, event: &Event) -> Result<(), WebError> {
         // Ignore secondary touches before they can focus the canvas or end
@@ -1008,14 +1150,22 @@ impl Host {
             }
             "pointerup" | "pointercancel" => self.field.touching.set(false),
             "focus" | "blur" if self.field.moving.get() => return Ok(()),
-            "focus" => self.field.holder.set(if on_field {
-                Holder::Field
-            } else {
-                Holder::Canvas
-            }),
+            // `assist` gives it back.
+            "blur" if self.mirrored(event.unchecked_ref::<FocusEvent>().related_target()) => {
+                return Ok(());
+            }
+            "focus" => {
+                self.field.holder.set(if on_field {
+                    Holder::Field
+                } else {
+                    Holder::Canvas
+                });
+                self.field.expose(on_field)?;
+            }
             "blur" => {
                 self.field.holder.set(Holder::Nothing);
                 self.field.clear();
+                self.field.expose(false)?;
             }
             // Secondary presses belong to the view, and a press must not take the focus
             // back from the text field.
@@ -1280,7 +1430,7 @@ impl State {
             self.runtime
                 .next_wakeup()
                 .map(|at| at.as_secs_f64() * 1000.),
-            caret,
+            next_wake(caret, self.mirror_at),
         );
         let text = self.text_focus()?;
         Ok(Schedule {
