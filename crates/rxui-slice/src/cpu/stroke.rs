@@ -4,7 +4,7 @@
 //! Only pixels near a line get a distance.
 use super::{
     area::Area,
-    shape::{Place, pixel},
+    shape::{BLOCK, Place, pixel},
 };
 use crate::scene::{Instance, Kind};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -95,27 +95,30 @@ impl Arc {
         }
         bounds
     }
-    /// `arc_coverage` of the shader, for a place from the center.
-    fn coverage(&self, [x, y]: Point) -> f32 {
+    /// `arc_coverage` of the shader for pixels of a row, for places from the center. Both sides
+    /// of each condition are cheap, so the compiler can do many pixels at once.
+    fn coverage(&self, x: [f32; BLOCK], y: f32) -> [f32; BLOCK] {
         let ([mx, my], [ex, ey]) = (self.middle, self.end);
-        let q = [x * mx + y * my, (mx * y - my * x).abs()];
-        let beyond = ex * q[1] - ey * q[0];
-        let ring = ((x * x + y * y).sqrt() - self.radius).abs();
+        let along = x.map(|x| x * mx + y * my);
+        let across = x.map(|x| (mx * y - my * x).abs());
+        let beyond: [f32; BLOCK] = std::array::from_fn(|i| ex * across[i] - ey * along[i]);
+        let ring = x.map(|x| ((x * x + y * y).sqrt() - self.radius).abs());
         if !self.is_flat {
-            let distance = match beyond <= 0. {
-                true => ring,
-                false => {
-                    let e = [q[0] - ex * self.radius, q[1] - ey * self.radius];
-                    (e[0] * e[0] + e[1] * e[1]).sqrt()
-                }
-            };
-            return line_coverage(distance, self.width);
+            let end = [ex * self.radius, ey * self.radius];
+            return std::array::from_fn(|i| {
+                let e = [along[i] - end[0], across[i] - end[1]];
+                let from_end = (e[0] * e[0] + e[1] * e[1]).sqrt();
+                let distance = if beyond[i] <= 0. { ring[i] } else { from_end };
+                line_coverage(distance, self.width)
+            });
         }
-        let inside = match ex * q[0] + ey * q[1] > 0. {
-            true => (0.5 - beyond).clamp(0., 1.),
-            false => f32::from(u8::from(beyond <= 0.)),
-        };
-        inside * line_coverage(ring, self.width)
+        std::array::from_fn(|i| {
+            let near = (0.5 - beyond[i]).clamp(0., 1.);
+            let far = if beyond[i] <= 0. { 1. } else { 0. };
+            let is_near = ex * along[i] + ey * across[i] > 0.;
+            let inside = if is_near { near } else { far };
+            inside * line_coverage(ring[i], self.width)
+        })
     }
 }
 
@@ -524,10 +527,13 @@ impl Field {
                     continue;
                 }
                 self.shares.clear();
-                self.shares.extend((from..to).map(|x| {
-                    let place = [x as f32 + 0.5 - arc.center[0], cy];
-                    (arc.coverage(place) * alpha + 0.5) as u32
-                }));
+                for start in (from..to).step_by(BLOCK) {
+                    let xs: [f32; BLOCK] =
+                        std::array::from_fn(|i| (start + i as i32) as f32 + 0.5 - arc.center[0]);
+                    let shares = (arc.coverage(xs, cy)).map(|v| (v * alpha + 0.5) as u32);
+                    let count = ((to - start) as usize).min(BLOCK);
+                    self.shares.extend_from_slice(&shares[..count]);
+                }
                 draw(y, from, Shares::Fill(&self.shares));
             }
         }

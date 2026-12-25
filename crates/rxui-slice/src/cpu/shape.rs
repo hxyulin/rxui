@@ -111,6 +111,9 @@ impl Image {
     }
 }
 
+/// Pixels of a row that get their cover at once.
+pub(super) const BLOCK: usize = 8;
+
 /// A box or a shadow in pixels.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Shape {
@@ -251,6 +254,72 @@ impl Shape {
         (0.5 - here / change.max(1e-6))
             .clamp(0., 1.)
             .min(one(0) * one(1))
+    }
+    /// [`Self::shares`] of the pixels of a row from one column to another. Neighbors need the
+    /// distances of each other, so this needs a third of them.
+    pub fn share_row(
+        &self,
+        y: i32,
+        [from, to]: [i32; 2],
+        [fill, border]: [f32; 2],
+        out: &mut Vec<[u32; 2]>,
+    ) {
+        let inner = self.half.map(|v| (v - self.border).max(0.));
+        let limit = inner[0].min(inner[1]);
+        let radii = self.radii.map(|r| (r - self.border).max(0.).min(limit));
+        // The first pixel of a block of `fwidth`.
+        let mut start = from & !1;
+        while start < to {
+            let outer = self.cover_block(start, y, self.half, self.radii);
+            let line = match (self.border <= 0., limit <= 0.) {
+                (true, _) => [0.; BLOCK],
+                (_, true) => outer,
+                _ => {
+                    let inner = self.cover_block(start, y, inner, radii);
+                    std::array::from_fn(|i| (outer[i] - inner[i]).max(0.))
+                }
+            };
+            let shares: [_; BLOCK] =
+                std::array::from_fn(|i| [share(fill * outer[i]), share(border * line[i])]);
+            let first = (from - start).max(0) as usize;
+            let last = (to - start).min(BLOCK as i32) as usize;
+            out.extend_from_slice(&shares[first..last]);
+            start += BLOCK as i32;
+        }
+    }
+    /// [`Self::cover`] of some pixels of a row, from an even column on.
+    fn cover_block(&self, x: i32, y: i32, half: [f32; 2], radii: [f32; 4]) -> [f32; BLOCK] {
+        let xs: [f32; BLOCK] =
+            std::array::from_fn(|i| (x + i as i32) as f32 + 0.5 - self.center[0]);
+        let distances = |y: i32| {
+            let y = y as f32 + 0.5 - self.center[1];
+            let [left, right] = match y > 0. {
+                true => [radii[3], radii[2]],
+                false => [radii[0], radii[1]],
+            };
+            let top = y.abs() - half[1];
+            // The maths of `rounded_box_distance`.
+            let distance = |x: f32| {
+                let radius = if x > 0. { right } else { left };
+                let (x, y) = (x.abs() - half[0] + radius, top + radius);
+                let most = x.max(y);
+                let round = (x * x + y * y).sqrt();
+                let is_corner = (x > 0.) & (y > 0.);
+                let outside = if is_corner { round } else { most.max(0.) };
+                outside + most.min(0.) - radius
+            };
+            xs.map(distance)
+        };
+        let (here, below) = (distances(y), distances(y ^ 1));
+        let one =
+            |half: f32, p: f32| (half - p + 0.5).clamp(0., 1.) - (-half - p + 0.5).clamp(0., 1.);
+        let row = one(half[1], y as f32 + 0.5 - self.center[1]);
+        std::array::from_fn(|i| {
+            let change = (here[i ^ 1] - here[i]).abs() + (below[i] - here[i]).abs();
+            (0.5 - here[i] / change.max(1e-6))
+                .clamp(0., 1.)
+                .min(one(half[0], xs[i]) * row)
+        })
     }
     /// The corner pixels of a plain box that `fwidth` makes weaker, with their cover. Both
     /// neighbors in the block of such a pixel are outside.
@@ -513,6 +582,40 @@ mod tests {
         assert_eq!(share(1.), ONE);
         assert_eq!(share(0.), 0);
         assert_eq!(share(f32::NAN), 0);
+    }
+    #[test]
+    fn a_row_has_the_shares_of_its_pixels() {
+        let place = Place {
+            offset: [0.; 2],
+            scale: 1.,
+            opacity: 1.,
+            clip: Area::of_size([200; 2]),
+        };
+        let mut row = Vec::new();
+        for i in 0..400 {
+            let part = |n: i32, of: i32| (i * n % of) as f32;
+            let instance = Instance {
+                rect: [
+                    part(7, 13) * 0.31 - 2.,
+                    part(5, 11) * 0.27 - 1.,
+                    part(3, 17) * 1.7 + 0.4,
+                    part(11, 19) * 1.3 + 0.6,
+                ],
+                shape: [part(1, 4), part(3, 5), part(1, 7), part(5, 3)].map(|r| r * 1.1),
+                border: part(1, 5) * 0.6,
+                space_kind: Instance::pack(0, Kind::Box),
+                ..Instance::default()
+            };
+            let shape = Shape::new(&instance, &place).unwrap();
+            let alphas = [1., 0.7];
+            for y in -4..32 {
+                let columns = [i % 5 - 4, 34 - i % 3];
+                row.clear();
+                shape.share_row(y, columns, alphas, &mut row);
+                let each = (columns[0]..columns[1]).map(|x| shape.shares(x, y, alphas));
+                assert_eq!(row, each.collect::<Vec<_>>(), "{instance:?} {y}");
+            }
+        }
     }
     #[test]
     fn the_flat_part_of_a_box_has_the_cover_of_its_center() {

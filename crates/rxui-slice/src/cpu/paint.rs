@@ -425,8 +425,9 @@ impl Painter {
             let is_even = (rows[0]..rows[1]).contains(&y);
             if !(is_same && is_even) {
                 self.pairs.clear();
-                let columns = (left..start).chain(end..right);
-                (self.pairs).extend(columns.map(|x| shape.shares(x, y, alphas)));
+                for columns in [[left, start], [end, right]] {
+                    shape.share_row(y, columns, alphas, &mut self.pairs);
+                }
                 is_same = is_even;
             }
             let (before, after) = self.pairs.split_at((start - left) as usize);
