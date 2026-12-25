@@ -7,7 +7,7 @@
 //!
 //! The arithmetic follows cosmic-text step by step, since layouts must not depend on the path.
 use super::{
-    TextStyle, attrs, cosmic,
+    Caret, TextStyle, attrs, cosmic,
     font_rules::{CHARS, FontRules, char_index},
     images::{Face, Images, Pen},
 };
@@ -366,18 +366,17 @@ impl Run<'_> {
                 fits
             })
     }
-    /// Appends a caret before each character and one at the end. Returns false, without a
-    /// change, if a glyph can stand for several characters.
-    pub fn carets(&self, text: &str, size: f32, out: &mut Vec<(usize, f32)>) -> bool {
+    /// Appends the places of the characters. Returns false, without a change, if a glyph can stand for several characters.
+    pub fn carets(&self, text: &str, size: f32, out: &mut Vec<Caret>) -> bool {
         if text.chars().count() != self.glyphs.len() {
             return false;
         }
         let mut x = 0.;
         for ((at, _), glyph) in text.char_indices().zip(self.glyphs) {
-            out.push((at, x));
-            x += size * glyph.advance;
+            let end = x + size * glyph.advance;
+            out.push(Caret { at, x, end });
+            x = end;
         }
-        out.push((text.len(), x));
         true
     }
     pub fn draw(

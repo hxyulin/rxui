@@ -292,10 +292,13 @@ impl Clipboard for PageClipboard {
             _ => None,
         }
     }
-    fn write(&mut self, text: &str) {
-        if let Transfer::Out(out) = &mut *self.0.borrow_mut() {
-            *out = Some(text.to_owned());
-        }
+    fn write(&mut self, text: &str) -> bool {
+        // A page can only write while the browser asks for it.
+        let Transfer::Out(out) = &mut *self.0.borrow_mut() else {
+            return false;
+        };
+        *out = Some(text.to_owned());
+        true
     }
 }
 
@@ -694,10 +697,10 @@ impl Host {
         }
         let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
         let bars = window.bars_hide_at().filter(|_| is_visible);
-        let wakes = [caret_wakes, bars, timer::next()]
-            .into_iter()
-            .flatten()
-            .min();
+        let motion = window.moves_at().filter(|_| is_visible);
+        let values = crate::animation::next();
+        let wakes = [caret_wakes, bars, timer::next(), values, motion];
+        let wakes = wakes.into_iter().flatten().min();
         let (session, caret) = (window.focused_input(), window.caret_rect());
         // Moving the focus sends events.
         drop(state);

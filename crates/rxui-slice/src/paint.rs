@@ -5,10 +5,11 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
+    animation::{BACKGROUND, BORDER, TEXT},
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
-    style::{Align, Length},
-    text::{Fit, Glyph, TextEngine},
+    style::Align,
+    text::{Glyph, TextEngine},
     tree::{Kind, NONE, Room, Tree, flag},
     words::Words,
 };
@@ -778,18 +779,18 @@ impl Tree {
         };
         let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
-            () if !reacts => look.background,
+            () if !reacts => self.shown_color(e, BACKGROUND, look.background),
             () if head.flags & flag::PRESSED != 0 && look.pressed_background != Paint::NONE => {
                 look.pressed_background
             }
             () if head.flags & flag::HOVER != 0 && look.hover_background != Paint::NONE => {
                 look.hover_background
             }
-            () => look.background,
+            () => self.shown_color(e, BACKGROUND, look.background),
         };
         let (border, border_color) = match head.flags & flag::FOCUS != 0 {
             true => (look.border.max(2.), look.focus_border),
-            false => (look.border, look.border_color),
+            false => (look.border, self.shown_color(e, BORDER, look.border_color)),
         };
         let has_border = border > 0. && border_color != Paint::NONE;
         let has_shadow = look.shadow_color != Paint::NONE;
@@ -875,21 +876,12 @@ impl Tree {
             return;
         }
         let layout = &style.layout;
-        let room = (size[0] - layout.padding[0] - layout.padding[2]).max(0.);
-        // Room for rounding in the sum of the text and its padding.
-        const SLACK: f32 = 0.01;
-        let limited = layout.size[0].kind != Length::FIT || layout.max[0].is_finite();
-        let fit = match (layout.wrap != 0, limited) {
-            (_, false) => Fit::Line,
-            (true, true) => Fit::Wrap(room + SLACK),
-            (false, true) => Fit::Ellipsis(room + SLACK),
-        };
+        let (room, fit, aligned) = Self::text_fit(layout, size[0]);
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
         let (words, font) = (words.as_str(), layout.text());
         // A button without an alignment moves all lines of its text together.
-        let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
         let got = match aligned {
             true => {
                 let share = Align::share(layout.align);
@@ -914,7 +906,14 @@ impl Tree {
             at[1] += (height - got[1]) / 2.;
         }
         let [x, y] = at.map(snap);
-        let color = look.color;
+        let color = self.shown_color(e, TEXT, look.color);
+        if !self.selected.is_empty() && head.kind == Kind::Label {
+            // The places of the letters contain the alignment.
+            let left = snap(spot.at[0] + layout.padding[0]);
+            let mut data = std::mem::take(&mut self.scene.data);
+            self.write_selected(text, e, [left, y], spot.space, &mut data);
+            self.scene.data = data;
+        }
         self.scene.data.extend(glyphs.iter().map(|g| Instance {
             rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
             shape: g.texels,

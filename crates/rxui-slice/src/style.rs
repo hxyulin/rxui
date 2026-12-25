@@ -144,10 +144,20 @@ impl Look {
     pub const PRESSABLE: u32 = 8;
     /// Another flag there: the pointer goes through the element and its content.
     pub const NO_POINTER: u32 = 16;
+    /// Another flag there: the element and its content get no input, but look as always.
+    pub const INERT: u32 = 32;
     /// Where the number of a cursor starts there, with zero for none.
     pub const CURSOR: u32 = 8;
+    /// A press on it leaves the focus where it is.
+    pub const KEEPS_FOCUS: u32 = 64;
+    /// The user can select the texts inside.
+    pub const SELECTABLE: u32 = 128;
     /// The numbers in [`Self::focusable`] that are not a flag.
     pub const TAKES_FOCUS: u32 = 3;
+    /// Whether the element and its content get no input.
+    pub fn blocks_input(&self) -> bool {
+        self.disabled != 0 || self.focusable & Self::INERT != 0
+    }
     /// What is disabled is paler.
     pub fn shown_opacity(&self) -> f32 {
         let part = if self.disabled != 0 { 0.4 } else { 1. };

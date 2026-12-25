@@ -552,6 +552,54 @@ impl View for Search {
     }
 }
 #[test]
+fn a_text_area_has_a_run_for_each_paragraph() {
+    struct Fields(Value<String>, Value<String>);
+    impl View for Fields {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text_area(&self.0).width(200.);
+            ui.text_input(&self.1).password();
+        }
+    }
+    let text = Value::new("one\n\ntwo ü\n".to_owned());
+    let secret = Value::new("ab🚀".to_owned());
+    let mut t = Test::new(Fields(text.clone(), secret));
+    t.start();
+    let area = id(t.reader().role(Native::MultilineTextInput));
+    let runs = |t: &mut Test<Fields>, role| {
+        let runs = t.reader().role(role).data().children().to_vec();
+        let state = t.reader().tree.state();
+        let all = runs.iter().map(|&run| {
+            let run = state.node_by_tree_local_id(run, TreeId::ROOT).unwrap();
+            run.data().value().unwrap().to_owned()
+        });
+        (all.collect::<Vec<_>>(), runs)
+    };
+    let (texts, ids) = runs(&mut t, Native::MultilineTextInput);
+    assert_eq!(texts, ["one\n", "\n", "two ü\n", ""]);
+    let node = t.reader().role(Native::MultilineTextInput);
+    assert_eq!(node.document_range().text(), "one\n\ntwo ü\n");
+    let at = |line: usize, character_index| TextPosition {
+        node: ids[line],
+        character_index,
+    };
+    let selection = ActionData::SetTextSelection(TextSelection {
+        anchor: at(0, 1),
+        focus: at(2, 5),
+    });
+    assert!(t.act(area, Action::Focus, None));
+    assert!(t.act(area, Action::SetTextSelection, Some(selection)));
+    assert_eq!(t.window.selection(), Some((1, 11)));
+    t.window.text_committed("x");
+    t.frame();
+    assert_eq!(text.get(), "ox\n");
+    // Paragraphs that stay keep their runs.
+    let (texts, _) = runs(&mut t, Native::MultilineTextInput);
+    assert_eq!(texts, ["ox\n", ""]);
+    let (texts, _) = runs(&mut t, Native::PasswordInput);
+    assert_eq!(texts, ["•••"]);
+    t.compare_access("after an edit");
+}
+#[test]
 fn a_combobox_reads_the_lit_row() {
     let cities = ["Bern", "Berlin", "Oslo"].map(str::to_owned);
     let mut t = Test::new(Search(ListValue::new(cities), Value::default()));

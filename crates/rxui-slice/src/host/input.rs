@@ -1,6 +1,7 @@
 //! Pointer and keyboard of one window.
 use super::{
     capture::{Capture, Native},
+    drag::Files,
     keyboard::Keyboard,
 };
 use crate::{Cursor, PointerButton, Window};
@@ -34,6 +35,7 @@ pub(super) struct Input {
     /// The pointer is not above the window, or was never there.
     pub has_left: bool,
     pub capture: Capture,
+    pub files: Files,
     cursor: Cursor,
 }
 impl Input {
@@ -73,6 +75,12 @@ impl Input {
             | WindowEvent::MouseWheel { .. } => {
                 self.since = self.since.or_else(time);
                 self.pointer(window, event, scale);
+            }
+            WindowEvent::HoveredFile(_)
+            | WindowEvent::HoveredFileCancelled
+            | WindowEvent::DroppedFile(_) => {
+                self.since = self.since.or_else(time);
+                self.files.event(window, event);
             }
             _ => {}
         }

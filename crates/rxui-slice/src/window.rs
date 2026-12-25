@@ -1,10 +1,11 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     canvas::Canvas,
+    drag::{Above, EdgeScroll},
     each::{Each, Part, PartBind, Pulled, Record, Template},
-    edit::{Clipboard, Input, OwnClipboard, Press},
+    edit::{Clipboard, Input, InputSpec, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
-    focus::KeyCode,
+    focus::{KeyCode, Modifiers},
     follow::{
         self, ACCESS, CONDITION, Follower, Reads, SCOPE, SCROLL, SELECTION, Track, new_birth,
     },
@@ -16,10 +17,12 @@ use crate::{
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     scroll::Area,
+    select::TextSelection,
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
     text::TextEngine,
+    tooltip::Tooltip,
     tree::{Condition, Kind, NONE, Own, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
@@ -68,7 +71,7 @@ pub struct Window {
     pub(crate) home: u16,
     pub(crate) size: Value<[f32; 2]>,
     background: [f32; 4],
-    colors: Vec<[f32; 4]>,
+    pub(crate) colors: Vec<[f32; 4]>,
     send_colors: bool,
     draws: Vec<Draw>,
     counts: FrameCounts,
@@ -92,6 +95,18 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    /// Keys that are held.
+    pub(crate) modifiers: Modifiers,
+    /// The user pressed a key after the last press of a button.
+    pub(crate) used_key: bool,
+    pub(crate) tooltip: Tooltip,
+    pub(crate) text_selection: Option<TextSelection>,
+    pub(crate) drag_above: Option<Above>,
+    pub(crate) edge_scroll: Option<EdgeScroll>,
+    /// When elements moved last.
+    pub(crate) moved_at: Duration,
+    /// Another element can handle commands now, and something shows which are enabled.
+    pub(crate) commands_differ: bool,
     /// The list and the row that assistive technology used last. The row stays.
     pub(crate) kept_row: Option<(Named, RowId)>,
     #[cfg(feature = "accessibility")]
@@ -113,6 +128,8 @@ impl fmt::Debug for Window {
 }
 impl Drop for Window {
     fn drop(&mut self) {
+        self.leave_commands();
+        self.drop_source();
         follow::close_queue(self.id);
         for queue in self.tree.homes.list.keys() {
             follow::close_queue(*queue);
@@ -170,6 +187,14 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            modifiers: Modifiers::default(),
+            used_key: false,
+            tooltip: Tooltip::default(),
+            text_selection: None,
+            drag_above: None,
+            edge_scroll: None,
+            moved_at: Duration::ZERO,
+            commands_differ: false,
             kept_row: None,
             #[cfg(feature = "accessibility")]
             access: None,
@@ -194,6 +219,8 @@ impl Window {
         }
         if scene.size != size {
             scene.size = size;
+            self.tree.drop_pictures();
+            let scene = &mut self.tree.scene;
             scene.table.all_changed = true;
             scene.table.is_stale = true;
             self.size.set(size);
@@ -247,6 +274,12 @@ impl Window {
             || is_written()
             || !self.tree.hooks.is_empty()
             || !self.reveals.is_empty()
+            || self.tooltip.is_due(self.time)
+            || self.commands_differ
+            || self.has_new_selection()
+            || self.has_old_drag()
+            || self.needs_edge_scroll()
+            || self.has_motion()
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
@@ -277,6 +310,16 @@ impl Window {
         self.run_hooks();
         self.run_requests();
         self.check_focus();
+        self.update_commands();
+        if self.tooltip.target.is_some() {
+            self.update_tooltip();
+        }
+        if self.has_old_drag() {
+            self.aim_again();
+        }
+        if self.edge_scroll.is_some() {
+            self.run_edge_scroll();
+        }
         self.tree.end_bars();
         // How many of the changed scroll areas have told their handles.
         let mut told = 0;
@@ -320,9 +363,13 @@ impl Window {
         }
         resolve_waiting(self.id, true);
         self.tree.settle_areas();
+        self.step_motion();
         let scene = &self.tree.scene;
         if scene.moved || scene.table.is_stale || !scene.queue.is_empty() {
             self.update_hover();
+        }
+        if self.text_selection.is_some() {
+            self.update_text_selection(text);
         }
         self.tree.prepare_inputs(text);
         self.tree.paint(text);
@@ -568,6 +615,9 @@ impl Window {
                 None => {
                     let e = self.create(node, content.is_some());
                     self.tree.enter(e, parent, next);
+                    if !self.tree.motions.is_empty() {
+                        self.tree.note_enter(e);
+                    }
                     self.tree.mark_layout(parent);
                     e
                 }
@@ -589,6 +639,9 @@ impl Window {
             }
             while rest != NONE {
                 let next = self.tree.links[rest as usize].next;
+                if !self.tree.motions.is_empty() {
+                    self.tree.note_exit(rest);
+                }
                 self.tree.remove(rest);
                 rest = next;
             }
@@ -673,6 +726,9 @@ impl Window {
             style,
             std::mem::replace(&mut node.text, Words::EMPTY),
         );
+        if let Some(references) = &node.references {
+            self.set_motion(e, references);
+        }
         let needs_extra = has_content
             || node.key.is_some()
             || !binds.is_empty()
@@ -700,6 +756,11 @@ impl Window {
         }
         e
     }
+    fn set_motion(&mut self, e: u32, references: &References) {
+        if let Some(motion) = &references.motion {
+            self.tree.motions.insert(e, motion.clone());
+        }
+    }
     fn set_references(&mut self, e: u32, new: Option<Box<References>>) {
         let Some(extra) = self.tree.extra_mut(e) else {
             return;
@@ -709,15 +770,21 @@ impl Window {
         }
         let old = std::mem::replace(&mut extra.references, new.clone());
         let named = (e, self.tree.heads[e as usize].birth);
-        for old in old.iter().flat_map(|r| &r.0) {
+        for old in old.iter().flat_map(|r| &r.names) {
             old.leave(self.id, named);
         }
-        for new in new.iter().flat_map(|r| &r.0) {
+        for new in new.iter().flat_map(|r| &r.names) {
             new.enter(self.id, named);
         }
     }
     fn update(&mut self, e: u32, node: &mut Node, has_content: bool) {
         let binds = self.first_binds(e, node);
+        if !self.tree.motions.is_empty() {
+            self.tree.motions.remove(&e);
+        }
+        if let Some(references) = &node.references {
+            self.set_motion(e, references);
+        }
         self.tree.set_text(e, node.text.as_str());
         self.tree.set_style(e, &node.style);
         let needs_extra = has_content
@@ -745,7 +812,13 @@ impl Window {
         match node.own.take().map(|own| *own) {
             Some(OwnSpec::Input(spec)) => {
                 if let Some(input) = self.tree.input_mut(e) {
+                    let shape =
+                        |spec: &InputSpec| (spec.area.map(|area| area.lines), spec.is_password);
+                    let is_same = shape(&input.spec) == shape(&spec);
                     input.spec = spec;
+                    if !is_same {
+                        self.tree.touch_input(e, true);
+                    }
                 }
             }
             Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
@@ -921,6 +994,13 @@ impl Window {
         }
         let old_hooks = if other {
             // The old content leaves completely, also if the same view writes the new one.
+            if !self.tree.motions.is_empty() {
+                let mut child = self.tree.links[e as usize].first;
+                while child != NONE {
+                    self.tree.note_exit(child);
+                    child = self.tree.links[child as usize].next;
+                }
+            }
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
             self.tree.queue_hooks(self.home, &old_hooks, &[], true);
@@ -1097,6 +1177,7 @@ impl Window {
                 style: self.tree.styles.add(&style),
                 text: node.text.clone(),
                 needs_extra: content.is_some(),
+                motion: node.references.as_ref().and_then(|r| r.motion.clone()),
                 content,
                 area: match node.own.as_deref() {
                     Some(OwnSpec::Area(spec)) => Some(Box::new(spec.clone())),
@@ -1123,6 +1204,7 @@ impl Window {
                 style: self.tree.styles.add(&Kind::Group.style()),
                 text: Words::EMPTY,
                 needs_extra: false,
+                motion: None,
                 content: None,
                 area: None,
             });
@@ -1151,6 +1233,14 @@ impl Window {
                 a.reads_selection = b.reads_selection;
             }
             for (part, (a, b)) in new_one.parts.iter().zip(&old_one.parts).enumerate() {
+                if let Some(motion) = &a.motion {
+                    for &record in &new.order {
+                        if new.kinds.is_empty() || usize::from(new.kinds[record as usize]) == kind {
+                            let e = new.records[record as usize].base + part as u32;
+                            self.tree.motions.insert(e, motion.clone());
+                        }
+                    }
+                }
                 if a.style == b.style && a.text.as_bytes() == b.text.as_bytes() {
                     continue;
                 }
@@ -1451,6 +1541,9 @@ impl Window {
             if p.needs_extra {
                 self.tree.need_extra(part);
             }
+            if let Some(motion) = &p.motion {
+                self.tree.motions.insert(part, motion.clone());
+            }
             if p.parent == NO_PARENT {
                 self.tree.set_record(part, record);
             }
@@ -1464,7 +1557,13 @@ impl Window {
         }
         for (part, p) in (base..).zip(&each.templates[kind].parts) {
             match p.parent {
-                NO_PARENT => self.tree.enter(part, e, next),
+                NO_PARENT => {
+                    self.tree.enter(part, e, next);
+                    // Rows of a virtual list come and go while it scrolls.
+                    if p.motion.is_some() && each.range.is_none() {
+                        self.tree.note_enter(part);
+                    }
+                }
                 parent => self.tree.enter(part, base + parent, NONE),
             }
         }
@@ -1528,6 +1627,9 @@ impl Window {
         let kind = each.kind_of(record);
         let template = &mut each.templates[kind];
         for (part, p) in (base..).zip(&template.parts) {
+            if p.motion.is_some() && p.parent == NO_PARENT && each.range.is_none() {
+                self.tree.note_exit(part);
+            }
             if p.content.is_some() {
                 self.tree.remove_children(part);
             }

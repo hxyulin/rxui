@@ -1,7 +1,9 @@
 //! A dock area as an ordinary control: splits and tabs, whose panels keep their state while they
 //! move, also to another window. It only uses what every application can use.
 #![allow(dead_code, reason = "each user of this file needs another part")]
-use rxui_slice::{Derived, Entity, Movable, Ui, Value, View, derive, scene::Paint};
+use rxui_slice::{
+    Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, scene::Paint,
+};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,6 +302,32 @@ fn change(area: &Value<Layout>, f: impl Fn(&mut Layout)) {
 }
 
 type Path = Vec<bool>;
+/// A panel that the user drags by its tab.
+struct Dragged {
+    /// The other areas of this dock can take it.
+    dock: Rc<Dock>,
+    panel: String,
+}
+impl Dragged {
+    /// Where the panel goes if the user drops it on the content of these tabs: near an edge it gets
+    /// half of the room, and else it becomes a tab. Its own tabs have no other place for a single
+    /// panel.
+    fn place(&self, panels: &[String], part: [f32; 2]) -> Option<Option<Side>> {
+        if panels == [self.panel.clone()] {
+            return None;
+        }
+        let [x, y] = part;
+        let edges = [
+            (x, Side::Left),
+            (1. - x, Side::Right),
+            (y, Side::Top),
+            (1. - y, Side::Bottom),
+        ];
+        let near = edges.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+        // Empty tabs have nothing to stand beside.
+        Some((near.0 < 0.25 && !panels.is_empty()).then_some(near.1))
+    }
+}
 /// One area of a dock.
 pub struct DockArea {
     dock: Rc<Dock>,
@@ -307,6 +335,9 @@ pub struct DockArea {
     shape: Derived<Layout>,
     /// The split whose bar the pointer holds.
     dragging: Option<Path>,
+    /// The tabs above which the user holds a panel, and where it would go.
+    drop: Value<Option<(Path, Option<Side>)>>,
+    area: usize,
 }
 impl DockArea {
     pub fn new(dock: &Rc<Dock>, area: usize) -> Self {
@@ -320,6 +351,8 @@ impl DockArea {
             layout,
             shape,
             dragging: None,
+            drop: Value::default(),
+            area,
         }
     }
     fn show(&self, node: &Layout, path: Path, ui: &mut Ui<'_, Self>) {
@@ -372,6 +405,11 @@ impl DockArea {
             }
         }
     }
+    fn take(&self, e: &DragEvent<Dragged>, target: Target<'_>) {
+        if Rc::ptr_eq(&e.payload.dock, &self.dock) {
+            self.dock.move_panel(&e.payload.panel, target);
+        }
+    }
     fn resize(&self, path: &[bool], to: f32) {
         self.layout.update(|layout| {
             if let Some(Layout::Split { position, .. }) = layout.at_mut(path) {
@@ -382,11 +420,19 @@ impl DockArea {
     fn show_tabs(&self, panels: &[String], path: Path, ui: &mut Ui<'_, Self>) {
         let visible = derive({
             let layout = self.layout.clone();
+            let path = path.clone();
             move || layout.with(|l| l.at(&path).and_then(Layout::visible).cloned())
         });
         ui.column().fill_width().fill_height().show(|ui| {
-            ui.row().show(|ui| {
-                for panel in panels {
+            let all: Rc<[String]> = panels.into();
+            let (last, count) = (all.last().cloned(), panels.len());
+            let tabs = ui.row().fill_width();
+            tabs.on_drop(move |this, e: &DragEvent<Dragged>, _| match &last {
+                Some(last) => this.take(e, Target::Tab(last, count)),
+                None => this.take(e, Target::Area(this.area)),
+            })
+            .show(|ui| {
+                for (at, panel) in panels.iter().enumerate() {
                     let title = self.dock.panels.borrow();
                     let title = title.get(panel).map_or("", |p| &p.title);
                     let name = panel.clone();
@@ -399,18 +445,87 @@ impl DockArea {
                     ui.button(title)
                         .key(panel)
                         .bind_background(color)
-                        .on_click(move |this, _| this.dock.select(&name));
+                        .on_click(move |this, _| this.dock.select(&name))
+                        .on_drag_start({
+                            let (panel, title) = (panel.clone(), title.to_owned());
+                            move |this, _, cx| {
+                                let (dock, panel) = (this.dock.clone(), panel.clone());
+                                let title = title.clone();
+                                cx.start_drag(Dragged { dock, panel }, move |_, ui| {
+                                    ui.label(&title).background(Paint::rgba(76, 76, 84, 255));
+                                });
+                            }
+                        })
+                        .on_drop({
+                            let panel = panel.clone();
+                            move |this, e: &DragEvent<Dragged>, _| {
+                                this.take(e, Target::Tab(&panel, at));
+                            }
+                        });
                 }
             });
-            ui.stack().fill_width().fill_height().clip().show(|ui| {
+            let content = ui.stack().fill_width().fill_height().clip();
+            let (group, here) = (all.clone(), path.clone());
+            let part = |e: &DragEvent<Dragged>, rect: Option<[f32; 4]>| {
+                rect.map_or([0.5; 2], |r| [e.local[0] / r[2], e.local[1] / r[3]])
+            };
+            let content = content.on_drag_over(move |this, e: &DragEvent<Dragged>, cx| {
+                let place = e.payload.place(&group, part(e, cx.element_rect()));
+                let place = place.filter(|_| Rc::ptr_eq(&e.payload.dock, &this.dock));
+                if place.is_none() {
+                    cx.prevent_default();
+                }
+                this.drop.set(place.map(|side| (here.clone(), side)));
+            });
+            let content = content
+                .on_drag_leave(|this, _| this.drop.set(None))
+                .on_drop(move |this, e: &DragEvent<Dragged>, cx| {
+                    let Some(side) = e.payload.place(&all, part(e, cx.element_rect())) else {
+                        return;
+                    };
+                    // The panel can be one of these tabs itself.
+                    match (all.iter().find(|p| **p != e.payload.panel), side) {
+                        (Some(of), Some(side)) => this.take(e, Target::Beside(of, side)),
+                        (Some(of), None) => this.take(e, Target::Tab(of, usize::MAX)),
+                        (None, _) => this.take(e, Target::Area(this.area)),
+                    }
+                });
+            content.show(|ui| {
                 ui.part(move |this, ui| {
                     if let Some(content) = visible.get().and_then(|v| this.dock.content(&v)) {
                         ui.movable(&content);
                     }
                 });
+                ui.part(move |this, ui| {
+                    let side = this.drop.with(|drop| match drop {
+                        Some((at, side)) if *at == path => Some(*side),
+                        _ => None,
+                    });
+                    if let Some(side) = side {
+                        show_place(side, ui);
+                    }
+                });
             });
         });
     }
+}
+/// Marks the room that the panel would get.
+fn show_place(side: Option<Side>, ui: &mut Ui<'_, DockArea>) {
+    let is_row = matches!(side, Some(Side::Left | Side::Right));
+    let line = if is_row { ui.row() } else { ui.column() };
+    let line = line.fill_width().fill_height().pointer_events(false);
+    let line = match side {
+        Some(Side::Right | Side::Bottom) => line.justify(Justify::End),
+        _ => line,
+    };
+    line.show(|ui| {
+        let room = ui.block().background(Paint::rgba(90, 140, 240, 70));
+        match (side, is_row) {
+            (None, _) => room.fill_width().fill_height(),
+            (_, true) => room.width_fraction(0.5).fill_height(),
+            (_, false) => room.fill_width().height_fraction(0.5),
+        };
+    });
 }
 impl View for DockArea {
     fn build(&self, ui: &mut Ui<'_, Self>) {

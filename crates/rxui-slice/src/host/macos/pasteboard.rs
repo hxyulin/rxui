@@ -19,13 +19,15 @@ impl Clipboard for Pasteboard {
         let kind = unsafe { NSPasteboardTypeString };
         Some(self.0.stringForType(kind)?.to_string())
     }
-    fn write(&mut self, text: &str) {
+    fn write(&mut self, text: &str) -> bool {
         self.0.clearContents();
         // SAFETY: As in `read`.
         let kind = unsafe { NSPasteboardTypeString };
-        if !self.0.setString_forType(&NSString::from_str(text), kind) {
+        let is_accepted = self.0.setString_forType(&NSString::from_str(text), kind);
+        if !is_accepted {
             log::warn!("the clipboard did not take a text");
         }
+        is_accepted
     }
 }
 

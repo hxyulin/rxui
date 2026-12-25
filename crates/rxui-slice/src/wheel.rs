@@ -2,6 +2,7 @@
 use crate::{
     input::{Data, EventState, Named, On, WheelEvent},
     timer,
+    tree::Kind,
     window::Window,
 };
 use std::time::Duration;
@@ -37,8 +38,9 @@ impl Window {
         let Some(position) = self.pointer.position else {
             return false;
         };
+        self.dismiss_tooltip();
         let path = self.pointer.hovered.clone();
-        let modifiers = self.pointer.modifiers;
+        let modifiers = self.modifiers;
         let event = EventState::new(Data::Wheel(WheelEvent {
             position,
             delta,
@@ -71,13 +73,22 @@ impl Window {
             self.pointer.gesture.area = Some(area);
             self.pointer.gesture.at = position;
         }
-        self.tree.scroll_by(area.0, delta.map(f64::from));
+        match self.tree.heads[area.0 as usize].kind {
+            Kind::Input => self.tree.scroll_input(area.0, delta[1]),
+            _ => self.tree.scroll_by(area.0, delta.map(f64::from)),
+        };
         true
     }
     /// The closest area that can move in the main direction of a step.
     fn area_for(&self, path: &[Named], delta: [f32; 2]) -> Option<Named> {
         let axis = (delta[1].abs() >= delta[0].abs()) as usize;
         let can_move = |e: u32| {
+            if self.tree.heads[e as usize].kind == Kind::Input {
+                let Some((now, most)) = self.tree.input_scroll(e).filter(|_| axis == 1) else {
+                    return false;
+                };
+                return (now + delta[1]).clamp(0., most) != now;
+            }
             let now = self.tree.offset(e)[axis];
             let to = (now + f64::from(delta[axis])).min(self.tree.most_scroll(e)[axis]);
             self.tree.scrolling(e)[axis] && to.max(0.) != now

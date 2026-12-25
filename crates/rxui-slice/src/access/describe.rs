@@ -5,11 +5,29 @@ use crate::{
     window::Window,
 };
 use accesskit::{Action, Affine, Node, NodeId, Rect, Role as Native, TextDirection, Toggled};
+use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn rect(at: [f32; 2], size: [f32; 2]) -> Rect {
     let [x, y, width, height] = [at[0], at[1], size[0], size[1]].map(f64::from);
     Rect::new(x, y, x + width, y + height)
+}
+/// The paragraphs of a text with their line breaks.
+pub(super) fn paragraphs(text: &str, is_area: bool) -> impl Iterator<Item = Range<usize>> {
+    let mut start = 0;
+    text.split_inclusive(move |c| is_area && c == '\n')
+        .map(Some)
+        .chain([None])
+        .filter_map(move |part| match part {
+            Some(part) => {
+                start += part.len();
+                Some(start - part.len()..start)
+            }
+            None => {
+                let has_empty_end = text.is_empty() || is_area && text.ends_with('\n');
+                has_empty_end.then_some(text.len()..text.len())
+            }
+        })
 }
 /// Where the characters of a text start, and its end.
 pub(super) fn starts(text: &str) -> Vec<usize> {
@@ -46,6 +64,8 @@ fn native(role: Role) -> Native {
         Role::Splitter => Native::Splitter,
         Role::Progress => Native::ProgressIndicator,
         Role::TextInput => Native::TextInput,
+        Role::TextArea => Native::MultilineTextInput,
+        Role::PasswordInput => Native::PasswordInput,
         Role::ComboBox => Native::EditableComboBox,
         Role::List => Native::List,
         Role::ListItem => Native::ListItem,
@@ -177,7 +197,7 @@ impl Window {
         let takes_focus = self.tree.takes_focus(e);
         let is_disabled = (can_click || takes_focus || self.tree.style(e).look.disabled != 0)
             && self.tree.is_disabled(e);
-        if is_disabled {
+        if is_disabled && self.tree.looks_disabled(e) {
             node.set_disabled();
         }
         let popup = || self.has_open_popup(e).filter(|_| can_click || takes_focus);
@@ -281,10 +301,13 @@ impl Window {
             node.add_action(Action::SetScrollOffset);
         }
     }
-    /// Describes the text of an input, and sets what the input itself has to say about it.
-    pub(super) fn text_run(&self, e: u32, node: &mut Node, birth: u32) -> Option<(NodeId, Node)> {
-        let input = self.tree.input(e)?;
-        let (text, selection, carets) = input.for_access(self.tree.texts[e as usize].as_str());
+    /// Describes the text of an input, one run for each paragraph, and sets what the input itself
+    /// has to say about it.
+    pub(super) fn text_runs(&self, e: u32, node: &mut Node, birth: u32) -> Vec<(NodeId, Node)> {
+        let Some(input) = self.tree.input(e) else {
+            return Vec::new();
+        };
+        let (text, selection, lines) = input.for_access(self.tree.texts[e as usize].as_str());
         if input.spec.is_read_only() {
             node.set_read_only();
         }
@@ -292,51 +315,71 @@ impl Window {
         if !placeholder.is_empty() {
             node.set_placeholder(placeholder.as_str());
         }
-        let can_edit = !node.is_disabled();
+        let can_edit = !self.tree.is_disabled(e);
         if can_edit && !input.spec.is_read_only() {
             node.add_action(Action::SetValue);
         }
-        let starts = starts(&text);
-        let lengths: Option<Vec<u8>> = (starts.windows(2))
-            .map(|pair| u8::try_from(pair[1] - pair[0]).ok())
-            .collect();
-        let Some(lengths) = lengths else {
-            // AccessKit cannot express such a long character, so there is only the whole text.
-            node.set_value(&*text);
-            return None;
-        };
-        let id = text_id(birth, &text);
-        let mut run = Node::new(Native::TextRun);
-        run.set_value(&*text);
-        run.set_character_lengths(lengths);
         let layout = &self.tree.style(e).layout;
-        let at = [layout.padding[0] - input.scroll, layout.padding[1]];
-        let is_known = carets.iter().map(|c| c.0).eq(starts.iter().copied())
-            && carets.windows(2).all(|pair| pair[0].1 <= pair[1].1);
-        let width = carets.last().map_or(0., |c| c.1);
-        run.set_bounds(rect(at, [width, layout.line_height]));
-        if is_known {
-            run.set_text_direction(TextDirection::LeftToRight);
-            run.set_character_positions(
-                carets[..carets.len() - 1]
-                    .iter()
-                    .map(|c| c.1)
-                    .collect::<Vec<_>>(),
-            );
-            let widths = carets.windows(2).map(|pair| pair[1].1 - pair[0].1);
-            run.set_character_widths(widths.collect::<Vec<_>>());
+        let scroll = match input.spec.area {
+            Some(_) => [0., input.scroll],
+            None => [input.scroll, 0.],
+        };
+        let mut runs = Vec::new();
+        let mut ends = [None; 2];
+        for (index, part) in paragraphs(&text, input.spec.area.is_some()).enumerate() {
+            let first = part.start;
+            let part = &text[part];
+            let starts = starts(part);
+            let lengths: Option<Vec<u8>> = (starts.windows(2))
+                .map(|pair| u8::try_from(pair[1] - pair[0]).ok())
+                .collect();
+            let Some(lengths) = lengths else {
+                // AccessKit cannot express such a long character, so there is only the whole text.
+                node.set_value(&*text);
+                return Vec::new();
+            };
+            let id = text_id(birth, index, part);
+            let mut run = Node::new(Native::TextRun);
+            run.set_value(part);
+            run.set_character_lengths(lengths);
+            let (line, count) = lines.place_of(first).unwrap_or((index, 1));
+            let at = [
+                layout.padding[0] - scroll[0],
+                layout.padding[1] - scroll[1] + line as f32 * layout.line(),
+            ];
+            let height = count as f32 * layout.line();
+            // The place of a line break is the end of the line.
+            let carets = lines.only_line(first).map_or(&[][..], |line| &line.carets);
+            let shown = part.strip_suffix('\n').map_or(part.len(), str::len);
+            let places = starts.iter().filter(|at| **at <= shown);
+            let is_known = carets.iter().map(|c| c.at).eq(places.copied())
+                && carets.windows(2).all(|pair| pair[0].x <= pair[1].x);
+            let width = carets.last().map_or(0., |c| c.x);
+            run.set_bounds(rect(at, [width, height]));
+            if is_known {
+                run.set_text_direction(TextDirection::LeftToRight);
+                let count = starts.len() - 1;
+                let x = |n: usize| carets[n.min(carets.len() - 1)].x;
+                run.set_character_positions((0..count).map(x).collect::<Vec<_>>());
+                run.set_character_widths((0..count).map(|n| x(n + 1) - x(n)).collect::<Vec<_>>());
+            }
+            for (end, at) in ends.iter_mut().zip(selection) {
+                if end.is_none() && at <= first + shown {
+                    *end = Some(accesskit::TextPosition {
+                        node: id,
+                        character_index: starts.partition_point(|s| first + s <= at).max(1) - 1,
+                    });
+                }
+            }
+            runs.push((id, run));
         }
-        {
-            let [anchor, focus] = selection.map(|end| accesskit::TextPosition {
-                node: id,
-                character_index: starts.partition_point(|at| *at <= end) - 1,
-            });
+        if let [Some(anchor), Some(focus)] = ends {
             node.set_text_selection(accesskit::TextSelection { anchor, focus });
             if can_edit {
                 node.add_action(Action::SetTextSelection);
             }
         }
-        Some((id, run))
+        runs
     }
     pub(super) fn item_node(&self, e: u32, item: &Item) -> Node {
         let mut node = Node::new(native(item.role));

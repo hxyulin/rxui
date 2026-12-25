@@ -173,6 +173,19 @@ impl Area {
             ..Self::default()
         }
     }
+    /// An area that looks the same and does nothing.
+    pub fn picture(&self) -> Self {
+        let spec = AreaSpec {
+            axes: self.spec.axes,
+            bars: self.spec.bars,
+            ..AreaSpec::default()
+        };
+        Self {
+            origin: self.origin,
+            content: self.content,
+            ..Self::new(spec)
+        }
+    }
     /// The axis of the end.
     fn main(&self) -> usize {
         (self.spec.axes != ScrollAxes::Horizontal) as usize

@@ -1,6 +1,7 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
     access::Changes,
+    animation::{Motion, Running},
     canvas::Drawing,
     each::Each,
     edit::Input,
@@ -297,7 +298,7 @@ impl Extra {
         }
     }
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
-        self.references.iter().flat_map(|r| &r.0)
+        self.references.iter().flat_map(|r| &r.names)
     }
 }
 
@@ -351,6 +352,14 @@ pub(crate) struct Tree {
     pub hooks: Vec<(u16, Rc<dyn Fn()>)>,
     /// From back to front.
     pub popups: Vec<Popup>,
+    /// The preview of a drag above this window, and the pointer.
+    pub preview: Option<(u32, [f32; 2])>,
+    /// What elements want to move, see [`crate::animation`].
+    pub motions: FxHashMap<u32, Rc<Motion>>,
+    /// What moves now in this window.
+    pub running: FxHashMap<u32, Running>,
+    /// The labels with selected text.
+    pub selected: rustc_hash::FxHashMap<u32, std::ops::Range<usize>>,
     /// What holds a popup that is open but does not show, because it is disabled.
     pub blocked: Vec<Blocked>,
     /// What had the focus before a popup that closed, and the elements around it.
@@ -367,6 +376,8 @@ pub(crate) struct Tree {
     pub rehomed: bool,
     /// What assistive technology has to know. A part of it belongs to all windows.
     pub access: Changes,
+    /// The open tooltip, and the element that it belongs to.
+    pub tooltip: Option<(u32, u32)>,
     pub laid_out: u32,
     pub shaped: u32,
 }
@@ -402,6 +413,10 @@ impl Tree {
             scene: Scene::default(),
             hooks: Vec::new(),
             popups: Vec::new(),
+            preview: None,
+            motions: FxHashMap::default(),
+            running: FxHashMap::default(),
+            selected: Default::default(),
             blocked: Vec::new(),
             focus_back: None,
             access: Changes::default(),
@@ -410,6 +425,7 @@ impl Tree {
             left: Vec::new(),
             arrived: Vec::new(),
             rehomed: false,
+            tooltip: None,
             laid_out: 0,
             shaped: 0,
         };
@@ -606,6 +622,12 @@ impl Tree {
             self.fitted.remove(&e);
         }
         self.access.forget(e);
+        if !self.motions.is_empty() {
+            self.motions.remove(&e);
+        }
+        if !self.running.is_empty() {
+            self.running.remove(&e);
+        }
         if head.extra & ROW == 0 {
             let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
             self.free_extras.push(head.extra);
@@ -883,7 +905,7 @@ impl Tree {
         }
         let before = *self.styles.get(old);
         self.styles.release(old);
-        match before.look.disabled == style.look.disabled {
+        match before.look.blocks_input() == style.look.blocks_input() {
             true => self.note(e),
             // What is inside is disabled too.
             false => self.note_all(e),
@@ -898,6 +920,9 @@ impl Tree {
             }
         }
         if before.look != style.look {
+            if !self.motions.is_empty() {
+                self.note_look(e, &before.look, &style.look);
+            }
             let (a, b) = (&before.look, &style.look);
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.loosen_spaces(e);

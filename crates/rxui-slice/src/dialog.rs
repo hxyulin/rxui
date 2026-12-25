@@ -68,7 +68,7 @@ impl<V: 'static> Ui<'_, V> {
     }
 }
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
-    fn popup_spec(&mut self) -> &mut PopupSpec {
+    pub(crate) fn popup_spec(&mut self) -> &mut PopupSpec {
         let Some(Content::Popup(spec)) = &mut self.node().content else {
             unreachable!("only popups and dialogs have this method");
         };
@@ -190,18 +190,7 @@ impl Window {
     /// Presses the default button of the dialog that contains the focus. Returns whether there is
     /// one that can be pressed.
     pub(crate) fn press_default_button(&mut self, is_repeated: bool) -> bool {
-        let Some(dialog) = self.front_dialog() else {
-            return false;
-        };
-        let around = self.focused().and_then(|e| self.tree.popup_around(e));
-        // Enter in a menu does not mean the dialog around it.
-        if around != Some(dialog) {
-            return false;
-        }
-        let tree = &self.tree;
-        let is_default = |e| tree.style(e).look.focusable & Look::DEFAULT_BUTTON != 0;
-        let button = tree.find_inside(dialog, &is_default);
-        let Some(button) = button.filter(|e| !tree.is_disabled(*e)) else {
+        let Some(button) = self.default_button() else {
             return false;
         };
         if !is_repeated {
@@ -209,5 +198,18 @@ impl Window {
             self.dispatch(&path, On::Click, &EventState::new(Data::None));
         }
         true
+    }
+    /// The button that Enter presses now, unless something with the focus uses the key.
+    pub(crate) fn default_button(&self) -> Option<u32> {
+        let dialog = self.front_dialog()?;
+        let around = self.focused().and_then(|e| self.tree.popup_around(e));
+        // Enter in a menu does not mean the dialog around it.
+        if around != Some(dialog) {
+            return None;
+        }
+        let tree = &self.tree;
+        let is_default = |e| tree.style(e).look.focusable & Look::DEFAULT_BUTTON != 0;
+        let button = tree.find_inside(dialog, &is_default);
+        button.filter(|e| !tree.is_disabled(*e))
     }
 }

@@ -44,13 +44,19 @@ impl Clipboard for SystemClipboard {
             Self::X11(x11) => open(x11).and_then(arboard::Clipboard::get_text).ok(),
         }
     }
-    fn write(&mut self, text: &str) {
+    fn write(&mut self, text: &str) -> bool {
         match self {
-            Self::Wayland(seats) => seats.board.store(text),
+            Self::Wayland(seats) => {
+                // The library keeps the text and has no answer.
+                seats.board.store(text);
+                true
+            }
             Self::X11(x11) => {
-                if let Err(error) = open(x11).and_then(|board| board.set_text(text)) {
+                let result = open(x11).and_then(|board| board.set_text(text));
+                if let Err(error) = &result {
                     log::warn!("the clipboard did not take a text: {error}");
                 }
+                result.is_ok()
             }
         }
     }

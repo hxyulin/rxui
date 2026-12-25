@@ -401,6 +401,7 @@ pub(crate) struct Part {
     pub needs_extra: bool,
     /// For a scroll area.
     pub area: Option<Box<crate::scroll::AreaSpec>>,
+    pub motion: Option<std::rc::Rc<crate::animation::Motion>>,
 }
 /// A binding of a template: the offset of its element.
 pub(crate) struct PartBind {

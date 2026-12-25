@@ -157,7 +157,7 @@ impl Keyboard {
             // It starts again below.
             native.set_ime_allowed(false);
         }
-        let caret = window.caret_rect();
+        let caret = (window.caret_rect()).filter(|_| window.takes_composition());
         if caret == self.caret {
             return is_over;
         }
@@ -222,6 +222,7 @@ fn key(key: &LogicalKey) -> Key {
             }
         }
         LogicalKey::Named(name) => match name {
+            NamedKey::ContextMenu => Key::Menu,
             NamedKey::Space => Key::Char(' '),
             NamedKey::Enter => Key::Enter,
             NamedKey::Escape => Key::Escape,
@@ -236,7 +237,12 @@ fn key(key: &LogicalKey) -> Key {
             NamedKey::End => Key::End,
             NamedKey::PageUp => Key::PageUp,
             NamedKey::PageDown => Key::PageDown,
-            _ => Key::Other,
+            // The others are `F1` and so on.
+            _ => {
+                let name = format!("{name:?}");
+                let number = name.strip_prefix('F').and_then(|n| n.parse().ok());
+                number.map_or(Key::Other, Key::F)
+            }
         },
         _ => Key::Other,
     }
@@ -251,7 +257,7 @@ mod tests {
         assert_eq!(key(&LogicalKey::Character("V".into())), Key::Char('v'));
         assert_eq!(key(&LogicalKey::Character("ß".into())), Key::Char('ß'));
         assert_eq!(key(&LogicalKey::Named(NamedKey::Space)), Key::Char(' '));
-        assert_eq!(key(&LogicalKey::Named(NamedKey::F5)), Key::Other);
+        assert_eq!(key(&LogicalKey::Named(NamedKey::F5)), Key::F(5));
         assert_eq!(key(&LogicalKey::Dead(None)), Key::Other);
     }
     #[test]
