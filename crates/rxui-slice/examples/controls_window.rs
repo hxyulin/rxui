@@ -54,7 +54,7 @@ impl View for Controls {
                 ui.label("Combobox");
                 let choose = ui.handler(|this, city, _| this.city.set(city));
                 controls::combobox(ui, "city", &self.cities, &self.city, choose);
-                ui.label(self.city.map(|city| format!("Chosen: {city}")));
+                ui.label(self.city.derive(|city| format!("Chosen: {city}")));
                 ui.label("Stepper of the view, and one with its own number");
                 let step = ui.handler(|this, n, _| this.count.set(n));
                 controls::stepper(ui, "outside", Some(&self.count), step);

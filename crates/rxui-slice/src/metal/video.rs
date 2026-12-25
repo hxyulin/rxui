@@ -2,6 +2,7 @@
 use super::{Device, MetalError, Texture, buffer::SharedBuffer, linear_texture};
 use crate::scene::Nv12;
 use objc2_metal::{MTLDevice, MTLPixelFormat};
+use std::{any::Any, fmt, sync::Arc};
 
 #[derive(Debug)]
 struct Picture {
@@ -10,12 +11,27 @@ struct Picture {
     /// The last frame that draws it, or zero.
     frame: u64,
 }
+/// What keeps the memory of a picture that somebody else owns.
+pub(super) type Keep = Arc<dyn Any + Send + Sync>;
+/// A picture that somebody else owns.
+pub(super) struct Lent {
+    pub size: [u32; 2],
+    pub planes: [Texture; 2],
+    pub keep: Keep,
+}
+impl fmt::Debug for Lent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Lent").field("size", &self.size).finish()
+    }
+}
 /// One stream. A new picture goes into memory that no running frame reads.
 #[derive(Debug)]
 pub(super) struct Video {
     size: [u32; 2],
     pictures: Vec<Picture>,
     current: usize,
+    /// In place of the current picture.
+    lent: Option<Lent>,
 }
 
 /// One plane in the buffer of a picture.
@@ -91,9 +107,20 @@ impl Video {
             size: picture.size,
             pictures: vec![Picture::new(device, picture.size)?],
             current: 0,
+            lent: None,
         };
         video.set(device, picture, 0)?;
         Ok(video)
+    }
+    /// A stream with a picture of somebody else.
+    #[cfg(feature = "window")]
+    pub fn with(lent: Lent) -> Self {
+        Self {
+            size: lent.size,
+            pictures: Vec::new(),
+            current: 0,
+            lent: Some(lent),
+        }
     }
     /// Replaces the picture. All frames up to `finished` have ended.
     pub fn set(
@@ -132,15 +159,20 @@ impl Video {
             }
         }
         self.current = index;
+        self.lent = None;
         Ok(())
     }
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
-    /// The planes for a frame, which the GPU reads until that frame has ended.
-    pub fn planes(&mut self, frame: u64) -> &[Texture; 2] {
+    /// The planes for a frame, which the GPU reads until that frame has ended. The frame has to
+    /// keep the second value until then.
+    pub fn planes(&mut self, frame: u64) -> (&[Texture; 2], Option<&Keep>) {
+        if let Some(lent) = &self.lent {
+            return (&lent.planes, Some(&lent.keep));
+        }
         let picture = &mut self.pictures[self.current];
         picture.frame = frame;
-        &picture.planes
+        (&picture.planes, None)
     }
 }

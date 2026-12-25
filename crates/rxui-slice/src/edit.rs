@@ -6,6 +6,7 @@ use crate::{
     follow::{self, Follower, Track},
     refs::in_window,
     scene::{Instance, Kind as Shape, Paint},
+    style::Align,
     text::{Fit, TextEngine},
     tree::{Tree, flag},
     window::Window,
@@ -56,6 +57,9 @@ pub struct InputSpec {
     pub(crate) change: Option<Rc<dyn Fn(TextChange)>>,
     pub(crate) placeholder: String,
 }
+/// An input keeps this many steps to undo.
+const MOST_STEPS: usize = 100;
+
 /// What one input keeps. Positions are bytes of the text.
 pub(crate) struct Input {
     pub spec: InputSpec,
@@ -65,6 +69,8 @@ pub(crate) struct Input {
     /// Text of an input method, and the caret in it. It is shown at the caret, but does not
     /// belong to the text yet.
     composition: Option<(String, usize)>,
+    /// The text, the anchor and the caret before each edit.
+    steps: Vec<(Words, usize, usize)>,
     /// Position and place of each caret in the shown text, which differs while composing.
     carets: Vec<(usize, f32)>,
     /// `carets` belong to an older text or style.
@@ -103,6 +109,7 @@ impl Input {
             caret: text.len(),
             anchor: text.len(),
             composition: None,
+            steps: Vec::new(),
             carets: Vec::new(),
             stale: true,
             scroll: 0.,
@@ -111,6 +118,9 @@ impl Input {
             caret_box: Instance::default(),
             caret_slot: 0,
         }
+    }
+    pub fn is_composing(&self) -> bool {
+        self.composition.is_some()
     }
     fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
@@ -228,9 +238,10 @@ impl Tree {
                 }
                 let end = input.carets.iter().fold(0f32, |x, c| x.max(c.1));
                 let at = input.place(caret);
-                let scroll = match input.has_focus {
+                let scroll = match input.has_focus && end > room {
                     true => input.scroll.min(at).max(at - room).min(end - room).max(0.),
-                    false => 0.,
+                    // What is not used is before the text.
+                    false => (end - room).min(0.) * Align::share(layout.align),
                 };
                 if std::mem::replace(&mut input.scroll, scroll) != scroll {
                     self.scene.spaces_changed = true;
@@ -258,15 +269,26 @@ impl Tree {
         let selection = input.selection();
         if input.has_focus && !selection.is_empty() && input.composition.is_none() {
             let [from, to] = [selection.start, selection.end].map(|at| input.place(at));
-            all.push(bar(from, to, 0., layout.line_height, SELECTION));
+            all.push(bar(from, to, 0., layout.line(), SELECTION));
         }
-        let (shown, color) = match shown.is_empty() {
+        let is_empty = shown.is_empty();
+        let (shown, color) = match is_empty {
             true => (Cow::Borrowed(&*input.spec.placeholder), PLACEHOLDER),
             false => (shown, color),
         };
         let mut glyphs = Vec::new();
         if !shown.is_empty() {
-            text.glyphs(&shown, &layout.text(), Fit::Line, raster, &mut glyphs);
+            let size = text.glyphs(&shown, &layout.text(), Fit::Line, raster, &mut glyphs);
+            if is_empty {
+                // The space starts at the caret, which is where the text would be.
+                let room =
+                    self.geometry[e as usize].size[0] - layout.padding[0] - layout.padding[2];
+                let by = size[0].min(room.max(0.)) * Align::share(layout.align);
+                let by = (by * raster).round() / raster;
+                for glyph in &mut glyphs {
+                    glyph.rect[0] -= if by.is_finite() { by } else { 0. };
+                }
+            }
         }
         all.extend(glyphs.iter().map(|g| Instance {
             rect: g.rect,
@@ -277,10 +299,10 @@ impl Tree {
         }));
         if !composed.is_empty() {
             let [from, to] = [composed.start, composed.end].map(|at| input.place(at));
-            all.push(bar(from, to, layout.line_height - 2., 1., style.look.color));
+            all.push(bar(from, to, layout.line() - 2., 1., style.look.color));
         }
         let x = input.place(caret);
-        let caret_box = bar(x, x + 1.5, 1., layout.line_height - 2., style.look.color);
+        let caret_box = bar(x, x + 1.5, 1., layout.line() - 2., style.look.color);
         self.scene.data.extend(all);
         self.shaped += 1;
         let slot = self.scene.data.len() - first;
@@ -390,8 +412,9 @@ impl Window {
     /// Tells an input that it got the focus or lost it.
     pub(crate) fn focus_input(&mut self, e: u32, has_focus: bool) {
         if let Some(input) = self.tree.input_mut(e) {
-            input.has_focus = has_focus;
-            let composed = input.composition.take().is_some();
+            let brought = std::mem::replace(&mut input.has_focus, has_focus) && has_focus;
+            // A movable can bring the focus along, and then its input method goes on.
+            let composed = !brought && input.composition.take().is_some();
             self.show_caret(e, composed);
         }
     }
@@ -467,7 +490,14 @@ impl Window {
         });
         // The input reads its value at once, so that the next key edits the accepted text.
         if self.read_input(e) {
-            self.tree.texts[e as usize] = Words::new(self.out.as_str());
+            let new = Words::new(self.out.as_str());
+            let old = std::mem::replace(&mut self.tree.texts[e as usize], new);
+            if let Some(input) = self.tree.input_mut(e) {
+                if input.steps.len() == MOST_STEPS {
+                    input.steps.remove(0);
+                }
+                input.steps.push((old, input.anchor, input.caret));
+            }
             let caret = match self.out.as_str() == change.value {
                 true => caret,
                 false => moved(&change.value, self.out.as_str(), caret),
@@ -480,8 +510,9 @@ impl Window {
         }
         self.run_requests();
     }
-    /// Does what a key does in an input. Returns whether it does something.
-    pub(crate) fn input_key(&mut self, event: KeyEvent) -> bool {
+    /// Does what a key does in an input. Returns whether it does something. Up and Down only move
+    /// the caret after the elements around the input did not want them, which is `late`.
+    pub(crate) fn input_key(&mut self, event: KeyEvent, late: bool) -> bool {
         let KeyEvent { key, modifiers, .. } = event;
         let Some(e) = self.current_input() else {
             return false;
@@ -507,8 +538,10 @@ impl Window {
             Key::Right if caret != anchor && !modifiers.shift => selection.end,
             Key::Left | Key::Backspace => before(text, caret),
             Key::Right | Key::Delete => after(text, caret),
-            Key::Home | Key::Up => 0,
-            Key::End | Key::Down => text.len(),
+            Key::Home => 0,
+            Key::End => text.len(),
+            Key::Up if late => 0,
+            Key::Down if late => text.len(),
             _ => return false,
         };
         if matches!(key, Key::Backspace | Key::Delete) {
@@ -539,9 +572,26 @@ impl Window {
                     self.edit(e, selection, &clean(&new));
                 }
             }
+            'z' => self.undo(e),
             _ => return false,
         }
         true
+    }
+    /// Proposes the text before the last edit.
+    fn undo(&mut self, e: u32) {
+        let steps = self.tree.input_mut(e).map(|input| &mut input.steps);
+        let Some((steps, (old, anchor, caret))) = steps.and_then(|s| Some((s.len(), s.pop()?)))
+        else {
+            return;
+        };
+        let all = 0..self.tree.texts[e as usize].as_str().len();
+        self.edit(e, all, old.as_str());
+        if let Some(input) = self.tree.input_mut(e) {
+            input.steps.truncate(steps - 1);
+        }
+        if self.tree.texts[e as usize].as_bytes() == old.as_bytes() {
+            self.select(e, anchor, caret);
+        }
     }
 
     /// The position in the text of an input below a place in the window.

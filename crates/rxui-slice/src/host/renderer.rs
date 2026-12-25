@@ -175,7 +175,7 @@ impl Renderer {
         canvas.arrival = None;
         let mut has_picture = false;
         if let Some(video) = &canvas.video {
-            video.take(|picture| self.backend.set_video(video.id(), picture))?;
+            video.take(|picture| self.backend.show(video.id(), picture))?;
             has_picture = video.version() != canvas.version;
             canvas.version = video.version();
             canvas.arrival = has_picture.then(|| video.arrival());
@@ -228,6 +228,12 @@ impl Renderer {
         canvas.window.frame(&mut self.engine);
         canvas.is_ahead = true;
     }
+    /// Gives buffers of a decoder back that only ended frames read. The host calls this when its
+    /// thread wakes, because the GPU does not say when it has finished.
+    #[cfg(any(target_os = "macos", feature = "wgpu"))]
+    pub(super) fn free_finished(&mut self) {
+        self.backend.free_finished();
+    }
     /// Prepares all windows for another try after an error. The first error only writes all
     /// scenes again. A further one soon after it also creates a new backend. Returns whether
     /// there is one, because layers then need its device.
@@ -254,7 +260,7 @@ impl Renderer {
         for canvas in canvases {
             canvas.start_again();
             if let Some(video) = canvas.video.as_ref().filter(|_| is_new) {
-                video.again(|picture| self.backend.set_video(video.id(), picture))?;
+                video.again(|picture| self.backend.show(video.id(), picture))?;
             }
         }
         Ok(is_new)

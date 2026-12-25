@@ -13,6 +13,7 @@ mod paint;
 mod scene;
 mod shape;
 mod simd;
+mod stroke;
 #[cfg(test)]
 mod tests;
 mod video;

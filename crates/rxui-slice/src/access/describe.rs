@@ -1,16 +1,10 @@
 //! What an element is, from its kind, its state and what the application wrote.
-use super::{
-    Access, Checked, Fact, Item, Live, Role,
-    tree::{Facts, text_id},
-};
+use super::{Access, Checked, Item, Live, Role, meaning::Facts, tree::text_id};
 use crate::{
-    input::On,
-    refs::ElementRef,
-    tree::{Kind, LAYER, NONE, ROOT, What},
+    tree::{Kind, NONE},
     window::Window,
 };
 use accesskit::{Action, Affine, Node, NodeId, Rect, Role as Native, TextDirection, Toggled};
-use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn rect(at: [f32; 2], size: [f32; 2]) -> Rect {
@@ -24,11 +18,15 @@ pub(super) fn starts(text: &str) -> Vec<usize> {
 }
 fn native(role: Role) -> Native {
     match role {
-        Role::Group => Native::Group,
+        Role::Container => Native::GenericContainer,
+        Role::Group | Role::Popup => Native::Group,
         Role::Form => Native::Form,
         Role::Heading => Native::Heading,
         Role::Label => Native::Label,
         Role::Image => Native::Image,
+        Role::Video => Native::Video,
+        Role::Canvas => Native::Canvas,
+        Role::ScrollArea => Native::ScrollView,
         Role::Button => Native::Button,
         Role::CheckBox => Native::CheckBox,
         Role::Switch => Native::Switch,
@@ -62,143 +60,53 @@ fn native(role: Role) -> Native {
 }
 
 impl Window {
-    /// What the application wrote for an element.
-    pub(super) fn access_of(&self, e: u32) -> Option<&Rc<Access>> {
-        if let Some(access) = self.tree.access.written.get(&e) {
-            return Some(access);
-        }
-        let (list, _, part) = self.tree.row_of(e)?;
-        self.tree.each(list)?.nodes[part as usize].access.as_ref()
-    }
     /// The list of a row of `ui.list`, and the place of the row in it.
-    pub(super) fn list_row(&self, e: u32) -> Option<(u32, usize)> {
-        let list = self.tree.links[e as usize].parent;
-        if list == NONE || self.tree.heads[list as usize].kind != Kind::List {
-            return None;
-        }
+    fn list_row(&self, e: u32) -> Option<(u32, usize)> {
+        let list = self.list_around(e)?;
         let record = self.tree.record(e)?;
         let each = self.tree.each(list)?;
         let at = each.order.iter().position(|r| *r == record)?;
         Some((list, each.places().nth(at)?))
     }
-    pub(super) fn hears_click(&self, e: u32) -> bool {
-        let extra = self.tree.extra(e);
-        extra.is_some_and(|x| x.listeners.iter().any(|l| l.on == On::Click))
-            || self.tree.row_of(e).is_some_and(|(list, _, part)| {
-                let mut listeners = self.tree.each(list).into_iter().flat_map(|x| &x.listeners);
-                listeners.any(|l| l.0 == part && l.1.on == On::Click)
-            })
-    }
-    /// Whether an element is more than decoration.
-    pub(super) fn is_shown(&self, e: u32) -> bool {
-        match self.tree.heads[e as usize].kind {
-            Kind::Row | Kind::Column | Kind::Stack | Kind::Spacer | Kind::Video | Kind::Sized => {
-                self.tree.first_child(e) != NONE
-                    || self.access_of(e).is_some()
-                    || self.hears_click(e)
-                    || self.tree.takes_focus(e)
-            }
-            _ => true,
-        }
-    }
-    /// The group that holds the popup next to an element, open or not. This is the other
-    /// direction of [`crate::tree::Tree::anchor`].
-    fn holder_at(&self, e: u32) -> Option<u32> {
-        let inside = self.tree.links[e as usize].first;
-        self.holder_from(inside).or_else(|| {
-            let next = self.after_group(e);
-            self.holder_from(next)
-        })
-    }
-    /// What follows, also after the end of the groups around it.
-    fn after_group(&self, mut e: u32) -> u32 {
-        loop {
-            let link = &self.tree.links[e as usize];
-            let parent = link.parent;
-            if link.next != NONE || parent == NONE {
-                return link.next;
-            }
-            if self.tree.heads[parent as usize].kind != Kind::Group {
-                return NONE;
-            }
-            e = parent;
-        }
-    }
-    fn holder_from(&self, mut at: u32) -> Option<u32> {
-        while at != NONE && self.tree.heads[at as usize].kind == Kind::Group {
-            let scope = self.tree.extra(at).and_then(|x| x.scope.as_ref());
-            if scope.is_some_and(|scope| matches!(scope.what, What::Popup(_))) {
-                return Some(at);
-            }
-            at = match self.tree.links[at as usize].first {
-                NONE => self.after_group(at),
-                first => first,
-            };
-        }
-        None
-    }
-    /// Whether the popup next to an element is open. None if there is no popup.
-    fn has_open_popup(&self, e: u32) -> Option<bool> {
-        self.holder_at(e).map(|h| self.tree.popup_of(h).is_some())
+    /// Whether the user has to finish the popup first.
+    pub(super) fn is_modal(&self, popup: u32) -> bool {
+        let is_marked = |e: u32| self.access_of(e).is_some_and(|a| a.is_modal);
+        let first = self.tree.first_child(popup);
+        self.tree.heads[popup as usize].kind == Kind::Dialog
+            || is_marked(popup)
+            || first != NONE && is_marked(first)
     }
     /// Whether a dialog above hides the content, or a popup.
     fn is_below_dialog(&self, e: u32) -> bool {
+        let (root, layer) = (self.tree.root, self.tree.layer);
         let mut popup = match e {
-            ROOT => self.tree.links[LAYER as usize].first,
-            _ if self.tree.links[e as usize].parent == LAYER => self.tree.links[e as usize].next,
+            _ if e == root => self.tree.links[layer as usize].first,
+            _ if self.tree.links[e as usize].parent == layer => self.tree.links[e as usize].next,
             _ => return false,
         };
         while popup != NONE {
-            let first = self.tree.first_child(popup);
-            if first != NONE && self.access_of(first).is_some_and(|a| a.is_modal) {
+            if self.is_modal(popup) {
                 return true;
             }
             popup = self.tree.links[popup as usize].next;
         }
         false
     }
-    fn role(&self, e: u32, access: Option<&Access>) -> Native {
-        if let Some(role) = access.and_then(|a| a.role) {
-            return native(role);
-        }
-        let row = self.list_row(e);
-        let is_selectable = |list: u32| {
-            let each = self.tree.each(list);
-            let row = each.and_then(|each| each.nodes.first()?.access.as_ref());
-            row.is_some_and(|access| access.is_selectable())
-        };
-        match self.tree.heads[e as usize].kind {
-            _ if row.is_some_and(|row| is_selectable(row.0)) => Native::ListBoxOption,
-            _ if row.is_some() => Native::ListItem,
-            Kind::Label => Native::Label,
-            Kind::Button => Native::Button,
-            Kind::Input if self.has_open_popup(e).is_some() => Native::EditableComboBox,
-            Kind::Input => Native::TextInput,
-            Kind::Scroll => Native::ScrollView,
-            Kind::List if is_selectable(e) => Native::ListBox,
-            Kind::List => Native::List,
-            Kind::Popup => Native::Group,
-            Kind::Video if access.is_some() => Native::Video,
-            _ if self.hears_click(e) => match self.tree.takes_focus(e) {
-                true => Native::Button,
-                // It can contain other controls, which a button would hide.
-                false => Native::Group,
-            },
-            // A name or a state needs something that has it.
-            _ if access.is_some() => Native::Group,
-            _ => Native::GenericContainer,
-        }
+    /// Whether a dialog hides an element, wherever that is.
+    pub(super) fn is_behind_dialog(&self, e: u32) -> bool {
+        let top = self.tree.popup_around(e).unwrap_or(self.tree.root);
+        self.is_below_dialog(top)
     }
     /// Describes an element without its children and relations.
     pub(super) fn element_node(&self, e: u32, facts: &Facts) -> Node {
         let i = e as usize;
         let kind = self.tree.heads[i].kind;
-        let access = self.access_of(e).map(Rc::as_ref);
-        let role = self.role(e, access);
+        let access = self.access_of(e).map(AsRef::as_ref);
+        let role = native(self.role(e));
         let mut node = Node::new(role);
         let geometry = &self.tree.geometry[i];
         node.set_bounds(rect([0.; 2], geometry.size));
-        if e == ROOT || e == LAYER {
+        if e == self.tree.root || e == self.tree.layer {
             // All places inside are in logical pixels.
             node.set_transform(Affine::scale(f64::from(self.tree.scene.scale_factor)));
         } else {
@@ -214,6 +122,9 @@ impl Window {
         // Other elements that clip do not move what is in them. See `mark_reachable`.
         if kind.scrolls() {
             node.set_clips_children();
+        }
+        if kind == Kind::Dialog {
+            node.set_modal();
         }
         self.set_name(e, &mut node, facts);
         self.set_state(e, &mut node, access, facts);
@@ -252,29 +163,33 @@ impl Window {
         }
     }
     fn set_state(&self, e: u32, node: &mut Node, access: Option<&Access>, facts: &Facts) {
-        let can_click = self.hears_click(e) || self.tree.heads[e as usize].kind == Kind::Button;
+        let can_click = self.can_click(e);
         let takes_focus = self.tree.takes_focus(e);
         let is_disabled = (can_click || takes_focus || self.tree.style(e).look.disabled != 0)
             && self.tree.is_disabled(e);
         if is_disabled {
             node.set_disabled();
         }
-        let mut expanded = self.has_open_popup(e).filter(|_| can_click || takes_focus);
-        for fact in &facts.states {
-            match *fact {
-                Fact::Label | Fact::Description | Fact::Value => {}
-                Fact::Checked(checked) => node.set_toggled(match checked {
-                    Checked::No => Toggled::False,
-                    Checked::Yes => Toggled::True,
-                    Checked::Mixed => Toggled::Mixed,
-                }),
-                Fact::Selected(selected) => node.set_selected(selected),
-                Fact::Expanded(is_open) => expanded = Some(is_open),
-                Fact::Number(number) => node.set_numeric_value(number),
-                Fact::Invalid(true) => node.set_invalid(accesskit::Invalid::True),
-                Fact::Hidden(true) => node.set_hidden(),
-                Fact::Invalid(false) | Fact::Hidden(false) => {}
-            }
+        let popup = || self.has_open_popup(e).filter(|_| can_click || takes_focus);
+        let expanded = facts.expanded.or_else(popup);
+        if let Some(checked) = facts.checked {
+            node.set_toggled(match checked {
+                Checked::No => Toggled::False,
+                Checked::Yes => Toggled::True,
+                Checked::Mixed => Toggled::Mixed,
+            });
+        }
+        if let Some(selected) = facts.selected {
+            node.set_selected(selected);
+        }
+        if let Some(number) = facts.number {
+            node.set_numeric_value(number);
+        }
+        if facts.is_invalid {
+            node.set_invalid(accesskit::Invalid::True);
+        }
+        if facts.is_hidden {
+            node.set_hidden();
         }
         if let Some(is_open) = expanded {
             node.set_expanded(is_open);
@@ -427,90 +342,17 @@ impl Window {
         node
     }
 
-    fn referred(&self, reference: &ElementRef) -> Option<u32> {
-        let (e, birth) = reference.place_in(self.id)?;
-        self.tree.is_live(e, birth).then_some(e)
-    }
     /// Whether an element has relations.
     pub(super) fn is_related(&self, e: u32) -> bool {
         let kind = self.tree.heads[e as usize].kind;
-        matches!(kind, Kind::Input | Kind::List) || self.list_row(e).is_some() || self.is_far(e)
+        matches!(kind, Kind::Input | Kind::List) || self.list_around(e).is_some() || self.is_far(e)
     }
     /// Whether the relations of an element can change without a change next to it.
     pub(super) fn is_far(&self, e: u32) -> bool {
         let access = self.access_of(e);
-        self.tree.heads[e as usize].kind == Kind::Popup
+        matches!(self.tree.heads[e as usize].kind, Kind::Popup | Kind::Dialog)
             || self.has_open_popup(e).is_some()
             || access.is_some_and(|a| a.labelled_by.is_some() || a.controls.is_some())
             || self.is_pressed_area(e)
-    }
-    fn is_pressed_area(&self, e: u32) -> bool {
-        !matches!(
-            self.tree.heads[e as usize].kind,
-            Kind::Label | Kind::Button | Kind::Input
-        ) && self.list_row(e).is_none()
-            && self.hears_click(e)
-    }
-    /// The elements whose text names another one. `has_name` is whether it has a name already.
-    pub(super) fn labels_of(&self, e: u32, has_name: bool) -> Vec<u32> {
-        let access = self.access_of(e);
-        if let Some(label) = access.and_then(|a| a.labelled_by.as_ref()) {
-            return self.referred(label).into_iter().collect();
-        }
-        if has_name {
-            return Vec::new();
-        }
-        match self.tree.heads[e as usize].kind {
-            Kind::Input => self.label_before(e).into_iter().collect(),
-            Kind::Popup => {
-                let popup = self.tree.popups.iter().find(|p| p.element == e);
-                popup
-                    .map(|p| self.tree.anchor(p.holder))
-                    .into_iter()
-                    .collect()
-            }
-            _ if self.list_row(e).is_some() || self.is_pressed_area(e) => {
-                let mut labels = Vec::new();
-                self.collect_labels(e, &mut labels);
-                labels
-            }
-            _ => Vec::new(),
-        }
-    }
-    /// The label before a field, or before the container that the field is the first in.
-    fn label_before(&self, e: u32) -> Option<u32> {
-        let before = |mut e: u32| loop {
-            let parent = self.tree.parent(e);
-            e = self.tree.anchor(e);
-            if e == NONE || e == parent {
-                return None;
-            }
-            if self.is_shown(e) {
-                return Some(e);
-            }
-        };
-        let found = before(e).or_else(|| before(self.tree.parent(e)));
-        found.filter(|e| self.tree.heads[*e as usize].kind == Kind::Label)
-    }
-    fn collect_labels(&self, e: u32, labels: &mut Vec<u32>) {
-        let mut child = self.tree.first_child(e);
-        while child != NONE {
-            match self.tree.heads[child as usize].kind {
-                Kind::Label => labels.push(child),
-                Kind::Row | Kind::Column | Kind::Stack if !self.hears_click(child) => {
-                    self.collect_labels(child, labels);
-                }
-                _ => {}
-            }
-            child = self.tree.next_child(child, e);
-        }
-    }
-    /// What an element controls: what the application says, or its open popup.
-    pub(super) fn controlled(&self, e: u32) -> Option<u32> {
-        let controls = self.access_of(e).and_then(|a| a.controls.as_ref());
-        if let Some(e) = controls.and_then(|other| self.referred(other)) {
-            return Some(e);
-        }
-        self.tree.popup_of(self.holder_at(e)?)
     }
 }

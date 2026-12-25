@@ -1,10 +1,16 @@
 //! Values that elements follow.
-use crate::follow::{
-    self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_derives,
-    request_sweep, run_derives,
+use crate::{
+    follow::{
+        self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
+        request_sweep,
+    },
+    list::{DerivedList, ListValue, Row, RowId},
+    react,
+    selection::Selection,
+    send,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     fmt,
     rc::{Rc, Weak},
@@ -12,6 +18,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 struct Inner<T> {
@@ -84,19 +91,38 @@ impl<T: 'static> Value<T> {
             drop(old);
         }
     }
-    /// Changes the value in place. It counts as changed in any case.
+    /// Changes the value in place. It counts as changed in any case. See also [`Self::modify`].
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let result = f(&mut self.0.value.borrow_mut());
         count_set();
         self.0.follow.changed();
         result
     }
-    /// Computes a property from the value. The element changes only if the result differs.
-    pub fn map<R: 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Map<R> {
-        let value = self.clone();
-        Map(Rc::new(move || value.with(&f)))
+    /// Changes the value in place, and compares it with a copy of the old one. Its followers run
+    /// only if it differs. [`Self::update`] needs no copy, but always counts as a change.
+    pub fn modify<R>(&self, f: impl FnOnce(&mut T) -> R) -> R
+    where
+        T: Clone + PartialEq,
+    {
+        let mut value = self.0.value.borrow_mut();
+        let old = value.clone();
+        let result = f(&mut value);
+        let differs = *value != old;
+        drop(value);
+        if differs {
+            count_set();
+            self.0.follow.changed();
+        }
+        result
     }
-    /// Returns a handle for other threads.
+    /// Computes another value from this one, see [`derive()`].
+    #[track_caller]
+    pub fn derive<R: PartialEq + 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Derived<R> {
+        let value = self.clone();
+        derive(move || value.with(&f))
+    }
+    /// Returns a handle for other threads, which replaces the value. If each message counts, use
+    /// [`Cx::sender`](crate::Cx::sender).
     pub fn writer(&self) -> Writer<T>
     where
         T: PartialEq + Send,
@@ -129,37 +155,74 @@ impl<T: 'static> Value<T> {
     }
 }
 
-/// A property that is computed from values. See [`Value::map`].
-pub struct Map<T>(pub(crate) Rc<dyn Fn() -> T>);
-impl<T> fmt::Debug for Map<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Map")
+/// Something that can be followed: a [`Value`], a [`Derived`], a list or a
+/// [`Selection`](crate::Selection).
+pub trait Source: Clone + 'static {
+    /// What a function gets to read.
+    type Item: ?Sized;
+    /// Reads it in place. What runs now follows it.
+    fn read<R>(&self, f: impl FnOnce(&Self::Item) -> R) -> R;
+}
+impl<T: 'static> Source for Value<T> {
+    type Item = T;
+    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.with(f)
+    }
+}
+impl<T: 'static> Source for Derived<T> {
+    type Item = T;
+    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.with(f)
+    }
+}
+impl<T: 'static> Source for ListValue<T> {
+    type Item = [Row<T>];
+    fn read<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
+        self.with(f)
+    }
+}
+impl<T: 'static> Source for DerivedList<T> {
+    type Item = [Row<T>];
+    fn read<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
+        self.with(f)
+    }
+}
+impl Source for Selection {
+    type Item = Option<RowId>;
+    fn read<R>(&self, f: impl FnOnce(&Option<RowId>) -> R) -> R {
+        f(&self.get())
     }
 }
 
-/// Several values that give one property, as in `(&a, &b).map(|a, b| a + b)`.
+/// Two to four sources that give one value, as in `(&a, &b).derive(|a, b| a + b)`. For others, use
+/// [`derive()`].
 pub trait Values<F, R> {
-    /// Computes a property from all values.
-    fn map(self, f: F) -> Map<R>;
+    /// Computes a value from all of them, see [`derive()`].
+    fn derive(self, f: F) -> Derived<R>;
 }
-impl<A: 'static, B: 'static, R: 'static, F: Fn(&A, &B) -> R + 'static> Values<F, R>
-    for (&Value<A>, &Value<B>)
-{
-    fn map(self, f: F) -> Map<R> {
-        let (a, b) = (self.0.clone(), self.1.clone());
-        Map(Rc::new(move || a.with(|a| b.with(|b| f(a, b)))))
-    }
+macro_rules! values {
+    ($($source:ident $name:ident),*) => {
+        impl<$($source: Source,)* R, F> Values<F, R> for ($(&$source,)*)
+        where
+            R: PartialEq + 'static,
+            F: Fn($(&$source::Item),*) -> R + 'static,
+        {
+            #[track_caller]
+            fn derive(self, f: F) -> Derived<R> {
+                let ($($name,)*) = self;
+                $(let $name = $name.clone();)*
+                derive(move || values!(@read [$($name)*] f $($name)*))
+            }
+        }
+    };
+    (@read [] $f:ident $($name:ident)*) => { $f($($name),*) };
+    (@read [$first:ident $($rest:ident)*] $f:ident $($name:ident)*) => {
+        $first.read(|$first| values!(@read [$($rest)*] $f $($name)*))
+    };
 }
-impl<A: 'static, B: 'static, C: 'static, R: 'static, F: Fn(&A, &B, &C) -> R + 'static> Values<F, R>
-    for (&Value<A>, &Value<B>, &Value<C>)
-{
-    fn map(self, f: F) -> Map<R> {
-        let (a, b, c) = (self.0.clone(), self.1.clone(), self.2.clone());
-        Map(Rc::new(move || {
-            a.with(|a| b.with(|b| c.with(|c| f(a, b, c))))
-        }))
-    }
-}
+values!(A a, B b);
+values!(A a, B b, C c);
+values!(A a, B b, C c, D d);
 
 /// A value that is computed from others. See [`derive()`].
 pub struct Derived<T> {
@@ -199,8 +262,16 @@ impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
 }
 /// Computes a value from others. It runs again after one of them changed, and its followers run
 /// only if the result differs.
+///
+/// For a fixed number of sources, `value.derive(f)` and `(&a, &b).derive(f)` are shorter. If only
+/// one element needs the result, a binding such as
+/// [`bind_width`](crate::Element::bind_width) needs no derived value.
+///
+/// `f` should read values. If it reads an entity that is being updated, the derived value keeps its
+/// last result until the update ends. Debug builds warn if it is read before that.
+#[track_caller]
 pub fn derive<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Derived<T> {
-    prepare_derives();
+    prepare_queues();
     let slot = Rc::new(DeriveSlot::new());
     let value = Value::new(slot.track(&f));
     let node = Rc::new(DeriveNode {
@@ -224,10 +295,11 @@ impl<T: 'static> Derived<T> {
         self.slot.read();
         self.value.with(f)
     }
-    /// Computes a property from the value.
-    pub fn map<R: 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Map<R> {
+    /// Computes another value from this one, see [`derive()`].
+    #[track_caller]
+    pub fn derive<R: PartialEq + 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Derived<R> {
         let value = self.clone();
-        Map(Rc::new(move || value.with(&f)))
+        derive(move || value.with(&f))
     }
 }
 
@@ -260,13 +332,32 @@ impl<T: PartialEq + 'static> Drain for WriterEnd<T> {
 }
 type Waker = Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
-struct Inbox {
+pub(crate) struct Inbox {
+    /// Writers with a value.
     queued: Mutex<Vec<u32>>,
+    /// Senders with messages.
+    announced: Mutex<Vec<u32>>,
     woken: AtomicBool,
     waker: Mutex<Option<Waker>>,
 }
+impl Inbox {
+    fn wake(&self) {
+        if !self.woken.swap(true, Ordering::SeqCst) {
+            let waker = self.waker.lock().expect("lock poisoned").clone();
+            if let Some(wake) = waker {
+                wake();
+            }
+        }
+    }
+    /// Notes a sender whose queue was empty.
+    pub fn announce(&self, id: u32) {
+        self.announced.lock().expect("lock poisoned").push(id);
+        self.wake();
+    }
+}
 thread_local! {
-    static INBOX: Arc<Inbox> = Arc::default();
+    static RECEIVED: Cell<u32> = const { Cell::new(0) };
+    pub(crate) static INBOX: Arc<Inbox> = Arc::default();
     static WRITERS: RefCell<HashMap<u32, Rc<dyn Drain>>> = RefCell::default();
 }
 
@@ -302,27 +393,33 @@ impl<T: Send> Writer<T> {
             .lock()
             .expect("lock poisoned")
             .push(self.id);
-        if !self.inbox.woken.swap(true, Ordering::SeqCst) {
-            let waker = self.inbox.waker.lock().expect("lock poisoned").clone();
-            if let Some(wake) = waker {
-                wake();
-            }
-        }
+        self.inbox.wake();
     }
 }
-/// Sets the function that wakes this thread when a [`Writer`] has something. Any thread may
-/// call it.
+/// Sets the function that wakes this thread when a [`Writer`] or a [`Sender`](crate::Sender) has
+/// something. Any thread may call it.
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
     INBOX.with(|inbox| *inbox.waker.lock().expect("lock poisoned") = Some(Arc::new(wake)));
 }
-/// Whether a writer waits.
+/// Whether a writer or a sender waits.
 pub(crate) fn is_written() -> bool {
-    INBOX.with(|i| i.woken.load(Ordering::SeqCst))
+    INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting()
 }
-/// Applies what writers sent, and brings derived values up to date.
-pub(crate) fn settle_values() {
+/// How often [`receive`] ran.
+#[cfg(feature = "window")]
+pub(crate) fn received() -> u32 {
+    RECEIVED.get()
+}
+/// Applies what writers sent.
+fn open_inbox() {
     let queued = INBOX.with(|inbox| {
-        inbox.woken.store(false, Ordering::SeqCst);
+        // Threads fill the lists before they set this.
+        if !inbox.woken.swap(false, Ordering::SeqCst) {
+            return Vec::new();
+        }
+        send::add_ready(std::mem::take(
+            &mut *inbox.announced.lock().expect("lock poisoned"),
+        ));
         std::mem::take(&mut *inbox.queued.lock().expect("lock poisoned"))
     });
     for id in queued {
@@ -331,13 +428,24 @@ pub(crate) fn settle_values() {
             end.drain();
         }
     }
-    run_derives();
+}
+/// Applies what writers sent, brings derived values up to date and runs handlers of changes.
+pub(crate) fn settle_values() {
+    open_inbox();
+    react::settle();
+}
+/// Like [`settle_values`], after it handled messages of senders for some time.
+pub(crate) fn receive(budget: Duration) {
+    RECEIVED.set(RECEIVED.get().wrapping_add(1));
+    open_inbox();
+    send::deliver(budget);
+    react::settle();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use crate::follow::run_derives;
 
     #[test]
     fn derived_values_are_current_and_run_once() {

@@ -6,9 +6,9 @@
 //! written again.
 use crate::{
     scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
-    style::Length,
+    style::{Align, Length},
     text::{Fit, Glyph, TextEngine},
-    tree::{Kind, LAYER, NONE, ROOT, Room, Tree, flag},
+    tree::{Kind, NONE, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -108,6 +108,8 @@ pub(crate) struct Scene {
     videos: Vec<Video>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
     pub blinking: Option<u32>,
+    /// Canvases with new samples.
+    pub grown: Vec<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
     glyphs: Vec<Glyph>,
@@ -140,6 +142,20 @@ impl Scene {
             self.free.push(space);
             self.spaces_changed = true;
         }
+    }
+
+    /// Draws the rooms of elements that are gone no more.
+    pub fn take_back(&mut self, rooms: Vec<Room>) {
+        self.dead.extend(rooms);
+    }
+    fn is_mostly_unused(&self) -> bool {
+        self.unused > self.end / 2 + 1024
+    }
+    pub fn has_dead(&self) -> bool {
+        !self.dead.is_empty()
+    }
+    pub fn forget_videos(&mut self, is_here: impl Fn(u32) -> bool) {
+        self.videos.retain(|v| is_here(v.element));
     }
 
     /// Starts to write instances to `at`. The data has to follow directly.
@@ -300,6 +316,17 @@ impl Tree {
         while child != NONE {
             if self.has(child, flag::WRITTEN) {
                 self.leave_scene(child);
+            }
+            child = self.links[child as usize].next;
+        }
+    }
+    /// Notes that an element with its content has no rooms any more.
+    fn forget_written(&mut self, e: u32) {
+        self.heads[e as usize].flags &= !flag::WRITTEN;
+        let mut child = self.links[e as usize].first;
+        while child != NONE {
+            if self.has(child, flag::WRITTEN) {
+                self.forget_written(child);
             }
             child = self.links[child as usize].next;
         }
@@ -478,7 +505,7 @@ impl Tree {
             } else if kind == Kind::Input {
                 let layout = &self.style(e).layout;
                 let scroll = self.input(e).map_or(0., |i| i.scroll);
-                let top = (size[1] - layout.line_height) / 2.;
+                let top = (size[1] - layout.line()) / 2.;
                 // The caret can be directly at the edge.
                 let left = (layout.padding[0] - 2.).max(0.);
                 let right = size[0] - (layout.padding[2] - 2.).max(0.);
@@ -550,7 +577,9 @@ impl Tree {
         self.scene.data.clear();
         self.scene.write_end = NONE;
         self.drop_dead();
-        self.scene.rewrite |= text.generation() != self.scene.generation;
+        // If much content has left, writing the changes first would be for nothing.
+        self.scene.rewrite |=
+            text.generation() != self.scene.generation || self.scene.is_mostly_unused();
         self.paint_until_stable(text);
         if let Some(e) = self.scene.blinking.take()
             && let Some((at, caret)) = self.blink(e)
@@ -558,6 +587,10 @@ impl Tree {
             self.scene.start_write(at);
             self.scene.data.push(caret);
             self.scene.finish_write(at + 1);
+        }
+        // What was written completely has them already.
+        for e in std::mem::take(&mut self.scene.grown) {
+            self.write_samples(e);
         }
         self.scene.writes.retain(|w| !w.data.is_empty());
         #[cfg(debug_assertions)]
@@ -572,7 +605,7 @@ impl Tree {
             }
             self.scene.rewrite |= text.generation() != self.scene.generation
                 || self.scene.segments.len() > MOST_SEGMENTS
-                || self.scene.unused > self.scene.end / 2 + 1024;
+                || self.scene.is_mostly_unused();
             if !self.scene.rewrite {
                 return;
             }
@@ -587,9 +620,6 @@ impl Tree {
         self.scene.rewrite = false;
     }
     fn paint_everything(&mut self, text: &mut dyn TextEngine) {
-        for head in &mut self.heads {
-            head.flags &= !flag::WRITTEN;
-        }
         self.update_spaces();
         self.scene.queue.clear();
         self.scene.writes.clear();
@@ -597,8 +627,8 @@ impl Tree {
         self.scene.dead.clear();
         (self.scene.end, self.scene.unused) = (0, 0);
         self.scene.start_write(0);
-        self.write_tree(text, ROOT, self.start_of(0));
-        self.write_tree(text, LAYER, self.start_of(0));
+        self.write_tree(text, self.root, self.start_of(0));
+        self.write_tree(text, self.layer, self.start_of(0));
         self.scene.finish_write(self.scene.end);
         self.scene.segments.clear();
         if self.scene.end > 0 {
@@ -721,6 +751,10 @@ impl Tree {
         let flags = &mut self.heads[e as usize].flags;
         *flags &= !(flag::FRESH | flag::PAINT | flag::MOVED);
         if !near {
+            // In a full write, the last one can have written it.
+            if *flags & flag::WRITTEN != 0 {
+                self.forget_written(e);
+            }
             return;
         }
         *flags |= flag::WRITTEN;
@@ -830,7 +864,7 @@ impl Tree {
     /// Adds and removes content after the window of a space changed.
     fn refresh(&mut self, text: &mut dyn TextEngine, space: u32, old: Rect) {
         let Entry { owner, group, .. } = self.scene.entries[space as usize];
-        let e = if owner == NONE { ROOT } else { owner };
+        let e = if owner == NONE { self.root } else { owner };
         let mut parent = e;
         while parent != NONE {
             let head = &self.heads[parent as usize];
@@ -848,7 +882,7 @@ impl Tree {
         let same = overlap(old, spot.window);
         self.refresh_children(text, e, spot, same);
         if owner == NONE {
-            self.refresh_children(text, LAYER, spot, same);
+            self.refresh_children(text, self.layer, spot, same);
         }
     }
     fn refresh_children(&mut self, text: &mut dyn TextEngine, e: u32, inside: Spot, same: Rect) {
@@ -890,8 +924,8 @@ impl Tree {
                 }
                 sibling = self.links[sibling as usize].previous;
             }
-            if e == LAYER {
-                return self.last_end(ROOT);
+            if e == self.layer {
+                return self.last_end(self.root);
             }
             e = self.links[e as usize].parent;
             if e == NONE {
@@ -919,6 +953,27 @@ impl Tree {
         (room.capacity > 0).then_some(room.at + room.capacity)
     }
 
+    fn write_samples(&mut self, e: u32) {
+        let room = self.rooms[e as usize];
+        // What is not in the scene is written when it enters.
+        if !self.has(e, flag::WRITTEN) {
+            return;
+        }
+        let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
+            return;
+        };
+        drawing.write_samples(|slot, entries| {
+            if !entries.is_empty() {
+                self.scene.start_write(room.at + slot);
+                self.scene.data.extend_from_slice(entries);
+                let end = room.at + slot + entries.len() as u32;
+                self.scene.finish_write(end);
+            }
+        });
+        if let Some(place) = self.drawing_mut(e) {
+            *place = drawing;
+        }
+    }
     /// Appends the instances of an element without its content.
     fn write_element(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
         let i = e as usize;
@@ -1016,6 +1071,19 @@ impl Tree {
             });
             return;
         }
+        if head.kind == Kind::Canvas {
+            let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
+                return;
+            };
+            let Spot { space, raster, .. } = self.start_of(self.spaces_of(e)[1]);
+            let scene = &mut self.scene;
+            let (glyphs, data) = (&mut scene.glyphs, &mut scene.data);
+            self.shaped += drawing.write(text, space, raster, first, glyphs, data);
+            if let Some(place) = self.drawing_mut(e) {
+                *place = drawing;
+            }
+            return;
+        }
         let words = &self.texts[i];
         if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {
             return;
@@ -1033,14 +1101,30 @@ impl Tree {
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
-        let got = text.glyphs(words.as_str(), &layout.text(), fit, raster, &mut glyphs);
+        let (words, font) = (words.as_str(), layout.text());
+        // A button without an alignment moves all lines of its text together.
+        let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
+        let got = match aligned {
+            true => {
+                let share = Align::share(layout.align);
+                text.aligned_glyphs(words, &font, room, share, raster, &mut glyphs)
+            }
+            false => text.glyphs(words, &font, fit, raster, &mut glyphs),
+        };
         let mut at = [
             spot.at[0] + layout.padding[0],
             spot.at[1] + layout.padding[1],
         ];
+        if !aligned && (layout.align > 1 || head.kind == Kind::Button) {
+            // Zero means that the kind decides.
+            let share = match layout.align {
+                0 => 0.5,
+                align => Align::share(align),
+            };
+            at[0] += ((room - got[0]) * share).max(0.);
+        }
         if head.kind == Kind::Button {
             let height = size[1] - layout.padding[1] - layout.padding[3];
-            at[0] += ((room - got[0]) / 2.).max(0.);
             at[1] += (height - got[1]) / 2.;
         }
         let [x, y] = at.map(snap);
@@ -1056,6 +1140,15 @@ impl Tree {
     }
 }
 
+#[cfg(test)]
+impl Scene {
+    pub fn spaces_in_use(&self) -> usize {
+        self.entries.len() - self.free.len()
+    }
+    pub fn videos_in_use(&self) -> usize {
+        self.videos.len()
+    }
+}
 #[cfg(test)]
 impl Tree {
     /// Checks that the draw list contains the rooms of all elements in the right order.
@@ -1082,12 +1175,12 @@ impl Tree {
                 }
             }
         }
-        for root in [ROOT, LAYER] {
+        for root in [self.root, self.layer] {
             check(self, root, self.start_of(0));
         }
         let mut rooms = Vec::new();
-        collect(self, ROOT, &mut rooms);
-        collect(self, LAYER, &mut rooms);
+        collect(self, self.root, &mut rooms);
+        collect(self, self.layer, &mut rooms);
         let mut last = (0, 0);
         for room in rooms.iter().filter(|r| r.capacity > 0) {
             let segments = &self.scene.segments;

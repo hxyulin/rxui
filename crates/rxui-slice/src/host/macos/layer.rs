@@ -13,6 +13,7 @@ use super::{
 use crate::{
     host::{
         GraphicsError, HostError, Refresh, Target,
+        hardware::Image as Picture,
         surfaces::{NoSurface, Surfaces},
     },
     metal::MetalTarget,
@@ -354,6 +355,9 @@ impl Layer {
             Content::Cpu { .. } => {}
         }
     }
+    pub fn window(&self) -> &NSWindow {
+        &self.native
+    }
     /// Whether a part of the window can be on the screen. For other windows, the system keeps
     /// the images that it gets, so a frame would never be shown.
     pub fn is_visible(&self) -> bool {
@@ -438,7 +442,7 @@ impl Layer {
     }
     /// Shows a surface that [`Self::draw`] has drawn, and a new picture of the video. Metal
     /// shows its images itself.
-    pub fn show(&mut self, image: Option<&Image>, video: Option<Arc<Surface>>, scale: f32) {
+    pub fn show(&mut self, image: Option<&Image>, video: Option<Picture>, scale: f32) {
         if let Content::Cpu { stage, surfaces } = &mut self.content {
             let content = match image {
                 Some(Image::Surface(at)) => Some(surfaces.share(*at)),

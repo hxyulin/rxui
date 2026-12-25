@@ -112,7 +112,8 @@ fn keys_go_from_the_focus_outwards() {
     assert!(!t.window.key_pressed(Key::Up));
     assert_eq!(take(&log), "first Up last Up");
     assert!(t.window.key_pressed(Key::Char(' ')));
-    assert_eq!(take(&log), "first Char(' ') last Char(' ') click a");
+    // The focused button uses it, so nothing around the button gets it.
+    assert_eq!(take(&log), "first Char(' ') click a");
     t.window.key_pressed(Key::End);
     assert_eq!(take(&log), "first End");
     // The listener of the outer element only runs when the focus leaves all of it.
@@ -277,9 +278,12 @@ fn a_listener_can_focus_what_it_opens() {
                 this.0.set(this.3.get());
                 cx.focus(&this.1);
             });
-            ui.when(&self.0, |this, ui| {
-                ui.text_input(&this.2).reference(&this.1);
-            });
+            ui.when(
+                |this| this.0.get(),
+                |this, ui| {
+                    ui.text_input(&this.2).reference(&this.1);
+                },
+            );
         }
     }
     logged();
@@ -353,4 +357,51 @@ fn raw_keys_come_first_and_can_replace_the_others() {
     assert_eq!(tab(true), (Some("a".into()), "Tab true key Tab".into()));
     // They also come from the element with the focus.
     assert_eq!(tab(false).1, "Tab false");
+}
+
+struct Moving {
+    log: Log,
+}
+impl View for Moving {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().on_raw_key(raw("around")).show(|ui| {
+            for name in ["a", "b"] {
+                ui.button(name)
+                    .on_raw_key(raw(name))
+                    .on_window(move |this: &mut Self, e, _| {
+                        this.log.borrow_mut().push(format!("{name} {e:?}"));
+                    });
+            }
+        });
+    }
+}
+fn raw(name: &'static str) -> impl Fn(&mut Moving, &RawKeyEvent, &mut crate::Cx<'_, Moving>) {
+    move |this, e, _| this.log.borrow_mut().push(format!("{name} {}", e.pressed))
+}
+#[test]
+fn a_held_key_belongs_to_the_elements_that_got_its_press() {
+    let log = Log::default();
+    let mut t = Test::new(Moving { log: log.clone() });
+    let key = |t: &mut Test<Moving>, pressed, repeat| {
+        t.window.raw_key(RawKeyEvent {
+            code: KeyCode::Char('W'),
+            pressed,
+            repeat,
+        });
+        take(&log)
+    };
+    t.window.key_pressed(Key::Tab);
+    assert_eq!(key(&mut t, true, false), "a true around true");
+    t.window.key_pressed(Key::Tab);
+    assert_eq!(focused(&t), Some("b"));
+    assert_eq!(key(&mut t, true, true), "a true around true");
+    assert_eq!(key(&mut t, false, false), "a false around false");
+    assert_eq!(key(&mut t, true, false), "b true around true");
+}
+#[test]
+fn a_change_of_the_window_reaches_all_that_listen() {
+    let log = Log::default();
+    let mut t = Test::new(Moving { log: log.clone() });
+    t.window.window_changed(crate::WindowChange::Focus(true));
+    assert_eq!(take(&log), "a Focus(true) b Focus(true)");
 }

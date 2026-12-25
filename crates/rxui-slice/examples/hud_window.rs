@@ -11,12 +11,19 @@
 //! measures the frames without a window. `--backend cpu` draws without the GPU, and the video is
 //! then a layer of its own, except on X11. `--fullscreen` covers the screen.
 //!
+//! On Linux, `--decoder "PROGRAM FILE"` shows the pictures of a hardware decoder without a copy,
+//! see `shared/decoder.c`. If the compositor would show other colors, it asks the decoder to change
+//! them, unless `--any-colors` accepts that.
+//!
 //! To compare versions, `--samples FILE` writes all times to a file in place of the results, and
 //! `--table DIRECTORY` prints a table from such files with names as `video.metal.1`.
 use rxui_slice::{Align, Entity, Ui, Value, View, Writer, scene::Paint};
 
 #[path = "shared/backend.rs"]
 mod backend;
+#[cfg(target_os = "linux")]
+#[path = "shared/decoder.rs"]
+mod decoder;
 #[path = "shared/meter.rs"]
 mod meter;
 #[path = "shared/samples.rs"]
@@ -365,6 +372,21 @@ fn play(
         chroma: (0..HEIGHT / 2).flat_map(chroma).collect(),
     };
     let start = Instant::now();
+    let set_value = |count: u32| {
+        if count.is_multiple_of(6) {
+            let value = &values[count as usize / 6 % values.len()];
+            value.set(format!("HP {}", 100 + count % 300));
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(command) = backend::value("--decoder") {
+        let goes_on = |count| {
+            set_value(count);
+            seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s)
+        };
+        let any_colors = backend::has("--any-colors");
+        return decoder::play(video, &command, any_colors, goes_on).expect("the decoder works");
+    }
     let mut spare = None;
     let mut count = 0u32;
     while seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
@@ -375,10 +397,7 @@ fn play(
             row.copy_from_slice(&wave[from..from + WIDTH]);
         }
         spare = video.send(picture);
-        if count.is_multiple_of(6) {
-            let value = &values[count as usize / 6 % values.len()];
-            value.set(format!("HP {}", 100 + count % 300));
-        }
+        set_value(count);
         count += 1;
         let next = start + Duration::from_secs_f64(f64::from(count) / 60.);
         std::thread::sleep(next.saturating_duration_since(Instant::now()));

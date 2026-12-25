@@ -2,8 +2,10 @@
 //! from updates has to be the one that a new start gives.
 use super::{Test, controls, dashboard, lists::signal, logged};
 use crate::{
-    ElementRef, Item, Items, Key, ListValue, Live, Place, Role, Row, Selection, Ui, Value, View,
-    Window, scene::Paint, tree::Kind,
+    Checked, ElementRef, Entity, Find, Item, Items, Key, ListValue, Live, Movable, Place, Role,
+    Row, Selection, TestUi, Ui, Value, Values, View, Window, WindowId, Windows,
+    scene::{Paint, VideoId},
+    tree::Kind,
 };
 use accesskit::{
     Action, ActionData, ActionRequest, NodeId, Point, Role as Native, TextPosition, TextSelection,
@@ -126,28 +128,37 @@ impl<V: View> Test<V> {
     }
     /// Compares the tree from all updates with a new one.
     pub(crate) fn compare_access(&mut self, what: &str) {
-        let tree = self.window.access.take().expect("accessibility is on");
-        let queue = self.window.tree.access.queue.take();
-        let read = std::mem::take(&mut self.window.tree.access.signatures);
-        let kept = self.window.kept_row;
-        let first = self.window.start_accessibility("test");
-        let new = self.window.access.take().expect("it was just made");
-        self.window.kept_row = kept;
-        (
-            self.window.tree.access.queue,
-            self.window.tree.access.signatures,
-        ) = (queue, read);
+        let reader = self.reader.as_ref().expect("accessibility is on");
+        reader.compare(&mut self.window, what);
+    }
+}
+impl Reader {
+    /// Compares the tree from all updates of a window with a new one.
+    pub(crate) fn compare(&self, window: &mut Window, what: &str) {
+        let tree = window.access.take().expect("accessibility is on");
+        let queue = window.tree.access.queue.take();
+        // The functions of other windows go on with theirs.
+        let read = window.tree.access.signatures.clone();
+        let (kept, resized) = (window.kept_row, window.tree.resized.clone());
+        let first = window.start_accessibility("test");
+        let new = window.access.take().expect("it was just made");
+        (window.kept_row, window.tree.resized) = (kept, resized);
+        window.tree.access.queue = queue;
+        assert_eq!(
+            read, window.tree.access.signatures,
+            "{what}: nothing new is read"
+        );
         let (old, new) = (tree.all(), new.all());
-        self.window.access = Some(tree);
+        window.access = Some(tree);
         for (id, node) in &new {
             assert_eq!(old.get(id), Some(node), "{what}: {id:?}");
         }
         assert_eq!(old.len(), new.len(), "{what}: nothing is left over");
         assert_eq!(new.len(), first.nodes.len(), "{what}");
-        let focus = id(self.reader().tree.state().focus_in_tree());
+        let focus = id(self.tree.state().focus_in_tree());
         assert_eq!(focus, first.focus, "{what}: focus");
         // The bounds and all relations of each node have to be usable.
-        let mut nodes = vec![self.reader().tree.state().root()];
+        let mut nodes = vec![self.tree.state().root()];
         while let Some(node) = nodes.pop() {
             nodes.extend(node.children());
             let _ = (node.bounding_box(), node.label(), node.value());
@@ -161,7 +172,7 @@ impl<V: View> Test<V> {
             };
             let is_kept = || {
                 let (_, birth, e) = crate::access::tree::parts(id(node));
-                self.window.tree.is_live(e, birth) && self.window.is_kept(e)
+                window.tree.is_live(e, birth) && window.is_kept(e)
             };
             let is_silent = matches!(node.role(), Native::GenericContainer | Native::TextRun);
             if is_clipped(&node) && !is_silent && !node.is_hidden() && !is_kept() {
@@ -516,7 +527,6 @@ fn a_combobox_reads_the_lit_row() {
             (lit.role(), lit.label().as_deref()),
             (Native::ListBoxOption, Some(city))
         );
-        assert_eq!(lit.is_selected(), Some(true));
         t.compare_access(city);
         t.window.key_pressed(Key::Down);
         t.frame();
@@ -609,16 +619,100 @@ struct Many {
     decorated: Value<bool>,
     text: Value<String>,
     list: ElementRef,
+    side: Movable,
+    /// 0 for nowhere.
+    place: Value<u32>,
+}
+/// A panel that moves.
+struct Side {
+    rows: ListValue<super::lists::Signal>,
+    text: Value<String>,
+    menu: Value<bool>,
+    ask: Value<Option<u32>>,
+    lit: Value<u32>,
+}
+impl View for Side {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().show(|ui| {
+            ui.label("Panel");
+            ui.text_input(&self.text).width(50.);
+            ui.when(
+                |this| this.lit.get() == 3,
+                |_, ui| {
+                    ui.label("between");
+                },
+            );
+            ui.popup(&self.menu, Place::default(), |_, ui| {
+                for i in 0..3 {
+                    ui.row()
+                        .bind_accessibility_active(move |this| this.lit.get() == i)
+                        .on_click(move |this, _| this.lit.set(i))
+                        .show(|ui| {
+                            ui.label(format!("entry {i}"));
+                        });
+                }
+            });
+            ui.canvas(|_, _| {})
+                .width(40.)
+                .height(10.)
+                .accessibility_label(self.text.derive(|t| format!("chart of {t}")))
+                .accessibility_items(|this, items| {
+                    let [width, height] = items.size();
+                    items.add(this.lit.get(), Role::Image, [0., 0., width, height]);
+                });
+            ui.list(&self.rows, 20., |ui| {
+                ui.variant(
+                    |s| s.name.len() % 2 == 1,
+                    |ui| {
+                        ui.text(|_, s, out| out.push(&s.name))
+                            .bind_accessibility_description(|_, s, out| {
+                                write!(out, "{}", s.voltage.get())
+                            });
+                    },
+                );
+                ui.row()
+                    .bind_accessibility_active(|this, s| s.voltage.get() == this.lit.get().into())
+                    .show(|ui| {
+                        ui.text(|_, s, out| out.push(&s.name));
+                        ui.button("in")
+                            .bind_accessibility_label(|_, s, out| out.push(&s.name));
+                    });
+            })
+            .focusable(true)
+            .height(70.);
+            ui.dialog(&self.ask, |this, _, ui| {
+                ui.label("Really?");
+                ui.text_input(&this.text);
+            });
+        });
+    }
 }
 impl View for Many {
     fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.when(
+            |this| this.place.get() == 1,
+            |this, ui| {
+                ui.movable(&this.side);
+            },
+        );
         ui.column().disabled(&self.off).show(|ui| {
-            ui.when(&self.decorated, |_, ui| {
-                ui.label("Before");
-                ui.row().show(|ui| {
-                    ui.block().height(3.).background(Paint::theme(1));
-                });
+            ui.row().show(|ui| {
+                ui.when(
+                    |this| this.place.get() == 2,
+                    |this, ui| {
+                        ui.movable(&this.side);
+                    },
+                );
             });
+            ui.when(
+                |this| this.decorated.get(),
+                |_, ui| {
+                    ui.label("Before");
+                    ui.row().show(|ui| {
+                        ui.block().height(3.).background(Paint::theme(1));
+                    });
+                },
+            );
             ui.text_input(&self.text)
                 .width(90.)
                 .accessibility_controls(&self.list);
@@ -674,8 +768,18 @@ fn updates_give_the_same_tree_as_a_new_start() {
             signal(&format!("s{}", r.below(99)), r.below(900).into())
         };
         let rows: Vec<_> = (0..60).map(|_| new(r)).collect();
+        let rows = ListValue::new(rows);
+        let side = Entity::new(Side {
+            rows: rows.clone(),
+            text: Value::default(),
+            menu: Value::new(false),
+            ask: Value::new(None),
+            lit: Value::new(0),
+        });
         let mut t = Test::new(Many {
-            rows: ListValue::new(rows),
+            side: Movable::new(&side),
+            place: Value::new(r.below(3)),
+            rows,
             selection: Selection::new(),
             open: Value::new(false),
             dialog: Value::new(false),
@@ -693,7 +797,7 @@ fn updates_give_the_same_tree_as_a_new_start() {
             let mut nodes: Vec<_> = nodes.into_keys().collect();
             nodes.sort_unstable();
             for _ in 0..=r.below(3) {
-                let what = r.below(15);
+                let what = r.below(20);
                 write!(done, " {what}").unwrap();
                 let node = nodes[r.below(nodes.len() as u32) as usize];
                 let mut ask = |action, data| {
@@ -735,6 +839,10 @@ fn updates_give_the_same_tree_as_a_new_start() {
                                 row.voltage.set(r.below(900).into());
                                 v.selection.select(Some(Row::id(&row)));
                             }
+                            15 | 16 => v.place.set(r.below(3)),
+                            17 => side.peek(|s| s.menu.update(|o| *o = !*o)),
+                            18 => side.peek(|s| s.lit.set(r.below(5))),
+                            19 => side.peek(|s| s.ask.update(|a| *a = a.is_none().then_some(1))),
                             11 => v.open.update(|o| *o = !*o),
                             12 => v.dialog.update(|o| *o = !*o),
                             13 => v.decorated.update(|o| *o = !*o),
@@ -754,4 +862,437 @@ fn updates_give_the_same_tree_as_a_new_start() {
         }
         assert_eq!(logged(), [""; 0], "seed {seed}");
     }
+}
+
+/// Shows a panel, or not.
+struct Holder(Movable, Value<bool>);
+impl View for Holder {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label("window");
+        ui.column().show(|ui| {
+            ui.when(
+                |this| this.1.get(),
+                |this, ui| {
+                    ui.movable(&this.0);
+                },
+            );
+        });
+    }
+}
+/// Two windows that share a panel, both with assistive technology.
+struct Pair {
+    windows: Windows,
+    ids: [WindowId; 2],
+    shows: [Value<bool>; 2],
+    side: Entity<Side>,
+    readers: [Reader; 2],
+    engine: super::FakeText,
+}
+impl Pair {
+    fn new() -> Self {
+        let side = Entity::new(Side {
+            rows: ListValue::new((0..20).map(|i| signal(&format!("s{i}"), i.into()))),
+            text: Value::new("load".into()),
+            menu: Value::new(false),
+            ask: Value::new(None),
+            lit: Value::new(0),
+        });
+        let panel = Movable::new(&side);
+        let shows = [true, false].map(Value::new);
+        let (mut windows, mut engine) = (Windows::new(), super::FakeText::default());
+        let ids = shows.each_ref().map(|shows| {
+            let holder = Entity::new(Holder(panel.clone(), shows.clone()));
+            windows.open(&holder, [300., 200.], 1.)
+        });
+        let readers = ids.map(|id| {
+            let mut window = windows.get(id).unwrap();
+            window.frame(&mut engine);
+            Reader::new(&mut window)
+        });
+        let mut pair = Self {
+            windows,
+            ids,
+            shows,
+            side,
+            readers,
+            engine,
+        };
+        pair.draw(&[0, 1]);
+        pair
+    }
+    fn draw(&mut self, order: &[usize]) {
+        for &at in order {
+            let mut window = self.windows.get(self.ids[at]).unwrap();
+            window.frame(&mut self.engine);
+            self.readers[at].update(window.accessibility_update());
+        }
+        for (id, reader) in self.ids.iter().zip(&self.readers) {
+            reader.compare(&mut self.windows.get(*id).unwrap(), "a pair");
+        }
+    }
+    fn has(&self, at: usize, name: &str) -> bool {
+        self.readers[at].outline().contains(name)
+    }
+}
+#[test]
+fn a_panel_leaves_one_tree_and_enters_the_other() {
+    for order in [[0, 1], [1, 0]] {
+        for asks in [false, true] {
+            let mut t = Pair::new();
+            if asks {
+                t.side.peek(|s| s.ask.set(Some(1)));
+                t.draw(&[0]);
+            }
+            let name = if asks { "Dialog \"Really?\"" } else { "Panel" };
+            assert!(t.has(0, name) && !t.has(1, name));
+            assert_eq!(t.has(0, "window"), !asks, "the dialog hides it");
+            let node = id(t.readers[0].named(if asks { "Really?" } else { "Panel" }));
+            t.shows[0].set(false);
+            t.shows[1].set(true);
+            // Between the two frames, only one of them knows about it.
+            t.draw(&order);
+            assert!(!t.has(0, name) && t.has(1, name), "{order:?} {asks}");
+            assert_eq!([0, 1].map(|at| t.has(at, "window")), [true, !asks]);
+            // The element has the same ID in both, and only the new window does something.
+            let show = |t: &mut Pair, at: usize| {
+                let mut window = t.windows.get(t.ids[at]).unwrap();
+                window.accessibility_action(&ActionRequest {
+                    action: Action::ScrollIntoView,
+                    target_tree: TreeId::ROOT,
+                    target_node: node,
+                    data: None,
+                })
+            };
+            assert_eq!([0, 1].map(|at| show(&mut t, at)), [false, true]);
+            // It follows its values there, and the old window hears nothing.
+            t.side.peek(|s| s.text.set("new".into()));
+            t.draw(&[0, 1]);
+            assert_eq!(t.readers[0].last.len(), 0);
+            assert!(!t.readers[1].last.is_empty());
+        }
+    }
+}
+#[test]
+fn a_request_between_two_frames_reaches_only_what_is_there() {
+    let mut t = Pair::new();
+    let node = id(t.readers[0].named("Panel"));
+    t.shows[0].set(false);
+    t.shows[1].set(true);
+    t.windows.get(t.ids[1]).unwrap().frame(&mut t.engine);
+    // The old window has not made its update yet.
+    let mut old = t.windows.get(t.ids[0]).unwrap();
+    assert!(!old.accessibility_action(&ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: node,
+        data: None,
+    }));
+}
+#[test]
+fn a_hidden_panel_has_no_nodes_and_sends_nothing() {
+    let mut t = Pair::new();
+    t.side.peek(|s| s.menu.set(true));
+    t.draw(&[0]);
+    assert!(t.has(0, "entry 1"));
+    t.shows[0].set(false);
+    t.draw(&[0]);
+    assert!(!t.has(0, "Panel") && !t.has(0, "entry"));
+    let change = |t: &Pair, text: &str| {
+        t.side.peek(|s| {
+            s.text.set(text.into());
+            s.lit.set(2);
+            s.rows.remove(0);
+        });
+    };
+    change(&t, "unseen");
+    t.draw(&[0, 1]);
+    assert_eq!(t.readers.each_ref().map(|r| r.last.len()), [0, 0]);
+    t.shows[1].set(true);
+    t.draw(&[1]);
+    assert!(t.has(1, "chart of unseen") && t.has(1, "entry 1") && !t.has(1, "\"s0\""));
+}
+#[test]
+fn only_the_window_with_assistive_technology_runs_functions() {
+    let mut t = Pair::new();
+    t.windows.get(t.ids[1]).unwrap().stop_accessibility();
+    t.shows[0].set(false);
+    t.shows[1].set(true);
+    for at in [0, 1] {
+        let mut window = t.windows.get(t.ids[at]).unwrap();
+        window.frame(&mut t.engine);
+        window.accessibility_update();
+    }
+    let known = |t: &mut Pair| {
+        let window = t.windows.get(t.ids[1]).unwrap();
+        window.tree.access.signatures.len()
+    };
+    let before = known(&mut t);
+    t.side.peek(|s| s.text.set("new".into()));
+    t.windows.get(t.ids[1]).unwrap().frame(&mut t.engine);
+    // The function runs no more, and forgets what it followed.
+    assert_eq!(known(&mut t), before - 1);
+}
+#[test]
+fn a_dialog_is_modal_and_has_the_name_of_its_title() {
+    let mut t = Pair::new();
+    t.side.peek(|s| s.ask.set(Some(1)));
+    t.draw(&[0]);
+    let dialog = t.readers[0].role(Native::Dialog);
+    assert!(dialog.is_modal());
+    assert_eq!(dialog.label().as_deref(), Some("Really?"));
+    assert!(!t.has(0, "Panel"));
+    t.side.peek(|s| s.ask.set(None));
+    t.draw(&[0]);
+    assert!(t.has(0, "Panel") && !t.has(0, "Dialog"));
+}
+
+/// A select that keeps the focus while the keyboard moves through its popup.
+struct Select {
+    open: Value<bool>,
+    lit: Value<usize>,
+    chosen: Value<usize>,
+}
+impl View for Select {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().show(|ui| {
+            ui.row()
+                .focusable(true)
+                .accessibility_role(Role::ComboBox)
+                .accessibility_label("Unit")
+                .bind_accessibility_value(|this, out| out.push(["V", "A", "W"][this.chosen.get()]))
+                .on_click(|this, _| this.open.set(true))
+                .on_key(|this, e, _| {
+                    if e.key == Key::Down {
+                        this.lit.update(|lit| *lit = (*lit + 1) % 3);
+                    }
+                })
+                .show(|ui| {
+                    ui.text(|this, out| out.push(["V", "A", "W"][this.chosen.get()]));
+                });
+            ui.popup(&self.open, Place::default(), |_, ui| {
+                for (i, unit) in ["V", "A", "W"].into_iter().enumerate() {
+                    ui.row()
+                        .accessibility_role(Role::Option)
+                        .bind_accessibility_active(move |this| this.lit.get() == i)
+                        .bind_accessibility_selected(move |this| this.chosen.get() == i)
+                        .on_click(move |this, _| {
+                            this.chosen.set(i);
+                            this.open.set(false);
+                        })
+                        .show(|ui| {
+                            ui.label(unit);
+                        });
+                }
+            })
+            .accessibility_role(Role::ListBox);
+        });
+    }
+}
+fn select() -> Select {
+    Select {
+        open: Value::new(false),
+        lit: Value::new(0),
+        chosen: Value::new(0),
+    }
+}
+#[test]
+fn a_select_reads_the_lit_entry_while_it_keeps_the_focus() {
+    let mut t = Test::new(select());
+    t.start();
+    let unit = id(t.reader().named("Unit"));
+    t.act(unit, Action::Focus, None);
+    assert_eq!(id(t.reader().focus()), unit);
+    t.press("Unit");
+    for name in ["V", "A", "W", "V"] {
+        let lit = t.reader().focus();
+        assert_eq!(
+            (lit.role(), lit.label()),
+            (Native::ListBoxOption, Some(name.into()))
+        );
+        assert_eq!(lit.is_selected(), Some(name == "V"));
+        t.compare_access(name);
+        t.window.key_pressed(Key::Down);
+        t.frame();
+        // Only the select says what is lit.
+        assert_eq!(t.reader().last, [unit]);
+    }
+    t.press("W");
+    assert_eq!(id(t.reader().focus()), unit);
+    assert_eq!(t.reader().focus().value().as_deref(), Some("W"));
+    t.compare_access("chosen");
+}
+#[test]
+fn a_test_finds_controls_by_role_name_and_state() {
+    let mut t = TestUi::new(select(), [300., 200.]);
+    let unit = t.find((Role::ComboBox, "Unit"));
+    assert_eq!(
+        (&*unit.name, &*unit.value, unit.expanded),
+        ("Unit", "V", Some(false))
+    );
+    t.click(Role::ComboBox);
+    assert_eq!(t.find(Role::ComboBox).expanded, Some(true));
+    t.key(Key::Down);
+    let states = t.find_all(Role::Option);
+    let states: Vec<_> = (states.iter())
+        .map(|o| (&*o.name, o.is_active, o.selected))
+        .collect();
+    let expected = [("V", false, true), ("A", true, false), ("W", false, false)];
+    assert_eq!(states, expected.map(|(n, a, s)| (n, a, Some(s))));
+    t.click(Find::from((Role::Option, "W")).inside(Role::ListBox));
+    assert_eq!(t.find(Role::ComboBox).value, "W");
+    assert!(!t.has(Role::Option));
+
+    let mut t = TestUi::new(Form::new(), [400., 300.]);
+    assert_eq!(t.find((Role::Switch, "Logging")).checked, Some(Checked::No));
+    t.click((Role::Switch, "Logging"));
+    assert_eq!(t.find(Role::Switch).checked, Some(Checked::Yes));
+    assert_eq!(t.find((Role::Slider, "Speed")).number, Some(5.));
+    assert_eq!(t.find((Role::TextInput, "Name")).text, "Añ👩‍👩‍👧b");
+    // Nothing went into a tree, and nothing follows a value.
+    assert!(t.window().tree.access.signatures.is_empty());
+}
+
+struct Pictures(Value<bool>, Value<f32>);
+impl View for Pictures {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.video(VideoId(1)).width(50.).height(50.);
+        ui.video(VideoId(2))
+            .width(50.)
+            .height(50.)
+            .accessibility_label("Front camera");
+        ui.canvas(|_, _| {}).width(50.).height(50.);
+        ui.canvas(|_, _| {})
+            .width(&self.1)
+            .height(50.)
+            .accessibility_label("Load");
+        ui.canvas(|_, _| {})
+            .width(&self.1)
+            .height(50.)
+            .accessibility_label("Days")
+            .accessibility_items(|this, items| {
+                let [width, height] = items.size();
+                let half = [width / 2., 0., width / 2., height];
+                items.add(1, Role::Image, half).label("day 1");
+                assert!(!this.0.get(), "a mistake of the application");
+            });
+    }
+}
+#[test]
+fn pictures_have_a_role_and_a_name() {
+    let (broken, width) = (Value::new(false), Value::new(100.));
+    let mut t = Test::new(Pictures(broken.clone(), width.clone()));
+    t.start();
+    let outline = t.reader().outline();
+    assert_eq!(
+        outline,
+        "Window \"test\"\nVideo \"Front camera\"\nImage \"Load\"\nCanvas \"Days\"\n\
+         Image \"day 1\"\n"
+    );
+    // The items get the new size.
+    width.set(60.);
+    t.frame();
+    let day = t.reader().named("day 1").bounding_box().unwrap();
+    assert_eq!((day.x0, day.width()), (30., 30.));
+    t.compare_access("smaller");
+    // Items that panic are reported and gone. They come back.
+    logged();
+    broken.set(true);
+    t.frame();
+    assert_eq!(logged().len(), 1);
+    assert!(!t.reader().outline().contains("day 1"));
+    broken.set(false);
+    t.frame();
+    assert!(t.reader().outline().contains("day 1"));
+}
+
+struct Followers(
+    Value<bool>,
+    Value<u32>,
+    Value<u32>,
+    std::rc::Rc<std::cell::Cell<u32>>,
+);
+impl View for Followers {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.block().bind_accessibility_label(|this, out| {
+            this.3.set(this.3.get() + 1);
+            let value = if this.0.get() { &this.1 } else { &this.2 };
+            write!(out, "{}", value.get())
+        });
+        let sum = (&self.1, &self.2).derive(|a, b| a + b);
+        ui.block()
+            .accessibility_role(Role::Status)
+            .accessibility_label(sum);
+    }
+}
+#[test]
+fn functions_follow_only_what_they_read_last() {
+    let runs = std::rc::Rc::default();
+    let (first, a, b) = (Value::new(true), Value::new(1), Value::new(2));
+    let view = Followers(
+        first.clone(),
+        a.clone(),
+        b.clone(),
+        std::rc::Rc::clone(&runs),
+    );
+    let mut t = Test::new(view);
+    assert_eq!(runs.get(), 0);
+    t.start();
+    assert!(t.reader().outline().contains("Status \"3\""));
+    first.set(false);
+    t.frame();
+    t.reader().named("2");
+    let before = runs.get();
+    a.set(5);
+    t.frame();
+    assert_eq!(runs.get(), before, "it reads this value no more");
+    // The sum differs, and its element is the only node.
+    assert_eq!(t.reader().last.len(), 1);
+    // A derived value that stays the same runs nobody.
+    a.set(4);
+    b.set(3);
+    t.frame();
+    let status = id(t.reader().named("7"));
+    a.set(5);
+    b.set(2);
+    t.frame();
+    assert!(!t.reader().last.contains(&status));
+}
+
+struct Kinds(ListValue<u32>, Selection);
+impl View for Kinds {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.0, 20., |ui| {
+            ui.variant(
+                |n| *n % 2 == 1,
+                |ui| {
+                    ui.label("odd").accessibility_role(Role::Heading);
+                },
+            );
+            ui.row()
+                .bind_accessibility_selected(|this, row| this.1.is_selected(row))
+                .on_click(|this, row, _| this.1.select(Some(Row::id(row))))
+                .show(|ui| {
+                    ui.text(|_, n, out| write!(out, "{}", **n));
+                });
+        });
+    }
+}
+#[test]
+fn rows_of_several_kinds_have_their_own_properties() {
+    let mut t = Test::new(Kinds(ListValue::new([1, 2, 3]), Selection::new()));
+    t.start();
+    assert_eq!(
+        t.reader().outline(),
+        "Window \"test\"\nListBox\nHeading \"odd\"\nListBoxOption \"2\"\nLabel \"2\"\n\
+         Heading \"odd\"\n"
+    );
+    t.press("2");
+    assert_eq!(
+        t.reader().role(Native::ListBoxOption).is_selected(),
+        Some(true)
+    );
+    t.view.peek(|v| v.0.set(0, 4));
+    t.frame();
+    t.compare_access("another kind");
+    assert_eq!(t.reader().outline().matches("ListBoxOption").count(), 2);
 }

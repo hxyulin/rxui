@@ -1,0 +1,324 @@
+//! Canvases and series in a window.
+use super::*;
+use crate::{Align, Canvas, Lettering, Plot, PointerButton, Series, Stroke, Transform, Ui, Value};
+use std::{cell::Cell, rc::Rc};
+
+const RED: Paint = Paint::rgba(255, 0, 0, 255);
+
+struct Chart {
+    lines: Vec<Series>,
+    color: Value<Paint>,
+    shown: Value<bool>,
+    draws: Rc<Cell<u32>>,
+    pressed: Value<Option<u32>>,
+}
+impl Chart {
+    fn new() -> Self {
+        Self {
+            lines: (0..3).map(|_| Series::new(40)).collect(),
+            color: Value::new(RED),
+            shown: Value::new(true),
+            draws: Rc::default(),
+            pressed: Value::new(None),
+        }
+    }
+    fn draw(&self, c: &mut Canvas) {
+        self.draws.set(self.draws.get() + 1);
+        let [w, h] = c.size();
+        c.rect([0., h - 1., w, 1.], 0., self.color.get());
+        for line in &self.lines {
+            let plot = Plot::new([0., 0., w, h - 1.], 0. ..1.);
+            c.series(line, &plot, Stroke::new(2., RED));
+        }
+        c.text(
+            [w, 0.],
+            "ab",
+            Lettering::new(10., RED).align(Align::End, Align::Start),
+        );
+        c.target(1, |c| {
+            c.disk([50., 50.], 10., RED);
+            c.target(2, |c| {
+                c.with(Transform::offset(100., 50.), |c| {
+                    let corners = [[-10., -10.], [10., -10.], [0., 10.]];
+                    c.polygon(&corners, RED, None);
+                });
+            });
+        });
+    }
+}
+impl View for Chart {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label("above").height(20.);
+        ui.when(
+            |this| this.shown.get(),
+            |_, ui| {
+                ui.canvas(Self::draw).on_pointer_down(|this, e, _| {
+                    this.pressed.set(e.target);
+                });
+            },
+        );
+        ui.label("below").height(20.);
+    }
+}
+/// Compares the samples of the screen with those of the series.
+fn check(test: &Test<Chart>) {
+    let mut found = 0;
+    for draw in &test.screen.draws {
+        let Draw::Instances(range) = draw else {
+            continue;
+        };
+        for i in range.start as usize..range.end as usize {
+            if test.screen.buffer[i].space_kind >> 24 != Shape::Series as u32 {
+                continue;
+            }
+            let series = test.view.peek(|v| v.lines[found].clone());
+            let mut wanted = vec![series.head(0.)];
+            series.write(0..series.entries(), &mut wanted);
+            let shown = &test.screen.buffer[i + 1..][..wanted.len()];
+            let [size, first, count, ..] = *wanted[0].numbers();
+            assert_eq!(shown[0].numbers()[..3], wanted[0].numbers()[..3]);
+            for n in 0..count as usize {
+                let at = (first as usize + n) % size as usize;
+                let number =
+                    |all: &[Instance]| all[1 + at / Instance::DATA].numbers()[at % Instance::DATA];
+                assert_eq!(number(shown), number(&wanted), "sample {n}");
+            }
+            found += 1;
+        }
+    }
+    let shown = test.view.peek(|v| v.shown.get());
+    assert_eq!(found, if shown { 3 } else { 0 });
+}
+
+#[test]
+fn a_sample_writes_two_entries_and_runs_nothing() {
+    let mut test = Test::new(Chart::new());
+    // The check draws everything again.
+    test.window.set_checks(false);
+    let (line, draws) = test.view.peek(|v| (v.lines[1].clone(), v.draws.clone()));
+    let before = draws.get();
+    for i in 0..100 {
+        line.push(i as f32 / 100.);
+        let counts = test.frame();
+        assert_eq!((counts.parts, counts.bindings, counts.laid_out), (0, 0, 0));
+        assert_eq!((counts.instances, counts.draws), (2, 1), "{i}");
+        check(&test);
+    }
+    assert_eq!(draws.get(), before);
+    line.clear();
+    assert_eq!(test.frame().instances, 1);
+    check(&test);
+}
+#[test]
+fn a_value_draws_the_canvas_again() {
+    let mut test = Test::new(Chart::new());
+    // The check draws everything again.
+    test.window.set_checks(false);
+    let (color, draws) = test.view.peek(|v| (v.color.clone(), v.draws.clone()));
+    let before = draws.get();
+    let counts = test.frame();
+    assert_eq!((counts.instances, draws.get()), (0, before));
+    color.set(Paint::rgba(0, 9, 0, 255));
+    let counts = test.frame();
+    assert_eq!((counts.parts, counts.laid_out), (1, 0));
+    assert_eq!(draws.get(), before + 1);
+    test.compare_with_new("another color");
+    // A new size does too, and a move of the element does not.
+    let before = draws.get();
+    test.window.resize([500., 300.], 1.);
+    test.frame();
+    assert_eq!(draws.get(), before + 1);
+    test.compare_with_new("another size");
+}
+#[test]
+fn samples_and_other_changes_mix() {
+    let mut test = Test::new(Chart::new());
+    let (lines, color, shown) = test
+        .view
+        .peek(|v| (v.lines.clone(), v.color.clone(), v.shown.clone()));
+    let mut state = 12345u32;
+    let mut below = |n: u32| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state % n
+    };
+    for step in 0..400 {
+        for _ in 0..1 + below(3) {
+            let line = &lines[below(3) as usize];
+            match below(12) {
+                0 => color.set(Paint(below(1 << 30))),
+                1 => shown.set(below(3) > 0),
+                2 => line.clear(),
+                3 => line.extend((0..below(90)).map(|v| v as f32 / 90.)),
+                4 => test.window.resize([300. + below(3) as f32, 300.], 1.),
+                5 => test.window.resize([300., 300.], 1. + below(2) as f32),
+                6 => test.window.invalidate_scene(),
+                _ => line.push(below(100) as f32 / 100.),
+            }
+        }
+        test.frame();
+        check(&test);
+        if step % 20 == 0 {
+            let scale = test.window.tree.scene.scale_factor;
+            if scale == 1. {
+                test.compare_with_new("random changes");
+            }
+        }
+    }
+}
+#[test]
+fn the_pointer_finds_shapes() {
+    let mut test = Test::new(Chart::new());
+    let pressed = test.view.peek(|v| v.pressed.clone());
+    for (at, target) in [
+        ([50., 50.], Some(1)),
+        ([59., 59.], None),
+        ([100., 45.], Some(2)),
+        ([108., 58.], None),
+        ([200., 50.], None),
+    ] {
+        test.window.pointer_moved([at[0], at[1] + 20.]);
+        test.window.pointer_pressed(PointerButton::Primary);
+        test.window.pointer_released(PointerButton::Primary);
+        assert_eq!(pressed.get(), target, "{at:?}");
+    }
+}
+#[test]
+fn a_text_has_its_point_at_a_side() {
+    let test = Test::new(Chart::new());
+    let glyphs: Vec<_> = (test.screen.shown().into_iter())
+        .filter(|s| s.glyph == 'a' || s.glyph == 'b')
+        .map(|s| s.rect)
+        .collect();
+    let end = glyphs.iter().map(|r| r[0] + r[2]).fold(0., f32::max);
+    assert!((end - 400.).abs() <= 1., "{glyphs:?}");
+}
+#[test]
+fn transforms_add_up() {
+    let quarter = Transform::rotation(std::f32::consts::FRAC_PI_2);
+    let all = Transform::offset(10., 20.) * quarter * Transform::scale(2.);
+    let [x, y] = all.apply([3., 0.]);
+    assert!((x - 10.).abs() < 1e-5 && (y - 26.).abs() < 1e-5, "{x} {y}");
+}
+/// The entry with the state is all that says where the line is.
+#[test]
+fn a_line_can_jump() {
+    let series = Series::new(10);
+    let plot = Plot::new([0., 0., 90., 10.], 0. ..1.).jump(4);
+    let mut starts = Vec::new();
+    for n in 0..20 {
+        series.push(0.5);
+        starts.push(plot.point(&series, 0, 0.)[0] / 10.);
+        let last = plot.point(&series, n, 0.)[0];
+        assert!((0. ..=90.).contains(&last), "{n} {last}");
+    }
+    let wanted = [0., -4., -8., -12.];
+    let of = |n: usize| wanted[n.saturating_sub(9).div_ceil(4)];
+    assert_eq!(starts, (0..20).map(of).collect::<Vec<_>>());
+}
+#[test]
+fn a_plot_finds_its_samples() {
+    let series = Series::new(11);
+    series.extend((0..15).map(|v| v as f32));
+    let plot = Plot::new([10., 0., 100., 50.], 0. ..20.);
+    assert_eq!(plot.point(&series, 5, 10.), [20., 25.]);
+    assert_eq!(plot.sample_at(&series, 21.), Some(5));
+    assert_eq!(plot.sample_at(&series, 200.), None);
+    let plot = plot.samples(0. ..20.);
+    assert_eq!(plot.point(&series, 5, 10.), [35., 25.]);
+    assert_eq!(plot.sample_at(&series, 11.), None);
+}
+
+/// Draws with the CPU backend, and gives the areas that changed in each frame.
+fn damages<V: View>(view: &Entity<V>) -> impl FnMut() -> Vec<crate::cpu::Area> {
+    use crate::{
+        cpu::{Cpu, CpuScene, CpuTarget, Format},
+        scene::Backend,
+    };
+    let mut engine = FakeText::default();
+    let mut window = Window::new(view, [300., 200.], 1.);
+    let (mut cpu, mut scene) = (Cpu::new(), CpuScene::default());
+    let mut pixels = vec![0; 300 * 200 * 4];
+    let mut age = 0;
+    move || {
+        window.frame(&mut engine);
+        let target = CpuTarget {
+            pixels: &mut pixels,
+            stride: 300 * 4,
+            format: Format::Rgba,
+            age,
+            newest: None,
+            is_layer: false,
+        };
+        cpu.draw(&mut scene, &window.scene(), target).unwrap();
+        age = 1;
+        scene.damage().to_vec()
+    }
+}
+/// A dial over a large plate.
+struct Dial {
+    angle: Value<f32>,
+}
+impl View for Dial {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this: &Self, c| {
+            c.rect([0., 0., 300., 200.], 0., RED);
+            c.line([0., 0.], [300., 200.], Stroke::new(3., RED));
+            c.arc(
+                [200., 100.],
+                20.,
+                0. ..this.angle.get(),
+                Stroke::new(4., RED),
+            );
+        });
+    }
+}
+
+#[test]
+fn a_changed_arc_damages_only_its_place() {
+    let view = Entity::new(Dial {
+        angle: Value::new(1.),
+    });
+    let mut frame = damages(&view);
+    frame();
+    assert!(frame().is_empty());
+    view.peek(|v| v.angle.set(2.));
+    let damage = frame();
+    assert!(!damage.is_empty());
+    for area in damage {
+        let [left, top, right, bottom] = area.0;
+        assert!(
+            left >= 175 && top >= 75 && right <= 225 && bottom <= 125,
+            "{area:?}"
+        );
+    }
+}
+
+/// A chart of a series that is full, and scrolls by 10 samples at once.
+struct Jumping {
+    line: Series,
+}
+impl View for Jumping {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this: &Self, c| {
+            let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).jump(10);
+            c.series(&this.line, &plot, Stroke::new(2., RED));
+        });
+    }
+}
+
+#[test]
+fn a_full_series_changes_all_columns_only_when_it_jumps() {
+    let line = Series::new(100);
+    line.extend((0..100).map(|i| (i % 7) as f32 / 7.));
+    let view = Entity::new(Jumping { line: line.clone() });
+    let mut frame = damages(&view);
+    frame();
+    for i in 0..40 {
+        line.push((i % 5) as f32 / 5.);
+        let columns: i32 = frame().iter().map(|a| a.0[2] - a.0[0]).sum();
+        // Each sample has three columns, and both ends of the line can change.
+        assert_eq!(columns > 40, i % 10 == 0, "{i}: {columns}");
+    }
+}

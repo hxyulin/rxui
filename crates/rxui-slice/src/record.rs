@@ -8,12 +8,13 @@ use crate::{
     edit::InputSpec,
     entity::Place,
     input::{EventState, On},
+    movable::Movable,
     popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
     style::Style,
     tree::Kind,
-    value::{Derived, Map, Value},
+    value::{Derived, Value},
     words::{Out, Words},
 };
 use std::{
@@ -51,6 +52,8 @@ pub enum Setting {
     Text,
     Width(f32),
     Height(f32),
+    WidthFraction(f32),
+    HeightFraction(f32),
     Background(Paint),
     Color(Paint),
     BorderColor(Paint),
@@ -58,6 +61,10 @@ pub enum Setting {
     Translate([f32; 2]),
     Offset([f32; 2]),
     Disabled(bool),
+    FontSize(f32),
+    LineHeight(f32),
+    Radius(f32),
+    Border(f32),
 }
 impl Setting {
     /// Writes everything but the text.
@@ -67,6 +74,12 @@ impl Setting {
             Self::Text => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
+            Self::WidthFraction(part) => {
+                style.layout.size[0] = Length::new(Length::FRACTION, part);
+            }
+            Self::HeightFraction(part) => {
+                style.layout.size[1] = Length::new(Length::FRACTION, part);
+            }
             Self::Background(paint) => style.look.background = paint,
             Self::Color(paint) => style.look.color = paint,
             Self::BorderColor(paint) => style.look.border_color = paint,
@@ -74,6 +87,10 @@ impl Setting {
             Self::Translate(by) => style.look.translate = by,
             Self::Offset(offset) => style.layout.offset = offset,
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
+            Self::FontSize(size) => style.layout.font_size = size,
+            Self::LineHeight(factor) => style.layout.line_height = factor,
+            Self::Radius(radius) => style.look.radius = radius,
+            Self::Border(width) => style.look.border = width,
         }
     }
 }
@@ -106,9 +123,14 @@ pub(crate) enum Content {
     /// A view. It runs once, and what it reads does not matter.
     Build(Fill),
     Part(Fill),
+    /// A part that shows only while the condition is true.
+    When(Rc<dyn Fn() -> bool>, Fill),
     Sized(SizedFill),
+    Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
-    Each(Rc<Vec<Node>>, Rc<dyn RowSet>),
+    /// The nodes of each template, and the functions of all.
+    Each(Rc<Vec<Vec<Node>>>, Rc<dyn RowSet>),
+    Movable(Movable),
     /// Number of the part in the [`RowSet`].
     Row(u16),
 }
@@ -159,6 +181,8 @@ pub struct Recorder {
     pub(crate) window_size: Value<[f32; 2]>,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
+    /// The variant of the last run.
+    pub(crate) last_variant: u64,
 }
 impl Recorder {
     pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>) -> Self {
@@ -172,6 +196,15 @@ impl Recorder {
             key: None,
             window_size,
             variant: 0,
+            last_variant: 0,
+        }
+    }
+    /// Everything after this belongs to a variant. Another one than last time starts without the
+    /// states of the last run.
+    pub(crate) fn start_variant(&mut self, variant: u64) {
+        self.variant = variant;
+        if variant != self.last_variant {
+            self.old.clear();
         }
     }
     #[track_caller]
@@ -268,8 +301,9 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
         }
     }
 }
-/// What a builder accepts for a property: a fixed value, a [`Value`], a [`Derived`] or a
-/// [`Map`]. Values can be borrowed or moved.
+/// What a builder accepts for a property: a fixed value, a [`Value`] or a [`Derived`]. Values can be
+/// borrowed or moved. For a function of the view, use the `bind_` methods, such as
+/// [`bind_width`](crate::Element::bind_width).
 pub trait Property<T> {
     /// Converts it.
     fn prop(self) -> Prop<T>;
@@ -302,19 +336,14 @@ impl<T: Clone + 'static> Property<T> for Derived<T> {
         (&self).prop()
     }
 }
-impl<T> Property<T> for Map<T> {
-    fn prop(self) -> Prop<T> {
-        Prop::Bound(self.0)
-    }
-}
 
 /// A text for [`IntoText`].
 pub enum TextSource {
     Fixed(Words),
     Bound(Run),
 }
-/// What a label accepts: a text, formatted arguments, a [`Value`], a [`Derived`] or a [`Map`].
-/// Values can be borrowed or moved.
+/// What a label accepts: a text, formatted arguments, a [`Value`] or a [`Derived`]. Values can be
+/// borrowed or moved. [`Ui::text`](crate::Ui::text) takes a function instead.
 pub trait IntoText {
     #[doc(hidden)]
     fn text(self) -> TextSource;
@@ -372,11 +401,6 @@ impl InputText for Derived<String> {
         (&self).source()
     }
 }
-impl InputText for Map<String> {
-    fn source(self) -> (TextSource, InputSpec) {
-        (self.text(), InputSpec::default())
-    }
-}
 fn show(value: &impl fmt::Display, out: &mut Out) -> Setting {
     // Only a `Display` that reports an error of its own gets here.
     write!(out, "{value}").expect("formatting a value works");
@@ -402,10 +426,5 @@ impl<T: fmt::Display + 'static> IntoText for Value<T> {
 impl<T: fmt::Display + 'static> IntoText for Derived<T> {
     fn text(self) -> TextSource {
         (&self).text()
-    }
-}
-impl<T: fmt::Display + 'static> IntoText for Map<T> {
-    fn text(self) -> TextSource {
-        TextSource::Bound(Rc::new(move |out| show(&(self.0)(), out)))
     }
 }

@@ -8,6 +8,8 @@ struct Uniforms {
     float texture;     // Side length of the glyph textures.
     uint spaces;
     uint colors;
+    uint instances;    // That fit into their buffer.
+    uint padding;
 };
 struct Instance {
     float4 rect;
@@ -29,6 +31,10 @@ struct Video {
     uint space;
 };
 constant uint BOX = 1, SHADOW = 2, GLYPH = 3, COLOR_GLYPH = 4;
+constant uint LINE = 5, ARC = 6, PATH = 7, SERIES = 8;
+// Numbers of an instance, and those that belong to the shape before it.
+constant uint WORDS = 12, DATA = 11;
+constant float GAP = 1e30;
 
 float3 linear_from_srgb(float3 c) {
     return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
@@ -64,7 +70,10 @@ float4 fitted(float4 r, float2 size) {
 
 struct Fragment {
     float4 position [[position]];
-    float2 local;               // From the center of a box, or in a glyph texture.
+    // From the center of a box or arc, from the left top of another shape, or in a glyph
+    // texture.
+    float2 local;
+    // For the shapes of a canvas, the pixels per unit, and the radius or the index.
     float2 half_size [[flat]];
     float4 radii [[flat]];
     float4 color [[flat]];
@@ -72,6 +81,24 @@ struct Fragment {
     float border [[flat]];
     uint kind [[flat]];
 };
+
+// The shapes of a canvas. Distances are in units of the canvas until they become a coverage.
+float number(const device float *numbers, uint index, uint n) {
+    return numbers[(index + 1 + n / DATA) * WORDS + n % DATA];
+}
+// Whether the points of a path or series are inside of the buffer.
+bool is_complete(const device float *numbers, uint index, uint kind, float4 shape, uint size) {
+    if (index + 2 > size) return false;
+    float count = shape.x * 2.0;
+    if (kind == SERIES) {
+        float ring = number(numbers, index, 0);
+        if (!(ring >= 1.0 && number(numbers, index, 1) >= 0.0
+              && number(numbers, index, 2) <= ring && ring < 16777216.0)) return false;
+        count = ring + float(DATA);
+    }
+    return count >= 2.0 && count < 16777216.0
+        && (uint(count) + DATA - 1) / DATA <= size - index - 1;
+}
 
 vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[instance_id]],
                                 constant Uniforms &frame [[buffer(0)]],
@@ -82,7 +109,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     const device Instance &instance = instances[index];
     uint kind = instance.space_kind >> 24;
     uint space_index = instance.space_kind & 0xffffff;
-    if (kind == 0 || kind > COLOR_GLYPH || space_index >= frame.spaces) return out;
+    if (kind == 0 || kind > SERIES || space_index >= frame.spaces) return out;
     Space space = spaces[space_index];
     float2 corner = float2(vertex_index & 1, vertex_index >> 1);
     float pixels = space.scale * frame.scale;
@@ -91,6 +118,33 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     out.kind = kind;
     out.color = paint_color(instance.color, frame, colors);
     out.color.a *= space.opacity;
+    if (kind >= LINE) {
+        float4 shape = instance.shape;
+        const device float *numbers = (const device float *)instances;
+        if (kind >= PATH && !is_complete(numbers, index, kind, shape, frame.instances)) return out;
+        float2 half_size = rect.zw * 0.5 * pixels;
+        if (any(half_size <= 0.0)) return out;
+        // A series ends at its area.
+        float2 extent = half_size + (kind == SERIES ? 0.0 : 1.0);
+        float2 center = low + half_size;
+        float2 point = clipped(center + (corner * 2.0 - 1.0) * extent, space, frame);
+        out.position = clip_position(point, frame);
+        out.local = (point - (kind == ARC ? center : low)) / pixels;
+        out.half_size = float2(pixels, float(index));
+        out.radii = shape;
+        out.border = instance.border;
+        if (kind == ARC) {
+            out.half_size.y = (rect.z - abs(instance.border)) * 0.5;
+            float2 end = shape.y >= 3.1415925 ? float2(-1.0, 0.0)
+                                              : float2(cos(shape.y), sin(shape.y));
+            out.radii = float4(cos(shape.x), sin(shape.x), end);
+        }
+        if (kind == PATH && instance.border > 0.0) {
+            out.border_color = paint_color(instance.border_color, frame, colors);
+            out.border_color.a *= space.opacity;
+        }
+        return out;
+    }
     if (kind >= GLYPH) {
         float2 size = rect.zw * pixels;
         // An image with one texel per pixel belongs on whole pixels. Half a pixel goes down.
@@ -174,9 +228,112 @@ float4 premultiplied(float4 color, float coverage) {
     return float4(color.rgb * alpha, alpha);
 }
 
+// Share of a pixel inside a line, from the distance to its middle. All in pixels.
+float line_coverage(float distance, float width) {
+    return saturate(0.5 + width * 0.5 - distance) - saturate(0.5 - width * 0.5 - distance);
+}
+float squared_distance(float2 p, float2 a, float2 b) {
+    float2 d = b - a, q = p - a;
+    float2 e = q - d * saturate(dot(q, d) / max(dot(d, d), 1e-12));
+    return dot(e, e);
+}
+float segment_coverage(float2 p, float2 a, float2 b, float width, float pixels) {
+    if (width >= 0.0) {
+        return line_coverage(sqrt(squared_distance(p, a, b)) * pixels, width * pixels);
+    }
+    float size = length(b - a);
+    float2 u = (b - a) / max(size, 1e-6), q = p - a;
+    float along = dot(q, u);
+    float inside = saturate((size - along) * pixels + 0.5) - saturate(-along * pixels + 0.5);
+    return inside * line_coverage(abs(q.x * u.y - q.y * u.x) * pixels, -width * pixels);
+}
+// `turn` has the directions of the middle and, seen from there, of the end.
+float arc_coverage(float2 p, float radius, float4 turn, float width, float pixels) {
+    float2 q = float2(dot(p, turn.xy), abs(turn.x * p.y - turn.y * p.x));
+    float2 end = turn.zw;
+    // Negative before the end.
+    float beyond = end.x * q.y - end.y * q.x;
+    float ring = abs(length(p) - radius);
+    if (width >= 0.0) {
+        float distance = beyond <= 0.0 ? ring : length(q - end * radius);
+        return line_coverage(distance * pixels, width * pixels);
+    }
+    float inside = beyond <= 0.0 ? 1.0 : 0.0;
+    if (dot(end, q) > 0.0) inside = saturate(0.5 - beyond * pixels);
+    return inside * line_coverage(ring * pixels, -width * pixels);
+}
+// The cover of the fill and of the line.
+float2 path_coverage(float2 p, const device float *numbers, uint index, uint count, bool closed,
+                     float width, float pixels) {
+    float nearest = 1e30;
+    // Each edge separates inside and outside, so no edge shows in the middle of a shape.
+    bool is_inside = false;
+    uint last = count - 1;
+    float2 a = float2(number(numbers, index, last * 2), number(numbers, index, last * 2 + 1));
+    for (uint i = 0; i < count; i++) {
+        float2 b = float2(number(numbers, index, i * 2), number(numbers, index, i * 2 + 1));
+        if (i > 0 || closed) {
+            nearest = min(nearest, squared_distance(p, a, b));
+            if ((a.y <= p.y) != (b.y <= p.y)
+                && a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) < p.x) {
+                is_inside = !is_inside;
+            }
+        }
+        a = b;
+    }
+    float distance = sqrt(nearest) * pixels;
+    float inside = is_inside ? distance : -distance;
+    return float2(closed ? saturate(0.5 + inside) : 0.0, line_coverage(distance, width * pixels));
+}
+// `scale` has the start of the line, the step, the value at the top and the height of 1.
+float3 series_point(const device float *numbers, uint index, uint i, float4 scale) {
+    uint size = uint(number(numbers, index, 0)), start = uint(number(numbers, index, 1));
+    float value = number(numbers, index, DATA + (start + i) % size);
+    float y = clamp((scale.z - value) * scale.w, -1e4, 1e4);
+    return float3(scale.x + (number(numbers, index, 3) + float(i)) * scale.y, y, value);
+}
+float series_coverage(float2 p, const device float *numbers, uint index, float4 scale,
+                      float width, float pixels) {
+    float last = max(number(numbers, index, 2) - 1.0, 0.0);
+    float reach = width * 0.5 + 0.5 / pixels;
+    float lead = number(numbers, index, 3);
+    float first = clamp(floor((p.x - reach - scale.x) / scale.y) - lead, 0.0, last);
+    float end = clamp(ceil((p.x + reach - scale.x) / scale.y) - lead, 0.0, last);
+    float nearest = 1e30;
+    float3 a = series_point(numbers, index, uint(first), scale);
+    for (uint i = uint(first) + 1; i <= uint(end); i++) {
+        float3 b = series_point(numbers, index, i, scale);
+        if (a.z < GAP && b.z < GAP) nearest = min(nearest, squared_distance(p, a.xy, b.xy));
+        a = b;
+    }
+    return line_coverage(sqrt(nearest) * pixels, width * pixels);
+}
+float4 canvas_color(Fragment in, const device float *numbers) {
+    float pixels = in.half_size.x;
+    uint index = uint(in.half_size.y);
+    if (in.kind == LINE) {
+        return premultiplied(in.color, segment_coverage(in.local, in.radii.xy, in.radii.zw,
+                                                        in.border, pixels));
+    }
+    if (in.kind == ARC) {
+        return premultiplied(in.color, arc_coverage(in.local, in.half_size.y, in.radii,
+                                                    in.border, pixels));
+    }
+    if (in.kind == SERIES) {
+        return premultiplied(in.color, series_coverage(in.local, numbers, index, in.radii,
+                                                       in.border, pixels));
+    }
+    float2 cover = path_coverage(in.local, numbers, index, uint(in.radii.x), in.radii.y > 0.0,
+                                 in.border, pixels);
+    float4 line = premultiplied(in.border_color, cover.y);
+    return line + premultiplied(in.color, cover.x) * (1.0 - line.a);
+}
+
 fragment float4 instance_fragment(Fragment in [[stage_in]],
+                                  const device float *numbers [[buffer(0)]],
                                   texture2d<float> mask [[texture(0)]],
                                   texture2d<float> color_glyphs [[texture(1)]]) {
+    if (in.kind >= LINE) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
         return premultiplied(in.color, mask.sample(linear_sampler, in.local, level(0)).r);

@@ -35,7 +35,7 @@ pub fn stepper<V: 'static>(
                 changed.call(new);
             });
         }
-        ui.label(value.map(|v| v.to_string())).tabular();
+        ui.label(value).tabular();
     });
 }
 
@@ -158,7 +158,7 @@ pub fn combobox<V: 'static>(
                             false => Paint::NONE,
                         }
                     })
-                    .bind_accessibility_selected(|this, row| {
+                    .bind_accessibility_active(|this, row| {
                         this.typing.lit.get() == Some(Row::id(row))
                     })
                     .on_click(|this, row, _| this.choose_row(row))

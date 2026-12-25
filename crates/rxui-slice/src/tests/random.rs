@@ -28,13 +28,16 @@ impl View for Everything {
                 ui.label(&self.title);
                 ui.button("button");
             });
-            ui.when(&self.open, |this, ui| {
-                ui.label(&this.title).background(Paint::theme(3));
-                ui.row().shadow(2., Paint::theme(4)).show(|ui| {
-                    ui.label("inside");
-                    ui.label(&this.width);
-                });
-            });
+            ui.when(
+                |this| this.open.get(),
+                |this, ui| {
+                    ui.label(&this.title).background(Paint::theme(3));
+                    ui.row().shadow(2., Paint::theme(4)).show(|ui| {
+                        ui.label("inside");
+                        ui.label(&this.width);
+                    });
+                },
+            );
             ui.stack().show(|ui| {
                 ui.block()
                     .width(&self.width)
@@ -86,9 +89,12 @@ impl View for Everything {
             ui.row().gap(3.).show(|ui| {
                 ui.text_input(&self.title).width(70.);
                 ui.video(VideoId(1)).width(&self.width).height(20.);
-                ui.when(&self.open, |_, ui| {
-                    ui.video(VideoId(2)).width(9.).height(9.);
-                });
+                ui.when(
+                    |this| this.open.get(),
+                    |_, ui| {
+                        ui.video(VideoId(2)).width(9.).height(9.);
+                    },
+                );
                 let place = Place {
                     gap: 1.,
                     match_width: true,

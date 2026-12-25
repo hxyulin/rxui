@@ -28,18 +28,23 @@ impl Window {
         let (mark, birth, low) = parts(request.target_node);
         match mark {
             Mark::Item => {
-                let Some(e) = tree.owner(birth).filter(|e| self.tree.is_live(*e, birth)) else {
+                let owner = tree.owner(birth);
+                let Some(e) = owner.filter(|e| self.can_ask(*e, birth)) else {
                     return false;
                 };
                 self.keep_row(e);
                 self.item_action(e, low, request.action)
             }
-            Mark::Element if self.tree.is_live(low, birth) => {
+            Mark::Element if self.can_ask(low, birth) => {
                 self.keep_row(low);
                 self.element_action(low, request)
             }
             _ => false,
         }
+    }
+    /// Whether an element is in this window, and no dialog is in front of it.
+    fn can_ask(&self, e: u32, birth: u32) -> bool {
+        self.tree.is_live(e, birth) && self.tree.is_here(e) && !self.is_behind_dialog(e)
     }
     /// Keeps the row around an element, so that a screen reader does not lose its place when the
     /// row leaves the visible area.

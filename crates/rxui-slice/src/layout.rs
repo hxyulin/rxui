@@ -2,7 +2,7 @@
 use crate::{
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
-    tree::{Fitted, Kind, LAYER, NONE, ROOT, Tree, flag},
+    tree::{Fitted, Kind, NONE, Tree, flag},
 };
 use std::cell::Cell;
 
@@ -80,7 +80,7 @@ impl Tree {
                 let after = state(self);
                 // Without a limit that matters, the size is the natural one.
                 let hides = natural(self, flag::LIMITED);
-                if e > LAYER && (before != after || hides) {
+                if e != self.root && e != self.layer && (before != after || hides) {
                     self.mark_layout(self.parent(e));
                 }
             }
@@ -134,7 +134,7 @@ impl Tree {
         }
         let is_new = self.geometry[i].limit[0].is_nan();
         self.geometry[i].limit = limit;
-        self.laid_out += (e != LAYER) as u32;
+        self.laid_out += (e != self.layer) as u32;
         let mut style = self.style(e).layout;
         let own = style.size.map(|s| s.kind);
         for (size, stretched) in style.size.iter_mut().zip(flag::STRETCHED) {
@@ -146,24 +146,29 @@ impl Tree {
         let asks = self.asks_children(e);
         let size = match kind {
             // A window gives everything to a container that is alone in it.
-            Kind::Column if e == ROOT && self.has_one_child(e) => {
+            Kind::Column if e == self.root && self.has_one_child(e) => {
                 self.stack(text, e, &style, limit)
             }
             Kind::Label | Kind::Button => self.text_size(text, e, &style, limit),
             Kind::Input => {
                 self.heads[i].flags |= flag::STEADY;
                 let padding = style.padding[1] + style.padding[3];
-                let natural = [INPUT_WIDTH, style.line_height + padding];
+                let natural = [INPUT_WIDTH, style.line() + padding];
                 let exact = Self::exact(&style, limit);
                 [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
             }
             Kind::Row => self.line(text, e, 0, &style, limit),
-            Kind::Column | Kind::Scroll | Kind::Popup => self.line(text, e, 1, &style, limit),
+            Kind::Column | Kind::Scroll | Kind::Popup | Kind::Dialog => {
+                self.line(text, e, 1, &style, limit)
+            }
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
-            Kind::Stack | Kind::Sized | Kind::Spacer | Kind::Video => {
-                self.stack(text, e, &style, limit)
-            }
+            Kind::Stack
+            | Kind::Sized
+            | Kind::Spacer
+            | Kind::Video
+            | Kind::Canvas
+            | Kind::Movable => self.stack(text, e, &style, limit),
             // Its popups are laid out and placed when everything else is finished.
             Kind::Layer => limit,
             Kind::Group => unreachable!("a group has no size"),
@@ -196,7 +201,7 @@ impl Tree {
         if old != size && kind == Kind::Input {
             self.touch_input(e, false);
         }
-        if matches!(kind, Kind::Sized | Kind::List) && (is_new || old != size) {
+        if matches!(kind, Kind::Sized | Kind::List | Kind::Canvas) && (is_new || old != size) {
             self.resized.push(e);
         }
         size
@@ -223,7 +228,7 @@ impl Tree {
         };
         let room = (exact[0].unwrap_or(most) - padding[0]).max(0.);
         let wraps = style.wrap != 0 && room.is_finite();
-        let mut content = [0., style.line_height];
+        let mut content = [0., style.line()];
         if wraps || exact[0].is_none() {
             let fit = match wraps {
                 true => Fit::Wrap(room),
@@ -255,7 +260,9 @@ impl Tree {
     /// The axes in which a child takes the size of its parent, if the parent gives it in `axes`.
     fn stretches(&self, child: u32, axes: [bool; 2]) -> [bool; 2] {
         let may = match self.heads[child as usize].kind {
-            Kind::Row | Kind::Column | Kind::Stack | Kind::Scroll | Kind::List => axes,
+            Kind::Row | Kind::Column | Kind::Stack | Kind::Scroll | Kind::List | Kind::Movable => {
+                axes
+            }
             // One line of text needs no more height.
             Kind::Input => [axes[0], false],
             _ => return [false; 2],
