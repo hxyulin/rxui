@@ -16,17 +16,27 @@ pub(super) fn starts(text: &str) -> Vec<usize> {
     let starts = text.grapheme_indices(true).map(|(at, _)| at);
     starts.chain([text.len()]).collect()
 }
+// The adapter for macOS gives a heading a role that the system does not know, and a scroll area the
+// one for unknown elements. These two arrive as a heading and as a group.
+const HEADING: Native = match cfg!(target_os = "macos") {
+    true => Native::DocSubtitle,
+    false => Native::Heading,
+};
+const SCROLL_AREA: Native = match cfg!(target_os = "macos") {
+    true => Native::Section,
+    false => Native::ScrollView,
+};
 fn native(role: Role) -> Native {
     match role {
         Role::Container => Native::GenericContainer,
         Role::Group | Role::Popup => Native::Group,
         Role::Form => Native::Form,
-        Role::Heading => Native::Heading,
+        Role::Heading => HEADING,
         Role::Label => Native::Label,
         Role::Image => Native::Image,
         Role::Video => Native::Video,
         Role::Canvas => Native::Canvas,
-        Role::ScrollArea => Native::ScrollView,
+        Role::ScrollArea => SCROLL_AREA,
         Role::Button => Native::Button,
         Role::CheckBox => Native::CheckBox,
         Role::Switch => Native::Switch,
@@ -215,8 +225,12 @@ impl Window {
         };
         match (access.level, node.role()) {
             (Some(level), _) => node.set_level(level as usize),
-            (None, Native::Heading) => node.set_level(1),
+            (None, HEADING) => node.set_level(1),
             _ => {}
+        }
+        if cfg!(target_os = "macos") && node.role() == HEADING {
+            // The system reads the level there.
+            node.set_numeric_value(f64::from(access.level.unwrap_or(1)));
         }
         if let Some(live) = access.live {
             node.set_live(match live {
@@ -354,5 +368,6 @@ impl Window {
             || self.has_open_popup(e).is_some()
             || access.is_some_and(|a| a.labelled_by.is_some() || a.controls.is_some())
             || self.is_pressed_area(e)
+            || self.popup_with(e).is_some()
     }
 }

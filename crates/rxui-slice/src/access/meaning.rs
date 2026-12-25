@@ -136,7 +136,11 @@ impl Window {
             let label = self.asker(e).and_then(|a| a.ask().label);
             label.unwrap_or_else(|| own(e).unwrap_or_default().to_owned())
         });
-        names.collect::<Vec<_>>().join(" ")
+        let name = names.collect::<Vec<_>>().join(" ");
+        match self.tree.input(e) {
+            Some(input) if name.is_empty() => input.spec.placeholder.to_string(),
+            _ => name,
+        }
     }
 
     /// The list of a row of `ui.list`.
@@ -155,7 +159,7 @@ impl Window {
                 listeners.any(|l| l.0 == part && l.1.on == On::Click)
             })
     }
-    pub(super) fn can_click(&self, e: u32) -> bool {
+    pub(crate) fn can_click(&self, e: u32) -> bool {
         self.hears_click(e) || self.tree.heads[e as usize].kind == Kind::Button
     }
     /// Whether an element is more than decoration.
@@ -278,13 +282,19 @@ impl Window {
         if has_name {
             return Vec::new();
         }
+        if let Some(popup) = self.popup_with(e) {
+            // The adapters do not look for the name of a name.
+            let holder = self.tree.popups.iter().find(|p| p.element == popup);
+            let anchor = holder.map_or(NONE, |p| self.tree.anchor(p.holder));
+            return match anchor {
+                NONE => Vec::new(),
+                _ if self.has_own_name(anchor) => vec![anchor],
+                _ => self.labels_of(anchor, false),
+            };
+        }
         let mut labels = Vec::new();
         match self.tree.heads[e as usize].kind {
             Kind::Input => labels.extend(self.label_before(e)),
-            Kind::Popup => {
-                let popup = self.tree.popups.iter().find(|p| p.element == e);
-                labels.extend(popup.map(|p| self.tree.anchor(p.holder)));
-            }
             // Its title is usually the first text.
             Kind::Dialog => {
                 self.collect_labels(e, &mut labels);
@@ -296,6 +306,21 @@ impl Window {
             _ => {}
         }
         labels
+    }
+    /// The popup that has its name from what is before it. Its list has the same name.
+    pub(super) fn popup_with(&self, e: u32) -> Option<u32> {
+        let kind = |e: u32| self.tree.heads[e as usize].kind;
+        let around = self.tree.parent(e);
+        match kind(e) {
+            Kind::Popup => Some(e),
+            Kind::List if around != NONE && kind(around) == Kind::Popup => Some(around),
+            _ => None,
+        }
+    }
+    /// Whether its text or the application names an element.
+    pub(super) fn has_own_name(&self, e: u32) -> bool {
+        matches!(self.tree.heads[e as usize].kind, Kind::Label | Kind::Button)
+            || self.access_of(e).is_some_and(|a| a.is_named)
     }
     /// The label before a field, or before the container that the field is the first in.
     fn label_before(&self, e: u32) -> Option<u32> {

@@ -515,11 +515,26 @@ impl Window {
     /// program otherwise.
     fn relate(&self, tree: &AccessTree, made: &FxHashMap<NodeId, Node>, e: u32, node: &mut Node) {
         let shown = |e: u32| Some(self.element_id(e)).filter(|id| tree.nodes.contains_key(id));
-        let labels: Vec<_> = self
-            .labels_of(e, node.label().is_some())
-            .into_iter()
-            .filter_map(shown)
-            .collect();
+        let has_name = match self.tree.input(e) {
+            Some(_) => self.has_own_name(e),
+            None => node.label().is_some(),
+        };
+        let labels = self.labels_of(e, has_name).into_iter();
+        let labels: Vec<_> = labels.filter_map(shown).collect();
+        if let Some(input) = self.tree.input(e)
+            && !input.spec.placeholder.is_empty()
+            && !has_name
+        {
+            // Not both, or a screen reader says it twice.
+            let placeholder = input.spec.placeholder.as_str();
+            if labels.is_empty() {
+                node.set_label(placeholder);
+                node.clear_placeholder();
+            } else {
+                node.clear_label();
+                node.set_placeholder(placeholder);
+            }
+        }
         match labels.is_empty() {
             true => node.clear_labelled_by(),
             false => node.set_labelled_by(labels),
