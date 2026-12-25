@@ -42,14 +42,16 @@ pub struct Combobox<I, T: 'static> {
 /// the best one first.
 ///
 /// ```
-/// # use rxui_slice::{ListValue, Ui, Value, View, controls::combobox};
+/// # use rxui_slice::{ListValue, Row, Ui, Value, View, controls::combobox};
 /// # struct Form { cities: ListValue<String>, city: Value<String> }
 /// # impl View for Form {
 /// #     fn build(&self, ui: &mut Ui<'_, Self>) {
 /// ui.add(
 ///     combobox(&self.cities, |city| city.clone())
 ///         .value(&self.city)
-///         .on_choose(ui.listener(|this, city, _| this.city.set(String::clone(&city)))),
+///         .on_choose(ui.listener(|this, city: Row<String>, _| {
+///             this.city.set(String::clone(&city));
+///         })),
 /// );
 /// #     }
 /// # }

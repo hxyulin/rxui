@@ -13,8 +13,11 @@ pub fn progress(part: impl Into<Binding<f32>>) -> Progress {
 }
 impl Progress {
     fn part(&self) -> f32 {
-        // `max` also turns NaN into 0.
-        self.0.get().max(0.).min(1.)
+        let part = self.0.get();
+        if part.is_nan() {
+            return 0.;
+        }
+        part.clamp(0., 1.)
     }
 }
 impl<V: 'static> Control<V> for Progress {

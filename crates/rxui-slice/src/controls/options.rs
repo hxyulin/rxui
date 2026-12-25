@@ -107,7 +107,7 @@ impl<T: Clone + PartialEq + 'static> Options<T> {
         }
         let next = match e.key {
             // Without a choice, the first key chooses the option that has the focus.
-            Key::Char(' ') => Some(active).filter(|_| !e.is_repeat),
+            Key::Char(' ') => (!e.is_repeat).then_some(active),
             Key::Up | Key::Down if !self.keys.up_and_down => return false,
             Key::Left | Key::Right | Key::Up | Key::Down if !self.is_chosen(active) => Some(active),
             Key::Left | Key::Up => self.beside(active, true),
