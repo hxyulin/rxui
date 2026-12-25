@@ -478,6 +478,10 @@ impl Window {
                 self.run_sized(e);
             }
             self.home = self.id;
+            if is_followed {
+                // A derived value can stand between a scroll area and what follows it.
+                settle_values();
+            }
             if is_followed || !self.tree.arrived.is_empty() {
                 self.flush();
             }
