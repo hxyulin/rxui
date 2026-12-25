@@ -10,7 +10,8 @@ pub(crate) enum Height<T> {
     Measured(f32),
 }
 /// The height of the rows of [`Ui::list`](crate::Ui::list). A number, or a name such as
-/// [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT), is the height of all rows, and the fastest: a list with 100,000 rows then needs no memory for them.
+/// [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT), is the height of all rows. It is the fastest: a
+/// list with 100,000 rows then needs no memory for them.
 ///
 /// The others need 4 to 8 bytes for each row of the list.
 pub struct RowHeight<T>(pub(crate) Height<T>);

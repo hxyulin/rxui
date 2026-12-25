@@ -469,6 +469,11 @@ impl Recorder {
     }
     #[track_caller]
     pub(crate) fn add(&mut self, kind: Kind, text: Words) -> &mut Node {
+        if self.nodes.len() == self.nodes.capacity() && self.nodes.len() >= 64 {
+            // A growing list is copied, and a node is large. The list lives only until its elements
+            // exist, so fewer copies are worth the room.
+            self.nodes.reserve(self.nodes.len() * 3);
+        }
         self.nodes.push(Node {
             kind,
             parent: self.parent,

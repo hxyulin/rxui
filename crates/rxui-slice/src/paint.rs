@@ -783,6 +783,24 @@ impl Tree {
     fn write_element(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
         let i = e as usize;
         let head = self.heads[i];
+        // Most elements are texts without a box, and a frame can have thousands of them.
+        if head.kind == Kind::Label
+            && self.styles.get(head.style).look.changes == Look::BARE
+            && head.flags & flag::FOCUS == 0
+            && !self.has_colors_in_motion()
+            && !self.texts[i].is_rich()
+        {
+            if !Words::is_empty(&self.texts[i]) {
+                self.write_words::<true>(text, e, head, self.geometry[i].size, spot);
+            }
+            return;
+        }
+        self.write_any(text, e, spot);
+    }
+    #[inline(never)]
+    fn write_any(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
+        let i = e as usize;
+        let head = self.heads[i];
         if head.kind == Kind::Group {
             return;
         }
@@ -823,7 +841,7 @@ impl Tree {
                 has_focus,
             )
         {
-        } else if look.changes != 0
+        } else if look.changes & !Look::BARE != 0
             || look.hover_background != Paint::NONE
             || look.pressed_background != Paint::NONE
             || self.gets_focus_border(e)

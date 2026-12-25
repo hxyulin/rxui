@@ -329,6 +329,9 @@ impl Look {
     pub const TEXT_SHADOW: u32 = 8;
     /// Another flag there: the borders differ.
     pub const SIDES: u32 = 16;
+    /// Another flag there, which only [`Styles`] sets: a text with this style draws letters and nothing
+    /// else, unless it has the focus, moves its colors or has several styles.
+    pub const BARE: u32 = 32;
     /// Sets the border of one side. Others stay, unless all had the same one before.
     pub fn border_side(&mut self, side: usize, width: Size) {
         if self.changes & Self::SIDES == 0 {
@@ -636,6 +639,21 @@ fn resolve(style: &Style, sizes: &[f32]) -> Style {
         if let Some(at) = named(*word) {
             *word = sizes[at as usize].to_bits();
         }
+    }
+    let look = &mut style.look;
+    let colors = [
+        look.background,
+        look.hover_background,
+        look.pressed_background,
+        look.shadow_color,
+    ];
+    if colors == [Paint::NONE; 4]
+        && look.borders[0] <= 0.
+        && look.changes == 0
+        && look.focusable & Look::TAKES_FOCUS != 1
+        && style.layout.icons == [0; 2]
+    {
+        look.changes = Look::BARE;
     }
     style
 }

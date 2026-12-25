@@ -473,6 +473,9 @@ impl Tree {
     }
     /// The color that an element shows instead of `paint` while it changes.
     #[inline]
+    pub(crate) fn has_colors_in_motion(&self) -> bool {
+        !self.running.is_empty()
+    }
     pub(crate) fn shown_color(&self, e: u32, part: usize, paint: Paint) -> Paint {
         match self.running.is_empty() {
             true => paint,
