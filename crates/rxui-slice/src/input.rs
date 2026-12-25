@@ -2,6 +2,7 @@
 use crate::{
     entity::run_deferred,
     focus::{KeyEvent, RawKeyEvent},
+    native::{MotionEvent, WindowChange},
     record::{Call, Listener},
     refs::in_window,
     scene::Paint,
@@ -68,6 +69,14 @@ pub(crate) enum On {
     Focus,
     /// Enter in an input.
     Submit,
+    Motion,
+    Window,
+}
+impl On {
+    /// Such a listener does not make an element stop the pointer.
+    fn ignores_pointer(self) -> bool {
+        matches!(self, Self::Motion | Self::Window)
+    }
 }
 #[derive(Debug)]
 pub(crate) enum Data {
@@ -78,6 +87,8 @@ pub(crate) enum Data {
     Wheel(WheelEvent),
     Key(KeyEvent),
     RawKey(RawKeyEvent),
+    Motion(MotionEvent),
+    Window(WindowChange),
     /// The pointer or the focus came, or left.
     Inside(bool),
 }
@@ -88,6 +99,8 @@ pub struct EventState {
     pub(crate) stopped: Cell<bool>,
     pub(crate) prevented: Cell<bool>,
     pub(crate) captured: Cell<bool>,
+    /// Disabled elements get it too, because it ends something that they know.
+    reaches_disabled: bool,
     /// Where the element of the running listener is in the window.
     pub(crate) rect: Cell<[f32; 4]>,
 }
@@ -98,7 +111,15 @@ impl EventState {
             stopped: Cell::new(false),
             prevented: Cell::new(false),
             captured: Cell::new(false),
+            reaches_disabled: false,
             rect: Cell::new([0.; 4]),
+        }
+    }
+    /// An event that ends what an element knows, so it also reaches disabled ones.
+    pub(crate) fn ending(data: Data) -> Self {
+        Self {
+            reaches_disabled: true,
+            ..Self::new(data)
         }
     }
     pub(crate) fn pointer(&self) -> PointerEvent {
@@ -123,6 +144,18 @@ impl EventState {
         match self.data {
             Data::RawKey(event) => event,
             ref other => unreachable!("a listener for raw keys got {other:?}"),
+        }
+    }
+    pub(crate) fn motion(&self) -> MotionEvent {
+        match self.data {
+            Data::Motion(event) => event,
+            ref other => unreachable!("a listener for motion got {other:?}"),
+        }
+    }
+    pub(crate) fn window(&self) -> WindowChange {
+        match self.data {
+            Data::Window(change) => change,
+            ref other => unreachable!("a listener for the window got {other:?}"),
         }
     }
     pub(crate) fn inside(&self) -> bool {
@@ -151,6 +184,8 @@ pub(crate) struct Pointer {
     /// From the element under the pointer to the root.
     hovered: Vec<Named>,
     pressed: Vec<Named>,
+    /// Buttons that are down, and the elements that got their press.
+    held: Vec<(PointerButton, Vec<Named>)>,
     captured: Option<Named>,
     /// Where the last button was pressed.
     pressed_at: [f32; 2],
@@ -220,13 +255,42 @@ impl Tree {
         ) || head.kind.scrolls()
             || look.background != Paint::NONE
             || look.hover_background != Paint::NONE
-            || self.extra(e).is_some_and(|x| !x.listeners.is_empty())
+            || (self.extra(e)).is_some_and(|x| x.listeners.iter().any(|l| !l.on.ignores_pointer()))
             || self.row_of(e).is_some_and(|(list, record, part)| {
                 self.each(list).is_some_and(|each| {
                     let listeners = &each.template_of(record).listeners;
-                    listeners.iter().any(|l| l.0 == part)
+                    let mut own = listeners.iter().filter(|l| l.0 == part);
+                    own.any(|l| !l.1.on.ignores_pointer())
                 })
             })
+    }
+    /// All elements with a listener for an event.
+    pub(crate) fn listening(&self, on: On) -> Vec<Named> {
+        let listens = |e: u32| {
+            let own = self
+                .extra(e)
+                .is_some_and(|x| x.listeners.iter().any(|l| l.on == on));
+            own || self.row_of(e).is_some_and(|(list, record, part)| {
+                self.each(list).is_some_and(|each| {
+                    let listeners = &each.template_of(record).listeners;
+                    listeners.iter().any(|l| l.0 == part && l.1.on == on)
+                })
+            })
+        };
+        let mut found = Vec::new();
+        for root in [ROOT, LAYER] {
+            let mut e = root;
+            loop {
+                if listens(e) {
+                    found.push((e, self.heads[e as usize].birth));
+                }
+                e = self.after(e, root);
+                if e == root {
+                    break;
+                }
+            }
+        }
+        found
     }
     /// Whether an element, or one around it, is disabled.
     pub(crate) fn is_disabled(&self, mut e: u32) -> bool {
@@ -332,6 +396,19 @@ impl Window {
             }
         }
     }
+    /// Gives an event to a single element.
+    pub(crate) fn dispatch_to(&mut self, e: Named, on: On, event: &EventState) {
+        self.call(e, on, false, event);
+    }
+    /// The part of a path that gets events, because nothing around it is disabled.
+    pub(crate) fn enabled<'a>(&self, path: &'a [Named]) -> &'a [Named] {
+        let is_disabled = |&(e, birth): &Named| {
+            self.tree.is_live(e, birth) && self.tree.style(e).look.disabled != 0
+        };
+        path.iter()
+            .rposition(is_disabled)
+            .map_or(path, |at| &path[at + 1..])
+    }
     /// Gives an event to the elements of a path, first from the root and then back. Returns the
     /// element that captured the pointer.
     pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
@@ -348,13 +425,10 @@ impl Window {
     ) {
         let focused = path.first().copied();
         // What is disabled still scrolls, and knows whether the pointer is above it.
-        let is_disabled = |&(e, birth): &Named| {
-            self.tree.is_live(e, birth) && self.tree.style(e).look.disabled != 0
-        };
-        let path = match path.iter().rposition(is_disabled) {
-            Some(_) if on == On::Click => return,
-            Some(at) if on != On::Wheel => &path[at + 1..],
-            _ => path,
+        let path = match self.enabled(path) {
+            _ if on == On::Wheel || event.reaches_disabled => path,
+            enabled if on == On::Click && enabled.len() < path.len() => return,
+            enabled => enabled,
         };
         let down = path.iter().rev().map(|e| (e, true));
         for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
@@ -431,6 +505,8 @@ impl Window {
             }
             self.pointer.pressed.clone_from(&path);
         }
+        let enabled = self.enabled(&path).to_vec();
+        self.pointer.held.push((button, enabled));
         let event = PointerEvent::new(position, Some(button));
         let state = EventState::new(Data::Pointer(Cell::new(event)));
         self.dispatch(&path, On::Down, &state);
@@ -448,11 +524,14 @@ impl Window {
         };
         let path = self.target();
         let event = PointerEvent::new(position, Some(button));
-        self.dispatch(
-            &path,
-            On::Up,
-            &EventState::new(Data::Pointer(Cell::new(event))),
-        );
+        self.pointer.held.retain(|held| held.0 != button);
+        let data = Data::Pointer(Cell::new(event));
+        let state = match self.pointer.captured {
+            // It asked for all events until now.
+            Some(_) => EventState::ending(data),
+            None => EventState::new(data),
+        };
+        self.dispatch(&path, On::Up, &state);
         self.pointer.captured = None;
         self.pointer.selecting = None;
         if button != PointerButton::Primary {
@@ -469,6 +548,32 @@ impl Window {
             let event = EventState::new(Data::Pointer(Cell::new(event)));
             self.dispatch(&pressed[at..], On::Click, &event);
         }
+    }
+    /// A button counts as released although it can still be down, because the window lost the focus
+    /// or the pointer. The elements that got its press get the release, but no click.
+    pub fn pointer_cancelled(&mut self, button: PointerButton) {
+        if button == PointerButton::Primary {
+            for e in std::mem::take(&mut self.pointer.pressed) {
+                self.tree.set_flag(e, flag::PRESSED, false);
+            }
+        }
+        self.pointer.selecting = None;
+        let captured = self.pointer.captured.take();
+        let held = &mut self.pointer.held;
+        let Some(at) = held.iter().position(|held| held.0 == button) else {
+            return;
+        };
+        let mut path = held.remove(at).1;
+        if let Some((e, birth)) = captured
+            && self.tree.is_live(e, birth)
+            && !path.contains(&(e, birth))
+        {
+            path = self.tree.path(e);
+        }
+        let position = self.pointer.position.unwrap_or(self.pointer.pressed_at);
+        let event = PointerEvent::new(position, Some(button));
+        let state = EventState::ending(Data::Pointer(Cell::new(event)));
+        self.dispatch(&path, On::Up, &state);
     }
     /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
     /// listener prevents it. Returns whether something scrolled.

@@ -179,7 +179,7 @@ impl Tree {
             }
         }
     }
-    fn after(&self, mut e: u32, root: u32) -> u32 {
+    pub(crate) fn after(&self, mut e: u32, root: u32) -> u32 {
         let first = self.links[e as usize].first;
         if first != NONE {
             return first;
@@ -334,7 +334,7 @@ impl Window {
     }
     /// The elements that get keys: from the one with the focus to the root. Without a focus, it is
     /// the outermost element of the view, so that shortcuts work before anything has the focus.
-    fn key_path(&mut self) -> Vec<Named> {
+    pub(crate) fn key_path(&mut self) -> Vec<Named> {
         self.check_focus();
         if !self.focus.is_empty() {
             return self.focus.clone();
@@ -347,9 +347,26 @@ impl Window {
     }
     /// A key went down or up. The caller does this before [`Self::key_pressed`], and leaves that
     /// out if this returns true.
+    ///
+    /// The elements that got the press of a key get all its events until the release, wherever the
+    /// focus is then.
     pub fn raw_key(&mut self, event: RawKeyEvent) -> bool {
-        let path = self.key_path();
-        let state = EventState::new(Data::RawKey(event));
+        let held = self.raw_held.iter().rposition(|held| held.0 == event.code);
+        let path = match held {
+            Some(at) if !event.pressed => self.raw_held.remove(at).1,
+            Some(at) if event.repeat => self.raw_held[at].1.clone(),
+            _ => {
+                let path = self.key_path();
+                self.enabled(&path).to_vec()
+            }
+        };
+        if event.pressed && !event.repeat {
+            self.raw_held.push((event.code, path.clone()));
+        }
+        let state = match event.pressed {
+            true => EventState::new(Data::RawKey(event)),
+            false => EventState::ending(Data::RawKey(event)),
+        };
         self.dispatch(&path, On::RawKey, &state);
         state.prevented.get()
     }

@@ -27,6 +27,7 @@ mod layout;
 mod list;
 #[cfg(target_os = "macos")]
 pub mod metal;
+mod native;
 mod paint;
 mod popup;
 mod record;
@@ -53,6 +54,7 @@ pub use entity::{Cx, Entity, Handler, WeakEntity};
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
+pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_pointer};
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot};
 pub use refs::ElementRef;
