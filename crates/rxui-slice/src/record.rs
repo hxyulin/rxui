@@ -123,6 +123,7 @@ pub(crate) enum Content {
     Build(Fill),
     Part(Fill),
     Sized(SizedFill),
+    Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
     /// The nodes of each template, and the functions of all.
     Each(Rc<Vec<Vec<Node>>>, Rc<dyn RowSet>),

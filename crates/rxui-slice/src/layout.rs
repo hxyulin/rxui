@@ -163,9 +163,12 @@ impl Tree {
             }
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
-            Kind::Stack | Kind::Sized | Kind::Spacer | Kind::Video | Kind::Movable => {
-                self.stack(text, e, &style, limit)
-            }
+            Kind::Stack
+            | Kind::Sized
+            | Kind::Spacer
+            | Kind::Video
+            | Kind::Canvas
+            | Kind::Movable => self.stack(text, e, &style, limit),
             // Its popups are laid out and placed when everything else is finished.
             Kind::Layer => limit,
             Kind::Group => unreachable!("a group has no size"),
@@ -197,7 +200,7 @@ impl Tree {
         if old != size && kind == Kind::Input {
             self.touch_input(e, false);
         }
-        if matches!(kind, Kind::Sized | Kind::List) && (is_new || old != size) {
+        if matches!(kind, Kind::Sized | Kind::List | Kind::Canvas) && (is_new || old != size) {
             self.resized.push(e);
         }
         size

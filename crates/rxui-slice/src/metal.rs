@@ -105,6 +105,8 @@ struct Uniforms {
     texture: f32,
     spaces: u32,
     colors: u32,
+    instances: u32,
+    padding: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -500,6 +502,8 @@ impl Metal {
             texture: self.glyph_size.max(1) as f32,
             spaces: scene.spaces.len() as u32,
             colors: scene.colors.len() as u32,
+            instances: (instances.len() / INSTANCE) as u32,
+            padding: 0,
         };
         let colors = size_of_val(scene.colors.as_slice()).next_multiple_of(TABLE_ALIGNMENT);
         let encoder = commands
@@ -525,8 +529,11 @@ impl Metal {
                         let [mask, color] = &self.glyphs;
                         let mask = mask.as_ref().unwrap_or(&self.blank).texture();
                         let color = color.as_ref().unwrap_or(&self.blank).texture();
-                        // SAFETY: As above. Both textures can be sampled as floats.
+                        // SAFETY: As above. Both textures can be sampled as floats. The
+                        // vertex shader leaves out a path or series whose points are not in
+                        // the buffer.
                         unsafe {
+                            encoder.setFragmentBuffer_offset_atIndex(Some(instances.raw()), 0, 0);
                             encoder.setVertexBuffer_offset_atIndex(Some(instances.raw()), 0, 1);
                             encoder.setFragmentTexture_atIndex(Some(mask), 0);
                             encoder.setFragmentTexture_atIndex(Some(color), 1);

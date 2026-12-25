@@ -10,6 +10,7 @@
 //!
 //! What all systems share is here: input, content, videos and reports. Each system has a module
 //! with its `State`, which opens the windows and decides when a frame starts.
+mod capture;
 mod graphics;
 mod input;
 mod keyboard;
@@ -28,7 +29,12 @@ pub use graphics::{Graphics, GraphicsError, Target};
 use input::Input;
 pub use input::TestInput;
 pub use renderer::{Canvas, Renderer};
-use std::{fmt, rc::Rc, time::Duration};
+use std::{
+    fmt,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    rc::Rc,
+    time::Duration,
+};
 use system::State;
 pub use system::now;
 pub use video::{Arrival, Picture, VideoStream, VideoWriter};
@@ -304,15 +310,28 @@ impl Host {
 fn time() -> Duration {
     Duration::from_secs_f64(now())
 }
-/// Lets the thread sleep until the caret of an active window blinks, or until `start`.
+/// Runs `f`. If a listener in it panics, `let_go` releases all keys and the pointer, and then the
+/// panic goes on.
+fn guarded<S>(state: &mut S, let_go: impl FnOnce(&mut S), f: impl FnOnce(&mut S)) {
+    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| f(state))) {
+        let_go(state);
+        resume_unwind(panic);
+    }
+}
+/// Lets the thread sleep until the caret of an active window blinks, a window needs a look, or
+/// until `start`.
 fn sleep<'a>(
     event_loop: &ActiveEventLoop,
     windows: impl Iterator<Item = (&'a Input, &'a Window)>,
     start: Option<f64>,
 ) {
-    let active = windows.filter(|(input, _)| input.keyboard.is_active);
-    let next = active.filter_map(|(_, window)| window.wakes_at());
-    let next = next.chain(start.map(Duration::from_secs_f64)).min();
+    let now = now();
+    let mut next = start.map(Duration::from_secs_f64);
+    for (input, window) in windows {
+        let caret = window.wakes_at().filter(|_| input.keyboard.is_active);
+        let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);
+        next = [next, caret, capture].into_iter().flatten().min();
+    }
     event_loop.set_control_flow(match next {
         Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),
         None => ControlFlow::Wait,

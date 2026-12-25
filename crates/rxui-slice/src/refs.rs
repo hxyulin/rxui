@@ -63,6 +63,10 @@ struct Waiting {
     element: ElementRef,
     make: Box<dyn Fn(Named) -> Request>,
 }
+/// The window whose listener runs now, or zero.
+pub(crate) fn current_window() -> u16 {
+    CURRENT.get()
+}
 /// Runs listeners of a window.
 pub(crate) fn in_window<R>(window: u16, f: impl FnOnce() -> R) -> R {
     struct Restore(u16);

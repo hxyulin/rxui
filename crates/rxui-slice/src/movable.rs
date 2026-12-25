@@ -422,6 +422,7 @@ impl Scene {
     fn forget(&mut self, is_here: impl Fn(u32) -> bool) {
         self.queue.retain(|e| is_here(*e));
         self.blinking = self.blinking.filter(|e| is_here(*e));
+        self.grown.retain(|e| is_here(*e));
         self.forget_videos(is_here);
     }
 }
@@ -527,7 +528,15 @@ impl Window {
 
         let tree = &self.tree;
         let is_here = |&(e, birth): &Named| tree.is_live(e, birth) && tree.is_here(e);
-        self.pointer.captured = self.pointer.captured.filter(is_here);
+        // What asked for all events until the release gets that now.
+        let mut lost = None;
+        if let Some(captured) = self.pointer.captured.filter(|c| !is_here(c)) {
+            let mut held = self.pointer.held.iter();
+            lost = held.find(|h| h.1.contains(&captured)).map(|h| h.0);
+            if lost.is_none() {
+                self.pointer.captured = None;
+            }
+        }
         self.pointer.selecting = self.pointer.selecting.filter(is_here);
         self.reveals.retain(|r| is_here(&r.0));
         let (stay, gone) = std::mem::take(&mut self.pointer.pressed)
@@ -541,6 +550,9 @@ impl Window {
         self.settle_focus();
         if let Some((element, root)) = self.came_with_focus.take() {
             self.take_focus_along(element, root);
+        }
+        if let Some(button) = lost {
+            self.pointer_cancelled(button);
         }
     }
     fn settle_focus(&mut self) {

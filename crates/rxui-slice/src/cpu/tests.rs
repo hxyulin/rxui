@@ -339,3 +339,6 @@ fn a_target_has_room_for_the_frame() {
     assert_eq!(try_draw(0..1240 * 200, 1201), too_small);
     assert_eq!(try_draw(1..1240 * 199, 1200), too_small);
 }
+
+#[path = "canvas_tests.rs"]
+mod canvas;

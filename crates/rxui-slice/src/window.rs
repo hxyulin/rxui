@@ -1,16 +1,20 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
+    canvas::Canvas,
     each::{Each, Part, PartBind, Pulled, Record, Template},
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
+    focus::KeyCode,
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
     movable::Store,
+    native::{self, Shared},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
     refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
+    series::Series,
     text::TextEngine,
     tree::{Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, settle_values},
@@ -75,6 +79,10 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    /// Raw keys that are down, and the elements that got their press.
+    pub(crate) raw_held: Vec<(KeyCode, Vec<Named>)>,
+    /// Shared with the handles of the application.
+    pub(crate) native: Rc<Shared>,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -139,6 +147,8 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            raw_held: Vec::new(),
+            native: native::enter(id),
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -328,6 +338,9 @@ impl Window {
             match f.binding {
                 SCOPE if self.tree.each(f.element).is_some() => self.sync_list(f.element, false),
                 SCOPE => self.run_scope(f.element),
+                _ if self.tree.drawing(f.element).is_some() => {
+                    self.tree.scene.grown.push(f.element);
+                }
                 _ => self.sync_selection(f.element),
             }
         }
@@ -503,6 +516,7 @@ impl Window {
                     | (Some(What::Build(_)), Some(Content::Build(_)))
                     | (Some(What::Part(_)), Some(Content::Part(_)))
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
+                    | (Some(What::Canvas(..)), Some(Content::Canvas(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))
                     | (Some(What::Movable(_)), Some(Content::Movable(_)))
             ) || matches!(
@@ -612,7 +626,7 @@ impl Window {
     fn set_content(&mut self, e: u32, content: Content) {
         let site = Site::here();
         let extra = self.tree.need_extra(e);
-        let old = extra.scope.take();
+        let mut old = extra.scope.take();
         let known = old.is_some();
         let what = match content {
             Content::Build(fill) => What::Build(fill),
@@ -620,6 +634,13 @@ impl Window {
             Content::Sized(fill) => What::Sized(fill),
             Content::Popup(spec) => What::Popup(spec),
             Content::Movable(movable) => What::Movable(movable),
+            Content::Canvas(draw) => {
+                let drawing = match old.as_mut().map(|s| &mut s.what) {
+                    Some(What::Canvas(_, drawing)) => std::mem::take(drawing),
+                    _ => Box::default(),
+                };
+                What::Canvas(draw, drawing)
+            }
             Content::Each(nodes, rows) => {
                 // The rows go through the scope, because their removal needs it.
                 extra.scope = old;
@@ -628,7 +649,7 @@ impl Window {
             Content::Row(_) => unreachable!("only templates have this content"),
         };
         let keep = known && matches!(what, What::Build(_)) && !self.rebuilding;
-        let is_sized = matches!(what, What::Sized(_));
+        let is_sized = matches!(what, What::Sized(_) | What::Canvas(..));
         let mut scope =
             old.unwrap_or_else(|| Box::new(Scope::new(What::Part(Rc::new(|_| ())), site)));
         scope.what = what;
@@ -654,6 +675,10 @@ impl Window {
             self.counts.parts += 1;
             return self.run_popup(e);
         }
+        if scope.is_some_and(|s| matches!(s.what, What::Canvas(..))) {
+            self.counts.parts += 1;
+            return self.run_canvas(e);
+        }
         let Some(mut scope) = self.tree.extra_mut(e).and_then(|x| x.scope.take()) else {
             return;
         };
@@ -672,7 +697,7 @@ impl Window {
             follow::run(me, Follower::NOBODY, track, || match &scope.what {
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) | What::Popup(_) | What::Movable(_) => {
+                What::Each(_) | What::Popup(_) | What::Canvas(..) | What::Movable(_) => {
                     unreachable!("they have functions of their own")
                 }
             });
@@ -702,10 +727,46 @@ impl Window {
         self.tree.queue_hooks(&rec.hooks, &old_hooks, false);
         drop(old_states);
     }
+    /// Draws a canvas. After a panic, the old shapes stay.
+    fn run_canvas(&mut self, e: u32) {
+        let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
+        let window = self.home;
+        let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
+            return;
+        };
+        scope.birth = new_birth();
+        let me = scope_follower(window, e, scope.birth);
+        let What::Canvas(draw, drawing) = &mut scope.what else {
+            return;
+        };
+        let draw = draw.clone();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            follow::run(me, Follower::NOBODY, Track::Fresh, || draw(&mut canvas));
+        }));
+        if result.is_err() {
+            log::error!("a canvas panicked, so its old shapes stay");
+        }
+        let is_new = result.is_ok() && !canvas.drawing.is_same(drawing);
+        if is_new {
+            **drawing = canvas.drawing;
+        }
+        // New samples do not draw the rest again.
+        let me = Follower {
+            binding: SELECTION,
+            ..me
+        };
+        follow::run(me, Follower::NOBODY, Track::Fresh, || {
+            drawing.series().for_each(Series::follow);
+        });
+        self.tree.scene.grown.push(e);
+        if is_new {
+            self.tree.mark_paint(e);
+        }
+    }
     /// Runs content after the size it depends on changed.
     fn run_sized(&mut self, e: u32) {
         match self.tree.heads[e as usize].kind {
-            Kind::Sized => self.run_scope(e),
+            Kind::Sized | Kind::Canvas => self.run_scope(e),
             Kind::List => self.sync_list(e, true),
             _ => {}
         }

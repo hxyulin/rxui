@@ -5,8 +5,9 @@ use super::{
     layout::Random,
 };
 use crate::{
-    ElementRef, Entity, FrameCounts, Key, KeyEvent, ListValue, Modifiers, Movable, OpenWindow,
-    Place, PointerButton, Ui, Value, View, WindowId, Windows,
+    ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable,
+    OpenWindow, Place, Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View, WindowId,
+    Windows,
     follow::queue_len,
     scene::{Paint, VideoId},
     tree::{Kind, NONE},
@@ -1170,6 +1171,120 @@ fn rows_of_several_kinds_move_and_change_while_hidden() {
     desk.frames(false);
     desk.check_screens("changed");
     assert_eq!(desk.text(ids[0]), "4 odd7 odd3 odd5");
+}
+
+/// A canvas with samples, which also notes what is held.
+struct Jog {
+    line: Series,
+    color: Value<Paint>,
+    draws: Value<u32>,
+    log: Log,
+}
+impl View for Jog {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this, c| {
+            this.draws.update(|d| *d += 1);
+            c.rect([0., 0., 5., 5.], 0., this.color.get());
+            let plot = Plot::new([0., 0., 60., 40.], 0. ..100.);
+            c.series(&this.line, &plot, Stroke::new(2., Paint::theme(1)));
+        })
+        .width(60.)
+        .height(40.);
+        ui.button("jog")
+            .on_pointer_down(|this, _, cx| {
+                cx.capture_pointer();
+                this.log.borrow_mut().push("down".into());
+            })
+            .on_pointer_up(|this, _, _| this.log.borrow_mut().push("up".into()))
+            .on_raw_key(|this, e, _| this.log.borrow_mut().push(format!("key {}", e.pressed)));
+    }
+}
+/// Two windows, of which the first one shows the canvas.
+fn jog() -> (Desk, [WindowId; 2], [Value<u32>; 2], Entity<Jog>) {
+    let view = Entity::new(Jog {
+        line: Series::new(40),
+        color: Value::new(Paint::theme(1)),
+        draws: Value::new(0),
+        log: Log::default(),
+    });
+    let content = Movable::new(&view);
+    let places = [1, 0].map(Value::new);
+    let mut desk = Desk::default();
+    let ids = [0, 1].map(|i| {
+        let room = Room {
+            content: content.clone(),
+            place: places[i].clone(),
+        };
+        desk.open(&Entity::new(room), [320., 240.], 1.)
+    });
+    desk.frames(false);
+    (desk, ids, places, view)
+}
+#[test]
+fn a_canvas_moves_and_gets_samples_while_hidden() {
+    let (mut desk, ids, places, view) = jog();
+    let (line, color, draws) = view.peek(|v| (v.line.clone(), v.color.clone(), v.draws.clone()));
+    let drawn = draws.get();
+    let grow = |desk: &mut Desk, what: &str| {
+        for i in 0..7 {
+            line.push(i as f32);
+        }
+        desk.frames(false);
+        desk.check_screens(what);
+    };
+    grow(&mut desk, "at the start");
+    for (from, to, backwards) in [(0, 1, false), (1, 0, true), (0, 1, true)] {
+        places[from].set(0);
+        places[to].set(2);
+        line.push(50.);
+        desk.frames(backwards);
+        desk.check_screens("moved");
+        grow(&mut desk, "after a move");
+    }
+    // Only the samples changed, and the size is the same.
+    assert_eq!(draws.get(), drawn);
+    places[1].set(0);
+    desk.frames(false);
+    for i in 0..100 {
+        line.push(i as f32);
+        assert!(!ids.iter().any(|id| desk.on(*id).needs_frame()));
+    }
+    color.set(Paint::theme(0));
+    places[0].set(1);
+    desk.frames(false);
+    desk.check_screens("shown again");
+    assert_eq!(draws.get(), drawn + 1);
+    grow(&mut desk, "at the end");
+}
+#[test]
+fn what_is_held_is_released_after_a_move() {
+    for hides in [false, true] {
+        let (mut desk, ids, places, view) = jog();
+        let log = view.peek(|v| v.log.clone());
+        let e = desk.find(ids[0], |_, text| text == "jog");
+        let raw = |pressed| RawKeyEvent {
+            code: KeyCode::Char('A'),
+            pressed,
+            repeat: false,
+        };
+        let mut window = desk.on(ids[0]);
+        let [x, y, w, h] = window.tree.window_rect(e);
+        window.pointer_moved([x + w / 2., y + h / 2.]);
+        window.pointer_pressed(PointerButton::Primary);
+        window.raw_key(raw(true));
+        drop(window);
+        assert_eq!(take(&log), "down key true");
+        places[0].set(0);
+        places[1].set(u32::from(!hides));
+        desk.frames(false);
+        // The button that asked for all events gets the release when it leaves, and only once.
+        assert_eq!(take(&log), "up", "{hides}");
+        let mut window = desk.on(ids[0]);
+        window.pointer_released(PointerButton::Primary);
+        window.raw_key(raw(false));
+        drop(window);
+        assert_eq!(take(&log), "key false", "{hides}");
+    }
 }
 
 /// What the storage of all windows contains.

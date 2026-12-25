@@ -125,6 +125,13 @@ the new place, in the same order as before:
 | A panel with an open dialog cannot move | Closing a window has to work, and code can move panels |
 | The order of opening decides over all windows | A dialog could be below the one that contains its panel |
 
+**Held buttons and keys.** An element that captured the pointer gets `on_pointer_up` when its panel
+leaves the window, and no click. A held raw key goes on to the elements that got its press, wherever
+they are.
+
+**Canvases.** A canvas keeps its shapes. Samples that arrive while it is hidden are drawn when it is
+shown, without running its function.
+
 **Stored layouts.** `Layout` is plain data with the names of panels. `Dock::set_layout` leaves out
 names that do not exist, ends splits with an empty side, and removes the panels from other areas.
 The prototype has no file format.
@@ -186,6 +193,8 @@ ranges and movables.
   or send its events to the new window.
 - A panel that is hidden while it has the focus hears `on_focus(false)` only when something else
   gets the focus.
+- A `WindowHandle` that a panel kept names the old window after a move. `cx.window()` in a listener
+  is right, but nothing tells the panel that its window changed.
 - Moving to a window of another `Windows` starts the content anew.
 - Hot reload skips hidden movables.
 - A handle that is kept inside of its own view keeps the content alive for ever.

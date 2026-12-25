@@ -1,5 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
+    canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
@@ -7,6 +8,7 @@ use crate::{
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
     movable::Movable,
+    native::{MotionEvent, WindowChange},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
         Recorder, Run, Setting, Site, Slot, TextSource,
@@ -373,6 +375,24 @@ impl<'a, V: 'static> Ui<'a, V> {
         let entity = self.entity.clone();
         add(self.rec, Kind::Sized).content = Some(Content::Sized(Rc::new(move |rec, size| {
             entity.read(|view| f(view, size, &mut Ui::new(rec, &entity)));
+        })));
+        self.element()
+    }
+
+    /// An area for lines, arcs, polygons, texts and charts. `f` draws all of them again if the
+    /// size changes, or when something that it reads changes, as in [`Self::part`]. A
+    /// [`Series`](crate::Series) that it draws can grow without that.
+    ///
+    /// It never changes the layout, and nothing shows outside of the area. Without a size of its
+    /// own, it takes the room that is left.
+    #[track_caller]
+    pub fn canvas(
+        &mut self,
+        f: impl Fn(&V, &mut Canvas) + 'static,
+    ) -> Element<'_, Self, kinds::Area> {
+        let entity = self.entity.clone();
+        add(self.rec, Kind::Canvas).content = Some(Content::Canvas(Rc::new(move |canvas| {
+            entity.read(|view| f(view, canvas));
         })));
         self.element()
     }
@@ -892,7 +912,18 @@ listeners! {
     /// A key went down or up, at its place on the keyboard. This comes before [`Self::on_key`],
     /// for applications that read held keys, such as a game. `cx.prevent_default()` stops
     /// everything else that the key does: listeners, text, shortcuts and moving the focus.
+    ///
+    /// All events of a held key go to the elements that got its press. The release also comes when
+    /// the window loses the focus or the pointer lock ends, and also to an element that became
+    /// disabled. So no key stays held.
     on_raw_key RawKeyEvent, RawKey false raw_key;
+    /// The mouse moved while the pointer is locked, see [`crate::WindowHandle::lock_pointer`]. The
+    /// events go to the element with the focus and those around it, or to the outermost element.
+    /// Each movement comes alone, with its own time.
+    on_motion MotionEvent, Motion false motion;
+    /// The focus, the pointer lock or fullscreen of the window changed. Each element that listens
+    /// gets this, wherever the focus is.
+    on_window WindowChange, Window false window;
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
