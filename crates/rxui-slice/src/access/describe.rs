@@ -211,7 +211,8 @@ impl Window {
         if self.is_below_dialog(e) {
             node.set_hidden();
         }
-        if kind.has_space() || self.tree.style(e).look.clip != 0 {
+        // Other elements that clip do not move what is in them. See `mark_reachable`.
+        if kind.scrolls() {
             node.set_clips_children();
         }
         self.set_name(e, &mut node, facts);

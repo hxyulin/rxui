@@ -16,7 +16,7 @@ mod action;
 #[cfg(feature = "accessibility")]
 mod describe;
 #[cfg(feature = "accessibility")]
-mod tree;
+pub(crate) mod tree;
 
 use crate::{
     each::{RowGet, RowText},

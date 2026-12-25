@@ -152,6 +152,32 @@ impl<V: View> Test<V> {
             nodes.extend(node.children());
             let _ = (node.bounding_box(), node.label(), node.value());
             let _ = (node.controls().count(), node.active_descendant());
+            let is_clipped = |n: &NodeRef| {
+                let area = n.filtered_parent(&|n: &NodeRef| match n.role() {
+                    Native::GenericContainer => FilterResult::ExcludeNode,
+                    _ => FilterResult::Include,
+                });
+                area.is_some_and(|area| area.clips_children())
+            };
+            let is_kept = || {
+                let (_, birth, e) = crate::access::tree::parts(id(node));
+                self.window.tree.is_live(e, birth) && self.window.is_kept(e)
+            };
+            let is_silent = matches!(node.role(), Native::GenericContainer | Native::TextRun);
+            if is_clipped(&node) && !is_silent && !node.is_hidden() && !is_kept() {
+                let can = node.data().supports_action(Action::ScrollIntoView);
+                let area = node.parent().unwrap();
+                if common_filter(&area) != FilterResult::ExcludeSubtree {
+                    let is_shown = common_filter(&node) == FilterResult::Include;
+                    assert_eq!(
+                        can,
+                        is_shown,
+                        "{what}: {:?}\n{:?}",
+                        node.data(),
+                        node.bounding_box()
+                    );
+                }
+            }
         }
     }
 }

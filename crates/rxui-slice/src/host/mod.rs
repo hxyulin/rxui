@@ -10,6 +10,7 @@
 //!
 //! What all systems share is here: input, content, videos and reports. Each system has a module
 //! with its `State`, which opens the windows and decides when a frame starts.
+mod access;
 mod graphics;
 mod input;
 mod keyboard;
@@ -24,6 +25,7 @@ mod system;
 mod video;
 
 use crate::{Entity, FrameCounts, View, Window, scene::VideoId, set_waker};
+use access::Accessibility;
 pub use graphics::{Graphics, GraphicsError, Target};
 use input::Input;
 pub use input::TestInput;
@@ -162,6 +164,7 @@ enum Message {
     Stop,
     /// For the window with a number, sent at a time.
     Input(usize, TestInput, f64),
+    Accessibility(accesskit_winit::Event),
 }
 /// Ends the host from any thread.
 #[derive(Clone, Debug)]
@@ -194,7 +197,6 @@ struct Shell {
     frames: u64,
     report: Option<Reporter>,
     failure: Option<HostError>,
-    #[cfg(target_os = "macos")]
     proxy: EventLoopProxy<Message>,
 }
 impl Shell {
@@ -246,7 +248,6 @@ impl Host {
             frames: 0,
             report: None,
             failure: None,
-            #[cfg(target_os = "macos")]
             proxy: event_loop.create_proxy(),
         };
         Ok(Self {

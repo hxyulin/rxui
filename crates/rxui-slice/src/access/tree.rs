@@ -8,7 +8,7 @@ use crate::{
     window::Window,
     words::Out,
 };
-use accesskit::{Affine, Node, NodeId, Rect, Role as Native, TreeId, TreeInfo, TreeUpdate};
+use accesskit::{Action, Affine, Node, NodeId, Rect, Role as Native, TreeId, TreeInfo, TreeUpdate};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -22,7 +22,7 @@ const WINDOW: NodeId = NodeId(0);
 /// What a node stands for. It is in the highest bits of its ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u64)]
-pub(super) enum Mark {
+pub(crate) enum Mark {
     Element,
     /// Has the place of what an element scrolls or scales, so that scrolling changes one place.
     Content,
@@ -39,7 +39,7 @@ fn id(mark: Mark, birth: u32, low: u32) -> NodeId {
     NodeId((mark as u64) << 61 | u64::from(birth) << LOW | u64::from(low))
 }
 /// The mark, the birth number, and the index of the element or the key of the item.
-pub(super) fn parts(id: NodeId) -> (Mark, u32, u32) {
+pub(crate) fn parts(id: NodeId) -> (Mark, u32, u32) {
     let mark = match id.0 >> 61 {
         0 => Mark::Element,
         1 => Mark::Content,
@@ -93,6 +93,8 @@ struct Pass {
     relate: FxHashSet<u32>,
     /// The relations of [`AccessTree::far`] can have changed.
     is_far: bool,
+    /// Scroll areas whose content moved or changed.
+    areas: FxHashSet<u32>,
 }
 /// What the functions of an element said.
 #[derive(Default)]
@@ -111,7 +113,6 @@ impl Window {
     ///
     /// Without this call, accessibility costs nothing.
     pub fn start_accessibility(&mut self, title: &str) -> TreeUpdate {
-        self.stop_accessibility();
         self.tree.access.queue = Some(Vec::new());
         let mut tree = Box::new(AccessTree {
             nodes: FxHashMap::default(),
@@ -201,6 +202,24 @@ impl Window {
             self.relate(tree, &pass.made, e, &mut node);
             pass.made.insert(id, node);
         }
+        let focus = self.focus_id(tree);
+        if tree.focus != focus || pass.made.contains_key(&focus) {
+            // The node with the focus is always reachable, and so is the active one in it.
+            let old = tree.node(tree.focus);
+            let new = pass.made.get(&focus).or_else(|| tree.node(focus));
+            let active = [old, new].map(|node| node.and_then(|n| n.active_descendant()));
+            let ends = [Some(tree.focus), Some(focus)].into_iter().chain(active);
+            for (mark, birth, e) in ends.flatten().map(parts) {
+                if mark == Mark::Element && self.tree.is_live(e, birth) {
+                    pass.areas.extend(self.area_of(tree, &pass.made, e));
+                }
+            }
+        }
+        for area in std::mem::take(&mut pass.areas) {
+            if tree.nodes.contains_key(&self.element_id(area)) {
+                self.mark_reachable(tree, &mut pass.made, area, focus);
+            }
+        }
         pass.made.insert(WINDOW, self.window_node(&tree.title));
         let mut nodes = Vec::new();
         for (id, node) in pass.made {
@@ -211,7 +230,6 @@ impl Window {
             }
         }
         nodes.sort_unstable_by_key(|(id, _)| id.0);
-        let focus = self.focus_id(tree);
         if std::mem::replace(&mut tree.focus, focus) == focus && nodes.is_empty() {
             return None;
         }
@@ -378,6 +396,10 @@ impl Window {
             false => tree.far.remove(&e),
         };
         pass.made.insert(own, node);
+        if kind.scrolls() {
+            pass.areas.insert(e);
+        }
+        pass.areas.extend(self.area_of(tree, &pass.made, e));
         let entry = tree.nodes.entry(own).or_insert_with(empty);
         entry.made = tree.pass;
         if children {
@@ -522,6 +544,127 @@ impl Window {
         } else if controlled.is_none() && self.access_of(e).is_none_or(|a| a.items.is_none()) {
             node.clear_active_descendant();
         }
+    }
+}
+
+/// What a screen reader can reach in a scroll area.
+///
+/// AccessKit leaves out what is outside of an area that clips, but for one node at each end, so
+/// that somebody who follows the nodes can scroll on. It decides that again with each question.
+/// The adapter for Linux, however, only looks at nodes in an update when it makes the objects that
+/// others can call. While an area scrolls, only its own place is in the update. So a node changes
+/// when it becomes reachable or stops being it: only then it can scroll into view.
+impl Window {
+    /// The scroll area that clips an element, if AccessKit sees nothing between them.
+    fn area_of(
+        &self,
+        tree: &AccessTree,
+        made: &FxHashMap<NodeId, Node>,
+        mut e: u32,
+    ) -> Option<u32> {
+        loop {
+            e = self.tree.parent(e);
+            if e == NONE {
+                return None;
+            }
+            if self.tree.heads[e as usize].kind.scrolls() {
+                return Some(e);
+            }
+            let id = self.element_id(e);
+            let node = made.get(&id).or_else(|| tree.node(id))?;
+            // A new parent comes here itself when it is ready.
+            if !matches!(node.role(), Native::GenericContainer) {
+                return None;
+            }
+        }
+    }
+    fn mark_reachable(
+        &self,
+        tree: &AccessTree,
+        made: &mut FxHashMap<NodeId, Node>,
+        area: u32,
+        focus: NodeId,
+    ) {
+        let mut all = Vec::new();
+        let scroll = self.tree.extra(area).map_or([0.; 2], |x| x.scroll);
+        let start = scroll.map(|v| -f64::from(v));
+        self.collect_places(tree, made, area, (start, 1.), &mut all);
+        let size = self.tree.geometry[area as usize].size.map(f64::from);
+        let is_visible = |[x, y, width, height]: [f64; 4]| {
+            let inside = |at: f64, extent: f64, size: f64| (at + extent).min(size) > at.max(0.);
+            inside(x, width, size[0]) && inside(y, height, size[1])
+        };
+        let visible: Vec<_> = all.iter().map(|(_, rect)| is_visible(*rect)).collect();
+        let node = made.get(&focus).or_else(|| tree.node(focus));
+        let active = node.and_then(|n| n.active_descendant());
+        for (i, (e, _)) in all.into_iter().enumerate() {
+            let id = self.element_id(e);
+            let around = i.saturating_sub(1)..(i + 2).min(visible.len());
+            let is_reachable = visible[around].contains(&true)
+                || id == focus
+                || Some(id) == active
+                || self.is_kept(e);
+            let node = made.get(&id).or_else(|| tree.node(id));
+            let Some(node) =
+                node.filter(|n| n.supports_action(Action::ScrollIntoView) != is_reachable)
+            else {
+                continue;
+            };
+            let mut node = node.clone();
+            match is_reachable {
+                true => node.add_action(Action::ScrollIntoView),
+                false => node.remove_action(Action::ScrollIntoView),
+            }
+            made.insert(id, node);
+        }
+    }
+    /// The nodes that AccessKit sees as children, with their places in the area.
+    fn collect_places(
+        &self,
+        tree: &AccessTree,
+        made: &FxHashMap<NodeId, Node>,
+        parent: u32,
+        (at, scale): ([f64; 2], f64),
+        all: &mut Vec<(u32, [f64; 4])>,
+    ) {
+        let mut child = self.tree.first_child(parent);
+        while child != NONE {
+            let e = child;
+            child = self.tree.next_child(child, parent);
+            let id = self.element_id(e);
+            let Some(node) = made.get(&id).or_else(|| tree.node(id)) else {
+                continue;
+            };
+            if node.is_hidden() {
+                continue;
+            }
+            let g = &self.tree.geometry[e as usize];
+            let by = self.tree.style(e).look.translate;
+            let at = [0, 1].map(|a| at[a] + f64::from(g.place[a] + by[a]) * scale);
+            if node.role() != Native::GenericContainer {
+                let [width, height] = g.size.map(|v| f64::from(v) * scale);
+                all.push((e, [at[0], at[1], width, height]));
+            } else if self.tree.heads[e as usize].kind == Kind::Fit {
+                let (rest, more) = self.tree.canvas_place(e, g.size);
+                let at = [0, 1].map(|a| at[a] + f64::from(rest[a]) * scale);
+                let place = (at, scale * f64::from(more));
+                self.collect_places(tree, made, e, place, all);
+            } else {
+                self.collect_places(tree, made, e, (at, scale), all);
+            }
+        }
+    }
+    /// Whether an element is the row that assistive technology used last.
+    pub(crate) fn is_kept(&self, e: u32) -> bool {
+        let Some(((list, birth), row)) = self.kept_row else {
+            return false;
+        };
+        self.tree.links[e as usize].parent == list
+            && self.tree.is_live(list, birth)
+            && self.tree.record(e).is_some_and(|record| {
+                let each = self.tree.each(list);
+                each.is_some_and(|each| each.records[record as usize].id == row)
+            })
     }
 }
 

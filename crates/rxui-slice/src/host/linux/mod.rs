@@ -17,8 +17,8 @@ mod stage;
 mod x11;
 
 use super::{
-    Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Report, Shell,
-    WindowOptions, sleep,
+    Accessibility, Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Report,
+    Shell, WindowOptions, sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
     video::Follower,
@@ -63,6 +63,8 @@ enum Output {
 
 struct Shown {
     canvas: Canvas,
+    /// Dropped before the window that it belongs to.
+    access: Accessibility,
     /// The video, if it has a surface of its own.
     video: Option<Follower>,
     /// Dropped before the window that it belongs to.
@@ -193,6 +195,7 @@ impl State {
             .with_transparent(own_video.is_some())
             .with_visible(false);
         let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
+        let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
         let output = self.output(&native, own_video.is_some())?;
         let (size, scale) = (native.inner_size(), native.scale_factor());
@@ -208,6 +211,7 @@ impl State {
                 Some(_) => Canvas::above(window),
                 None => Canvas::new(window, options.video),
             },
+            access,
             video: own_video.map(Follower::new),
             output,
             native,
@@ -424,6 +428,11 @@ impl State {
         self.next_start = None;
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
+            let shown = &mut self.windows[at];
+            let is_hidden = shown.is_hidden || shown.pace.is_unseen(now());
+            let is_visible = !is_hidden && !shown.size.contains(&0);
+            let renderer = &mut self.shell.renderer;
+            (shown.access).update(&mut shown.canvas, renderer, is_visible);
         }
         let now = now();
         let mut next: Option<f64> = None;
@@ -487,12 +496,21 @@ impl ApplicationHandler<Message> for State {
                     shown.input.test(&mut shown.canvas.window, input, time);
                 }
             }
+            Message::Accessibility(event) => {
+                let mut windows = self.windows.iter_mut();
+                if let Some(shown) = windows.find(|w| w.native.id() == event.window_id) {
+                    shown.canvas.window.set_time(time());
+                    let access = &mut shown.access;
+                    access.request(&mut shown.canvas, &shown.native, &event.window_event);
+                }
+            }
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(at) = self.window(id) else { return };
         let shown = &mut self.windows[at];
         shown.canvas.window.set_time(time());
+        shown.access.event(&shown.native, &event);
         match &event {
             WindowEvent::CloseRequested => {
                 self.windows.remove(at);

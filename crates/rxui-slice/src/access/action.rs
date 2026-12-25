@@ -58,7 +58,15 @@ impl Window {
             {
                 let id = records[record as usize].id;
                 let birth = self.tree.heads[list as usize].birth;
-                self.kept_row = Some(((list, birth), id));
+                let old = self.kept_row.replace(((list, birth), id));
+                if old != self.kept_row {
+                    self.tree.note(list);
+                    if let Some(((list, birth), _)) = old
+                        && self.tree.is_live(list, birth)
+                    {
+                        self.tree.note(list);
+                    }
+                }
                 return;
             }
         }

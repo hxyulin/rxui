@@ -15,8 +15,8 @@ mod surface;
 mod tests;
 
 use super::{
-    Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Refresh, Renderer, Report,
-    Shell, WindowOptions, sleep, time, video, video::Follower, waker,
+    Accessibility, Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Refresh,
+    Renderer, Report, Shell, WindowOptions, sleep, time, video, video::Follower, waker,
 };
 pub use layer::now;
 use layer::{Image, Layer};
@@ -46,6 +46,8 @@ fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
 
 struct Shown {
     canvas: Canvas,
+    /// Dropped before the window that it belongs to.
+    access: Accessibility,
     /// The video, if it has a layer of its own.
     video: Option<Follower>,
     /// Dropped before the window that it belongs to.
@@ -128,6 +130,7 @@ impl State {
             .with_fullscreen((options.is_fullscreen).then_some(Fullscreen::Borderless(None)))
             .with_visible(false);
         let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
+        let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let wake = waker(self.shell.proxy.clone());
         let own_layer = options.video.take_if(|video| video.is_for_layers());
         let layer = match self.shell.renderer.metal() {
@@ -144,6 +147,7 @@ impl State {
                 Some(_) => Canvas::above(window),
                 None => Canvas::new(window, options.video),
             },
+            access,
             video: own_layer.map(Follower::new),
             layer,
             native,
@@ -295,6 +299,10 @@ impl State {
         self.next_start = None;
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
+            let shown = &mut self.windows[at];
+            let is_visible = shown.is_visible();
+            let renderer = &mut self.shell.renderer;
+            (shown.access).update(&mut shown.canvas, renderer, is_visible);
         }
         // A frame of one window can change values that another one follows.
         for shown in &mut self.windows {
@@ -342,6 +350,14 @@ impl ApplicationHandler<Message> for State {
                     shown.input.test(&mut shown.canvas.window, input, time);
                 }
             }
+            Message::Accessibility(event) => {
+                let mut windows = self.windows.iter_mut();
+                if let Some(shown) = windows.find(|w| w.native.id() == event.window_id) {
+                    shown.canvas.window.set_time(time());
+                    let access = &mut shown.access;
+                    access.request(&mut shown.canvas, &shown.native, &event.window_event);
+                }
+            }
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -350,6 +366,7 @@ impl ApplicationHandler<Message> for State {
         };
         let shown = &mut self.windows[at];
         shown.canvas.window.set_time(time());
+        shown.access.event(&shown.native, &event);
         match &event {
             WindowEvent::CloseRequested => {
                 self.windows.remove(at);
