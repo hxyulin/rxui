@@ -1,5 +1,5 @@
 use super::{Test, logged};
-use crate::{ListValue, Row, Ui, Value, View, derive_list, scene::Paint, tree::Kind};
+use crate::{ListValue, Row, Selection, Ui, Value, View, derive_list, scene::Paint, tree::Kind};
 use std::fmt::Write;
 
 pub(super) struct Signal {
@@ -14,6 +14,7 @@ pub(super) fn signal(name: &str, voltage: f64) -> Signal {
 }
 struct Panel {
     signals: ListValue<Signal>,
+    selection: Selection,
     filter: Value<String>,
     clicked: Value<String>,
 }
@@ -21,6 +22,7 @@ impl Panel {
     fn new(names: &[&str]) -> Self {
         Self {
             signals: ListValue::new(names.iter().map(|n| signal(n, 1.))),
+            selection: Selection::new(),
             filter: Value::default(),
             clicked: Value::default(),
         }
@@ -31,7 +33,7 @@ impl View for Panel {
         ui.each(&self.signals, |ui| {
             ui.row()
                 .gap(8.)
-                .bind_background(|this, signal| match this.signals.is_selected(signal) {
+                .bind_background(|this, signal| match this.selection.is_selected(signal) {
                     true => Paint::theme(1),
                     false => Paint::NONE,
                 })
@@ -44,7 +46,7 @@ impl View for Panel {
                     .width(80.);
                     ui.button("+").on_click(|this, signal, _| {
                         this.clicked.set(signal.name.clone());
-                        this.signals.select(Some(Row::id(signal)));
+                        this.selection.select(Some(Row::id(signal)));
                     });
                 });
         });
@@ -106,8 +108,9 @@ fn a_row_can_go_while_its_value_changes() {
 fn a_reused_slot_starts_new() {
     let (mut t, list) = panel(&["a", "b", "c"]);
     let old = list.get(1).unwrap();
+    let selection = t.view.peek(|v| v.selection.clone());
     t.click("b");
-    list.select(Some(Row::id(&old)));
+    selection.select(Some(Row::id(&old)));
     t.frame();
     let place = t.find("b");
     assert!(t.window.tree.has(place, crate::tree::flag::HOVER));
@@ -119,7 +122,12 @@ fn a_reused_slot_starts_new() {
     t.frame();
     assert_eq!(t.find("new"), place, "the elements are used again");
     assert!(!t.window.tree.has(place, crate::tree::flag::HOVER));
-    assert_eq!(list.selected(), None);
+    // The new row is not selected, although it uses the slot of the old one.
+    assert_eq!(
+        selection.get().and_then(|id| list.find(id)).map(|_| ()),
+        None
+    );
+    assert!(t.screen.shown().iter().all(|s| s.color != Paint::theme(1)));
     old.voltage.set(8.);
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.instances), (0, 0));
@@ -132,9 +140,10 @@ fn a_selection_updates_two_rows() {
     let names: Vec<_> = (0..12).map(|i| format!("r{i}")).collect();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     let (mut t, list) = panel(&names);
-    list.select(Some(Row::id(&list.get(2).unwrap())));
+    let selection = t.view.peek(|v| v.selection.clone());
+    selection.select(Some(Row::id(&list.get(2).unwrap())));
     assert_eq!(t.frame().bindings, 1);
-    list.select(Some(Row::id(&list.get(7).unwrap())));
+    selection.select(Some(Row::id(&list.get(7).unwrap())));
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.laid_out), (2, 0));
     t.compare_with_new("selection");
@@ -143,6 +152,69 @@ fn a_selection_updates_two_rows() {
     let boxed = shown.iter().position(|s| s.color == Paint::theme(1));
     assert_eq!(shown[boxed.unwrap() + 1].glyph, 'r');
     assert_eq!(shown[boxed.unwrap() + 2].glyph, '7');
+}
+#[test]
+fn two_views_of_one_list_have_two_selections() {
+    struct Half(ListValue<u32>, Selection, Selection, Value<f32>);
+    impl View for Half {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let gap = this.3.get();
+                ui.each(&this.0, |ui| {
+                    ui.row()
+                        .gap(gap)
+                        .bind_background(|this, row| {
+                            match (this.1.is_selected(row), this.2.is_selected(row)) {
+                                (true, _) => Paint::theme(1),
+                                (_, true) => Paint::theme(2),
+                                _ => Paint::NONE,
+                            }
+                        })
+                        .show(|ui| {
+                            ui.text(|_, n, out| write!(out, "{}", **n));
+                        });
+                });
+            });
+        }
+    }
+    let list = ListValue::new(0..50);
+    let half = || {
+        Half(
+            list.clone(),
+            Selection::new(),
+            Selection::new(),
+            Value::new(1.),
+        )
+    };
+    let (mut a, mut b) = (Test::new(half()), Test::new(half()));
+    let id = |at: usize| Some(Row::id(&list.get(at).unwrap()));
+    let colored = |t: &Test<Half>, n: u32| {
+        let shown = t.screen.shown();
+        shown.iter().filter(|s| s.color == Paint::theme(n)).count()
+    };
+    let (first, second, gap) = a.view.peek(|v| (v.1.clone(), v.2.clone(), v.3.clone()));
+    first.select(id(3));
+    assert_eq!((a.frame().bindings, b.frame().bindings), (1, 0));
+    // Both selections of one list work, and a hidden or missing row costs nothing.
+    second.select(id(5));
+    first.select(id(4));
+    assert_eq!(a.frame().bindings, 3);
+    assert_eq!((colored(&a, 1), colored(&a, 2), colored(&b, 1)), (1, 1, 0));
+    // The list keeps its selections when its template is replaced or its rows change.
+    for i in 0..30 {
+        gap.set(i as f32);
+        list.move_row(i % 7, i % 11);
+        a.frame();
+        first.select(id(i % 5));
+        assert!(a.frame().bindings <= 2);
+        a.compare_with_new("two selections");
+    }
+    assert!(first.followers() < 10);
+    list.remove(29 % 5);
+    a.frame();
+    assert_eq!(colored(&a, 1), 0);
+    first.select(None);
+    assert_eq!(a.frame().bindings, 0);
 }
 #[test]
 fn listeners_of_rows_see_the_current_row() {
@@ -250,6 +322,56 @@ fn parts_and_conditions_work_in_rows() {
     list.set(0, signal("c", 2.));
     assert_eq!(t.text(), "c||");
     t.compare_with_new("set");
+}
+#[test]
+fn functions_of_rows_capture_and_hear_all_events() {
+    struct Palette(ListValue<u32>, Value<bool>, Value<String>);
+    impl View for Palette {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let lit = if this.1.get() { 2 } else { 1 };
+                let (color, unit) = (Paint::theme(lit), format!("u{lit}"));
+                ui.each(&this.0, |ui| {
+                    ui.row()
+                        .bind_background(move |_, n| if **n == 1 { color } else { Paint::NONE })
+                        .bind_width(move |_, _| 50. * lit as f32)
+                        .on_hover(move |this, n, inside, _| {
+                            this.2.update(|s| write!(s, "h{}{inside}", **n)).unwrap();
+                        })
+                        .on_pointer_down_capture(|this, n, e, cx| {
+                            this.2
+                                .update(|s| write!(s, "d{}@{}", **n, e.position[1]))
+                                .unwrap();
+                            cx.stop_propagation();
+                        })
+                        .on_wheel(|this, _, e, _| {
+                            this.2.update(|s| write!(s, "w{}", e.delta[1])).unwrap();
+                        })
+                        .show(|ui| {
+                            ui.text(move |_, n, out| write!(out, "{}{unit}", **n))
+                                .on_pointer_down(|this, _, _, _| this.2.set("never".into()));
+                        });
+                });
+            });
+        }
+    }
+    let (second, log) = (Value::new(false), Value::<String>::default());
+    let list = ListValue::new([0, 1]);
+    let mut t = Test::new(Palette(list.clone(), second.clone(), log.clone()));
+    let row = t.find("1u1");
+    second.set(true);
+    assert_eq!(t.text(), "0u2 1u2");
+    assert_eq!(t.find("1u2"), row, "the rows stay");
+    assert_eq!(t.screen.shown()[3].color, Paint::theme(2));
+    t.window.pointer_moved([90., 25.]);
+    t.window.pointer_moved([5., 25.]);
+    t.window.pointer_pressed(crate::PointerButton::Primary);
+    t.window.wheel([0., 3.]);
+    list.set(1, 7);
+    t.frame();
+    t.window.wheel([0., 4.]);
+    t.window.pointer_left();
+    assert_eq!(log.get(), "h1trued1@25w3w4h7false");
 }
 #[test]
 fn a_new_template_keeps_rows_of_the_same_structure() {

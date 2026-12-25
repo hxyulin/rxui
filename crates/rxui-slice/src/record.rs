@@ -5,7 +5,7 @@
 use crate::{
     each::RowSet,
     edit::InputSpec,
-    entity::Entity,
+    entity::Place,
     input::{EventState, On},
     popup::PopupSpec,
     refs::ElementRef,
@@ -128,14 +128,15 @@ pub(crate) struct Node {
 
 #[derive(Clone)]
 pub(crate) struct State {
+    /// Scope, key and type.
     key: (u32, u64, TypeId),
     value: Rc<dyn Any>,
 }
 /// Runs when something appears in a window, or leaves it.
 #[derive(Clone)]
 pub(crate) struct Hook {
-    /// ID of the view or the state of a control.
-    pub owner: u32,
+    /// [`Place::owner`] of the view or the control.
+    pub owner: u64,
     pub leaves: bool,
     pub call: Rc<dyn Fn()>,
 }
@@ -147,6 +148,10 @@ pub struct Recorder {
     old: Vec<State>,
     pub(crate) states: Vec<State>,
     pub(crate) hooks: Vec<Hook>,
+    /// [`Place::owner`] of the controls so far.
+    controls: Vec<u64>,
+    /// The last key of `keep` that no control has taken yet.
+    key: Option<u64>,
     pub(crate) window_size: Value<[f32; 2]>,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
@@ -159,6 +164,8 @@ impl Recorder {
             old: states,
             states: Vec::new(),
             hooks: Vec::new(),
+            controls: Vec::new(),
+            key: None,
             window_size,
             variant: 0,
         }
@@ -197,30 +204,43 @@ impl Recorder {
     pub(crate) fn template(&self) -> Self {
         Self::new(Vec::new(), self.window_size.clone())
     }
-    pub(crate) fn state<S: 'static>(
+    pub(crate) fn keep<S: Clone + 'static>(
         &mut self,
         scope: u32,
         key: impl Hash,
         init: impl FnOnce() -> S,
-    ) -> Entity<S> {
+    ) -> S {
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
         let key = (scope, hasher.finish(), TypeId::of::<S>());
         assert!(
             !self.states.iter().any(|s| s.key == key),
-            "two states of one part have the same key and type"
+            "`ui.keep` got the same key and type twice in one part"
         );
         let old = self.old.iter().find(|s| s.key == key);
-        let value = old.map_or_else(
-            || Rc::new(Entity::new(init())) as Rc<dyn Any>,
-            |s| s.value.clone(),
-        );
-        let state = value
-            .downcast_ref::<Entity<S>>()
+        let value = old.map_or_else(|| Rc::new(init()) as Rc<dyn Any>, |s| s.value.clone());
+        let kept = value
+            .downcast_ref::<S>()
             .expect("the key contains the type")
             .clone();
+        self.key = Some(key.1);
         self.states.push(State { key, value });
-        state
+        kept
+    }
+    /// The place of the next control. A key of `keep` directly before it finds it again in the
+    /// next run. Without one, its type and its order do.
+    pub(crate) fn control(&mut self, around: Place, kind: TypeId) -> Place {
+        let mut hasher = DefaultHasher::new();
+        (around.owner, kind, self.key.take()).hash(&mut hasher);
+        let mut owner = hasher.finish();
+        while self.controls.contains(&owner) {
+            owner = owner.wrapping_add(1);
+        }
+        self.controls.push(owner);
+        Place {
+            scope: around.scope,
+            owner,
+        }
     }
 }
 
@@ -244,7 +264,7 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
     }
 }
 /// What a builder accepts for a property: a fixed value, a [`Value`], a [`Derived`] or a
-/// [`Map`].
+/// [`Map`]. Values can be borrowed or moved.
 pub trait Property<T> {
     /// Converts it.
     fn prop(self) -> Prop<T>;
@@ -267,6 +287,16 @@ impl<T: Clone + 'static> Property<T> for &Derived<T> {
         Prop::Bound(Rc::new(move || value.get()))
     }
 }
+impl<T: Clone + 'static> Property<T> for Value<T> {
+    fn prop(self) -> Prop<T> {
+        (&self).prop()
+    }
+}
+impl<T: Clone + 'static> Property<T> for Derived<T> {
+    fn prop(self) -> Prop<T> {
+        (&self).prop()
+    }
+}
 impl<T> Property<T> for Map<T> {
     fn prop(self) -> Prop<T> {
         Prop::Bound(self.0)
@@ -279,6 +309,7 @@ pub enum TextSource {
     Bound(Run),
 }
 /// What a label accepts: a text, formatted arguments, a [`Value`], a [`Derived`] or a [`Map`].
+/// Values can be borrowed or moved.
 pub trait IntoText {
     #[doc(hidden)]
     fn text(self) -> TextSource;
@@ -326,6 +357,16 @@ impl InputText for &Derived<String> {
         (self.text(), InputSpec::default())
     }
 }
+impl InputText for Value<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        (&self).source()
+    }
+}
+impl InputText for Derived<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        (&self).source()
+    }
+}
 impl InputText for Map<String> {
     fn source(self) -> (TextSource, InputSpec) {
         (self.text(), InputSpec::default())
@@ -346,6 +387,16 @@ impl<T: fmt::Display + 'static> IntoText for &Derived<T> {
     fn text(self) -> TextSource {
         let value = self.clone();
         TextSource::Bound(Rc::new(move |out| value.with(|v| show(v, out))))
+    }
+}
+impl<T: fmt::Display + 'static> IntoText for Value<T> {
+    fn text(self) -> TextSource {
+        (&self).text()
+    }
+}
+impl<T: fmt::Display + 'static> IntoText for Derived<T> {
+    fn text(self) -> TextSource {
+        (&self).text()
     }
 }
 impl<T: fmt::Display + 'static> IntoText for Map<T> {

@@ -73,7 +73,7 @@ full pass, as `cx.memo` does today.
 ## API
 
 Values, `each`, `when`, `part`, builders and listeners were compiled against a prototype or a mock.
-`switch`, `derive`, `ui.state`, `ui.control` and `ui.handler` are only designed, and the slice has to
+`switch`, `derive`, `ui.keep`, `ui.control` and `ui.handler` are only designed, and the slice has to
 prove them. Names can still change.
 
 ### Views are built once
@@ -142,10 +142,12 @@ places. A reference to an element serves for focus, scrolling and reading its pl
 
 A combobox has an open state, a query and a highlight that the application does not care about.
 
-- **`ui.state(key, init)`** gives state that belongs to the placement of the view. It stays when the
-  view is built again, and ends when the element is removed.
-- **`ui.control(state, |ui| ...)`** makes a scope in which `this` is that state. A control is a
-  function that uses it.
+- **`ui.keep(key, init)`** gives what the control keeps, usually a `Value` or a reference to an
+  element. It belongs to the placement of the view. It stays when the part around the control runs
+  again, and ends with this part. A control gets the key from its caller.
+- **`ui.control(value, |ui| ...)`** makes a scope in which `this` is `value`. This is a plain struct
+  with the arguments and with what the control keeps. It is made again in each run, so it never
+  has old arguments. A control is a function that uses it.
 - **`ui.handler(|this, event, cx| ...)`** makes a listener of the application's view. The control can
   call it from its own scope, such as `on_choose`.
 - **Content** of the application inside a control, such as the rows of a popup, is a closure that
@@ -164,7 +166,7 @@ So a second key in the same frame edits the accepted text.
 
 ### One view in two places
 
-Values and fields are shared. Focus, caret, hover, scroll offset, theme, density, `ui.state` and
+Values and fields are shared. Focus, caret, hover, scroll offset, theme, density, `ui.keep` and
 running transitions belong to each place. Handles for focus, scrolling and position work as in
 0.2: a handle means the place that the current event came from, and a task keeps a weak reference
 to one place.
@@ -252,7 +254,7 @@ One pass goes down with limits and comes back with sizes:
 2. The child chooses its size within that limit.
 3. The parent places the child. A place never changes a size.
 
-Each child is laid out once. Layout stops at an element whose size cannot change or did not
+Most children are laid out once. Layout stops at an element whose size cannot change or did not
 change, so a new text in a label of fixed size lays out nothing else.
 
 ### Sizes
@@ -261,11 +263,29 @@ Each axis of an element has one of these sizes:
 
 | Size | Meaning |
 | --- | --- |
-| Fit (default) | As large as the content |
+| None (default) | Text and buttons are as large as their content. Containers follow the rule below |
 | `width(n)` | Fixed |
 | `fill_width()` | All the space that is left, shared by weight with siblings that fill |
 | `shrink()` | Like fit, but at most the space that is left; text wraps or is cut |
 | `width_fraction(f)` | A part of the limit |
+
+A container without a size of its own takes the size of its parent. Containers are `row`, `column`,
+`stack`, `block`, `scroll` and `list`. These rules say where:
+
+- In a column it takes the width, and in a row it takes the height. Along the direction it is as
+  large as its content.
+- In a `stack` or a `fit` it takes both.
+- A text input takes the width, but never the height. It has one line.
+- A single container in a window fills the window.
+- A popup is a column that fits its content. Its containers are as wide as the widest of them, so
+  a popup does not become wider.
+- `align` on the parent or `align_self` on the child turns this off. The child then is as large as
+  its content. `align(Align::Start)` counts too.
+- Rows of a `list` take the width and the height of the row.
+
+If the parent fits its content itself, it asks the containers for the size of their content first
+and then gives them the largest one. Those are laid out twice when they are new. A new text in a
+container of a known size still lays out only the label.
 
 Minimum and maximum sizes apply to all of them. In a row, children with fixed and fit sizes come
 first, then those that shrink, then those that fill.
@@ -304,6 +324,9 @@ The controls, the examples and one large dashboard application use these parts o
 
 Nothing in this list needs CSS rules. Not supported: percentages of a parent that fits its
 content, shrinking by factor, reversed directions, and named grid areas.
+
+Containers stretch as in CSS (`align-items: stretch`), so most calls of `fill_width` on a container
+are not needed. Text and buttons do not stretch, which differs from CSS.
 
 The hard part of moving is `fill_width`. Today it is 100% of the parent, and in a row it can push
 siblings out. In 0.3 it takes what is left, which is what these places usually want.

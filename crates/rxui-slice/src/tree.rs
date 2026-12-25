@@ -12,6 +12,7 @@ use crate::{
     style::{Length, Style, Styles},
     words::Words,
 };
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -83,8 +84,8 @@ impl Kind {
 pub(crate) mod flag {
     /// The content or a size changed since the last layout.
     pub const LAYOUT: u16 = 1;
-    /// A parent asked for the natural size, so a change in here can matter to it.
-    pub const NATURAL: u16 = 1 << 1;
+    /// A parent asked for the natural width or height, so a change in here can matter to it.
+    pub const NATURAL: [u16; 2] = [1 << 1, 1 << 15];
     /// The size does not depend on the text.
     pub const STEADY: u16 = 1 << 2;
     /// Something inside is outside of the element.
@@ -101,6 +102,10 @@ pub(crate) mod flag {
     pub const PRESSED: u16 = 1 << 9;
     /// It got the keyboard focus from a key.
     pub const FOCUS: u16 = 1 << 10;
+    /// The element takes its width or height from its parent, which has decided it.
+    pub const STRETCHED: [u16; 2] = [1 << 11, 1 << 12];
+    /// The size, or something inside, depends on the limit of the width or height.
+    pub const LIMITED: [u16; 2] = [1 << 13, 1 << 14];
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +142,13 @@ pub(crate) struct Geometry {
     pub size: [f32; 2],
     /// The limit that gave this size. NaN before the first layout.
     pub limit: [f32; 2],
+}
+/// The size that an element has by itself, while its parent makes it larger.
+pub(crate) struct Fitted {
+    pub limit: [f32; 2],
+    /// [`flag::STRETCHED`] of this size.
+    pub stretched: [bool; 2],
+    pub size: [f32; 2],
 }
 /// The part of the scene of an element. It counts only with [`flag::WRITTEN`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -231,7 +243,10 @@ pub(crate) struct Tree {
     pub styles: Styles,
     /// Elements to lay out, by depth.
     pub layout_queue: Vec<Vec<u32>>,
-    pub probing: bool,
+    /// The axes in which a parent asks for the natural size now.
+    pub probing: [bool; 2],
+    /// Only for elements that stretch in a parent that fits its content.
+    pub fitted: FxHashMap<u32, Fitted>,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
     /// Inputs whose text, caret or size changed.
@@ -264,7 +279,8 @@ impl Tree {
             free_extras: Vec::new(),
             styles: Styles::default(),
             layout_queue: Vec::new(),
-            probing: false,
+            probing: [false; 2],
+            fitted: FxHashMap::default(),
             resized: Vec::new(),
             inputs: Vec::new(),
             scene: Scene::default(),
@@ -405,6 +421,9 @@ impl Tree {
         let head = std::mem::replace(&mut self.heads[i], UNUSED);
         self.styles.release(head.style);
         self.texts[i] = Words::EMPTY;
+        if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
+            self.fitted.remove(&e);
+        }
         if head.extra & ROW == 0 {
             let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
             self.free_extras.push(head.extra);

@@ -14,6 +14,7 @@ impl View for Nested {
             |name: &'static str| move |this: &mut Self| this.0.borrow_mut().push(name.to_owned());
         let (outer, first, inner, leaf) = (say("outer"), say("capture"), say("inner"), say("leaf"));
         ui.column()
+            .align_self(Align::Start, Align::Start)
             .padding(10.)
             .on_click(move |this, _| outer(this))
             .on_click_capture(move |this, _| first(this))

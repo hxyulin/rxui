@@ -6,6 +6,7 @@ use crate::{
     list::{ListValue, Row, RowId, Step},
     record::{Fill, Run, Setting, Site},
     scene::Paint,
+    selection::Selection,
     view::Ui,
     words::{Out, Words},
 };
@@ -38,33 +39,38 @@ pub(crate) trait RowSet {
     fn run(&self, bind: u16, record: u32, out: &mut Out) -> Setting;
     fn call(&self, listener: u16, record: u32, event: &EventState);
     fn part(&self, part: u16, record: u32) -> Fill;
-    fn selected(&self) -> Option<RowId>;
 }
 
-pub(crate) type TextFn<V, T> = fn(&V, &Row<T>, &mut Out) -> fmt::Result;
+/// Computes a property of a row.
+pub(crate) type RowGet<V, T, R> = Box<dyn Fn(&V, &Row<T>) -> R>;
+/// Writes a text of a row.
+pub(crate) type RowText<V, T> = Box<dyn Fn(&V, &Row<T>, &mut Out) -> fmt::Result>;
+/// Records the content of a part of a row.
+pub(crate) type RowFill<V, T> = Box<dyn Fn(&V, &Row<T>, &mut Ui<'_, V>)>;
 pub(crate) enum RowBind<V, T> {
-    Text(TextFn<V, T>),
-    Number(fn(&V, &Row<T>) -> f32, fn(f32) -> Setting),
-    Paint(fn(&V, &Row<T>) -> Paint, fn(Paint) -> Setting),
+    Text(RowText<V, T>),
+    Number(RowGet<V, T, f32>, fn(f32) -> Setting),
+    Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
     Shared(Run),
 }
-/// A listener for clicks, the only event that rows have in the slice.
-pub(crate) type RowClick<V, T> = fn(&mut V, &Row<T>, &mut Cx<'_, V>);
-pub(crate) enum RowPart<V: 'static, T> {
-    Part(fn(&V, &Row<T>, &mut Ui<'_, V>)),
-    When(fn(&V, &Row<T>) -> bool, fn(&V, &Row<T>, &mut Ui<'_, V>)),
+pub(crate) type RowCall<V, T> = Box<dyn Fn(&mut V, &Row<T>, &EventState, &mut Cx<'_, V>)>;
+pub(crate) struct RowPart<V: 'static, T> {
+    /// Shows nothing if this is false.
+    pub condition: Option<RowGet<V, T, bool>>,
+    pub fill: RowFill<V, T>,
 }
-/// The functions of a template.
+/// The functions of a template. They exist once for each list, not for each row.
 pub struct RowFns<V: 'static, T> {
     pub(crate) binds: Vec<RowBind<V, T>>,
-    pub(crate) clicks: Vec<RowClick<V, T>>,
-    pub(crate) parts: Vec<RowPart<V, T>>,
+    pub(crate) listeners: Vec<RowCall<V, T>>,
+    /// Rows share them, because the content of a part keeps its function.
+    pub(crate) parts: Vec<Rc<RowPart<V, T>>>,
 }
 impl<V, T> Default for RowFns<V, T> {
     fn default() -> Self {
         Self {
             binds: Vec::new(),
-            clicks: Vec::new(),
+            listeners: Vec::new(),
             parts: Vec::new(),
         }
     }
@@ -163,26 +169,23 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
     fn call(&self, listener: u16, record: u32, event: &EventState) {
         let row = self.row(record);
         self.entity.update_for(Some(event), |view, cx| {
-            (self.fns.clicks[listener as usize])(view, &row, cx);
+            (self.fns.listeners[listener as usize])(view, &row, event, cx);
         });
     }
     fn part(&self, part: u16, record: u32) -> Fill {
         let (entity, row) = (self.entity.clone(), self.row(record));
-        match self.fns.parts[part as usize] {
-            RowPart::Part(f) => Rc::new(move |rec| {
-                entity.read(|view| f(view, &row, &mut Ui::new(rec, &entity)));
-            }),
-            RowPart::When(condition, f) => Rc::new(move |rec| {
-                entity.peek(|view| {
+        let part = self.fns.parts[part as usize].clone();
+        Rc::new(move |rec| {
+            let mut show = |view: &V| (part.fill)(view, &row, &mut Ui::new(rec, &entity));
+            match &part.condition {
+                None => entity.read(show),
+                Some(condition) => entity.peek(|view| {
                     if condition(view, &row) {
-                        f(view, &row, &mut Ui::new(rec, &entity));
+                        show(view);
                     }
-                });
-            }),
-        }
-    }
-    fn selected(&self) -> Option<RowId> {
-        self.list.selected_now()
+                }),
+            }
+        })
     }
 }
 
@@ -201,7 +204,7 @@ pub(crate) struct Part {
 pub(crate) struct PartBind {
     pub part: u32,
     pub site: Site,
-    /// It has read the selection of the list.
+    /// It has read a selection.
     pub reads_selection: bool,
 }
 #[derive(Clone, Copy, Debug)]
@@ -226,7 +229,8 @@ pub(crate) struct Each {
     pub by_slot: Vec<u32>,
     /// What each binding of each record read last.
     pub signatures: Vec<u32>,
-    pub selected: Option<RowId>,
+    /// The selections that rows read, each with the row that was selected last.
+    pub selections: Vec<(Selection, Option<RowId>)>,
     /// Queued by the values that the list reads.
     pub me: Follower,
     /// The shown rows of a virtual list.

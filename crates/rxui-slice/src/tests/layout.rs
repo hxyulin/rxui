@@ -153,15 +153,18 @@ fn fractions_are_parts_of_the_limit() {
 fn a_menu_is_as_wide_as_its_widest_item() {
     check(
         |ui| {
-            ui.column().padding(4.).show(|ui| {
-                ui.label("Open").fill_width();
-                ui.row().fill_width().show(|ui| {
-                    ui.label("Save as");
-                    ui.spacer();
-                    ui.label("S").margins([20., 0., 0., 0.]);
+            ui.column()
+                .align_self(Align::Start, Align::Start)
+                .padding(4.)
+                .show(|ui| {
+                    ui.label("Open").fill_width();
+                    ui.row().fill_width().show(|ui| {
+                        ui.label("Save as");
+                        ui.spacer();
+                        ui.label("S").margins([20., 0., 0., 0.]);
+                    });
+                    ui.label("Quit").fill_width();
                 });
-                ui.label("Quit").fill_width();
-            });
         },
         &[
             ("Open", [4., 4., 76., 20.]),
@@ -176,39 +179,53 @@ fn children_that_fill_take_the_size_that_the_others_decide() {
     // The smallest size also counts for children that all fill.
     check(
         |ui| {
-            ui.column().min_width(50.).padding(5.).show(|ui| {
-                ui.label("a").fill_width();
-                ui.block().fill_width().height(5.);
-                ui.stack().fill_width().show(|ui| {
-                    ui.label("b").align_self(Align::End, Align::Start);
+            ui.column()
+                .align_self(Align::Start, Align::Start)
+                .min_width(50.)
+                .padding(5.)
+                .show(|ui| {
+                    ui.label("a").fill_width();
+                    ui.block().fill_width().height(5.);
+                    ui.stack().fill_width().show(|ui| {
+                        ui.label("b").align_self(Align::End, Align::Start);
+                    });
                 });
-            });
         },
         &[("a", [5., 5., 40., 20.]), ("b", [38., 30., 7., 20.])],
     );
     check(
         |ui| {
-            ui.stack().min_width(50.).min_height(40.).show(|ui| {
-                ui.label("a").fill_width().fill_height();
-            });
+            ui.stack()
+                .align_self(Align::Start, Align::Start)
+                .min_width(50.)
+                .min_height(40.)
+                .show(|ui| {
+                    ui.label("a").fill_width().fill_height();
+                });
         },
         &[("a", [0., 0., 50., 40.])],
     );
     // A menu whose items fit their text, with a separator and a note that wraps.
     check(
         |ui| {
-            ui.column().padding(4.).show(|ui| {
-                ui.label("Open");
-                ui.block().fill_width().height(1.);
-                ui.label("Save as");
-                ui.label("wraps here").fill_width().wrap();
-            });
+            ui.column()
+                .align_self(Align::Start, Align::Start)
+                .padding(4.)
+                .show(|ui| {
+                    ui.label("Open");
+                    ui.block().fill_width().height(1.);
+                    ui.label("Save as");
+                    ui.label("wraps here").fill_width().wrap();
+                });
             // A badge with a background, and a line that fills one axis.
-            ui.stack().padding(2.).show(|ui| {
-                ui.label("|").fill_width().fill_height();
-                ui.label("badge").margin(3.);
-                ui.label("_").fill_width().height(5.);
-            });
+            ui.stack()
+                .align_self(Align::Start, Align::Start)
+                .padding(2.)
+                .show(|ui| {
+                    ui.label("|").fill_width().fill_height();
+                    ui.label("badge").margin(3.);
+                    ui.label("_").fill_width().height(5.);
+                });
         },
         &[
             ("Open", [4., 4., 28., 20.]),
@@ -224,25 +241,34 @@ fn children_that_fill_take_the_size_that_the_others_decide() {
 fn a_row_that_fits_is_not_wider_than_its_content() {
     check(
         |ui| {
-            ui.row().show(|ui| {
+            ui.row().align_self(Align::Start, Align::Start).show(|ui| {
                 ui.label("name").fill_width();
                 ui.label("|").fill_height();
                 ui.label("high").height(50.);
             });
             // A minimum gives room to share, and a small limit takes it.
-            ui.row().min_width(100.).show(|ui| {
-                ui.label("a").fill_width();
-                ui.label("bb");
-            });
-            ui.row().max_width(30.).show(|ui| {
-                ui.label("cccccc").fill_width();
-                ui.label("dd");
-            });
+            ui.row()
+                .align_self(Align::Start, Align::Start)
+                .min_width(100.)
+                .show(|ui| {
+                    ui.label("a").fill_width();
+                    ui.label("bb");
+                });
+            ui.row()
+                .align_self(Align::Start, Align::Start)
+                .max_width(30.)
+                .show(|ui| {
+                    ui.label("cccccc").fill_width();
+                    ui.label("dd");
+                });
             // The text that shares the row decides its height, and the line takes it.
-            ui.row().width(35.).show(|ui| {
-                ui.label("l").fill_height();
-                ui.label("eeeeeeee").fill_width().wrap();
-            });
+            ui.row()
+                .align_self(Align::Start, Align::Start)
+                .width(35.)
+                .show(|ui| {
+                    ui.label("l").fill_height();
+                    ui.label("eeeeeeee").fill_width().wrap();
+                });
         },
         &[
             ("name", [0., 0., 28., 20.]),
@@ -262,12 +288,14 @@ fn a_change_in_a_menu_reaches_all_items() {
     struct Menu(Value<String>);
     impl View for Menu {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.column().show(|ui| {
-                ui.row().fill_width().show(|ui| {
-                    ui.label(&self.0);
+            ui.column()
+                .align_self(Align::Start, Align::Start)
+                .show(|ui| {
+                    ui.row().fill_width().show(|ui| {
+                        ui.label(&self.0);
+                    });
+                    ui.label("fill").fill_width();
                 });
-                ui.label("fill").fill_width();
-            });
         }
     }
     let text = Value::new("abcdef".to_owned());
@@ -402,6 +430,119 @@ fn a_size_that_depends_on_itself_ends() {
     assert_eq!(super::logged().len(), 1, "{frame:?}");
 }
 
+#[test]
+fn containers_take_the_size_of_their_parent() {
+    fn sizes(f: fn(&mut Ui<'_, Plain>), kind: Kind) -> Vec<[f32; 2]> {
+        let t = Test::new(Plain(f));
+        let all = t.elements().into_iter();
+        all.filter(|e| t.window.tree.heads[*e as usize].kind == kind)
+            .map(|e| [t.rect(e)[2], t.rect(e)[3]])
+            .collect()
+    }
+    // One container fills the window. In a column a child gets the width, in a row the height.
+    let page: fn(&mut Ui<'_, Plain>) = |ui| {
+        ui.column().padding(10.).show(|ui| {
+            ui.row().height(50.).show(|ui| {
+                ui.stack().width(30.).show(|_| {});
+            });
+            ui.stack().show(|ui| {
+                ui.label("text");
+            });
+            ui.stack()
+                .align_self(Align::Start, Align::Start)
+                .show(|ui| {
+                    ui.label("text");
+                });
+            ui.scroll().height(40.).show(|ui| {
+                ui.stack().margin(5.).height(7.).show(|_| {});
+            });
+        });
+    };
+    assert_eq!(sizes(page, Kind::Column)[1..], [[400., 300.]]);
+    assert_eq!(sizes(page, Kind::Row), [[380., 50.]]);
+    let expected = [[30., 50.], [380., 20.], [28., 20.], [370., 7.]];
+    assert_eq!(sizes(page, Kind::Stack), expected);
+    // A parent that aligns its children leaves them their size.
+    let aligned: fn(&mut Ui<'_, Plain>) = |ui| {
+        ui.column().align(Align::Start).show(|ui| {
+            ui.stack().show(|ui| {
+                ui.label("text");
+            });
+        });
+    };
+    assert_eq!(sizes(aligned, Kind::Stack), [[28., 20.]]);
+    // A stack gives both, but an input is never higher than its line.
+    let stacked: fn(&mut Ui<'_, Plain>) = |ui| {
+        ui.stack().width(200.).height(100.).show(|ui| {
+            ui.row().show(|_| {});
+            ui.row().align_self(Align::End, Align::Start).show(|ui| {
+                ui.label("ab");
+            });
+            ui.block();
+        });
+        ui.label("below");
+    };
+    assert_eq!(sizes(stacked, Kind::Row), [[200., 100.], [14., 20.]]);
+    assert_eq!(sizes(stacked, Kind::Stack)[1..], [[200., 100.]]);
+}
+#[test]
+fn containers_in_a_parent_that_fits_are_as_wide_as_the_widest() {
+    check(
+        |ui| {
+            ui.column()
+                .align_self(Align::Start, Align::Start)
+                .padding(4.)
+                .show(|ui| {
+                    ui.row().show(|ui| {
+                        ui.label("Copy");
+                        ui.spacer();
+                        ui.label("C");
+                    });
+                    ui.row().show(|ui| {
+                        ui.label("Save as");
+                        ui.spacer();
+                        ui.label("S").margins([20., 0., 0., 0.]);
+                    });
+                });
+        },
+        &[
+            ("Copy", [4., 4., 28., 20.]),
+            ("C", [73., 4., 7., 20.]),
+            ("Save as", [4., 24., 49., 20.]),
+            ("S", [73., 24., 7., 20.]),
+        ],
+    );
+}
+#[test]
+fn deep_containers_that_fit_need_little_work() {
+    struct Deep(Value<String>);
+    impl View for Deep {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            fn nest(ui: &mut Ui<'_, Deep>, text: &Value<String>, depth: u32) {
+                if depth == 0 {
+                    ui.label(text);
+                    return;
+                }
+                let parent = match depth % 2 {
+                    0 => ui.column(),
+                    _ => ui.row(),
+                };
+                parent.show(|ui| nest(ui, text, depth - 1));
+            }
+            ui.column()
+                .align_self(Align::Start, Align::Start)
+                .show(|ui| nest(ui, &self.0, 20));
+            ui.label("other");
+        }
+    }
+    let text = Value::new("a".to_owned());
+    let mut t = Test::new(Deep(text.clone()));
+    text.set("abcd".to_owned());
+    let laid_out = t.frame().laid_out;
+    assert!(laid_out <= 70, "{laid_out} for 23 elements");
+    t.compare_with_new("another text");
+}
+
 /// Containers of any size, with texts that change.
 struct Changing(Vec<Value<String>>, u64);
 impl View for Changing {
@@ -411,6 +552,10 @@ impl View for Changing {
                 0 | 1 => e.fill_width(),
                 2 => e.width(60.),
                 3 => e.shrink(),
+                _ => e,
+            };
+            let e = match r.below(8) {
+                0 => e.align_self(Align::Center, Align::End),
                 _ => e,
             };
             match r.below(4) {
@@ -430,7 +575,9 @@ impl View for Changing {
                 // The sizes come first, so that each window draws the same numbers.
                 let mut inside = Random(r.0 ^ 77);
                 match kind {
+                    0 if r.below(4) == 0 => size(ui.row().align(Align::Center), r),
                     0 => size(ui.row(), r),
+                    1 if r.below(4) == 0 => size(ui.column().align(Align::End), r),
                     1 => size(ui.column(), r),
                     _ => size(ui.stack(), r),
                 }
@@ -494,6 +641,7 @@ mod taffy_agrees {
         padding: f32,
         margin: f32,
         gap: f32,
+        /// None if it is 0: containers without a size of their own stretch then.
         align: u32,
         justify: u32,
         /// Characters of a label, which has no children.
@@ -553,7 +701,7 @@ mod taffy_agrees {
             padding: if roomy { r.below(3) as f32 * 3. } else { 0. },
             margin,
             gap: r.below(3) as f32 * 4.,
-            align: r.below(3),
+            align: r.below(4),
             justify: r.below(4),
             text: is_text.then(|| r.below(12) as usize),
             children: (0..count)
@@ -598,25 +746,24 @@ mod taffy_agrees {
             return;
         }
         let line = if s.row { ui.row() } else { ui.column() };
-        let align = [Align::Start, Align::Center, Align::End][s.align as usize];
+        let line = match s.align {
+            0 => line,
+            n => line.align([Align::Start, Align::Center, Align::End][n as usize - 1]),
+        };
         let justify = [
             Justify::Start,
             Justify::Center,
             Justify::End,
             Justify::SpaceBetween,
         ][s.justify as usize];
-        common(line, s)
-            .gap(s.gap)
-            .align(align)
-            .justify(justify)
-            .show(|ui| {
-                for child in &s.children {
-                    show(ui, child);
-                }
-            });
+        common(line, s).gap(s.gap).justify(justify).show(|ui| {
+            for child in &s.children {
+                show(ui, child);
+            }
+        });
     }
 
-    fn style(s: &Spec, row_parent: bool) -> tf::Style {
+    fn style(s: &Spec, row_parent: bool, stretch: bool) -> tf::Style {
         let length = tf::LengthPercentage::from_length;
         let mut style = tf::Style {
             flex_direction: match s.row {
@@ -646,6 +793,7 @@ mod taffy_agrees {
                 height: length(s.gap),
             },
             align_items: [
+                tf::AlignItems::STRETCH,
                 tf::AlignItems::FLEX_START,
                 tf::AlignItems::SAFE_CENTER,
                 tf::AlignItems::SAFE_FLEX_END,
@@ -663,6 +811,10 @@ mod taffy_agrees {
                 width: tf::LengthPercentageAuto::from_length(w),
                 height: tf::LengthPercentageAuto::from_length(h),
             };
+        }
+        // A text keeps its size where containers stretch.
+        if stretch && s.text.is_some() {
+            style.align_self = Some(tf::AlignSelf::FLEX_START);
         }
         for (axis, size) in s.size.into_iter().enumerate() {
             let dimension = match size {
@@ -686,12 +838,12 @@ mod taffy_agrees {
         }
         style
     }
-    fn add(tree: &mut tf::TaffyTree<usize>, s: &Spec, row_parent: bool) -> tf::NodeId {
-        let style = style(s, row_parent);
+    fn add(tree: &mut tf::TaffyTree<usize>, s: &Spec, parent: &Spec) -> tf::NodeId {
+        let style = style(s, parent.row, parent.align == 0);
         if let Some(n) = s.text {
             return tree.new_leaf_with_context(style, n).unwrap();
         }
-        let children: Vec<_> = s.children.iter().map(|c| add(tree, c, s.row)).collect();
+        let children: Vec<_> = s.children.iter().map(|c| add(tree, c, s)).collect();
         tree.new_with_children(style, &children).unwrap()
     }
 
@@ -702,6 +854,7 @@ mod taffy_agrees {
         e: u32,
         tree: &tf::TaffyTree<usize>,
         node: tf::NodeId,
+        s: &Spec,
         path: &str,
     ) -> Result<(), String> {
         let got = window.tree.geometry[e as usize];
@@ -712,13 +865,27 @@ mod taffy_agrees {
             want.size.width,
             want.size.height,
         ];
-        let got = [got.place[0], got.place[1], got.size[0], got.size[1]];
+        let mut got = [got.place[0], got.place[1], got.size[0], got.size[1]];
+        // Without room for the padding, a child that stretches can be smaller than it here.
+        for a in (0..2).filter(|a| s.size[*a] == Size::Fit) {
+            let padding = 2. * s.padding;
+            if got[2 + a] <= padding && want[2 + a] <= padding {
+                got[2 + a] = want[2 + a];
+            }
+        }
         if got.iter().zip(want).any(|(a, b)| (a - b).abs() > 0.05) {
             return Err(format!("{path}: got {got:?}, Taffy has {want:?}"));
         }
         let mut child = window.tree.first_child(e);
         for (i, node) in tree.children(node).unwrap().into_iter().enumerate() {
-            compare(window, child, tree, node, &format!("{path}/{i}"))?;
+            compare(
+                window,
+                child,
+                tree,
+                node,
+                &s.children[i],
+                &format!("{path}/{i}"),
+            )?;
             child = window.tree.next_child(child, e);
         }
         assert_eq!(child, NONE);
@@ -738,7 +905,7 @@ mod taffy_agrees {
             window.frame(&mut FakeText::default());
             let mut tree = tf::TaffyTree::new();
             tree.disable_rounding();
-            let node = add(&mut tree, &root, false);
+            let node = add(&mut tree, &root, &root);
             let available = tf::Size {
                 width: tf::AvailableSpace::Definite(400.),
                 height: tf::AvailableSpace::Definite(300.),
@@ -760,7 +927,7 @@ mod taffy_agrees {
             })
             .unwrap();
             let e = window.tree.first_child(crate::tree::ROOT);
-            if let Err(difference) = compare(&window, e, &tree, node, "root") {
+            if let Err(difference) = compare(&window, e, &tree, node, &root, "root") {
                 let mut parent = &root;
                 let path = difference.split(':').next().unwrap_or_default();
                 let steps: Vec<usize> = path.split('/').skip(1).flat_map(str::parse).collect();

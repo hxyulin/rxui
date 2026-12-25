@@ -1,7 +1,7 @@
 //! From values to pixels: a window that changes has to look like a new one, on each backend.
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
 use rxui_slice::{
-    Align, Entity, Key, ListValue, Place, Ui, Value, View, Window,
+    Align, Entity, Key, ListValue, Place, Selection, Ui, Value, View, Window,
     engine::Engine,
     scene::{Paint, VideoId},
     text::TextEngine,
@@ -21,6 +21,7 @@ struct Panel {
     fade: Value<f32>,
     width: Value<f32>,
     rows: ListValue<Value<String>>,
+    selection: Selection,
     typed: Value<String>,
     popup: Value<bool>,
 }
@@ -90,7 +91,7 @@ impl View for Panel {
                 ui.each(&self.rows, |ui| {
                     ui.row()
                         .gap(5.)
-                        .bind_background(|this, row| match this.rows.is_selected(row) {
+                        .bind_background(|this, row| match this.selection.is_selected(row) {
                             true => Paint::theme(2),
                             false => Paint::NONE,
                         })
@@ -168,6 +169,7 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
             fade: Value::new(0.6),
             width: Value::new(40.),
             rows: ListValue::new((0..30).map(|_| row(r))),
+            selection: Selection::new(),
             typed: Value::default(),
             popup: Value::new(false),
         });
@@ -200,7 +202,7 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
                         4 => drop(v.rows.insert(at, row(r))),
                         5 if count > 5 => drop(v.rows.remove(at)),
                         6 => v
-                            .rows
+                            .selection
                             .select(v.rows.get(at).map(|row| rxui_slice::Row::id(&row))),
                         _ => {
                             let name = names[below(r, 6) as usize];
@@ -284,6 +286,7 @@ mod shared {
             fade: Value::new(0.6),
             width: Value::new(40.),
             rows: ListValue::new((0..30).map(|i| Value::new(format!("row {i}")))),
+            selection: Selection::new(),
             typed: Value::new("typed".to_owned()),
             popup: Value::new(false),
         })

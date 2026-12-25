@@ -118,11 +118,12 @@ fn a_view_in_two_placements_shares_values_but_not_state() {
     }
     impl View for Child {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let opened = ui.state("opened", Counter::new);
+            let opened = ui.keep("opened", || Entity::new(Counter::new()));
             ui.label(&self.text);
-            ui.control(&opened, |ui| {
-                ui.button(&ui.entity().peek(|c| c.count.clone()))
-                    .on_click(|this, _| this.count.update(|c| *c += 1));
+            let count = opened.peek(|c| c.count.clone());
+            ui.control(count.clone(), |ui| {
+                ui.button(count)
+                    .on_click(|count, _| count.update(|c| *c += 1));
             });
         }
     }
@@ -248,7 +249,7 @@ fn building_again_keeps_elements_and_replaces_functions() {
     impl View for Code {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let version = self.version.get();
-            let state = ui.state("own", || version);
+            let kept = ui.keep("own", || version);
             if version > 1 {
                 ui.label("new");
             }
@@ -261,7 +262,7 @@ fn building_again_keeps_elements_and_replaces_functions() {
             ui.button("click").on_click(move |this, _| {
                 this.count.update(|c| *c += version);
             });
-            ui.label(format!("state {}", state.peek(|s| *s)));
+            ui.label(format!("state {kept}"));
             assert!(!self.broken.get(), "broken on purpose");
         }
     }
@@ -394,14 +395,14 @@ fn a_control_calls_the_application() {
         items: &'static [&'static str],
         choose: Handler<usize>,
     ) {
-        let state = ui.state("combo", || Combo {
-            open: Value::new(false),
+        let open = ui.keep("combo", Value::<bool>::default);
+        let combo = Combo {
+            open: open.clone(),
             choose,
-        });
-        ui.control(&state, |ui| {
+        };
+        ui.control(combo, |ui| {
             ui.button("choose")
                 .on_click(|this, _| this.open.update(|o| *o = !*o));
-            let open = ui.entity().peek(|s| s.open.clone());
             ui.when(&open, move |_, ui| {
                 for (i, item) in items.iter().enumerate() {
                     ui.button(*item)
@@ -434,12 +435,11 @@ fn state_ends_with_its_part() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.when(&self.0, |this, ui| {
                 let guard = this.1.clone();
-                ui.state("guard", || guard);
+                ui.keep("guard", || guard);
                 let content = ui.content(|_, ui| {
                     ui.label("content");
                 });
-                let empty = ui.state(1, || ());
-                ui.control(&empty, |ui| ui.insert(&content));
+                ui.control((), |ui| ui.insert(&content));
             });
         }
     }
@@ -489,8 +489,7 @@ fn views_and_controls_know_when_they_appear_and_leave() {
                 if shown & 4 != 0 {
                     // A control without elements of its own that end.
                     let log = this.log.clone();
-                    let state = ui.state("control", || log);
-                    ui.control(&state, |ui| {
+                    ui.control(log, |ui| {
                         ui.on_mount(|log, _| log.borrow_mut().push("+c".into()));
                         ui.on_unmount(|log, _| log.borrow_mut().push("-c".into()));
                     });
@@ -531,6 +530,55 @@ fn views_and_controls_know_when_they_appear_and_leave() {
     assert_eq!(take(), "-a");
     drop(t);
     assert_eq!(take(), "-a -b");
+}
+#[test]
+fn a_control_gets_new_arguments_and_keeps_its_state() {
+    type Log = Rc<RefCell<Vec<String>>>;
+    /// An inner control, inside another one.
+    fn counter<V: 'static>(ui: &mut Ui<'_, V>, key: &'static str, log: &Log, step: i32) {
+        struct Counting(Value<i32>, i32, &'static str, Log);
+        let count = ui.keep(key, Value::<i32>::default);
+        let this = Counting(count.clone(), step, key, log.clone());
+        ui.control(this, |ui| {
+            ui.on_mount(|this, _| this.3.borrow_mut().push(format!("+{}", this.2)));
+            ui.on_unmount(|this, _| {
+                let left = format!("-{}{}", this.2, this.1);
+                this.3.borrow_mut().push(left);
+            });
+            ui.button(count.map(move |n| format!("{key}{n}")))
+                .on_click(|this, _| this.0.update(|n| *n += this.1));
+        });
+    }
+    struct Frame(Value<i32>, Value<bool>, Log);
+    impl View for Frame {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let step = this.0.get();
+                let (first, log) = (this.1.get(), this.2.clone());
+                ui.control((), |ui| {
+                    if first {
+                        counter(ui, "a", &log, step);
+                    }
+                    counter(ui, "b", &log, step);
+                });
+            });
+        }
+    }
+    let (step, first, log) = (Value::new(1), Value::new(true), Log::default());
+    let mut t = Test::new(Frame(step.clone(), first.clone(), log.clone()));
+    let take = || log.take().join(" ");
+    assert_eq!(take(), "+a +b");
+    t.click("b0");
+    t.frame();
+    step.set(5);
+    t.frame();
+    t.click("b1");
+    // The state stays, the argument is new, and nothing appears again.
+    assert_eq!((t.text().as_str(), take().as_str()), ("a0 b6", ""));
+    first.set(false);
+    assert_eq!((t.text().as_str(), take().as_str()), ("b6", "-a5"));
+    first.set(true);
+    assert_eq!((t.text().as_str(), take().as_str()), ("a0 b6", "+a"));
 }
 #[test]
 fn a_handler_waits_for_the_outermost_update() {

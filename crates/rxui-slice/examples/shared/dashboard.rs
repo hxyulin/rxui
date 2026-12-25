@@ -1,6 +1,6 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Justify, ListValue, Row, Ui, Value, View, scene::Paint};
+use rxui_slice::{Align, Justify, ListValue, Row, Selection, Ui, Value, View, scene::Paint};
 
 const BACK: Paint = Paint::rgba(16, 18, 23, 255);
 const CARD: Paint = Paint::rgba(27, 30, 38, 255);
@@ -30,6 +30,7 @@ pub struct Card {
 pub struct Dashboard {
     pub cards: Vec<Card>,
     pub services: ListValue<Service>,
+    pub selection: Selection,
     /// From 0 to 1.
     pub line: Value<Vec<f32>>,
     pub tab: Value<usize>,
@@ -61,6 +62,7 @@ impl Dashboard {
                 load: Value::new((i * 37 % 100) as f64),
                 delay: Value::new((i * 91 % 400) as f64 / 10.),
             })),
+            selection: Selection::new(),
             line: Value::new(wave(POINTS, 0)),
             tab: Value::new(0),
         }
@@ -71,7 +73,6 @@ impl Dashboard {
         ui.stack().width(width).height(height).clip().show(|ui| {
             for i in 0..5 {
                 ui.block()
-                    .fill_width()
                     .height(1.)
                     .offset([0., height * i as f32 / 4.])
                     .background(LINE);
@@ -110,16 +111,15 @@ impl Dashboard {
         });
         ui.list(&self.services, 28., |ui| {
             ui.row()
-                .fill_width()
                 .gap(12.)
                 .paddings([12., 4., 12., 4.])
                 .align(Align::Center)
                 .hover_background(LINE)
-                .bind_background(|this, row| match this.services.is_selected(row) {
+                .bind_background(|this, row| match this.selection.is_selected(row) {
                     true => BLUE,
                     false => Paint::NONE,
                 })
-                .on_click(|this, row, _| this.services.select(Some(Row::id(row))))
+                .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
                 .show(|ui| {
                     ui.text(|_, row, out| out.push(&row.name)).width(160.);
                     ui.row()
@@ -146,7 +146,6 @@ impl Dashboard {
 fn card(ui: &mut Ui<'_, Dashboard>, card: &Card) {
     ui.stack().fill_width().show(|ui| {
         ui.column()
-            .fill_width()
             .padding(12.)
             .gap(6.)
             .radius(8.)
@@ -163,20 +162,15 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card) {
                     .line_height(30.)
                     .weight(600)
                     .tabular();
-                ui.row()
-                    .fill_width()
-                    .gap(2.)
-                    .height(32.)
-                    .align(Align::End)
-                    .show(|ui| {
-                        for i in 0..24 {
-                            ui.block()
-                                .fill_width()
-                                .height(card.bars.map(move |bars| bars[i] * 32.))
-                                .radius(1.)
-                                .background(BLUE);
-                        }
-                    });
+                ui.row().gap(2.).height(32.).align(Align::End).show(|ui| {
+                    for i in 0..24 {
+                        ui.block()
+                            .fill_width()
+                            .height(card.bars.map(move |bars| bars[i] * 32.))
+                            .radius(1.)
+                            .background(BLUE);
+                    }
+                });
             });
         // It lies on the corner of the card.
         ui.label("live")
@@ -190,115 +184,88 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card) {
 }
 impl View for Dashboard {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.row()
-            .fill_width()
-            .fill_height()
-            .background(BACK)
-            .show(|ui| {
-                ui.column()
-                    .width(180.)
-                    .fill_height()
+        ui.row().background(BACK).show(|ui| {
+            ui.column()
+                .width(180.)
+                .padding(12.)
+                .gap(4.)
+                .background(CARD)
+                .show(|ui| {
+                    for i in 0..18 {
+                        ui.row()
+                            .padding(4.)
+                            .gap(8.)
+                            .radius(4.)
+                            .hover_background(LINE)
+                            .show(|ui| {
+                                ui.block()
+                                    .width(12.)
+                                    .height(12.)
+                                    .margins([0., 4., 0., 0.])
+                                    .radius(3.)
+                                    .background(BLUE);
+                                ui.label(format!("Section {i}")).fill_width();
+                            });
+                    }
+                });
+            ui.column().fill_width().padding(16.).gap(14.).show(|ui| {
+                ui.row().gap(8.).align(Align::Center).show(|ui| {
+                    ui.label("Overview")
+                        .font_size(20.)
+                        .line_height(28.)
+                        .weight(700);
+                    ui.spacer();
+                    for name in ["Refresh", "Share", "Export", "Range", "Filter", "Settings"] {
+                        ui.button(name).background(CARD).radius(6.);
+                    }
+                });
+                ui.row().gap(14.).show(|ui| {
+                    for data in &self.cards {
+                        card(ui, data);
+                    }
+                });
+                ui.stack()
                     .padding(12.)
-                    .gap(4.)
+                    .radius(8.)
+                    .border(1.)
+                    .border_color(LINE)
                     .background(CARD)
                     .show(|ui| {
-                        for i in 0..18 {
-                            ui.row()
-                                .fill_width()
-                                .padding(4.)
-                                .gap(8.)
-                                .radius(4.)
-                                .hover_background(LINE)
-                                .show(|ui| {
-                                    ui.block()
-                                        .width(12.)
-                                        .height(12.)
-                                        .margins([0., 4., 0., 0.])
-                                        .radius(3.)
-                                        .background(BLUE);
-                                    ui.label(format!("Section {i}")).fill_width();
-                                });
-                        }
+                        self.chart(ui, [1000., 180.]);
                     });
-                ui.column()
-                    .fill_width()
-                    .fill_height()
-                    .padding(16.)
-                    .gap(14.)
-                    .show(|ui| {
-                        ui.row()
-                            .fill_width()
-                            .gap(8.)
-                            .align(Align::Center)
-                            .show(|ui| {
-                                ui.label("Overview")
-                                    .font_size(20.)
-                                    .line_height(28.)
-                                    .weight(700);
-                                ui.spacer();
-                                for name in
-                                    ["Refresh", "Share", "Export", "Range", "Filter", "Settings"]
-                                {
-                                    ui.button(name).background(CARD).radius(6.);
-                                }
-                            });
-                        ui.row().fill_width().gap(14.).show(|ui| {
-                            for data in &self.cards {
-                                card(ui, data);
-                            }
-                        });
+                ui.row().gap(4.).show(|ui| {
+                    for (i, name) in TABS.into_iter().enumerate() {
                         ui.stack()
-                            .fill_width()
-                            .padding(12.)
-                            .radius(8.)
-                            .border(1.)
-                            .border_color(LINE)
-                            .background(CARD)
+                            .paddings([12., 4., 12., 4.])
+                            .radius(6.)
+                            .background(
+                                self.tab.map(move |tab| if *tab == i { BLUE } else { CARD }),
+                            )
+                            .on_click(move |this, _| this.tab.set(i))
                             .show(|ui| {
-                                self.chart(ui, [1000., 180.]);
+                                ui.label(name);
                             });
-                        ui.row().gap(4.).show(|ui| {
-                            for (i, name) in TABS.into_iter().enumerate() {
-                                ui.stack()
-                                    .paddings([12., 4., 12., 4.])
-                                    .radius(6.)
-                                    .background(
-                                        self.tab
-                                            .map(move |tab| if *tab == i { BLUE } else { CARD }),
-                                    )
-                                    .on_click(move |this, _| this.tab.set(i))
-                                    .show(|ui| {
-                                        ui.label(name);
-                                    });
+                    }
+                });
+                ui.column()
+                    .fill_height()
+                    .radius(8.)
+                    .clip()
+                    .border(1.)
+                    .border_color(LINE)
+                    .background(CARD)
+                    .show(|ui| {
+                        ui.part(|this, ui| match this.tab.get() {
+                            0 => this.table(ui),
+                            tab => {
+                                ui.row().padding(24.).justify(Justify::Center).show(|ui| {
+                                    ui.label(format!("No {} yet", TABS[tab].to_lowercase()))
+                                        .color(WEAK);
+                                });
                             }
                         });
-                        ui.column()
-                            .fill_width()
-                            .fill_height()
-                            .radius(8.)
-                            .clip()
-                            .border(1.)
-                            .border_color(LINE)
-                            .background(CARD)
-                            .show(|ui| {
-                                ui.part(|this, ui| match this.tab.get() {
-                                    0 => this.table(ui),
-                                    tab => {
-                                        ui.row()
-                                            .fill_width()
-                                            .padding(24.)
-                                            .justify(Justify::Center)
-                                            .show(|ui| {
-                                                ui.label(format!(
-                                                    "No {} yet",
-                                                    TABS[tab].to_lowercase()
-                                                ))
-                                                .color(WEAK);
-                                            });
-                                    }
-                                });
-                            });
                     });
             });
+        });
     }
 }

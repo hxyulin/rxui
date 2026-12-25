@@ -230,15 +230,17 @@ fn a_popup_goes_with_its_place() {
     impl View for Outer {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.when(&self.0, |this, ui| {
-                ui.stack().show(|ui| {
-                    ui.label("anchor");
-                    ui.popup(&this.1, Place::default(), |this, ui| {
-                        ui.list(&this.2, 20., |ui| {
-                            ui.text(|_, n, out| out.push(&n.to_string()));
-                        })
-                        .width(50.);
+                ui.stack()
+                    .align_self(Align::Start, Align::Start)
+                    .show(|ui| {
+                        ui.label("anchor");
+                        ui.popup(&this.1, Place::default(), |this, ui| {
+                            ui.list(&this.2, 20., |ui| {
+                                ui.text(|_, n, out| out.push(&n.to_string()));
+                            })
+                            .width(50.);
+                        });
                     });
-                });
             });
         }
     }

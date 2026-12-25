@@ -1,4 +1,4 @@
-//! Lists that record their changes, with a selection of their own.
+//! Lists that record their changes.
 use crate::follow::{
     Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_derives, request_sweep,
     run_derives,
@@ -110,27 +110,9 @@ impl<T> Rows<T> {
         }
     }
 }
-struct Selection {
-    follow: Follow,
-    row: Cell<Option<RowId>>,
-}
-impl Followed for Selection {
-    fn follow(&self) -> &Follow {
-        &self.follow
-    }
-}
-impl Selection {
-    fn set(&self, row: Option<RowId>) {
-        if self.row.replace(row) != row {
-            count_set();
-            self.follow.changed();
-        }
-    }
-}
 struct Inner<T> {
     follow: Follow,
     rows: RefCell<Rows<T>>,
-    selection: Rc<Selection>,
 }
 impl<T> Followed for Inner<T> {
     fn follow(&self) -> &Follow {
@@ -161,15 +143,6 @@ impl<T: 'static> Default for ListValue<T> {
 impl<T: 'static> ListValue<T> {
     /// Makes a list.
     pub fn new(rows: impl IntoIterator<Item = T>) -> Self {
-        Self::with_selection(
-            rows,
-            Rc::new(Selection {
-                follow: Follow::new(),
-                row: Cell::new(None),
-            }),
-        )
-    }
-    fn with_selection(rows: impl IntoIterator<Item = T>, selection: Rc<Selection>) -> Self {
         let mut all = Rows {
             rows: Vec::new(),
             free: Vec::new(),
@@ -188,7 +161,6 @@ impl<T: 'static> ListValue<T> {
         Self(Rc::new(Inner {
             follow: Follow::new(),
             rows: RefCell::new(all),
-            selection,
         }))
     }
     fn follow(&self) {
@@ -221,7 +193,11 @@ impl<T: 'static> ListValue<T> {
         self.follow();
         f(&self.0.rows.borrow().rows)
     }
-    /// Finds a row. This looks at all rows.
+    /// Finds a row, if it still is in the list. This looks at all rows.
+    pub fn find(&self, row: RowId) -> Option<Row<T>> {
+        self.with(|rows| rows.iter().find(|r| r.id == row).cloned())
+    }
+    /// The place of a row. This looks at all rows.
     pub fn position(&self, row: RowId) -> Option<usize> {
         self.with(|rows| rows.iter().position(|r| r.id == row))
     }
@@ -246,21 +222,17 @@ impl<T: 'static> ListValue<T> {
         let end = self.0.rows.borrow().rows.len();
         self.insert(end, data)
     }
-    /// Removes a row. It is no longer selected.
+    /// Removes a row and returns it.
     ///
     /// # Panics
     /// If there is no such row.
     pub fn remove(&self, index: usize) -> Row<T> {
-        let row = self.change(|all| {
+        self.change(|all| {
             let row = all.rows.remove(index);
             all.free.push(row.id.slot);
             all.record(Step::Remove(index), None);
             row
-        });
-        if self.0.selection.row.get() == Some(row.id) {
-            self.0.selection.set(None);
-        }
-        row
+        })
     }
     /// Moves a row, so that it is at `to` afterwards.
     ///
@@ -319,31 +291,6 @@ impl<T: 'static> ListValue<T> {
             all.free.extend(old.into_values().map(|row| row.id.slot));
             all.forget();
         });
-        let selected = self.0.selection.row.get();
-        if let Some(id) = selected
-            && !self.0.rows.borrow().rows.iter().any(|r| r.id == id)
-        {
-            self.0.selection.set(None);
-        }
-    }
-    /// Selects a row or none. Only the old and the new row are updated.
-    pub fn select(&self, row: Option<RowId>) {
-        self.0.selection.set(row);
-    }
-    /// The selected row.
-    pub fn selected(&self) -> Option<RowId> {
-        if self.0.selection.follow.read() {
-            request_sweep(self.0.selection.clone());
-        }
-        self.0.selection.row.get()
-    }
-    /// Whether a row is selected. A binding of a row that asks this runs only when the answer
-    /// for its own list can have changed.
-    pub fn is_selected(&self, row: &Row<T>) -> bool {
-        if self.0.selection.follow.read_selection() {
-            request_sweep(self.0.selection.clone());
-        }
-        self.0.selection.row.get() == Some(row.id)
     }
 
     /// Gives the changes since `seen`, or none if all rows have to be compared. `new` gets the
@@ -367,9 +314,6 @@ impl<T: 'static> ListValue<T> {
             });
         }
         Some(steps.to_vec())
-    }
-    pub(crate) fn selected_now(&self) -> Option<RowId> {
-        self.0.selection.row.get()
     }
 }
 
@@ -407,14 +351,6 @@ impl<T: 'static> DerivedList<T> {
         run_derives();
         self.0.with(f)
     }
-    /// Selects a row of both lists, or none.
-    pub fn select(&self, row: Option<RowId>) {
-        self.0.select(row);
-    }
-    /// The same as for the list it comes from.
-    pub fn is_selected(&self, row: &Row<T>) -> bool {
-        self.0.is_selected(row)
-    }
 }
 struct ListNode<T, F> {
     source: ListValue<T>,
@@ -446,8 +382,8 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
         }
     }
 }
-/// Makes a filtered, sorted or shortened list. Its rows are rows of the source and share its
-/// selection. `f` changes the rows of the source, and runs again when the source or a value
+/// Makes a filtered, sorted or shortened list. Its rows are rows of the source and keep their IDs,
+/// so a selection works for both. `f` changes the rows of the source, and runs again when the source or a value
 /// that it reads changes.
 ///
 /// # Panics
@@ -457,7 +393,7 @@ pub fn derive_list<T: 'static>(
     f: impl Fn(&mut Vec<Row<T>>) + 'static,
 ) -> DerivedList<T> {
     prepare_derives();
-    let list = ListValue::with_selection([], source.0.selection.clone());
+    let list = ListValue::new([]);
     let node = Rc::new(ListNode {
         source: source.clone(),
         list: Rc::downgrade(&list.0),

@@ -21,13 +21,17 @@ ui.each(&self.signals, |ui| {
 });
 ```
 
-The outer closure runs once, before there is any row. The inner ones are **bindings**: plain
-functions of the view and the row, which run for each row. They have the type `fn`, so a closure
-that captures a variable is a compiler error. This has three effects:
+The outer closure runs once, before there is any row. The inner ones are **bindings**: functions of
+the view and the row, which run for each row. They can capture values, such as a color. This has
+three effects:
 
-- A row needs no memory for closures.
-- A listener or binding always sees the current row, never a copy from an earlier time.
+- All rows share the functions, so a row needs no memory for closures.
+- A listener or binding gets the current row as an argument, never a copy from an earlier time.
+  What it captures is as old as the template. A part that records the template again replaces it.
 - The macro can write this code, because it names no types.
+
+An element of a row has the same listeners as any other element. They get the row before the event:
+`on_key(|this, row, event, cx| ...)`.
 
 If rows differ in structure, `ui.when(|this, row| ..., |ui| ...)` adds a template inside the row.
 For free Rust code, `ui.part(|this, row, ui| ...)` works in a row too.
@@ -73,8 +77,14 @@ An earlier version, with constant data and types written by hand, created 100 ro
 macro can write that version, because a macro does not see types. The difference is 0.6 ms for
 25,600 rows, so it is not worth a second way.
 
-A selection that all rows follow costs work for each row. `ListValue` therefore has a selection
-of its own, which updates only the old and the new row.
+A selection that all rows follow costs work for each row. So there is a type for it. A view keeps
+a `Selection`, and its rows ask `this.selection.is_selected(row)`. The list notes which selections
+its rows ask. A change then runs only the old and the new row.
+
+The selection is not part of the list data, so two views of one list can have two selections. Rows
+keep their IDs in a derived list. A filter therefore hides the selected row, but does not unselect
+it. A row that is removed from its list stays selected too, and `list.find(id)` tells that it is
+gone.
 
 ## The macro
 

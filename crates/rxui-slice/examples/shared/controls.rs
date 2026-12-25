@@ -1,8 +1,8 @@
 //! Controls and views that test the model. They use only the public interface.
 #![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
-    Align, DerivedList, ElementRef, Entity, Handler, Key, KeyEvent, ListValue, Place, Row, RowId,
-    TextChange, Ui, Value, View, derive, derive_list, scene::Paint,
+    Align, DerivedList, ElementRef, Handler, Key, ListValue, Place, Row, RowId, Selection, Ui,
+    Value, View, derive, derive_list, scene::Paint,
 };
 
 const PANEL: Paint = Paint::rgba(30, 33, 40, 255);
@@ -22,7 +22,7 @@ pub fn stepper<V: 'static>(
     let own = value.is_none();
     let value = match value {
         Some(value) => value.clone(),
-        None => ui.value(key, || 0),
+        None => ui.keep(key, || Value::new(0)),
     };
     ui.row().gap(4.).align(Align::Center).show(|ui| {
         for (text, by) in [("-", -1), ("+", 1)] {
@@ -39,7 +39,7 @@ pub fn stepper<V: 'static>(
     });
 }
 
-/// What a combobox remembers when the part around it runs again.
+/// What a combobox keeps when the part around it runs again.
 #[derive(Clone, Default)]
 struct Typing {
     open: Value<bool>,
@@ -48,15 +48,15 @@ struct Typing {
     lit: Value<Option<RowId>>,
     list: ElementRef,
 }
-/// A combobox for one run of the part around it. Rows can only reach what is in here.
+/// What the listeners and rows of a combobox get.
 struct Combo {
     typing: Typing,
     shown: DerivedList<String>,
     choose: Handler<String>,
 }
 impl Combo {
-    fn typed(&self, text: &str) {
-        self.typing.query.set(Some(text.to_owned()));
+    fn typed(&self, text: String) {
+        self.typing.query.set(Some(text));
         self.typing.lit.set(self.row(|_, _| 0).map(|row| row.1));
         self.typing.open.set(true);
     }
@@ -84,7 +84,7 @@ pub fn combobox<V: 'static>(
     value: &Value<String>,
     choose: Handler<String>,
 ) {
-    let typing = ui.state(key, Typing::default).read(Clone::clone);
+    let typing = ui.keep(key, Typing::default);
     let query = typing.query.clone();
     let shown = derive_list(items, move |rows| {
         if let Some(query) = query.get() {
@@ -98,23 +98,22 @@ pub fn combobox<V: 'static>(
         _ => value.get(),
     });
     let open = typing.open.clone();
-    let combo = Entity::new(Combo {
+    let combo = Combo {
         typing,
         shown,
         choose,
-    });
-    ui.control(&combo, |ui| {
+    };
+    ui.control(combo, |ui| {
         ui.stack().width(220.).show(|ui| {
-            ui.text_input(&text)
-                .fill_width()
+            ui.text_input(text)
                 .placeholder("Search")
-                .on_change(|this, e: &TextChange, _| this.typed(&e.value))
+                .on_change(|this, e, _| this.typed(e.value))
                 .on_focus(|this, inside, _| {
                     if !inside {
                         this.typing.open.set(false);
                     }
                 })
-                .on_key(|this, e: &KeyEvent, cx| {
+                .on_key(|this, e, cx| {
                     let typing = &this.typing;
                     match e.key {
                         Key::Down | Key::Up if !typing.open.get() => {
@@ -152,7 +151,6 @@ pub fn combobox<V: 'static>(
                 ui.list(&this.shown, 24., |ui| {
                     ui.row()
                         .paddings([8., 2., 8., 2.])
-                        .fill_width()
                         .bind_background(|this, row| {
                             match this.typing.lit.get() == Some(Row::id(row)) {
                                 true => LIT,
@@ -181,6 +179,7 @@ pub struct Filtered {
     pub rows: ListValue<String>,
     pub filter: Value<String>,
     pub shown: DerivedList<String>,
+    pub selection: Selection,
 }
 impl Filtered {
     pub fn new(count: usize) -> Self {
@@ -194,15 +193,14 @@ impl Filtered {
             rows,
             filter,
             shown,
+            selection: Selection::new(),
         }
     }
 }
 impl View for Filtered {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().padding(8.).gap(8.).show(|ui| {
-            ui.text_input(&self.filter)
-                .fill_width()
-                .placeholder("Filter");
+        ui.column().padding(8.).gap(8.).show(|ui| {
+            ui.text_input(&self.filter).placeholder("Filter");
             let shown = self.shown.clone();
             ui.text(move |_, out| {
                 out.number(shown.with(<[_]>::len) as f64, 0)?;
@@ -210,12 +208,11 @@ impl View for Filtered {
             });
             ui.list(&self.shown, 20., |ui| {
                 ui.row()
-                    .fill_width()
-                    .bind_background(|this, row| match this.rows.is_selected(row) {
+                    .bind_background(|this, row| match this.selection.is_selected(row) {
                         true => LIT,
                         false => Paint::NONE,
                     })
-                    .on_click(|this, row, _| this.rows.select(Some(Row::id(row))))
+                    .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
                     .show(|ui| {
                         ui.text(|_, row, out| out.push(row)).fill_width();
                     });

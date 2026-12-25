@@ -18,11 +18,15 @@ pub enum Align {
     End,
 }
 impl Align {
+    /// The number in a style, where zero means that nothing was chosen.
+    pub(crate) const fn code(self) -> u32 {
+        self as u32 + 1
+    }
     /// The part of the free room that is before the child.
     pub(crate) const fn share(code: u32) -> f32 {
         match code {
-            1 => 0.5,
-            2 => 1.,
+            2 => 0.5,
+            3 => 1.,
             _ => 0.,
         }
     }
@@ -84,10 +88,10 @@ pub(crate) struct LayoutStyle {
     /// Added to the place in a stack.
     pub offset: [f32; 2],
     pub gap: f32,
-    /// [`Align`] of the children across the direction.
+    /// [`Align::code`] of the children across the direction, or zero.
     pub align: u32,
     pub justify: u32,
-    /// [`Align`] plus one of this element in each axis, or zero.
+    /// [`Align::code`] of this element in each axis, or zero.
     pub align_self: [u32; 2],
     /// Row height of a virtual list.
     pub row_height: f32,

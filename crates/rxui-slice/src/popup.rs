@@ -156,7 +156,7 @@ impl Tree {
                 false => start - place.gap - size[main],
             };
             let rest = anchor[cross + 2] - size[cross];
-            let aligned = anchor[cross] + rest * Align::share(place.align as u32);
+            let aligned = anchor[cross] + rest * Align::share(place.align.code());
             at[cross] = aligned.min(window[cross] - EDGE - size[cross]).max(EDGE);
             self.set_place(e, at);
         }
