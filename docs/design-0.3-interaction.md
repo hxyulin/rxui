@@ -460,7 +460,7 @@ which nothing changed. The example is `animation_cost`. The numbers of the backe
 
 Each number contains about 6.5 for the counter itself. The cost in the core does not depend on what is
 around. The CPU backend needs up to 15 more with 1,000 elements around. An application without transitions
-pays less than 0.1 in each frame for all parts of this page together.
+pays about 0.1 in each frame for all parts of this page together.
 
 **Colors are not entries of a table.** The design wanted this. But the CPU backend draws the whole window again
 when an entry in the table of colors changes, so the element is written with its new color instead.
