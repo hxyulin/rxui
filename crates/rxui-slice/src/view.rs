@@ -1,14 +1,18 @@
 //! What an application writes: views and builders of elements.
 use crate::{
     each::{RowBind, RowClick, RowFns, RowPart, TextFn, TypedRows},
+    edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
+    focus::KeyEvent,
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
+    popup::{Place, PopupSpec},
     record::{
-        Bound, Call, Content, Fill, IntoText, Listener, Node, Prop, Property, Recorder, Run,
-        Setting, Site, Slot, TextSource,
+        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
+        Recorder, Run, Setting, Site, Slot, TextSource,
     },
-    scene::Paint,
+    refs::ElementRef,
+    scene::{Paint, VideoId},
     style::{Align, Justify, Length},
     tree::Kind,
     value::Value,
@@ -114,6 +118,8 @@ pub mod kinds {
         Label,
         /// A text that can be pressed.
         Button,
+        /// A text that can be edited.
+        Input,
         /// A scroll area.
         Scroll,
         /// An area whose size decides the content, or a list.
@@ -195,6 +201,13 @@ macro_rules! elements {
             add(self.rec, Kind::Fit).style.layout.canvas = canvas;
             self.element()
         }
+        /// The current picture of a stream, which the backend has. It takes the room that is
+        /// left, and the picture keeps its aspect in it. A new picture runs nothing here.
+        #[track_caller]
+        pub fn video(&mut self, video: VideoId) -> Element<'_, Self, kinds::Block> {
+            add(self.rec, Kind::Video).style.look.video = video.0;
+            self.element()
+        }
         fn element<K>(&mut self) -> Element<'_, Self, K> {
             Element {
                 ui: self,
@@ -240,6 +253,15 @@ impl<'a, V: 'static> Ui<'a, V> {
         group.node().key = Some(key);
         group
     }
+    /// A text in one line that can be edited. Without [`Element::on_change`], it writes the
+    /// value that it shows.
+    #[track_caller]
+    pub fn text_input(&mut self, text: impl InputText) -> Element<'_, Self, kinds::Input> {
+        let (text, spec) = text.source();
+        add_text(self, Kind::Input, text);
+        self.rec.last().input = Some(Box::new(spec));
+        self.element()
+    }
     /// Runs `f` again when a value, a view or a list that it reads changes, or after
     /// `cx.notify()`. Only differences change the elements.
     #[track_caller]
@@ -264,6 +286,25 @@ impl<'a, V: 'static> Ui<'a, V> {
             if condition.get() {
                 entity.peek(|view| f(view, &mut Ui::new(rec, &entity)));
             }
+        })))
+    }
+    /// Shows content next to the element that this is written into, above everything else, while
+    /// `open` is true. A press outside or Escape sets `open` to false.
+    ///
+    /// The content is a column. Keys and other events in it also reach the elements around this
+    /// place.
+    #[track_caller]
+    pub fn popup(
+        &mut self,
+        open: &Value<bool>,
+        place: Place,
+        f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
+    ) -> Element<'_, Self, kinds::Group> {
+        let entity = self.entity.clone();
+        self.group(Content::Popup(Rc::new(PopupSpec {
+            open: open.clone(),
+            place,
+            fill: Rc::new(move |rec| entity.read(|view| f(view, &mut Ui::new(rec, &entity)))),
         })))
     }
     /// Shows content for the state of a value, usually an `Option` or an enum. Another variant
@@ -350,6 +391,10 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn state<S: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> S) -> Entity<S> {
         self.rec.state(self.entity.id(), key, init)
     }
+    /// Like [`Self::state`], for a single value.
+    pub fn value<T: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> T) -> Value<T> {
+        self.state(key, || Value::new(init())).peek(Value::clone)
+    }
     /// Creates elements whose listeners and parts get `state` instead of the view.
     pub fn control<S: 'static>(&mut self, state: &Entity<S>, f: impl FnOnce(&mut Ui<'_, S>)) {
         f(&mut Ui::new(self.rec, state));
@@ -375,6 +420,25 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows content of another view here.
     pub fn insert(&mut self, content: &Slot) {
         (content.0)(self.rec);
+    }
+    /// Runs `f` when this view, or the state of this control, appears in a window. It runs after
+    /// the elements exist, and before they show for the first time.
+    ///
+    /// A view that is shown in two places appears twice.
+    pub fn on_mount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        self.hook(false, f);
+    }
+    /// Runs `f` when this view, or the state of this control, left a window.
+    pub fn on_unmount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        self.hook(true, f);
+    }
+    fn hook(&mut self, leaves: bool, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        let entity = self.entity.clone();
+        self.rec.hooks.push(Hook {
+            owner: self.entity.id(),
+            leaves,
+            call: Rc::new(move || entity.update_for(None, |view, cx| f(view, cx))),
+        });
     }
     /// Width and height of the window. A part that calls this follows them.
     pub fn window_size(&self) -> [f32; 2] {
@@ -460,14 +524,28 @@ impl<U: Surface, K> Element<'_, U, K> {
         width f32, Width;
         /// A fixed height.
         height f32, Height;
-        /// Fill color.
-        background Paint, Background;
         /// Color of the text.
         color Paint, Color;
-        /// Color of the border, which also needs [`Self::border`].
-        border_color Paint, BorderColor;
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
+    }
+    /// Fill color.
+    #[track_caller]
+    pub fn background(self, value: impl Property<Paint>) -> Self {
+        self.box_color(value.prop(), Setting::Background)
+    }
+    /// Color of the border, which also needs [`Self::border`].
+    #[track_caller]
+    pub fn border_color(self, value: impl Property<Paint>) -> Self {
+        self.box_color(value.prop(), Setting::BorderColor)
+    }
+    #[track_caller]
+    fn box_color(mut self, prop: Prop<Paint>, make: fn(Paint) -> Setting) -> Self {
+        if matches!(prop, Prop::Bound(_)) {
+            self.node().style.look.changes = 1;
+        }
+        set(self.ui, prop, make);
+        self
     }
     /// Multiplies the alpha of the element and its content. A change writes only one entry.
     #[track_caller]
@@ -481,6 +559,16 @@ impl<U: Surface, K> Element<'_, U, K> {
     pub fn translate(mut self, value: impl Property<[f32; 2]>) -> Self {
         self.node().style.look.grouped = 1;
         set(self.ui, value.prop(), Setting::Translate);
+        self
+    }
+    /// Lets `reference` name this element.
+    pub fn reference(mut self, reference: &ElementRef) -> Self {
+        self.node().reference = Some(reference.clone());
+        self
+    }
+    /// Whether the element can have the keyboard focus. Buttons and inputs can by themselves.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.node().style.look.focusable = if focusable { 1 } else { 2 };
         self
     }
     /// Finds this element again when a part or a view runs again, even if its place differs.
@@ -547,6 +635,8 @@ impl<U: Surface, K> Element<'_, U, K> {
         hover_background(color: Paint) node { node.style.look.hover_background = color; }
         /// Fill color while pressed.
         pressed_background(color: Paint) node { node.style.look.pressed_background = color; }
+        /// Color of the border when a key gave the focus to the element.
+        focus_border(color: Paint) node { node.style.look.focus_border = color; }
         /// Cuts content outside of the element.
         clip() node { node.style.look.clip = 1; }
     }
@@ -570,7 +660,27 @@ macro_rules! text_methods {
         }
     )*};
 }
-text_methods!(Label Button);
+text_methods!(Label Button Input);
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
+    fn spec(&mut self) -> &mut InputSpec {
+        let spec = self.node().input.as_mut();
+        spec.expect("an input has its functions")
+    }
+    /// Gets each edit instead of the value. Directly afterwards, the input shows its value, so
+    /// the listener decides what the edit becomes.
+    pub fn on_change(mut self, f: impl Fn(&mut V, &TextChange, &mut Cx<'_, V>) + 'static) -> Self {
+        let entity = self.ui.entity.clone();
+        self.spec().change = Some(Rc::new(move |change| {
+            entity.update_for(None, |view, cx| f(view, change, cx));
+        }));
+        self
+    }
+    /// A text that is visible while the input is empty.
+    pub fn placeholder(mut self, text: &str) -> Self {
+        text.clone_into(&mut self.spec().placeholder);
+        self
+    }
+}
 macro_rules! line_methods {
     ($($kind:ident)*) => {$(
         impl<U: Surface> Element<'_, U, kinds::$kind> {
@@ -657,7 +767,14 @@ listeners! {
     /// Like [`Self::on_wheel`], before the elements inside get the event.
     on_wheel_capture WheelEvent, Wheel true wheel;
     /// The pointer came onto the element, or left it.
-    on_hover bool, Hover false hovered;
+    on_hover bool, Hover false inside;
+    /// A key was pressed while the element, or one inside it, has the focus.
+    /// `cx.prevent_default()` stops what the key usually does.
+    on_key KeyEvent, Key false key;
+    /// Like [`Self::on_key`], before the elements inside get the event.
+    on_key_capture KeyEvent, Key true key;
+    /// The keyboard focus came to the element or into it, or left it.
+    on_focus bool, Focus false inside;
 }
 /// Listeners and bindings of a row.
 impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
@@ -682,7 +799,8 @@ impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
     }
     /// The fill color for each row.
     #[track_caller]
-    pub fn bind_background(self, f: fn(&V, &Row<T>) -> Paint) -> Self {
+    pub fn bind_background(mut self, f: fn(&V, &Row<T>) -> Paint) -> Self {
+        self.node().style.look.changes = 1;
         self.ui
             .bind_row(RowBind::Paint(f, Setting::Background), Site::here());
         self

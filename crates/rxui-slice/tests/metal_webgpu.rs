@@ -706,6 +706,29 @@ fn a_new_theme_writes_only_the_colors() {
     }
 }
 
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_scene_can_shrink_in_every_buffer() {
+    let size = [16, 16];
+    let of = |count: usize, green: u8| {
+        let mut scene = Scene::new(size, 1.);
+        let paint = Paint::rgba(0, green, 0, 255);
+        scene.instances = vec![boxed([0., 0., 16., 16.], 0., paint, 0); count];
+        scene
+    };
+    for (name, mut screen) in screens(size) {
+        // The large scene reaches one buffer, while the next one still has the small size.
+        for (step, count) in [4, 4, 400, 4, 4, 900, 3, 4, 5].into_iter().enumerate() {
+            let green = 100 + step as u8;
+            of(count, green).draw(&mut *screen);
+            if step % 4 == 3 {
+                let picture = screen.read();
+                assert_eq!(pixel(&picture, 16, [8, 8]), [0, green, 0, 255], "{name}");
+            }
+        }
+    }
+}
+
 /// A picture of one color, given as brightness, blue and red difference.
 struct Plain {
     size: [u32; 2],

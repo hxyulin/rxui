@@ -42,6 +42,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSApplication",
     "NSColor",
     "NSEvent",
+    "NSPasteboard",
     "NSResponder",
     "NSView",
     "NSWindow",
@@ -104,4 +105,8 @@ required-features = ["window"]
 
 [[example]]
 name = "two_windows"
+required-features = ["window"]
+
+[[example]]
+name = "controls_window"
 required-features = ["window"]

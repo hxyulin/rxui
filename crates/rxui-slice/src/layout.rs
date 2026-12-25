@@ -2,9 +2,19 @@
 use crate::{
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
-    tree::{Kind, NONE, ROOT, Tree, flag},
+    tree::{Kind, LAYER, NONE, Tree, flag},
 };
 
+/// The width of an input without another one. Its text does not decide it.
+const INPUT_WIDTH: f32 = 160.;
+
+/// Which children of a container fill an axis.
+#[derive(Clone, Copy, PartialEq)]
+enum Filling {
+    None,
+    Some,
+    All,
+}
 /// A child that shares the room that is left.
 struct Flexible {
     element: u32,
@@ -14,6 +24,8 @@ struct Flexible {
     size: f32,
     /// The size is decided.
     done: bool,
+    /// It fills the other axis, whose size its siblings decide.
+    waits: bool,
 }
 
 fn sides(sides: &[f32; 4]) -> [f32; 2] {
@@ -37,7 +49,7 @@ impl Tree {
                 let before = (self.geometry[i].size, self.has(e, flag::OVERFLOW));
                 self.layout(text, e, limit);
                 let after = (self.geometry[i].size, self.has(e, flag::OVERFLOW));
-                if e != ROOT && (before != after || self.has(e, flag::NATURAL)) {
+                if e > LAYER && (before != after || self.has(e, flag::NATURAL)) {
                     self.mark_layout(self.parent(e));
                 }
             }
@@ -67,16 +79,27 @@ impl Tree {
         }
         let is_new = self.geometry[i].limit[0].is_nan();
         self.geometry[i].limit = limit;
-        self.laid_out += 1;
+        self.laid_out += (e != LAYER) as u32;
         let style = self.style(e).layout;
         let kind = self.heads[i].kind;
         let size = match kind {
             Kind::Label | Kind::Button => self.text_size(text, e, &style, limit),
+            Kind::Input => {
+                self.heads[i].flags |= flag::STEADY;
+                let padding = style.padding[1] + style.padding[3];
+                let natural = [INPUT_WIDTH, style.line_height + padding];
+                let exact = Self::exact(&style, limit);
+                [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
+            }
             Kind::Row => self.line(text, e, 0, &style, limit),
-            Kind::Column | Kind::Scroll => self.line(text, e, 1, &style, limit),
+            Kind::Column | Kind::Scroll | Kind::Popup => self.line(text, e, 1, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
-            Kind::Stack | Kind::Sized | Kind::Spacer => self.stack(text, e, &style, limit),
+            Kind::Stack | Kind::Sized | Kind::Spacer | Kind::Video => {
+                self.stack(text, e, &style, limit)
+            }
+            // Its popups are laid out and placed when everything else is finished.
+            Kind::Layer => limit,
             Kind::Group => unreachable!("a group has no size"),
         };
         let old = std::mem::replace(&mut self.geometry[i].size, size);
@@ -87,6 +110,15 @@ impl Tree {
                 false => self.mark_moved(e),
             }
             self.scene.spaces_changed = true;
+        } else if self.has(e, flag::OVERFLOW)
+            && flags & flag::OVERFLOW == 0
+            && !self.has(e, flag::WRITTEN)
+        {
+            // Its content can reach into the window now.
+            self.mark_moved(e);
+        }
+        if old != size && kind == Kind::Input {
+            self.touch_input(e, false);
         }
         if matches!(kind, Kind::Sized | Kind::List) && (is_new || old != size) {
             self.resized.push(e);
@@ -131,7 +163,7 @@ impl Tree {
         }
         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])))
     }
-    fn set_place(&mut self, e: u32, place: [f32; 2]) {
+    pub(crate) fn set_place(&mut self, e: u32, place: [f32; 2]) {
         let old = &mut self.geometry[e as usize].place;
         if *old != place {
             *old = place;
@@ -158,20 +190,23 @@ impl Tree {
         self.style(e).layout.size[axis].kind == Length::FILL
             && (axis == main || self.heads[e as usize].kind != Kind::Spacer)
     }
-    /// Whether there are children and all of them fill an axis. Spacers do not count across the
-    /// direction.
-    fn all_fill(&self, e: u32, axis: usize, main: usize) -> bool {
-        let mut some = false;
+    /// Which children fill an axis. Spacers do not count across the direction.
+    fn filling(&self, e: u32, axis: usize, main: usize) -> Filling {
+        let (mut some, mut others) = (false, false);
         let mut child = self.first_child(e);
-        while child != NONE {
+        while child != NONE && !(some && others) {
             if self.fills(child, axis, main) {
                 some = true;
             } else if self.heads[child as usize].kind != Kind::Spacer {
-                return false;
+                others = true;
             }
             child = self.next_child(child, e);
         }
-        some
+        match (some, others) {
+            (false, _) => Filling::None,
+            (true, true) => Filling::Some,
+            (true, false) => Filling::All,
+        }
     }
     /// The limit for a child with this margin.
     fn limit_for(&self, child: u32, inner: [f32; 2], margin: [f32; 2], cross: usize) -> [f32; 2] {
@@ -202,13 +237,12 @@ impl Tree {
         if scrolls {
             inner[main] = f32::INFINITY;
         }
-        for axis in 0..2 {
-            // If all children fill a parent that fits its content, their natural size decides.
-            if exact[axis].is_none() && inner[axis].is_finite() && self.all_fill(e, axis, main) {
-                let natural = self.natural(text, e, axis, main, style.gap, inner);
-                inner[axis] = inner[axis].min(natural);
-            }
-        }
+        let least = (style.min[cross] - padding[cross]).max(0.);
+        // Known when the first child that fills the parent across the direction is found. Those
+        // before it do not depend on it.
+        let mut filling = Filling::None;
+        let mut waits = false;
+        let mut waiting = Vec::new();
 
         // Children with a size of their own.
         let mut flexible = Vec::new();
@@ -220,8 +254,21 @@ impl Tree {
             let layout = &self.style(child).layout;
             let margin = sides(&layout.margin);
             let length = layout.size[main];
+            let (min, max) = (layout.min[main], layout.max[main]);
+            let unknown = exact[cross].is_none() && filling == Filling::None;
+            if unknown && self.fills(child, cross, main) {
+                filling = self.filling(e, cross, main);
+                // If only some fill it, the others decide, and those are laid out after them.
+                waits = filling == Filling::Some;
+                // If all do, their natural size decides.
+                if filling == Filling::All && inner[cross].is_finite() {
+                    let natural = self.natural(text, e, cross, inner);
+                    inner[cross] = inner[cross].min(natural.max(least));
+                }
+            }
             count += 1;
             used += margin[main];
+            let waits = waits && self.fills(child, cross, main);
             if matches!(length.kind, Length::FILL | Length::SHRINK) && inner[main].is_finite() {
                 flexible.push(Flexible {
                     element: child,
@@ -229,11 +276,14 @@ impl Tree {
                         Length::FILL => length.value.max(0.),
                         _ => -1.,
                     },
-                    min: layout.min[main],
-                    max: layout.max[main].max(layout.min[main]),
+                    min,
+                    max: max.max(min),
                     size: 0.,
                     done: false,
+                    waits,
                 });
+            } else if waits {
+                waiting.push(child);
             } else {
                 let open = inner[cross].is_infinite() && self.fills(child, cross, main);
                 late |= open;
@@ -249,14 +299,35 @@ impl Tree {
         }
         let mut gap = style.gap;
         used += gap * count.saturating_sub(1) as f32;
+        if waits {
+            // Children that share the direction can still make the parent larger across it. Then
+            // those that wait get their size at the end.
+            late = flexible.iter().any(|f| !f.waits);
+            if !late {
+                inner[cross] = inner[cross].min(across.max(least));
+            }
+        }
+        for child in waiting {
+            let margin = sides(&self.style(child).layout.margin);
+            let limit = self.limit_for(child, inner, margin, cross);
+            // The size within this limit counts, so a change of it matters after the last layout.
+            used += match late || limit[cross].is_infinite() {
+                true => self.probe(text, child, limit),
+                false => self.layout(text, child, limit),
+            }[main];
+        }
         let mut fills = false;
         if !flexible.is_empty() {
             let left = inner[main] - used;
-            let (sum, most, open) = self.share(text, &mut flexible, main, inner, left);
+            // A parent that fits its content gives no more than the content needs.
+            let least = exact[main]
+                .is_none()
+                .then(|| style.min[main] - padding[main] - used);
+            let (sum, most, open) = self.share(text, &mut flexible, main, inner, left, least);
             used += sum;
             across = across.max(most);
             late |= open;
-            fills = flexible.iter().any(|f| f.weight >= 0.);
+            fills = exact[main].is_some() && flexible.iter().any(|f| f.weight >= 0.);
         }
 
         let mut content = [0.; 2];
@@ -313,43 +384,24 @@ impl Tree {
         }
         size
     }
-    /// The size of the content in an axis that all children fill.
-    fn natural(
-        &mut self,
-        text: &mut dyn TextEngine,
-        e: u32,
-        axis: usize,
-        main: usize,
-        gap: f32,
-        inner: [f32; 2],
-    ) -> f32 {
-        // For each part of the weight, a child needs this much.
-        let (mut most, mut weights, mut margins, mut count) = (0f32, 0., 0., 0);
+    /// The size of the content in an axis that all children fill, for an axis across the
+    /// direction.
+    fn natural(&mut self, text: &mut dyn TextEngine, e: u32, axis: usize, inner: [f32; 2]) -> f32 {
+        let mut most = 0f32;
         let mut child = self.first_child(e);
         while child != NONE {
-            let layout = &self.style(child).layout;
-            let (margin, weight) = (sides(&layout.margin), layout.size[axis].value);
+            let margin = sides(&self.style(child).layout.margin);
             let mut limit = less(inner, margin);
             limit[axis] = f32::INFINITY;
-            let size = self.probe(text, child, limit)[axis];
-            if axis != main {
-                most = most.max(size + margin[axis]);
-            } else if weight > 0. {
-                most = most.max(size / weight);
-                weights += weight;
-            }
-            margins += margin[axis];
-            count += 1;
+            most = most.max(self.probe(text, child, limit)[axis] + margin[axis]);
             child = self.next_child(child, e);
         }
-        match axis == main {
-            true => most * weights + margins + gap * (count - 1) as f32,
-            false => most,
-        }
+        most
     }
     /// Lays out children that shrink, and then those that fill. Returns the sum of the sizes in
-    /// the direction, and the largest one across it with its margin, and
-    /// whether a child needs [`Self::fill_late`].
+    /// the direction, the largest one across it with its margin, and whether a child needs
+    /// [`Self::fill_late`]. With `least`, the parent fits its content: children that fill share
+    /// only what they need, or this much.
     fn share(
         &mut self,
         text: &mut dyn TextEngine,
@@ -357,26 +409,35 @@ impl Tree {
         main: usize,
         inner: [f32; 2],
         left: f32,
+        least: Option<f32>,
     ) -> (f32, f32, bool) {
         let mut left = left.max(0.);
         let (mut sum, mut across, mut late) = (0., 0f32, false);
-        let mut place = |tree: &mut Self, text: &mut dyn TextEngine, e: u32, size: f32| {
+        let several = flexible.iter().filter(|f| f.weight < 0.).count() > 1;
+        let all_wait = flexible.iter().all(|f| f.waits);
+        let mut place = |tree: &mut Self, text: &mut dyn TextEngine, f: &Flexible, size: f32| {
+            let e = f.element;
             let margin = sides(&tree.style(e).layout.margin);
             let mut limit = tree.limit_for(e, inner, margin, 1 - main);
             limit[main] = size;
-            let probe = inner[1 - main].is_infinite() && tree.fills(e, 1 - main, main);
-            late |= probe;
+            let open = inner[1 - main].is_infinite() && tree.fills(e, 1 - main, main);
+            let open = open || f.waits && !all_wait;
+            late |= open;
+            // Several children that shrink can be laid out twice, and the first size counts.
+            let probe = open || f.weight < 0. && several;
             let got = match probe {
                 true => tree.probe(text, e, limit),
                 false => tree.layout(text, e, limit),
             };
-            across = across.max(got[1 - main] + margin[1 - main]);
+            if !f.waits {
+                across = across.max(got[1 - main] + margin[1 - main]);
+            }
             got[main]
         };
 
         let (mut wanted, mut open) = (0., 0u32);
         for f in flexible.iter_mut().filter(|f| f.weight < 0.) {
-            f.size = place(self, text, f.element, left);
+            f.size = place(self, text, f, left);
             wanted += f.size;
             open += 1;
         }
@@ -396,7 +457,7 @@ impl Tree {
                 }
                 if !settled || open == 0 {
                     for f in flexible.iter_mut().filter(|f| f.weight < 0. && !f.done) {
-                        f.size = place(self, text, f.element, share);
+                        f.size = place(self, text, f, share);
                     }
                     break;
                 }
@@ -406,6 +467,18 @@ impl Tree {
         let shrunk: f32 = shrunk.map(|f| f.size).sum();
         sum += shrunk;
         left = (left - shrunk).max(0.);
+        if let Some(least) = least {
+            // For each part of the weight, a child needs this much.
+            let (mut most, mut weights) = (0f32, 0.);
+            for f in flexible.iter().filter(|f| f.weight > 0.) {
+                let margin = sides(&self.style(f.element).layout.margin);
+                let mut limit = self.limit_for(f.element, inner, margin, 1 - main);
+                limit[main] = f32::INFINITY;
+                most = most.max(self.probe(text, f.element, limit)[main] / f.weight);
+                weights += f.weight;
+            }
+            left = left.min((most * weights).max(least - shrunk));
+        }
 
         // Children that reach a minimum or maximum leave the sharing, and the rest share again.
         let mut rest = left;
@@ -439,7 +512,7 @@ impl Tree {
             rest = (left - done.map(|f| f.size).sum::<f32>()).max(0.);
         }
         for f in flexible.iter().filter(|f| f.weight >= 0.) {
-            sum += place(self, text, f.element, f.size);
+            sum += place(self, text, f, f.size);
         }
         (sum, across, late)
     }
@@ -478,19 +551,27 @@ impl Tree {
             [0, 1].map(|a| exact[a].unwrap_or(limit[a].min(style.max[a]))),
             padding,
         );
+        let mut others_decide = [false; 2];
         for axis in 0..2 {
-            if exact[axis].is_none() && inner[axis].is_finite() && self.all_fill(e, axis, axis) {
-                // There is no direction in a stack, so the largest child decides.
-                let size = self.natural(text, e, axis, 1 - axis, 0., inner);
-                inner[axis] = inner[axis].min(size);
+            // There is no direction in a stack, so each axis is like one across it.
+            if exact[axis].is_none() {
+                match self.filling(e, axis, axis) {
+                    Filling::All if inner[axis].is_finite() => {
+                        let size = self.natural(text, e, axis, inner);
+                        let least = style.min[axis] - padding[axis];
+                        inner[axis] = inner[axis].min(size.max(least));
+                    }
+                    Filling::Some => others_decide[axis] = true,
+                    _ => {}
+                }
             }
         }
-        let content = self.stack_children(text, e, inner);
+        let content = self.stack_children(text, e, inner, others_decide);
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
         let room = less(size, padding);
         for (axis, inner) in inner.iter().enumerate() {
-            if inner.is_infinite() {
+            if inner.is_infinite() || others_decide[axis] {
                 self.fill_late(text, e, axis, axis, room);
             }
         }
@@ -502,19 +583,40 @@ impl Tree {
         }
         size
     }
-    fn stack_children(&mut self, text: &mut dyn TextEngine, e: u32, inner: [f32; 2]) -> [f32; 2] {
+    /// Returns the size of the content. In an axis where the others decide, a child that fills
+    /// does not count.
+    fn stack_children(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        inner: [f32; 2],
+        others_decide: [bool; 2],
+    ) -> [f32; 2] {
         let mut content = [0f32; 2];
-        let mut child = self.first_child(e);
-        while child != NONE {
-            let margin = sides(&self.style(child).layout.margin);
-            let open = (0..2).any(|a| inner[a].is_infinite() && self.fills(child, a, a));
-            let limit = less(inner, margin);
-            let size = match open {
-                true => self.probe(text, child, limit),
-                false => self.layout(text, child, limit),
-            };
-            content = [0, 1].map(|a| content[a].max(size[a] + margin[a]));
-            child = self.next_child(child, e);
+        let mixed = others_decide != [false; 2];
+        for later in [false, true] {
+            let mut child = self.first_child(e);
+            while child != NONE {
+                let waits = [0, 1].map(|a| others_decide[a] && self.fills(child, a, a));
+                if (waits != [false; 2]) == later {
+                    let margin = sides(&self.style(child).layout.margin);
+                    let around = [0, 1].map(|a| if waits[a] { content[a] } else { inner[a] });
+                    let limit = less(around, margin);
+                    let open = (0..2).any(|a| limit[a].is_infinite() && self.fills(child, a, a));
+                    let open = open || waits[0] != waits[1];
+                    let size = match open {
+                        true => self.probe(text, child, limit),
+                        false => self.layout(text, child, limit),
+                    };
+                    for a in (0..2).filter(|a| !waits[*a]) {
+                        content[a] = content[a].max(size[a] + margin[a]);
+                    }
+                }
+                child = self.next_child(child, e);
+            }
+            if !mixed {
+                break;
+            }
         }
         content
     }
@@ -541,7 +643,7 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        self.stack_children(text, e, style.canvas);
+        self.stack_children(text, e, style.canvas, [false; 2]);
         self.place_stack(
             e,
             &LayoutStyle {

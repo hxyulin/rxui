@@ -370,8 +370,10 @@ impl Metal {
             let ranges = &mut self.ranges;
             without(&mut slot.missed, frame.writes, ranges);
             for range in ranges.drain(..) {
-                // The newest buffer has no more than this, if an earlier scene was larger.
-                let range = range.start.min(scene.instances)..range.end.min(scene.instances);
+                // The newest buffer has no more than its scene, and this one needs no more than
+                // the new scene.
+                let end = scene.instances.min(frame.instances);
+                let range = range.start.min(end)..range.end.min(end);
                 let range = bytes(&range);
                 counts.bytes += range.len() as u64;
                 to[range.clone()].copy_from_slice(&from[range]);

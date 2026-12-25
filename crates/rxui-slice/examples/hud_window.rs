@@ -141,7 +141,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         &Entity::new(hud),
     );
-    host.on_key(|_, _, event| log::debug!("{event:?}"));
 
     let meter = meter();
     let (active, moves) = (Arc::new(AtomicBool::new(true)), has("--input"));

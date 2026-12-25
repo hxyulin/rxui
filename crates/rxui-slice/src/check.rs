@@ -70,6 +70,10 @@ impl Window {
             let Some(scope) = &extra.scope else {
                 continue;
             };
+            if let What::Popup(_) = scope.what {
+                // Its content is checked where it is.
+                continue;
+            }
             let mut rec = self.recorder(scope.states.clone());
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
@@ -79,7 +83,7 @@ impl Window {
             let done = quietly(|| match &scope.what {
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) => {}
+                What::Each(_) | What::Popup(_) => {}
             });
             if let What::Each(each) = &scope.what {
                 self.check_rows(each, &mut found);

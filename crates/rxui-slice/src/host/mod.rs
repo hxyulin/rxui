@@ -7,6 +7,7 @@
 //! After a window has nothing to draw for some refreshes, the display stops asking. Then the
 //! thread sleeps until an event, a [`Writer`](crate::Writer) or a [`VideoWriter`] wakes it. The
 //! display also stops for a window that nobody can see.
+mod keyboard;
 mod layer;
 mod renderer;
 mod video;
@@ -14,6 +15,7 @@ mod video;
 use crate::{
     Entity, FrameCounts, PointerButton, View, Window, metal::MetalError, scene::VideoId, set_waker,
 };
+use keyboard::{Keyboard, Pasteboard};
 pub use layer::now;
 use layer::{Image, Layer};
 pub use renderer::{Canvas, Renderer};
@@ -21,6 +23,7 @@ use std::{
     fmt,
     rc::Rc,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 pub use video::{Picture, VideoStream, VideoWriter};
 use winit::{
@@ -129,8 +132,6 @@ pub enum Report {
     Failed,
 }
 
-/// Gets `KeyboardInput`, `ModifiersChanged`, `Ime` and `Focused` events of a window.
-type KeyListener = Box<dyn FnMut(&mut Window, &winit::window::Window, &WindowEvent)>;
 type Reporter = Box<dyn FnMut(Report)>;
 type Create = Box<dyn FnOnce([f32; 2], f32) -> Window>;
 
@@ -182,7 +183,6 @@ impl Host {
                 windows: Vec::new(),
                 opened: 0,
                 frames: 0,
-                on_key: None,
                 report: None,
                 presented: Arc::default(),
                 failure: None,
@@ -204,13 +204,6 @@ impl Host {
             proxy.send_event(Message::Wake).ok();
         });
         (Rc::new(stream), writer)
-    }
-    /// Sets what gets the keyboard, input methods and focus of all windows.
-    pub fn on_key(
-        &mut self,
-        f: impl FnMut(&mut Window, &winit::window::Window, &WindowEvent) + 'static,
-    ) {
-        self.state.on_key = Some(Box::new(f));
     }
     /// Sets what gets reports about each frame.
     pub fn on_report(&mut self, f: impl FnMut(Report) + 'static) {
@@ -236,6 +229,11 @@ impl Host {
     }
 }
 
+/// The time for the caret and for double clicks.
+fn time() -> Duration {
+    Duration::from_secs_f64(now())
+}
+
 struct Shown {
     canvas: Canvas,
     /// Dropped before the window that it belongs to.
@@ -250,6 +248,7 @@ struct Shown {
     /// Buttons that are down. The pointer stays in the window until all are up.
     buttons: u32,
     has_left: bool,
+    keyboard: Keyboard,
     input: Option<f64>,
 }
 impl Shown {
@@ -314,7 +313,6 @@ struct State {
     windows: Vec<Shown>,
     opened: usize,
     frames: u64,
-    on_key: Option<KeyListener>,
     report: Option<Reporter>,
     /// Frame and time, from the thread of the system.
     presented: Arc<Mutex<Vec<(u64, f64)>>>,
@@ -350,6 +348,7 @@ impl State {
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
         window.set_colors(options.background, &options.colors);
+        window.set_clipboard(Pasteboard);
         let mut shown = Shown {
             canvas: Canvas::new(window, options.video),
             layer,
@@ -360,6 +359,7 @@ impl State {
             idle: 0,
             buttons: 0,
             has_left: false,
+            keyboard: Keyboard::default(),
             input: None,
         };
         self.opened += 1;
@@ -438,6 +438,7 @@ impl State {
         }
         // A frame of one window can change values that another one follows.
         for shown in &mut self.windows {
+            (shown.keyboard).follow_caret(&shown.canvas.window, &shown.native);
             let visible = shown.layer.is_visible() && !shown.size.contains(&0);
             let needed = shown.needs_frame();
             if needed {
@@ -481,6 +482,7 @@ impl ApplicationHandler<Message> for State {
             return;
         };
         let shown = &mut self.windows[at];
+        shown.canvas.window.set_time(time());
         match &event {
             WindowEvent::CloseRequested => {
                 self.windows.remove(at);
@@ -497,9 +499,7 @@ impl ApplicationHandler<Message> for State {
             | WindowEvent::Ime(_)
             | WindowEvent::Focused(_) => {
                 shown.input = shown.input.or_else(layer::event_time);
-                if let Some(f) = &mut self.on_key {
-                    f(&mut shown.canvas.window, &shown.native, &event);
-                }
+                shown.keyboard.event(&mut shown.canvas.window, &event);
             }
             WindowEvent::CursorMoved { .. }
             | WindowEvent::CursorEntered { .. }
@@ -514,8 +514,18 @@ impl ApplicationHandler<Message> for State {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        for shown in self.windows.iter_mut().filter(|w| w.keyboard.is_active) {
+            shown.canvas.window.set_time(time());
+        }
         let result = self.turn();
         self.check(event_loop, result);
+        // Only the caret of the active window blinks.
+        let active = self.windows.iter().filter(|w| w.keyboard.is_active);
+        let next = active.filter_map(|w| w.canvas.window.wakes_at()).min();
+        event_loop.set_control_flow(match next {
+            Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),
+            None => ControlFlow::Wait,
+        });
         self.report(Report::Sleep);
     }
 }

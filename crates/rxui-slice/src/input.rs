@@ -1,9 +1,11 @@
 //! Finds the element under the pointer and gives it events.
 use crate::{
     entity::run_deferred,
+    focus::KeyEvent,
     record::{Call, Listener},
+    refs::in_window,
     scene::Paint,
-    tree::{Kind, NONE, ROOT, Tree, flag},
+    tree::{Kind, LAYER, NONE, ROOT, Tree, flag},
     window::Window,
 };
 use std::cell::Cell;
@@ -35,7 +37,7 @@ pub struct WheelEvent {
     pub delta: [f32; 2],
 }
 
-/// The event that a listener waits for. Keyboard and focus will be further ones.
+/// The event that a listener waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum On {
     Click,
@@ -44,12 +46,18 @@ pub(crate) enum On {
     Up,
     Wheel,
     Hover,
+    Key,
+    Focus,
 }
 #[derive(Debug)]
-enum Data {
+pub(crate) enum Data {
+    /// A click by a key.
+    None,
     Pointer(PointerEvent),
     Wheel(WheelEvent),
-    Hover(bool),
+    Key(KeyEvent),
+    /// The pointer or the focus came, or left.
+    Inside(bool),
 }
 /// An event and what listeners decided about it.
 #[derive(Debug)]
@@ -60,7 +68,7 @@ pub struct EventState {
     pub(crate) captured: Cell<bool>,
 }
 impl EventState {
-    fn new(data: Data) -> Self {
+    pub(crate) fn new(data: Data) -> Self {
         Self {
             data,
             stopped: Cell::new(false),
@@ -80,16 +88,22 @@ impl EventState {
             other => unreachable!("a wheel listener got {other:?}"),
         }
     }
-    pub(crate) fn hovered(&self) -> &bool {
+    pub(crate) fn key(&self) -> &KeyEvent {
         match &self.data {
-            Data::Hover(inside) => inside,
-            other => unreachable!("a hover listener got {other:?}"),
+            Data::Key(event) => event,
+            other => unreachable!("a key listener got {other:?}"),
+        }
+    }
+    pub(crate) fn inside(&self) -> &bool {
+        match &self.data {
+            Data::Inside(inside) => inside,
+            other => unreachable!("a listener for hover or focus got {other:?}"),
         }
     }
 }
 
 /// An element and its birth number, which shows whether it still is the same one.
-type Named = (u32, u32);
+pub(crate) type Named = (u32, u32);
 /// What a pointer did last. It belongs to the window, so a view in two places has it twice.
 #[derive(Default)]
 pub(crate) struct Pointer {
@@ -98,12 +112,15 @@ pub(crate) struct Pointer {
     hovered: Vec<Named>,
     pressed: Vec<Named>,
     captured: Option<Named>,
+    /// The input whose text the pointer selects.
+    pub selecting: Option<Named>,
 }
 
 impl Tree {
     /// The topmost element at a position in the window.
     pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {
-        self.hit_in(ROOT, position)
+        let above = self.hit_in(LAYER, position);
+        above.or_else(|| self.hit_in(ROOT, position))
     }
     /// `at` is relative to the content of the parent.
     fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
@@ -127,12 +144,11 @@ impl Tree {
                 [own[0] + scroll[0], own[1] + scroll[1]]
             }
             Kind::Fit => {
-                let canvas = style.layout.canvas;
-                let scale = (g.size[0] / canvas[0]).min(g.size[1] / canvas[1]);
-                if !(scale > 0. && scale.is_finite()) {
+                let (rest, scale) = self.canvas_place(e, g.size);
+                if scale <= 0. {
                     return None;
                 }
-                [0, 1].map(|a| (own[a] - (g.size[a] - canvas[a] * scale) / 2.) / scale)
+                [0, 1].map(|a| (own[a] - rest[a]) / scale)
             }
             _ => own,
         };
@@ -156,7 +172,7 @@ impl Tree {
     fn is_solid(&self, e: u32) -> bool {
         let head = &self.heads[e as usize];
         let look = &self.style(e).look;
-        matches!(head.kind, Kind::Label | Kind::Button)
+        matches!(head.kind, Kind::Label | Kind::Button | Kind::Input)
             || head.kind.scrolls()
             || look.background != Paint::NONE
             || look.hover_background != Paint::NONE
@@ -166,16 +182,16 @@ impl Tree {
                     .is_some_and(|each| each.listeners.iter().any(|l| l.0 == part))
             })
     }
-    /// From an element to the root.
-    fn path(&self, mut e: u32) -> Vec<Named> {
+    /// From an element to the root. From a popup, it goes on where the popup was written.
+    pub(crate) fn path(&self, mut e: u32) -> Vec<Named> {
         let mut path = Vec::new();
         while e != NONE {
             path.push((e, self.heads[e as usize].birth));
-            e = self.links[e as usize].parent;
+            e = self.event_parent(e);
         }
         path
     }
-    fn set_flag(&mut self, (e, birth): Named, flag: u16, on: bool) {
+    pub(crate) fn set_flag(&mut self, (e, birth): Named, flag: u16, on: bool) {
         if !self.is_live(e, birth) || self.has(e, flag) == on {
             return;
         }
@@ -183,6 +199,7 @@ impl Tree {
         let look = &self.style(e).look;
         let shown = match flag {
             flag::HOVER => look.hover_background,
+            flag::FOCUS => look.focus_border,
             _ => look.pressed_background,
         };
         if shown != Paint::NONE {
@@ -190,7 +207,7 @@ impl Tree {
         }
     }
     /// Scrolls as far as possible. Returns whether anything moved.
-    fn scroll_by(&mut self, e: u32, delta: [f32; 2]) -> bool {
+    pub(crate) fn scroll_by(&mut self, e: u32, delta: [f32; 2]) -> bool {
         let size = self.geometry[e as usize].size;
         let is_list = self.heads[e as usize].kind == Kind::List;
         let extra = self.need_extra(e);
@@ -218,8 +235,10 @@ impl Window {
         if let Some(extra) = self.tree.extra(e) {
             for listener in extra.listeners.iter().filter(wanted) {
                 if let Call::View(f) = &listener.call {
-                    f(event);
-                    run_deferred();
+                    in_window(self.id, || {
+                        f(event);
+                        run_deferred();
+                    });
                 }
             }
         }
@@ -230,15 +249,21 @@ impl Window {
                 if let Call::Row(n) = listener.call
                     && wanted(&listener)
                 {
-                    each.rows.call(n, record, event);
-                    run_deferred();
+                    in_window(self.id, || {
+                        each.rows.call(n, record, event);
+                        run_deferred();
+                    });
                 }
             }
         }
     }
     /// Gives an event to the elements of a path, first from the root and then back. Returns the
     /// element that captured the pointer.
-    fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
+    pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
+        self.dispatch_all(path, on, event);
+        self.run_requests();
+    }
+    fn dispatch_all(&mut self, path: &[Named], on: On, event: &EventState) {
         let down = path.iter().rev().map(|e| (e, true));
         for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
             if event.stopped.get() {
@@ -264,11 +289,16 @@ impl Window {
             return;
         }
         let old = std::mem::replace(&mut self.pointer.hovered, new.clone());
-        for (list, other, inside) in [(&old, &new, false), (&new, &old, true)] {
+        self.tell_difference(&old, &new, On::Hover);
+    }
+    /// Tells the elements that are in only one of two paths.
+    pub(crate) fn tell_difference(&mut self, old: &[Named], new: &[Named], on: On) {
+        for (list, other, inside) in [(old, new, false), (new, old, true)] {
             for &e in list.iter().filter(|e| !other.contains(e)) {
-                self.tree.set_flag(e, flag::HOVER, inside);
-                let event = EventState::new(Data::Hover(inside));
-                self.call(e, On::Hover, false, &event);
+                if on == On::Hover {
+                    self.tree.set_flag(e, flag::HOVER, inside);
+                }
+                self.call(e, on, false, &EventState::new(Data::Inside(inside)));
             }
         }
     }
@@ -281,7 +311,11 @@ impl Window {
             button: None,
         };
         let path = self.target();
-        self.dispatch(&path, On::Move, &EventState::new(Data::Pointer(event)));
+        let state = EventState::new(Data::Pointer(event));
+        self.dispatch(&path, On::Move, &state);
+        if !state.prevented.get() {
+            self.drag_selection(position);
+        }
     }
     /// The pointer left the window.
     pub fn pointer_left(&mut self) {
@@ -294,6 +328,7 @@ impl Window {
             return;
         };
         let path = self.target();
+        self.close_popups_outside(&path);
         if button == PointerButton::Primary {
             for &e in &path {
                 self.tree.set_flag(e, flag::PRESSED, true);
@@ -304,7 +339,14 @@ impl Window {
             position,
             button: Some(button),
         };
-        self.dispatch(&path, On::Down, &EventState::new(Data::Pointer(event)));
+        let state = EventState::new(Data::Pointer(event));
+        self.dispatch(&path, On::Down, &state);
+        if button == PointerButton::Primary && !state.prevented.get() {
+            self.focus_by_pointer(&path);
+            if let Some(e) = self.focused() {
+                self.press_input(e, position);
+            }
+        }
     }
     /// A button was released at the last position.
     pub fn pointer_released(&mut self, button: PointerButton) {
@@ -318,6 +360,7 @@ impl Window {
         };
         self.dispatch(&path, On::Up, &EventState::new(Data::Pointer(event)));
         self.pointer.captured = None;
+        self.pointer.selecting = None;
         if button != PointerButton::Primary {
             return;
         }

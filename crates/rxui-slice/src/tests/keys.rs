@@ -1,0 +1,236 @@
+use super::{Test, layout::Random};
+use crate::{
+    ElementRef, Entity, Key, KeyEvent, ListValue, Modifiers, PointerButton, Ui, Value, View,
+    scene::Paint,
+};
+use std::{cell::RefCell, rc::Rc};
+
+type Log = Rc<RefCell<Vec<String>>>;
+fn take(log: &Log) -> String {
+    log.take().join(" ")
+}
+pub(super) fn shift(key: Key) -> KeyEvent {
+    KeyEvent {
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        ..key.into()
+    }
+}
+/// The text of the element that has the focus.
+pub(super) fn focused<V>(t: &Test<V>) -> Option<&str> {
+    let e = t.window.focused()?;
+    Some(t.window.tree.texts[e as usize].as_str())
+}
+
+struct Form {
+    log: Log,
+    more: Value<usize>,
+    second: ElementRef,
+}
+impl View for Form {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column()
+            .on_key_capture(|this, e, cx| {
+                this.log.borrow_mut().push(format!("first {:?}", e.key));
+                if e.key == Key::End {
+                    cx.stop_propagation();
+                }
+            })
+            .on_key(|this, e, _| this.log.borrow_mut().push(format!("last {:?}", e.key)))
+            .on_focus(|this, inside, _| this.log.borrow_mut().push(format!("focus {inside}")))
+            .show(|ui| {
+                ui.button("a")
+                    .on_click(|this, _| this.log.borrow_mut().push("click a".into()))
+                    .on_key(|_, e, cx| {
+                        if e.key == Key::Tab && e.modifiers.alt {
+                            cx.prevent_default();
+                        }
+                    });
+                ui.button("no").focusable(false);
+                ui.part(|this, ui| {
+                    for i in 0..this.more.get() {
+                        ui.button(format!("more{i}")).key(i);
+                    }
+                });
+                ui.row().show(|ui| {
+                    ui.button("b")
+                        .key("b")
+                        .reference(&self.second)
+                        .on_focus(|this, inside, _| {
+                            this.log.borrow_mut().push(format!("b {inside}"));
+                        });
+                    ui.block().width(9.).height(9.).focusable(true);
+                });
+            });
+        ui.button("focus b")
+            .focusable(false)
+            .on_pointer_down(|_, _, cx| cx.prevent_default())
+            .on_click(|this, cx| cx.focus(&this.second));
+    }
+}
+fn form() -> (Test<Form>, Log) {
+    let log = Log::default();
+    let t = Test::new(Form {
+        log: log.clone(),
+        more: Value::new(0),
+        second: ElementRef::new(),
+    });
+    (t, log)
+}
+
+#[test]
+fn tab_goes_through_the_elements_in_order() {
+    let (mut t, _) = form();
+    let mut order = Vec::new();
+    for key in [Key::Tab.into(); 4].into_iter().chain([shift(Key::Tab); 3]) {
+        assert!(t.window.key_pressed(key));
+        order.push(focused(&t).unwrap().to_owned());
+    }
+    assert_eq!(order, ["a", "b", "", "a", "", "b", "a"]);
+    t.frame();
+    // The focus shows as a border, without layout.
+    t.window.key_pressed(Key::Tab);
+    let frame = t.frame();
+    assert_eq!((frame.laid_out, frame.texts), (0, 2));
+    // Only the application stops Tab here.
+    let mut held = KeyEvent::from(Key::Tab);
+    held.modifiers.alt = true;
+    t.window.key_pressed(shift(Key::Tab));
+    assert!(t.window.key_pressed(held));
+    assert_eq!(focused(&t), Some("a"));
+}
+#[test]
+fn keys_go_from_the_focus_outwards() {
+    let (mut t, log) = form();
+    assert!(!t.window.key_pressed(Key::Up));
+    assert_eq!(take(&log), "");
+    t.click("a");
+    assert_eq!(take(&log), "focus true click a");
+    assert!(!t.window.key_pressed(Key::Up));
+    assert_eq!(take(&log), "first Up last Up");
+    assert!(t.window.key_pressed(Key::Char(' ')));
+    assert_eq!(take(&log), "first Char(' ') last Char(' ') click a");
+    t.window.key_pressed(Key::End);
+    assert_eq!(take(&log), "first End");
+    // The listener of the outer element only runs when the focus leaves all of it.
+    t.click("focus b");
+    assert_eq!(take(&log), "b true");
+    assert_eq!(focused(&t), Some("b"));
+    t.window.pointer_moved([390., 290.]);
+    t.window.pointer_pressed(PointerButton::Primary);
+    assert_eq!(take(&log), "b false focus false");
+    assert_eq!(focused(&t), None);
+}
+#[test]
+fn the_focus_stays_when_the_view_is_built_again() {
+    let (mut t, log) = form();
+    t.click("focus b");
+    let more = t.view.peek(|v| v.more.clone());
+    for count in [3, 1, 2] {
+        more.set(count);
+        t.frame();
+        t.window.rebuild();
+        t.frame();
+        assert_eq!(focused(&t), Some("b"));
+    }
+    assert_eq!(take(&log), "b true focus true");
+    // An element that is gone loses the focus, and those around it hear of it.
+    t.window.key_pressed(shift(Key::Tab));
+    assert_eq!(focused(&t), Some("more1"));
+    take(&log);
+    more.set(0);
+    t.frame();
+    assert_eq!((focused(&t), take(&log).as_str()), (None, "focus false"));
+}
+#[test]
+fn each_window_has_its_own_focus() {
+    let (mut t, _) = form();
+    let mut other = Test::of(&t.view, [200., 200.]);
+    other.click("focus b");
+    assert_eq!((focused(&t), focused(&other)), (None, Some("b")));
+    t.click("a");
+    assert_eq!((focused(&t), focused(&other)), (Some("a"), Some("b")));
+    other.frame();
+    // Without an event, a reference means the first place.
+    let view = t.view.clone();
+    view.update(|this, cx| cx.focus(&this.second));
+    assert!(t.window.needs_frame() && !other.window.needs_frame());
+    t.frame();
+    assert_eq!(focused(&t), Some("b"));
+    drop(t);
+    view.update(|this, cx| cx.focus(&this.second));
+    assert!(other.window.needs_frame());
+}
+#[test]
+fn the_focus_scrolls_to_its_element() {
+    struct Areas(ListValue<u32>, ElementRef);
+    impl View for Areas {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.scroll().height(100.).show(|ui| {
+                ui.block().height(500.);
+                ui.scroll().height(60.).show(|ui| {
+                    ui.block().height(200.);
+                    ui.button("deep");
+                });
+                ui.block().height(500.);
+            });
+            ui.list(&self.0, 20., |ui| {
+                ui.text(|_, n, out| out.push(&n.to_string()));
+            })
+            .height(60.)
+            .reference(&self.1);
+            ui.on_mount(|this, cx| cx.reveal_row(&this.1, 700));
+        }
+    }
+    let mut t = Test::new(Areas(ListValue::new(0..1000), ElementRef::new()));
+    let shown = t.screen.text();
+    assert_eq!(shown, "698 699 700");
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    assert!(t.screen.text().starts_with("deep"), "{}", t.screen.text());
+    t.view.update(|this, cx| cx.reveal_row(&this.1, 2));
+    assert_eq!(t.text(), "deep 2 3 4");
+}
+#[test]
+fn moving_the_focus_never_ends_outside_of_the_tree() {
+    struct Many(Value<u64>);
+    impl View for Many {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let r = &mut Random(this.0.get());
+                for i in 0..r.below(6) {
+                    ui.row().key(i).show(|ui| {
+                        for k in 0..r.below(4) {
+                            ui.block()
+                                .key(k)
+                                .width(5.)
+                                .height(5.)
+                                .background(Paint::theme(1))
+                                .focusable(k % 2 == 0);
+                        }
+                    });
+                }
+            });
+        }
+    }
+    let seed = Value::new(0);
+    let mut t = Test::of(&Entity::new(Many(seed.clone())), [100., 100.]);
+    for i in 0..500 {
+        seed.set(i / 3);
+        t.frame();
+        let r = &mut Random(i);
+        for _ in 0..r.below(5) {
+            let key = Key::Tab;
+            t.window.key_pressed(if r.below(2) == 0 {
+                key.into()
+            } else {
+                shift(key)
+            });
+        }
+        let any = t.elements().iter().any(|e| t.window.tree.is_focusable(*e));
+        t.window.key_pressed(Key::Tab);
+        assert_eq!(t.window.focused().is_some(), any);
+    }
+}

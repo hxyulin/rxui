@@ -2,9 +2,10 @@
 use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
+    refs::{ElementRef, Request, request, request_blur},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fmt,
     rc::{Rc, Weak},
 };
@@ -72,6 +73,7 @@ impl<V: 'static> Entity<V> {
         f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R,
     ) -> R {
         follow::touch();
+        let _updating = Updating::start();
         let mut value = self
             .0
             .value
@@ -140,13 +142,30 @@ impl<V: 'static> Cx<'_, V> {
     pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
         Entity::new(value)
     }
+    /// Gives the keyboard focus to an element, and scrolls to it.
+    pub fn focus(&mut self, element: &ElementRef) {
+        request(element, Request::Focus);
+    }
+    /// Takes the keyboard focus from the element that has it.
+    pub fn blur(&mut self) {
+        request_blur();
+    }
+    /// Scrolls until an element is visible.
+    pub fn reveal(&mut self, element: &ElementRef) {
+        request(element, |e| Request::Reveal(e, None));
+    }
+    /// Scrolls a [`crate::Ui::list`] until a row is visible.
+    pub fn reveal_row(&mut self, list: &ElementRef, row: usize) {
+        request(list, |e| Request::Reveal(e, Some(row)));
+    }
     /// No further element gets this event.
     pub fn stop_propagation(&mut self) {
         if let Some(event) = self.event {
             event.stopped.set(true);
         }
     }
-    /// RXUI does not do what it usually does for this event, such as scrolling.
+    /// RXUI does not do what it usually does for this event, such as scrolling, moving the focus
+    /// or writing into an input.
     pub fn prevent_default(&mut self) {
         if let Some(event) = self.event {
             event.prevented.set(true);
@@ -161,7 +180,26 @@ impl<V: 'static> Cx<'_, V> {
 }
 
 thread_local! {
-    static DEFERRED: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+    static DEFERRED: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
+    /// Entities that are being updated now, one inside the other.
+    static UPDATING: Cell<u32> = const { Cell::new(0) };
+}
+struct Updating;
+impl Updating {
+    fn start() -> Self {
+        UPDATING.set(UPDATING.get() + 1);
+        Self
+    }
+}
+impl Drop for Updating {
+    fn drop(&mut self) {
+        UPDATING.set(UPDATING.get() - 1);
+    }
+}
+/// Runs functions now, or after the outermost update.
+pub(crate) fn defer(calls: Vec<Rc<dyn Fn()>>) {
+    DEFERRED.with_borrow_mut(|d| d.extend(calls));
+    run_deferred();
 }
 /// A listener of one view that another view or a control can call.
 pub struct Handler<E>(Rc<dyn Fn(E)>);
@@ -187,13 +225,19 @@ impl<E: 'static> Handler<E> {
     }
     /// Runs the listener directly after the current one. So both views may be the same.
     pub fn call(&self, event: E) {
-        let f = self.0.clone();
-        DEFERRED.with_borrow_mut(|d| d.push(Box::new(move || f(event))));
+        let (f, event) = (self.0.clone(), Cell::new(Some(event)));
+        let call = move || {
+            if let Some(event) = event.take() {
+                f(event);
+            }
+        };
+        DEFERRED.with_borrow_mut(|d| d.push(Rc::new(call)));
     }
 }
-/// Runs what handlers left to do, in order.
+/// Runs what handlers left to do, in order. Inside of an update, this waits for its end, because
+/// a handler can be for the entity that is being updated.
 pub(crate) fn run_deferred() {
-    loop {
+    while UPDATING.get() == 0 {
         let calls = DEFERRED.take();
         if calls.is_empty() {
             return;

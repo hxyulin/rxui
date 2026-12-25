@@ -7,10 +7,16 @@
 //! A [`Window`] holds the elements of one window. Its content is a [`View`], which creates its
 //! elements once in [`View::build`]. After that, a [`Value`] updates the properties that follow
 //! it.
+// The controls of the examples name this crate as an application does.
+#[cfg(test)]
+extern crate self as rxui_slice;
+
 mod check;
 mod each;
+mod edit;
 pub mod engine;
 mod entity;
+mod focus;
 mod follow;
 #[cfg(all(target_os = "macos", feature = "window"))]
 pub mod host;
@@ -20,7 +26,9 @@ mod list;
 #[cfg(target_os = "macos")]
 pub mod metal;
 mod paint;
+mod popup;
 mod record;
+mod refs;
 pub mod scene;
 mod style;
 #[cfg(test)]
@@ -34,10 +42,14 @@ pub mod webgpu;
 mod window;
 mod words;
 
+pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, WeakEntity};
+pub use focus::{Key, KeyEvent, Modifiers};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
-pub use record::{IntoText, Prop, Property, Slot};
+pub use popup::{Place, Side};
+pub use record::{InputText, IntoText, Prop, Property, Slot};
+pub use refs::ElementRef;
 pub use style::{Align, Justify};
 pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};

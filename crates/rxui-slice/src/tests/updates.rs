@@ -1,6 +1,13 @@
-use super::{Test, logged};
-use crate::{Cx, Entity, Handler, Ui, Value, Values, View, derive, scene::Paint};
-use std::{cell::Cell, fmt::Write, rc::Rc};
+use super::{Test, VIDEO, logged};
+use crate::{
+    Cx, Entity, Handler, Ui, Value, Values, View, derive,
+    scene::{Paint, VideoId},
+};
+use std::{
+    cell::{Cell, RefCell},
+    fmt::Write,
+    rc::Rc,
+};
 
 struct Counter {
     count: Value<i32>,
@@ -447,6 +454,99 @@ fn state_ends_with_its_part() {
     assert_eq!(Rc::strong_count(&guard), 2);
 }
 #[test]
+fn views_and_controls_know_when_they_appear_and_leave() {
+    type Log = Rc<RefCell<Vec<String>>>;
+    struct Child(Log, &'static str, Value<bool>);
+    impl View for Child {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label(self.1);
+            ui.on_mount(|this, _| {
+                this.0.borrow_mut().push(format!("+{}", this.1));
+                this.2.set(true);
+            });
+            ui.on_unmount(|this, _| this.0.borrow_mut().push(format!("-{}", this.1)));
+            ui.when(&self.2, |_, ui| {
+                ui.label("mounted");
+            });
+        }
+    }
+    struct Outer {
+        log: Log,
+        shown: Value<u8>,
+        first: Entity<Child>,
+        second: Entity<Child>,
+    }
+    impl View for Outer {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let shown = this.shown.get();
+                if shown & 1 != 0 {
+                    ui.view(&this.first);
+                }
+                if shown & 2 != 0 {
+                    ui.view(&this.second);
+                }
+                if shown & 4 != 0 {
+                    // A control without elements of its own that end.
+                    let log = this.log.clone();
+                    let state = ui.state("control", || log);
+                    ui.control(&state, |ui| {
+                        ui.on_mount(|log, _| log.borrow_mut().push("+c".into()));
+                        ui.on_unmount(|log, _| log.borrow_mut().push("-c".into()));
+                    });
+                }
+            });
+        }
+    }
+    let log = Log::default();
+    let take = || log.take().join(" ");
+    let [first, second] =
+        ["a", "b"].map(|name| Entity::new(Child(log.clone(), name, Value::new(false))));
+    let shown = Value::new(1);
+    let mut t = Test::new(Outer {
+        log: log.clone(),
+        shown: shown.clone(),
+        first: first.clone(),
+        second,
+    });
+    assert_eq!(take(), "+a");
+    // What a hook changes shows in the same frame.
+    assert_eq!(t.screen.text(), "a mounted");
+    shown.set(6);
+    t.frame();
+    assert_eq!(take(), "-a +b +c");
+    shown.set(7);
+    t.frame();
+    assert_eq!(take(), "+a");
+    t.window.rebuild();
+    t.frame();
+    assert_eq!(take(), "");
+    shown.set(3);
+    t.frame();
+    assert_eq!(take(), "-c");
+    // The view is in a second window too, which closes while the view is updated.
+    let other = Test::of(&first, [100., 100.]);
+    assert_eq!(take(), "+a");
+    first.update(|_, _| drop(other));
+    assert_eq!(take(), "-a");
+    drop(t);
+    assert_eq!(take(), "-a -b");
+}
+#[test]
+fn a_handler_waits_for_the_outermost_update() {
+    struct Plain;
+    let outer = Entity::new((0, None));
+    let handler = Handler::new(&outer, |this: &mut (i32, Option<Entity<Plain>>), n, _| {
+        this.0 = n;
+    });
+    let inner = Entity::new(Plain);
+    outer.update(|this, _| {
+        inner.update(|_, _| handler.call(5));
+        assert_eq!(this.0, 0);
+    });
+    assert_eq!(outer.peek(|this| this.0), 5);
+}
+#[test]
 fn views_and_values_end_with_the_window() {
     struct Leaf(
         Value<i32>,
@@ -498,6 +598,66 @@ fn one_label_among_many_costs_one_binding() {
     );
     // The old text had five digits, whose room is cleared.
     assert_eq!(frame.instances, 5);
+}
+#[test]
+fn a_video_is_between_what_is_below_and_above() {
+    struct Player(Value<f32>, Value<String>, Value<bool>);
+    impl View for Player {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.fit([200., 100.]).height(200.).show(|ui| {
+                ui.label("below");
+                ui.video(VideoId(3)).margin(10.).background(Paint::theme(1));
+                ui.label(&self.1).offset(self.0.map(|x| [*x, 0.]));
+            });
+            ui.scroll().fill_width().height(100.).show(|ui| {
+                ui.when(&self.2, |_, ui| {
+                    ui.video(VideoId(4)).height(80.);
+                });
+                ui.block().height(200.);
+                ui.label("end");
+            });
+        }
+    }
+    let (x, text, second) = (
+        Value::new(0.),
+        Value::new("hud".to_owned()),
+        Value::new(false),
+    );
+    let mut t = Test::new(Player(x.clone(), text.clone(), second.clone()));
+    let all = |t: &Test<Player>| -> String { t.screen.shown().iter().map(|s| s.glyph).collect() };
+    assert_eq!(all(&t), "below□▷hud");
+    let video = |t: &Test<Player>, n| {
+        let mut shown = t.screen.shown().into_iter();
+        shown.find(|s| s.kind == VIDEO + n).map(|s| s.rect)
+    };
+    // The canvas is scaled by 2.
+    assert_eq!(video(&t, 3), Some([20., 20., 360., 160.]));
+    let quiet = t.frame();
+    assert_eq!((quiet.instances, quiet.draws), (0, 3));
+    // A text that needs a new place in the buffer stays above the video.
+    text.set("a much longer text".into());
+    x.set(5.);
+    t.frame();
+    assert_eq!(all(&t), "below□▷amuchlongertext");
+    second.set(true);
+    t.frame();
+    assert_eq!(video(&t, 4), Some([0., 200., 400., 80.]));
+    assert_eq!(all(&t), "below□▷amuchlongertext▷");
+    t.window.pointer_moved([5., 250.]);
+    t.window.wheel([0., 30.]);
+    // Scrolling moves it with its space.
+    assert_eq!(t.frame().instances, 0);
+    assert_eq!(video(&t, 4), Some([0., 170., 400., 80.]));
+    t.window.wheel([0., 500.]);
+    t.frame();
+    assert_eq!(
+        (video(&t, 4), all(&t)),
+        (None, "below□▷amuchlongertextend".into())
+    );
+    second.set(false);
+    t.window.wheel([0., -500.]);
+    t.frame();
+    t.compare_with_new("without the second one");
 }
 #[test]
 fn a_moved_glyph_texture_writes_everything_again() {

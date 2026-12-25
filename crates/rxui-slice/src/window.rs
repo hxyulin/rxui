@@ -1,14 +1,16 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     each::{Each, Part, PartBind, Pulled, Record},
-    entity::{Entity, run_deferred},
+    edit::{Clipboard, Input, OwnClipboard, Press},
+    entity::{Entity, defer, run_deferred},
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
-    input::Pointer,
+    input::{Named, Pointer},
     list::{RowId, Step},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
+    refs::{ElementRef, has_requests, in_window, take_requests},
     scene::{Draw, Frame},
     text::TextEngine,
-    tree::{Kind, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
+    tree::{Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, settle_values},
     view::{View, build},
     words::{Out, Words},
@@ -18,6 +20,7 @@ use std::{
     ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
+    time::Duration,
 };
 
 /// How often content may change the size that it depends on.
@@ -52,11 +55,20 @@ pub struct Window {
     send_colors: bool,
     draws: Vec<Draw>,
     counts: FrameCounts,
-    out: Out,
+    pub(crate) out: Out,
     queue: Vec<Follower>,
     /// `build` of all views runs again.
     rebuilding: bool,
     pub(crate) pointer: Pointer,
+    /// From the element with the keyboard focus to the root.
+    pub(crate) focus: Vec<Named>,
+    /// Elements, or rows of them, that should be visible after the next layout.
+    pub(crate) reveals: Vec<(Named, Option<usize>)>,
+    pub(crate) clipboard: Box<dyn Clipboard>,
+    pub(crate) time: Duration,
+    /// When the caret started to blink.
+    pub(crate) blink_from: Duration,
+    pub(crate) press: Press,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -70,6 +82,9 @@ impl fmt::Debug for Window {
 impl Drop for Window {
     fn drop(&mut self) {
         follow::close_queue(self.id);
+        self.tree.queue_all_leaving();
+        take_requests(self.id);
+        defer(std::mem::take(&mut self.tree.hooks));
     }
 }
 impl Window {
@@ -80,15 +95,18 @@ impl Window {
     }
     /// The part of `new` that does not depend on the type of the view.
     fn with_content(content: Fill, size: [f32; 2], scale_factor: f32) -> Self {
-        let mut tree = Tree::new();
+        let id = follow::open_queue();
+        let mut tree = Tree::new(id);
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
         tree.scene.rewrite = true;
-        tree.geometry[ROOT as usize].limit = size;
-        tree.mark_layout(ROOT);
+        for root in [ROOT, LAYER] {
+            tree.geometry[root as usize].limit = size;
+            tree.mark_layout(root);
+        }
         let mut window = Self {
             tree,
-            id: follow::open_queue(),
+            id,
             size: Value::new(size),
             background: [0., 0., 0., 1.],
             colors: Vec::new(),
@@ -99,6 +117,12 @@ impl Window {
             queue: Vec::new(),
             rebuilding: false,
             pointer: Pointer::default(),
+            focus: Vec::new(),
+            reveals: Vec::new(),
+            clipboard: Box::<OwnClipboard>::default(),
+            time: Duration::ZERO,
+            blink_from: Duration::ZERO,
+            press: Press::default(),
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -119,8 +143,10 @@ impl Window {
             scene.size = size;
             scene.spaces_changed = true;
             self.size.set(size);
-            self.tree.geometry[ROOT as usize].limit = size;
-            self.tree.mark_layout(ROOT);
+            for root in [ROOT, LAYER] {
+                self.tree.geometry[root as usize].limit = size;
+                self.tree.mark_layout(root);
+            }
         }
     }
     /// Sets the colors of the theme, as straight sRGB. This writes only their table.
@@ -150,8 +176,13 @@ impl Window {
         let scene = &self.tree.scene;
         follow::is_queued(self.id)
             || is_written()
+            || !self.tree.hooks.is_empty()
+            || !self.reveals.is_empty()
+            || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
+            || scene.blinking.is_some()
+            || !self.tree.inputs.is_empty()
             || scene.spaces_changed
             || self.send_colors
             || !self.tree.resized.is_empty()
@@ -165,10 +196,17 @@ impl Window {
         settle_values();
         self.counts.values = follow::take_values_set();
         self.flush();
+        self.run_hooks();
+        self.run_requests();
+        self.check_focus();
         for round in 0.. {
             self.tree.run_layout(text);
+            self.tree.place_popups(text);
+            // Only marks are left.
+            self.tree.run_layout(text);
             let resized = std::mem::take(&mut self.tree.resized);
-            if resized.is_empty() {
+            let moved = resized.is_empty() && self.run_reveals();
+            if resized.is_empty() && !moved {
                 break;
             }
             if round == MOST_ROUNDS {
@@ -178,16 +216,17 @@ impl Window {
             for e in resized {
                 self.run_sized(e);
             }
+            self.run_hooks();
+            self.run_requests();
+            self.check_focus();
         }
         let moved = self.tree.scene.spaces_changed || !self.tree.scene.queue.is_empty();
         if moved {
             self.update_hover();
         }
+        self.tree.prepare_inputs(text);
         self.tree.paint(text);
-        let scene = &self.tree.scene;
-        self.draws.clear();
-        let segments = scene.segments.iter().filter(|s| !s.is_empty());
-        self.draws.extend(segments.cloned().map(Draw::Instances));
+        self.tree.draws(&mut self.draws);
         let id = self.id;
         let tree = &self.tree;
         follow::sweep(id, |f| is_live(tree, f));
@@ -263,8 +302,22 @@ impl Window {
         self.queue = queue;
     }
 
+    /// Runs what waits for something that appeared or left, and what follows from it.
+    fn run_hooks(&mut self) {
+        for _ in 0..MOST_ROUNDS {
+            if self.tree.hooks.is_empty() {
+                return;
+            }
+            let hooks = std::mem::take(&mut self.tree.hooks);
+            in_window(self.id, || defer(hooks));
+            settle_values();
+            self.flush();
+        }
+        log::warn!("`on_mount` or `on_unmount` changes again and again what is shown");
+    }
+
     /// Runs a binding. A panic is reported, and gives no result.
-    fn run_bind<R>(&mut self, site: Site, f: impl FnOnce(&mut Out) -> R) -> Option<R> {
+    pub(crate) fn run_bind<R>(&mut self, site: Site, f: impl FnOnce(&mut Out) -> R) -> Option<R> {
         self.counts.bindings += 1;
         self.out.clear();
         let out = &mut self.out;
@@ -390,6 +443,7 @@ impl Window {
                     | (Some(What::Build(_)), Some(Content::Build(_)))
                     | (Some(What::Part(_)), Some(Content::Part(_)))
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
+                    | (Some(What::Popup(_)), Some(Content::Popup(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))
             );
             if self.tree.heads[e as usize].kind == node.kind
@@ -439,25 +493,55 @@ impl Window {
         };
         let style = self.tree.styles.add(&node.style);
         self.tree.fill(e, node.kind, style, node.text);
-        let needs_extra =
-            has_content || node.key.is_some() || !binds.is_empty() || !node.listeners.is_empty();
+        let needs_extra = has_content
+            || node.key.is_some()
+            || !binds.is_empty()
+            || !node.listeners.is_empty()
+            || node.reference.is_some()
+            || node.input.is_some();
         if needs_extra {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
             extra.binds = binds;
             extra.listeners = node.listeners;
         }
+        self.set_reference(e, node.reference);
+        if let Some(spec) = node.input {
+            let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
+            self.tree.need_extra(e).input = Some(Box::new(input));
+            self.tree.touch_input(e, true);
+        }
         e
+    }
+    fn set_reference(&mut self, e: u32, new: Option<ElementRef>) {
+        let Some(extra) = self.tree.extra_mut(e) else {
+            return;
+        };
+        let old = std::mem::replace(&mut extra.reference, new.clone());
+        let named = (e, self.tree.heads[e as usize].birth);
+        if let Some(old) = old {
+            old.leave(self.id, named);
+        }
+        if let Some(new) = new {
+            new.enter(self.id, named);
+        }
     }
     fn update(&mut self, e: u32, mut node: Node, has_content: bool) {
         let binds = self.first_binds(e, &mut node);
         self.tree.set_text(e, node.text.as_str());
         self.tree.set_style(e, &node.style);
-        let needs_extra = has_content || !binds.is_empty() || !node.listeners.is_empty();
+        let needs_extra = has_content
+            || !binds.is_empty()
+            || !node.listeners.is_empty()
+            || node.reference.is_some();
         if needs_extra || self.tree.extra(e).is_some() {
             let extra = self.tree.need_extra(e);
             extra.binds = binds;
             extra.listeners = node.listeners;
+        }
+        self.set_reference(e, node.reference);
+        if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
+            input.spec = *spec;
         }
     }
 
@@ -471,6 +555,7 @@ impl Window {
             Content::Build(fill) => What::Build(fill),
             Content::Part(fill) => What::Part(fill),
             Content::Sized(fill) => What::Sized(fill),
+            Content::Popup(spec) => What::Popup(spec),
             Content::Each(nodes, rows) => {
                 // The rows go through the scope, because their removal needs it.
                 extra.scope = old;
@@ -480,15 +565,8 @@ impl Window {
         };
         let keep = known && matches!(what, What::Build(_)) && !self.rebuilding;
         let is_sized = matches!(what, What::Sized(_));
-        let mut scope = old.unwrap_or_else(|| {
-            Box::new(Scope {
-                birth: 0,
-                what: What::Part(Rc::new(|_| ())),
-                states: Vec::new(),
-                variant: 0,
-                site,
-            })
-        });
+        let mut scope =
+            old.unwrap_or_else(|| Box::new(Scope::new(What::Part(Rc::new(|_| ())), site)));
         scope.what = what;
         let laid_out = !self.tree.geometry[e as usize].limit[0].is_nan();
         self.tree.need_extra(e).scope = Some(scope);
@@ -500,6 +578,11 @@ impl Window {
     /// Runs content and changes the elements. After a panic, the old elements stay.
     pub(crate) fn run_scope(&mut self, e: u32) {
         let window = self.id;
+        let scope = self.tree.extra(e).and_then(|x| x.scope.as_ref());
+        if scope.is_some_and(|s| matches!(s.what, What::Popup(_))) {
+            self.counts.parts += 1;
+            return self.run_popup(e);
+        }
         let Some(mut scope) = self.tree.extra_mut(e).and_then(|x| x.scope.take()) else {
             return;
         };
@@ -517,7 +600,7 @@ impl Window {
             follow::run(me, Follower::NOBODY, track, || match &scope.what {
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) => unreachable!("lists are synchronized"),
+                What::Each(_) | What::Popup(_) => unreachable!("they have functions of their own"),
             });
         }));
         if result.is_err() {
@@ -528,12 +611,16 @@ impl Window {
         let old_states = std::mem::replace(&mut scope.states, rec.states);
         let other = scope.variant != rec.variant;
         scope.variant = rec.variant;
+        let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());
         self.tree.need_extra(e).scope = Some(scope);
         if other {
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
         }
         self.apply(e, rec.nodes);
+        // What is inside appears first.
+        self.tree.queue_hooks(&old_hooks, &rec.hooks, true);
+        self.tree.queue_hooks(&rec.hooks, &old_hooks, false);
         drop(old_states);
     }
     /// Runs content after the size it depends on changed.
@@ -625,10 +712,7 @@ impl Window {
         follow::run(each.me, Follower::NOBODY, Track::Again, || rows.len());
         self.tree.need_extra(e).scope = Some(Box::new(Scope {
             birth,
-            what: What::Each(each),
-            states: Vec::new(),
-            variant: 0,
-            site: Site::here(),
+            ..Scope::new(What::Each(each), Site::here())
         }));
         self.sync_list(e, false);
     }
@@ -854,13 +938,7 @@ impl Window {
                 match &mut extra.scope {
                     Some(scope) => scope.what = what,
                     None => {
-                        extra.scope = Some(Box::new(Scope {
-                            birth: 0,
-                            what,
-                            states: Vec::new(),
-                            variant: 0,
-                            site,
-                        }));
+                        extra.scope = Some(Box::new(Scope::new(what, site)));
                     }
                 }
                 self.run_scope(part);

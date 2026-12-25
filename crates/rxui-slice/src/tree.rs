@@ -1,13 +1,18 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
     each::Each,
+    edit::Input,
     follow::{Follower, new_birth},
+    input::Named,
     paint::Scene,
-    record::{Listener, Run, Site, State},
+    popup::{Popup, PopupSpec},
+    record::{Hook, Listener, Run, Site, State},
+    refs::ElementRef,
     scene::Paint,
     style::{Length, Style, Styles},
     words::Words,
 };
+use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
@@ -19,7 +24,11 @@ pub(crate) enum Kind {
     Stack,
     Label,
     Button,
+    /// Text in one line that can be edited.
+    Input,
     Spacer,
+    /// The current picture of a stream.
+    Video,
     Scroll,
     /// A canvas that is scaled.
     Fit,
@@ -27,6 +36,10 @@ pub(crate) enum Kind {
     Sized,
     /// Rows in and near the visible area.
     List,
+    /// What is above everything else, a tree of its own.
+    Layer,
+    /// Children below each other, next to an anchor.
+    Popup,
     /// The children count as children of its parent.
     Group,
 }
@@ -42,15 +55,24 @@ impl Kind {
                 style.look.hover_background = Paint::rgba(76, 76, 84, 255);
                 style.look.pressed_background = Paint::rgba(48, 48, 54, 255);
             }
+            Self::Input => {
+                style.layout.padding = [6., 4., 6., 4.];
+                style.look.radius = 4.;
+                style.look.border = 1.;
+                style.look.border_color = Paint::rgba(90, 90, 98, 255);
+                style.look.background = Paint::rgba(28, 28, 32, 255);
+            }
             // A spacer only takes room along its row or column.
-            Self::Spacer | Self::Fit | Self::Sized | Self::List => style.layout.size = fill,
+            Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List => {
+                style.layout.size = fill
+            }
             _ => {}
         }
         style
     }
     /// Whether the children are in a space of their own.
     pub fn has_space(self) -> bool {
-        matches!(self, Self::Scroll | Self::Fit | Self::List)
+        matches!(self, Self::Scroll | Self::Fit | Self::List | Self::Input)
     }
     pub fn scrolls(self) -> bool {
         matches!(self, Self::Scroll | Self::List)
@@ -77,6 +99,8 @@ pub(crate) mod flag {
     pub const WRITTEN: u16 = 1 << 7;
     pub const HOVER: u16 = 1 << 8;
     pub const PRESSED: u16 = 1 << 9;
+    /// It got the keyboard focus from a key.
+    pub const FOCUS: u16 = 1 << 10;
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +156,7 @@ pub(crate) enum What {
     Build(crate::record::Fill),
     Part(crate::record::Fill),
     Sized(crate::record::SizedFill),
+    Popup(Rc<PopupSpec>),
     Each(Box<Each>),
 }
 /// Content of an element that runs again.
@@ -139,12 +164,22 @@ pub(crate) struct Scope {
     pub birth: u32,
     pub what: What,
     pub states: Vec<State>,
+    pub hooks: Vec<Hook>,
     pub variant: u64,
-    #[cfg_attr(
-        not(debug_assertions),
-        expect(dead_code, reason = "only the check in debug builds reads it")
-    )]
     pub site: Site,
+}
+impl Scope {
+    /// Content that has not run yet.
+    pub fn new(what: What, site: Site) -> Self {
+        Self {
+            birth: 0,
+            what,
+            states: Vec::new(),
+            hooks: Vec::new(),
+            variant: 0,
+            site,
+        }
+    }
 }
 /// What only some elements have.
 pub(crate) struct Extra {
@@ -152,6 +187,8 @@ pub(crate) struct Extra {
     pub binds: Vec<ViewBind>,
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
+    pub reference: Option<ElementRef>,
+    pub input: Option<Box<Input>>,
     /// The record, for the first level of elements of a row.
     pub record: u32,
     /// Space of the element and its content, or [`NONE`].
@@ -169,6 +206,8 @@ impl Extra {
         binds: Vec::new(),
         listeners: Vec::new(),
         scope: None,
+        reference: None,
+        input: None,
         record: NONE,
         group_space: NONE,
         content_space: NONE,
@@ -179,6 +218,8 @@ impl Extra {
 }
 
 pub(crate) struct Tree {
+    /// Number of the window.
+    pub window: u16,
     pub links: Vec<Link>,
     pub heads: Vec<Head>,
     pub geometry: Vec<Geometry>,
@@ -193,15 +234,26 @@ pub(crate) struct Tree {
     pub probing: bool,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
+    /// Inputs whose text, caret or size changed.
+    pub inputs: Vec<u32>,
     pub scene: Scene,
+    /// Functions to call because something appeared or left, in this order.
+    pub hooks: Vec<Rc<dyn Fn()>>,
+    /// In the order in which they opened.
+    pub popups: Vec<Popup>,
+    /// What had the focus before a popup that closed.
+    pub focus_back: Option<Named>,
     pub laid_out: u32,
     pub shaped: u32,
 }
 /// The element that contains everything.
 pub(crate) const ROOT: u32 = 0;
+/// The root of the popups.
+pub(crate) const LAYER: u32 = 1;
 impl Tree {
-    pub fn new() -> Self {
+    pub fn new(window: u16) -> Self {
         let mut tree = Self {
+            window,
             links: Vec::new(),
             heads: Vec::new(),
             geometry: Vec::new(),
@@ -214,14 +266,20 @@ impl Tree {
             layout_queue: Vec::new(),
             probing: false,
             resized: Vec::new(),
+            inputs: Vec::new(),
             scene: Scene::default(),
+            hooks: Vec::new(),
+            popups: Vec::new(),
+            focus_back: None,
             laid_out: 0,
             shaped: 0,
         };
         let mut style = Style::DEFAULT;
         style.layout.size = [Length::new(Length::FILL, 1.); 2];
         let style = tree.styles.add(&style);
+        tree.styles.retain(style, 1);
         tree.create(Kind::Column, style, Words::EMPTY);
+        tree.create(Kind::Layer, style, Words::EMPTY);
         tree
     }
 
@@ -352,11 +410,33 @@ impl Tree {
             self.free_extras.push(head.extra);
             self.scene.free_space(extra.group_space);
             self.scene.free_space(extra.content_space);
-            if let Some(scope) = &extra.scope
-                && let What::Each(each) = &scope.what
-            {
-                self.drop_template(each);
+            if let Some(reference) = &extra.reference {
+                reference.leave(self.window, (e, head.birth));
             }
+            if let Some(scope) = &extra.scope {
+                self.queue_hooks(&scope.hooks, &[], true);
+                match &scope.what {
+                    What::Each(each) => self.drop_template(each),
+                    What::Popup(_) => self.remove_popup(e),
+                    _ => {}
+                }
+            }
+        }
+    }
+    /// Queues hooks of one kind whose owner is not in `others`.
+    pub fn queue_hooks(&mut self, hooks: &[Hook], others: &[Hook], leaves: bool) {
+        let some = hooks
+            .iter()
+            .filter(|h| h.leaves == leaves && !others.iter().any(|other| other.owner == h.owner));
+        self.hooks.extend(some.map(|h| h.call.clone()));
+    }
+    /// Queues what has to run because the whole window goes.
+    pub fn queue_all_leaving(&mut self) {
+        let scopes = self.extras.iter().filter_map(|x| x.scope.as_ref());
+        let hooks = scopes.flat_map(|s| &s.hooks).filter(|h| h.leaves);
+        self.hooks.extend(hooks.map(|h| h.call.clone()));
+        for reference in self.extras.iter().filter_map(|x| x.reference.as_ref()) {
+            reference.leave_window(self.window);
         }
     }
     /// Gives back what a list holds beside its rows.
@@ -488,11 +568,13 @@ impl Tree {
     }
     fn depth(&self, mut e: u32) -> usize {
         let mut depth = 0;
-        while e != ROOT {
+        loop {
             e = self.links[e as usize].parent;
+            if e == NONE {
+                return depth;
+            }
             depth += 1;
         }
-        depth
     }
     pub fn depth_of(&self, e: u32) -> usize {
         self.depth(e)
@@ -545,11 +627,14 @@ impl Tree {
     }
 
     pub fn set_text(&mut self, e: u32, text: &str) {
-        let old = &mut self.texts[e as usize];
+        let old = &self.texts[e as usize];
         if old.as_bytes() == text.as_bytes() {
             return;
         }
-        *old = Words::new(text);
+        if self.heads[e as usize].kind == Kind::Input {
+            self.move_carets(e, text);
+        }
+        self.texts[e as usize] = Words::new(text);
         self.mark_paint(e);
         if self.has(e, flag::STEADY) {
             return;
@@ -574,6 +659,7 @@ impl Tree {
         if before.layout != style.layout {
             self.mark_layout_with_parent(e);
             self.mark_paint(e);
+            self.touch_input(e, true);
         }
         if before.look != style.look {
             let (a, b) = (&before.look, &style.look);

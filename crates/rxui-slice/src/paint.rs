@@ -5,10 +5,10 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
-    scene::{Instance, Kind as Shape, Paint, Space, Write},
+    scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
     style::Length,
     text::{Fit, Glyph, TextEngine},
-    tree::{Kind, NONE, ROOT, Room, Tree, flag},
+    tree::{Kind, LAYER, NONE, ROOT, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -73,6 +73,13 @@ struct Spot {
     raster: f32,
 }
 
+/// A video in the scene. An instance that draws nothing keeps its place in the order.
+struct Video {
+    element: u32,
+    /// Number of that instance among those of the element.
+    slot: u32,
+    draw: Draw,
+}
 /// What the backend has, without the instances themselves.
 #[derive(Default)]
 pub(crate) struct Scene {
@@ -97,6 +104,10 @@ pub(crate) struct Scene {
     /// The table differs from the one that was read last.
     pub send_spaces: bool,
     pub rewrite: bool,
+    /// Elements that show a video.
+    videos: Vec<Video>,
+    /// An input whose caret became visible or hidden, if nothing else changed there.
+    pub blinking: Option<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
     glyphs: Vec<Glyph>,
@@ -322,15 +333,15 @@ impl Tree {
         }
     }
     /// Where an element is without its own group space: the space, and its place there.
-    fn outer(&self, mut e: u32) -> (u32, [f32; 2]) {
+    fn outer(&self, e: u32) -> (u32, [f32; 2]) {
+        let place = self.geometry[e as usize].place;
+        let (space, at) = self.content_of(self.links[e as usize].parent);
+        (space, [at[0] + place[0], at[1] + place[1]])
+    }
+    /// Where the content of an element starts: the space, and the place there.
+    fn content_of(&self, mut e: u32) -> (u32, [f32; 2]) {
         let mut at = [0.; 2];
-        loop {
-            let place = self.geometry[e as usize].place;
-            at = [at[0] + place[0], at[1] + place[1]];
-            e = self.links[e as usize].parent;
-            if e == NONE {
-                return (0, at);
-            }
+        while e != NONE {
             let [group, content] = self.spaces_of(e);
             if content != NONE {
                 return (content, at);
@@ -338,11 +349,16 @@ impl Tree {
             if group != NONE {
                 return (group, at);
             }
+            let place = self.geometry[e as usize].place;
+            at = [at[0] + place[0], at[1] + place[1]];
+            e = self.links[e as usize].parent;
         }
+        (0, at)
     }
-    /// Where a queued element is. None if a parent is not in the scene, or is written anyway.
-    fn spot(&self, e: u32) -> Option<Spot> {
-        let mut parent = self.links[e as usize].parent;
+    /// Where the content of an element is. None if the element is not in the scene, or is
+    /// written anyway.
+    fn content_spot(&self, e: u32) -> Option<Spot> {
+        let mut parent = e;
         while parent != NONE {
             let head = &self.heads[parent as usize];
             let shown = head.kind == Kind::Group || head.flags & flag::WRITTEN != 0;
@@ -351,11 +367,7 @@ impl Tree {
             }
             parent = self.links[parent as usize].parent;
         }
-        let group = self.spaces_of(e)[0];
-        if group != NONE {
-            return Some(self.start_of(group));
-        }
-        let (space, at) = self.outer(e);
+        let (space, at) = self.content_of(e);
         Some(Spot {
             at,
             ..self.start_of(space)
@@ -453,14 +465,28 @@ impl Tree {
                     ],
                 };
                 self.set_space(space, new, window, &mut changed);
+            } else if kind == Kind::Input {
+                let layout = &self.style(e).layout;
+                let scroll = self.input(e).map_or(0., |i| i.scroll);
+                let top = (size[1] - layout.line_height) / 2.;
+                // The caret can be directly at the edge.
+                let left = (layout.padding[0] - 2.).max(0.);
+                let right = size[0] - (layout.padding[2] - 2.).max(0.);
+                let from = base.offset[0] + (at[0] + left) * base.scale;
+                let to = base.offset[0] + (at[0] + right) * base.scale;
+                let new = Space {
+                    offset: snap(shift([layout.padding[0] - scroll, top])),
+                    clip: [
+                        clip[0].max(from),
+                        clip[1],
+                        clip[2].min(to).max(clip[0].max(from)),
+                        clip[3],
+                    ],
+                    ..base
+                };
+                self.set_space(space, new, window, &mut changed);
             } else if kind == Kind::Fit {
-                let canvas = self.style(e).layout.canvas;
-                let scale = [0, 1]
-                    .map(|a| size[a] / canvas[a])
-                    .into_iter()
-                    .fold(f32::INFINITY, f32::min);
-                let scale = if scale.is_finite() { scale.max(0.) } else { 0. };
-                let rest = [0, 1].map(|a| (size[a] - canvas[a] * scale) / 2.);
+                let (rest, scale) = self.canvas_place(e, size);
                 let new = Space {
                     offset: snap(shift(rest)),
                     scale: base.scale * scale,
@@ -480,6 +506,14 @@ impl Tree {
             }
         }
         changed
+    }
+    /// Where a scaled canvas starts in its element, and its scale.
+    pub(crate) fn canvas_place(&self, e: u32, size: [f32; 2]) -> ([f32; 2], f32) {
+        let canvas = self.style(e).layout.canvas;
+        let scale = (size[0] / canvas[0]).min(size[1] / canvas[1]);
+        let scale = if scale.is_finite() { scale.max(0.) } else { 0. };
+        let rest = [0, 1].map(|a| (size[a] - canvas[a] * scale) / 2.);
+        (rest, scale)
     }
     fn set_space(&mut self, space: u32, new: Space, window: Rect, changed: &mut Vec<(u32, Rect)>) {
         let raster = new.scale * self.scene.scale_factor;
@@ -508,6 +542,13 @@ impl Tree {
         self.drop_dead();
         self.scene.rewrite |= text.generation() != self.scene.generation;
         self.paint_until_stable(text);
+        if let Some(e) = self.scene.blinking.take()
+            && let Some((at, caret)) = self.blink(e)
+        {
+            self.scene.start_write(at);
+            self.scene.data.push(caret);
+            self.scene.finish_write(at + 1);
+        }
         self.scene.writes.retain(|w| !w.data.is_empty());
     }
     fn paint_until_stable(&mut self, text: &mut dyn TextEngine) {
@@ -545,6 +586,7 @@ impl Tree {
         (self.scene.end, self.scene.unused) = (0, 0);
         self.scene.start_write(0);
         self.write_tree(text, ROOT, self.start_of(0));
+        self.write_tree(text, LAYER, self.start_of(0));
         self.scene.finish_write(self.scene.end);
         self.scene.segments.clear();
         if self.scene.end > 0 {
@@ -578,6 +620,8 @@ impl Tree {
                 )
             });
         }
+        // Often many neighbours moved, and what is around them stays where it is.
+        let mut last = (NONE, None);
         for &e in &queue {
             let flags = self.heads[e as usize].flags;
             if flags & (flag::PAINT | flag::MOVED | flag::FRESH) == 0
@@ -585,7 +629,11 @@ impl Tree {
             {
                 continue;
             }
-            let Some(spot) = self.spot(e) else {
+            let parent = self.links[e as usize].parent;
+            if last.0 != parent || parent == NONE {
+                last = (parent, self.content_spot(parent));
+            }
+            let Some(spot) = last.1.map(|around| self.child_spot(e, around)) else {
                 // What is not in the scene is written when its parent enters.
                 self.heads[e as usize].flags &= !(flag::PAINT | flag::MOVED);
                 continue;
@@ -608,6 +656,34 @@ impl Tree {
         self.scene.queue = queue;
     }
 
+    /// The draw list: all segments, cut where a video is.
+    pub fn draws(&mut self, out: &mut Vec<Draw>) {
+        out.clear();
+        let heads = &self.heads;
+        self.scene.videos.retain(|v| {
+            let head = &heads[v.element as usize];
+            head.kind == Kind::Video && head.flags & flag::WRITTEN != 0
+        });
+        let place = |v: &Video| self.rooms[v.element as usize].at + v.slot;
+        for segment in &self.scene.segments {
+            let mut start = segment.start;
+            let inside = self
+                .scene
+                .videos
+                .iter()
+                .filter(|v| segment.contains(&place(v)));
+            let mut inside: Vec<_> = inside.collect();
+            inside.sort_unstable_by_key(|v| place(v));
+            for video in inside {
+                let at = place(video);
+                out.push(Draw::Instances(start..at));
+                out.push(video.draw.clone());
+                start = at + 1;
+            }
+            out.push(Draw::Instances(start..segment.end));
+        }
+        out.retain(|d| !matches!(d, Draw::Instances(range) if range.is_empty()));
+    }
     /// Whether an element, or something inside it, can be in the window.
     fn is_near(&self, e: u32, spot: Spot) -> bool {
         if self.heads[e as usize].kind == Kind::Group || self.has(e, flag::OVERFLOW) {
@@ -752,7 +828,11 @@ impl Tree {
         if group && self.spaces_of(e)[1] != NONE {
             return;
         }
-        self.refresh_children(text, e, spot, overlap(old, spot.window));
+        let same = overlap(old, spot.window);
+        self.refresh_children(text, e, spot, same);
+        if owner == NONE {
+            self.refresh_children(text, LAYER, spot, same);
+        }
     }
     fn refresh_children(&mut self, text: &mut dyn TextEngine, e: u32, inside: Spot, same: Rect) {
         let mut child = self.links[e as usize].first;
@@ -793,6 +873,9 @@ impl Tree {
                 }
                 sibling = self.links[sibling as usize].previous;
             }
+            if e == LAYER {
+                return self.last_end(ROOT);
+            }
             e = self.links[e as usize].parent;
             if e == NONE {
                 return None;
@@ -826,6 +909,7 @@ impl Tree {
         if head.kind == Kind::Group {
             return;
         }
+        let first = self.scene.data.len();
         let style = self.styles.get(head.style);
         let look = &style.look;
         let size = self.geometry[i].size;
@@ -843,7 +927,11 @@ impl Tree {
             }
             () => look.background,
         };
-        let has_border = look.border > 0. && look.border_color != Paint::NONE;
+        let (border, border_color) = match head.flags & flag::FOCUS != 0 {
+            true => (look.border.max(2.), look.focus_border),
+            false => (look.border, look.border_color),
+        };
+        let has_border = border > 0. && border_color != Paint::NONE;
         let has_shadow = look.shadow_color != Paint::NONE;
         if has_shadow || has_border || background != Paint::NONE {
             let [x, y] = spot.at.map(snap);
@@ -870,12 +958,44 @@ impl Tree {
             if has_border || background != Paint::NONE {
                 self.scene.data.push(Instance {
                     color: background,
-                    border_color: look.border_color,
-                    border: if has_border { look.border } else { 0. },
+                    border_color,
+                    border: if has_border { border } else { 0. },
                     space_kind: Instance::pack(spot.space, Shape::Box),
                     ..shape
                 });
             }
+        } else if look.changes != 0
+            || look.hover_background != Paint::NONE
+            || look.pressed_background != Paint::NONE
+            || self.is_focusable(e)
+        {
+            // An element that gets its box later would need a new room, which cuts the draw list.
+            self.scene.data.push(Instance::default());
+        }
+        if head.kind == Kind::Input {
+            return self.write_input(text, e, first);
+        }
+        if head.kind == Kind::Video {
+            let slot = (self.scene.data.len() - first) as u32;
+            let [x, y] = spot.at.map(snap);
+            let draw = Draw::Video {
+                video: VideoId(look.video),
+                rect: [
+                    x,
+                    y,
+                    snap(spot.at[0] + size[0]) - x,
+                    snap(spot.at[1] + size[1]) - y,
+                ],
+                space: spot.space,
+            };
+            self.scene.data.push(Instance::default());
+            self.scene.videos.retain(|v| v.element != e);
+            self.scene.videos.push(Video {
+                element: e,
+                slot,
+                draw,
+            });
+            return;
         }
         let words = &self.texts[i];
         if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {
@@ -931,8 +1051,24 @@ impl Tree {
                 child = tree.links[child as usize].next;
             }
         }
+        fn check(tree: &Tree, e: u32, spot: Spot) {
+            if tree.is_near(e, spot) {
+                let (kind, text) = (tree.heads[e as usize].kind, &tree.texts[e as usize]);
+                assert!(tree.has(e, flag::WRITTEN), "{kind:?} {text:?} is missing");
+                let inside = tree.inside(e, spot);
+                let mut child = tree.links[e as usize].first;
+                while child != NONE {
+                    check(tree, child, tree.child_spot(child, inside));
+                    child = tree.links[child as usize].next;
+                }
+            }
+        }
+        for root in [ROOT, LAYER] {
+            check(self, root, self.start_of(0));
+        }
         let mut rooms = Vec::new();
         collect(self, ROOT, &mut rooms);
+        collect(self, LAYER, &mut rooms);
         let mut last = (0, 0);
         for room in rooms.iter().filter(|r| r.capacity > 0) {
             let segments = &self.scene.segments;

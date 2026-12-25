@@ -109,6 +109,8 @@ pub(crate) struct Look {
     pub hover_background: Paint,
     pub pressed_background: Paint,
     pub shadow_color: Paint,
+    /// Color of the border with the keyboard focus.
+    pub focus_border: Paint,
     pub border: f32,
     pub radius: f32,
     /// Standard deviation of the shadow.
@@ -119,6 +121,13 @@ pub(crate) struct Look {
     pub grouped: u32,
     /// Content outside of the element is cut.
     pub clip: u32,
+    /// Whether it can have the keyboard focus: 0 if its kind can, 1 for yes and 2 for no.
+    pub focusable: u32,
+    /// The stream of a video.
+    pub video: u32,
+    /// The fill color or the border follows something, so a box keeps its place while it is
+    /// invisible.
+    pub changes: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -154,6 +163,7 @@ impl Style {
             hover_background: Paint::NONE,
             pressed_background: Paint::NONE,
             shadow_color: Paint::NONE,
+            focus_border: Paint::rgba(90, 150, 255, 255),
             border: 0.,
             radius: 0.,
             shadow: 0.,
@@ -161,6 +171,9 @@ impl Style {
             translate: [0.; 2],
             grouped: 0,
             clip: 0,
+            focusable: 0,
+            video: 0,
+            changes: 0,
         },
     };
 }
@@ -197,10 +210,12 @@ impl Hash for Key {
 struct WordHasher(u64);
 impl Hasher for WordHasher {
     fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word))
+        // Words of a fixed size are much faster than chunks whose last one can be shorter. A
+        // style has only fields of four bytes.
+        let (words, rest) = bytes.as_chunks::<4>();
+        debug_assert!(rest.is_empty());
+        for word in words {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(u32::from_le_bytes(*word)))
                 .wrapping_mul(0x517c_c1b7_2722_0a95);
         }
     }

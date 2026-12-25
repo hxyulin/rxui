@@ -4,8 +4,11 @@
 //! in the middle of a run leaves everything as it was.
 use crate::{
     each::RowSet,
+    edit::InputSpec,
     entity::Entity,
     input::{EventState, On},
+    popup::PopupSpec,
+    refs::ElementRef,
     scene::Paint,
     style::Style,
     tree::Kind,
@@ -101,6 +104,7 @@ pub(crate) enum Content {
     Build(Fill),
     Part(Fill),
     Sized(SizedFill),
+    Popup(Rc<PopupSpec>),
     Each(Rc<Vec<Node>>, Rc<dyn RowSet>),
     /// Number of the part in the [`RowSet`].
     Row(u16),
@@ -117,6 +121,8 @@ pub(crate) struct Node {
     pub binds: Vec<(Bound, Site)>,
     pub listeners: Vec<Listener>,
     pub content: Option<Content>,
+    pub reference: Option<ElementRef>,
+    pub input: Option<Box<InputSpec>>,
     pub site: Site,
 }
 
@@ -125,6 +131,14 @@ pub(crate) struct State {
     key: (u32, u64, TypeId),
     value: Rc<dyn Any>,
 }
+/// Runs when something appears in a window, or leaves it.
+#[derive(Clone)]
+pub(crate) struct Hook {
+    /// ID of the view or the state of a control.
+    pub owner: u32,
+    pub leaves: bool,
+    pub call: Rc<dyn Fn()>,
+}
 /// Collects elements in the order of the calls, parents before their children.
 pub struct Recorder {
     pub(crate) nodes: Vec<Node>,
@@ -132,6 +146,7 @@ pub struct Recorder {
     /// States of the last run.
     old: Vec<State>,
     pub(crate) states: Vec<State>,
+    pub(crate) hooks: Vec<Hook>,
     pub(crate) window_size: Value<[f32; 2]>,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
@@ -143,6 +158,7 @@ impl Recorder {
             parent: NO_PARENT,
             old: states,
             states: Vec::new(),
+            hooks: Vec::new(),
             window_size,
             variant: 0,
         }
@@ -158,6 +174,8 @@ impl Recorder {
             binds: Vec::new(),
             listeners: Vec::new(),
             content: None,
+            reference: None,
+            input: None,
             site: Site::here(),
         });
         self.last()
@@ -286,6 +304,31 @@ impl IntoText for fmt::Arguments<'_> {
             Some(text) => text.text(),
             None => self.to_string().text(),
         }
+    }
+}
+/// The text of an input: a [`Value`] that it writes, or a text that only `on_change` changes.
+pub trait InputText {
+    #[doc(hidden)]
+    fn source(self) -> (TextSource, InputSpec);
+}
+impl InputText for &Value<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        let value = self.clone();
+        let spec = InputSpec {
+            write: Some(Rc::new(move |text| value.set(text.to_owned()))),
+            ..InputSpec::default()
+        };
+        (self.text(), spec)
+    }
+}
+impl InputText for &Derived<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        (self.text(), InputSpec::default())
+    }
+}
+impl InputText for Map<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        (self.text(), InputSpec::default())
     }
 }
 fn show(value: &impl fmt::Display, out: &mut Out) -> Setting {

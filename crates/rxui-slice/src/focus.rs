@@ -1,0 +1,305 @@
+//! Keys and the element that gets them.
+use crate::{
+    input::{Data, EventState, Named, On},
+    refs::{Request, take_requests},
+    tree::{Kind, NONE, ROOT, Tree, flag},
+    window::Window,
+};
+
+/// A key without the text that it writes, which comes with [`Window::text_committed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "the names say it")]
+pub enum Key {
+    /// The character that the key has without modifiers, in lower case.
+    Char(char),
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// Any other key.
+    Other,
+}
+/// Keys that are held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "the names say it")]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    /// Option on a Mac.
+    pub alt: bool,
+    /// Command on a Mac.
+    pub meta: bool,
+}
+impl Modifiers {
+    /// Whether the key for shortcuts is held: Command on a Mac, and Control elsewhere.
+    pub const fn command(self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.meta
+        } else {
+            self.control
+        }
+    }
+    /// Whether the caret moves by words: with Option on a Mac, and with Control elsewhere.
+    pub const fn word(self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.alt
+        } else {
+            self.control
+        }
+    }
+}
+/// A key was pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    /// The key.
+    pub key: Key,
+    /// Keys that are held with it.
+    pub modifiers: Modifiers,
+    /// The key is held, and this is not the first event.
+    pub repeat: bool,
+}
+impl From<Key> for KeyEvent {
+    fn from(key: Key) -> Self {
+        Self {
+            key,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        }
+    }
+}
+
+impl Tree {
+    /// Whether an element can get the focus.
+    pub(crate) fn is_focusable(&self, e: u32) -> bool {
+        match self.style(e).look.focusable {
+            0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
+            1 => true,
+            _ => false,
+        }
+    }
+    /// The next element that can get the focus, in the order of the tree. It starts again at the
+    /// end of `root`.
+    fn next_focus(&self, from: u32, root: u32, back: bool) -> Option<u32> {
+        let mut e = from;
+        loop {
+            e = match back {
+                false => self.after(e, root),
+                true => self.before(e, root),
+            };
+            if self.is_focusable(e) {
+                return Some(e);
+            }
+            if e == from {
+                return None;
+            }
+        }
+    }
+    fn after(&self, mut e: u32, root: u32) -> u32 {
+        let first = self.links[e as usize].first;
+        if first != NONE {
+            return first;
+        }
+        while e != root {
+            let link = &self.links[e as usize];
+            if link.next != NONE {
+                return link.next;
+            }
+            e = link.parent;
+        }
+        root
+    }
+    fn before(&self, e: u32, root: u32) -> u32 {
+        let mut last = match (e == root, self.links[e as usize].previous) {
+            (true, _) => root,
+            (_, NONE) => return self.links[e as usize].parent,
+            (_, previous) => previous,
+        };
+        while self.links[last as usize].last != NONE {
+            last = self.links[last as usize].last;
+        }
+        last
+    }
+    /// Scrolls the areas around an element, or around a row of a virtual list, until it is
+    /// visible. Returns whether anything moved.
+    fn reveal(&mut self, e: u32, row: Option<usize>) -> bool {
+        let g = self.geometry[e as usize];
+        let mut rect = [0., 0., g.size[0], g.size[1]];
+        let mut moved = false;
+        if let Some(row) = row {
+            let height = self.style(e).layout.row_height;
+            let top = (row as f64 * f64::from(height)) as f32;
+            rect = [0., top, 0., height];
+            moved |= self.reveal_in(e, &mut rect);
+        }
+        let mut child = e;
+        loop {
+            let place = self.geometry[child as usize].place;
+            (rect[0], rect[1]) = (rect[0] + place[0], rect[1] + place[1]);
+            child = self.links[child as usize].parent;
+            if child == NONE {
+                return moved;
+            }
+            if self.heads[child as usize].kind.scrolls() {
+                moved |= self.reveal_in(child, &mut rect);
+            }
+        }
+    }
+    /// Scrolls one area. Afterwards `rect` is relative to the area instead of its content.
+    fn reveal_in(&mut self, area: u32, rect: &mut [f32; 4]) -> bool {
+        let size = self.geometry[area as usize].size;
+        let old = self.extra(area).map_or([0.; 2], |x| x.scroll);
+        let by = [0, 1].map(|a| {
+            let end = rect[a] + rect[a + 2] - size[a];
+            // The start wins if the element is larger than the area.
+            old[a].max(end).min(rect[a]) - old[a]
+        });
+        let moved = self.scroll_by(area, by);
+        let now = self.extra(area).map_or([0.; 2], |x| x.scroll);
+        (rect[0], rect[1]) = (rect[0] - now[0], rect[1] - now[1]);
+        moved
+    }
+}
+
+impl Window {
+    /// The element that gets keys.
+    pub(crate) fn focused(&self) -> Option<u32> {
+        let &(e, birth) = self.focus.first()?;
+        self.tree.is_live(e, birth).then_some(e)
+    }
+    /// Gives the focus to an element or to none, and tells all elements that contain only the
+    /// old or only the new one.
+    pub(crate) fn set_focus(&mut self, e: Option<u32>, by_key: bool) {
+        let new = e.map_or_else(Vec::new, |e| self.tree.path(e));
+        if let Some(&named) = new.first()
+            && by_key
+        {
+            self.reveals.push((named, None));
+        }
+        if new == self.focus {
+            return;
+        }
+        let old = std::mem::replace(&mut self.focus, new.clone());
+        if let Some(&old) = old.first() {
+            self.tree.set_flag(old, flag::FOCUS, false);
+            if self.tree.is_live(old.0, old.1) {
+                self.focus_input(old.0, false);
+            }
+        }
+        if let Some(&new) = new.first() {
+            self.focus_input(new.0, true);
+            if by_key || self.tree.input(new.0).is_some() {
+                self.tree.set_flag(new, flag::FOCUS, true);
+            }
+        }
+        self.tell_difference(&old, &new, On::Focus);
+    }
+    /// Takes the focus from an element that is gone. After a popup closed, the focus goes back.
+    pub(crate) fn check_focus(&mut self) {
+        let back = self.tree.focus_back.take();
+        if !self.focus.is_empty() && self.focused().is_none() {
+            let back = back.filter(|&(e, birth)| self.tree.is_live(e, birth));
+            self.set_focus(back.map(|e| e.0), false);
+        }
+    }
+    fn move_focus(&mut self, back: bool) -> bool {
+        let from = self.focused().unwrap_or(ROOT);
+        // In a popup, it stays there.
+        let root = self.tree.popup_around(from).unwrap_or(ROOT);
+        let next = self.tree.next_focus(from, root, back);
+        if next.is_some() {
+            self.set_focus(next, true);
+        }
+        next.is_some()
+    }
+    /// Does what listeners asked for with [`crate::Cx`].
+    pub(crate) fn run_requests(&mut self) {
+        // A listener for the focus can ask for the focus again.
+        for _ in 0..8 {
+            let requests = take_requests(self.id);
+            if requests.is_empty() {
+                return;
+            }
+            for request in requests {
+                match request {
+                    Request::Focus((e, birth)) if self.tree.is_live(e, birth) => {
+                        self.set_focus(Some(e), true);
+                    }
+                    Request::Focus(_) => {}
+                    Request::Blur => self.set_focus(None, false),
+                    Request::Reveal(e, row) => self.reveals.push((e, row)),
+                }
+            }
+        }
+        log::warn!("listeners for the focus move it again and again");
+    }
+    /// Scrolls to what should be visible. It needs a finished layout. Returns whether anything
+    /// moved.
+    pub(crate) fn run_reveals(&mut self) -> bool {
+        let mut moved = false;
+        for ((e, birth), row) in std::mem::take(&mut self.reveals) {
+            moved |= self.tree.is_live(e, birth) && self.tree.reveal(e, row);
+        }
+        moved
+    }
+    /// A key was pressed. The focused element gets it first, and then the ones around it.
+    ///
+    /// Returns whether something used the key. If not, and if the key writes a text, the caller
+    /// passes that to [`Self::text_committed`]. While an input method composes, the caller does
+    /// not pass the keys that the input method uses.
+    pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
+        let event = event.into();
+        self.check_focus();
+        let path = self.focus.clone();
+        let state = EventState::new(Data::Key(event));
+        self.dispatch(&path, On::Key, &state);
+        if state.prevented.get() {
+            return true;
+        }
+        let KeyEvent { key, modifiers, .. } = event;
+        let focused = self.focused();
+        if let Some(e) = focused
+            && self.tree.heads[e as usize].kind == Kind::Button
+            && matches!(key, Key::Enter | Key::Char(' '))
+            && modifiers == Modifiers::default()
+        {
+            let path = self.focus.clone();
+            self.dispatch(&path, On::Click, &EventState::new(Data::None));
+            return true;
+        }
+        if self.input_key(event) {
+            return true;
+        }
+        match key {
+            Key::Escape => self.close_popup(),
+            Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
+            _ => false,
+        }
+    }
+    /// Gives the focus to the closest element of a path that can have it. A press in a popup
+    /// takes it only if something there can have it.
+    pub(crate) fn focus_by_pointer(&mut self, path: &[Named]) {
+        let mut target = None;
+        for &(e, birth) in path {
+            if !self.tree.is_live(e, birth) {
+                continue;
+            }
+            if self.tree.is_focusable(e) {
+                target = Some(e);
+                break;
+            }
+            if self.tree.heads[e as usize].kind == Kind::Popup {
+                return;
+            }
+        }
+        self.set_focus(target, false);
+    }
+}

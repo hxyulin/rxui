@@ -1,5 +1,5 @@
 use super::Test;
-use crate::{Align, Justify, Ui, Value, View, tree::Kind};
+use crate::{Align, Justify, Surface, Ui, Value, View, tree::Kind};
 
 /// A view made of a function, for layouts without state.
 struct Plain(fn(&mut Ui<'_, Plain>));
@@ -172,6 +172,92 @@ fn a_menu_is_as_wide_as_its_widest_item() {
     );
 }
 #[test]
+fn children_that_fill_take_the_size_that_the_others_decide() {
+    // The smallest size also counts for children that all fill.
+    check(
+        |ui| {
+            ui.column().min_width(50.).padding(5.).show(|ui| {
+                ui.label("a").fill_width();
+                ui.block().fill_width().height(5.);
+                ui.stack().fill_width().show(|ui| {
+                    ui.label("b").align_self(Align::End, Align::Start);
+                });
+            });
+        },
+        &[("a", [5., 5., 40., 20.]), ("b", [38., 30., 7., 20.])],
+    );
+    check(
+        |ui| {
+            ui.stack().min_width(50.).min_height(40.).show(|ui| {
+                ui.label("a").fill_width().fill_height();
+            });
+        },
+        &[("a", [0., 0., 50., 40.])],
+    );
+    // A menu whose items fit their text, with a separator and a note that wraps.
+    check(
+        |ui| {
+            ui.column().padding(4.).show(|ui| {
+                ui.label("Open");
+                ui.block().fill_width().height(1.);
+                ui.label("Save as");
+                ui.label("wraps here").fill_width().wrap();
+            });
+            // A badge with a background, and a line that fills one axis.
+            ui.stack().padding(2.).show(|ui| {
+                ui.label("|").fill_width().fill_height();
+                ui.label("badge").margin(3.);
+                ui.label("_").fill_width().height(5.);
+            });
+        },
+        &[
+            ("Open", [4., 4., 28., 20.]),
+            ("Save as", [4., 25., 49., 20.]),
+            ("wraps here", [4., 45., 49., 40.]),
+            ("|", [2., 91., 41., 26.]),
+            ("badge", [5., 94., 35., 20.]),
+            ("_", [2., 91., 41., 5.]),
+        ],
+    );
+}
+#[test]
+fn a_row_that_fits_is_not_wider_than_its_content() {
+    check(
+        |ui| {
+            ui.row().show(|ui| {
+                ui.label("name").fill_width();
+                ui.label("|").fill_height();
+                ui.label("high").height(50.);
+            });
+            // A minimum gives room to share, and a small limit takes it.
+            ui.row().min_width(100.).show(|ui| {
+                ui.label("a").fill_width();
+                ui.label("bb");
+            });
+            ui.row().max_width(30.).show(|ui| {
+                ui.label("cccccc").fill_width();
+                ui.label("dd");
+            });
+            // The text that shares the row decides its height, and the line takes it.
+            ui.row().width(35.).show(|ui| {
+                ui.label("l").fill_height();
+                ui.label("eeeeeeee").fill_width().wrap();
+            });
+        },
+        &[
+            ("name", [0., 0., 28., 20.]),
+            ("|", [28., 0., 7., 50.]),
+            ("high", [35., 0., 28., 50.]),
+            ("a", [0., 50., 86., 20.]),
+            ("bb", [86., 50., 14., 20.]),
+            ("cccccc", [0., 70., 16., 20.]),
+            ("dd", [16., 70., 14., 20.]),
+            ("l", [0., 90., 7., 40.]),
+            ("eeeeeeee", [7., 90., 28., 40.]),
+        ],
+    );
+}
+#[test]
 fn a_change_in_a_menu_reaches_all_items() {
     struct Menu(Value<String>);
     impl View for Menu {
@@ -314,6 +400,65 @@ fn a_size_that_depends_on_itself_ends() {
     };
     let frame = t.window.frame(&mut t.engine);
     assert_eq!(super::logged().len(), 1, "{frame:?}");
+}
+
+/// Containers of any size, with texts that change.
+struct Changing(Vec<Value<String>>, u64);
+impl View for Changing {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        fn size<K>(e: crate::Element<'_, Ui<'_, Changing>, K>, r: &mut Random) {
+            let e = match r.below(5) {
+                0 | 1 => e.fill_width(),
+                2 => e.width(60.),
+                3 => e.shrink(),
+                _ => e,
+            };
+            match r.below(4) {
+                0 | 1 => e.fill_height(),
+                2 => e.min_height(30.),
+                _ => e,
+            };
+        }
+        fn add(ui: &mut Ui<'_, Changing>, r: &mut Random, texts: &[Value<String>], depth: u32) {
+            for i in 0..1 + r.below(3) {
+                if depth == 0 || r.below(3) == 0 {
+                    let label = ui.label(&texts[(i + r.below(6)) as usize % texts.len()]);
+                    size(if r.below(2) == 0 { label.wrap() } else { label }, r);
+                    continue;
+                }
+                let kind = r.below(3);
+                // The sizes come first, so that each window draws the same numbers.
+                let mut inside = Random(r.0 ^ 77);
+                match kind {
+                    0 => size(ui.row(), r),
+                    1 => size(ui.column(), r),
+                    _ => size(ui.stack(), r),
+                }
+                let parent = ui.recorder().open();
+                add(ui, &mut inside, texts, depth - 1);
+                ui.recorder().close(parent);
+            }
+        }
+        add(ui, &mut Random(self.1), &self.0, 4);
+    }
+}
+#[test]
+fn a_changed_layout_is_that_of_a_new_window() {
+    for seed in 0..400 {
+        let r = &mut Random(seed + 9000);
+        let texts: Vec<_> = (0..4).map(|i| Value::new("x".repeat(i * 3))).collect();
+        let mut t = Test::new(Changing(texts.clone(), seed));
+        for step in 0..12 {
+            let text = "x".repeat(r.below(14) as usize);
+            texts[r.below(4) as usize].set(text);
+            t.frame();
+            let new = Test::of(&t.view, [400., 300.]);
+            let rects = |t: &Test<Changing>| -> Vec<_> {
+                t.elements().into_iter().map(|e| t.rect(e)).collect()
+            };
+            assert_eq!(rects(&t), rects(&new), "seed {seed}, step {step}");
+        }
+    }
 }
 
 mod taffy_agrees {

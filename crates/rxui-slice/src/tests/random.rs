@@ -4,13 +4,17 @@ use super::{
     layout::Random,
     lists::{Signal, signal},
 };
-use crate::{ListValue, Ui, Value, View, derive_list, scene::Paint};
+use crate::{
+    Key, ListValue, Place, Ui, Value, View, derive_list,
+    scene::{Paint, VideoId},
+};
 use std::fmt::Write;
 
 struct Everything {
     signals: ListValue<Signal>,
     filter: Value<usize>,
     open: Value<bool>,
+    popup: Value<bool>,
     width: Value<f32>,
     fade: Value<f32>,
     title: Value<String>,
@@ -78,6 +82,26 @@ impl View for Everything {
                     });
                 });
             });
+            ui.row().gap(3.).show(|ui| {
+                ui.text_input(&self.title).width(70.);
+                ui.video(VideoId(1)).width(&self.width).height(20.);
+                ui.when(&self.open, |_, ui| {
+                    ui.video(VideoId(2)).width(9.).height(9.);
+                });
+                let place = Place {
+                    gap: 1.,
+                    match_width: true,
+                    ..Place::default()
+                };
+                ui.popup(&self.popup, place, |this, ui| {
+                    ui.each(&this.signals, |ui| {
+                        ui.text(|_, s, out| out.push(&s.name));
+                    });
+                    ui.label(&this.width).background(Paint::theme(6));
+                    ui.text_input(&this.title);
+                    ui.video(VideoId(3)).height(5.);
+                });
+            });
             ui.label("last");
         });
     }
@@ -88,6 +112,7 @@ fn everything(r: &mut Random) -> Test<Everything> {
         signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
         filter: Value::new(0),
         open: Value::new(false),
+        popup: Value::new(false),
         width: Value::new(30.),
         fade: Value::new(0.5),
         title: Value::new("title".to_owned()),
@@ -105,7 +130,7 @@ fn a_changed_window_looks_like_a_new_one() {
         for step in 0..60 {
             let mut done = String::new();
             for _ in 0..=r.below(4) {
-                let what = r.below(12);
+                let what = r.below(13);
                 write!(done, " {what}").unwrap();
                 t.view.update(|v, cx| {
                     let n = v.signals.len() as u32;
@@ -130,6 +155,7 @@ fn a_changed_window_looks_like_a_new_one() {
                         7 => v.open.update(|o| *o = !*o),
                         8 => v.width.set(r.below(200) as f32),
                         9 => v.fade.set(r.below(5) as f32 / 4.),
+                        12 => v.popup.update(|o| *o = !*o),
                         10 => v.title.set("t".repeat(r.below(40) as usize)),
                         11 => {
                             v.plain = r.below(9) as usize;
@@ -165,7 +191,16 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                 .peek(|v| v.signals.push(signal("many", f64::from(i))));
         }
         for step in 0..80 {
-            match r.below(6) {
+            match r.below(7) {
+                5 => {
+                    // Keys go to buttons, inputs and the popup.
+                    let keys = [Key::Tab, Key::Tab, Key::Left, Key::Backspace, Key::Escape];
+                    t.window.key_pressed(keys[r.below(5) as usize]);
+                    t.window.text_committed(["a", "bc "][r.below(2) as usize]);
+                    if r.below(3) == 0 {
+                        t.view.peek(|v| v.popup.set(true));
+                    }
+                }
                 0 => {
                     let size = [100. + r.below(400) as f32, 100. + r.below(700) as f32];
                     t.window.resize(size, 1. + r.below(2) as f32);
