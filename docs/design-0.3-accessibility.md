@@ -1,6 +1,7 @@
 # Accessibility in RXUI 0.3
 
-Status: proposal, before the prototype in `crates/rxui-slice`.
+Status: built and tested in `crates/rxui-slice`, with the limits [below](#limits). The code is in
+`src/access.rs` and `src/access/`, and that of the host in `src/host/access.rs`.
 
 This page completes two sentences of the [design](design-0.3.md): roles and names are in the
 template, and the tree for assistive technology is made on first use and then updated from its queue.
@@ -40,7 +41,9 @@ functions. Functions are for what changes, such as whether a row is selected.
 
 These functions do not run when the element is created. The first tree runs them, and they then follow
 what they read, like a binding. A change puts the element into the queue. After assistive technology
-goes away, they follow nothing.
+goes away, nobody runs them again.
+
+The records are in a table beside the elements, so an element without one pays nothing.
 
 - **Rejected: results in the block of the row,** as the design said. Each row would pay for them, and
   each change would compute them although nobody reads them.
@@ -53,12 +56,13 @@ goes away, they follow nothing.
 | --- | --- | --- |
 | `label` | Label | Its text |
 | `button` | Button | Its text, and whether it is disabled |
-| Container with `on_click` | Button if it can have the focus, otherwise a group that can be pressed | The labels inside |
+| Container with `on_click` | Button if it can have the focus, otherwise a group that can be pressed | The labels inside, but not those in something else that can be pressed |
 | `text_input` | Text input | The label before it, or before the container that it is the first in. Text, caret, selection and placeholder |
 | `scroll` | Scroll area | Offset and range |
 | `list` | List, or list box if its rows have a selected state | Number of all rows |
 | Row of a `list` | List item, or option | The labels inside, and its position |
-| `popup` | Group | The name of its anchor. The anchor says that it has a popup and whether it is open |
+| `popup` | Group | The name of its anchor. The anchor says whether it is open, and can open and close it |
+| `text_input` before a `popup` | Combobox | As a text input, and the open popup that it controls |
 
 The application writes the rest: names of fields and icons without a label, roles of its own controls,
 and their state.
@@ -84,8 +88,15 @@ element gets a new one when its block is used for another row. So an ID never me
 RXUI finds the element of a request without a table. A request for an element that is gone does
 nothing.
 
-Some nodes are not elements. The content of a scroll area is a node of its own, so that scrolling
-changes one place and not that of each row. Their IDs have another mark in the highest bits.
+Some nodes are not elements. A scroll area has two more: one with the place of its content, and one
+with the list of its children. AccessKit sends a node only as a whole. So scrolling sends one place, and
+neither the places of the rows nor the list of them. The IDs of such nodes have another mark in the
+highest bits.
+
+The ID of a text comes from the text itself. An old selection cannot hit a new text, and no counter
+is needed.
+
+An index has 29 bits in an ID. A window with more than 536 million elements stops the program.
 
 - **Rejected: IDs from the row and its place in the template.** They would survive the reuse of a
   block. But then something else has to remember a row without elements, with a text that nobody
@@ -102,17 +113,40 @@ These changes put an element into the queue:
 | Caret or selection | 1. The blinking caret is no change |
 | Focus | None. The update names the new focus |
 | Place or size | 1 for each element that moved in its parent |
-| Scrolling | 2: the offset, and the place of the content |
+| Scrolling | 2: the offset, and the place of the content. When a row becomes reachable or stops being it, 1 for that row |
 | A row appears or leaves | The content of the list, and the nodes of new rows |
 | Something a function read | 1 |
 
 A node in the queue is described again and compared with the last one. Only a difference is sent. So a
 change that has no meaning, such as a color, costs a comparison and only while accessibility is on.
 
-The host takes the update after the frame is on its way. So it does not delay the frame.
+The host takes the update after the frame is on its way. So it does not delay the frame. A window that
+nobody can see draws nothing, but a screen reader can still read it. While assistive technology is
+active, the core of such a window has frames that are not drawn.
 
 Relations are resolved last, because both ends have to exist. AccessKit stops the program if one end
 is missing.
+
+### The cost
+
+Thousands of instructions on an M-series Mac, from the example `core_cost` with the feature
+`accessibility`. The counter itself takes 6.5 of each number.
+
+| Work | Frame | Update | Nodes |
+| --- | --- | --- | --- |
+| Start with 400 labels | | 2150 | all |
+| 1 of 400 labels changes | 9.7 | 16.2 | 1 |
+| All 400 labels change | 636 | 2077 | 400 |
+| Start with a list of 10,000 rows | | 765 | all |
+| The list scrolls by 3 pixels | 13.6 | 41.5 | 2 |
+| The list scrolls by a page | 302 | 711 | 105 |
+
+Without assistive technology, the numbers of `core_cost` are at most 1.1 % higher than before, and a
+row still takes 454 to 466 bytes. One changed label takes 10.2, as before.
+
+A check in the function that decides whether a binding still exists made some frames 6 % slower. That
+function runs for each value that changed. So the functions for accessibility use the birth number of
+their element, and need no check of their own.
 
 ## Lists
 
@@ -128,15 +162,23 @@ position.
 | macOS | `AXARIASetSize` and `AXARIAPosInSet`, which browsers use | No. The macOS adapter leaves both out |
 | Browsers | `aria-setsize` and `aria-posinset` | The mirror of 0.2 writes them |
 
-**How do I get to a row that does not exist?** The list creates at least four rows beyond each edge. The
-filter of AccessKit shows the first row outside of the view, so a screen reader can go there. It then
-asks to make that row visible, which all three platforms have an action for. The list scrolls and
-creates the next rows. For larger steps, the list has actions to scroll by a page and to an offset.
+**How do I get to a row that does not exist?** While assistive technology is active, a list always has at
+least one row beyond each edge. The filter of AccessKit shows the first row outside of the view, so a
+screen reader can go there. It then asks to make that row visible, which all three platforms have an
+action for. The list scrolls and creates the next rows. For larger steps, the list has actions to scroll
+by a page and to an offset. A test walks through 10,000 rows and back in this way, with fewer than 60 rows
+at any time.
+
+AccessKit decides with each question which nodes it shows. Its adapter for Linux, however, makes an
+object only for a node in an update. A row that came into reach only by scrolling was in the list of
+children, but nobody could call it. So RXUI computes the same, and lets a row scroll into view
+only while it can be reached. The change of that action puts the row into the update.
 
 Windows also has `ItemContainer` and `VirtualizedItem`, with which a program can ask for any row and
 then for its creation. AccessKit does not offer them, and other platforms have nothing like it.
 
-**What if my row leaves the view?** It stays. A list keeps the row with the keyboard focus, and the row
+**What if my row leaves the view?** It stays. AccessKit leaves it out of the children while it is far
+away, but actions still reach it. A list keeps the row with the keyboard focus, and the row
 that assistive technology used last, wherever the list scrolls. GTK does this too: its lists track the
 items with the focus and the selection. So the block is not reused, the ID stays, and the text stays
 current. This is a small change in the core. It also repairs a mistake without assistive technology:
@@ -146,6 +188,8 @@ today, a field in a row loses the focus when the row scrolls away.
 
 - **Rejected: a node for each of the 10,000 rows without elements.** The names need the bindings of
   each row, so this creates the whole list. AccessKit has no nodes that are filled later.
+- **Rejected: a scroll area that does not say that it clips.** Then all rows that exist are reachable. But
+  a question for the node below the pointer finds invisible rows above other controls.
 - **Rejected: the first and the last row as extra nodes** for commands that go to the end. The filter of
   AccessKit hides rows that are not next to a visible one.
 
@@ -183,7 +227,8 @@ selection. An edit takes the same way as one from the keyboard, so `on_change` d
 ## Live regions
 
 `accessibility_live(Live::Polite)` on a label lets a screen reader say its text when it changes. Two
-changes in one frame are said once.
+changes in one frame are said once. It has to be on the element with the text: the adapters say the name
+of the node that changed, not of what is inside.
 
 ## Turning on and off
 
@@ -200,3 +245,40 @@ changes in one frame are said once.
 - Keep some rows of a list outside of the visible range.
 
 Nothing here needs a view to be built again.
+
+## Windows that share elements
+
+Elements can be in a store that several windows share, and move from one to another. This fits,
+but it is not connected yet:
+
+- An ID needs no change. Birth numbers are unique in a thread, so an ID also means one element in all
+  windows.
+- What the application wrote, and what its functions read last, belong to the element. Both tables
+  go into the store.
+- The queue, the nodes, the row in use and the adapter belong to a window. An entry in the queue for an
+  element that is not in the nodes of the window does nothing.
+- An element that enters a window is linked there. This notes its parent, which then
+  describes the element with everything inside. One that leaves is unlinked, which notes the old parent.
+  If another window took it, that note has to go to the window that it left, together with the room in
+  its scene.
+- A function follows its values with the queue of the movable around it, as a binding does.
+- A request has to ask whether its element is in this window, not only whether it is alive.
+- For a screen reader, the element disappears in one window and appears in another. No
+  platform can say that it moved. The focus says where it is.
+
+## Limits
+
+- No screen reader was used. The tests read the tree with the consumer of AccessKit, and on Linux
+  through AT-SPI in a headless compositor. The macOS side is only compiled.
+- On macOS, the number and the position of rows are missing until the adapter of AccessKit passes them
+  on.
+- The adapters for macOS and Linux do not pass on whether something is expanded.
+- After a dialog closes, the adapters say all live regions again that it hid, because
+  they were not visible.
+- A request to show an item of a drawn element shows the whole element.
+- An item of a drawn element has no items inside.
+- A new row at the start of a long `each` moves all rows after it, and each is a node in the update.
+- Nothing can be announced without an element that shows it.
+- Text from right to left, or with characters that the engine joins, has no places for
+  its characters.
+- The checks of debug builds do not look at functions for accessibility.
