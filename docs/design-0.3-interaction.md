@@ -104,14 +104,15 @@ ui.list(&self.messages, RowHeight::measured(40.), |ui| ...);            // 40 un
 | | One height | `by` | `measured` |
 | --- | ---: | ---: | ---: |
 | Bytes for each row | 0.5 | 4.8 | 8.8 |
-| Create | about 1,400 | 9,300 | 6,400 |
+| Create | 400 to 1,500 | 9,300 | 6,400 |
 | Scroll by 3 pixels | 17 | 21 | 22 |
 | Scroll by a page | 154 | 116 | 171 |
 | To the end and back | 163 | 188 | 418 |
 | Insert at the start | 397 | 487 | 632 |
 | Another width | 30 | 99 | 225 |
 
-The rows of `by` are higher on average, so a page has fewer of them. The heights are in blocks with sums.
+The first number for creating varies from run to run. The rows of `by` are higher on average, so a page has fewer
+of them. The heights are in blocks with sums.
 
 ### Staying at the end
 
