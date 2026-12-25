@@ -592,8 +592,24 @@ everything at 3840x2160 on the Intel chip, because four threads share the work.
 ### Windows without the GPU
 
 A host of the slice on macOS draws with Metal or with the CPU: `Host::new(engine, Graphics::Cpu)`.
-On the CPU it creates no Metal device. Whether this becomes the default is open, because the delay
-and the pacing in a visible window are not measured yet.
+On the CPU it creates no Metal device. The proposal is that `Auto` takes the CPU on macOS.
+
+This is a HUD in a visible window on an M3 Pro at 120 Hz, as medians of two runs of six seconds.
+Both looked the same to a person, also while resizing and scrolling:
+
+| | Video, CPU | Video, Metal | One label per refresh, CPU | One label per refresh, Metal |
+| --- | ---: | ---: | ---: | ---: |
+| Memory while drawing, MB | 78 | 190 | 73 | 177 |
+| CPU time per frame on all cores, ms | 1.50 | 2.73 | 1.14 | 1.76 |
+| UI thread per frame, ms | 0.24 | 0.58 | 0.35 | 0.15 |
+| Input until the frame is handed over, ms | 10.3 | 8.2 | 8.3 | 8.0 |
+| Frames per second | 65 | 68 | 119 | 120 |
+
+No picture was lost. CPU time includes the making of the video, but not the window server or the
+GPU, and energy is not measured. The first frame came after 135 to 154 ms with the CPU
+and 114 to 154 ms with Metal, so the CPU does not start faster here. This leaves out the first run
+of the program, which took 345 ms. A window that changes completely in each frame costs much more on the CPU, so such an application
+should ask for the GPU.
 
 - **Surfaces.** The CPU draws into two `IOSurface`s per window, and a third one if the window server
   still uses both. If none is free, the change waits for the next refresh. A hidden window keeps
