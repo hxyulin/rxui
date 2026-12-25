@@ -542,7 +542,21 @@ nothing about elements.
 | macOS 14 or newer | Metal | No wgpu in the program, compiled shaders in the package, and control over partial redraws and layers |
 | Linux, Windows, browsers | wgpu | One implementation without unsafe code. It meets the targets on Linux |
 
-The slice also has a trial backend on wgpu-hal. These are frames on Linux in which one of 400 labels
+An application says whether it wants the GPU, once at its start, for example with
+`App::new().rendering(Rendering::Gpu)`:
+
+| Choice | Meaning |
+| --- | --- |
+| `Auto` | The default. RXUI takes what suits the platform, which may be the CPU on macOS |
+| `Cpu` | Little memory and a fast start |
+| `Gpu` | For large windows that change completely in each frame |
+
+The choice belongs to the application and not to a window, because the driver keeps its memory once
+for the whole process. It is a wish: without a usable GPU, RXUI draws with the CPU. An application
+with its own GPU drawing in a window needs `Gpu`. `Auto` does not change the backend while the
+application runs. That can come later without a change of the API.
+
+The slice had a trial backend on wgpu-hal. These are frames on Linux in which one of 400 labels
 changes. Instructions count only the program, because the machines do not count the kernel. CPU time
 includes it.
 
