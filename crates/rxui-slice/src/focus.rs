@@ -257,7 +257,7 @@ impl Tree {
     }
     /// Scrolls one area. Afterwards `rect` is relative to the area instead of its content.
     fn reveal_in(&mut self, area: u32, rect: &mut [f32; 4]) -> bool {
-        let size = self.geometry[area as usize].size;
+        let size = self.view_of(area);
         let old = self.extra(area).map_or([0.; 2], |x| x.scroll);
         let by = [0, 1].map(|a| {
             let end = rect[a] + rect[a + 2] - size[a];

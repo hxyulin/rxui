@@ -260,8 +260,7 @@ impl Window {
         let Some(extra) = self.tree.extra(e) else {
             return;
         };
-        let size = self.tree.geometry[e as usize].size;
-        let range = [0, 1].map(|a| f64::from((extra.content_size[a] - size[a]).max(0.)));
+        let range = self.tree.most_scroll(e).map(f64::from);
         let scroll = extra.scroll.map(f64::from);
         if range[0] > 0. {
             node.set_scroll_x(scroll[0]);

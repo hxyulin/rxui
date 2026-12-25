@@ -12,6 +12,7 @@ use crate::{
     popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
+    scroll::AreaSpec,
     style::Style,
     tree::Kind,
     value::{Derived, Value},
@@ -219,6 +220,8 @@ pub(crate) struct Node {
     pub content: Option<Content>,
     pub references: Option<Box<References>>,
     pub input: Option<Box<InputSpec>>,
+    /// Only scroll areas and lists have it.
+    pub area: Option<Box<AreaSpec>>,
     pub access: Option<Rc<Access>>,
     pub site: Site,
 }
@@ -358,6 +361,7 @@ impl Recorder {
             content: None,
             references: None,
             input: None,
+            area: kind.scrolls().then(Box::default),
             access: None,
             site: Site::here(),
         });

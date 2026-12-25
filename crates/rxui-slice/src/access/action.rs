@@ -186,7 +186,7 @@ impl Window {
         if !self.tree.heads[e as usize].kind.scrolls() {
             return false;
         }
-        let size = self.tree.geometry[e as usize].size;
+        let size = self.tree.view_of(e);
         let step = |axis: usize| match data {
             Some(ActionData::ScrollUnit(ScrollUnit::Item)) => {
                 let row = self.tree.style(e).layout.row_height;

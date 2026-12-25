@@ -19,6 +19,7 @@
 extern crate self as rxui_slice;
 
 mod access;
+mod bars;
 mod binding;
 mod canvas;
 mod check;
@@ -45,6 +46,7 @@ mod react;
 mod record;
 mod refs;
 pub mod scene;
+mod scroll;
 mod selection;
 mod send;
 mod series;
@@ -60,6 +62,7 @@ mod tree;
 mod valid;
 mod value;
 mod view;
+mod wheel;
 #[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
 #[path = "host/web/mod.rs"]
 pub mod web;
@@ -82,6 +85,7 @@ pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_po
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot, Warning};
 pub use refs::ElementRef;
+pub use scroll::{ScrollAxes, ScrollBars, ScrollHandle};
 pub use selection::Selection;
 pub use send::{SendError, Sender};
 pub use series::Series;

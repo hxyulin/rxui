@@ -12,6 +12,7 @@ use crate::{
     record::{Fill, Hook, Listener, References, Run, Site, State},
     refs::ElementRef,
     scene::Paint,
+    scroll::Area,
     style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
@@ -250,6 +251,8 @@ pub(crate) struct Extra {
     pub content_size: [f32; 2],
     /// Number of all rows of a virtual list.
     pub rows: u32,
+    /// Only scroll areas and lists have it.
+    pub area: Option<Box<Area>>,
 }
 impl Extra {
     const EMPTY: Self = Self {
@@ -265,6 +268,7 @@ impl Extra {
         scroll: [0.; 2],
         content_size: [0.; 2],
         rows: 0,
+        area: None,
     };
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
         self.references.iter().flat_map(|r| &r.0)
@@ -300,6 +304,12 @@ pub(crate) struct Tree {
     pub resized: Vec<u32>,
     /// Scroll areas whose offset was too large within one of the limits of a layout.
     pub overscrolled: Vec<u32>,
+    /// Scroll areas whose offset, view or content changed since the last frame.
+    pub changed_areas: Vec<u32>,
+    /// Scroll areas that wait for their handle.
+    pub new_areas: Vec<Named>,
+    /// Scroll areas whose bars show for a while.
+    pub lit: Vec<Named>,
     /// Inputs whose text, caret or size changed.
     pub inputs: Vec<u32>,
     pub scene: Scene,
@@ -348,6 +358,9 @@ impl Tree {
             fitted: FxHashMap::default(),
             resized: Vec::new(),
             overscrolled: Vec::new(),
+            changed_areas: Vec::new(),
+            new_areas: Vec::new(),
+            lit: Vec::new(),
             inputs: Vec::new(),
             scene: Scene::default(),
             hooks: Vec::new(),
@@ -517,6 +530,9 @@ impl Tree {
             self.scene.table.free_space(extra.content_space);
             for reference in extra.references() {
                 reference.leave(self.window, (e, head.birth));
+            }
+            if let Some(area) = &extra.area {
+                self.leave_handle(area, head.birth);
             }
             if let Some(scope) = &extra.scope {
                 self.queue_hooks(self.window, &scope.hooks, &[], true);

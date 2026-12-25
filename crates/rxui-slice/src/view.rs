@@ -148,8 +148,10 @@ pub mod kinds {
         Input,
         /// A scroll area.
         Scroll,
-        /// An area whose size decides the content, or a list.
+        /// An area whose size decides the content.
         Area,
+        /// A list that scrolls.
+        List,
         /// A group without a place of its own.
         Group,
         /// Content next to an element, above everything else.
@@ -418,7 +420,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         list: impl ListSource<T>,
         row_height: f32,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
-    ) -> Element<'_, Self, kinds::Area> {
+    ) -> Element<'_, Self, kinds::List> {
         assert!(
             row_height > 0. && row_height.is_finite(),
             "the height of a row is positive, not {row_height}"

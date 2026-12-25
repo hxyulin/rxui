@@ -5,7 +5,7 @@ use crate::{
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
     focus::KeyCode,
-    follow::{self, ACCESS, CONDITION, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
+    follow::{self, ACCESS, CONDITION, Follower, Reads, SCOPE, SCROLL, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
     movable::Store,
@@ -241,6 +241,9 @@ impl Window {
             || !scene.queue.is_empty()
             || scene.rewrite
             || scene.blinking.is_some()
+            || !scene.bars.is_empty()
+            || !self.tree.new_areas.is_empty()
+            || self.tree.bars_end().is_some_and(|at| at <= crate::timer::now())
             || !self.tree.inputs.is_empty()
             || scene.moved
             || scene.table.is_stale
@@ -261,14 +264,22 @@ impl Window {
         self.run_hooks();
         self.run_requests();
         self.check_focus();
+        self.tree.end_bars();
+        // How many of the changed scroll areas have told their handles.
+        let mut told = 0;
         for round in 0.. {
+            self.take_handles();
             self.tree.run_layout(text);
             self.tree.place_popups(text);
             // Only marks are left.
             self.tree.run_layout(text);
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
-            if resized.is_empty() && !moved {
+            let changed = self.tree.changed_areas.len();
+            self.tree.publish_areas(told);
+            let is_followed = changed > told && follow::is_queued(self.id);
+            told = changed;
+            if resized.is_empty() && !moved && !is_followed {
                 break;
             }
             if round == MOST_ROUNDS {
@@ -280,7 +291,7 @@ impl Window {
                 self.run_sized(e);
             }
             self.home = self.id;
-            if !self.tree.arrived.is_empty() {
+            if is_followed || !self.tree.arrived.is_empty() {
                 self.flush();
             }
             self.close_disabled();
@@ -289,6 +300,7 @@ impl Window {
             self.check_focus();
         }
         resolve_waiting(self.id, true);
+        self.tree.settle_areas();
         let scene = &self.tree.scene;
         if scene.moved || scene.table.is_stale || !scene.queue.is_empty() {
             self.update_hover();
@@ -373,6 +385,7 @@ impl Window {
                     self.run_scope(f.element);
                 }
                 CONDITION => self.run_condition(f.element),
+                SCROLL => self.jump(f.element),
                 _ if self.tree.drawing(f.element).is_some() => {
                     self.tree.scene.grown.push(f.element);
                 }
@@ -645,6 +658,9 @@ impl Window {
         if let Some(access) = node.access {
             self.tree.access.written.insert(e, access);
         }
+        if let Some(spec) = node.area {
+            self.set_area(e, *spec);
+        }
         self.set_references(e, node.references);
         if let Some(spec) = node.input {
             let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
@@ -693,6 +709,9 @@ impl Window {
             && let Some(popup) = self.tree.popup_of(e)
         {
             self.tree.note(popup);
+        }
+        if let Some(spec) = node.area {
+            self.set_area(e, *spec);
         }
         self.set_references(e, node.references);
         if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
@@ -1014,6 +1033,7 @@ impl Window {
                 text: node.text.clone(),
                 needs_extra: content.is_some(),
                 content,
+                area: node.area.clone(),
             });
             for (_, site, _) in &node.binds {
                 template.binds.push(PartBind {
@@ -1036,6 +1056,7 @@ impl Window {
                 text: Words::EMPTY,
                 needs_extra: false,
                 content: None,
+                area: None,
             });
         }
         template
@@ -1150,7 +1171,7 @@ impl Window {
     /// The rows that should exist. It stays the same while the visible ones are in it.
     fn visible_rows(&self, e: u32, old: &Range<usize>, count: usize) -> Range<usize> {
         let height = self.tree.style(e).layout.row_height;
-        let view = self.tree.geometry[e as usize].size[1];
+        let view = self.tree.view_of(e)[1];
         let scroll = self.tree.extra(e).map_or(0., |x| x.scroll[1]);
         let last = count as f32 * height - view;
         let scroll = scroll.min(last).max(0.);
@@ -1296,6 +1317,9 @@ impl Window {
             }
             if p.parent == NO_PARENT {
                 self.tree.set_record(part, record);
+            }
+            if let Some(spec) = &p.area {
+                self.set_area(part, (**spec).clone());
             }
         }
         for n in 0..each.templates[kind].binds.len() {
@@ -1499,6 +1523,9 @@ fn is_live(tree: &Tree, f: Follower) -> bool {
         };
     }
     let has_place = (f.element as usize) < tree.heads.len();
+    if f.binding == SCROLL {
+        return tree.is_live(f.element, f.birth);
+    }
     let extra = has_place.then(|| tree.extra(f.element)).flatten();
     let scope = extra.and_then(|x| x.scope.as_ref());
     scope.is_some_and(|s| match f.binding {

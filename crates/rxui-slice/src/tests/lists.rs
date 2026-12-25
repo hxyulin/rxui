@@ -431,10 +431,10 @@ fn a_virtual_list_creates_only_rows_near_the_view() {
     assert!(count < 60, "{count} elements");
     assert!(t.screen.text().starts_with("0 end 1 end 2 end 3 end 4 end"));
     t.window.pointer_moved([5., 5.]);
-    // Within the created rows, scrolling writes one entry.
+    // Within the created rows, scrolling writes one entry and the two scroll bars.
     t.window.wheel([0., 20.]);
     let frame = t.frame();
-    assert_eq!((frame.bindings, frame.instances), (0, 0));
+    assert_eq!((frame.bindings, frame.instances), (0, 2));
     assert!(t.screen.text().starts_with("1 end 2 end"));
     t.window.wheel([0., 50_000. * 20.]);
     let frame = t.frame();
@@ -473,7 +473,7 @@ fn scrolling_writes_rows_that_come_near() {
     );
     assert_eq!(t.screen.text(), "0 1 2 3 4 after");
     t.window.wheel([0., 60.]);
-    assert_eq!(t.frame().instances, 0);
+    assert_eq!(t.frame().instances, 2);
     assert_eq!(t.screen.text(), "3 4 5 6 7 after");
     let mut most = 0;
     for step in 0..60 {

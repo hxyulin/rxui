@@ -197,6 +197,9 @@ impl Tree {
             if self.may_have_spaces(e) && self.spaces_of(e)[1] != NONE {
                 self.queue_spaces(e);
             }
+            if kind.scrolls() {
+                self.note_area(e);
+            }
         } else if self.has(e, flag::OVERFLOW)
             && flags & flag::OVERFLOW == 0
             && !self.has(e, flag::WRITTEN)
@@ -352,8 +355,10 @@ impl Tree {
         let kind = self.heads[e as usize].kind;
         let size = self.style(e).layout.size;
         [0, 1].map(|a| {
-            let hides = kind == Kind::List || kind == Kind::Scroll && a == 1;
-            size[a].kind == Length::FIT && !hides
+            let hides = || {
+                kind == Kind::List || kind == Kind::Scroll && self.scrolling(e)[a]
+            };
+            size[a].kind == Length::FIT && !hides()
         })
     }
     /// Notes whether a child depends on the limit of this element.
@@ -427,20 +432,32 @@ impl Tree {
         limit: [f32; 2],
     ) -> [f32; 2] {
         let cross = 1 - main;
-        let scrolls = self.heads[e as usize].kind == Kind::Scroll;
-        let padding = sides(&style.padding);
+        let scrolls = self.scrolling(e);
+        let mut padding = sides(&style.padding);
+        if scrolls != [false; 2] {
+            let room = self.bar_room(e);
+            padding = [padding[0] + room[0], padding[1] + room[1]];
+        }
         let exact = Self::exact(style, limit);
         let mut inner = less(
             [0, 1].map(|a| exact[a].unwrap_or(limit[a].min(style.max[a]))),
             padding,
         );
-        if scrolls {
-            inner[main] = f32::INFINITY;
+        for (inner, scrolls) in inner.iter_mut().zip(scrolls) {
+            if scrolls {
+                *inner = f32::INFINITY;
+            }
         }
         let mut all = [false; 2];
         all[cross] = style.align == 0;
-        let stretch = &Stretch::new(all.map(|all| all && exact[cross].is_some()), all);
-        let least = (style.min[cross] - padding[cross]).max(0.);
+        // Across a scroll area, the content can be larger than the view.
+        let is_known = exact[cross].is_some() && !scrolls[cross];
+        let stretch = &Stretch::new(all.map(|all| all && is_known), all);
+        let least = match exact[cross] {
+            Some(size) if scrolls[cross] => size,
+            _ => style.min[cross],
+        };
+        let least = (least - padding[cross]).max(0.);
         // Known when the first child that fills the parent across the direction is found. Those
         // before it do not depend on it.
         let mut filling = Filling::None;
@@ -457,13 +474,15 @@ impl Tree {
             let layout = &self.style(child).layout;
             let margin = sides(&layout.margin);
             let mut length = layout.size[main];
-            if main == 1 && length.kind == Length::FIT && self.heads[child as usize].kind.scrolls()
+            if length.kind == Length::FIT
+                && self.heads[child as usize].kind.scrolls()
+                && self.scrolling(child)[main]
             {
                 // It would never scroll if it could be longer than the room for it.
                 length.kind = Length::SHRINK;
             }
             let (min, max) = (layout.min[main], layout.max[main]);
-            let unknown = exact[cross].is_none() && filling == Filling::None;
+            let unknown = !is_known && filling == Filling::None;
             if unknown && self.fills(child, cross, main) {
                 filling = self.filling(e, cross, main);
                 // If only some fill it, the others decide, and those are laid out after them.
@@ -537,8 +556,11 @@ impl Tree {
             fills = exact[main].is_some() && flexible.iter().any(|f| f.weight >= 0.);
         }
 
-        let across_all =
+        let mut across_all =
             exact[cross].unwrap_or_else(|| style.clamp(cross, across + padding[cross]));
+        if scrolls[cross] {
+            across_all = across_all.max(across + padding[cross]);
+        }
         if late || stretch.waits.get() {
             let mut room = [0.; 2];
             room[cross] = (across_all - padding[cross]).max(0.);
@@ -552,17 +574,25 @@ impl Tree {
         content[cross] = across;
         let mut size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
-        if scrolls {
-            size[main] = exact[main].unwrap_or(size[main].min(limit[main]));
-            let content = [0, 1].map(|a| (content[a] + padding[a]).max(size[a]));
-            self.set_content_size(e, content, size);
+        let mut room = less(size, padding);
+        if scrolls != [false; 2] {
+            for a in (0..2).filter(|a| scrolls[*a] && exact[*a].is_none()) {
+                size[a] = size[a].min(limit[a]);
+            }
+            let bars = self.bar_room(e);
+            let view = less(size, bars);
+            room = less(size, padding);
+            if scrolls[cross] {
+                room[cross] = room[cross].max(across_all - padding[cross]);
+            }
+            let content = [0, 1].map(|a| (content[a] + padding[a] - bars[a]).max(view[a]));
+            self.set_content_size(e, content, view);
         }
-        let room = less(size, padding);
 
         // Places never change a size.
         let free = (room[main] - used).max(0.);
         let mut at = style.padding[main];
-        if !scrolls {
+        if !scrolls[main] {
             const CENTER: u32 = Justify::Center as u32;
             const END: u32 = Justify::End as u32;
             const BETWEEN: u32 = Justify::SpaceBetween as u32;
@@ -591,7 +621,7 @@ impl Tree {
             if asks {
                 self.note_limited(e, child, Some(main));
             }
-            if !scrolls {
+            if scrolls == [false; 2] {
                 self.note_overflow(e, child, size);
             }
             at += own[main] + both[main] + gap;
@@ -923,44 +953,20 @@ impl Tree {
         let natural = [0., height];
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a]).min(limit[a])));
+        let view = less(size, self.bar_room(e));
         let mut child = self.first_child(e);
         for row in places {
             if child == NONE {
                 break;
             }
-            let limit = [size[0], style.row_height];
+            let limit = [view[0], style.row_height];
             self.set_stretched(child, self.stretches(child, [true; 2]), limit);
             self.layout(text, child, limit);
             // The number of a row can be too large for an exact `f32`, its place can be too.
             self.set_place(child, [0., (row as f64 * style.row_height as f64) as f32]);
             child = self.next_child(child, e);
         }
-        self.set_content_size(e, [size[0], height.max(size[1])], size);
+        self.set_content_size(e, [view[0], height.max(view[1])], view);
         size
-    }
-    /// Notes a new size of the content. The offset has to wait, because a parent can ask for the
-    /// size within a larger limit first, in which nothing would have to scroll.
-    fn set_content_size(&mut self, e: u32, content: [f32; 2], size: [f32; 2]) {
-        let extra = self.need_extra(e);
-        let is_new = std::mem::replace(&mut extra.content_size, content) != content;
-        if (0..2).any(|a| extra.scroll[a] > (content[a] - size[a]).max(0.)) {
-            self.overscrolled.push(e);
-        }
-        if is_new {
-            self.note(e);
-        }
-    }
-    /// Keeps the offset of a scroll area within its content.
-    fn limit_scroll(&mut self, e: u32) {
-        let size = self.geometry[e as usize].size;
-        let Some(extra) = self.extra_mut(e) else {
-            return;
-        };
-        let content = extra.content_size;
-        let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
-        if std::mem::replace(&mut extra.scroll, scroll) != scroll {
-            self.queue_spaces(e);
-            self.note(e);
-        }
     }
 }

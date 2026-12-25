@@ -355,6 +355,7 @@ impl Placed for kinds::Button {}
 impl Placed for kinds::Input {}
 impl Placed for kinds::Scroll {}
 impl Placed for kinds::Area {}
+impl Placed for kinds::List {}
 impl Placed for kinds::Popup {}
 impl Placed for kinds::Dialog {}
 impl Placed for kinds::Control {}

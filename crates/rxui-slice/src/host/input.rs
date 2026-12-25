@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{Cursor, PointerButton, Window};
 use winit::{
-    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     window::CursorIcon,
 };
 
@@ -149,11 +149,17 @@ impl Input {
                     window.pointer_left();
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                if *phase == TouchPhase::Started {
+                    window.wheel_held(true);
+                }
                 window.wheel(match delta {
                     MouseScrollDelta::LineDelta(x, y) => [-x * WHEEL_STEP, -y * WHEEL_STEP],
                     MouseScrollDelta::PixelDelta(by) => [by.x, by.y].map(|v| -v as f32 / scale),
                 });
+                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    window.wheel_held(false);
+                }
             }
             _ => {}
         }

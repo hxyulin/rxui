@@ -824,7 +824,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.settle();
     }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
-    /// something scrolled.
+    /// an area or a listener used it. Each call is a gesture of its own; see [`Window::wheel`].
     ///
     /// # Panics
     /// As [`Self::click`].
@@ -832,6 +832,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     pub fn scroll(&mut self, what: impl Into<Find>, delta: [f32; 2]) -> bool {
         self.hover(what);
         let moved = self.window().wheel(delta);
+        self.window().end_wheel();
         self.settle();
         moved
     }

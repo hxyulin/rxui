@@ -239,6 +239,8 @@ pub(crate) struct Part {
     /// Number of the part in the [`RowSet`].
     pub content: Option<(u16, Site)>,
     pub needs_extra: bool,
+    /// For a scroll area.
+    pub area: Option<Box<crate::scroll::AreaSpec>>,
 }
 /// A binding of a template: the offset of its element.
 pub(crate) struct PartBind {

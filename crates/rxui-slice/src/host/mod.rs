@@ -359,12 +359,11 @@ fn sleep<'a>(
     let start = start.map(Duration::from_secs_f64);
     let mut next = [start, timer].into_iter().flatten().min();
     for (input, id) in windows {
-        let caret = contents
-            .get(id)
-            .wakes_at()
-            .filter(|_| input.keyboard.is_active);
+        let window = contents.get(id);
+        let bars = window.bars_hide_at();
+        let caret = window.wakes_at().filter(|_| input.keyboard.is_active);
         let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);
-        next = [next, caret, capture].into_iter().flatten().min();
+        next = [next, caret, bars, capture].into_iter().flatten().min();
     }
     event_loop.set_control_flow(match next {
         Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),
