@@ -821,9 +821,11 @@ impl Tree {
             }
             () => self.shown_color(e, BACKGROUND, look.background),
         };
-        let background = match background == theme::ACCENT && self.looks_disabled(e) {
-            true => theme::DISABLED_ACCENT,
-            false => background,
+        let background = match background {
+            theme::ACCENT if self.looks_disabled(e) => theme::DISABLED_ACCENT,
+            // A mark on an accent, such as the knob of a switch.
+            theme::ACCENT_TEXT if self.looks_disabled(e) => theme::DISABLED_ACCENT_TEXT,
+            background => background,
         };
         let has_focus = head.flags & flag::FOCUS != 0
             && !self.has_links(e)

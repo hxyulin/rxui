@@ -116,3 +116,38 @@ fn a_disabled_accent_is_painted_again() {
         assert_eq!(show(at, false), [true, false]);
     }
 }
+/// Marks of controls are blocks with a bound color, and not texts on an accent.
+#[test]
+fn marks_on_a_disabled_accent_are_painted_again() {
+    struct Page([Value<bool>; 2]);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.row()
+                .disabled(&self.0[1])
+                .bind_background(|this| match this.0[0].get() {
+                    true => theme::ACCENT,
+                    false => theme::SURFACE,
+                })
+                .show(|ui| {
+                    ui.block()
+                        .width(8.)
+                        .height(8.)
+                        .bind_background(|this| match this.0[0].get() {
+                            true => theme::ACCENT_TEXT,
+                            false => theme::TEXT,
+                        });
+                });
+        }
+    }
+    let mut t = Test::new(Page([Value::new(true), Value::new(false)]));
+    t.frame();
+    for is_disabled in [true, false] {
+        t.view.peek(|v| v.0[1].set(is_disabled));
+        t.frame();
+        t.compare_with_new("marks on a disabled accent");
+        let data: Vec<_> = t.screen.shown().iter().map(|s| s.color).collect();
+        let shown =
+            [theme::DISABLED_ACCENT, theme::DISABLED_ACCENT_TEXT].map(|c| data.contains(&c));
+        assert_eq!(shown, [is_disabled; 2]);
+    }
+}
