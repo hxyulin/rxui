@@ -163,7 +163,7 @@ impl Images {
     #[inline]
     pub fn draw(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
+        fonts: &mut super::fonts::Fonts,
         face: Face,
         glyph: u16,
         position: [f32; 2],
@@ -203,14 +203,14 @@ impl Images {
     #[cold]
     fn load(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
+        fonts: &mut super::fonts::Fonts,
         face: Face,
         glyph: u16,
         [px, py]: [u8; 2],
     ) -> Option<Image> {
         let size = f32::from_bits(face.size);
         let phase = (size <= MAX_RASTER).then_some([px, py]);
-        let font = fonts.get_font(face.font, cosmic::Weight(face.weight));
+        let font = fonts.font(face.font, face.weight);
         let drawn = font.and_then(|font| {
             let aligned = phase.map(|phase| self.raster.draw(&font, face, size, phase, glyph));
             match aligned {
