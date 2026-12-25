@@ -8,7 +8,7 @@ use crate::{
     scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
     style::Length,
     text::{Fit, Glyph, TextEngine},
-    tree::{Kind, LAYER, NONE, ROOT, Room, Tree, flag},
+    tree::{Kind, NONE, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -140,6 +140,17 @@ impl Scene {
             self.free.push(space);
             self.spaces_changed = true;
         }
+    }
+
+    /// Draws the rooms of elements that are gone no more.
+    pub fn take_back(&mut self, rooms: Vec<Room>) {
+        self.dead.extend(rooms);
+    }
+    pub fn has_dead(&self) -> bool {
+        !self.dead.is_empty()
+    }
+    pub fn forget_videos(&mut self, is_here: impl Fn(u32) -> bool) {
+        self.videos.retain(|v| is_here(v.element));
     }
 
     /// Starts to write instances to `at`. The data has to follow directly.
@@ -301,6 +312,14 @@ impl Tree {
             if self.has(child, flag::WRITTEN) {
                 self.leave_scene(child);
             }
+            child = self.links[child as usize].next;
+        }
+    }
+    fn forget_written(&mut self, e: u32) {
+        self.heads[e as usize].flags &= !flag::WRITTEN;
+        let mut child = self.links[e as usize].first;
+        while child != NONE {
+            self.forget_written(child);
             child = self.links[child as usize].next;
         }
     }
@@ -587,8 +606,8 @@ impl Tree {
         self.scene.rewrite = false;
     }
     fn paint_everything(&mut self, text: &mut dyn TextEngine) {
-        for head in &mut self.heads {
-            head.flags &= !flag::WRITTEN;
+        for root in [self.root, self.layer] {
+            self.forget_written(root);
         }
         self.update_spaces();
         self.scene.queue.clear();
@@ -597,8 +616,8 @@ impl Tree {
         self.scene.dead.clear();
         (self.scene.end, self.scene.unused) = (0, 0);
         self.scene.start_write(0);
-        self.write_tree(text, ROOT, self.start_of(0));
-        self.write_tree(text, LAYER, self.start_of(0));
+        self.write_tree(text, self.root, self.start_of(0));
+        self.write_tree(text, self.layer, self.start_of(0));
         self.scene.finish_write(self.scene.end);
         self.scene.segments.clear();
         if self.scene.end > 0 {
@@ -830,7 +849,7 @@ impl Tree {
     /// Adds and removes content after the window of a space changed.
     fn refresh(&mut self, text: &mut dyn TextEngine, space: u32, old: Rect) {
         let Entry { owner, group, .. } = self.scene.entries[space as usize];
-        let e = if owner == NONE { ROOT } else { owner };
+        let e = if owner == NONE { self.root } else { owner };
         let mut parent = e;
         while parent != NONE {
             let head = &self.heads[parent as usize];
@@ -848,7 +867,7 @@ impl Tree {
         let same = overlap(old, spot.window);
         self.refresh_children(text, e, spot, same);
         if owner == NONE {
-            self.refresh_children(text, LAYER, spot, same);
+            self.refresh_children(text, self.layer, spot, same);
         }
     }
     fn refresh_children(&mut self, text: &mut dyn TextEngine, e: u32, inside: Spot, same: Rect) {
@@ -890,8 +909,8 @@ impl Tree {
                 }
                 sibling = self.links[sibling as usize].previous;
             }
-            if e == LAYER {
-                return self.last_end(ROOT);
+            if e == self.layer {
+                return self.last_end(self.root);
             }
             e = self.links[e as usize].parent;
             if e == NONE {
@@ -1082,12 +1101,12 @@ impl Tree {
                 }
             }
         }
-        for root in [ROOT, LAYER] {
+        for root in [self.root, self.layer] {
             check(self, root, self.start_of(0));
         }
         let mut rooms = Vec::new();
-        collect(self, ROOT, &mut rooms);
-        collect(self, LAYER, &mut rooms);
+        collect(self, self.root, &mut rooms);
+        collect(self, self.layer, &mut rooms);
         let mut last = (0, 0);
         for room in rooms.iter().filter(|r| r.capacity > 0) {
             let segments = &self.scene.segments;

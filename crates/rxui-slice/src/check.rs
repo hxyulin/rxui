@@ -54,9 +54,10 @@ impl Window {
         self.checks.at = now;
         let mut found = Vec::new();
         for e in 0..self.tree.heads.len() as u32 {
-            if self.tree.heads[e as usize].birth == 0 {
+            if self.tree.heads[e as usize].birth == 0 || !self.tree.is_here(e) {
                 continue;
             }
+            self.home = self.tree.queue_of(e);
             let Some(extra) = self.tree.extra(e) else {
                 continue;
             };
@@ -74,6 +75,9 @@ impl Window {
                 // Its content is checked where it is.
                 continue;
             }
+            if let What::Movable(_) = scope.what {
+                continue;
+            }
             let mut rec = self.recorder(scope.states.clone());
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
@@ -83,7 +87,7 @@ impl Window {
             let done = quietly(|| match &scope.what {
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) | What::Popup(_) => {}
+                What::Each(_) | What::Popup(_) | What::Movable(_) => {}
             });
             if let What::Each(each) = &scope.what {
                 self.check_rows(each, &mut found);
@@ -93,6 +97,7 @@ impl Window {
                 found.push((site, message));
             }
         }
+        self.home = self.id;
         for (site, message) in found {
             if self.checks.reported.insert(site) {
                 log::warn!("{site}: {message}");

@@ -370,8 +370,9 @@ impl Window {
     /// Tells an input that it got the focus or lost it.
     pub(crate) fn focus_input(&mut self, e: u32, has_focus: bool) {
         if let Some(input) = self.tree.input_mut(e) {
-            input.has_focus = has_focus;
-            let composed = input.composition.take().is_some();
+            let brought = std::mem::replace(&mut input.has_focus, has_focus) && has_focus;
+            // A movable can bring the focus along, and then its input method goes on.
+            let composed = !brought && input.composition.take().is_some();
             self.show_caret(e, composed);
         }
     }

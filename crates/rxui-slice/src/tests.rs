@@ -3,7 +3,7 @@ use crate::{
     Entity, FrameCounts, View, Window,
     scene::{Draw, Frame, GlyphUpload, Instance, Kind as Shape, Paint, Space},
     text::{Fit, Glyph, TextEngine, TextStyle},
-    tree::{Kind, LAYER, NONE, ROOT},
+    tree::{Kind, NONE},
 };
 use std::cell::RefCell;
 
@@ -251,8 +251,8 @@ impl<V: View> Test<V> {
             }
         }
         let mut all = Vec::new();
-        collect(&self.window, ROOT, &mut all);
-        collect(&self.window, LAYER, &mut all);
+        collect(&self.window, self.window.tree.root, &mut all);
+        collect(&self.window, self.window.tree.layer, &mut all);
         all
     }
     pub fn find(&self, text: &str) -> u32 {

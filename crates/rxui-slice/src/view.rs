@@ -6,6 +6,7 @@ use crate::{
     focus::{KeyEvent, RawKeyEvent},
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
+    movable::Movable,
     popup::{Place, PopupSpec},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
@@ -250,6 +251,17 @@ impl<'a, V: 'static> Ui<'a, V> {
         let key = u64::from(view.id());
         let mut group = self.group(Content::Build(build(view)));
         // Another view must not get the elements of this one.
+        group.node().key = Some(key);
+        group
+    }
+    /// Shows a movable here, and takes it from the place where it was. If several places ask for the
+    /// same one, the last to run has it, and the others show nothing.
+    ///
+    /// It behaves like [`Self::stack`] in the layout.
+    #[track_caller]
+    pub fn movable(&mut self, movable: &Movable) -> Element<'_, Self, kinds::Group> {
+        let key = u64::from(movable.id());
+        let mut group = self.group(Content::Movable(movable.clone()));
         group.node().key = Some(key);
         group
     }

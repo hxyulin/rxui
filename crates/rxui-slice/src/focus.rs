@@ -2,7 +2,7 @@
 use crate::{
     input::{Data, EventState, Named, On},
     refs::{Request, take_requests},
-    tree::{Kind, NONE, ROOT, Tree, flag},
+    tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
 
@@ -228,6 +228,10 @@ impl Window {
         if new == self.focus {
             return;
         }
+        if e.is_some() {
+            self.drop_waiting_focus();
+        }
+        self.tree.note_focus(self.id, new.first().copied());
         let old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
             self.tree.set_flag(old, flag::FOCUS, false);
@@ -245,6 +249,7 @@ impl Window {
     }
     /// Takes the focus from an element that is gone. After a popup closed, the focus goes back.
     pub(crate) fn check_focus(&mut self) {
+        self.settle_moves();
         let back = self.tree.focus_back.take();
         if !self.focus.is_empty() && self.focused().is_none() {
             let back = back.filter(|&(e, birth)| self.tree.is_live(e, birth));
@@ -252,9 +257,9 @@ impl Window {
         }
     }
     fn move_focus(&mut self, back: bool) -> bool {
-        let from = self.focused().unwrap_or(ROOT);
+        let from = self.focused().unwrap_or(self.tree.root);
         // In a popup, it stays there.
-        let root = self.tree.popup_around(from).unwrap_or(ROOT);
+        let root = self.tree.popup_around(from).unwrap_or(self.tree.root);
         let next = self.tree.next_focus(from, root, back);
         if next.is_some() {
             self.set_focus(next, true);
@@ -298,7 +303,7 @@ impl Window {
         if !self.focus.is_empty() {
             return self.focus.clone();
         }
-        let first = self.tree.first_child(ROOT);
+        let first = self.tree.first_child(self.tree.root);
         if first == NONE {
             return Vec::new();
         }

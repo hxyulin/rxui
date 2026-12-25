@@ -9,7 +9,7 @@ use crate::{
     record::Fill,
     style::Align,
     text::TextEngine,
-    tree::{Kind, LAYER, NONE, Scope, Tree, What, flag, scope_follower},
+    tree::{Kind, NONE, Scope, Tree, What, flag, scope_follower},
     value::Value,
     window::Window,
     words::Words,
@@ -46,7 +46,7 @@ pub(crate) struct PopupSpec {
 /// A popup that is open.
 pub(crate) struct Popup {
     pub element: u32,
-    holder: u32,
+    pub holder: u32,
     spec: Rc<PopupSpec>,
     /// What had the focus when it opened.
     before: Option<Named>,
@@ -55,10 +55,14 @@ pub(crate) struct Popup {
 const EDGE: f32 = 4.;
 
 impl Tree {
+    /// Whether a popup is in this window.
+    fn has_popup(&self, popup: &Popup) -> bool {
+        self.links[popup.element as usize].parent == self.layer
+    }
     /// The parent for events. The content of a popup is inside of what holds the popup.
     pub(crate) fn event_parent(&self, e: u32) -> u32 {
         match self.links[e as usize].parent {
-            LAYER => {
+            parent if parent == self.layer => {
                 let popup = self.popups.iter().find(|p| p.element == e);
                 popup.map_or(NONE, |p| p.holder)
             }
@@ -100,7 +104,7 @@ impl Tree {
     pub(crate) fn popup_around(&self, mut e: u32) -> Option<u32> {
         while e != NONE {
             let parent = self.links[e as usize].parent;
-            if parent == LAYER {
+            if parent == self.layer {
                 return Some(e);
             }
             e = parent;
@@ -155,6 +159,10 @@ impl Tree {
             let Popup {
                 element: e, holder, ..
             } = self.popups[i];
+            if !self.has_popup(&self.popups[i]) {
+                // It belongs to another window.
+                continue;
+            }
             let place = self.popups[i].spec.place;
             let anchor = self.window_rect(self.anchor(holder));
             let main = matches!(place.side, Side::Below | Side::Above) as usize;
@@ -203,7 +211,7 @@ impl Window {
     /// Opens, closes or updates a popup.
     pub(crate) fn run_popup(&mut self, holder: u32) {
         let birth = new_birth();
-        let me = scope_follower(self.id, holder, birth);
+        let me = scope_follower(self.home, holder, birth);
         let Some(scope) = self.tree.need_extra(holder).scope.as_mut() else {
             return;
         };
@@ -231,7 +239,7 @@ impl Window {
                 let style = self.tree.styles.add(&Kind::Popup.style());
                 let element = self.tree.create(Kind::Popup, style, Words::EMPTY);
                 self.tree.need_extra(element).scope = Some(Box::new(Scope::new(what, site)));
-                self.tree.enter(element, LAYER, NONE);
+                self.tree.enter(element, self.tree.layer, NONE);
                 self.tree.popups.push(Popup {
                     element,
                     holder,
@@ -245,13 +253,16 @@ impl Window {
     }
     /// Closes the last popup.
     pub(crate) fn close_popup(&mut self) -> bool {
-        let last = self.tree.popups.iter().rev().find(|p| p.spec.open.get());
+        let tree = &self.tree;
+        let mut mine = tree.popups.iter().rev().filter(|p| tree.has_popup(p));
+        let last = mine.find(|p| p.spec.open.get());
         last.map(|p| p.spec.open.set(false)).is_some()
     }
     /// Closes the popups that a press is outside of. The anchor decides itself what a press on
     /// it means.
     pub(crate) fn close_popups_outside(&mut self, path: &[Named]) {
-        for popup in self.tree.popups.iter().rev() {
+        let tree = &self.tree;
+        for popup in tree.popups.iter().rev().filter(|p| tree.has_popup(p)) {
             let anchor = self.tree.anchor(popup.holder);
             if path.iter().any(|p| p.0 == popup.element || p.0 == anchor) {
                 return;

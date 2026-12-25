@@ -292,6 +292,13 @@ impl Follow {
             let more = rest.iter().flat_map(|r| r.followers.iter().copied());
             for f in std::iter::once(self.first.get()).chain(more) {
                 if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
+                    if queue.len() == queue.capacity() && queue.len() >= 64 {
+                        // Nobody takes the queue of something hidden, so it must not grow with
+                        // each change.
+                        queue.sort_unstable();
+                        queue.dedup();
+                        queue.reserve(queue.len());
+                    }
                     queue.push(f);
                 }
             }
@@ -337,11 +344,11 @@ pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
     SWEEPS.with_borrow_mut(|s| s.push(value));
 }
 /// Drops followers that are gone, where a value asked for it.
-pub(crate) fn sweep(window: u16, live: impl Fn(Follower) -> bool) {
+pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bool) {
     let sweeps = SWEEPS.take();
     for value in &sweeps {
         value.follow().retain(|f| {
-            if f.window == window {
+            if is_mine(f.window) {
                 live(f)
             } else if f.window == DERIVED {
                 derive_is_live(f)
@@ -371,14 +378,28 @@ pub(crate) fn close_queue(window: u16) {
     QUEUES.with_borrow_mut(|q| q[window as usize] = None);
 }
 pub(crate) fn is_queued(window: u16) -> bool {
+    has_changes(window) || has_changes(DERIVED)
+}
+/// Whether a queue is not empty, without the changes that derived values can cause.
+pub(crate) fn has_changes(queue: u16) -> bool {
     QUEUES.with_borrow(|q| {
-        let filled = |i: u16| {
-            q.get(i as usize)
-                .and_then(Option::as_ref)
-                .is_some_and(|q| !q.is_empty())
-        };
-        filled(window) || filled(DERIVED)
+        q.get(queue as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|q| !q.is_empty())
     })
+}
+/// Puts a follower back that cannot run now.
+pub(crate) fn queue_again(f: Follower) {
+    QUEUES.with_borrow_mut(|queues| {
+        if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
+            queue.push(f);
+        }
+    });
+}
+/// The length of a queue.
+#[cfg(test)]
+pub(crate) fn queue_len(queue: u16) -> usize {
+    QUEUES.with_borrow(|q| q[queue as usize].as_ref().map_or(0, Vec::len))
 }
 /// Moves the queue of a window into `out`, sorted and without duplicates.
 pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {

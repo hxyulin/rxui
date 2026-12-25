@@ -5,7 +5,7 @@ use crate::{
     record::{Call, Listener},
     refs::in_window,
     scene::Paint,
-    tree::{Kind, LAYER, NONE, ROOT, Tree, flag},
+    tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
 use std::cell::Cell;
@@ -139,8 +139,8 @@ pub(crate) struct Pointer {
     position: Option<[f32; 2]>,
     /// From the element under the pointer to the root.
     hovered: Vec<Named>,
-    pressed: Vec<Named>,
-    captured: Option<Named>,
+    pub pressed: Vec<Named>,
+    pub captured: Option<Named>,
     /// Where the last button was pressed.
     pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
@@ -150,8 +150,8 @@ pub(crate) struct Pointer {
 impl Tree {
     /// The topmost element at a position in the window.
     pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {
-        let above = self.hit_in(LAYER, position);
-        above.or_else(|| self.hit_in(ROOT, position))
+        let above = self.hit_in(self.layer, position);
+        above.or_else(|| self.hit_in(self.root, position))
     }
     /// `at` is relative to the content of the parent.
     fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
