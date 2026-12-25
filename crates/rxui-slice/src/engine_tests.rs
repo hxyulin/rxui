@@ -492,7 +492,7 @@ fn the_fonts_of_the_system_are_found_and_use_tables() {
     assert!(wide > engine.measure("iiii", &style(14.), Fit::Line)[0]);
 }
 /// An engine with a font of the application and the installed ones.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn with_system(font: Option<&'static [u8]>) -> Engine {
     let mut engine = Engine::new();
     engine.load_system_fonts();
@@ -503,7 +503,7 @@ fn with_system(font: Option<&'static [u8]>) -> Engine {
     engine
 }
 /// The fonts and glyphs of a text, from the engine and from cosmic-text with all fonts.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &TextStyle) {
     let glyphs = |line: cosmic::ShapeLine| -> Vec<_> {
         let words = line.spans.into_iter().flat_map(|span| span.words);
@@ -556,7 +556,7 @@ fn usual_text_does_not_read_all_fonts() {
     assert!(!own.fonts.has_all());
 }
 #[test]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn text_looks_as_if_all_fonts_had_been_there() {
     let texts = [
         "Hello, 12 V",
@@ -569,11 +569,18 @@ fn text_looks_as_if_all_fonts_had_been_there() {
         "\u{e000}",
         "a\tb",
     ];
-    // The file of the last one has a name in Japanese.
-    let names = ["Avenir Next", "Menlo", "Hiragino Sans"];
+    let names = match cfg!(target_os = "macos") {
+        // The file of the last one has a name in Japanese.
+        true => ["Avenir Next", "Menlo", "Hiragino Sans"],
+        false => ["DejaVu Serif", "Liberation Mono", "Nimbus Sans"],
+    };
     for font in [None, Some(SOURCE_SANS)] {
         for (family, italic) in [(0, false), (0, true), (1, false), (2, false), (3, true)] {
             let mut engine = with_system(font);
+            if engine.fonts.is_empty() {
+                eprintln!("skipped, because no font is installed");
+                return;
+            }
             for (at, name) in names.iter().enumerate() {
                 engine.font_family(FontFamily::own(at as u16), [*name]);
             }
