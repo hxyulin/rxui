@@ -351,8 +351,12 @@ impl Inbox {
     }
     /// Notes a sender whose queue was empty.
     pub fn announce(&self, id: u32) {
-        self.announced.lock().expect("lock poisoned").push(id);
+        self.note(id);
         self.wake();
+    }
+    /// Notes a sender that has ended. This can wait until something else wakes the thread.
+    pub fn note(&self, id: u32) {
+        self.announced.lock().expect("lock poisoned").push(id);
     }
 }
 thread_local! {

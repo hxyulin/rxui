@@ -21,16 +21,23 @@ thread_local! {
     static TIMERS: RefCell<BTreeMap<Key, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Something that happens later. Dropping it cancels it, so a new one in the same field replaces the
-/// old one.
-#[must_use = "dropping it cancels it"]
-pub struct Task(Key);
+/// Something that ends when this is dropped: a call of [`Cx::after`](crate::Cx::after), or a
+/// [`Reaction`](crate::Reaction). So a new one in the same field replaces the old one.
+#[must_use = "dropping it ends it"]
+pub struct Task(What);
+enum What {
+    Timer(Key),
+    Reaction(u32),
+}
 impl fmt::Debug for Task {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Task")
     }
 }
 impl Task {
+    pub(crate) fn of_reaction(birth: u32) -> Self {
+        Self(What::Reaction(birth))
+    }
     /// Lets it go on until its entity ends.
     pub fn detach(self) {
         std::mem::forget(self);
@@ -38,7 +45,10 @@ impl Task {
 }
 impl Drop for Task {
     fn drop(&mut self) {
-        cancel(self.0);
+        match self.0 {
+            What::Timer(key) => cancel(key),
+            What::Reaction(birth) => crate::react::end(birth),
+        }
     }
 }
 /// Belongs to the entity, and ends the timer with it.
@@ -69,7 +79,7 @@ pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     // Any code of a page can call this, and no event loop looks afterwards.
     #[cfg(target_arch = "wasm32")]
     crate::value::wake();
-    (Task(key), End(key))
+    (Task(What::Timer(key)), End(key))
 }
 /// Moves the clock. It never goes back.
 pub(crate) fn set_now(now: Duration) {

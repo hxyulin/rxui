@@ -350,7 +350,7 @@ With `on_propose`, the text changes only if the function sets the value. To reac
 | `(&a, &b).derive(\|a, b\| ..)` | The same for up to four sources |
 | `derive(move \|\| ..)` | The same for all values that the function reads |
 | `.writer()` | A `Writer` for other threads. Only the newest value counts |
-| `cx.on_change(&value, \|this, new, cx\| ..)` | Runs after a change. Belongs into `Entity::new_with`, not into `on_mount` |
+| `cx.on_change(&value, \|this, new, cx\| ..)` | Runs after a change, until the entity ends. Belongs into `Entity::new_with`, not into `on_mount`. Returns a `Reaction`, whose `into_task()` gives a `Task` to end it earlier |
 
 **Which text do I use?** A value: `ui.label(&self.name)`. Something calculated: `ui.text(|this, out| ..)`. The same
 result in several places: `derive`.
@@ -588,8 +588,8 @@ In a browser, `web::WebCanvas::new("element-id").font(..).spawn(|| entity)` star
 | `cx.spawn(future, \|this, result, cx\| ..)` | Asynchronous work on another thread **(new)** |
 | `cx.spawn_blocking(\|\| .., \|this, result, cx\| ..)` | Files and long computations **(new)** |
 | `cx.spawn_local(future, ..)` | For futures that are not `Send` **(new)** |
-| `Task` | Dropping it cancels the task. Store it, or call `.detach()` |
-| `cx.sender(\|this, message, cx\| ..)` | A `Sender` for other threads. Each message arrives in order. `send` fails if the queue is full or the view is gone |
+| `Task` | Dropping it ends the task. Store it, or call `.detach()` to leave it to the entity |
+| `cx.sender(\|this, message, cx\| ..)` | A `Sender` for other threads. Each message arrives in order. `send` fails if the queue is full, the view is gone, or something called `close()` |
 | `value.writer()` | For other threads if only the newest value counts |
 
 An `Entity`, a `Value` and the other handles stay on the thread of the windows. Only `Writer` and `Sender` go to others.

@@ -3,7 +3,7 @@ use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
     native::WindowHandle,
-    react,
+    react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
     timer::{self, Task},
@@ -262,18 +262,20 @@ impl<V: 'static> Setup<V> {
         &mut self,
         source: &S,
         f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
-    ) where
+    ) -> Reaction
+    where
         S::Item: ToOwned,
     {
-        let handler = react::on_change(self.entity.clone(), source, f);
-        self.attached.push(Box::new(handler));
+        let (reaction, end) = react::on_change(self.entity.clone(), source, f);
+        self.attached.push(Box::new(end));
+        reaction
     }
     /// See [`Cx::handler`].
     pub fn handler<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::weak(self.entity.clone(), f)
+        Handler::new(self.entity.clone(), f)
     }
 }
 
@@ -313,12 +315,13 @@ impl<V: 'static> Cx<'_, V> {
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::weak(self.entity.downgrade(), f)
+        Handler::new(self.entity.downgrade(), f)
     }
     /// Runs `f` for each message that another thread sends. This happens before the bindings of a
     /// frame, or without a frame if the window is hidden.
     ///
-    /// The sender ends with the entity. It holds up to 65,536 messages, and refuses more. A frame
+    /// The sender ends with the entity, with its last clone, or after [`Sender::close`]. It holds up to
+    /// 65,536 messages, and refuses more. A frame
     /// handles messages for about 2 ms, and later ones wait for the next frame. Senders take
     /// turns, so an important message needs a sender of its own to overtake a flood.
     ///
@@ -346,8 +349,9 @@ impl<V: 'static> Cx<'_, V> {
     /// - It does not run for the first value.
     /// - It runs once for all changes since the last frame, also if the value is back at its start.
     ///   If each change matters, use [`Self::sender`].
-    /// - It ends with the entity, and also works while no window shows the entity. Do not call this
-    ///   in a function that runs again and again, because each call adds a handler.
+    /// - It ends with the entity, and also works while no window shows the entity. To end it earlier,
+    ///   keep the [`Task`] of [`Reaction::into_task`]. Without that, do not call this in a function
+    ///   that runs again and again, because each call adds a handler.
     /// - A handler runs at most 100 times in one frame. If handlers change values in a circle, they
     ///   stop then, and an error is logged.
     #[track_caller]
@@ -355,11 +359,13 @@ impl<V: 'static> Cx<'_, V> {
         &mut self,
         source: &S,
         f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
-    ) where
+    ) -> Reaction
+    where
         S::Item: ToOwned,
     {
-        let handler = react::on_change(self.entity.downgrade(), source, f);
-        self.entity.attach(handler);
+        let (reaction, end) = react::on_change(self.entity.downgrade(), source, f);
+        self.entity.attach(end);
+        reaction
     }
     /// Runs `f` once after some time, before the bindings of a frame. Dropping the [`Task`] cancels it.
     /// It also ends with the entity.
@@ -381,7 +387,8 @@ impl<V: 'static> Cx<'_, V> {
     pub fn focus(&mut self, element: &ElementRef) {
         request(element, Request::Focus);
     }
-    /// Takes the keyboard focus from the element that has it.
+    /// Takes the keyboard focus from the element that has it, in the window of this listener. Without a
+    /// window, as in a message or a timer, this does nothing and logs a warning.
     pub fn blur(&mut self) {
         request_blur();
     }
@@ -463,16 +470,8 @@ impl<E> fmt::Debug for Handler<E> {
     }
 }
 impl<E: 'static> Handler<E> {
+    /// It does not keep the entity, as nothing does that calls back into one.
     pub(crate) fn new<V: 'static>(
-        entity: &Entity<V>,
-        f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
-    ) -> Self {
-        let entity = entity.clone();
-        Self(Rc::new(move |event| {
-            entity.update_for(None, |view, cx| f(view, event, cx));
-        }))
-    }
-    fn weak<V: 'static>(
         entity: WeakEntity<V>,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Self {

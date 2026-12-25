@@ -672,9 +672,12 @@ fn a_control_gets_new_arguments_and_keeps_its_state() {
 fn a_handler_waits_for_the_outermost_update() {
     struct Plain;
     let outer = Entity::new((0, None));
-    let handler = Handler::new(&outer, |this: &mut (i32, Option<Entity<Plain>>), n, _| {
-        this.0 = n;
-    });
+    let handler = Handler::new(
+        outer.downgrade(),
+        |this: &mut (i32, Option<Entity<Plain>>), n, _| {
+            this.0 = n;
+        },
+    );
     let inner = Entity::new(Plain);
     outer.update(|this, _| {
         inner.update(|_, _| handler.call(5));

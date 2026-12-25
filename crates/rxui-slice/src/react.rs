@@ -3,12 +3,15 @@ use crate::{
     entity::{Attached, Cx, WeakEntity},
     follow::{self, Follower, REACTIONS, Track, new_birth, run_derives, take_queue},
     record::Site,
+    timer::Task,
     value::Source,
 };
 use rustc_hash::FxHashMap;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
+    fmt,
+    marker::PhantomData,
     rc::Rc,
 };
 
@@ -20,14 +23,14 @@ trait React {
     /// Its place, if nobody has reported it yet.
     fn report(&self) -> Option<Site>;
 }
-struct Reaction<V, S, F> {
+struct Watch<V, S, F> {
     entity: WeakEntity<V>,
     source: S,
     f: F,
     site: Site,
     is_reported: Cell<bool>,
 }
-impl<V: 'static, S: Source, F> React for Reaction<V, S, F>
+impl<V: 'static, S: Source, F> React for Watch<V, S, F>
 where
     S::Item: ToOwned,
     F: Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>),
@@ -48,18 +51,62 @@ thread_local! {
     static HANDLERS: RefCell<FxHashMap<u32, Rc<dyn React>>> = RefCell::default();
 }
 /// Belongs to the entity, and ends the handler with it.
-pub(crate) struct Handler(u32);
-impl Attached for Handler {
+pub(crate) struct End(u32);
+impl Attached for End {
     fn is_live(&self) -> bool {
-        true
+        is_live(self.0)
     }
 }
-impl Drop for Handler {
+impl Drop for End {
     fn drop(&mut self) {
-        // The map is gone while the thread ends.
-        let node = HANDLERS.try_with(|h| h.borrow_mut().remove(&self.0));
-        // This may run code of the application.
-        drop(node);
+        end(self.0);
+    }
+}
+pub(crate) fn end(birth: u32) {
+    // The map is gone while the thread ends.
+    let node = HANDLERS.try_with(|h| h.borrow_mut().remove(&birth));
+    // This may run code of the application.
+    drop(node);
+}
+/// Names a handler of [`Cx::on_change`]. The handler belongs to its entity, so dropping this changes
+/// nothing.
+///
+/// A handler keeps its source until it ends. So an entity that watches something that goes before
+/// it, such as an open document, keeps [`Self::into_task`] with it:
+///
+/// ```
+/// # use rxui_slice::{Cx, Entity, Task, Value};
+/// struct Editor {
+///     open: Vec<(Value<String>, Task)>,
+///     is_changed: bool,
+/// }
+/// impl Editor {
+///     fn open(&mut self, text: Value<String>, cx: &mut Cx<'_, Self>) {
+///         let watch = cx.on_change(&text, |this, _, _| this.is_changed = true);
+///         self.open.push((text, watch.into_task()));
+///     }
+///     fn close(&mut self, index: usize) {
+///         self.open.remove(index); // also ends the handler
+///     }
+/// }
+/// # let editor = Entity::new(Editor { open: Vec::new(), is_changed: false });
+/// # editor.update(|this, cx| this.open(Value::default(), cx));
+/// # editor.update(|this, _| this.close(0));
+/// ```
+pub struct Reaction {
+    birth: u32,
+    /// The handler is in this thread.
+    thread: PhantomData<Rc<()>>,
+}
+impl Reaction {
+    /// Makes a task, which ends the handler when it is dropped.
+    pub fn into_task(self) -> Task {
+        Task::of_reaction(self.birth)
+    }
+}
+impl fmt::Debug for Reaction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Reaction")
     }
 }
 
@@ -71,7 +118,7 @@ pub(crate) fn on_change<V: 'static, S: Source>(
     entity: WeakEntity<V>,
     source: &S,
     f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
-) -> Handler
+) -> (Reaction, End)
 where
     S::Item: ToOwned,
 {
@@ -83,7 +130,7 @@ where
         window: REACTIONS,
         birth,
     };
-    let node = Rc::new(Reaction {
+    let node = Rc::new(Watch {
         entity,
         source: source.clone(),
         f,
@@ -92,7 +139,11 @@ where
     });
     HANDLERS.with_borrow_mut(|h| h.insert(birth, node));
     follow::run(me, Follower::NOBODY, Track::Fresh, || source.read(|_| ()));
-    Handler(birth)
+    let reaction = Reaction {
+        birth,
+        thread: PhantomData,
+    };
+    (reaction, End(birth))
 }
 
 /// Brings derived values up to date and runs handlers, until nothing changes any more.

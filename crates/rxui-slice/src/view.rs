@@ -564,12 +564,13 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn entity(&self) -> &Entity<V> {
         self.entity
     }
-    /// Makes a listener of this view that a control can call.
+    /// Makes a listener of this view that a control can call. It does not keep this view, and does
+    /// nothing after its end.
     pub fn handler<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::new(self.entity, f)
+        Handler::new(self.entity.downgrade(), f)
     }
     /// Makes content of this view that a control can show with [`Self::insert`].
     pub fn content(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Slot {

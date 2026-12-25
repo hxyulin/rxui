@@ -81,6 +81,7 @@ pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list, deri
 pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_pointer};
 pub use popup::{Place, Side};
+pub use react::Reaction;
 pub use record::{InputText, IntoText, Prop, Property, Slot, Warning};
 pub use refs::ElementRef;
 pub use selection::Selection;

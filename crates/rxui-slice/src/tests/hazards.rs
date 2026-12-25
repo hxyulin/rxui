@@ -1,7 +1,9 @@
 //! Findings of two reviews, each with the program that showed it.
 use super::{Test, docking::Desk, logged};
-use crate::{Entity, ListValue, Movable, TestUi, Ui, Value, View};
-use std::fmt::Write;
+use crate::{
+    Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View, refs::request_count,
+};
+use std::{cell::RefCell, fmt::Write, rc::Rc, time::Duration};
 
 /// Reads a plain field in each kind of function.
 struct Plain {
@@ -184,4 +186,97 @@ fn an_update_without_notify_is_reported_also_outside_of_listeners() {
             .iter()
             .all(|w| w.message.contains("Call `cx.notify()`"))
     );
+}
+
+/// Whether a clone is held somewhere.
+fn is_held(guard: &Rc<()>) -> bool {
+    Rc::strong_count(guard) > 1
+}
+#[test]
+fn a_reaction_ends_with_its_task_and_otherwise_with_its_entity() {
+    let (source, guard) = (Value::new(0), Rc::new(()));
+    let entity = Entity::new(0);
+    let watch = || {
+        let held = guard.clone();
+        entity.update(|_, cx| {
+            cx.on_change(&source, move |seen, _, _| {
+                let _ = &held;
+                *seen += 1;
+            })
+        })
+    };
+    let change = |n| {
+        source.set(n);
+        crate::value::settle_values();
+        entity.read(|seen| *seen)
+    };
+    // Dropping the name changes nothing, and neither does a detached task.
+    drop(watch());
+    assert_eq!(change(1), 1);
+    let task = watch().into_task();
+    assert_eq!(change(2), 3);
+    drop(task);
+    assert_eq!(change(3), 4);
+    watch().into_task().detach();
+    assert_eq!(change(4), 6);
+    // What an ended one held goes at once.
+    let before = Rc::strong_count(&guard);
+    (0..1000).for_each(|_| drop(watch().into_task()));
+    assert_eq!(Rc::strong_count(&guard), before);
+    drop(entity);
+    assert!(!is_held(&guard));
+}
+#[test]
+fn the_function_of_a_sender_ends_with_its_last_clone_or_when_it_is_closed() {
+    let entity = Entity::new(Vec::new());
+    let make = |guard: &Rc<()>| {
+        let held = guard.clone();
+        entity.update(|_, cx| {
+            cx.sender(move |all: &mut Vec<u32>, n, _| {
+                let _ = &held;
+                all.push(n);
+            })
+        })
+    };
+    let [dropped, closed, other] = [(); 3].map(|()| Rc::new(()));
+    let (sender, clone) = (make(&dropped), make(&closed));
+    let again = clone.clone();
+    std::thread::spawn(move || sender.send(1).unwrap())
+        .join()
+        .unwrap();
+    again.send(2).unwrap();
+    clone.close();
+    assert_eq!(again.send(3), Err(SendError::Closed(3)));
+    crate::value::receive(Duration::from_millis(1));
+    assert_eq!(entity.read(Clone::clone), [1]);
+    // Nothing woke the thread for the end alone, so the next message removes both.
+    let third = make(&other);
+    third.send(4).unwrap();
+    crate::value::receive(Duration::from_millis(1));
+    assert!(!is_held(&dropped) && !is_held(&closed) && is_held(&other));
+    assert_eq!(entity.read(Clone::clone), [1, 4]);
+}
+#[test]
+fn a_handler_of_a_view_does_not_keep_it() {
+    type Kept = Rc<RefCell<Option<Handler<u32>>>>;
+    struct Keeps(Kept, #[expect(dead_code, reason = "counts handles")] Rc<()>);
+    impl View for Keeps {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            *self.0.borrow_mut() = Some(ui.handler(|_, _, _| ()));
+        }
+    }
+    let (kept, guard) = (Rc::default(), Rc::new(()));
+    let t = TestUi::new(Keeps(Rc::clone(&kept), guard.clone()), [100., 100.]);
+    assert!(kept.borrow().is_some() && is_held(&guard));
+    drop(t);
+    assert!(!is_held(&guard));
+}
+#[test]
+fn blur_without_a_window_collects_nothing() {
+    logged();
+    let view = Entity::new(Holder);
+    let before = request_count();
+    (0..100).for_each(|_| view.update(|_, cx| cx.blur()));
+    assert_eq!(request_count(), before);
+    assert!(logged()[0].contains("cx.blur()"));
 }
