@@ -141,6 +141,9 @@ window can still refuse. Then the changes must be there, and the next edit takes
 end of a session on macOS, and `beforeunload` in a browser. A browser shows its own question and lets the
 page go without waiting. If the process is killed, nobody is asked.
 
+**Tasks do not hold it up.** Quitting waits for no task. A task that ends after the application opens no
+window, and its result is dropped.
+
 **After the decision,** all windows close, `on_unmount` runs for their elements, and entities end. An
 application stops a device in the `Drop` of the entity that has it. `on_unmount` is the wrong place,
 because it also runs when a panel is hidden or a tab changes. On macOS, the process can end without a return
@@ -152,19 +155,27 @@ way is better than two.
 ### Menus
 
 ```rust,ignore
-let save = MenuItem::new("Save")
-    .shortcut(Key::Char('s').with_command())
-    .on_click(cx.handler(|this, (), cx| this.save(cx)));
-cx.set_menus(MenuBar::usual().menu(Menu::new("File").item(save)));
+let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
+let file = Menu::new("File")
+    .item(MenuItem::command(&save))
+    .item(MenuItem::new("Import…").on_click(cx.handler(|this, (), cx| this.import(cx))));
+cx.set_menus(MenuBar::usual().menu(file));
 ```
 
 - RXUI turns the menu of winit off, whose "Quit" ends the process without a question. Its own has the usual
   items of the application, "Edit" and "Window".
-- "Copy", "Cut", "Paste", "Undo" and "Select All" belong to the text field with the focus.
+- An item of a [command](design-0.3-interaction.md) has its name and its key. The element around the focus
+  that handles the command runs it, as with the key. So the item is enabled only while one can.
+- With `on_click`, such an item also works without an element. The function runs if no element handles the
+  command.
+- "Copy" and "Select All" belong to the text field with the focus, or else to the selected text of labels.
+  "Cut", "Paste", "Undo" and "Redo" belong to the text field.
 - `Cx::set_menus` replaces the menus. The menu with the name of the application stays, and
   `MenuBar::app_item` adds to it.
 - Only macOS shows menus. Their shortcuts work on all systems, after the listeners of elements.
 - `TestUi::choose_menu` chooses an item by its title.
+
+- An item that is disabled does not take its key from the elements.
 
 The Dock and the end of a session call `applicationShouldTerminate:`. winit 0.30 has no such method, so the
 host adds it to the class of its delegate.
@@ -175,11 +186,14 @@ host adds it to the class of its delegate.
 | --- | --- | --- |
 | Close the window | Cmd+W | Ctrl+W |
 | Quit | Cmd+Q | Ctrl+Q |
-| Copy, cut, paste, undo, select all | Cmd | Ctrl |
+| Copy, cut, paste, undo, redo, select all | Cmd | Ctrl |
 
 `App::shortcuts(false)` turns the first two rows off. A program that steers with the keyboard needs this,
 because Ctrl and W are often held together. The menu of macOS then has "Quit" without a key. The keys of the
-last row belong to a text field with the focus, and stay.
+last row belong to text, and stay.
+
+The keys for closing and quitting are no commands. An element that handles a command with the same key comes
+first, and so it takes the key away from the window.
 
 A listener can also refuse one key: `cx.prevent_default()` in `on_key` comes before the shortcuts.
 
@@ -231,10 +245,12 @@ Each one is a `Derived`, so parts, bindings and `cx.on_change` follow it. RXUI r
 first use, and an application without one pays nothing. `TestUi::set_system` sets them.
 
 macOS tells changes by notifications. Linux tells them through the settings portal, and the first use waits
-for it for 100 ms at most. A browser tells them by media queries, but not transparency everywhere, and never
+for it for 100 ms at most. Animations need the wish for less motion too, but they do not wait. So the first
+one can still move. A browser tells them by media queries, but not transparency everywhere, and never
 the accent color.
 
-RXUI itself does not use the settings yet. The theme and animations will.
+With `reduce_motion`, animations of RXUI end at once, and a running one jumps to its end. An application
+does nothing for it. The theme will use the other settings.
 
 ## RXUI in another program
 
@@ -263,6 +279,7 @@ if panel.needs_frame() {
   device stay those of the program. In a browser, an error comes with a later `draw`.
 - Only the program hears that a device is lost. `Painter::set_device` goes on with another one.
 - `embed::set_clipboard` and `embed::set_waker` connect the clipboard and the event loop of the program.
+  `embed::set_system` gives the settings of the system.
 - **Not included:** input methods, screen readers, popups outside of the texture, menus, and other windows.
   Requests for those go to the log.
 - A new major version of wgpu is a new breaking version of RXUI for programs with the feature `wgpu`.
@@ -292,7 +309,8 @@ same time as before this work: 35 ms with an integrated GPU and 9 ms on a fast d
 | What | How |
 | --- | --- |
 | Opening from a listener, refusing, quitting with several windows, hidden tabs, menus, the clipboard, settings, dialogs for files | Tests with `TestUi` |
-| A second window that opens later, a panel that moves into it, the button of the title bar, refusing, quitting, saved places | `examples/app_window.rs` in GNOME on Wayland and in KWin on Wayland and X11, without a screen, with the CPU and the GPU. A script used the close request of the desktop |
+| A second window that opens later, a panel that moves into it, the button of the title bar, refusing, quitting while a task runs, saved places | `examples/app_window.rs` in GNOME on Wayland and in KWin on Wayland and X11, without a screen, with the CPU and the GPU. A script used the close request of the desktop |
+| A drag from one window to another that opened later, in both directions | A virtual pointer in GNOME on Wayland |
 | "Quit" in the Dock and the end of a session on macOS | A program without a visible window sends itself the events of the system. `tests/macos_quit.rs` |
 | Above another wgpu program | `tests/embed.rs` compares pixels, clicks on a button, and checks who gets which error |
 | Clipboard, settings and leaving a page | Headless Chromium, with the CPU, WebGL2 and WebGPU |

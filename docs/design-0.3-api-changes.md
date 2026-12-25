@@ -213,7 +213,7 @@ Version 0.2 has `padding_x` and `padding_left`, and both ports use it that way.
 | `cx.sender_with_limit` | Removed | 65,536 messages were enough in all uses | 3 / 0 / 0 |
 | `cx.reveal_row(&list, index)` | `RowId` | An index is wrong after a sort | 5 / 1 / 0 |
 | `WindowOptions { .. }` | Methods, title `impl Into<Text>` | A new field breaks nobody | 3 / 4 / 2 |
-| `WindowEvent`, `TestUi::window_event` | `WindowEvent`, `window_event` | A request to close is not a change | 47 / 7 / 18 |
+| `WindowChange`, `TestUi::window_changed` | `WindowEvent`, `window_event` | A request to close is not a change | 47 / 7 / 18 |
 | `TestUi::select` | `switch_to` | `select` is a control and a method of `Selection` | Few |
 | `Binding::on_change(&mut self, ..)` | `on_propose(self, ..) -> Self` | Settings return `Self` | Few |
 | `WebCanvas::family` | `font_family` | As in `App` | Few |
@@ -305,7 +305,7 @@ These points touch names that other branches are adding.
 | Style | `set_themes`, `set_theme_mode` and `set_density` are free functions. Applications should get them on `cx` and `App` only |
 | Style, controls | One name for the icon of a button: `leading_icon` |
 | Application | `cx.new(Monitor::load)` must be `Entity::new(..)` or `Entity::new_with(..)` |
-| Application | `TestUi::window_event` must follow `WindowEvent`. `set_clipboard` is for hosts and must not be in the root |
+| Application | `TestUi::window_changed` must follow `WindowEvent`. `set_clipboard` is for hosts and must not be in the root |
 | Scrolling | `ScrollHandle`, not `Scroll`, which sounds like the container. `ScrollAxes`, `ScrollBars`, `area_size()`, `content_size()`, `scroll_to_end()` |
 | Scrolling | `RowSource::Item`, not `RowSource::Row`, because `Row<T>` exists |
 | Interaction | `hover_card(f)` without a `Place` |

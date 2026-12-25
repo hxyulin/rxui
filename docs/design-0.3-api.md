@@ -315,7 +315,7 @@ Each listener gets `this` first and `cx` last. In a row, `row` comes second: `|t
 | `on_shortcut` | `(Key::Char('s').with_command(), \|this, cx\| ..)` | Exactly this key with exactly these modifiers **(new)** |
 | `on_raw_key` | `\|this, e: &RawKeyEvent, cx\|` | The place on the keyboard, `code`, `is_pressed`, `is_repeat` (now: `pressed`, `repeat`) |
 | `on_raw_motion` | `\|this, e: &MotionEvent, cx\|` | Motion while the pointer is locked (now: `on_motion`) |
-| `on_window` | `\|this, e: &WindowEvent, cx\|` | Focus, lock, fullscreen, and `CloseRequest` **(new)** (now: `WindowEvent`) |
+| `on_window` | `\|this, e: &WindowEvent, cx\|` | Focus, lock, fullscreen, and `CloseRequest` **(new)** (now: `WindowChange`) |
 | `on_propose` | `\|this, text: String, cx\|` | For an input: the user wants this text. See [Two ways to edit](#two-ways-to-edit) (now: `on_change`, `TextChange`) |
 | `on_submit` | `\|this, cx\|` | For an input: Enter |
 | `on_close_request` | `\|this, cx\|` | For a popup or dialog: the user wants to close it |
@@ -617,7 +617,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 | `advance(time)`, `settle()`, `frame()`, `resize(size)` | Time and frames |
 | `read(\|state\| ..)`, `update(\|state, cx\| ..)`, `view()` | The state |
 | `open(&entity, size)`, `close(id)`, `windows()`, `switch_to(id)` | Several windows (now: `select`) |
-| `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it (now: `window_event`) |
+| `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it (now: `window_changed`) |
 
 An input is found by its name: `t.click((Role::TextInput, "Search"))`.
 
