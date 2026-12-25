@@ -888,6 +888,8 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// Lets time pass, for the caret, for double clicks and for [`Cx::after`].
     pub fn advance(&mut self, by: Duration) {
+        // An animation that a change starts begins now, not at the new time.
+        self.settle();
         let end = self.time + by;
         // Each timer runs at its own time, so one that it starts can run too.
         while let Some(at) = timer::next().filter(|at| *at <= end) {
