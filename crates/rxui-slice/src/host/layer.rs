@@ -1,9 +1,16 @@
-//! The `CAMetalLayer` of a window, and the images that the system offers for it.
+//! The layer of a window, and the images for it.
 //!
-//! `nextDrawable` waits up to a second while all images are in use. The UI thread never does
+//! For Metal, this is a `CAMetalLayer` with images from the system. `nextDrawable` waits up to a second while all images are in use. The UI thread never does
 //! that. Another thread gets the next image in advance.
+//!
+//! For the CPU, the images are surfaces of the window, see `surface.rs` and `stage.rs`.
 #![allow(unsafe_code)]
-use super::{HostError, pacing::Refresh};
+use super::{
+    GraphicsError, HostError, Target,
+    pacing::Refresh,
+    stage::Stage,
+    surface::{NoSurface, Surface, Surfaces, srgb},
+};
 use crate::metal::MetalTarget;
 use block2::RcBlock;
 use objc2::{
@@ -30,24 +37,30 @@ use winit::{
     window::Window,
 };
 
-/// The format of the layer.
+/// The format of a Metal layer.
 pub(super) const FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm_sRGB;
 
-/// One image of the layer. It returns to the layer when it is dropped or was shown.
-pub(super) struct Image {
+/// What the next frame of a window is drawn to.
+pub(super) enum Image {
+    Drawable(Drawable),
+    /// The place in the [`Surfaces`] of the window.
+    Surface(usize),
+}
+/// One image of a Metal layer. It returns to the layer when it is dropped or was shown.
+pub(super) struct Drawable {
     drawable: Retained<ProtocolObject<dyn CAMetalDrawable>>,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
-impl Image {
+impl Drawable {
     fn new(drawable: Retained<ProtocolObject<dyn CAMetalDrawable>>) -> Self {
         let texture = drawable.texture();
         Self { drawable, texture }
     }
     /// Width and height in pixels.
-    pub fn size(&self) -> [u32; 2] {
+    fn size(&self) -> [u32; 2] {
         [self.texture.width(), self.texture.height()].map(|v| v as u32)
     }
-    pub fn target(&self) -> MetalTarget<'_> {
+    fn target(&self) -> MetalTarget<'_> {
         MetalTarget {
             texture: &self.texture,
             present: Some(ProtocolObject::from_ref(&*self.drawable)),
@@ -115,7 +128,7 @@ const NO_IMAGE_PAUSE: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct Images {
-    ready: Option<Image>,
+    ready: Option<Drawable>,
     /// The other thread gets an image, or is about to.
     is_asked: bool,
     /// The UI thread waits for the image and wants to be woken.
@@ -131,9 +144,9 @@ struct SendLayer(Retained<CAMetalLayer>);
 // allows both on any thread, while the main thread changes properties.
 unsafe impl Send for SendLayer {}
 impl SendLayer {
-    fn next(&self) -> Option<Image> {
+    fn next(&self) -> Option<Drawable> {
         // The pool releases what the system keeps for the caller, or the image never returns.
-        autoreleasepool(|_| self.0.nextDrawable().map(Image::new))
+        autoreleasepool(|_| self.0.nextDrawable().map(Drawable::new))
     }
 }
 
@@ -186,7 +199,7 @@ impl Supply {
         Self(shared)
     }
     /// Takes the image if it is there. Otherwise asks for one and wakes the UI thread later.
-    fn take(&self, size: [u32; 2]) -> Option<Image> {
+    fn take(&self, size: [u32; 2]) -> Option<Drawable> {
         let mut images = self.0.lock();
         let image = images.ready.take().filter(|image| image.size() == size);
         if image.is_none() {
@@ -208,7 +221,7 @@ impl Supply {
             self.ask(&mut images);
         }
     }
-    fn give_back(&self, image: Image) {
+    fn give_back(&self, image: Drawable) {
         self.0.lock().ready = Some(image);
     }
 }
@@ -219,61 +232,30 @@ impl Drop for Supply {
     }
 }
 
-pub(super) struct Layer {
+/// A Metal layer and its images.
+struct MetalContent {
     layer: Retained<CAMetalLayer>,
-    view: Retained<NSView>,
-    native: Retained<NSWindow>,
-    link: Option<Link>,
-    delegate: Retained<Delegate>,
     supply: Option<Supply>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    running: bool,
-    background: [f32; 4],
 }
-impl Layer {
-    /// `wake` runs on another thread when an image is there that [`Self::take_image`] did not
-    /// have.
-    pub fn new(
-        window: &Window,
+impl MetalContent {
+    fn new(
         device: &ProtocolObject<dyn MTLDevice>,
         wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, HostError> {
-        let main = MainThreadMarker::new().ok_or(HostError::Unsupported)?;
-        let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
-            return Err(HostError::Unsupported);
-        };
-        // SAFETY: The handle points to the NSView of the window, which lives as long as
-        // `window` is borrowed. This is the main thread.
-        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-        // Since macOS 14.
-        if !view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
-            return Err(HostError::Unsupported);
-        }
-        let native = view.window().ok_or(HostError::Unsupported)?;
+    ) -> Self {
         let layer = CAMetalLayer::new();
         layer.setDevice(Some(device));
         layer.setPixelFormat(FORMAT);
-        // The layer is set first, so the view does not create one. AppKit keeps the frame of
-        // the layer equal to the view.
-        view.setLayer(Some(&layer));
-        view.setWantsLayer(true);
-        let delegate = Delegate::alloc(main).set_ivars(Cell::default());
-        // SAFETY: The `init` of NSObject has this signature.
-        let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
-        Ok(Self {
+        // Without this, a display with more colors shows stronger ones than those of the
+        // window's background and of surfaces.
+        layer.setColorspace(srgb().as_deref());
+        Self {
             layer,
-            view: view.retain(),
-            native,
-            link: None,
-            delegate,
             supply: None,
             wake: Arc::new(wake),
-            running: false,
-            background: [f32::NAN; 4],
-        })
+        }
     }
-    /// Sets the size of the next images in pixels, and the pixels per point.
-    pub fn resize(&self, size: [u32; 2], scale: f32) {
+    fn resize(&self, size: [u32; 2], scale: f32) {
         // While the user resizes the window, an image can be older than the size of the window.
         // It then keeps its scale and its place at the top left. What it does not cover shows
         // the background of the window. AppKit flips the layer as it does the view, and the
@@ -288,6 +270,84 @@ impl Layer {
         self.layer.setContentsScale(f64::from(scale));
         self.layer
             .setDrawableSize(NSSize::new(f64::from(size[0]), f64::from(size[1])));
+    }
+    fn supply(&mut self) -> &Supply {
+        self.supply
+            .get_or_insert_with(|| Supply::new(&self.layer, self.wake.clone()))
+    }
+}
+enum Content {
+    Metal(MetalContent),
+    Cpu { stage: Stage, surfaces: Surfaces },
+}
+
+pub(super) struct Layer {
+    content: Content,
+    view: Retained<NSView>,
+    native: Retained<NSWindow>,
+    link: Option<Link>,
+    delegate: Retained<Delegate>,
+    running: bool,
+    background: [f32; 4],
+}
+impl Layer {
+    /// A layer for images of a Metal device. `wake` runs on another thread when an image is
+    /// there that [`Self::take_image`] did not have.
+    pub fn metal(
+        window: &Window,
+        device: &ProtocolObject<dyn MTLDevice>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, HostError> {
+        Self::new(window, Content::Metal(MetalContent::new(device, wake)))
+    }
+    /// Layers for surfaces that the CPU fills. A video is below the content.
+    pub fn cpu(window: &Window, has_video: bool) -> Result<Self, HostError> {
+        let content = Content::Cpu {
+            stage: Stage::new(has_video),
+            surfaces: Surfaces::default(),
+        };
+        Self::new(window, content)
+    }
+    fn new(window: &Window, content: Content) -> Result<Self, HostError> {
+        let main = MainThreadMarker::new().ok_or(HostError::Unsupported)?;
+        let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+            return Err(HostError::Unsupported);
+        };
+        // SAFETY: The handle points to the NSView of the window, which lives as long as
+        // `window` is borrowed. This is the main thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        // Since macOS 14.
+        if !view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+            return Err(HostError::Unsupported);
+        }
+        let native = view.window().ok_or(HostError::Unsupported)?;
+        // The layer is set first, so the view does not create one. AppKit keeps the frame of
+        // the layer equal to the view.
+        view.setLayer(Some(match &content {
+            Content::Metal(metal) => &metal.layer,
+            Content::Cpu { stage, .. } => &stage.root,
+        }));
+        view.setWantsLayer(true);
+        let delegate = Delegate::alloc(main).set_ivars(Cell::default());
+        // SAFETY: The `init` of NSObject has this signature.
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
+        Ok(Self {
+            content,
+            view: view.retain(),
+            native,
+            link: None,
+            delegate,
+            running: false,
+            background: [f32::NAN; 4],
+        })
+    }
+    /// Sets the size of the next images in pixels, and the pixels per point.
+    pub fn resize(&self, size: [u32; 2], scale: f32) {
+        match &self.content {
+            Content::Metal(metal) => metal.resize(size, scale),
+            // The layers get the size of the next surface together with it.
+            Content::Cpu { .. } => {}
+        }
     }
     /// Whether a part of the window can be on the screen. For other windows, the system keeps
     /// the images that it gets, so a frame would never be shown.
@@ -306,19 +366,27 @@ impl Layer {
     }
     /// An image for the first frame, before the window is visible. It does not wait, because no
     /// image is in use. Returns `None` later, because further images come from the other thread.
-    pub fn first_image(&self) -> Option<Image> {
-        if self.supply.is_some() {
-            return None;
+    pub fn first_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, HostError> {
+        match &self.content {
+            Content::Metal(metal) if metal.supply.is_some() => Ok(None),
+            Content::Metal(metal) => {
+                let drawable = metal.layer.nextDrawable();
+                Ok(drawable.map(|d| Image::Drawable(Drawable::new(d))))
+            }
+            Content::Cpu { .. } if size.contains(&0) => Ok(None),
+            Content::Cpu { .. } => self.take_image(size),
         }
-        self.layer.nextDrawable().map(Image::new)
     }
     /// Uses a new device. All images of the old one are gone.
     pub fn set_device(&mut self, device: &ProtocolObject<dyn MTLDevice>) {
+        let Content::Metal(metal) = &mut self.content else {
+            return;
+        };
         self.link = None;
-        self.supply = None;
+        metal.supply = None;
         self.delegate.ivars().set(None);
         self.running = false;
-        self.layer.setDevice(Some(device));
+        metal.layer.setDevice(Some(device));
     }
     /// Starts or pauses the images.
     pub fn set_running(&mut self, running: bool) {
@@ -337,21 +405,61 @@ impl Layer {
     pub fn take_refresh(&self) -> Option<Refresh> {
         self.delegate.ivars().take()
     }
-    fn supply(&mut self) -> &Supply {
-        self.supply
-            .get_or_insert_with(|| Supply::new(&self.layer, self.wake.clone()))
+    /// An image of a size, if one is free. Otherwise, `wake` runs when Metal has one, and a
+    /// surface can be free at the next refresh.
+    pub fn take_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, HostError> {
+        match &mut self.content {
+            Content::Metal(metal) => Ok(metal.supply().take(size).map(Image::Drawable)),
+            Content::Cpu { surfaces, .. } => match surfaces.take(size) {
+                Ok(at) => Ok(at.map(Image::Surface)),
+                Err(NoSurface) => Err(HostError::NoSurface),
+            },
+        }
     }
-    /// An image of a size, if one is free. Otherwise `wake` runs when there is one.
-    pub fn take_image(&mut self, size: [u32; 2]) -> Option<Image> {
-        self.supply().take(size)
+    /// Lets `f` draw into an image, which it gets with its size in pixels.
+    pub fn draw<R>(
+        &mut self,
+        image: &Image,
+        f: impl FnOnce([u32; 2], Target<'_>) -> Result<Option<R>, GraphicsError>,
+    ) -> Result<Option<R>, GraphicsError> {
+        match (image, &mut self.content) {
+            (Image::Drawable(drawable), _) => f(drawable.size(), drawable.target().into()),
+            (Image::Surface(at), Content::Cpu { surfaces, .. }) => {
+                let size = surfaces.size(*at);
+                surfaces.draw(*at, |target| f(size, target.into()))
+            }
+            (Image::Surface(_), Content::Metal(_)) => unreachable!("only the CPU has surfaces"),
+        }
+    }
+    /// Shows a surface that [`Self::draw`] has drawn, and a new picture of the video. Metal
+    /// shows its images itself.
+    pub fn show(&mut self, image: Option<&Image>, video: Option<Arc<Surface>>, scale: f32) {
+        if let Content::Cpu { stage, surfaces } = &mut self.content {
+            let content = match image {
+                Some(Image::Surface(at)) => Some(surfaces.share(*at)),
+                _ => None,
+            };
+            stage.show(content, video, scale);
+        }
     }
     /// Gets an image for the next frame in advance.
     pub fn prepare_image(&mut self) {
-        self.supply().prepare();
+        if let Content::Metal(metal) = &mut self.content {
+            metal.supply().prepare();
+        }
     }
     /// Returns an image that was not used.
     pub fn give_back(&mut self, image: Image) {
-        self.supply().give_back(image);
+        if let (Content::Metal(metal), Image::Drawable(image)) = (&mut self.content, image) {
+            metal.supply().give_back(image);
+        }
+    }
+    /// Frees the memory that a hidden window does not need. What it shows stays for the time
+    /// when it comes back.
+    pub fn free_unused(&mut self) {
+        if let Content::Cpu { surfaces, .. } = &mut self.content {
+            surfaces.free_unused();
+        }
     }
 }
 

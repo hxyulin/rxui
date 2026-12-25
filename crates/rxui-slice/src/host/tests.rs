@@ -1,0 +1,448 @@
+//! The layers of a window without a window: `CARenderer` draws them into a texture.
+#![allow(unsafe_code)]
+use super::{
+    Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter,
+    stage::Stage,
+    surface::{Surface, Surfaces, srgb},
+    video::Follower,
+};
+use crate::{
+    Entity, FrameCounts, Ui, Value, View, Window,
+    cpu::CpuError,
+    engine::Engine,
+    metal::{Metal, OffscreenTexture},
+    scene::{Paint, VideoId},
+};
+use objc2::{
+    rc::{Retained, autoreleasepool},
+    runtime::AnyObject,
+};
+use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_metal::{
+    MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize,
+    MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+};
+use objc2_quartz_core::{
+    CALayer, CARenderer, CATransaction, kCARendererColorSpace, kCARendererMetalCommandQueue,
+};
+use std::{ptr::NonNull, rc::Rc, sync::Arc};
+
+const FONT: &[u8] = include_bytes!("../../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
+const SCALE: f32 = 2.;
+const SIZE: [u32; 2] = [640, 360];
+
+/// Draws layers as the window server does. Gives blue, green, red and alpha.
+fn render(layer: &CALayer, size: [u32; 2]) -> Vec<[u8; 4]> {
+    let device = Metal::new().unwrap().device().clone();
+    let queue = device.newCommandQueue().unwrap();
+    let [width, height] = size.map(|v| v as usize);
+    // SAFETY: The tests use small sizes.
+    let descriptor = unsafe {
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+            MTLPixelFormat::BGRA8Unorm,
+            width,
+            height,
+            false,
+        )
+    };
+    descriptor.setStorageMode(MTLStorageMode::Shared);
+    descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+    let texture = device.newTextureWithDescriptor(&descriptor).unwrap();
+    let space = srgb().unwrap();
+    let values: [&AnyObject; 2] = [(*space).as_ref(), (*queue).as_ref()];
+    let points = |v: u32| f64::from(v) / f64::from(SCALE);
+    let bounds = NSRect::new(
+        NSPoint::new(0., 0.),
+        NSSize::new(points(size[0]), points(size[1])),
+    );
+    // The texture has one unit per pixel.
+    let holder = CALayer::new();
+    holder.setFrame(NSRect::new(
+        NSPoint::new(0., 0.),
+        NSSize::new(width as f64, height as f64),
+    ));
+    holder.setSublayerTransform(objc2_quartz_core::CATransform3D {
+        m11: f64::from(SCALE),
+        m22: f64::from(SCALE),
+        m33: 1.,
+        m44: 1.,
+        m12: 0.,
+        m13: 0.,
+        m14: 0.,
+        m21: 0.,
+        m23: 0.,
+        m24: 0.,
+        m31: 0.,
+        m32: 0.,
+        m34: 0.,
+        m41: 0.,
+        m42: 0.,
+        m43: 0.,
+    });
+    holder.setAnchorPoint(NSPoint::new(0., 0.));
+    holder.setPosition(NSPoint::new(0., 0.));
+    layer.setAnchorPoint(NSPoint::new(0., 0.));
+    layer.setPosition(NSPoint::new(0., 0.));
+    assert_eq!(layer.bounds().size, bounds.size);
+    holder.addSublayer(layer);
+    let mut pixels = vec![[0u8; 4]; width * height];
+    autoreleasepool(|_| {
+        // SAFETY: The keys have values of the documented types. The texture outlives the
+        // renderer, and the time stamp may be null.
+        unsafe {
+            let keys: [&NSString; 2] = [kCARendererColorSpace, kCARendererMetalCommandQueue];
+            let options = NSDictionary::from_slices(&keys, &values);
+            let options = Retained::cast_unchecked::<NSDictionary>(options);
+            let renderer = CARenderer::rendererWithMTLTexture_options(&texture, Some(&options));
+            renderer.setLayer(Some(&holder));
+            renderer.setBounds(holder.bounds());
+            CATransaction::flush();
+            renderer.beginFrameAtTime_timeStamp(super::now(), std::ptr::null_mut());
+            renderer.addUpdateRect(holder.bounds());
+            renderer.render();
+            renderer.endFrame();
+        }
+        let commands = queue.commandBuffer().unwrap();
+        commands.commit();
+        commands.waitUntilCompleted();
+        // SAFETY: The slice has all rows of the texture, and the GPU has finished.
+        unsafe {
+            texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                NonNull::from(pixels.as_mut_slice()).cast(),
+                width * 4,
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width,
+                        height,
+                        depth: 1,
+                    },
+                },
+                0,
+            );
+        }
+    });
+    layer.removeFromSuperlayer();
+    // The first row of the texture is the bottom of the layer.
+    pixels.chunks(width).rev().flatten().copied().collect()
+}
+fn stage_of(size: [u32; 2], has_video: bool) -> Stage {
+    let stage = Stage::new(has_video);
+    set_size(&stage, size);
+    stage
+}
+fn set_size(stage: &Stage, size: [u32; 2]) {
+    let [width, height] = size.map(|v| f64::from(v) / f64::from(SCALE));
+    let bounds = NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height));
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    stage.root.setBounds(bounds);
+    CATransaction::commit();
+}
+
+/// Panels that cover all, a part and nothing of what is below.
+struct Hud {
+    text: Value<String>,
+    width: Value<f32>,
+}
+impl Hud {
+    fn new() -> Self {
+        Self {
+            text: Value::new("HP 100".into()),
+            width: Value::new(40.),
+        }
+    }
+}
+impl View for Hud {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.row().padding(10.).gap(20.).show(|ui| {
+            for alpha in [255, 231, 128] {
+                ui.column()
+                    .width(80.)
+                    .height(80.)
+                    .padding(8.)
+                    .gap(6.)
+                    .radius(8.)
+                    .border(0.75)
+                    .border_color(Paint::rgba(128, 153, 182, 90))
+                    .background(Paint::rgba(14, 22, 34, alpha))
+                    .shadow(4., Paint::rgba(0, 0, 0, 120))
+                    .show(|ui| {
+                        ui.label(&self.text).color(Paint::rgba(255, 255, 255, 255));
+                        ui.block()
+                            .width(&self.width)
+                            .height(12.)
+                            .radius(1.)
+                            .background(Paint::rgba(91, 160, 255, 255));
+                    });
+            }
+        });
+    }
+}
+fn engine() -> Engine {
+    let mut engine = Engine::new();
+    engine.load_font(FONT.to_vec()).unwrap();
+    engine
+}
+/// Grays from dark to bright from left to right, with some color from top to bottom.
+fn picture(size: [u32; 2]) -> Picture {
+    let [width, height] = size.map(|v| v as usize);
+    let luma = (0..width * height).map(|i| (30 + i % width * 190 / width) as u8);
+    let chroma = (0..width * height / 2).map(|i| {
+        let y = i / width;
+        let part = (y * 2 * 60 / height) as u8;
+        if i % 2 == 0 { 98 + part } else { 158 - part }
+    });
+    Picture {
+        size,
+        luma: luma.collect(),
+        chroma: chroma.collect(),
+    }
+}
+
+/// One window on the CPU backend, as the host has it.
+struct Cpu {
+    renderer: Renderer,
+    canvas: Canvas,
+    surfaces: Surfaces,
+    stage: Stage,
+    follower: Option<Follower>,
+}
+impl Cpu {
+    fn new(view: &Entity<Hud>, stream: Option<VideoStream>) -> Self {
+        let window = window(view);
+        let mut canvas = match &stream {
+            Some(_) => Canvas::above(window),
+            None => Canvas::new(window, None),
+        };
+        canvas.window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+        Self {
+            renderer: Renderer::new(engine(), Graphics::Cpu).unwrap(),
+            canvas,
+            surfaces: Surfaces::default(),
+            stage: stage_of(SIZE, stream.is_some()),
+            follower: stream.map(|s| Follower::new(Rc::new(s))),
+        }
+    }
+    /// Draws into a surface. Returns it if it has something new.
+    fn draw(&mut self, size: [u32; 2]) -> Result<Option<Arc<Surface>>, GraphicsError> {
+        let at = self.surfaces.take(size).unwrap().expect("one is free");
+        let (renderer, canvas) = (&mut self.renderer, &mut self.canvas);
+        let drawn: Option<FrameCounts> =
+            (self.surfaces).draw(at, |target| renderer.draw(canvas, size, SCALE, target))?;
+        Ok((drawn.is_some() && !self.canvas.is_unchanged()).then(|| self.surfaces.share(at)))
+    }
+    fn show(&mut self) {
+        let content = self.draw(SIZE).unwrap();
+        let video = self.follower.as_mut().and_then(Follower::take);
+        self.stage
+            .show(content, video.map(|(surface, _)| surface), SCALE);
+    }
+}
+fn window(view: &Entity<Hud>) -> Window {
+    Window::new(view, SIZE.map(|v| v as f32 / SCALE), SCALE)
+}
+/// The same on the Metal backend, as blue, green, red and alpha.
+fn metal(view: &Entity<Hud>, video: Option<Picture>) -> Vec<[u8; 4]> {
+    let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
+    let (stream, writer) = VideoStream::new(VideoId(1), || ());
+    let has_video = video.is_some();
+    video.map(|picture| writer.send(picture));
+    let mut canvas = Canvas::new(window(view), has_video.then(|| Rc::new(stream)));
+    canvas.window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
+    renderer
+        .draw(&mut canvas, SIZE, SCALE, texture.target())
+        .unwrap();
+    let pixels = texture.read(renderer.metal().unwrap());
+    let (pixels, _) = pixels.as_chunks::<4>();
+    pixels.iter().map(|&[r, g, b, a]| [b, g, r, a]).collect()
+}
+/// The most and the mean difference of the colors of some pixels, in steps of 255.
+fn difference(pairs: impl Iterator<Item = ([u8; 4], [u8; 4])>) -> (u8, f64) {
+    let (mut most, mut sum, mut count) = (0, 0., 0.);
+    for (a, b) in pairs {
+        for i in 0..3 {
+            most = most.max(a[i].abs_diff(b[i]));
+            sum += f64::from(a[i].abs_diff(b[i]));
+            count += 1.;
+        }
+    }
+    (most, sum / count)
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn content_in_a_layer_has_the_colors_of_metal() {
+    let view = Entity::new(Hud::new());
+    let mut cpu = Cpu::new(&view, None);
+    cpu.show();
+    let shown = render(&cpu.stage.root, SIZE);
+    let (most, _) = difference(shown.iter().copied().zip(metal(&view, None)));
+    println!("most {most}");
+    assert!(most <= 2, "{most}");
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_video_layer_looks_as_a_metal_frame() {
+    // Two pixels of the screen for each one of the picture, and the size of the screen.
+    for size in [SIZE, SIZE.map(|v| v / 2)] {
+        let view = Entity::new(Hud::new());
+        let (stream, writer): (_, VideoWriter) = VideoStream::for_layers(VideoId(1), || ());
+        let mut cpu = Cpu::new(&view, Some(stream));
+        writer.send(picture(size));
+        cpu.show();
+        let shown = render(&cpu.stage.root, SIZE);
+        let right = metal(&view, Some(picture(size)));
+        // The alpha of the content without a video tells what is where.
+        let content = cpu.stage.content_pixels();
+        let all = || {
+            shown
+                .iter()
+                .copied()
+                .zip(right.iter().copied())
+                .zip(&content)
+        };
+        let part = |is_part: fn(u8) -> bool| {
+            difference(all().filter(|(_, c)| is_part(c[3])).map(|(pair, _)| pair))
+        };
+        let (video, opaque) = (part(|a| a == 0), part(|a| a == 255));
+        let between = part(|a| a != 0 && a != 255);
+        println!("{size:?}: video {video:?}, opaque {opaque:?}, between {between:?}");
+        for x in [120, 320, 520] {
+            // The free part of each panel.
+            let at = 150 * SIZE[0] as usize + x - 40;
+            println!("  {:?} is {:?} with metal", shown[at], right[at]);
+        }
+        assert!(video.0 <= 3 && opaque.0 <= 2 && between.0 <= 30 && between.1 < 12.);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_picture_and_a_value_can_change_alone() {
+    let hud = Hud::new();
+    let text = hud.text.clone();
+    let view = Entity::new(hud);
+    let (stream, writer) = VideoStream::for_layers(VideoId(1), || ());
+    let mut cpu = Cpu::new(&view, Some(stream));
+    let gray = |luma| {
+        let mut picture = picture(SIZE);
+        picture.luma.fill(luma);
+        picture.chroma.fill(128);
+        picture
+    };
+    let compare = |cpu: &Cpu, luma: u8| {
+        let shown = render(&cpu.stage.root, SIZE);
+        let right = metal(&view, Some(gray(luma)));
+        let (most, mean) = difference(shown.into_iter().zip(right));
+        assert!(most <= 30 && mean < 3., "{most} {mean}");
+    };
+    writer.send(gray(60));
+    cpu.show();
+    compare(&cpu, 60);
+    for index in 0..4 {
+        // Only a picture, as the host does it without a surface for the content.
+        let luma = 90 + index * 30;
+        writer.send(gray(luma));
+        let (surface, _) = cpu.follower.as_mut().unwrap().take().unwrap();
+        cpu.stage.show(None, Some(surface), SCALE);
+        compare(&cpu, luma);
+        text.set(format!("HP {index}"));
+        cpu.show();
+        compare(&cpu, luma);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn content_stays_at_the_top_left_while_the_window_changes() {
+    for is_flipped in [false, true] {
+        let view = Entity::new(Hud::new());
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), || ());
+        let mut cpu = Cpu::new(&view, Some(stream));
+        writer.send(picture(SIZE));
+        cpu.stage.root.setGeometryFlipped(is_flipped);
+        cpu.show();
+        let before = render(&cpu.stage.root, SIZE);
+        // The window is larger, and its content still has the old size.
+        let larger = [SIZE[0] + 100, SIZE[1] + 60];
+        set_size(&cpu.stage, larger);
+        let after = render(&cpu.stage.root, larger);
+        let rows = after
+            .chunks(larger[0] as usize)
+            .map(|row| &row[..SIZE[0] as usize]);
+        let same = rows
+            .zip(before.chunks(SIZE[0] as usize))
+            .all(|(a, b)| a == b);
+        assert!(same, "flipped: {is_flipped}");
+        assert_eq!(after[SIZE[0] as usize], [0; 4]);
+    }
+}
+
+#[test]
+fn each_surface_shows_the_newest_frame() {
+    let hud = Hud::new();
+    let (text, width) = (hud.text.clone(), hud.width.clone());
+    let view = Entity::new(hud);
+    let mut cpu = Cpu::new(&view, None);
+    let mut shown: Vec<Arc<Surface>> = Vec::new();
+    let mut unchanged = 0;
+    for index in 0..120u32 {
+        match index % 5 {
+            0 => text.set(format!("HP {index}")),
+            1 => width.set((index % 60) as f32),
+            // Changes nothing that anyone sees.
+            2 => width.set(width.get() + 0.0001),
+            3 => cpu
+                .canvas
+                .window
+                .set_colors([0.1, 0.2, (index % 7) as f32 / 7., 1.], &[]),
+            _ => {}
+        }
+        // The window server can keep one or two frames.
+        shown.truncate(1 + (index / 7 % 2) as usize);
+        if index % 23 == 22 {
+            let at = cpu.surfaces.take(SIZE).unwrap().unwrap();
+            let broken: Result<Option<()>, _> = cpu.surfaces.draw(at, |target| {
+                target.pixels.fill(77);
+                Err(CpuError::InvalidFrame.into())
+            });
+            // The second time, this also creates a new backend.
+            (cpu.renderer.recover(broken.unwrap_err(), [&mut cpu.canvas])).unwrap();
+        }
+        let size = if index / 40 == 1 { [600, 300] } else { SIZE };
+        let Some(surface) = cpu.draw(size).unwrap() else {
+            unchanged += 1;
+            continue;
+        };
+        let mut other = Cpu::new(&view, None);
+        let background = cpu.canvas.background();
+        other.canvas.window.set_colors(background, &[]);
+        let right = other.draw(size).unwrap().unwrap();
+        assert!(surface.pixels() == right.pixels(), "frame {index}");
+        shown.insert(0, surface);
+        if index == 60 {
+            cpu.surfaces.free_unused();
+        }
+    }
+    assert!((20..60).contains(&unchanged), "{unchanged}");
+}
+
+#[test]
+fn a_window_without_a_free_surface_waits() {
+    let mut surfaces = Surfaces::default();
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        let at = surfaces.take([64, 32]).unwrap().unwrap();
+        shown.push(surfaces.share(at));
+    }
+    assert_eq!(surfaces.take([64, 32]), Ok(None));
+    shown.remove(1);
+    assert_eq!(surfaces.take([64, 32]), Ok(Some(1)));
+    // Surfaces of another size do not count.
+    assert_eq!(surfaces.take([32, 32]), Ok(Some(0)));
+    surfaces.free_unused();
+    assert_eq!(surfaces.take([32, 32]), Ok(Some(0)));
+}

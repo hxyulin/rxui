@@ -13,11 +13,15 @@ repository.workspace = true
 default = ["wgpu"]
 # The backend that runs everywhere and is the reference for pixels.
 wgpu = ["dep:wgpu"]
-# Windows on macOS, with the Metal backend.
+# Windows on macOS, with the Metal or the CPU backend.
 window = [
     "dep:winit",
     "dep:block2",
     "dep:objc2-app-kit",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+    "dep:objc2-core-video",
+    "dep:objc2-io-surface",
     "dep:objc2-quartz-core",
     "objc2-metal/block2",
     "objc2-foundation/NSObjCRuntime",
@@ -50,7 +54,33 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "objc2-core-foundation",
     "objc2-quartz-core",
 ], optional = true }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+], optional = true }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColorSpace"], optional = true }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVPixelBufferIOSurface",
+    "CVReturn",
+    "objc2-io-surface",
+], optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "IOSurfaceRef",
+    "IOSurfaceTypes",
+    "libc",
+    "objc2",
+    "objc2-core-foundation",
+], optional = true }
 objc2-metal = { version = "0.3.2", default-features = false, features = [
     "std",
     "MTLAllocation",
@@ -77,7 +107,9 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "CADisplayLink",
     "CALayer",
     "CAMetalLayer",
+    "CATransaction",
     "objc2-core-foundation",
+    "objc2-core-graphics",
     "objc2-metal",
 ], optional = true }
 winit = { workspace = true, optional = true }
@@ -90,7 +122,15 @@ rxui-draw.workspace = true
 # A second opinion for layouts that both can express.
 taffy = { workspace = true, features = ["taffy_tree"] }
 
-# Only the Metal backend, some loops of the CPU backend, and the layer of a window may allow unsafe code, in their own modules.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Draws layers into a texture, also without a screen.
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "CARenderer",
+    "CATransform3D",
+    "objc2-core-video",
+] }
+
+# Only the Metal backend, some loops of the CPU backend, and the layers and surfaces of a window may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"

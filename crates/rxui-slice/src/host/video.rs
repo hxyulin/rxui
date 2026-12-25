@@ -1,11 +1,24 @@
 //! Pictures from another thread. A small hook until the core has an element for video.
-use super::now;
-use crate::scene::{Nv12, VideoId};
+//!
+//! A picture goes into the content of a window, or into a layer of its own below the content. For
+//! a layer, the thread of the writer copies it into a surface, and the UI thread only shows that.
+use super::{now, surface::Surface};
+use crate::{
+    scene::{Nv12, VideoId},
+    valid::picture_is_valid,
+};
 use std::{
     cell::{Cell, RefCell},
     fmt,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
+
+/// The largest side of a picture for a layer.
+const LIMIT: u32 = 16384;
+/// The most surfaces for one stream. One is on the screen, one on its way there, one waits, and
+/// the writer fills one. Each window that nobody can see can keep one more.
+const MOST: usize = 8;
 
 /// Brightness and color planes of one picture, as in [`Nv12`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,14 +51,45 @@ pub struct Arrival {
     pub skipped: u32,
 }
 
+enum Content {
+    Planes(Picture),
+    Surface(Arc<Surface>),
+}
 #[derive(Default)]
 struct Queue {
-    newest: Option<(Picture, Arrival)>,
+    newest: Option<(Content, Arrival)>,
     /// An old picture, whose memory the writer can use again.
     spare: Option<Picture>,
 }
+/// The surfaces of a stream for layers. Only writers use it.
+#[derive(Default)]
+struct Pool {
+    surfaces: Vec<Arc<Surface>>,
+    /// Pictures in a row that found no surface.
+    lost: u32,
+}
+impl Pool {
+    /// Copies a picture into a surface that nobody uses.
+    fn fill(&mut self, picture: &Nv12<'_>) -> Option<Arc<Surface>> {
+        self.surfaces.retain(|s| s.size() == picture.size);
+        let is_free = |s: &Arc<Surface>| Arc::strong_count(s) == 1 && !s.is_in_use();
+        let at = match self.surfaces.iter().position(is_free) {
+            Some(at) => at,
+            None if self.surfaces.len() == MOST => return None,
+            None => {
+                self.surfaces.push(Arc::new(Surface::nv12(picture.size)?));
+                self.surfaces.len() - 1
+            }
+        };
+        let surface = &mut self.surfaces[at];
+        let is_filled = Arc::get_mut(surface)?.set_planes(picture);
+        is_filled.then(|| surface.clone())
+    }
+}
 struct Shared {
     queue: Mutex<Queue>,
+    /// For a stream that layers show.
+    pool: Option<Mutex<Pool>>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -60,21 +104,46 @@ impl fmt::Debug for VideoWriter {
 impl VideoWriter {
     /// Replaces the picture. Returns an old one, so that the caller can use its memory again.
     pub fn send(&self, picture: Picture) -> Option<Picture> {
+        let Some(pool) = &self.0.pool else {
+            let old = self.replace(Content::Planes(picture), 0);
+            let spare = || self.0.queue.lock().expect("lock poisoned").spare.take();
+            return old.or_else(spare);
+        };
+        let planes = picture.planes();
+        if !picture_is_valid(&planes, LIMIT) {
+            log::warn!("a video picture has an invalid size: {:?}", picture.size);
+            return Some(picture);
+        }
+        let mut pool = pool.lock().expect("lock poisoned");
+        match pool.fill(&planes) {
+            Some(surface) => {
+                let lost = std::mem::take(&mut pool.lost);
+                self.replace(Content::Surface(surface), lost);
+            }
+            None => pool.lost += 1,
+        }
+        Some(picture)
+    }
+    /// Puts a picture into the queue, after some that were lost. Returns the one that it
+    /// replaces.
+    fn replace(&self, content: Content, lost: u32) -> Option<Picture> {
         let mut queue = self.0.queue.lock().expect("lock poisoned");
         let old = queue.newest.take();
         let is_first = old.is_none();
         let arrival = Arrival {
             time: now(),
-            skipped: old.as_ref().map_or(0, |(_, old)| old.skipped + 1),
+            skipped: lost + old.as_ref().map_or(0, |(_, old)| old.skipped + 1),
         };
-        queue.newest = Some((picture, arrival));
-        let old = old.map(|(old, _)| old).or_else(|| queue.spare.take());
+        queue.newest = Some((content, arrival));
         drop(queue);
         // The UI thread already knows about a picture that it has not taken.
         if is_first {
             (self.0.wake)();
         }
-        old
+        match old {
+            Some((Content::Planes(old), _)) => Some(old),
+            _ => None,
+        }
     }
 }
 
@@ -82,8 +151,8 @@ impl VideoWriter {
 pub struct VideoStream {
     id: VideoId,
     shared: Arc<Shared>,
-    /// Kept for a new backend.
-    current: RefCell<Option<Picture>>,
+    /// Kept for a new backend, or for another window.
+    current: RefCell<Option<Content>>,
     arrival: Cell<Arrival>,
     version: Cell<u64>,
 }
@@ -95,9 +164,24 @@ impl fmt::Debug for VideoStream {
 impl VideoStream {
     /// Makes a stream. `wake` runs on the thread of the writer when a picture waits.
     pub fn new(id: VideoId, wake: impl Fn() + Send + Sync + 'static) -> (Self, VideoWriter) {
+        Self::with_pool(id, None, Box::new(wake))
+    }
+    /// Makes a stream for layers below the content.
+    pub(super) fn for_layers(
+        id: VideoId,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> (Self, VideoWriter) {
+        Self::with_pool(id, Some(Mutex::default()), Box::new(wake))
+    }
+    fn with_pool(
+        id: VideoId,
+        pool: Option<Mutex<Pool>>,
+        wake: Box<dyn Fn() + Send + Sync>,
+    ) -> (Self, VideoWriter) {
         let shared = Arc::new(Shared {
             queue: Mutex::default(),
-            wake: Box::new(wake),
+            pool,
+            wake,
         });
         let stream = Self {
             id,
@@ -107,6 +191,10 @@ impl VideoStream {
             version: Cell::new(0),
         };
         (stream, VideoWriter(shared))
+    }
+    /// Whether layers show this stream. Otherwise it belongs into the content.
+    pub(super) fn is_for_layers(&self) -> bool {
+        self.shared.pool.is_some()
     }
     /// The number of the stream in the backend.
     pub fn id(&self) -> VideoId {
@@ -124,24 +212,62 @@ impl VideoStream {
         let queue = self.shared.queue.lock().expect("lock poisoned");
         queue.newest.is_some()
     }
-    /// Takes the newest picture, if there is one, and gives it to `f`.
-    pub(super) fn take<E>(&self, f: impl FnOnce(&Nv12<'_>) -> Result<(), E>) -> Result<(), E> {
+    /// Makes the newest picture the current one. Returns whether there was one.
+    fn advance(&self) -> bool {
         let mut queue = self.shared.queue.lock().expect("lock poisoned");
         let Some((new, arrival)) = queue.newest.take() else {
-            return Ok(());
+            return false;
         };
-        let mut current = self.current.borrow_mut();
-        queue.spare = current.replace(new);
-        // The writer does not wait while the backend copies.
-        drop(queue);
+        if let Some(Content::Planes(old)) = self.current.replace(Some(new)) {
+            queue.spare = Some(old);
+        }
         self.arrival.set(arrival);
         self.version.set(self.version.get() + 1);
-        current.as_ref().map_or(Ok(()), |p| f(&p.planes()))
+        true
+    }
+    /// Takes the newest picture, if there is one, and gives it to `f`.
+    pub(super) fn take<E>(&self, f: impl FnOnce(&Nv12<'_>) -> Result<(), E>) -> Result<(), E> {
+        // The writer does not wait while the backend copies.
+        if self.advance() {
+            self.again(f)
+        } else {
+            Ok(())
+        }
     }
     /// Gives the last picture to `f` again.
     pub(super) fn again<E>(&self, f: impl FnOnce(&Nv12<'_>) -> Result<(), E>) -> Result<(), E> {
-        let current = self.current.borrow();
-        current.as_ref().map_or(Ok(()), |p| f(&p.planes()))
+        match &*self.current.borrow() {
+            Some(Content::Planes(picture)) => f(&picture.planes()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A window that shows a stream in a layer.
+#[derive(Debug)]
+pub(super) struct Follower {
+    stream: Rc<VideoStream>,
+    /// The picture that the layer has.
+    version: u64,
+}
+impl Follower {
+    pub fn new(stream: Rc<VideoStream>) -> Self {
+        Self { stream, version: 0 }
+    }
+    /// Whether [`Self::take`] has a picture.
+    pub fn is_behind(&self) -> bool {
+        self.version != self.stream.version() || self.stream.is_waiting()
+    }
+    /// The newest picture, if the layer does not have it.
+    pub fn take(&mut self) -> Option<(Arc<Surface>, Arrival)> {
+        self.stream.advance();
+        if std::mem::replace(&mut self.version, self.stream.version()) == self.version {
+            return None;
+        }
+        match &*self.stream.current.borrow() {
+            Some(Content::Surface(surface)) => Some((surface.clone(), self.stream.arrival())),
+            _ => None,
+        }
     }
 }
 
@@ -188,5 +314,45 @@ mod tests {
         assert_eq!(stream.arrival().skipped, 0);
         // The picture before the current one is free.
         assert_eq!(writer.send(picture(4)), Some(picture(2)));
+    }
+    #[test]
+    fn a_surface_returns_when_no_window_shows_it() {
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), || ());
+        let stream = Rc::new(stream);
+        let mut windows = [(); 2].map(|()| Follower::new(stream.clone()));
+        let count = || {
+            let pool = writer.0.pool.as_ref().unwrap().lock().unwrap();
+            (pool.surfaces.len(), pool.lost)
+        };
+        assert!(!windows[0].is_behind() && windows[0].take().is_none());
+        // The writer gets its memory back at once.
+        assert_eq!(writer.send(picture(1)), Some(picture(1)));
+        for luma in 2..20 {
+            writer.send(picture(luma));
+        }
+        // One waits, and one was replaced.
+        assert_eq!(count(), (2, 0));
+        let [first, second] = windows.each_mut().map(|w| {
+            assert!(w.is_behind());
+            w.take().unwrap()
+        });
+        assert!(Arc::ptr_eq(&first.0, &second.0));
+        assert_eq!((first.1.skipped, second.1.skipped), (18, 18));
+        assert!(!windows[0].is_behind() && windows[0].take().is_none());
+        // Many windows that nobody can see keep old pictures.
+        let mut kept = vec![first.0];
+        for luma in 0..9 {
+            writer.send(picture(luma));
+            kept.extend(windows[0].take().map(|(surface, _)| surface));
+        }
+        assert_eq!((kept.len(), count()), (MOST, (MOST, 2)));
+        kept.truncate(1);
+        writer.send(picture(1));
+        // The lost ones count with the next picture.
+        assert_eq!(windows[0].take().unwrap().1.skipped, 2);
+        // A picture that is not valid changes nothing.
+        let mut bad = picture(1);
+        bad.luma.pop();
+        assert!(writer.send(bad).is_some() && !windows[0].is_behind());
     }
 }

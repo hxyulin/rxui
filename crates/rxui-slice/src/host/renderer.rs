@@ -1,10 +1,13 @@
-//! What all windows share: fonts, glyph textures, videos and the GPU. No window system is here,
-//! so tests can draw the same frames to a texture.
-use super::video::{Arrival, VideoStream};
+//! What all windows share: fonts, glyph textures, videos and the backend. No window system is
+//! here, so tests can draw the same frames to a texture or to memory.
+use super::{
+    graphics::{AnyBackend, AnyScene, Graphics, GraphicsError, Target},
+    video::{Arrival, VideoStream},
+};
 use crate::{
     FrameCounts, Window,
     engine::Engine,
-    metal::{Metal, MetalError, MetalScene, MetalTarget},
+    metal::Metal,
     scene::{Backend, Draw, Frame},
     text::TextEngine,
 };
@@ -20,7 +23,9 @@ const MOST_ERRORS: u32 = 5;
 pub struct Canvas {
     /// The elements.
     pub window: Window,
-    scene: MetalScene,
+    scene: AnyScene,
+    /// Something shows through where no element is.
+    is_above: bool,
     video: Option<Rc<VideoStream>>,
     /// The picture in the last frame.
     version: u64,
@@ -37,7 +42,8 @@ impl Canvas {
     pub fn new(window: Window, video: Option<Rc<VideoStream>>) -> Self {
         Self {
             window,
-            scene: MetalScene::default(),
+            scene: AnyScene::default(),
+            is_above: false,
             video,
             version: 0,
             arrival: None,
@@ -46,6 +52,18 @@ impl Canvas {
             size: [0; 2],
             background: [0.; 4],
         }
+    }
+    /// Shows a window without a background, for a layer above something else. Only
+    /// [`Graphics::Cpu`] draws this so that the system can mix it with what is below.
+    pub fn above(window: Window) -> Self {
+        Self {
+            is_above: true,
+            ..Self::new(window, None)
+        }
+    }
+    /// Whether the last frame changed no pixel. Metal does not know it.
+    pub(super) fn is_unchanged(&self) -> bool {
+        self.scene.is_unchanged()
     }
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
@@ -59,7 +77,7 @@ impl Canvas {
     }
     /// The next frame contains everything.
     fn start_again(&mut self) {
-        self.scene = MetalScene::default();
+        self.scene = AnyScene::default();
         self.window.invalidate_scene();
         self.size = [0; 2];
     }
@@ -73,35 +91,42 @@ impl Canvas {
     }
 }
 
-/// Fonts and GPU for all windows of the thread.
+/// Fonts and backend for all windows of the thread.
 #[derive(Debug)]
 pub struct Renderer {
-    metal: Metal,
+    backend: AnyBackend,
     engine: Engine,
     errors: u32,
     good: u32,
 }
 impl Renderer {
-    /// Uses the default device of this Mac.
+    /// Creates the backend. Metal uses the default device of this Mac.
     ///
     /// # Errors
     ///
-    /// Fails if there is no device or if it cannot run the shaders.
-    pub fn new(engine: Engine) -> Result<Self, MetalError> {
+    /// Fails if there is no Metal device or if it cannot run the shaders.
+    pub fn new(engine: Engine, graphics: Graphics) -> Result<Self, GraphicsError> {
         Ok(Self {
-            metal: Metal::new()?,
+            backend: AnyBackend::new(graphics)?,
             engine,
             errors: 0,
             good: 0,
         })
     }
-    /// The backend.
-    pub fn metal(&mut self) -> &mut Metal {
-        &mut self.metal
+    /// What draws.
+    pub fn graphics(&self) -> Graphics {
+        self.backend.graphics()
+    }
+    /// The backend, if it is Metal.
+    pub fn metal(&mut self) -> Option<&mut Metal> {
+        match &mut self.backend {
+            AnyBackend::Metal(metal) => Some(metal),
+            AnyBackend::Cpu(_) => None,
+        }
     }
     /// Whether [`Self::draw`] can start now without waiting for the GPU.
     pub fn ready(&mut self, canvas: &mut Canvas) -> bool {
-        self.metal.ready(&mut canvas.scene)
+        self.backend.ready(&mut canvas.scene)
     }
     /// Draws all changes into a target of a size in pixels. Returns `None` if the last frame
     /// already shows everything; nothing is drawn then.
@@ -109,20 +134,24 @@ impl Renderer {
     /// # Errors
     ///
     /// Fails if this frame or an earlier one failed. Call [`Self::recover`] then.
-    pub fn draw(
+    pub fn draw<'a>(
         &mut self,
         canvas: &mut Canvas,
         size: [u32; 2],
         scale: f32,
-        target: MetalTarget<'_>,
-    ) -> Result<Option<FrameCounts>, MetalError> {
+        target: impl Into<Target<'a>>,
+    ) -> Result<Option<FrameCounts>, GraphicsError> {
+        let mut target = target.into();
+        if let Target::Cpu(target) = &mut target {
+            target.is_layer = canvas.is_above;
+        }
         // A layer gives the size of an image, which can be older than the size of the window.
         let logical = size.map(|v| v as f32 / scale);
         canvas.window.resize(logical, scale);
         canvas.arrival = None;
         let mut has_picture = false;
         if let Some(video) = &canvas.video {
-            video.take(|picture| self.metal.set_video(video.id(), picture))?;
+            video.take(|picture| self.backend.set_video(video.id(), picture))?;
             has_picture = video.version() != canvas.version;
             canvas.version = video.version();
             canvas.arrival = has_picture.then(|| video.arrival());
@@ -130,7 +159,7 @@ impl Renderer {
         let counts = canvas.window.frame(&mut self.engine);
         // Before the next window, which can empty the textures.
         let glyphs = self.engine.take_uploads();
-        self.metal
+        self.backend
             .set_glyphs(self.engine.texture_size(), &glyphs)
             .inspect_err(|_| self.engine.upload_again())?;
         let frame = canvas.window.scene();
@@ -157,9 +186,13 @@ impl Renderer {
         std::mem::swap(&mut canvas.draws, &mut canvas.new_draws);
         let frame = Frame {
             draws: &canvas.draws,
+            background: match canvas.is_above {
+                true => [0.; 4],
+                false => frame.background,
+            },
             ..frame
         };
-        self.metal.draw(&mut canvas.scene, &frame, target)?;
+        self.backend.draw(&mut canvas.scene, &frame, target)?;
         self.good += 1;
         if self.good >= GOOD_FRAMES {
             self.errors = 0;
@@ -175,9 +208,9 @@ impl Renderer {
     /// Gives the error back if errors go on, or fails if there is no new backend.
     pub fn recover<'a>(
         &mut self,
-        error: MetalError,
+        error: GraphicsError,
         canvases: impl IntoIterator<Item = &'a mut Canvas>,
-    ) -> Result<bool, MetalError> {
+    ) -> Result<bool, GraphicsError> {
         self.good = 0;
         self.errors += 1;
         if self.errors > MOST_ERRORS {
@@ -186,13 +219,13 @@ impl Renderer {
         log::warn!("a frame failed and is drawn again: {error}");
         let is_new = self.errors > 1;
         if is_new {
-            self.metal = Metal::new()?;
+            self.backend = AnyBackend::new(self.graphics())?;
             self.engine.upload_again();
         }
         for canvas in canvases {
             canvas.start_again();
             if let Some(video) = canvas.video.as_ref().filter(|_| is_new) {
-                video.again(|picture| self.metal.set_video(video.id(), picture))?;
+                video.again(|picture| self.backend.set_video(video.id(), picture))?;
             }
         }
         Ok(is_new)

@@ -5,9 +5,13 @@
 //! ```
 //!
 //! `--seconds 5` stops after this time and prints how many frames each window drew. Nothing is
-//! drawn while the screen is off or locked.
+//! drawn while the screen is off or locked. `--backend cpu` draws without the GPU.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Entity, Ui, Value, View, engine::Engine, scene::Paint};
+
+#[cfg(target_os = "macos")]
+#[path = "shared/backend.rs"]
+mod backend;
 
 struct Counter {
     count: Value<i32>,
@@ -53,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     engine.load_font(std::fs::read("/System/Library/Fonts/SFNS.ttf")?)?;
     engine.set_family("System Font");
 
-    let mut host = Host::new(engine)?;
+    let mut host = Host::new(engine, backend::graphics()?)?;
     let counter = Counter {
         count: Value::new(0),
         seconds: Value::new(0),
