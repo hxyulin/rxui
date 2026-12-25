@@ -238,11 +238,10 @@ pub(crate) fn request(request: Request) {
 pub(crate) fn has_requests() -> bool {
     REQUESTS.with_borrow(|all| !all.is_empty())
 }
-/// A page has one window, which the user closes.
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-pub(crate) fn refuse_requests() {
+/// For `who` has one window, which belongs to somebody else.
+pub(crate) fn refuse_requests(who: &str) {
     if has_requests() {
-        log::warn!("a page cannot open, close or bring back a window, and it cannot quit");
+        log::warn!("{who} cannot open, close or bring back a window, and it cannot quit");
         forget_requests();
     }
 }

@@ -120,7 +120,7 @@ fn copied_text_goes_to_the_clipboard() {
     }
     let (mut t, value) = field("abcdef");
     let shared = Shared::default();
-    crate::set_clipboard(shared.clone());
+    crate::embed::set_clipboard(shared.clone());
     t.window.key_pressed(shift(Key::Left));
     t.window.key_pressed(shift(Key::Left));
     t.window.key_pressed(command('c'));

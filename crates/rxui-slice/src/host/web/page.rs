@@ -18,7 +18,8 @@ use crate::{
     close,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
-    set_waker, timer,
+    timer,
+    value::set_waker,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -679,7 +680,7 @@ impl Host {
 
     /// Draws all changes. This is the frame of the browser, or the canvas has a new size.
     fn draw(&self) {
-        app::refuse_requests();
+        app::refuse_requests("a page");
         let drawn = self.with(|state| {
             let scale = self.page.device_pixel_ratio().max(0.01);
             if self.is_resized.take() {

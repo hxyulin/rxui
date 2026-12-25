@@ -126,6 +126,11 @@ impl Window {
         let store = &mut Store::default();
         Self::with_store(Self::parts(), build(view), size, scale_factor, store)
     }
+    /// Width and height in physical pixels.
+    pub(crate) fn physical_size(&self) -> [usize; 2] {
+        let scene = &self.tree.scene;
+        (scene.size).map(|side| (side * scene.scale_factor).round() as usize)
+    }
     /// Names it in [`crate::Windows`].
     pub(crate) fn name(&self) -> WindowId {
         WindowId(self.native.id)

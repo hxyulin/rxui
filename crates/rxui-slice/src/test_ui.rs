@@ -7,6 +7,7 @@ use crate::{
     app::{self, Life, Opening, Stage},
     clipboard,
     edit::Press,
+    embed,
     focus::Key,
     menu,
     native::Wish,
@@ -298,6 +299,38 @@ impl TestElement {
     }
 }
 
+/// What a window shows, see [`TestUi::picture`].
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TestPicture {
+    /// Width and height in pixels.
+    pub size: [u32; 2],
+    /// Red, green, blue and alpha of each pixel, row by row.
+    pub pixels: Vec<u8>,
+}
+impl TestPicture {
+    /// The color at a place, counted from the top left corner.
+    ///
+    /// # Panics
+    /// If the place is outside.
+    pub fn pixel(&self, [x, y]: [u32; 2]) -> [u8; 4] {
+        let [width, height] = self.size;
+        assert!(
+            x < width && y < height,
+            "{x}, {y} is outside of the picture"
+        );
+        let start = (y as usize * width as usize + x as usize) * 4;
+        self.pixels[start..start + 4]
+            .try_into()
+            .expect("four bytes")
+    }
+}
+impl fmt::Debug for TestPicture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TestPicture({} x {})", self.size[0], self.size[1])
+    }
+}
+
 /// What the content of a window wants from the system, see [`TestUi::wishes`].
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -515,6 +548,27 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let was_chosen = self.window().choose(&item);
         assert!(was_chosen, "{title:?} is disabled or has no listener");
         self.settle();
+    }
+    /// The current window as rows of red, green, blue and alpha, drawn with the CPU at this scale.
+    /// Alpha is multiplied into the colors.
+    ///
+    /// Texts need a real engine, see [`TestUi::with_engine`]. [`FixedText`] has no glyphs. The CPU
+    /// draws the same pixels on all computers with the same fonts.
+    pub fn picture(&mut self, scale: f32) -> TestPicture {
+        self.settle();
+        let id = self.current;
+        let engine = &mut self.engine;
+        let window = self.windows.get(id).expect("the window is open");
+        let size = window.size.get();
+        window.resize(size, scale);
+        let physical = window.physical_size();
+        let pixels = embed::picture(window, engine);
+        window.resize(size, 1.);
+        self.settle();
+        TestPicture {
+            size: physical.map(|side| side as u32),
+            pixels,
+        }
     }
     /// Sets what [`Cx::system`] tells. Each test starts with the default.
     pub fn set_system(&mut self, state: SystemState) {

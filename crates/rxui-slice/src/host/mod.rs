@@ -31,7 +31,7 @@ mod video;
 
 use crate::{
     Cx, Entity, FrameCounts, Rendering, Window, WindowId as ContentId, Windows, app::Life,
-    clipboard, set_waker, settings,
+    clipboard, settings, value::set_waker,
 };
 use access::Accessibility;
 pub use app::{App, AppIcon};
