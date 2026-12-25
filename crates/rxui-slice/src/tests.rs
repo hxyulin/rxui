@@ -19,9 +19,12 @@ mod disabled;
 mod dock;
 mod docking;
 mod edits;
+#[path = "../examples/shared/forms.rs"]
+mod forms;
 mod input;
 mod keys;
 mod layout;
+mod library;
 mod lists;
 mod popups;
 mod random;
