@@ -165,10 +165,10 @@ pub fn engine() -> Engine {
     ];
     let mut fonts = (chosen.iter().filter_map(|font| font.split_once(':'))).chain(known);
     let (font, family) = fonts
-        .find_map(|(path, family)| Some((std::fs::read(path).ok()?, family)))
+        .find(|(path, _)| std::path::Path::new(path).exists())
         .expect("no known font, set RXUI_SLICE_FONT to `path:family`");
     let mut engine = Engine::new();
-    engine.load_font(font).unwrap();
+    engine.load_font_file(font).unwrap();
     engine.set_family(family);
     engine
 }

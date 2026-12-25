@@ -511,7 +511,7 @@ impl Window {
         let mut places: Vec<(u32, u32)> = Vec::with_capacity(nodes.len() + 1);
         places.push((parent, self.tree.links[parent as usize].first));
         let mut scopes = Vec::new();
-        // Consume fields in place instead of copying every recorded node to the stack.
+        // Nodes are large, so they stay where they are.
         for node in &mut nodes {
             let at = match node.parent {
                 NO_PARENT => 0,
@@ -1007,10 +1007,11 @@ impl Window {
                 // The same rows go on with the new functions and styles.
                 birth = old_birth;
                 self.retemplate(&mut each, &mut old);
+                // Without records, this gives back only the templates.
+                self.tree.free_rows(&old);
             } else {
-                self.tree.remove_children(e);
+                self.tree.remove_rows(e, &old);
             }
-            self.tree.drop_template(&old);
         }
         let rows = each.rows.clone();
         follow::run(each.me, Follower::NOBODY, Track::Again, || rows.len());
@@ -1267,7 +1268,7 @@ impl Window {
             let new = rows.iter().filter(|r| r.0.is_none()).count();
             let more = new.saturating_sub(template.free.len());
             if more > 0 {
-                self.tree.expect(more * template.parts.len());
+                self.tree.expect(more, template.parts.len());
                 each.records.reserve_exact(more);
                 each.signatures.reserve_exact(more * each.most_binds);
             }

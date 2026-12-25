@@ -478,11 +478,8 @@ impl<E: 'static> Handler<E> {
 /// Runs what handlers left to do, in order. Inside of an update, this waits for its end, because
 /// a handler can be for the entity that is being updated.
 pub(crate) fn run_deferred() {
-    while UPDATING.get() == 0 {
+    while DEFERRED.with_borrow(|d| !d.is_empty()) && UPDATING.get() == 0 {
         let calls = DEFERRED.take();
-        if calls.is_empty() {
-            return;
-        }
         for call in calls {
             call();
         }
