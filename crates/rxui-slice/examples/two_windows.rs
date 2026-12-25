@@ -5,13 +5,18 @@
 //! ```
 //!
 //! `--seconds 5` stops after this time and prints how many frames each window drew. Nothing is
-//! drawn while the screen is off or locked. `--backend cpu` draws without the GPU.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-use rxui_slice::{Entity, Ui, Value, View, engine::Engine, scene::Paint};
+//! drawn while the screen is off or locked. `--backend cpu` draws without the GPU. `--every`
+//! changes the value with each frame. `--samples FILE` writes the results to a file.
+use rxui_slice::{Entity, Ui, Value, View, scene::Paint};
 
-#[cfg(target_os = "macos")]
 #[path = "shared/backend.rs"]
 mod backend;
+#[path = "shared/meter.rs"]
+mod meter;
+#[path = "shared/samples.rs"]
+mod samples;
+#[path = "shared/usage.rs"]
+mod usage;
 
 struct Counter {
     count: Value<i32>,
@@ -43,26 +48,20 @@ impl View for Counter {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use backend::{has, value};
     use rxui_slice::host::{Host, Report, WindowOptions};
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let seconds = (args.iter().position(|a| a == "--seconds"))
-        .and_then(|at| args.get(at + 1))
-        .map(|s| s.parse::<u32>())
-        .transpose()?;
-    let mut engine = Engine::new();
-    engine.load_font(std::fs::read("/System/Library/Fonts/SFNS.ttf")?)?;
-    engine.set_family("System Font");
-
-    let mut host = Host::new(engine, backend::graphics()?)?;
+    meter::start();
+    let seconds = value("--seconds").map(|s| s.parse()).transpose()?;
+    let mut host = Host::new(usage::engine(), backend::graphics()?)?;
     let counter = Counter {
         count: Value::new(0),
         seconds: Value::new(0),
     };
     let writer = counter.seconds.writer();
+    let every = has("--every").then(|| counter.seconds.clone());
     let view = Entity::new(counter);
     for (title, size) in [("First", [420., 340.]), ("Second", [520., 380.])] {
         let options = WindowOptions {
@@ -74,33 +73,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         host.open(options, &view);
     }
     let frames = Rc::new(RefCell::new([0; 2]));
-    if seconds.is_some() {
+    let is_slow = every.is_none();
+    let run = seconds.map(|seconds| {
         let frames = frames.clone();
-        host.on_report(move |report| {
+        meter::Run::new(&mut host, seconds, move |report| {
             if let Report::Frame { window, .. } = report {
-                frames.borrow_mut()[window] += 1;
+                frames.borrow_mut()[*window] += 1;
+                if let (0, Some(value)) = (window, &every) {
+                    value.update(|n| *n += 1);
+                }
             }
-        });
-    }
-    let stopper = host.stopper();
+        })
+    });
     std::thread::spawn(move || {
-        for second in 1.. {
+        for second in (1..).take_while(|_| is_slow) {
             std::thread::sleep(Duration::from_secs(1));
-            if seconds.is_some_and(|s| second > s) {
-                stopper.stop();
-                return;
-            }
             writer.set(second);
         }
     });
     host.run()?;
-    if seconds.is_some() {
+    if let Some(run) = run {
+        run.finish(value("--samples"))?;
         println!("frames of the two windows: {:?}", frames.borrow());
     }
     Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn main() {
-    println!("this example needs macOS");
 }

@@ -1,6 +1,10 @@
 //! What this process has used so far, and what the examples find on this computer.
 #![allow(unsafe_code)]
-#![allow(dead_code, reason = "not every example needs all of it")]
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "not every example needs all of it"
+)]
 use rxui_slice::engine::Engine;
 
 #[cfg(target_os = "macos")]
@@ -38,6 +42,10 @@ mod system {
     static COUNTERS: OnceLock<Vec<File>> = OnceLock::new();
     /// Counts this thread and all that it starts later. So it has to run first.
     pub fn start() {
+        COUNTERS.set(counters(true)).expect("started once");
+    }
+    /// Counts this thread, and all that it starts later if `inherits` is set.
+    pub fn counters(inherits: bool) -> Vec<File> {
         const PERF_EVENT_OPEN: i64 = if cfg!(target_arch = "x86_64") {
             298
         } else {
@@ -60,7 +68,7 @@ mod system {
             let mut attributes = [0u64; 8];
             attributes[0] = 64 << 32;
             attributes[1] = INSTRUCTIONS | kind << 32;
-            attributes[5] = INHERIT | NO_KERNEL;
+            attributes[5] = NO_KERNEL | if inherits { INHERIT } else { 0 };
             // SAFETY: The call reads 64 bytes, and returns a file or -1.
             let file = unsafe { syscall(PERF_EVENT_OPEN, attributes.as_ptr(), 0, -1, -1, 0) };
             let error = std::io::Error::last_os_error();
@@ -68,17 +76,20 @@ mod system {
             // SAFETY: The call above opened the file, and nothing else has it.
             unsafe { File::from_raw_fd(file as i32) }
         };
-        let files = kinds.into_iter().map(open).collect();
-        COUNTERS.set(files).expect("started once");
+        kinds.into_iter().map(open).collect()
     }
     pub fn instructions() -> u64 {
+        read(COUNTERS.get().expect("started"))
+    }
+    /// The sum of some counters.
+    pub fn read(counters: &[File]) -> u64 {
         let read = |mut file: &File| {
             let mut value = [0; 8];
             file.read_exact(&mut value)
                 .expect("cannot read the counter");
             u64::from_ne_bytes(value)
         };
-        COUNTERS.get().expect("started").iter().map(read).sum()
+        counters.iter().map(read).sum()
     }
     /// The share of this process in main memory, and what the driver reports for its GPU
     /// buffers. On an integrated GPU, a part of the second can be in the first too. Drivers
@@ -121,16 +132,22 @@ mod system {
     }
 }
 pub use system::{COUNTED, instructions, memory, start};
+#[cfg(target_os = "linux")]
+pub use system::{counters, read};
 
 /// Microseconds of CPU time on all threads and in the kernel.
 pub fn cpu_time() -> f64 {
+    clock(system::CPU_CLOCK)
+}
+/// Microseconds on a clock of the system.
+pub fn clock(number: i32) -> f64 {
     unsafe extern "C" {
         fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
     }
     let mut time = [0i64; 2];
     // SAFETY: The call writes seconds and nanoseconds.
-    let result = unsafe { clock_gettime(system::CPU_CLOCK, &raw mut time) };
-    assert_eq!(result, 0, "cannot read the clock of this process");
+    let result = unsafe { clock_gettime(number, &raw mut time) };
+    assert_eq!(result, 0, "cannot read this clock");
     time[0] as f64 * 1e6 + time[1] as f64 / 1e3
 }
 

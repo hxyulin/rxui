@@ -9,22 +9,20 @@
 //! a value for each frame. `--input` moves the pointer about ten times a second with events that
 //! only this application gets. Nothing is drawn while the screen is off or locked. `--offscreen`
 //! measures the frames without a window. `--backend cpu` draws without the GPU, and the video is
-//! then a layer of its own.
+//! then a layer of its own, except on X11. `--fullscreen` covers the screen.
 //!
 //! To compare versions, `--samples FILE` writes all times to a file in place of the results, and
 //! `--table DIRECTORY` prints a table from such files with names as `video.metal.1`.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-use rxui_slice::{Align, Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
+use rxui_slice::{Align, Entity, Ui, Value, View, Writer, scene::Paint};
 
-#[cfg(target_os = "macos")]
 #[path = "shared/backend.rs"]
 mod backend;
-#[cfg(target_os = "macos")]
 #[path = "shared/meter.rs"]
 mod meter;
-#[cfg(target_os = "macos")]
 #[path = "shared/samples.rs"]
 mod samples;
+#[path = "shared/usage.rs"]
+mod usage;
 
 /// Eight panels with a shadow, a bar of 13 cells and six numbers.
 struct Hud {
@@ -115,16 +113,8 @@ fn panel(ui: &mut Ui<'_, Hud>, health: &Value<String>) {
         });
 }
 
-fn engine() -> Engine {
-    let mut engine = Engine::new();
-    let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").expect("macOS has its font");
-    engine.load_font(font).expect("the font is valid");
-    engine.set_family("System Font");
-    engine
-}
-
-#[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use backend::{has, value};
     use meter::{Load, Mover, meter, process};
     use rxui_slice::host::{Host, Report, WindowOptions};
     use std::{
@@ -135,12 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         time::Duration,
     };
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let has = |name: &str| args.iter().any(|a| a == name);
-    let value = |name: &str| {
-        let at = args.iter().position(|a| a == name)?;
-        args.get(at + 1)
-    };
+    meter::start();
     let seconds = value("--seconds").map(|s| s.parse::<f64>()).transpose()?;
 
     if has("--offscreen") {
@@ -150,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("{}", samples::table(directory.as_ref())?);
         return Ok(());
     }
-    let mut host = Host::new(engine(), backend::graphics()?)?;
+    let mut host = Host::new(usage::engine(), backend::graphics()?)?;
     let hud = Hud::new();
     let writers: Vec<_> = hud.health.iter().map(Value::writer).collect();
     let (stream, video) = host.video();
@@ -159,6 +144,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         WindowOptions {
             title: "HUD over video".into(),
             size: [1280., 720.],
+            is_fullscreen: has("--fullscreen"),
             video: has_video.then_some(stream),
             ..WindowOptions::default()
         },
@@ -167,10 +153,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let meter = meter();
     let active = Arc::new(AtomicBool::new(true));
-    let mover = has("--input").then(|| Mover::new(active.clone()));
+    let mover = has("--input").then(|| Mover::new(active.clone(), host.tester()));
     let wakes = meter.borrow().wakes.clone();
     let frames = meter.borrow().frames_drawn.clone();
-    let file = value("--samples").cloned();
+    let file = value("--samples");
     let is_table = file.is_some();
     let refresh = std::rc::Rc::new(std::cell::Cell::new(f64::NAN));
     if seconds.is_some() || mover.is_some() || has("--every") {
@@ -272,7 +258,7 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
         if graphics == Graphics::Cpu && has_picture {
             continue;
         }
-        let mut renderer = Renderer::new(engine(), graphics)?;
+        let mut renderer = Renderer::new(usage::engine(), graphics)?;
         let hud = Hud::new();
         let health = hud.health.clone();
         let (stream, writer) = VideoStream::new(VideoId(1), || ());
@@ -342,8 +328,12 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn offscreen(_: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::error::Error>> {
+    Err("the example whole_frame measures this on Linux".into())
+}
+
 /// Sends 60 moving pictures a second, and changes a value for every sixth.
-#[cfg(target_os = "macos")]
 fn play(
     video: &rxui_slice::host::VideoWriter,
     values: &[Writer<String>],
@@ -356,10 +346,20 @@ fn play(
     let wave: Vec<u8> = (0..WIDTH * 2)
         .map(|x| (90. + 50. * (x as f32 * std::f32::consts::TAU / 480.).sin()) as u8)
         .collect();
+    // Blue changes from left to right, and red from top to bottom, so that a wrong conversion
+    // is visible.
+    let chroma = |y: usize| {
+        (0..WIDTH / 2).flat_map(move |x| {
+            [
+                (78 + x * 100 / (WIDTH / 2)) as u8,
+                (78 + y * 100 / (HEIGHT / 2)) as u8,
+            ]
+        })
+    };
     let new = || Picture {
         size: [WIDTH as u32, HEIGHT as u32],
         luma: vec![0; WIDTH * HEIGHT],
-        chroma: vec![128; WIDTH * HEIGHT / 2],
+        chroma: (0..HEIGHT / 2).flat_map(chroma).collect(),
     };
     let start = Instant::now();
     let mut spare = None;
@@ -381,9 +381,4 @@ fn play(
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
     }
     count
-}
-
-#[cfg(not(target_os = "macos"))]
-fn main() {
-    println!("this example needs macOS");
 }

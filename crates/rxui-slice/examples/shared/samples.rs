@@ -1,4 +1,9 @@
 //! Files with the times of several runs, and one table of them.
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "not every example needs all of it"
+)]
 use super::meter::percentile;
 use std::{
     collections::{BTreeMap, BTreeSet},
