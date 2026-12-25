@@ -76,6 +76,10 @@ pub struct WindowOptions {
     pub(crate) is_fullscreen: bool,
     pub(crate) has_frame: bool,
     pub(crate) is_on_top: bool,
+    #[cfg_attr(
+        not(all(any(target_os = "macos", target_os = "linux"), feature = "window")),
+        allow(dead_code, reason = "only windows of a system have a place")
+    )]
     pub(crate) saved_as: Option<String>,
     pub(crate) background: [f32; 4],
     pub(crate) colors: Vec<[f32; 4]>,
@@ -137,6 +141,18 @@ impl WindowOptions {
     /// allow it, and ignores this.
     pub fn always_on_top(mut self, is_on_top: bool) -> Self {
         self.is_on_top = is_on_top;
+        self
+    }
+    /// Opens the window where the last one with this name closed, with its size. Without a saved
+    /// place, the other options count. The name belongs to the ID of the application.
+    ///
+    /// Wayland does not tell an application where its windows are, so there only the size comes
+    /// back. A window that closed maximized opens so. A browser ignores this. A process that
+    /// crashes saves nothing.
+    pub fn saved_as(mut self, name: impl Into<String>) -> Self {
+        let name: String = name.into();
+        // A line of the file has one window, with tabs between its parts.
+        self.saved_as = Some(name.replace(char::is_control, " "));
         self
     }
     /// The straight sRGB color behind everything.

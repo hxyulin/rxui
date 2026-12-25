@@ -309,7 +309,8 @@ impl State {
         let options = opening.options.clone();
         let is_transparent = options.video.as_ref().is_some_and(|v| v.is_for_layers());
         // Otherwise the compositor leaves out what is below.
-        let mut attributes = life::attributes(&opening).with_transparent(is_transparent);
+        let mut attributes =
+            life::attributes(&self.shell, event_loop, &opening).with_transparent(is_transparent);
         // Both systems have the same field for it.
         if !self.shell.id.is_empty() {
             let id = self.shell.id.as_str();
@@ -786,6 +787,8 @@ impl State {
     }
     fn event(&mut self, id: WindowId, event: &WindowEvent) {
         let Some(at) = self.window(id) else { return };
+        self.shell.places.is_changed |=
+            matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());

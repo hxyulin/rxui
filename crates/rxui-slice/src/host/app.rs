@@ -124,7 +124,9 @@ impl App {
     /// one.
     ///
     /// On macOS, the process can end without a return from here, at the end of the session. So an
-    /// application stops devices and saves files in `on_unmount`, which always runs.
+    /// application stops a device in the [`Drop`] of the entity that has it, and saves files before
+    /// its views agree to quit. `on_unmount` is the wrong place for a device: it also runs when a
+    /// panel is hidden.
     ///
     /// # Errors
     ///

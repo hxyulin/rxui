@@ -31,12 +31,24 @@ impl<S: Screens> Stage for Desk<'_, S> {
         &mut self.screens.shell().contents.0
     }
     fn open(&mut self, opening: Opening) {
+        let name = opening.options.saved_as.clone();
         let before: Vec<_> = self.contents().ids().collect();
         let result = self.screens.open(self.event_loop, opening);
         let is_first = std::mem::take(&mut self.is_first);
-        let Err(error) = result else { return };
-        let all: Vec<_> = self.contents().ids().collect();
-        for id in all.into_iter().filter(|id| !before.contains(id)) {
+        let mut new: Vec<_> = self.contents().ids().collect();
+        new.retain(|id| !before.contains(id));
+        let Err(error) = result else {
+            if let (Some(name), Some(&content)) = (name, new.first())
+                && let Some(at) = self.screens.place(content)
+            {
+                let mut places = std::mem::take(&mut self.screens.shell().places);
+                let id = self.screens.shell().id.clone();
+                places.opened(&id, content, name, self.screens.native(at));
+                self.screens.shell().places = places;
+            }
+            return;
+        };
+        for id in new {
             Stage::close(self, id);
         }
         if is_first {
@@ -47,7 +59,12 @@ impl<S: Screens> Stage for Desk<'_, S> {
     }
     fn close(&mut self, id: ContentId) {
         match self.screens.place(id) {
-            Some(at) => self.screens.close(at),
+            Some(at) => {
+                let mut places = std::mem::take(&mut self.screens.shell().places);
+                places.closing(id, self.screens.native(at));
+                self.screens.shell().places = places;
+                self.screens.close(at);
+            }
             None => self.contents().close(id),
         }
     }
@@ -75,6 +92,11 @@ pub(super) fn start(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
 }
 /// Opens, closes and quits as the application asked. Returns whether it asked for anything.
 pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) -> bool {
+    if screens.shell().places.is_changed {
+        let mut places = std::mem::take(&mut screens.shell().places);
+        places.look(|id| Some(screens.native(screens.place(id)?)));
+        screens.shell().places = places;
+    }
     let mut life = std::mem::take(&mut screens.shell().life);
     let any = life.serve(&mut Desk {
         screens,
@@ -95,7 +117,11 @@ pub(super) fn wake_again(shell: &Shell) {
     }
 }
 /// The part of the options that all systems have.
-pub(super) fn attributes(opening: &Opening) -> winit::window::WindowAttributes {
+pub(super) fn attributes(
+    shell: &Shell,
+    event_loop: &ActiveEventLoop,
+    opening: &Opening,
+) -> winit::window::WindowAttributes {
     use winit::{
         dpi::LogicalSize,
         window::{Fullscreen, WindowLevel},
@@ -119,5 +145,5 @@ pub(super) fn attributes(opening: &Opening) -> winit::window::WindowAttributes {
     if let Some(max) = options.max_size {
         attributes = attributes.with_max_inner_size(size(max));
     }
-    attributes
+    (shell.places).restore(&shell.id, options, attributes, event_loop)
 }

@@ -18,6 +18,7 @@ mod hardware;
 mod input;
 mod keyboard;
 mod life;
+mod places;
 mod renderer;
 mod surfaces;
 #[cfg(target_os = "linux")]
@@ -189,10 +190,10 @@ struct Shell {
     /// What `start` gets.
     root: Entity<()>,
     life: Life,
+    places: places::Places,
     /// See [`App::shortcuts`].
     has_shortcuts: bool,
     /// See [`App::new`].
-    #[cfg_attr(target_os = "macos", allow(dead_code, reason = "the bundle has it"))]
     id: String,
     #[cfg_attr(target_os = "macos", allow(dead_code, reason = "the bundle has it"))]
     icon: Option<AppIcon>,
@@ -271,6 +272,7 @@ impl Host {
             start: None,
             root: Entity::new(()),
             life: Life::default(),
+            places: places::Places::default(),
             has_shortcuts: true,
             id: String::new(),
             icon: None,

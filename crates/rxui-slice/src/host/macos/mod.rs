@@ -227,7 +227,7 @@ impl State {
         }
     }
     fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
-        let attributes = life::attributes(&opening);
+        let attributes = life::attributes(&self.shell, event_loop, &opening);
         let options = opening.options.clone();
         let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
@@ -588,6 +588,8 @@ impl State {
         let Some(at) = self.windows.iter().position(|w| w.native.id() == id) else {
             return;
         };
+        self.shell.places.is_changed |=
+            matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());
