@@ -146,7 +146,11 @@ impl View for Capture {
                     .width(320.)
                     .padding(6.)
                     .border(1.)
-                    .border_color(line);
+                    .border_color(line)
+                    .on_change(|this, e, _| {
+                        this.log(|| format!("text {}", e.value));
+                        this.text.set(e.value.clone());
+                    });
                 ui.stack()
                     .height(160.)
                     .radius(8.)

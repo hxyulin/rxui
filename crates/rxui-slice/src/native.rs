@@ -156,6 +156,10 @@ impl WindowHandle {
     }
 }
 
+#[cfg_attr(
+    not(feature = "window"),
+    expect(dead_code, reason = "only the host needs it")
+)]
 impl Window {
     /// Takes what the application asked for, in order.
     pub(crate) fn take_wishes(&mut self) -> Vec<Wish> {
@@ -173,6 +177,8 @@ impl Window {
     pub(crate) fn known_fullscreen(&self) -> bool {
         self.native.is_fullscreen.get()
     }
+}
+impl Window {
     /// The mouse moved while the pointer is locked. The elements get it that also get raw keys.
     pub fn motion(&mut self, event: MotionEvent) {
         let path = self.key_path();
