@@ -191,9 +191,12 @@ impl Window {
                     .find_map(|id| rows.position(id, known))
                     .or(Some(known));
             }
-            if choice.is_many() {
-                let all: FxHashSet<_> = rows.ids(0..rows.len()).into_iter().collect();
-                choice.remove(|id| !all.contains(&id), || next(place.unwrap_or(0)));
+            if choice.is_many() && (now.is_some() || choice.has_rows()) {
+                let all = rows.ids(0..rows.len()).into_iter();
+                let left: FxHashSet<_> = all
+                    .filter(|id| Some(*id) == now || choice.contains(*id))
+                    .collect();
+                choice.remove(|id| !left.contains(&id), || next(place.unwrap_or(0)));
             } else if is_gone {
                 choice.set(next(place.unwrap_or(0)));
             }

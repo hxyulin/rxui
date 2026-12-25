@@ -245,8 +245,49 @@ fn follow(node: NodeRef<'_>, back: bool) -> Option<NodeId> {
 }
 #[test]
 fn a_walk_reaches_all_rows_of_a_long_list_and_comes_back() {
-    const ROWS: usize = 10_000;
-    let mut t = Test::new(controls::Filtered::new(ROWS));
+    let list = controls::Filtered::new(10_000);
+    walk(list, 10_000, |at| format!("channel {at:05}"));
+}
+#[test]
+fn a_walk_reaches_rows_that_are_not_in_memory() {
+    for height in [crate::RowHeight::from(20.), crate::RowHeight::measured(35.)] {
+        let squares = crate::Rows::new(Squares);
+        let list = Computed(squares, std::cell::Cell::new(Some(height)));
+        walk(list, 3000, |at| format!("{}", at * at));
+    }
+}
+struct Squares;
+impl crate::RowSource for Squares {
+    type Item = usize;
+    fn len(&self) -> usize {
+        3000
+    }
+    fn key(&self, at: usize) -> u64 {
+        at as u64
+    }
+    fn row(&self, at: usize) -> usize {
+        at * at
+    }
+}
+struct Computed(
+    crate::Rows<Squares>,
+    std::cell::Cell<Option<crate::RowHeight<usize>>>,
+);
+impl View for Computed {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let height = self.1.take().expect("it is built once");
+        ui.list(&self.0, height, |ui| {
+            ui.row().height(20.).show(|ui| {
+                ui.text(|_, n, out| write!(out, "{}", **n));
+            });
+        })
+        .selection(&Selection::new())
+        .height(100.);
+    }
+}
+/// Goes to each row and back, like a screen reader.
+fn walk<V: View>(view: V, rows: usize, name: impl Fn(usize) -> String) {
+    let mut t = Test::new(view);
     t.start();
     let list = t.reader().role(Native::ListBox);
     let first = list.filtered_children(common_filter).next();
@@ -254,15 +295,15 @@ fn a_walk_reaches_all_rows_of_a_long_list_and_comes_back() {
     let element = t.kind(Kind::List);
     let mut most = 0;
     for back in [false, true] {
-        for step in 0..ROWS {
-            let at = if back { ROWS - 1 - step } else { step };
+        for step in 0..rows {
+            let at = if back { rows - 1 - step } else { step };
             assert!(t.act(row, Action::ScrollIntoView, None));
             let reader = t.reader();
             let node = reader.tree.state().node_by_tree_local_id(row, TreeId::ROOT);
             let node = node.expect("the row stays while it is used");
-            assert_eq!(node.label(), Some(format!("channel {at:05}")));
+            assert_eq!(node.label(), Some(name(at)));
             assert_eq!(node.position_in_set(), Some(at));
-            assert_eq!(node.size_of_set_from_container(&common_filter), Some(ROWS));
+            assert_eq!(node.size_of_set_from_container(&common_filter), Some(rows));
             assert_eq!(common_filter(&node), FilterResult::Include);
             let bounds = node.bounding_box().expect("a row has a place");
             let list = node.filtered_parent(&common_filter).unwrap();
@@ -274,7 +315,7 @@ fn a_walk_reaches_all_rows_of_a_long_list_and_comes_back() {
             most = most.max(t.window.tree.each(element).unwrap().order.len());
             match follow(node, back) {
                 Some(next) => row = next,
-                None => assert_eq!(step, ROWS - 1, "back: {back}"),
+                None => assert_eq!(step, rows - 1, "back: {back}"),
             }
         }
     }

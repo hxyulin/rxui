@@ -5,7 +5,7 @@
 //! those that the window needs for each row, without the data of the application.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
 use rxui_slice::{
-    Entity, ListValue, RowHeight, Ui, View, Window,
+    Entity, ListValue, RowHeight, RowSource, RowUi, Rows, Ui, View, Window,
     scene::{GlyphUpload, Kind},
     text::{Fit, Glyph, TextEngine, TextStyle},
 };
@@ -100,6 +100,7 @@ impl TextEngine for Fixed {
 const COUNT: usize = 100_000;
 const SIZE: [f32; 2] = [600., 520.];
 
+#[derive(PartialEq)]
 struct Line(String);
 fn line(i: usize) -> Line {
     Line(format!("{i} {}", &"some words for this row "[..i * 7 % 24]))
@@ -109,25 +110,47 @@ enum Heights {
     One,
     By,
     Measured,
+    /// Not in memory, with one height.
+    Source,
+    SourceMeasured,
+}
+/// Numbers of lines, which are made when a list shows them.
+struct File(Vec<u64>);
+impl RowSource for File {
+    type Item = Line;
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn key(&self, at: usize) -> u64 {
+        self.0[at]
+    }
+    fn row(&self, at: usize) -> Line {
+        line(self.0[at] as usize)
+    }
 }
 struct Page {
     lines: ListValue<Line>,
+    file: Rows<File>,
     heights: Heights,
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let height = match self.heights {
-            Heights::One => 20.0.into(),
+            Heights::One | Heights::Source => 20.0.into(),
             Heights::By => RowHeight::by(|line: &Line| 20. + (line.0.len() % 3) as f32 * 10.),
-            Heights::Measured => RowHeight::measured(20.),
+            Heights::Measured | Heights::SourceMeasured => RowHeight::measured(20.),
         };
-        let is_measured = matches!(self.heights, Heights::Measured);
-        ui.list(&self.lines, height, |ui| {
+        let is_measured = matches!(self.heights, Heights::Measured | Heights::SourceMeasured);
+        let row = |ui: &mut RowUi<'_, Self, Line>| {
             let text = ui.text(|_, line, out| out.push(&line.0));
             if is_measured {
                 text.wrap();
             }
-        });
+        };
+        match self.heights {
+            Heights::Source | Heights::SourceMeasured => ui.list(&self.file, height, row),
+            _ => ui.list(&self.lines, height, row),
+        };
     }
 }
 
@@ -146,9 +169,21 @@ fn measure(window: &mut Window, frames: usize, mut change: impl FnMut(&mut Windo
     median(spent.collect())
 }
 fn list(heights: Heights) {
-    let lines = ListValue::new((0..COUNT).map(line));
+    let is_source = matches!(heights, Heights::Source | Heights::SourceMeasured);
+    let lines = ListValue::new((0..if is_source { 0 } else { COUNT }).map(line));
+    let file = Rows::new(File((0..COUNT as u64).collect()));
+    let insert = |at: Option<usize>, i: usize| match is_source {
+        true => file.update(|file| {
+            let at = at.unwrap_or(file.0.len());
+            file.0.insert(at, (COUNT * 2 + file.0.len()) as u64);
+        }),
+        false => {
+            lines.insert(at.unwrap_or(lines.len()), line(i));
+        }
+    };
     let view = Entity::new(Page {
         lines: lines.clone(),
+        file: file.clone(),
         heights,
     });
     let live = LIVE.load(Relaxed);
@@ -184,16 +219,9 @@ fn list(heights: Heights) {
     w.frame(&mut Fixed);
     show(
         "insert at the start",
-        measure(w, 41, |_, i| {
-            lines.insert(0, line(i));
-        }),
+        measure(w, 41, |_, i| insert(Some(0), i)),
     );
-    show(
-        "insert at the end",
-        measure(w, 41, |_, i| {
-            lines.push(line(i));
-        }),
-    );
+    show("insert at the end", measure(w, 41, |_, i| insert(None, i)));
     show(
         "another width",
         measure(w, 41, |w, i| {
@@ -207,4 +235,6 @@ fn main() {
     list(Heights::One);
     list(Heights::By);
     list(Heights::Measured);
+    list(Heights::Source);
+    list(Heights::SourceMeasured);
 }

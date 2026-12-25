@@ -47,6 +47,30 @@ fn blocks_are_like_one_vector() {
     }
 }
 
+#[test]
+fn a_changed_run_of_slots_keeps_the_other_heights() {
+    let r = &mut Random(9);
+    let mut slots: Vec<u32> = (0..2000).collect();
+    let mut heights = Heights::new(slots.iter().map(|s| (1. + *s as f32, Some(*s))));
+    for step in 0..200u32 {
+        let at = r.below(slots.len() as u32 + 1) as usize;
+        let end = (at + r.below(20) as usize).min(slots.len());
+        let new = (0..r.below(20)).map(|i| 10_000 + step * 20 + i);
+        slots.splice(at..end, new);
+        assert!(heights.splice(slots.len(), |at| slots[at], 7.));
+        assert_eq!(heights.len(), slots.len());
+        for (at, slot) in slots.iter().enumerate() {
+            let height = if *slot < 10_000 {
+                1. + *slot as f32
+            } else {
+                7.
+            };
+            assert_eq!(heights.height(at), height, "step {step} row {at}");
+        }
+    }
+    assert!(!heights.splice(2000, |at| at as u32 + 90_000, 7.));
+}
+
 const VIEW: f32 = 100.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum How {

@@ -998,6 +998,7 @@ impl Window {
                 template
             })
             .collect();
+        let by_id = rows.by_id();
         let mut each = Box::new(Each {
             nodes,
             most_binds: templates.iter().map(|t| t.binds.len()).max().unwrap_or(0),
@@ -1006,7 +1007,7 @@ impl Window {
             rows,
             records: Vec::new(),
             order: Vec::new(),
-            by_slot: Vec::new(),
+            by_id,
             signatures: Vec::new(),
             rebound: Default::default(),
             selections: Vec::new(),
@@ -1106,7 +1107,7 @@ impl Window {
         new.records = std::mem::take(&mut old.records);
         new.kinds = std::mem::take(&mut old.kinds);
         new.order = std::mem::take(&mut old.order);
-        new.by_slot = std::mem::take(&mut old.by_slot);
+        std::mem::swap(&mut new.by_id, &mut old.by_id);
         new.signatures = std::mem::take(&mut old.signatures);
         new.rebound = std::mem::take(&mut old.rebound);
         new.range = old.range.take();
@@ -1196,7 +1197,7 @@ impl Window {
             })
             .chain(read)
             .collect();
-        ids.sort_unstable_by_key(|id| id.slot);
+        ids.sort_unstable_by_key(|id| id.key());
         ids.dedup();
         let mut kept: Vec<_> = ids
             .into_iter()
@@ -1408,11 +1409,7 @@ impl Window {
             }
         };
         each.records[record as usize].id = id;
-        let slot = id.slot as usize;
-        if each.by_slot.len() <= slot {
-            each.by_slot.resize(slot + 1, u32::MAX);
-        }
-        each.by_slot[slot] = record;
+        each.by_id.set(id, Some(record));
         each.rows.assign(pulled, record);
 
         let base = each.records[record as usize].base;
@@ -1513,7 +1510,7 @@ impl Window {
         if !each.rebound.is_empty() {
             each.rebound.retain(|(r, _), _| *r != record);
         }
-        each.by_slot[id.slot as usize] = u32::MAX;
+        each.by_id.set(id, None);
         each.rows.release(record);
         self.tree.mark_layout(e);
     }
@@ -1606,7 +1603,7 @@ impl Window {
             }
             // With several changes, a row can be in it more than once.
             if rows.len() > 2 {
-                rows.sort_unstable_by_key(|id| id.slot);
+                rows.sort_unstable_by_key(|id| id.key());
                 rows.dedup();
             }
             for id in rows {

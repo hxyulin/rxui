@@ -16,6 +16,7 @@ use crate::{
         Property, Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
+    rows::{ListRows, Shown},
     scene::{Paint, VideoSource},
     source::hash,
     style::{Align, Justify, Length, Look},
@@ -397,7 +398,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         f: impl FnOnce(&mut RowUi<'_, V, T>),
     ) -> Element<'_, Self, kinds::Group> {
         // These rows lay themselves out.
-        let content = self.template(&list, 0.1.into(), f);
+        let content = self.template(Shown::List(list.list()), 0.1.into(), f);
         self.group(content)
     }
     /// Shows a vector as a list. `key` names each item, so that its row stays when others come or go.
@@ -411,24 +412,27 @@ impl<'a, V: 'static> Ui<'a, V> {
     ) -> Element<'_, Self, kinds::Group> {
         self.each(&derive_rows(source, key), f)
     }
-    /// Shows the rows of a list that are in or near the visible area. It scrolls.
+    /// Shows the rows of a list that are in or near the visible area. It scrolls. The list is a
+    /// [`ListValue`], a [`DerivedList`](crate::DerivedList), or [`Rows`](crate::Rows) that are not
+    /// in memory.
     ///
     /// `row_height` is a number if all rows have the same height. Otherwise see [`RowHeight`].
     /// When rows before the visible ones come and go, those keep their place, unless the list is
     /// at its start.
     ///
     /// # Panics
-    /// If a height is not a positive number.
+    /// If a height is not a positive number, or if [`Rows`](crate::Rows) have a
+    /// [`RowHeight::by`].
     #[track_caller]
     pub fn list<T: 'static>(
         &mut self,
-        list: impl ListSource<T>,
+        list: impl ListRows<T>,
         row_height: impl Into<RowHeight<T>>,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
     ) -> Element<'_, Self, kinds::List> {
         let row_height = row_height.into();
         let guess = row_height.guess();
-        let content = self.template(&list, row_height, f);
+        let content = self.template(list.shown(), row_height, f);
         let node = add(self.rec, Kind::List);
         node.style.layout.row_height = guess;
         node.content = Some(content);
@@ -436,7 +440,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     }
     fn template<T: 'static>(
         &mut self,
-        list: &impl ListSource<T>,
+        list: Shown<T>,
         height: RowHeight<T>,
         f: impl FnOnce(&mut RowUi<'_, V, T>),
     ) -> Content {
@@ -449,7 +453,7 @@ impl<'a, V: 'static> Ui<'a, V> {
             variants: Some(&mut variants),
             of_control: self.is_control(),
         });
-        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(), height.0, fns);
+        let rows = TypedRows::new(self.entity.clone(), self.place, list, height.0, fns);
         variants.push(rec.nodes);
         Content::Each(Rc::new(variants), Rc::new(rows))
     }

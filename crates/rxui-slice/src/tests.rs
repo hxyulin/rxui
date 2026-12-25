@@ -36,6 +36,7 @@ mod random;
 mod reactions;
 mod scrolling;
 mod setup;
+mod sources;
 mod spaces;
 mod traps;
 mod updates;

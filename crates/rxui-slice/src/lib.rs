@@ -47,6 +47,7 @@ mod popup;
 mod react;
 mod record;
 mod refs;
+mod rows;
 pub mod scene;
 mod scroll;
 mod selection;
@@ -88,6 +89,7 @@ pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_po
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot, Warning};
 pub use refs::ElementRef;
+pub use rows::{ListRows, RowSource, Rows};
 pub use scroll::{ScrollAxes, ScrollBars, ScrollHandle};
 pub use selection::{MultiSelection, RowSelection, Selection};
 pub use send::{SendError, Sender};

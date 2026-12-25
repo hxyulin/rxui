@@ -274,6 +274,9 @@ impl Choice {
         let rows = |many: &RefCell<Many>| many.borrow().rows.iter().copied().collect();
         self.0.many.as_ref().map(rows).unwrap_or_default()
     }
+    pub fn has_rows(&self) -> bool {
+        self.len() != 0 || !self.is_many() && self.now().is_some()
+    }
     fn len(&self) -> usize {
         self.0.many.as_ref().map_or(0, |m| m.borrow().rows.len())
     }

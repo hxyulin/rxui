@@ -113,6 +113,28 @@ impl Heights {
         }
         all
     }
+    /// Brings the slots to `slots`, if only one run of rows differs and it is short. New rows get
+    /// the height `guess`. Returns false if it changed nothing.
+    pub fn splice(&mut self, len: usize, slot: impl Fn(usize) -> u32, guess: f32) -> bool {
+        let old = || self.blocks.iter().flat_map(|b| b.slots.iter().copied());
+        let first = old().zip(0..len).take_while(|&(old, at)| old == slot(at));
+        let first = first.count();
+        let most = self.len().min(len) - first;
+        let last = old().rev().zip((0..len).rev()).take(most);
+        let last = last.take_while(|&(old, at)| old == slot(at)).count();
+        let (gone, new) = (self.len() - first - last, len - first - last);
+        // Making all blocks again costs about as much.
+        if gone + new > len / 16 + 32 {
+            return false;
+        }
+        for _ in 0..gone {
+            self.remove(first);
+        }
+        for at in first..first + new {
+            self.insert(at, guess, Some(slot(at)));
+        }
+        true
+    }
     /// The heights by [`RowId::slot`](crate::list::RowId::slot).
     pub fn by_slot(&self) -> HashMap<u32, f32, rustc_hash::FxBuildHasher> {
         let blocks = self.blocks.iter();
