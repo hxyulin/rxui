@@ -79,7 +79,7 @@ fn import(
     })
 }
 /// Draws a frame and returns its pixels, or `None` if nothing changed.
-fn draw(renderer: &mut Renderer, canvas: &mut Canvas) -> Option<Vec<u8>> {
+fn draw(renderer: &mut Renderer, (canvas, window): &mut (Canvas, Window)) -> Option<Vec<u8>> {
     let gpu = renderer.gpu().unwrap();
     let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
     let size = wgpu::Extent3d {
@@ -99,7 +99,7 @@ fn draw(renderer: &mut Renderer, canvas: &mut Canvas) -> Option<Vec<u8>> {
         texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&Default::default());
-    renderer.draw(canvas, SIZE, 1., &view).unwrap()?;
+    renderer.draw(canvas, window, SIZE, 1., &view).unwrap()?;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: u64::from(SIZE[0] * SIZE[1] * 4),
@@ -134,9 +134,9 @@ fn wgpu_draws_the_memory_of_a_card() {
     println!("{:?}", importer.formats());
     let (stream, writer) = VideoStream::for_content(VideoId(1), Importer::Gpu(importer), || ());
     let window = Window::new(&Entity::new(Empty), SIZE.map(|v| v as f32), 1.);
-    let mut canvas = Canvas::new(window, Some(Rc::new(stream)));
+    let mut shown = (Canvas::new(Some(Rc::new(stream))), window);
     writer.send(picture());
-    let right = draw(&mut renderer, &mut canvas).unwrap();
+    let right = draw(&mut renderer, &mut shown).unwrap();
     let returned = Arc::new(AtomicU32::new(0));
     let count = || returned.load(Ordering::Relaxed);
     let mut tried = 0;
@@ -162,21 +162,21 @@ fn wgpu_draws_the_memory_of_a_card() {
         let refused = import(&writer, &memory, 0, strange);
         assert_eq!(refused.unwrap_err(), Refusal::Colors);
         let before = count();
-        for shown in 0..5 {
+        for index in 0..5 {
             writer.show(&buffer, Counted(returned.clone()));
-            let pixels = draw(&mut renderer, &mut canvas).unwrap();
+            let pixels = draw(&mut renderer, &mut shown).unwrap();
             assert!(pixels == right, "{} shows something else", path.display());
             renderer.free_finished();
-            assert_eq!(count(), before + shown);
+            assert_eq!(count(), before + index);
         }
         // A new device reads the same memory again.
         let error = crate::host::GraphicsError::from(crate::cpu::CpuError::InvalidTarget);
-        while !(renderer.recover(error.clone(), [&mut canvas])).unwrap() {}
-        assert!(draw(&mut renderer, &mut canvas).unwrap() == right);
+        while !(renderer.recover(error.clone(), [&mut shown.0])).unwrap() {}
+        assert!(draw(&mut renderer, &mut shown).unwrap() == right);
         // Later buffers are for the new device.
         import(&writer, &memory, 0, Colors::BT709).unwrap();
         writer.send(picture());
-        assert!(draw(&mut renderer, &mut canvas).unwrap() == right);
+        assert!(draw(&mut renderer, &mut shown).unwrap() == right);
         renderer.free_finished();
         assert_eq!(count(), before + 5);
         println!("{}: works", path.display());

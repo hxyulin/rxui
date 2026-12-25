@@ -120,6 +120,10 @@ impl AnyScene {
     pub fn damage(&self) -> &[Area] {
         self.cpu.damage()
     }
+    /// The pixels of a video that a layer shows.
+    pub fn video_area(&self, video: VideoId) -> Option<Area> {
+        self.cpu.video_area(video)
+    }
 }
 impl AnyBackend {
     pub fn new(graphics: Graphics) -> Result<Self, GraphicsError> {
@@ -159,6 +163,16 @@ impl AnyBackend {
             (Self::Wgpu(gpu), Shot::Lent(lent)) => Ok(gpu.set_video_buffer(video, lent)?),
             // `import` refuses such a buffer.
             (_, Shot::Lent(_)) => Ok(()),
+        }
+    }
+    /// Leaves a hole for a video that a layer shows. Only the CPU backend has such layers.
+    pub fn set_video_below(&mut self, video: VideoId, size: [u32; 2]) {
+        #[allow(
+            irrefutable_let_patterns,
+            reason = "some builds have only the CPU backend"
+        )]
+        if let Self::Cpu(cpu) = self {
+            cpu.set_video_below(video, size);
         }
     }
     #[cfg(any(target_os = "macos", feature = "wgpu"))]

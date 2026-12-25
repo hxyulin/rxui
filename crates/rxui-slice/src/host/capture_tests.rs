@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
-    Entity, Key, KeyCode, PointerButton, Ui, Value, View,
-    host::{guarded, keyboard::Press},
+    Entity, Key, KeyCode, Movable, PointerButton, Ui, Value, View, Windows,
+    host::{
+        guarded,
+        keyboard::{Keyboard, Press},
+    },
     tests::FakeText,
     unlock_pointer,
 };
@@ -438,4 +441,83 @@ fn an_input_method_composes_and_knows_the_caret() {
     ime(&mut b, Ime::Preedit("ご".into(), None));
     assert_eq!(ime(&mut b, Ime::Disabled), end);
     assert_eq!(b.view.read(|v| v.text.get()), "日本");
+}
+
+/// Shows a panel with an input, or only another input.
+struct Desk {
+    is_here: Value<bool>,
+    panel: Movable,
+    other: Value<String>,
+}
+impl View for Desk {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.when(
+            |this| this.is_here.get(),
+            |this, ui| {
+                ui.movable(&this.panel);
+            },
+        );
+        ui.text_input(&self.other).width(100.).height(20.);
+    }
+}
+struct Note(Value<String>);
+impl View for Note {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text_input(&self.0).width(100.).height(20.);
+    }
+}
+#[test]
+fn an_input_method_stays_in_its_window() {
+    let note = Value::new(String::new());
+    let panel = Movable::new(&Entity::new(Note(note.clone())));
+    let here = [Value::new(true), Value::new(false)];
+    let others = [Value::<String>::default(), Value::default()];
+    let mut windows = Windows::new();
+    let ids = [0, 1].map(|i| {
+        let desk = Desk {
+            is_here: here[i].clone(),
+            panel: panel.clone(),
+            other: others[i].clone(),
+        };
+        windows.open(&Entity::new(desk), [200., 200.], 1.)
+    });
+    let mut keyboards = [Keyboard::default(), Keyboard::default()];
+    let frames = |windows: &mut Windows| {
+        for id in ids.into_iter().chain(ids) {
+            windows.get(id).unwrap().frame(&mut FakeText::default());
+        }
+    };
+    let preedit = |text: &str| Ime::Preedit(text.into(), None);
+    frames(&mut windows);
+    let first = windows.get(ids[0]).unwrap();
+    first.key_pressed(Key::Tab);
+    keyboards[0].input_method(first, &preedit("ni"));
+    assert!(first.is_composing() && !keyboards[0].check_composition(first));
+    // The panel goes to the other window, where the unfinished text ends.
+    here[0].set(false);
+    here[1].set(true);
+    frames(&mut windows);
+    let second = windows.get(ids[1]).unwrap();
+    assert!(second.focused_input().is_some() && second.is_composing());
+    assert!(!keyboards[1].check_composition(second) && !second.is_composing());
+    // Events that were already on their way reach nothing in the first window.
+    let first = windows.get(ids[0]).unwrap();
+    first.key_pressed(Key::Tab);
+    assert!(first.focused_input().is_some());
+    keyboards[0].input_method(first, &preedit("nih"));
+    keyboards[0].input_method(first, &Ime::Commit("你".into()));
+    assert!(!first.is_composing());
+    assert_eq!(others[0].get(), "");
+    // The input method starts again, now for the other input.
+    assert!(keyboards[0].check_composition(first));
+    keyboards[0].input_method(first, &preedit("ha"));
+    assert!(first.is_composing() && !keyboards[0].check_composition(first));
+    keyboards[0].input_method(first, &Ime::Commit("好".into()));
+    let second = windows.get(ids[1]).unwrap();
+    keyboards[1].input_method(second, &preedit("ma"));
+    keyboards[1].input_method(second, &Ime::Commit("吗".into()));
+    assert_eq!(
+        (others[0].get().as_str(), note.get().as_str()),
+        ("好", "吗")
+    );
 }

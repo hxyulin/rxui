@@ -226,9 +226,10 @@ impl WebCanvas {
             page,
             element,
             State {
+                content,
                 canvas: match self.is_above {
-                    true => Canvas::above(content),
-                    false => Canvas::new(content, None),
+                    true => Canvas::above(),
+                    false => Canvas::new(None),
                 },
                 renderer,
                 output,
@@ -335,6 +336,8 @@ struct Finger {
     scrolls: bool,
 }
 struct State {
+    /// The elements. Each canvas has its own, so a movable stays in it.
+    content: Content,
     canvas: Canvas,
     renderer: Renderer,
     output: Output,
@@ -672,21 +675,21 @@ impl Host {
         let time = Duration::from_secs_f64(now());
         timer::set_now(time);
         if is_active {
-            state.canvas.window.set_time(time);
+            state.content.set_time(time);
         }
         let result = f(&mut state);
         let State {
-            canvas,
+            content,
             input,
             native,
             ..
         } = &mut *state;
         // Browsers allow fullscreen and a lock only while the event of a press runs, so now.
-        input.fulfill(&mut canvas.window, native, now());
-        native.show_cursor(canvas.window.cursor());
-        let window = &state.canvas.window;
+        input.fulfill(content, native, now());
+        native.show_cursor(content.cursor());
+        let window = &state.content;
         let is_visible = !state.css.contains(&0.);
-        if is_visible && state.canvas.needs_frame() {
+        if is_visible && state.canvas.needs_frame(window) {
             self.request_frame();
         }
         let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
@@ -810,7 +813,7 @@ impl Host {
             "pointerleave" => {
                 state.input.has_left = true;
                 if state.input.buttons.is_empty() {
-                    state.canvas.window.pointer_left();
+                    state.content.pointer_left();
                 }
                 false
             }
@@ -824,7 +827,7 @@ impl Host {
                 if name == "pointermove" && delta != [0.; 2] {
                     let time = event.time_stamp() / 1e3;
                     let motion = MotionEvent { delta, time };
-                    state.input.motion(&mut state.canvas.window, motion);
+                    state.input.motion(&mut state.content, motion);
                 }
                 state.mouse(at, event.buttons());
                 false
@@ -844,9 +847,9 @@ impl Host {
         let was_used = self.with(|state| {
             let delta = [event.delta_x(), event.delta_y()];
             if !state.input.capture.lock().is_active() {
-                state.canvas.window.pointer_moved(at);
+                state.content.pointer_moved(at);
             }
-            (state.canvas.window).wheel(wheel_distance(delta, event.delta_mode(), state.css))
+            (state.content).wheel(wheel_distance(delta, event.delta_mode(), state.css))
         });
         if was_used == Some(true) {
             event.prevent_default();
@@ -865,14 +868,14 @@ impl Host {
                 let tab = self.tab.take();
                 self.with(|state| {
                     state.focus(true);
-                    tab.is_some_and(|back| state.canvas.window.focus_from_outside(back))
+                    tab.is_some_and(|back| state.content.focus_from_outside(back))
                 });
             }
             "blur" => {
                 self.field.holder.set(Holder::Nothing);
                 self.field.clear();
                 self.with(|state| {
-                    state.canvas.window.composition_changed("", 0);
+                    state.content.composition_changed("", 0);
                     state.finger = None;
                     state.focus(false);
                 });
@@ -896,7 +899,7 @@ impl Host {
     }
     fn edit(&self, edit: Edit) -> Result<(), WebError> {
         self.with(|state| {
-            let window = &mut state.canvas.window;
+            let window = &mut state.content;
             match edit {
                 Edit::Compose(text, caret) => window.composition_changed(&text, caret),
                 Edit::Commit(text) => window.text_committed(&text),
@@ -972,18 +975,19 @@ impl State {
             return Ok(true);
         }
         let is_new_size = size != self.canvas.size();
-        if !is_new_size && !self.canvas.needs_frame() {
+        if !is_new_size && !self.canvas.needs_frame(&self.content) {
             return Ok(true);
         }
         if !self.renderer.ready(&mut self.canvas) {
             return Ok(false);
         }
         let (renderer, canvas) = (&mut self.renderer, &mut self.canvas);
+        let window = &mut self.content;
         let scale = scale as f32;
         match &mut self.output {
             Output::Bitmap(bitmap) => {
                 bitmap.draw(size, canvas, |canvas, target| {
-                    renderer.draw(canvas, size, scale, target)
+                    renderer.draw(canvas, window, size, scale, target)
                 })?;
             }
             #[cfg(feature = "wgpu")]
@@ -991,7 +995,7 @@ impl State {
                 let gpu = renderer.gpu().expect("it draws this canvas");
                 let (image, view) = gpu.image(size).map_err(GraphicsError::from)?;
                 // The browser shows an image only if something was drawn to it.
-                if renderer.draw(canvas, size, scale, &view)?.is_some() {
+                if renderer.draw(canvas, window, size, scale, &view)?.is_some() {
                     renderer.gpu().expect("as above").present(image);
                 }
             }
@@ -999,15 +1003,15 @@ impl State {
         Ok(true)
     }
     fn mouse(&mut self, at: [f32; 2], buttons: u16) {
-        self.input.mouse(&mut self.canvas.window, at, buttons);
+        self.input.mouse(&mut self.content, at, buttons);
     }
     /// The canvas got the keyboard, or lost it.
     fn focus(&mut self, has_focus: bool) {
-        (self.input).focus(has_focus, &mut self.canvas.window, &mut self.native);
+        (self.input).focus(has_focus, &mut self.content, &mut self.native);
     }
     /// The pointer lock or fullscreen changed, whoever asked for it.
     fn window_event(&mut self, name: &str) {
-        let (window, native) = (&mut self.canvas.window, &mut self.native);
+        let (window, native) = (&mut self.content, &mut self.native);
         match name {
             "pointerlockerror" => self.input.lock_refused(window, native),
             "pointerlockchange" if native.has_lock() => self.input.lock_started(window, native),
@@ -1040,11 +1044,11 @@ impl State {
                 }
                 // A finger that is gone is above nothing.
                 self.input.has_left = true;
-                self.canvas.window.pointer_left();
+                self.content.pointer_left();
                 !scrolled
             }
             _ => {
-                let window = &mut self.canvas.window;
+                let window = &mut self.content;
                 if window.is_captured() {
                     window.pointer_moved(at);
                     return false;
@@ -1066,13 +1070,13 @@ impl State {
     }
     fn cancel_pointer(&mut self) {
         self.finger = None;
-        self.input.cancel_buttons(&mut self.canvas.window);
+        self.input.cancel_buttons(&mut self.content);
         self.input.has_left = true;
-        self.canvas.window.pointer_left();
+        self.content.pointer_left();
     }
     /// Returns whether the page must not use the key.
     fn key(&mut self, event: &KeyboardEvent, pressed: bool) -> bool {
-        let window = &mut self.canvas.window;
+        let window = &mut self.content;
         // An input method can take a key between its press and its release.
         if pressed && is_composing(event.is_composing(), event.key_code()) {
             return false;
@@ -1126,7 +1130,7 @@ impl State {
     }
     /// Does a `copy`, `cut` or `paste` event with the key that causes it on other systems.
     fn transfer(&mut self, name: &str, event: &ClipboardEvent) -> Result<(), WebError> {
-        let window = &mut self.canvas.window;
+        let window = &mut self.content;
         if window.focused_input().is_none() {
             return Ok(());
         }

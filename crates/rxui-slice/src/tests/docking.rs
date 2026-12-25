@@ -1407,7 +1407,7 @@ fn random_moves_leave_nothing_behind() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.column().show(|ui| {
                 ui.label(&self.0);
-                ui.video(VideoId(1))
+                ui.video(&VideoId(1))
                     .width(9.)
                     .height(9.)
                     .bind_accessibility_label(|this, out| out.push(&this.0.get().to_string()));
@@ -1421,7 +1421,7 @@ fn random_moves_leave_nothing_behind() {
                 );
                 ui.popup(&self.2, Place::default(), |this, ui| {
                     ui.label(&this.0);
-                    ui.video(VideoId(2)).height(4.);
+                    ui.video(&VideoId(2)).height(4.);
                 });
                 ui.dialog(&self.3, |this, _, ui| {
                     ui.text_input_with(|this, out| out.push(&this.0.get().to_string()))

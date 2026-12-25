@@ -109,6 +109,17 @@ impl Light {
         let alpha = (over(light[3], u32::from(under[3]) * 257) + 128) / 257;
         u32::from_ne_bytes([color(0), color(1), color(2), alpha as u8])
     }
+    /// Takes a share of a pixel away, also of its alpha.
+    pub fn less(&self, pixel: u32, share: u32) -> u32 {
+        let [a, b, c, alpha] = pixel.to_ne_bytes();
+        let rest = ONE - share;
+        let color = |v: u8| {
+            let light = u32::from(self.decode[usize::from(v)]);
+            self.encode[part(light, rest) as usize & 0xffff]
+        };
+        let alpha = part(u32::from(alpha), rest) as u8;
+        u32::from_ne_bytes([color(a), color(b), color(c), alpha])
+    }
     /// Changes the alpha of a pixel for a window system that mixes sRGB values. That adds the
     /// pixel to the part of what is below that alpha leaves. The new part is the difference
     /// between the pixel above white and above black, so both look the same as in linear light.

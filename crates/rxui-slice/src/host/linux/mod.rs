@@ -22,15 +22,15 @@ mod stage;
 mod x11;
 
 use super::{
-    Accessibility, Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Report,
-    Shell, WindowOptions,
+    Accessibility, Canvas, ContentId, Create, Graphics, GraphicsError, HostError, Input, Message,
+    Report, Shell, WindowOptions,
     capture::{Lock, Native},
     guarded, sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
-    video::{Follower, VideoStream, VideoWriter},
+    video::{VideoStream, VideoWriter},
 };
-use crate::{PointerLock, scene::VideoId};
+use crate::{PointerLock, Window as Content, scene::VideoId};
 use clipboard::{Seats, SystemClipboard};
 use desktop::{Desktop, X11Window};
 use display::Display;
@@ -110,11 +110,12 @@ impl Native for System {
 }
 
 struct Shown {
+    content: ContentId,
     canvas: Canvas,
     /// Dropped before the window that it belongs to.
     access: Accessibility,
-    /// The video, if it has a surface of its own.
-    video: Option<Follower>,
+    /// The compositor mixes the content with what is below.
+    is_transparent: bool,
     /// Dropped before the window that it belongs to.
     output: Output,
     /// Also dropped before it.
@@ -134,21 +135,21 @@ struct Shown {
     input: Input,
 }
 impl Shown {
-    fn can_draw(&self) -> bool {
-        self.needs_frame() && !self.is_hidden && !self.size.contains(&0)
+    fn can_draw(&self, window: &Content) -> bool {
+        self.needs_frame(window) && !self.is_hidden && !self.size.contains(&0)
     }
-    fn needs_frame(&self) -> bool {
-        self.needs_content() || self.video.as_ref().is_some_and(Follower::is_behind)
+    fn needs_frame(&self, window: &Content) -> bool {
+        self.canvas.needs_frame(window) || self.canvas.size() != self.size
     }
     /// Whether more than a video in its own surface can have changed.
-    fn needs_content(&self) -> bool {
-        self.canvas.needs_frame() || self.canvas.size() != self.size
+    fn needs_content(&self, window: &Content) -> bool {
+        self.canvas.needs_content(window) || self.canvas.size() != self.size
     }
     /// X11 forgets the pixels of a window that it does not show, which includes the first frame.
-    fn show_again(&mut self) {
+    fn show_again(&mut self, window: &Content) {
         match &mut self.output {
             Output::Wayland { .. } => {}
-            Output::X11(sheet) if !self.canvas.needs_frame() => {
+            Output::X11(sheet) if !self.canvas.needs_frame(window) => {
                 if let Err(error) = sheet.show_again() {
                     log::warn!("a window was not shown again: {error}");
                 }
@@ -157,14 +158,13 @@ impl Shown {
         }
     }
     /// Does what the application asked for. Returns whether it asked for anything.
-    fn fulfill(&mut self) -> bool {
-        self.input.show_cursor(&self.canvas.window, &self.native);
-        (self.input).fulfill(&mut self.canvas.window, &mut self.system, now())
+    fn fulfill(&mut self, window: &mut Content) -> bool {
+        self.input.show_cursor(window, &self.native);
+        self.input.fulfill(window, &mut self.system, now())
     }
     /// Looks whether the window became fullscreen, or no longer is.
-    fn check_fullscreen(&mut self) {
+    fn check_fullscreen(&mut self, window: &mut Content) {
         let is_on = self.system.is_fullscreen();
-        let window = &mut self.canvas.window;
         if window.known().is_fullscreen != is_on {
             (self.input).fullscreen_ended(is_on, window, &mut self.system, now());
         }
@@ -195,6 +195,8 @@ pub(super) struct State {
     x11: Option<x11::Connection>,
     /// On X11.
     desktop: Option<Rc<Desktop>>,
+    /// Whether a window can get a video in a surface of its own.
+    has_layers: bool,
     /// winit got a motion, but our connection did not yet.
     waits_for_motion: bool,
     /// When a waiting change can be drawn, if nothing wakes the thread before.
@@ -225,6 +227,7 @@ impl State {
             seats: display.as_ref().and_then(Seats::new),
             display,
             x11,
+            has_layers: false,
             waits_for_motion: false,
             next_start: None,
         })
@@ -243,6 +246,7 @@ impl State {
         else {
             return VideoStream::new(id, wake);
         };
+        self.has_layers = true;
         // This can wait, so it is not left to the thread of the video.
         display.pictures();
         let importer = Importer::Wayland(display.clone());
@@ -267,21 +271,21 @@ impl State {
     fn open(
         &mut self,
         event_loop: &ActiveEventLoop,
-        mut options: WindowOptions,
+        options: WindowOptions,
         create: Create,
     ) -> Result<(), HostError> {
-        let own_video = options.video.take_if(|video| video.is_for_layers());
+        let is_transparent = options.video.as_ref().is_some_and(|v| v.is_for_layers());
         let attributes = Window::default_attributes()
             .with_title(options.title)
             .with_inner_size(LogicalSize::new(options.size[0], options.size[1]))
             .with_fullscreen((options.is_fullscreen).then_some(Fullscreen::Borderless(None)))
             // Otherwise the compositor leaves out what is below.
-            .with_transparent(own_video.is_some())
+            .with_transparent(is_transparent)
             .with_visible(false);
         let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
-        let output = self.output(&native, own_video.is_some())?;
+        let output = self.output(&native)?;
         let surface = (self.display.as_ref())
             .and_then(|display| Some((display.clone(), display.surface(&native)?)));
         let system = match surface {
@@ -292,19 +296,23 @@ impl State {
         };
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
-        let mut window = create([logical.width, logical.height], scale as f32);
+        let contents = &mut self.shell.contents;
+        let content = create(
+            &mut contents.0,
+            [logical.width, logical.height],
+            scale as f32,
+        );
+        let window = contents.get(content);
         window.set_colors(options.background, &options.colors);
         window.set_clipboard(SystemClipboard::new(self.seats.as_ref()));
         let monitor = (native.current_monitor()).or_else(|| event_loop.primary_monitor());
         let rate = monitor.and_then(|monitor| monitor.refresh_rate_millihertz());
         let interval = 1e3 / f64::from(rate.filter(|rate| *rate > 0).unwrap_or(60_000));
         let mut shown = Shown {
-            canvas: match own_video {
-                Some(_) => Canvas::above(window),
-                None => Canvas::new(window, options.video),
-            },
+            content,
+            canvas: Canvas::with_video(options.video),
             access,
-            video: own_video.map(Follower::new),
+            is_transparent,
             output,
             system,
             native,
@@ -330,7 +338,7 @@ impl State {
             .set_visible(true);
         Ok(())
     }
-    fn output(&mut self, native: &Arc<Window>, has_video: bool) -> Result<Output, HostError> {
+    fn output(&mut self, native: &Arc<Window>) -> Result<Output, HostError> {
         let surface = (self.display.as_ref()).and_then(|display| display.surface(native));
         #[cfg(feature = "wgpu")]
         if let Some(gpu) = self.shell.renderer.gpu() {
@@ -342,7 +350,7 @@ impl State {
         }
         if let (Some(display), Some(surface)) = (&self.display, surface) {
             return Ok(Output::Wayland {
-                stage: Box::new(Stage::new(display, surface, has_video)),
+                stage: Box::new(Stage::new(display, surface)),
                 surfaces: Surfaces::default(),
             });
         }
@@ -356,7 +364,8 @@ impl State {
     /// surface.
     fn draw(&mut self, at: usize, frame: u64) -> Result<Result<Drawn, GraphicsError>, HostError> {
         let shown = &mut self.windows[at];
-        let needs_content = shown.needs_content();
+        let window = self.shell.contents.get(shown.content);
+        let needs_content = shown.needs_content(window);
         let (renderer, canvas) = (&mut self.shell.renderer, &mut shown.canvas);
         let (size, scale) = (shown.size, shown.scale);
         let drawn = match &mut shown.output {
@@ -366,32 +375,42 @@ impl State {
                 let mut counts = None;
                 stage.free_returned();
                 if needs_content {
-                    let is_opaque = shown.video.is_none();
+                    // With an opaque region, this costs the compositor nothing.
+                    let is_opaque = !self.has_layers;
                     let create = |size| Surface::bgra(display, size, is_opaque);
                     let Some(image) =
                         (surfaces.take(size, create)).map_err(|NoSurface| HostError::NoSurface)?
                     else {
                         return Ok(Ok(Drawn::NoRoom));
                     };
-                    let result =
-                        surfaces.draw(image, |target| renderer.draw(canvas, size, scale, target));
+                    let result = surfaces.draw(image, |target| {
+                        renderer.draw(canvas, window, size, scale, target)
+                    });
                     counts = match result {
                         Ok(counts) => counts,
                         Err(error) => return Ok(Err(error)),
                     };
                     if counts.is_some() && !canvas.damage().is_empty() {
-                        content = Some((surfaces.share(image), canvas.damage()));
+                        content = Some(surfaces.share(image));
                     }
                 }
-                let picture = shown.video.as_mut().and_then(Follower::take);
+                let follower = canvas.follower.as_mut();
+                let spot = follower.as_ref().map(|f| f.spot());
+                let picture = follower.and_then(|f| f.take());
                 if content.is_none() && picture.is_none() {
                     return Ok(Ok(Drawn::Nothing));
                 }
                 let (picture, arrival) = picture.unzip();
                 shown.native.pre_present_notify();
+                if shown.is_transparent != spot.is_some() {
+                    shown.is_transparent = spot.is_some();
+                    shown.native.set_transparent(shown.is_transparent);
+                }
                 let change = Change {
-                    content,
+                    content: content.map(|surface| (surface, canvas.damage())),
                     picture,
+                    spot,
+                    scale,
                     size: size.map(|v| (v as f32 / scale).round() as i32),
                     background: canvas.background(),
                 };
@@ -400,7 +419,7 @@ impl State {
             }
             Output::X11(sheet) => {
                 let result = sheet.draw(size, |target| {
-                    let counts = renderer.draw(canvas, size, scale, target)?;
+                    let counts = renderer.draw(canvas, window, size, scale, target)?;
                     Ok(counts.map(|counts| (counts, canvas.damage().to_vec())))
                 });
                 match result {
@@ -418,7 +437,7 @@ impl State {
                     Err(error) => return Ok(Err(error)),
                 };
                 let view = image.texture.create_view(&Default::default());
-                match renderer.draw(canvas, size, scale, &view) {
+                match renderer.draw(canvas, window, size, scale, &view) {
                     Ok(Some(counts)) => {
                         shown.native.pre_present_notify();
                         if let (Some(display), Some(surface)) = (&self.display, surface) {
@@ -462,7 +481,7 @@ impl State {
     fn turn_window(&mut self, at: usize) -> Result<(), HostError> {
         let shown = &mut self.windows[at];
         shown.is_retrying = false;
-        if !shown.can_draw() {
+        if !shown.can_draw(self.shell.contents.get(shown.content)) {
             return Ok(());
         }
         let start = now();
@@ -524,8 +543,9 @@ impl State {
             let shown = &mut self.windows[at];
             let is_hidden = shown.is_hidden || shown.pace.is_unseen(now());
             let is_visible = !is_hidden && !shown.size.contains(&0);
+            let window = self.shell.contents.get(shown.content);
             let renderer = &mut self.shell.renderer;
-            (shown.access).update(&mut shown.canvas, renderer, is_visible);
+            (shown.access).update(&mut shown.canvas, window, renderer, is_visible);
         }
         // A decoder without a free buffer waits for this and sends nothing before.
         for shown in &mut self.windows {
@@ -538,9 +558,11 @@ impl State {
         let now = now();
         let mut next: Option<f64> = None;
         for shown in &mut self.windows {
+            let window = self.shell.contents.get(shown.content);
+            (shown.input.keyboard).follow_caret(window, &shown.native);
             // A report or a frame of another window can have changed a value after the turn of
-            // this one.
-            if shown.can_draw() && !shown.is_retrying {
+            // this one, or taken a movable from it.
+            if shown.can_draw(window) && !shown.is_retrying {
                 let start = match shown.pace.start(now) {
                     Start::Now => Some(now),
                     Start::At(time) => Some(time),
@@ -548,12 +570,11 @@ impl State {
                 };
                 next = [next, start].into_iter().flatten().min_by(f64::total_cmp);
             }
-            (shown.input.keyboard).follow_caret(&shown.canvas.window, &shown.native);
-            if !shown.needs_frame() {
+            if !shown.needs_frame(window) {
                 // The input changed nothing.
                 shown.input.since = None;
             }
-            if shown.needs_commit && !shown.needs_frame() && !shown.pace.is_waiting() {
+            if shown.needs_commit && !shown.needs_frame(window) && !shown.pace.is_waiting() {
                 shown.needs_commit = false;
                 match &shown.output {
                     Output::Wayland { stage, .. } => stage.commit(),
@@ -598,7 +619,7 @@ impl State {
     }
     fn pointer_news(&mut self, news: News) {
         for shown in &mut self.windows {
-            let window = &mut shown.canvas.window;
+            let window = self.shell.contents.get(shown.content);
             let has = |number| matches!(&shown.system, System::Wayland(w) if w.has_lock(number));
             match news {
                 News::Motion(event) => shown.input.motion(window, event),
@@ -610,26 +631,28 @@ impl State {
                 }
                 _ => continue,
             }
-            shown.fulfill();
+            shown.fulfill(window);
         }
     }
     /// Releases all keys and the pointer after a panic of a listener.
     fn let_go(&mut self) {
         for shown in &mut self.windows {
-            let window = &mut shown.canvas.window;
+            let window = self.shell.contents.get(shown.content);
             (shown.input).let_go_after_panic(window, &mut shown.system);
         }
     }
     fn close(&mut self, at: usize) {
         let shown = &mut self.windows[at];
-        let window = &mut shown.canvas.window;
+        let window = self.shell.contents.get(shown.content);
         shown.input.focus(false, window, &mut shown.system);
-        self.windows.remove(at);
+        let shown = self.windows.remove(at);
+        // The application can send its movables to another window here.
+        self.shell.contents.0.close(shown.content);
     }
     fn fulfill(&mut self) -> bool {
         let mut any = false;
         for shown in &mut self.windows {
-            any |= shown.fulfill();
+            any |= shown.fulfill(self.shell.contents.get(shown.content));
         }
         any
     }
@@ -695,15 +718,16 @@ impl State {
             Message::Stop => event_loop.exit(),
             Message::Input(number, input, time) => {
                 if let Some(shown) = self.windows.iter_mut().find(|w| w.number == number) {
-                    shown.input.test(&mut shown.canvas.window, input, time);
+                    let window = self.shell.contents.get(shown.content);
+                    shown.input.test(window, input, time);
                 }
             }
             Message::Accessibility(event) => {
                 let mut windows = self.windows.iter_mut();
                 if let Some(shown) = windows.find(|w| w.native.id() == event.window_id) {
-                    shown.canvas.window.set_time(time());
-                    let access = &mut shown.access;
-                    access.request(&mut shown.canvas, &shown.native, &event.window_event);
+                    let window = self.shell.contents.get(shown.content);
+                    window.set_time(time());
+                    (shown.access).request(window, &shown.native, &event.window_event);
                 }
             }
         }
@@ -711,7 +735,8 @@ impl State {
     fn event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: &WindowEvent) {
         let Some(at) = self.window(id) else { return };
         let shown = &mut self.windows[at];
-        shown.canvas.window.set_time(time());
+        let window = self.shell.contents.get(shown.content);
+        window.set_time(time());
         shown.access.event(&shown.native, event);
         match event {
             WindowEvent::CloseRequested => {
@@ -726,27 +751,27 @@ impl State {
                 shown.resize(shown.native.inner_size(), *scale_factor);
             }
             // The compositor answered the last frame, or winit has a new state of the window.
-            WindowEvent::RedrawRequested if self.display.is_none() => shown.show_again(),
+            WindowEvent::RedrawRequested if self.display.is_none() => shown.show_again(window),
             WindowEvent::RedrawRequested => shown.needs_commit |= !shown.pace.called(now()),
             WindowEvent::Occluded(is_hidden) => shown.is_hidden = *is_hidden,
             _ => {}
         }
         // winit does not give the time of an event.
         (shown.input).event(
-            &mut shown.canvas.window,
+            window,
             &mut shown.system,
             event,
             shown.scale,
             || Some(now()),
         );
         if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
-            shown.check_fullscreen();
+            shown.check_fullscreen(window);
         }
-        shown.fulfill();
+        shown.fulfill(window);
     }
     fn finish(&mut self, event_loop: &ActiveEventLoop) {
         for shown in (self.windows.iter_mut()).filter(|w| w.input.keyboard.is_active) {
-            shown.canvas.window.set_time(time());
+            self.shell.contents.get(shown.content).set_time(time());
         }
         self.fulfill();
         let mut result = self.turn();
@@ -761,8 +786,9 @@ impl State {
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());
         let start = [self.next_start, unseen].into_iter().flatten();
-        let windows = self.windows.iter().map(|w| (&w.input, &w.canvas.window));
-        sleep(event_loop, windows, start.min_by(f64::total_cmp));
+        let windows = self.windows.iter().map(|w| (&w.input, w.content));
+        let contents = &mut self.shell.contents;
+        sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));
         self.shell.report(Report::Sleep);
     }
 }

@@ -1159,8 +1159,8 @@ fn a_test_finds_controls_by_role_name_and_state() {
 struct Pictures(Value<bool>, Value<f32>);
 impl View for Pictures {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.video(VideoId(1)).width(50.).height(50.);
-        ui.video(VideoId(2))
+        ui.video(&VideoId(1)).width(50.).height(50.);
+        ui.video(&VideoId(2))
             .width(50.)
             .height(50.)
             .accessibility_label("Front camera");

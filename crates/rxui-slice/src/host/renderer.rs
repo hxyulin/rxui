@@ -4,7 +4,7 @@
 use super::system::gpu::Gpu;
 use super::{
     graphics::{AnyBackend, AnyScene, Graphics, GraphicsError, Target},
-    video::{Arrival, VideoStream},
+    video::{Arrival, Follower, VideoStream},
 };
 #[cfg(target_os = "macos")]
 use crate::metal::Metal;
@@ -12,27 +12,30 @@ use crate::{
     FrameCounts, Window,
     cpu::Area,
     engine::Engine,
-    scene::{Backend, Draw, Frame},
+    scene::{Backend, Draw, Frame, VideoId},
     text::TextEngine,
 };
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Good frames after which earlier errors no longer count.
 const GOOD_FRAMES: u32 = 60;
 /// Errors in a row that a new backend did not end.
 const MOST_ERRORS: u32 = 5;
 
-/// The content of one window with its part of the backend.
-#[derive(Debug)]
+/// What the backend and the host keep of the frames of one window.
+#[derive(Debug, Default)]
 pub struct Canvas {
-    /// The elements.
-    pub window: Window,
     scene: AnyScene,
     /// Something shows through where no element is.
     is_above: bool,
+    /// Fills the window, below the elements.
     video: Option<Rc<VideoStream>>,
-    /// The picture in the last frame.
-    version: u64,
+    /// The streams that the backend drew in the last frame, with their pictures.
+    drawn: Vec<(Rc<VideoStream>, u64)>,
+    /// The stream that a layer below the content shows.
+    pub(super) follower: Option<Follower>,
+    /// The second video for the layer was reported.
+    has_complained: bool,
     /// About the picture that was new in the last frame.
     arrival: Option<Arrival>,
     /// The last frame, to notice one that would be the same.
@@ -44,40 +47,50 @@ pub struct Canvas {
     is_ahead: bool,
 }
 impl Canvas {
-    /// Shows a window, above a video that fills it if there is one.
-    pub fn new(window: Window, video: Option<Rc<VideoStream>>) -> Self {
+    /// For a window above a video that fills it, if there is one.
+    pub fn new(video: Option<Rc<VideoStream>>) -> Self {
         Self {
-            window,
-            scene: AnyScene::default(),
-            is_above: false,
             video,
-            version: 0,
-            arrival: None,
-            draws: Vec::new(),
-            new_draws: Vec::new(),
-            size: [0; 2],
-            background: [0.; 4],
-            is_ahead: false,
+            ..Self::default()
         }
     }
-    /// Shows a window without a background, for a layer above something else. Only
+    /// For a window without a background, in a layer above something else. Only
     /// [`Graphics::Cpu`] draws this so that the system can mix it with what is below.
-    pub fn above(window: Window) -> Self {
+    pub fn above() -> Self {
         Self {
             is_above: true,
-            ..Self::new(window, None)
+            ..Self::default()
+        }
+    }
+    /// For a window with a video that fills it, in a layer of its own if the stream needs that.
+    pub(super) fn with_video(video: Option<Rc<VideoStream>>) -> Self {
+        match video {
+            Some(video) if video.is_for_layers() => Self {
+                follower: Some(Follower::new(video)),
+                ..Self::above()
+            },
+            video => Self::new(video),
         }
     }
     /// Where the last frame changed pixels. Only the CPU backend knows it.
     pub(super) fn damage(&self) -> &[Area] {
         self.scene.damage()
     }
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn scene_area(&self, video: VideoId) -> Option<Area> {
+        self.scene.video_area(video)
+    }
     /// Whether the next frame can differ from the last one.
-    pub fn needs_frame(&self) -> bool {
+    pub fn needs_frame(&self, window: &Window) -> bool {
+        self.needs_content(window) || self.follower.as_ref().is_some_and(Follower::is_behind)
+    }
+    /// Whether more than the picture in a layer can differ.
+    pub(super) fn needs_content(&self, window: &Window) -> bool {
         self.size == [0; 2]
             || self.is_ahead
-            || self.window.needs_frame()
-            || (self.video.as_ref()).is_some_and(|v| v.version() != self.version || v.is_waiting())
+            || window.needs_frame()
+            || (self.drawn.iter()).any(|(v, version)| v.version() != *version || v.is_waiting())
+            || self.follower.as_ref().is_some_and(Follower::needs_hole)
     }
     /// When the picture arrived, if the last frame had a new one.
     pub fn arrival(&self) -> Option<Arrival> {
@@ -86,7 +99,7 @@ impl Canvas {
     /// The next frame contains everything.
     pub(super) fn start_again(&mut self) {
         self.scene = AnyScene::default();
-        self.window.invalidate_scene();
+        self.is_ahead = true;
         self.size = [0; 2];
     }
     /// The size of the last frame in pixels, or zeros before the first one.
@@ -104,6 +117,10 @@ impl Canvas {
 pub struct Renderer {
     backend: AnyBackend,
     engine: Engine,
+    /// The streams that [`Ui::video`](crate::Ui::video) can show.
+    videos: Vec<Weak<VideoStream>>,
+    /// Streams that an element showed, but that are not here. Each is reported once.
+    unknown: Vec<VideoId>,
     errors: u32,
     good: u32,
 }
@@ -117,6 +134,8 @@ impl Renderer {
         Ok(Self {
             backend: AnyBackend::new(graphics)?,
             engine,
+            videos: Vec::new(),
+            unknown: Vec::new(),
             errors: 0,
             good: 0,
         })
@@ -124,6 +143,12 @@ impl Renderer {
     /// What draws.
     pub fn graphics(&self) -> Graphics {
         self.backend.graphics()
+    }
+    /// Lets elements show a stream, see [`Ui::video`](crate::Ui::video). This does not keep the
+    /// stream.
+    pub fn add_video(&mut self, video: &Rc<VideoStream>) {
+        self.videos.retain(|v| v.strong_count() > 0);
+        self.videos.push(Rc::downgrade(video));
     }
     /// The backend, if it is Metal.
     #[cfg(target_os = "macos")]
@@ -147,6 +172,8 @@ impl Renderer {
         Self {
             backend: AnyBackend::Wgpu(Box::new(gpu)),
             engine,
+            videos: Vec::new(),
+            unknown: Vec::new(),
             errors: 0,
             good: 0,
         }
@@ -162,8 +189,8 @@ impl Renderer {
     pub fn ready(&mut self, canvas: &mut Canvas) -> bool {
         self.backend.ready(&mut canvas.scene)
     }
-    /// Draws all changes into a target of a size in pixels. Returns `None` if the last frame
-    /// already shows everything; nothing is drawn then.
+    /// Draws all changes of a window into a target of a size in pixels. Returns `None` if the
+    /// last frame already shows everything; nothing is drawn then.
     ///
     /// # Errors
     ///
@@ -171,48 +198,25 @@ impl Renderer {
     pub fn draw<'a>(
         &mut self,
         canvas: &mut Canvas,
+        window: &mut Window,
         size: [u32; 2],
         scale: f32,
         target: impl Into<Target<'a>>,
     ) -> Result<Option<FrameCounts>, GraphicsError> {
-        let mut target = target.into();
-        #[allow(
-            irrefutable_let_patterns,
-            reason = "some builds have only the CPU backend"
-        )]
-        if let Target::Cpu(target) = &mut target {
-            target.is_layer = canvas.is_above;
-        }
         // A layer gives the size of an image, which can be older than the size of the window.
         let logical = size.map(|v| v as f32 / scale);
-        canvas.window.resize(logical, scale);
+        window.resize(logical, scale);
         if std::mem::take(&mut canvas.is_ahead) {
-            canvas.window.invalidate_scene();
+            window.invalidate_scene();
         }
-        canvas.arrival = None;
-        let mut has_picture = false;
-        if let Some(video) = &canvas.video {
-            video.take(|picture| self.backend.show(video.id(), picture))?;
-            has_picture = video.version() != canvas.version;
-            canvas.version = video.version();
-            canvas.arrival = has_picture.then(|| video.arrival());
-        }
-        let counts = canvas.window.frame(&mut self.engine);
+        let counts = window.frame(&mut self.engine);
         // Before the next window, which can empty the textures.
         let glyphs = self.engine.take_uploads();
         self.backend
             .set_glyphs(self.engine.texture_size(), &glyphs)
             .inspect_err(|_| self.engine.upload_again())?;
-        let frame = canvas.window.scene();
-        canvas.new_draws.clear();
-        if let Some(video) = &canvas.video {
-            canvas.new_draws.push(Draw::Video {
-                video: video.id(),
-                rect: [0., 0., logical[0], logical[1]],
-                space: 0,
-            });
-        }
-        canvas.new_draws.extend_from_slice(frame.draws);
+        let frame = window.scene();
+        let has_picture = self.take_videos(canvas, frame.draws, logical)?;
         let is_same = !has_picture
             && frame.writes.is_empty()
             && frame.spaces.is_none()
@@ -233,16 +237,100 @@ impl Renderer {
             },
             ..frame
         };
+        let mut target = target.into();
+        #[allow(
+            irrefutable_let_patterns,
+            reason = "some builds have only the CPU backend"
+        )]
+        if let Target::Cpu(target) = &mut target {
+            target.is_layer = canvas.is_above || canvas.follower.is_some();
+        }
         self.backend.draw(&mut canvas.scene, &frame, target)?;
+        if let Some(follower) = &mut canvas.follower {
+            follower.place_at(canvas.scene.video_area(follower.id()));
+        }
         self.good += 1;
         if self.good >= GOOD_FRAMES {
             self.errors = 0;
         }
         Ok(Some(counts))
     }
+    /// Gives the newest pictures of a frame to the backend, and collects what it draws. Returns
+    /// whether one is new for this window.
+    fn take_videos(
+        &mut self,
+        canvas: &mut Canvas,
+        draws: &[Draw],
+        [width, height]: [f32; 2],
+    ) -> Result<bool, GraphicsError> {
+        canvas.arrival = None;
+        canvas.new_draws.clear();
+        let mut has_picture = false;
+        let before = std::mem::take(&mut canvas.drawn);
+        // One that fills the window is not in the draw list, and stays.
+        let mut layer = canvas.follower.take_if(|f| !f.fills());
+        let below = canvas.video.clone().map(|video| Draw::Video {
+            video: video.id(),
+            rect: [0., 0., width, height],
+            space: 0,
+        });
+        for draw in below.iter().chain(draws) {
+            let &Draw::Video { video: id, .. } = draw else {
+                canvas.new_draws.push(draw.clone());
+                continue;
+            };
+            let own = canvas.video.iter().find(|v| v.id() == id).cloned();
+            let Some(video) = own.or_else(|| self.video(id)) else {
+                continue;
+            };
+            if video.is_for_layers() {
+                if canvas.follower.is_some() {
+                    if !std::mem::replace(&mut canvas.has_complained, true) {
+                        log::error!(
+                            "a window shows one video with this backend, so {id:?} is left out"
+                        );
+                    }
+                    continue;
+                }
+                let old = layer.take().filter(|f| f.shows(&video));
+                let follower =
+                    (canvas.follower).insert(old.unwrap_or_else(|| Follower::inside(video)));
+                let (size, is_new) = follower.make_hole();
+                has_picture |= is_new;
+                if let Some(size) = size {
+                    self.backend.set_video_below(id, size);
+                    canvas.new_draws.push(draw.clone());
+                }
+                continue;
+            }
+            video.take(|picture| self.backend.show(id, picture))?;
+            canvas.new_draws.push(draw.clone());
+            if canvas.drawn.iter().any(|(v, _)| v.id() == id) {
+                continue;
+            }
+            let version = video.version();
+            let last = before.iter().find(|(v, _)| Rc::ptr_eq(v, &video));
+            if version != last.map_or(0, |(_, version)| *version) {
+                has_picture = true;
+                canvas.arrival = Some(video.arrival());
+            }
+            canvas.drawn.push((video, version));
+        }
+        Ok(has_picture)
+    }
+    fn video(&mut self, id: VideoId) -> Option<Rc<VideoStream>> {
+        let video = (self.videos.iter().filter_map(Weak::upgrade)).find(|v| v.id() == id);
+        if video.is_none() && !self.unknown.contains(&id) {
+            self.unknown.push(id);
+            log::error!(
+                "an element shows {id:?}, but that stream was dropped or is not from this host"
+            );
+        }
+        video
+    }
     /// Brings the elements of a window up to date without drawing them.
-    pub(super) fn frame_without_drawing(&mut self, canvas: &mut Canvas) {
-        canvas.window.frame(&mut self.engine);
+    pub(super) fn frame_without_drawing(&mut self, canvas: &mut Canvas, window: &mut Window) {
+        window.frame(&mut self.engine);
         canvas.is_ahead = true;
     }
     /// Gives buffers of a decoder back that only ended frames read. The host calls this when its
@@ -273,6 +361,11 @@ impl Renderer {
         if is_new {
             self.backend = self.backend.again()?;
             self.engine.upload_again();
+        }
+        if is_new {
+            for video in self.videos.iter().filter_map(Weak::upgrade) {
+                video.again(|picture| self.backend.show(video.id(), picture))?;
+            }
         }
         for canvas in canvases {
             canvas.start_again();

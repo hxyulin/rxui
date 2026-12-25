@@ -154,6 +154,22 @@ pub enum Draw {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VideoId(pub u32);
 
+/// What [`Ui::video`](crate::Ui::video) can show.
+pub trait VideoSource {
+    /// The name of the stream in the backend.
+    fn video_id(&self) -> VideoId;
+}
+impl VideoSource for VideoId {
+    fn video_id(&self) -> VideoId {
+        *self
+    }
+}
+impl<T: VideoSource + ?Sized> VideoSource for std::rc::Rc<T> {
+    fn video_id(&self) -> VideoId {
+        (**self).video_id()
+    }
+}
+
 /// Brightness and color planes of one picture, 8 bits, BT.709 in limited range.
 #[derive(Clone, Copy, Debug)]
 pub struct Nv12<'a> {

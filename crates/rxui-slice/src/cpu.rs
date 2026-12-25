@@ -136,6 +136,13 @@ impl Cpu {
             painters: (0..threads()).map(|_| Painter::default()).collect(),
         }
     }
+    /// Says that the window system shows a video itself, below the content. Its pictures have this
+    /// size in pixels. A frame then has a hole at the place of the video, so a new picture draws
+    /// nothing. The target needs [`CpuTarget::is_layer`], and [`CpuScene::video_area`] tells where
+    /// the picture belongs.
+    pub fn set_video_below(&mut self, video: VideoId, size: [u32; 2]) {
+        self.stock.videos.entry(video).or_default().put_below(size);
+    }
     fn try_draw(
         &mut self,
         scene: &mut CpuScene,

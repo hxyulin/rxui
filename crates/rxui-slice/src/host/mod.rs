@@ -27,7 +27,9 @@ mod system;
 mod unseen;
 mod video;
 
-use crate::{Entity, FrameCounts, View, Window, scene::VideoId, set_waker};
+use crate::{
+    Entity, FrameCounts, View, Window, WindowId as ContentId, Windows, scene::VideoId, set_waker,
+};
 use access::Accessibility;
 pub use graphics::{Graphics, GraphicsError, Target};
 pub use hardware::{Refusal, VideoBuffer};
@@ -169,7 +171,8 @@ pub enum Report {
 }
 
 type Reporter = Box<dyn FnMut(Report)>;
-type Create = Box<dyn FnOnce([f32; 2], f32) -> Window>;
+/// Opens the content of a window with a size and scale.
+type Create = Box<dyn FnOnce(&mut Windows, [f32; 2], f32) -> ContentId>;
 
 enum Message {
     Wake,
@@ -201,6 +204,9 @@ impl Tester {
 /// What the states of all systems have.
 struct Shell {
     renderer: Renderer,
+    /// The elements of all windows, so that a [`Movable`](crate::Movable) can go from one to
+    /// another.
+    contents: Contents,
     /// Windows to open when the host runs.
     waiting: Vec<(WindowOptions, Create)>,
     /// The number of the next window.
@@ -224,6 +230,15 @@ impl Shell {
             self.failure = Some(error);
             event_loop.exit();
         }
+    }
+}
+/// The content of each window of the system.
+#[derive(Debug, Default)]
+struct Contents(Windows);
+impl Contents {
+    /// The host closes the content together with the window that has its name.
+    fn get(&mut self, id: ContentId) -> &mut Window {
+        self.0.get(id).expect("the window is open")
     }
 }
 /// Wakes the UI thread from any thread.
@@ -256,6 +271,7 @@ impl Host {
         set_waker(waker(event_loop.create_proxy()));
         let shell = Shell {
             renderer: Renderer::new(engine, graphics)?,
+            contents: Contents::default(),
             waiting: Vec::new(),
             opened: 0,
             frames: 0,
@@ -271,18 +287,23 @@ impl Host {
         })
     }
     /// Shows a view in a window when the host runs. The host ends with its last window.
+    ///
+    /// A [`Movable`](crate::Movable) can go from any window to any other one.
     pub fn open<V: View>(&mut self, options: WindowOptions, view: &Entity<V>) {
         let view = view.clone();
-        let create: Create = Box::new(move |size, scale| Window::new(&view, size, scale));
+        let create: Create = Box::new(move |all, size, scale| all.open(&view, size, scale));
         self.state.shell.waiting.push((options, create));
     }
-    /// Makes a video for [`WindowOptions::video`].
+    /// Makes a video for [`Ui::video`](crate::Ui::video), which shows it as an element, or for
+    /// [`WindowOptions::video`]. It is gone when nobody keeps the stream.
     pub fn video(&mut self) -> (Rc<VideoStream>, VideoWriter) {
         self.videos += 1;
         let id = VideoId(self.videos);
         let wake = waker(self.event_loop.create_proxy());
         let (stream, writer) = self.state.video(id, wake);
-        (Rc::new(stream), writer)
+        let stream = Rc::new(stream);
+        self.state.shell.renderer.add_video(&stream);
+        (stream, writer)
     }
     /// Sets what gets reports about each frame.
     pub fn on_report(&mut self, f: impl FnMut(Report) + 'static) {
@@ -328,7 +349,8 @@ fn guarded<S>(state: &mut S, let_go: impl FnOnce(&mut S), f: impl FnOnce(&mut S)
 /// is due, or until `start`.
 fn sleep<'a>(
     event_loop: &ActiveEventLoop,
-    windows: impl Iterator<Item = (&'a Input, &'a Window)>,
+    contents: &mut Contents,
+    windows: impl Iterator<Item = (&'a Input, ContentId)>,
     start: Option<f64>,
 ) {
     let now = now();
@@ -336,8 +358,11 @@ fn sleep<'a>(
     let timer = crate::timer::next().filter(|_| !crate::timer::is_due());
     let start = start.map(Duration::from_secs_f64);
     let mut next = [start, timer].into_iter().flatten().min();
-    for (input, window) in windows {
-        let caret = window.wakes_at().filter(|_| input.keyboard.is_active);
+    for (input, id) in windows {
+        let caret = contents
+            .get(id)
+            .wakes_at()
+            .filter(|_| input.keyboard.is_active);
         let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);
         next = [next, caret, capture].into_iter().flatten().min();
     }

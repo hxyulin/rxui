@@ -2,6 +2,7 @@
 #[cfg(target_os = "macos")]
 use super::system::notices::first_tree;
 use super::{Canvas, Message, Renderer};
+use crate::Window as Content;
 use accesskit_winit::{Adapter, Event, WindowEvent};
 use winit::{
     event_loop::{ActiveEventLoop, EventLoopProxy},
@@ -40,8 +41,7 @@ impl Accessibility {
         self.adapter.process_event(native, event);
     }
     /// Does what the system asks for.
-    pub fn request(&mut self, canvas: &mut Canvas, native: &Window, request: &WindowEvent) {
-        let window = &mut canvas.window;
+    pub fn request(&mut self, window: &mut Content, native: &Window, request: &WindowEvent) {
         match request {
             WindowEvent::InitialTreeRequested => {
                 let title = native.title();
@@ -58,16 +58,22 @@ impl Accessibility {
     }
     /// Gives the system what changed. A window that nobody can see draws no frames, but a screen
     /// reader can still read it, so it gets one here that is not drawn.
-    pub fn update(&mut self, canvas: &mut Canvas, renderer: &mut Renderer, is_visible: bool) {
-        if !canvas.window.has_accessibility() {
+    pub fn update(
+        &mut self,
+        canvas: &mut Canvas,
+        window: &mut Content,
+        renderer: &mut Renderer,
+        is_visible: bool,
+    ) {
+        if !window.has_accessibility() {
             return;
         }
-        if !is_visible && canvas.window.needs_frame() {
-            renderer.frame_without_drawing(canvas);
+        if !is_visible && window.needs_frame() {
+            renderer.frame_without_drawing(canvas, window);
         }
         // Otherwise the next frame comes first.
-        if !canvas.window.needs_frame()
-            && let Some(update) = canvas.window.accessibility_update()
+        if !window.needs_frame()
+            && let Some(update) = window.accessibility_update()
         {
             self.adapter.update_if_active(|| update);
         }
