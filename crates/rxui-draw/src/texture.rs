@@ -129,6 +129,12 @@ impl Texture {
     /// Byte count must equal width × height × bytes per texel. Queue uploads do
     /// not require 256-byte row alignment. Errors leave the upload queue unchanged.
     /// Submission ordering follows [`Self::write`].
+    ///
+    /// On an M5 Max, Metal rarely damages a block of up to 16 × 16 texels when several
+    /// writes each cover a part of it and the format has one or two bytes per texel, such
+    /// as `R8Unorm`. If you update such a texture in regions, let them start and end at
+    /// multiples of 16 texels or at the texture's edge. Formats with four or more bytes per
+    /// texel, such as the default, showed no damage.
     pub fn write_region(
         &self,
         origin: [u32; 2],

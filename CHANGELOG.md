@@ -132,7 +132,7 @@ version may contain breaking changes. The independently versioned
   paints its border.
 - Text that does not wrap no longer loses its first word when that word runs against the
   direction of the paragraph, such as a number before Hebrew or Arabic.
-- On macOS, new glyphs could rarely appear with a damaged square of up to 16 by 16 pixels.
+- On some Macs, new glyphs could rarely appear with a damaged square of up to 16 by 16 pixels.
 - `Icon::ELLIPSIS`, `Icon::ELLIPSIS_VERTICAL` and other dots that are stroked as wide as
   they are no longer fail to prepare at large sizes, such as 40 points at a scale of 2.
 

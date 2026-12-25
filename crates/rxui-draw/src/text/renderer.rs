@@ -483,7 +483,9 @@ impl Shelf {
         Some([left, top, right, bottom])
     }
 }
-/// Width and height of the largest tiles in which damage was seen on Metal.
+/// Width and height of the largest tiles in which damage was seen on Metal. It was seen on an
+/// M5 Max and not on an M3 Pro, in formats of one or two bytes per texel, and in a program
+/// that uses Metal without wgpu.
 const TILE: u32 = 16;
 fn tiles_start(position: u32) -> u32 {
     position - position % TILE

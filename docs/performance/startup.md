@@ -74,6 +74,16 @@ contains the other changes since `8ced77b`, such as generating glyphs on several
 The native window was created after 60 to 63 ms in all cases, so creating pipelines at the
 same time did not delay it.
 
+The same programs on an M3 Pro laptop with macOS 27.2 and its screen in use, medians of 8
+launches:
+
+| Example | First launch, before | First launch, after | Later launch, before | Later launch, after |
+| --- | ---: | ---: | ---: | ---: |
+| `gallery` | 348 | 236 | 142 | 135 |
+| `counter_window` | 341 | 240 | 133 | 128 |
+
+There the window was created 3 to 7 ms later, after 117 to 124 ms.
+
 ## Shutdown
 
 From `cx.exit()` in an idle application to the end of `main` took about 10 ms, of
