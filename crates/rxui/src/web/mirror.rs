@@ -20,8 +20,8 @@ use web_sys::{Document, Element, HtmlCanvasElement, HtmlElement, HtmlInputElemen
 /// Shortest time between updates, except when the focus or its text changes. Scrolling and
 /// animation move many elements in each frame, which nobody can follow by ear.
 const PAUSE_MS: f64 = 100.;
-/// The focused text is updated with each key press up to this many bytes. The browser takes
-/// about 0.1 ms for each thousand.
+/// The focused text is updated with each key press up to this many bytes. A longer one
+/// takes a noticeable part of a frame: 4 ms for 100,000 bytes on a fast computer.
 const LONG_TEXT: usize = 5_000;
 /// Undoes what the style sheets of pages commonly do to all elements. `all: initial` would undo
 /// everything, but makes the style work of a scrolling list three times as long.

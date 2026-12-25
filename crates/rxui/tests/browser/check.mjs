@@ -646,7 +646,9 @@ const cases = [
     const frames = () => t.run(() => new Promise((done) =>
       requestAnimationFrame(() => requestAnimationFrame(done))));
     for (const hide of [false, true]) {
-      await t.run(() => { document.getElementById("outside").focus(); page.reveal(true); });
+      // Changes of the focused field never wait.
+      await t.assist("button", "Save", (e) => e.focus());
+      await t.run(() => page.reveal(true));
       await t.reads('textbox "Secret" = hunter2');
       await t.run(async (hide) => {
         // This update would make a later one wait.

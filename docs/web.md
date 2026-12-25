@@ -334,6 +334,17 @@ style and layout work.
 | Scrolling 400 rows, all mounted | off | 0.4 ms | 0.5 ms | 1.2 ms | 0.66 ms |
 | | on | 0.4 ms | 5.6 ms | 6.0 ms | 1.53 ms |
 
+Typing one character in each step, into a text area with a text of this many bytes, 180 steps:
+
+| Bytes | Accessibility | Median | 95th percentile | Longest | Main thread |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1,000 | off | 0.3 ms | 0.4 ms | 0.5 ms | 0.78 ms |
+| | on | 0.4 ms | 0.7 ms | 1.0 ms | 0.91 ms |
+| 20,000 | off | 0.2 ms | 0.3 ms | 0.5 ms | 0.69 ms |
+| | on | 0.3 ms | 1.4 ms | 1.6 ms | 1.00 ms |
+| 100,000 | off | 0.4 ms | 0.5 ms | 0.6 ms | 1.24 ms |
+| | on | 0.3 ms | 4.5 ms | 4.7 ms | 1.59 ms |
+
 The first frame with 400 labels took 31 ms instead of 22 ms. Use a virtual list for long lists.
 
 ## Checking the host in a browser
