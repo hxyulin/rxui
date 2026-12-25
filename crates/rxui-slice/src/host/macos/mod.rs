@@ -464,6 +464,12 @@ impl Screens for State {
     fn native(&self, at: usize) -> &winit::window::Window {
         &self.windows[at].native
     }
+    fn position(&self, at: usize) -> Option<[f64; 2]> {
+        let native = &self.windows[at].native;
+        let scale = native.scale_factor();
+        let position = native.outer_position().ok()?;
+        Some([position.x, position.y].map(|v| f64::from(v) / scale))
+    }
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         if quit::is_waiting() {
             quit::answer(self.mtm, true);

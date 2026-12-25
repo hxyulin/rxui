@@ -715,6 +715,12 @@ impl Screens for State {
     fn native(&self, at: usize) -> &Window {
         &self.windows[at].native
     }
+    fn position(&self, at: usize) -> Option<[f64; 2]> {
+        match &self.windows[at].system {
+            System::X11(window) => window.position(),
+            System::Wayland(_) => None,
+        }
+    }
     fn kept(&self, at: usize) -> Arc<Window> {
         self.windows[at].native.clone()
     }

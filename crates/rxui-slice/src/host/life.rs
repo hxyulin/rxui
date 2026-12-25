@@ -16,6 +16,8 @@ pub(super) trait Screens {
     fn place(&self, content: ContentId) -> Option<usize>;
     fn close(&mut self, at: usize);
     fn native(&self, at: usize) -> &winit::window::Window;
+    /// Where the frame of a window is, in the units of [`super::places`], if the system tells it.
+    fn position(&self, at: usize) -> Option<[f64; 2]>;
     /// Keeps a window until a dialog above it is closed. AppKit does that itself.
     #[cfg(target_os = "linux")]
     fn kept(&self, at: usize) -> std::sync::Arc<winit::window::Window>;
@@ -42,13 +44,9 @@ impl<S: Screens> Stage for Desk<'_, S> {
         let mut new: Vec<_> = self.contents().ids().collect();
         new.retain(|id| !before.contains(id));
         let Err(error) = result else {
-            if let (Some(name), Some(&content)) = (name, new.first())
-                && let Some(at) = self.screens.place(content)
-            {
-                let mut places = std::mem::take(&mut self.screens.shell().places);
-                let id = self.screens.shell().id.clone();
-                places.opened(&id, content, name, self.screens.native(at));
-                self.screens.shell().places = places;
+            if let (Some(name), Some(&content)) = (name, new.first()) {
+                let shell = self.screens.shell();
+                shell.places.opened(&shell.id, content, name);
             }
             return;
         };
@@ -65,7 +63,7 @@ impl<S: Screens> Stage for Desk<'_, S> {
         match self.screens.place(id) {
             Some(at) => {
                 let mut places = std::mem::take(&mut self.screens.shell().places);
-                places.closing(id, self.screens.native(at));
+                places.closing(id, self.screens.native(at), self.screens.position(at));
                 self.screens.shell().places = places;
                 self.screens.close(at);
             }
@@ -107,7 +105,10 @@ pub(super) fn start(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
 pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) -> bool {
     if screens.shell().places.is_changed {
         let mut places = std::mem::take(&mut screens.shell().places);
-        places.look(|id| Some(screens.native(screens.place(id)?)));
+        places.look(|id| {
+            let at = screens.place(id)?;
+            Some((screens.native(at), screens.position(at)))
+        });
         screens.shell().places = places;
     }
     let mut life = std::mem::take(&mut screens.shell().life);

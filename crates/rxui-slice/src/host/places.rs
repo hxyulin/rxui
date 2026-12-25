@@ -96,13 +96,11 @@ impl Place {
         }
         Some(now)
     }
-    fn look(before: Option<Self>, window: &Window) -> Option<Self> {
-        let scale = window.scale_factor();
-        let size = window.inner_size().to_logical::<f64>(scale);
-        let position = window.outer_position().ok();
+    fn look(before: Option<Self>, window: &Window, position: Option<[f64; 2]>) -> Option<Self> {
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let now = Self {
             size: size.into(),
-            position: position.map(|at| [at.x, at.y].map(|v| f64::from(v) / scale * unit(scale))),
+            position,
             is_maximized: window.is_maximized(),
         };
         let is_away = window.is_minimized() == Some(true) || window.fullscreen().is_some();
@@ -229,32 +227,35 @@ impl Places {
         attributes
     }
     /// Follows a new window until it closes.
-    pub fn opened(&mut self, id: &str, content: ContentId, name: String, window: &Window) {
+    pub fn opened(&mut self, id: &str, content: ContentId, name: String) {
         let Some(file) = file(id) else { return };
-        let before = read(&file, &name).1;
+        let place = read(&file, &name).1;
         self.windows.push(Watched {
             content,
-            place: Place::look(before, window),
+            place,
             name,
             file,
         });
     }
-    pub fn look<'a>(&mut self, window: impl Fn(ContentId) -> Option<&'a Window>) {
+    pub fn look<'a>(
+        &mut self,
+        window: impl Fn(ContentId) -> Option<(&'a Window, Option<[f64; 2]>)>,
+    ) {
         if std::mem::take(&mut self.is_changed) {
             for watched in &mut self.windows {
-                if let Some(window) = window(watched.content) {
-                    watched.place = Place::look(watched.place, window);
+                if let Some((window, position)) = window(watched.content) {
+                    watched.place = Place::look(watched.place, window, position);
                 }
             }
         }
     }
     /// Saves the place of a window that is about to close.
-    pub fn closing(&mut self, content: ContentId, window: &Window) {
+    pub fn closing(&mut self, content: ContentId, window: &Window, position: Option<[f64; 2]>) {
         let Some(at) = self.windows.iter().position(|w| w.content == content) else {
             return;
         };
         let watched = self.windows.remove(at);
-        let Some(place) = Place::look(watched.place, window) else {
+        let Some(place) = Place::look(watched.place, window, position) else {
             return;
         };
         if let Err(error) = write(&watched.file, &watched.name, &place) {
