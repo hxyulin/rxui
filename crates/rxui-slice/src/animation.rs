@@ -10,7 +10,7 @@ use crate::{
     scene::{Paint, Space},
     style::Look,
     timer,
-    tree::{Kind, Own, NONE, Scope, Tree, What, flag},
+    tree::{Kind, NONE, Own, Scope, Tree, What, flag},
     value::{Value, WeakValue},
     view::{Element, Surface},
     window::Window,

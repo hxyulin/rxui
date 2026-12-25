@@ -262,7 +262,7 @@ fn random_list(how: How, seed: u64) {
         // At least a line of text.
         How::Measured => 25. + r.below(12) as f32 * 7.,
     };
-    let stays = seed % 3 == 0;
+    let stays = seed.is_multiple_of(3);
     let heights: Vec<_> = (0..1 + r.below(200)).map(|_| height(r)).collect();
     let mut t = rows(how, heights.len() as u32, stays, |n| heights[n as usize]);
     let (list, scroll) = parts(&t);

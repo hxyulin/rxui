@@ -6,9 +6,11 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-/// Lines with a key and a text. One without a text still loads.
+/// The key and the text of a line. One without a text still loads.
+type Line = (u64, Option<u32>);
+
 struct Lines {
-    all: Vec<(u64, Option<u32>)>,
+    all: Vec<Line>,
     /// The places that a list asked for.
     asked: Rc<RefCell<Vec<usize>>>,
 }
@@ -167,13 +169,14 @@ fn random_steps_show_the_right_rows() {
         let how = [How::One, How::Measured][seed as usize % 2];
         let (log, _) = log(50, how);
         let mut t = Test::new(log);
+        #[cfg(feature = "accessibility")]
         t.start();
         let mut next = 1000;
         for step in 0..40 {
             let what = format!("seed {seed} step {step}");
             let count = t.view.peek(|v| v.lines.with(|l| l.len()) as u32);
             let (at, by) = (r.below(count + 1) as usize, r.below(3) as usize + 1);
-            let edit = |f: &mut dyn FnMut(&mut Vec<(u64, Option<u32>)>)| {
+            let edit = |f: &mut dyn FnMut(&mut Vec<Line>)| {
                 t.view.peek(|v| v.lines.update(|l| f(&mut l.all)));
             };
             match r.below(9) {
@@ -204,6 +207,7 @@ fn random_steps_show_the_right_rows() {
             }
             next += 10;
             t.frame();
+            #[cfg(feature = "accessibility")]
             t.compare_access(&what);
             check(&mut t, &what);
         }

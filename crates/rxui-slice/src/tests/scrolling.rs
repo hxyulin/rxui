@@ -493,7 +493,9 @@ impl View for Mix {
                         ui.row()
                             .height(20.)
                             .on_drag_start(|_, row, _, cx| {
-                                cx.start_drag(**row, |_, ui| drop(ui.label("dragged")));
+                                cx.start_drag(**row, |_, ui| {
+                                    ui.label("dragged");
+                                });
                             })
                             .on_drop(|this, row, e: &DragEvent<u32>, _| {
                                 this.dropped.set(Some((*e.payload, **row)));
@@ -535,7 +537,11 @@ fn a_gesture_stays_in_a_text_area() {
     assert_eq!(top(&t), start, "the first step goes to the text");
     t.window().wheel([0., 50.]);
     t.frame();
-    assert_eq!(top(&t), start, "the text is at its end and keeps the gesture");
+    assert_eq!(
+        top(&t),
+        start,
+        "the text is at its end and keeps the gesture"
+    );
     t.window().end_wheel();
     t.window().wheel([0., 50.]);
     t.frame();
