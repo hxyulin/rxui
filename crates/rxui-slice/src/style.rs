@@ -444,8 +444,16 @@ impl LayoutStyle {
         let gap = |is_beside: bool| if is_beside { icon::GAP } else { 0. };
         let [before, after] = self.icons.map(|i| i != 0);
         [
-            if before { self.icon_size + gap(has_text || after) } else { 0. },
-            if after { self.icon_size + gap(has_text) } else { 0. },
+            if before {
+                self.icon_size + gap(has_text || after)
+            } else {
+                0.
+            },
+            if after {
+                self.icon_size + gap(has_text)
+            } else {
+                0.
+            },
         ]
     }
     pub fn text(&self) -> TextStyle {
@@ -623,7 +631,13 @@ mod tests {
             assert!(Paint(word).theme_index().unwrap() > 1 << 30);
         }
         let zero = std::hint::black_box(0f32);
-        for nan in [f32::NAN, -f32::NAN, zero / zero, -(zero / zero), f32::INFINITY * zero] {
+        for nan in [
+            f32::NAN,
+            -f32::NAN,
+            zero / zero,
+            -(zero / zero),
+            f32::INFINITY * zero,
+        ] {
             assert_eq!(Size(nan).number(), None);
         }
         assert_eq!(Size(3.), 3f32.into());

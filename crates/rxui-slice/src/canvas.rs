@@ -3,7 +3,7 @@ use crate::{
     scene::{Instance, Kind, Paint},
     series::Series,
     style::Align,
-    text::{FontFamily, Fit, Glyph, TextEngine, TextStyle},
+    text::{Fit, FontFamily, Glyph, TextEngine, TextStyle},
     theme::Theme,
     value::Value,
 };

@@ -572,8 +572,7 @@ impl WebGpu {
     }
     /// Notes the changed instances for [`Numbers`].
     fn write_numbers(&self, scene: &mut WebGpuScene, frame: &Frame<'_>) {
-        let has_points =
-            |i: &Instance| matches!(i.space_kind >> 24, 7 | 8);
+        let has_points = |i: &Instance| matches!(i.space_kind >> 24, 7 | 8);
         if scene.numbers.is_none() && !frame.data.iter().any(has_points) {
             return;
         }

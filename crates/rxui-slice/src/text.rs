@@ -1,9 +1,9 @@
 //! What the core needs from text layout.
+pub use crate::rich::Span;
 use crate::{
     icon::Icon,
     scene::{GlyphUpload, Kind},
 };
-pub use crate::rich::Span;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// How a text looks, as far as it changes glyphs and sizes.

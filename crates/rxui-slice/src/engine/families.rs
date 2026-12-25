@@ -6,7 +6,13 @@ use std::cell::RefCell;
 /// Families that the system uses itself, the best one first.
 const SANS_SERIF: &[&str] = if cfg!(target_os = "macos") {
     // The font of the system is hidden behind the names with a dot or a space.
-    &["SF Pro Text", "SF Pro", ".SF NS", "System Font", "Helvetica Neue"]
+    &[
+        "SF Pro Text",
+        "SF Pro",
+        ".SF NS",
+        "System Font",
+        "Helvetica Neue",
+    ]
 } else if cfg!(windows) {
     &["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"]
 } else {

@@ -2,11 +2,11 @@
 //!
 //! Lightness steps are chosen in OKLCH, where equal lightness looks equally light across hues, so
 //! one ramp serves every accent and neutral tint. All calculations are in linear light.
+use super::{self as theme};
 use super::{
     ColorScheme, Linear, SCRIM_LINEAR, SHADOW_DARK, SHADOW_LIGHT, SUBTLE_DARK, SUBTLE_LIGHT, Theme,
     contrast, css_alpha, linear, luminance, over,
 };
-use super::{self as theme};
 use crate::scene::Paint;
 
 /// What [`Theme::generate`] starts with.
@@ -127,12 +127,25 @@ impl Theme {
             (theme::ACCENT_PRESSED, accent.step(PRESSED_STEP)),
             (theme::ACCENT_TEXT, accent.text),
             (theme::FOCUS, readable([al, ac, ah], accent_subtle)),
-            (theme::SELECTION, from_oklch(pick(0.42, 0.88), ac.min(pick(0.12, 0.07)), ah)),
+            (
+                theme::SELECTION,
+                from_oklch(pick(0.42, 0.88), ac.min(pick(0.12, 0.07)), ah),
+            ),
             (theme::SELECTION_TEXT, text),
             (theme::CARET, text),
             (theme::PREEDIT, text),
-            (theme::ROW_HOVER, css_alpha( if dark { WHITE } else { BLACK }, surface, pick(12., 10.) / 255., )),
-            (theme::ROW_SELECTED, from_oklch(pick(0.32, 0.94), ac.min(pick(0.07, 0.04)), ah)),
+            (
+                theme::ROW_HOVER,
+                css_alpha(
+                    if dark { WHITE } else { BLACK },
+                    surface,
+                    pick(12., 10.) / 255.,
+                ),
+            ),
+            (
+                theme::ROW_SELECTED,
+                from_oklch(pick(0.32, 0.94), ac.min(pick(0.07, 0.04)), ah),
+            ),
             (theme::ROW_SELECTED_INACTIVE, n(pick(0.27, 0.945))),
             (theme::DANGER, danger),
             (theme::WARNING, warning),

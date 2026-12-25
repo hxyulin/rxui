@@ -24,10 +24,16 @@ impl View for Page {
         match step % 4 {
             0 => label.background(Gradient::right(color(step > 8), theme::SURFACE)),
             1 => label.background(color(step > 8)),
-            2 => label.background(Gradient::down(theme::SURFACE, theme::RAISED)).background(color(true)),
+            2 => label
+                .background(Gradient::down(theme::SURFACE, theme::RAISED))
+                .background(color(true)),
             _ => label,
         };
-        let row = ui.label("sides").width(100.).height(20.).border_color(theme::DIVIDER);
+        let row = ui
+            .label("sides")
+            .width(100.)
+            .height(20.)
+            .border_color(theme::DIVIDER);
         match step % 5 {
             0 => row.border_bottom(1.),
             1 => row.border_top(2.).border_left(1.).border_right(3.),
@@ -54,10 +60,15 @@ fn shapes(t: &mut Test<Page>, text: &str) -> Vec<Instance> {
     all.filter(|i| i.space_kind >> 24 != 0).collect()
 }
 fn kinds(all: &[Instance]) -> Vec<u32> {
-    all.iter().map(|i| i.space_kind >> 24).filter(|k| *k != 3).collect()
+    all.iter()
+        .map(|i| i.space_kind >> 24)
+        .filter(|k| *k != 3)
+        .collect()
 }
 fn page(step: u32) -> Test<Page> {
-    Test::new(Page { step: Value::new(step) })
+    Test::new(Page {
+        step: Value::new(step),
+    })
 }
 
 #[test]
@@ -65,8 +76,14 @@ fn a_gradient_has_its_border_above_and_ends_under_the_pointer() {
     let mut t = page(1);
     let all = shapes(&mut t, "gradient");
     assert_eq!(kinds(&all), [9, 1]);
-    assert_eq!([all[0].color, all[0].border_color], [theme::RAISED, theme::SURFACE]);
-    assert_eq!((all[0].border, all[1].color, all[1].border), (0., Paint::NONE, 1.));
+    assert_eq!(
+        [all[0].color, all[0].border_color],
+        [theme::RAISED, theme::SURFACE]
+    );
+    assert_eq!(
+        (all[0].border, all[1].color, all[1].border),
+        (0., Paint::NONE, 1.)
+    );
     t.window.pointer_moved([50., 10.]);
     let all = shapes(&mut t, "gradient");
     assert_eq!(kinds(&all), [1]);
@@ -81,7 +98,9 @@ fn each_side_has_its_border() {
     let rects = |step| {
         let mut t = page(step);
         let [left, top, ..] = t.rect(t.find("sides"));
-        let all = shapes(&mut t, "sides").into_iter().filter(|i| i.space_kind >> 24 == 1);
+        let all = shapes(&mut t, "sides")
+            .into_iter()
+            .filter(|i| i.space_kind >> 24 == 1);
         let rects = all.map(|i| {
             let [x, y, w, h] = i.rect;
             [x - left, y - top, w, h]
@@ -90,7 +109,10 @@ fn each_side_has_its_border() {
     };
     assert_eq!(rects(0), [[0., 19., 100., 1.]]);
     // Those at the left and right end below the one at the top.
-    assert_eq!(rects(1), [[0., 2., 1., 18.], [0., 0., 100., 2.], [97., 2., 3., 18.]]);
+    assert_eq!(
+        rects(1),
+        [[0., 2., 1., 18.], [0., 0., 100., 2.], [97., 2., 3., 18.]]
+    );
     // The last call counts.
     assert_eq!(rects(2), [[0., 0., 100., 20.]]);
     assert_eq!(rects(3), [[0., 19., 100., 1.]]);
@@ -101,8 +123,17 @@ fn a_border_on_one_side_beside_a_round_corner_is_reported() {
     impl View for Round {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             // A tab: its line is where the corners are square.
-            ui.block().width(9.).height(9.).border_bottom(1.).radii([4., 4., 0., 0.]);
-            ui.block().width(40.).height(9.).border_bottom(1.).border_color(theme::BORDER).radius(3.);
+            ui.block()
+                .width(9.)
+                .height(9.)
+                .border_bottom(1.)
+                .radii([4., 4., 0., 0.]);
+            ui.block()
+                .width(40.)
+                .height(9.)
+                .border_bottom(1.)
+                .border_color(theme::BORDER)
+                .radius(3.);
         }
     }
     logged();
@@ -126,7 +157,9 @@ fn shadows_of_a_text_are_below_all_its_letters() {
 }
 #[test]
 fn a_changed_box_looks_like_a_new_one() {
-    let view = Entity::new(Page { step: Value::new(0) });
+    let view = Entity::new(Page {
+        step: Value::new(0),
+    });
     let mut t = Test::of(&view, [300., 200.]);
     for step in 0..200u32 {
         view.peek(|v| v.step.set(step * 37 % 61));
@@ -140,7 +173,8 @@ fn a_shadow_needs_no_letter() {
     struct Empty;
     impl View for Empty {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.label("").text_shadow(Shadow::new(Paint::rgba(0, 0, 0, 255)));
+            ui.label("")
+                .text_shadow(Shadow::new(Paint::rgba(0, 0, 0, 255)));
         }
     }
     assert_eq!(Test::new(Empty).screen.shown(), []);

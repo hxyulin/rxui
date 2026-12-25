@@ -280,9 +280,9 @@ impl Tree {
     ) -> [f32; 2] {
         let mut padding = sides(&style.padding);
         let exact = Self::exact(style, limit);
-        let is_empty = self.texts[e as usize].is_empty();
         let has_icons = style.icons != [0; 2];
         if has_icons {
+            let is_empty = self.texts[e as usize].is_empty();
             padding[0] += style.icon_room(!is_empty).iter().sum::<f32>();
         }
         let most = match style.size[0].kind {
@@ -291,8 +291,7 @@ impl Tree {
         };
         let room = (exact[0].unwrap_or(most) - padding[0]).max(0.);
         let wraps = style.wraps() && room.is_finite();
-        let text_style = style.text();
-        let line = text_style.line_height;
+        let line = style.line();
         let mut content = [0., line];
         if wraps || exact[0].is_none() {
             let fit = match wraps {
@@ -300,6 +299,7 @@ impl Tree {
                 false => Fit::Line,
             };
             self.shaped += 1;
+            let text_style = style.text();
             let words = &self.texts[e as usize];
             let (words, spans) = (words.as_str(), words.spans());
             content = match spans.is_empty() {
@@ -315,7 +315,11 @@ impl Tree {
             content[0] = content[0].min(room);
         }
         if has_icons {
-            let text = if is_empty { 0. } else { content[1] };
+            let text = if self.texts[e as usize].is_empty() {
+                0.
+            } else {
+                content[1]
+            };
             // An icon is in the middle of the first line.
             content[1] = text + (style.icon_size - line.min(text)).max(0.);
         }
@@ -325,7 +329,7 @@ impl Tree {
         }
         // Further lines have the same room around them as a single one.
         let more = content[1] - line;
-        if more > 0. && style.size[1].kind == Length::FIT {
+        if more > 0. && exact[1].is_none() && style.size[1].kind == Length::FIT {
             content[1] = content[1].max(style.size[1].value + more - padding[1]);
         }
         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])))

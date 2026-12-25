@@ -49,7 +49,11 @@ impl Words {
             let (text, spans) = (text.into(), spans.into());
             Words::Rich(Box::new(Rich { text, spans }))
         }
-        if spans.is_empty() { Self::new(text) } else { rich(text, spans) }
+        if spans.is_empty() {
+            Self::new(text)
+        } else {
+            rich(text, spans)
+        }
     }
     #[inline]
     pub fn spans(&self) -> &[Span] {

@@ -1,9 +1,6 @@
 //! Icons in the layout, on the screen and for assistive technology.
 use super::Test;
-use crate::{
-    Density, Entity, Icon, ListValue, Role, TestUi, Ui, Value, View, theme,
-    tree::Kind,
-};
+use crate::{Density, Entity, Icon, ListValue, Role, TestUi, Ui, Value, View, theme, tree::Kind};
 
 struct Page {
     icon: Value<Option<Icon>>,
@@ -16,9 +13,14 @@ impl View for Page {
         ui.icon(Icon::INFO).accessibility_label("About");
         ui.button("save").leading_icon(Icon::SAVE);
         ui.button("more").trailing_icon(&self.icon);
-        ui.label("both").leading_icon(Icon::FILE).trailing_icon(Icon::X);
+        ui.label("both")
+            .leading_icon(Icon::FILE)
+            .trailing_icon(Icon::X);
         ui.icon_button(Icon::X, "Close");
-        ui.label("this wraps").leading_icon(Icon::CHECK).wrap().width(64.);
+        ui.label("this wraps")
+            .leading_icon(Icon::CHECK)
+            .wrap()
+            .width(64.);
         ui.each(&self.rows, |ui| {
             ui.icon(None).bind_icon(|_, open| match **open {
                 true => Icon::CHEVRON_DOWN,

@@ -351,7 +351,10 @@ fn families_and_italics_have_tables_of_their_own() {
     for _ in 0..2 {
         assert_eq!(glyphs(&mut engine, text, &slanted, Fit::Line), italic);
         assert_eq!(glyphs(&mut engine, text, &sans, Fit::Line), first);
-        assert_eq!(glyphs(&mut engine, "\u{627}12", &of(brand, false), Fit::Line), other);
+        assert_eq!(
+            glyphs(&mut engine, "\u{627}12", &of(brand, false), Fit::Line),
+            other
+        );
     }
 }
 /// The tables of several fonts of the system give the same as the shaper.
@@ -449,7 +452,12 @@ fn spans_that_change_no_letters_give_the_glyphs_of_plain_text() {
     out.link(1).push(&text[9..20]).unwrap();
     out.underline().push(&text[20..60]).unwrap();
     out.push(&text[60..]).unwrap();
-    for fit in [Fit::Line, Fit::Wrap(120.), Fit::Ellipsis(150.), Fit::Ellipsis(2000.)] {
+    for fit in [
+        Fit::Line,
+        Fit::Wrap(120.),
+        Fit::Ellipsis(150.),
+        Fit::Ellipsis(2000.),
+    ] {
         let mut plain = Vec::new();
         let size = engine.glyphs(text, &style(14.), fit, 2., &mut plain);
         let (own, mut glyphs, _) = rich_glyphs(&mut engine, &out.words(), style(14.), fit);
@@ -481,6 +489,9 @@ fn parts_lie_side_by_side_and_an_ellipsis_keeps_the_spans() {
         let fit = Fit::Ellipsis(width as f32);
         let (cut, ..) = rich_glyphs(&mut engine, &words, style(14.), fit);
         assert!(cut[0] <= width as f32 + 0.3, "{cut:?} {width}");
-        assert!(cut[0] == 0. || cut[0] > width as f32 - 14., "{cut:?} {width}");
+        assert!(
+            cut[0] == 0. || cut[0] > width as f32 - 14.,
+            "{cut:?} {width}"
+        );
     }
 }

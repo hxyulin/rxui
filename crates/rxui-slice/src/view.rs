@@ -12,8 +12,8 @@ use crate::{
     movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
-        Background, Bound, Call, Content, Fill, Filled, Hook, InputText, IntoText, Listener, Node, Prop, Property,
-        Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
+        Background, Bound, Call, Content, Fill, Filled, Hook, InputText, IntoText, Listener, Node,
+        Prop, Property, Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
@@ -238,10 +238,19 @@ macro_rules! elements {
         /// [`accessibility_label`](Element::accessibility_label), it is a decoration that a screen
         /// reader leaves out.
         #[track_caller]
-        pub fn icon(&mut self, icon: impl Property<Option<Icon>>) -> Element<'_, Self, kinds::Icon> {
+        pub fn icon(
+            &mut self,
+            icon: impl Property<Option<Icon>>,
+        ) -> Element<'_, Self, kinds::Icon> {
             add(self.rec, Kind::Label);
             let element = self.element();
-            set(element.ui, element.at, icon.prop(), Setting::LeadingIcon, Target::LeadingIcon);
+            set(
+                element.ui,
+                element.at,
+                icon.prop(),
+                Setting::LeadingIcon,
+                Target::LeadingIcon,
+            );
             element
         }
         /// A [quiet](Element::quiet) square button with an icon. The name is for screen readers.
@@ -806,9 +815,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     #[track_caller]
     pub fn background(mut self, fill: impl Background) -> Self {
         match fill.fill() {
-            Filled::Color(color) => {
-                self.box_color(color, Setting::Background, Target::Background)
-            }
+            Filled::Color(color) => self.box_color(color, Setting::Background, Target::Background),
             Filled::Gradient(Gradient { colors, direction }) => {
                 let node = self.node();
                 node.unbind(Target::Background);

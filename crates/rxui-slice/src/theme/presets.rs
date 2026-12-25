@@ -45,8 +45,14 @@ pub(super) fn light() -> Theme {
         (theme::SUCCESS, hex(0x0F784E)),
         (theme::ACCENT_SUBTLE, tint(0x2F6BEB, 0xFFFFFF, SUBTLE_LIGHT)),
         (theme::DANGER_SUBTLE, tint(0xD93036, 0xFFFFFF, SUBTLE_LIGHT)),
-        (theme::WARNING_SUBTLE, tint(0xC27C0E, 0xFFFFFF, SUBTLE_LIGHT)),
-        (theme::SUCCESS_SUBTLE, tint(0x218358, 0xFFFFFF, SUBTLE_LIGHT)),
+        (
+            theme::WARNING_SUBTLE,
+            tint(0xC27C0E, 0xFFFFFF, SUBTLE_LIGHT),
+        ),
+        (
+            theme::SUCCESS_SUBTLE,
+            tint(0x218358, 0xFFFFFF, SUBTLE_LIGHT),
+        ),
         (theme::POPOVER_SHADOW_COLOR, SHADOW_LIGHT[0]),
         (theme::MODAL_SHADOW_COLOR, SHADOW_LIGHT[1]),
     ])

@@ -1,6 +1,7 @@
 //! One page with everything that `docs/design-0.3-style.md` describes.
 use rxui_slice::{
-    Align, Canvas, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, scene::Paint, theme,
+    Align, Canvas, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, scene::Paint,
+    theme,
 };
 use std::fmt::{self, Write};
 
@@ -18,23 +19,34 @@ impl Page {
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().fill_height().padding(20.).gap(14.).show(|ui| {
-            texts(ui);
-            ui.text(|_, out| rich(out)).wrap().width(700.).on_link(|_, _, _| {});
-            buttons(ui);
-            ui.row().gap(8.).align(Align::Center).show(|ui| {
-                ui.text_input(&self.name).width(150.);
-                ui.text_input(&self.empty).placeholder("Search").width(150.);
-                ui.text_input(&self.empty).placeholder("Disabled").width(150.).disabled(true);
+        ui.column()
+            .fill_width()
+            .fill_height()
+            .padding(20.)
+            .gap(14.)
+            .show(|ui| {
+                texts(ui);
+                ui.text(|_, out| rich(out))
+                    .wrap()
+                    .width(700.)
+                    .on_link(|_, _, _| {});
+                buttons(ui);
+                ui.row().gap(8.).align(Align::Center).show(|ui| {
+                    ui.text_input(&self.name).width(150.);
+                    ui.text_input(&self.empty).placeholder("Search").width(150.);
+                    ui.text_input(&self.empty)
+                        .placeholder("Disabled")
+                        .width(150.)
+                        .disabled(true);
+                });
+                icons(ui);
+                boxes(ui);
+                ui.row().gap(16.).show(|ui| {
+                    for is_busy in [false, true] {
+                        above_picture(ui, is_busy);
+                    }
+                });
             });
-            icons(ui);
-            boxes(ui);
-            ui.row().gap(16.).show(|ui| {
-                for is_busy in [false, true] {
-                    above_picture(ui, is_busy);
-                }
-            });
-        });
     }
 }
 fn texts(ui: &mut Ui<'_, Page>) {
@@ -43,7 +55,9 @@ fn texts(ui: &mut Ui<'_, Page>) {
         ui.label("Heading").text_role(TextRole::Heading);
         ui.label("Subheading").text_role(TextRole::Subheading);
         ui.label("Body text");
-        ui.label("Caption").text_role(TextRole::Caption).color(theme::TEXT_MUTED);
+        ui.label("Caption")
+            .text_role(TextRole::Caption)
+            .color(theme::TEXT_MUTED);
     });
 }
 fn rich(out: &mut Out) -> fmt::Result {
@@ -66,19 +80,45 @@ fn rich(out: &mut Out) -> fmt::Result {
 }
 fn boxes(ui: &mut Ui<'_, Page>) {
     ui.row().gap(18.).align(Align::Center).show(|ui| {
-        ui.label("Popover").padding(12.).radius(8.).background(theme::RAISED).border(1.)
-            .border_color(theme::BORDER).shadow(theme::POPOVER_SHADOW);
-        ui.label("Dialog").padding(12.).radius(8.).background(theme::RAISED).border(1.)
-            .border_color(theme::BORDER).shadow(theme::MODAL_SHADOW);
-        ui.label("Hard ring").padding(12.).radius(8.).background(theme::RAISED)
+        ui.label("Popover")
+            .padding(12.)
+            .radius(8.)
+            .background(theme::RAISED)
+            .border(1.)
+            .border_color(theme::BORDER)
+            .shadow(theme::POPOVER_SHADOW);
+        ui.label("Dialog")
+            .padding(12.)
+            .radius(8.)
+            .background(theme::RAISED)
+            .border(1.)
+            .border_color(theme::BORDER)
+            .shadow(theme::MODAL_SHADOW);
+        ui.label("Hard ring")
+            .padding(12.)
+            .radius(8.)
+            .background(theme::RAISED)
             .shadow(Shadow::new(theme::ACCENT).spread(1.));
-        ui.label("Down").padding(12.).radius(8.).border(1.).border_color(theme::BORDER)
+        ui.label("Down")
+            .padding(12.)
+            .radius(8.)
+            .border(1.)
+            .border_color(theme::BORDER)
             .background(Gradient::down(theme::CONTROL_PRESSED, theme::SURFACE));
-        ui.label("To the right").padding(12.)
+        ui.label("To the right")
+            .padding(12.)
             .background(Gradient::right(theme::ACCENT_SUBTLE, theme::DANGER_SUBTLE));
-        ui.label("Top corners").padding(12.).radii([10., 10., 0., 0.])
-            .background(theme::SURFACE).border_bottom(2.).border_color(theme::ACCENT);
-        ui.label("Sides").padding(12.).border_left(3.).border_top(1.).border_color(theme::WARNING);
+        ui.label("Top corners")
+            .padding(12.)
+            .radii([10., 10., 0., 0.])
+            .background(theme::SURFACE)
+            .border_bottom(2.)
+            .border_color(theme::ACCENT);
+        ui.label("Sides")
+            .padding(12.)
+            .border_left(3.)
+            .border_top(1.)
+            .border_color(theme::WARNING);
     });
     ui.row().gap(16.).show(|ui| {
         ui.label("Usual 0123").tabular();
@@ -95,8 +135,14 @@ fn above_picture(ui: &mut Ui<'_, Page>, is_busy: bool) {
             .fill_width()
             .fill_height();
         ui.column().padding(10.).gap(4.).show(|ui| {
-            ui.label("12 : 7").font_size(32.).weight(600).color(white).text_shadow(theme::TEXT_SHADOW);
-            ui.label("Channel 4, 5.8 GHz").leading_icon(Icon::STAR).color(white)
+            ui.label("12 : 7")
+                .font_size(32.)
+                .weight(600)
+                .color(white)
+                .text_shadow(theme::TEXT_SHADOW);
+            ui.label("Channel 4, 5.8 GHz")
+                .leading_icon(Icon::STAR)
+                .color(white)
                 .text_shadow(theme::TEXT_SHADOW);
         });
     });
@@ -113,22 +159,31 @@ pub fn picture(c: &mut Canvas, [width, height]: [f32; 2], is_busy: bool) {
         (seed >> 16) as f32 / 65536. * most
     };
     for _ in 0..700 {
-        let rect = [next(width) - 6., next(height) - 6., 2. + next(16.), 2. + next(16.)];
+        let rect = [
+            next(width) - 6.,
+            next(height) - 6.,
+            2. + next(16.),
+            2. + next(16.),
+        ];
         let [r, g, b] = [next(255.), next(255.), next(255.)].map(|v| v as u8);
         c.rect(rect, 0., Paint::rgba(r, g, b, 255));
     }
 }
 fn buttons(ui: &mut Ui<'_, Page>) {
     for disabled in [false, true] {
-        ui.row().gap(8.).align(Align::Center).disabled(disabled).show(|ui| {
-            ui.button("Usual");
-            ui.button("Save").primary().leading_icon(Icon::SAVE);
-            ui.button("Quiet").quiet();
-            ui.button("Delete").danger().leading_icon(Icon::TRASH);
-            ui.button("More").trailing_icon(Icon::CHEVRON_DOWN);
-            ui.icon_button(Icon::X, "Close");
-            ui.icon_button(Icon::SETTINGS, "Settings");
-        });
+        ui.row()
+            .gap(8.)
+            .align(Align::Center)
+            .disabled(disabled)
+            .show(|ui| {
+                ui.button("Usual");
+                ui.button("Save").primary().leading_icon(Icon::SAVE);
+                ui.button("Quiet").quiet();
+                ui.button("Delete").danger().leading_icon(Icon::TRASH);
+                ui.button("More").trailing_icon(Icon::CHEVRON_DOWN);
+                ui.icon_button(Icon::X, "Close");
+                ui.icon_button(Icon::SETTINGS, "Settings");
+            });
     }
 }
 fn icons(ui: &mut Ui<'_, Page>) {

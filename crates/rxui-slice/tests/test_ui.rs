@@ -97,9 +97,9 @@ fn it_finds_what_is_visible() {
     );
     assert!(t.scroll(Role::List, [0., 90.]));
     let row = t.find("name 4");
-    // Half of it is above the visible area.
+    // The upper 10 of its 18 points are above the visible area.
     assert_eq!(row.rect[1] + 10., row.visible[1]);
-    assert_eq!(row.visible[3], 10.);
+    assert_eq!(row.visible[3], 8.);
     assert!(!t.has("name 3"));
 }
 #[test]

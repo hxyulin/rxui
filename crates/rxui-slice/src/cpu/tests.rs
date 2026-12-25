@@ -57,7 +57,13 @@ fn cpu(random: &mut Random) -> Cpu {
     cpu
 }
 fn random_instance(r: &mut Random) -> Instance {
-    let kind = [Kind::Box, Kind::Shadow, Kind::Glyph, Kind::ColorGlyph, Kind::Gradient][r.below(5) as usize];
+    let kind = [
+        Kind::Box,
+        Kind::Shadow,
+        Kind::Glyph,
+        Kind::ColorGlyph,
+        Kind::Gradient,
+    ][r.below(5) as usize];
     let rect = [
         r.place(280),
         r.place(180),

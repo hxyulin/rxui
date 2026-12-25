@@ -27,11 +27,26 @@ fn fill(t: &mut Test<Page>, text: &str) -> Paint {
 fn each_kind_reacts_to_the_pointer_with_its_colors() {
     let mut t = Test::new(Page);
     for (text, colors) in [
-        ("usual", [theme::CONTROL, theme::CONTROL_HOVER, theme::CONTROL_PRESSED]),
-        ("primary", [theme::ACCENT, theme::ACCENT_HOVER, theme::ACCENT_PRESSED]),
-        ("quiet", [Paint::NONE, theme::ROW_HOVER, theme::CONTROL_PRESSED]),
-        ("danger", [theme::CONTROL, theme::DANGER_SUBTLE, theme::DANGER_SUBTLE]),
-        ("own", [theme::SUCCESS, theme::ACCENT_HOVER, theme::ACCENT_PRESSED]),
+        (
+            "usual",
+            [theme::CONTROL, theme::CONTROL_HOVER, theme::CONTROL_PRESSED],
+        ),
+        (
+            "primary",
+            [theme::ACCENT, theme::ACCENT_HOVER, theme::ACCENT_PRESSED],
+        ),
+        (
+            "quiet",
+            [Paint::NONE, theme::ROW_HOVER, theme::CONTROL_PRESSED],
+        ),
+        (
+            "danger",
+            [theme::CONTROL, theme::DANGER_SUBTLE, theme::DANGER_SUBTLE],
+        ),
+        (
+            "own",
+            [theme::SUCCESS, theme::ACCENT_HOVER, theme::ACCENT_PRESSED],
+        ),
     ] {
         let [x, y, w, h] = t.rect(t.find(text));
         assert_eq!(h, 28.);

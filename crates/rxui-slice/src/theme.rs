@@ -12,9 +12,9 @@ use crate::{
     style::{Shadow, Size},
 };
 pub use generate::ThemeSeed;
-pub use look::{ColorScheme, Density, ThemeMode, Themes};
 #[cfg_attr(not(test), expect(unused_imports, reason = "the host will call it"))]
 pub(crate) use look::set_system;
+pub use look::{ColorScheme, Density, ThemeMode, Themes};
 pub(crate) use look::{look, notify, set_density, set_theme_mode, set_themes, sizes, version};
 use std::{
     fmt,
@@ -245,7 +245,10 @@ const SCRIM_LINEAR: Linear = [0., 0., 0., 0.4];
 /// The colors of the shadows of popups and dialogs. Half transparent black is a weaker cover in
 /// linear light than in a browser, so the light theme has higher alphas than CSS would need.
 const SHADOW_DARK: [Linear; 2] = [[0., 0., 0., 0.5], [0., 0., 0., 0.6]];
-const SHADOW_LIGHT: [Linear; 2] = [[0.0052, 0.0091, 0.0212, 0.34], [0.0052, 0.0091, 0.0212, 0.4]];
+const SHADOW_LIGHT: [Linear; 2] = [
+    [0.0052, 0.0091, 0.0212, 0.34],
+    [0.0052, 0.0091, 0.0212, 0.4],
+];
 /// `color` with the alpha in linear light that gives the luminance which CSS shows for `alpha`.
 ///
 /// RXUI blends in linear light and browsers do it in sRGB. With the same alpha, a light color above
@@ -292,7 +295,9 @@ impl PartialEq for Theme {
 }
 impl fmt::Debug for Theme {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let colors = COLORS.iter().map(|(name, paint)| (name, self.color(*paint)));
+        let colors = COLORS
+            .iter()
+            .map(|(name, paint)| (name, self.color(*paint)));
         f.debug_map().entries(colors).finish()
     }
 }

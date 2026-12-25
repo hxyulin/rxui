@@ -1,6 +1,5 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
-    rich::Span,
     access::Changes,
     canvas::Drawing,
     each::Each,
@@ -12,6 +11,7 @@ use crate::{
     popup::{Blocked, Popup, PopupSpec},
     record::{Fill, Hook, Listener, References, Run, Site, State},
     refs::ElementRef,
+    rich::Span,
     style::{Align, Justify, Length, Style, Styles},
     theme::{self, Theme},
     words::Words,

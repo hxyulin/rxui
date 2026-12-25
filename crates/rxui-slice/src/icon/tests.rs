@@ -184,7 +184,8 @@ fn every_built_in_icon_parses_inside_its_view_box() {
         assert!(names.insert(name), "duplicate {name}");
         assert_eq!(icon.shapes().view_box, [24., 24.]);
         assert!(!icon.is_filled());
-        let [x0, y0, x1, y1] = bounds(&icon.shapes().segments).unwrap_or_else(|| panic!("{name} is empty"));
+        let [x0, y0, x1, y1] =
+            bounds(&icon.shapes().segments).unwrap_or_else(|| panic!("{name} is empty"));
         assert!(
             (x1 - x0).max(y1 - y0) > 1.,
             "{name}: {:?}",

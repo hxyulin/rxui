@@ -85,7 +85,8 @@ pub(super) fn shadow(
                 }
                 for at in 0..count {
                     let middle = at + reach;
-                    let pairs = (1..=reach).map(|r| weights[r] * (line[middle - r] + line[middle + r]));
+                    let pairs =
+                        (1..=reach).map(|r| weights[r] * (line[middle - r] + line[middle + r]));
                     wide[start + at * step] = weights[0] * line[middle] + pairs.sum::<f32>();
                 }
             }

@@ -1,8 +1,8 @@
 //! What an element means to its user: its role, name and state.
 //!
 //! This needs no tree for assistive technology, so tests can use it too.
-use crate::rich::links;
 use super::{Access, Checked, Fact, FactRun, Items, Role};
+use crate::rich::links;
 use crate::{
     each::RowSet,
     input::On,

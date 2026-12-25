@@ -2,12 +2,7 @@
 use super::{Test, layout::Random, logged};
 use crate::{
     Density, Entity, FrameCounts, ListValue, Movable, Place, Shadow, Size, TextRole, Theme,
-    ThemeMode, Themes, Ui, Value, View,
-
-    scene::Paint,
-    theme,
-    tree::Kind,
-
+    ThemeMode, Themes, Ui, Value, View, scene::Paint, theme, tree::Kind,
 };
 use std::cell::Cell;
 
@@ -47,54 +42,63 @@ struct Page {
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         self.builds.set(self.builds.get() + 1);
-        ui.column().padding(theme::CONTROL_PADDING).gap(theme::ROW_PADDING).show(|ui| {
-            ui.label("heading").text_role(TextRole::Title);
-            ui.row().gap(4.).background(theme::own_color(0)).show(|ui| {
-                ui.button("button");
-                ui.text_input(&self.title).width(90.);
-                ui.block().width(9.).height(&self.height).background(theme::ACCENT);
-                ui.label("own size").font_size(20.).radius(theme::RADIUS);
-            });
-            ui.label("wraps in a narrow place").width(70.).wrap().control_height();
-            ui.when(
-                |this| this.open.get(),
-                |this, ui| {
-                    ui.row()
-                        .shadow(theme::POPOVER_SHADOW)
-                        .control_height()
-                        .show(|ui| {
-                            ui.label(&this.title);
-                        });
-                },
-            );
-            ui.when(
-                |this| this.inner_open.get(),
-                |this, ui| {
-                    ui.movable(&this.inner);
-                },
-            );
-            ui.part(|this, ui| {
-                this.parts.set(this.parts.get() + 1);
-                let is_dark = ui.theme().is_dark();
-                ui.label(if is_dark { "dark" } else { "light" });
-            });
-            ui.canvas(|_, canvas| {
-                let size = canvas.theme().size(theme::BODY);
-                canvas.rect([0., 0., size, 5.], 0., theme::DANGER);
-            })
-            .height(8.);
-            ui.popup(&self.popup, Place::default(), |this, ui| {
-                ui.label(&this.title).padding(theme::INPUT_PADDING);
-                ui.button("in the popup");
-            });
-            ui.list(&self.rows, theme::ROW_HEIGHT, |ui| {
-                ui.row().gap(theme::ROW_PADDING).show(|ui| {
-                    ui.text(|_, n, out| out.push(&n.to_string()));
-                    ui.button("row");
+        ui.column()
+            .padding(theme::CONTROL_PADDING)
+            .gap(theme::ROW_PADDING)
+            .show(|ui| {
+                ui.label("heading").text_role(TextRole::Title);
+                ui.row().gap(4.).background(theme::own_color(0)).show(|ui| {
+                    ui.button("button");
+                    ui.text_input(&self.title).width(90.);
+                    ui.block()
+                        .width(9.)
+                        .height(&self.height)
+                        .background(theme::ACCENT);
+                    ui.label("own size").font_size(20.).radius(theme::RADIUS);
                 });
-            })
-            .height(100.);
-        });
+                ui.label("wraps in a narrow place")
+                    .width(70.)
+                    .wrap()
+                    .control_height();
+                ui.when(
+                    |this| this.open.get(),
+                    |this, ui| {
+                        ui.row()
+                            .shadow(theme::POPOVER_SHADOW)
+                            .control_height()
+                            .show(|ui| {
+                                ui.label(&this.title);
+                            });
+                    },
+                );
+                ui.when(
+                    |this| this.inner_open.get(),
+                    |this, ui| {
+                        ui.movable(&this.inner);
+                    },
+                );
+                ui.part(|this, ui| {
+                    this.parts.set(this.parts.get() + 1);
+                    let is_dark = ui.theme().is_dark();
+                    ui.label(if is_dark { "dark" } else { "light" });
+                });
+                ui.canvas(|_, canvas| {
+                    let size = canvas.theme().size(theme::BODY);
+                    canvas.rect([0., 0., size, 5.], 0., theme::DANGER);
+                })
+                .height(8.);
+                ui.popup(&self.popup, Place::default(), |this, ui| {
+                    ui.label(&this.title).padding(theme::INPUT_PADDING);
+                    ui.button("in the popup");
+                });
+                ui.list(&self.rows, theme::ROW_HEIGHT, |ui| {
+                    ui.row().gap(theme::ROW_PADDING).show(|ui| {
+                        ui.text(|_, n, out| out.push(&n.to_string()));
+                        ui.button("row");
+                    });
+                })
+                .height(100.);
+            });
     }
 }
 /// Without checks, which run everything again.
@@ -124,7 +128,9 @@ fn a_theme_writes_only_colors_and_runs_only_what_reads_it() {
     let mut t = unchecked();
     let mode = |t: &Test<Page>, mode| t.view.update(|_, cx| cx.set_theme_mode(mode));
     mode(&t, ThemeMode::Light);
-    let FrameCounts { laid_out, parts, .. } = t.frame();
+    let FrameCounts {
+        laid_out, parts, ..
+    } = t.frame();
     // The part that shows the name of the theme, whose label has another width.
     assert!(laid_out < 6 && parts == 1, "{laid_out} {parts}");
     assert_eq!(t.view.peek(|p| (p.parts.get(), p.builds.get())), (2, 1));
@@ -216,7 +222,10 @@ fn a_window_can_have_colors_of_its_own() {
     let mut t = page();
     t.window.set_theme(Theme::light());
     t.frame();
-    assert_eq!(t.window.scene().background, Theme::light().color(theme::BACKGROUND));
+    assert_eq!(
+        t.window.scene().background,
+        Theme::light().color(theme::BACKGROUND)
+    );
     assert!(t.screen.text().contains("light"));
     t.window.set_colors([1., 0., 0., 1.], &[[0., 1., 0., 1.]]);
     t.frame();
@@ -231,8 +240,14 @@ fn a_missing_color_is_reported_once() {
     struct Wrong;
     impl View for Wrong {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.block().width(9.).height(9.).background(theme::own_color(7));
-            ui.block().width(9.).height(9.).background(theme::own_color(7));
+            ui.block()
+                .width(9.)
+                .height(9.)
+                .background(theme::own_color(7));
+            ui.block()
+                .width(9.)
+                .height(9.)
+                .background(theme::own_color(7));
         }
     }
     logged();
@@ -264,11 +279,13 @@ fn any_order_of_changes_looks_like_a_new_window() {
                     4 => {
                         cx.set_theme_mode(ThemeMode::System);
                         theme::set_system(None, r.below(2) == 0);
-                    },
+                    }
                     5 => p.open.update(|o| *o = !*o),
                     6 => p.popup.update(|o| *o = !*o),
                     7 => p.title.set("t".repeat(r.below(30) as usize)),
-                    8 => p.height.set([theme::CONTROL_HEIGHT, Size::new(17.)][r.below(2) as usize]),
+                    8 => p
+                        .height
+                        .set([theme::CONTROL_HEIGHT, Size::new(17.)][r.below(2) as usize]),
                     9 => {
                         p.rows.insert(r.below(5) as usize, step);
                     }
@@ -296,35 +313,63 @@ impl View for Broken {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let n = self.number.get();
         let shadow = Shadow::new(theme::DANGER).offset(n, n).blur(n).spread(n);
-        ui.column().gap(n).padding(n).margins([n; 4]).shadow(shadow).show(|ui| {
-            ui.label("a").width(n).height(n).font_size(n).line_height(n).radius(n).border(n);
-            ui.label("b").width_fraction(n).height_fraction(n).offset([n; 2]).icon_size(n);
-            ui.label("c").opacity(n).translate([n; 2]).min_width(n).max_height(n);
-            ui.label("d").fill_width_weight(n).width(Size::new(n)).fill_height_weight(n);
-            ui.label("e").width(&self.number).opacity(&self.number);
-            ui.label("f")
-                .bind_width(|this| this.number.get())
-                .bind_height(|this| this.number.get())
-                .bind_radius(|this| this.number.get())
-                .bind_border(|this| this.number.get())
-                .bind_font_size(|this| this.number.get())
-                .bind_line_height(|this| this.number.get())
-                .bind_opacity(|this| this.number.get())
-                .bind_translate(|this| [this.number.get(); 2])
-                .bind_offset(|this| [this.number.get(); 2]);
-            ui.label("g").bind_width_fraction(|this| this.number.get());
-            ui.fit([n; 2]);
-        });
+        ui.column()
+            .gap(n)
+            .padding(n)
+            .margins([n; 4])
+            .shadow(shadow)
+            .show(|ui| {
+                ui.label("a")
+                    .width(n)
+                    .height(n)
+                    .font_size(n)
+                    .line_height(n)
+                    .radius(n)
+                    .border(n);
+                ui.label("b")
+                    .width_fraction(n)
+                    .height_fraction(n)
+                    .offset([n; 2])
+                    .icon_size(n);
+                ui.label("c")
+                    .opacity(n)
+                    .translate([n; 2])
+                    .min_width(n)
+                    .max_height(n);
+                ui.label("d")
+                    .fill_width_weight(n)
+                    .width(Size::new(n))
+                    .fill_height_weight(n);
+                ui.label("e").width(&self.number).opacity(&self.number);
+                ui.label("f")
+                    .bind_width(|this| this.number.get())
+                    .bind_height(|this| this.number.get())
+                    .bind_radius(|this| this.number.get())
+                    .bind_border(|this| this.number.get())
+                    .bind_font_size(|this| this.number.get())
+                    .bind_line_height(|this| this.number.get())
+                    .bind_opacity(|this| this.number.get())
+                    .bind_translate(|this| [this.number.get(); 2])
+                    .bind_offset(|this| [this.number.get(); 2]);
+                ui.label("g").bind_width_fraction(|this| this.number.get());
+                ui.fit([n; 2]);
+            });
     }
 }
 #[test]
 fn a_nan_of_the_application_is_never_the_name_of_a_size() {
     let body = theme::BODY.0.to_bits();
     let zero = std::hint::black_box(0f32);
-    let mut t = Test::new(Broken { number: Value::new(1.) });
+    let mut t = Test::new(Broken {
+        number: Value::new(1.),
+    });
     let patterns = [f32::NAN, -f32::NAN, zero / zero, -(zero / zero)].map(f32::to_bits);
     let names = (0..256).map(|n| body & !0xff | n).step_by(5);
-    for bits in patterns.into_iter().chain(names).chain([body, 0xffff_ffff, 0x7f80_0001]) {
+    for bits in patterns
+        .into_iter()
+        .chain(names)
+        .chain([body, 0xffff_ffff, 0x7f80_0001])
+    {
         for number in [3., f32::from_bits(bits)] {
             t.view.peek(|v| v.number.set(number));
             // The checks of `Test::frame` compare numbers.
@@ -337,7 +382,10 @@ fn a_nan_of_the_application_is_never_the_name_of_a_size() {
             let known = bytemuck::cast_slice::<_, u32>(std::slice::from_ref(&usual));
             for (at, (word, known)) in words.iter().zip(known).enumerate() {
                 let is_name = Size(f32::from_bits(*word)).number().is_some();
-                assert!(!is_name || word == known, "{bits:x} is a name in word {at} of {e}");
+                assert!(
+                    !is_name || word == known,
+                    "{bits:x} is a name in word {at} of {e}"
+                );
             }
         }
     }

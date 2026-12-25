@@ -47,7 +47,9 @@ fn all_themes_are_complete_and_readable() {
         ("high contrast".to_owned(), Theme::high_contrast()),
     ];
     for scheme in [ColorScheme::Light, ColorScheme::Dark] {
-        for accent in [0x3a6fe5, 0x10a37f, 0xffc600, 0xf74f9e, 0x8c8c8c, 0xffffff, 0] {
+        for accent in [
+            0x3a6fe5, 0x10a37f, 0xffc600, 0xf74f9e, 0x8c8c8c, 0xffffff, 0,
+        ] {
             let theme = Theme::generate(ThemeSeed::new(scheme, Paint::rgb(accent)));
             assert_eq!(theme.is_dark(), scheme == ColorScheme::Dark);
             themes.push((format!("{scheme:?} {accent:06x}"), theme));
@@ -76,7 +78,9 @@ fn the_names_have_the_numbers_of_the_table() {
 #[test]
 fn a_theme_can_change_sizes_and_shadows() {
     let ring = Shadow::new(Paint::rgb(0xffffff)).spread(1.);
-    let theme = Theme::dark().with_size(RADIUS, 0.).with_shadow(POPOVER_SHADOW, ring);
+    let theme = Theme::dark()
+        .with_size(RADIUS, 0.)
+        .with_shadow(POPOVER_SHADOW, ring);
     for density in [Density::Balanced, Density::Compact] {
         let theme = theme.clone().in_density(density);
         let sizes = [RADIUS, POPOVER_BLUR, POPOVER_Y, POPOVER_SPREAD].map(|s| theme.size(s));

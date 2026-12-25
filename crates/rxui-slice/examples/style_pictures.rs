@@ -12,7 +12,11 @@ fn main() {
     use rxui_slice::{Density, Theme, engine::Engine};
     use std::path::PathBuf;
 
-    let folder = PathBuf::from(std::env::args().nth(1).expect("the first argument is a folder"));
+    let folder = PathBuf::from(
+        std::env::args()
+            .nth(1)
+            .expect("the first argument is a folder"),
+    );
     let looks = [
         ("light", Theme::light(), Density::Balanced),
         ("dark", Theme::dark(), Density::Balanced),
@@ -76,8 +80,15 @@ mod draw {
         metal.draw(&mut scene, &frame, texture.target()).unwrap();
         let other = texture.read(&mut metal);
         save(&folder.join(format!("{name}-metal.png")), pixels, &other);
-        let most = picture.iter().zip(&other).map(|(a, b)| a.abs_diff(*b)).max();
-        println!("{name}: the backends differ by at most {} of 255", most.unwrap_or(0));
+        let most = picture
+            .iter()
+            .zip(&other)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        println!(
+            "{name}: the backends differ by at most {} of 255",
+            most.unwrap_or(0)
+        );
     }
     fn cpu(frame: &Frame<'_>, size: u32, glyphs: &[GlyphUpload]) -> Vec<u8> {
         let mut cpu = Cpu::new();
@@ -113,7 +124,11 @@ mod draw {
         let mut encoder = png::Encoder::new(file, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header().unwrap().write_image_data(pixels).unwrap();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(pixels)
+            .unwrap();
     }
 }
 
@@ -144,7 +159,9 @@ mod contrast {
             let (is_busy, below) = (self.is_busy, self.below);
             ui.stack().fill_width().fill_height().show(|ui| {
                 ui.canvas(move |_, c: &mut Canvas| match below {
-                    Below::Black => c.rect([0., 0., SIZE[0], SIZE[1]], 0., Paint::rgba(0, 0, 0, 255)),
+                    Below::Black => {
+                        c.rect([0., 0., SIZE[0], SIZE[1]], 0., Paint::rgba(0, 0, 0, 255))
+                    }
                     _ => picture(c, SIZE, is_busy),
                 })
                 .fill_width()
@@ -175,7 +192,17 @@ mod contrast {
         ] {
             for is_busy in [false, true] {
                 for size in [14., 32.] {
-                    let mut draw = |below| draw::view(Text { size, is_busy, below }, SIZE, engine);
+                    let mut draw = |below| {
+                        draw::view(
+                            Text {
+                                size,
+                                is_busy,
+                                below,
+                            },
+                            SIZE,
+                            engine,
+                        )
+                    };
                     let (letters, width) = draw(Below::Black);
                     let (shown, _) = draw(below);
                     let is_letter = |at: usize| letters[at * 4] > 0;
@@ -199,7 +226,11 @@ mod contrast {
     fn luminance(pixel: &[u8]) -> f64 {
         let light = |v: u8| {
             let v = f64::from(v) / 255.;
-            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
         };
         0.2126 * light(pixel[0]) + 0.7152 * light(pixel[1]) + 0.0722 * light(pixel[2])
     }

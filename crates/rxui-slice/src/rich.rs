@@ -258,16 +258,18 @@ impl Tree {
                 _ => rings.push([x, y, width, height]),
             }
         }
-        self.scene.data.extend(rings.into_iter().map(|[x, y, width, height]| {
-            let [left, right] = [x - 2.5, x + width + 2.5].map(|x| snap(at[0] + x));
-            Instance {
-                rect: [left, at[1] + y - 1., right - left, height + 2.],
-                shape: [3.; 4],
-                border_color: theme::FOCUS,
-                border: 1.5,
-                ..pixel
-            }
-        }));
+        self.scene
+            .data
+            .extend(rings.into_iter().map(|[x, y, width, height]| {
+                let [left, right] = [x - 2.5, x + width + 2.5].map(|x| snap(at[0] + x));
+                Instance {
+                    rect: [left, at[1] + y - 1., right - left, height + 2.],
+                    shape: [3.; 4],
+                    border_color: theme::FOCUS,
+                    border: 1.5,
+                    ..pixel
+                }
+            }));
         let mut start = 0;
         for part in parts {
             let span = spans.get(part.span).copied().unwrap_or_default();

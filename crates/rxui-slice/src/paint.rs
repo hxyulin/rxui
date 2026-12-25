@@ -731,7 +731,14 @@ impl Tree {
             || has_focus
             || look.changes & Look::SIDES != 0;
         if has_box
-            && push_box(&mut self.scene.data, look, spot, size, background, has_focus)
+            && push_box(
+                &mut self.scene.data,
+                look,
+                spot,
+                size,
+                background,
+                has_focus,
+            )
         {
         } else if look.changes != 0
             || look.hover_background != Paint::NONE
@@ -895,7 +902,10 @@ impl Tree {
             if aligned {
                 got[0] = room;
             }
-            let lefts = [at[0], at[0] + icons[0] + got[0] + icons[1] - layout.icon_size];
+            let lefts = [
+                at[0],
+                at[0] + icons[0] + got[0] + icons[1] - layout.icon_size,
+            ];
             let y = snap(at[1] + (-higher).max(0.) / 2.);
             for (code, left) in layout.icons.into_iter().zip(lefts) {
                 let icon = Icon::from_code(code);
@@ -915,13 +925,13 @@ impl Tree {
         if !PLAIN && !parts.is_empty() {
             self.write_rich(e, &glyphs, &parts, spot, [x, y]);
         } else {
-        self.scene.data.extend(glyphs.iter().map(|g| Instance {
-            rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
-            shape: g.texels,
-            color,
-            space_kind: Instance::pack(spot.space, g.kind),
-            ..Instance::default()
-        }));
+            self.scene.data.extend(glyphs.iter().map(|g| Instance {
+                rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
+                shape: g.texels,
+                color,
+                space_kind: Instance::pack(spot.space, g.kind),
+                ..Instance::default()
+            }));
         }
         self.scene.glyphs = glyphs;
         if let Some((color, offset, size)) = text_shadow {
@@ -1003,8 +1013,7 @@ fn push_box(
     };
     let has_border = border > 0. && border_color != Paint::NONE;
     let has_sides = look.changes & Look::SIDES != 0 && !has_border;
-    let has_shadow =
-        look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
+    let has_shadow = look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
     if !(has_shadow || has_sides || has_border || background != Paint::NONE) {
         return false;
     }
@@ -1028,7 +1037,9 @@ fn push_box(
         data.push(Instance {
             rect: [left, top, width, height],
             // Square corners stay square.
-            shape: shape.shape.map(|r| if r > 0. { (r + by).max(0.) } else { 0. }),
+            shape: shape
+                .shape
+                .map(|r| if r > 0. { (r + by).max(0.) } else { 0. }),
             color: look.shadow_color,
             border: look.shadow / 2.,
             space_kind: Instance::pack(spot.space, Shape::Shadow),
@@ -1044,7 +1055,11 @@ fn push_box(
             ..shape
         });
     }
-    let background = if gradient != 0 { Paint::NONE } else { background };
+    let background = if gradient != 0 {
+        Paint::NONE
+    } else {
+        background
+    };
     if has_border || background != Paint::NONE {
         data.push(Instance {
             color: background,

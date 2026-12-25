@@ -1,8 +1,8 @@
 //! Texts with several styles, and their links.
 use super::Test;
 use crate::{
-    Cursor, Entity, Find, Key, ListValue, PointerButton, TestUi, Ui, Value, View,
-    scene::Paint, theme, tree::Kind,
+    Cursor, Entity, Find, Key, ListValue, PointerButton, TestUi, Ui, Value, View, scene::Paint,
+    theme, tree::Kind,
 };
 use std::fmt::Write;
 
@@ -86,7 +86,10 @@ fn a_click_opens_a_link_and_does_not_click_what_is_around() {
     let [x, y, ..] = t.find(text.clone()).rect;
     t.click_at([x + 5., y + 5.]);
     assert_eq!(t.window().cursor(), Cursor::Arrow);
-    assert_eq!(t.read(|v| (v.opened.with(Vec::len), v.clicks.get())), (2, 1));
+    assert_eq!(
+        t.read(|v| (v.opened.with(Vec::len), v.clicks.get())),
+        (2, 1)
+    );
     assert!(t.focused().is_none());
     t.update(|v, _| v.off.set(true));
     t.click_link(text, UNDO);
@@ -147,7 +150,13 @@ fn tab_goes_through_the_links_and_enter_opens_them() {
 }
 #[test]
 fn links_in_rows_get_their_row() {
-    let mut t = TestUi::new(Page { rows: ListValue::new(vec![5, 6]), ..Page::default() }, [500., 300.]);
+    let mut t = TestUi::new(
+        Page {
+            rows: ListValue::new(vec![5, 6]),
+            ..Page::default()
+        },
+        [500., 300.],
+    );
     t.click_link("6", 1);
     assert_eq!(t.read(|v| v.opened.get()), [106]);
 }
@@ -181,7 +190,8 @@ impl View for Random {
             .bind_width(|this| if this.wide.get() { 300. } else { 90. })
             .show(|ui| {
                 ui.text(|this, out| write(this.step.get(), out)).wrap();
-                ui.text(|this, out| write(this.step.get() / 2, out)).width(80.);
+                ui.text(|this, out| write(this.step.get() / 2, out))
+                    .width(80.);
                 ui.each(&self.rows, |ui| {
                     ui.text(|_, row, out| write(**row, out));
                 });
@@ -219,7 +229,11 @@ fn a_text_without_spans_is_stored_as_before() {
     out.push("d").unwrap();
     let words = out.words();
     assert_eq!(words.as_str(), "abcd");
-    let ends: Vec<_> = words.spans().iter().map(|s| (s.end(), s.is_bold())).collect();
+    let ends: Vec<_> = words
+        .spans()
+        .iter()
+        .map(|s| (s.end(), s.is_bold()))
+        .collect();
     assert_eq!(ends, [(1, false), (3, true)]);
 }
 #[test]

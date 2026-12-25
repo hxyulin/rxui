@@ -18,7 +18,7 @@ mod font_rules;
 use crate::{
     icon::Icon,
     scene::GlyphUpload,
-    text::{FontFamily, Fit, Glyph, RichText, TextEngine, TextPart, TextStyle},
+    text::{Fit, FontFamily, Glyph, RichText, TextEngine, TextPart, TextStyle},
 };
 use cosmic_text as cosmic;
 use families::Families;

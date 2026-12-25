@@ -277,7 +277,9 @@ impl Window {
             self.tree.versions = versions;
             let id = self.id;
             let homes = self.tree.homes.list.values_mut();
-            homes.filter(|h| h.window == id).for_each(|h| h.versions = versions);
+            homes
+                .filter(|h| h.window == id)
+                .for_each(|h| h.versions = versions);
             if !is_first {
                 self.tree.lay_out_all();
             }
