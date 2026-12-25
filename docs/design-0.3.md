@@ -3,8 +3,8 @@
 Status: draft for review. No code of 0.3 exists yet.
 
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
-and the GPU layer. Breaking changes to the API are expected. Controls, input, accessibility and
-the state model stay, and move to the new parts.
+and the GPU layer. It also changes the API: values that elements follow, an own type for each
+element, and shorter listeners. Views, entities, input and accessibility keep their model.
 
 ## Goal
 
@@ -27,7 +27,8 @@ Other goals:
 - Drawing the gallery and the dashboard takes at most about 30 GPU draws each.
 - Memory and the time to the first frame do not get worse.
 
-Not goals: CSS compatibility, a new state model, or our own shaper and font rasterizer.
+Not goals: CSS compatibility, a markup language or macro for views, or our own shaper and font
+rasterizer.
 
 ## Changes instead of scans
 
@@ -37,7 +38,7 @@ visits nothing else. There is a queue for each kind of work:
 | Queue | Filled by | Work |
 | --- | --- | --- |
 | Views | A state change that the view read | Evaluate the view and compare its description |
-| Values | A state change that a bound value read | Compute the value and store it |
+| Values | A change of a `Value` that an element follows | Compute the property and store it |
 | Layout | A different size, limit or list of children | Lay out the closest parent whose size cannot change |
 | Scene | A different place or look | Write the element's part of the scene |
 | Semantics | A different role, name, value or place | Update accessibility, if something uses it |
@@ -45,17 +46,68 @@ visits nothing else. There is a queue for each kind of work:
 A clean window costs a few checks of empty queues. Debug builds can compare the result with a
 full pass, as `cx.memo` does today.
 
-### Bound values
+## API
 
-A value can go straight from state to an element, without evaluating the view:
+The examples below were compiled against a mock of the types. Names can still change.
+
+### Values
+
+A `Value<T>` is a piece of state that knows which elements follow it:
 
 ```rust,ignore
-label(cx.bind(|this| format!("{:.1} V", this.voltage)))
+struct Panel {
+    count: i32,
+    voltage: Value<f64>,
+    filter: Value<String>,
+}
+
+column()
+    .child(label(format!("Count: {}", self.count)))
+    .child(label(self.voltage.map(|v| format!("{v:.1} V"))))
+    .child(text_input(&self.filter))
 ```
 
-RXUI records what the closure reads. When that changes, it runs only the closure. If the text
-has the same size, only the scene changes. Bound values work for text, colors, opacity,
-transforms and numbers of controls. They do not work for the list of children.
+- **Fields** such as `count` work as today. A change evaluates the view.
+- **Passing a value** to an element makes the element follow it. `voltage.set(3.2)` updates that
+  label and does not evaluate the view.
+- **Reading a value** in `view` with `get` makes the view follow it, so the content is right
+  either way.
+- **An input that gets a value** also writes it. `on_change` is still there for an application
+  that checks or rejects edits.
+
+Values work for text, colors, opacity, transforms and the state of controls. A view can also be
+made of fields only, so nobody has to learn values first.
+
+An earlier draft had `cx.bind(|this| ...)`. RXUI cannot see which field a closure reads, so each
+change would run all closures of the entity. For 25,600 labels that took 1,050 µs, against
+0.09 µs for one value with its own list of followers.
+
+`ListValue<T>` does the same for lists. It records inserted, removed and changed rows, so a
+change of one row does not compare the others.
+
+`Value::writer` returns a handle for other threads. It keeps the newest value and wakes the
+window once per frame, however often the thread writes.
+
+### Listeners
+
+Listeners take the context and the closure directly:
+
+```rust,ignore
+button("Increase").on_click(cx, |this, _cx| this.count += 1)
+text_input(self.name.clone()).on_change(cx, |this, e, _cx| this.name = e.value.clone())
+```
+
+`cx.listener` goes away for these. Today 74 of 187 listeners in the examples ignore the event,
+and the others have to write its type, because Rust cannot infer it through `cx.listener`.
+
+### A type for each element
+
+`label`, `button` and `text_input` return types of their own. Layout, style and pointer methods
+are in shared traits in the prelude. Methods of one element exist only there. Today all 175 or so
+methods are on `Element`, and `label("x").on_change(...)` compiles and panics when it runs.
+
+`Element` stays for storing elements of different types. The typed builders are thin wrappers
+over the same data, so the core does not become generic.
 
 ## Element storage
 
@@ -192,19 +244,81 @@ buffers. The order of work in one window image is not tested yet.
 The workspace forbids unsafe code except in listed places. The Metal and Vulkan backends will be
 two more, each in a module of its own.
 
+## Other languages and shared libraries
+
+C++ and Python come after the Rust API works, as experimental packages. 0.3 only has to make
+them possible. The state, layout and drawing always stay on the native side, and a frame does
+not call into Python unless a view or a listener has to run.
+
+- **C++:** a shared library with a C interface, and a header that wraps it in classes. An
+  application can change its compiler or C++ library without a new RXUI.
+- **Python:** a PyO3 module that uses the Rust crate directly. It releases the interpreter lock
+  while it waits and draws.
+
+Both follow the same model as Rust. In Python:
+
+```python
+class Panel(View):
+    def __init__(self):
+        self.count = 0
+        self.voltage = Value(0.0)
+
+    def view(self, cx):
+        return column(
+            label(f"Count: {self.count}"),
+            label(self.voltage.format("{:.1} V")),
+            button("Increase", on_click=self.increase),
+        )
+```
+
+`voltage.set(3.2)` updates the label without running Python code for the frame. Formats of
+values run natively for this reason.
+
+What this asks of the core:
+
+- Views, listeners and elements are ordinary data behind a few non-generic entry points.
+- Elements and their properties are listed in one table, from which the C functions, the C++
+  header and the Python types are generated. The Rust API stays written by hand, and a test
+  compares it with the table.
+- A panic never crosses the C interface. It becomes an error.
+
+Building a description of 400 labels with keys and widths took 27 µs in Rust and 119 µs from
+Python 3.15 through PyO3. So evaluating a view in Python is fast enough for clicks and typing,
+and values cover data that changes in each frame.
+
+### Rust applications
+
+Sizes on macOS, all desktop features, measured with 0.2:
+
+| Build | Counter | Gallery | Shared library |
+| --- | ---: | ---: | ---: |
+| Static, release | 11.3 MB | 12.3 MB | |
+| Static, optimized for size | 5.7 MB | 6.2 MB | |
+| Rust `dylib`, release | 0.5 MB | 0.9 MB | 24.2 MB and 1.5 MB for `std` |
+| C interface with four functions, optimized for size | | | 5.7 MB |
+
+A build after an edit took about 0.87 s static and 0.47 s with the `dylib` for the counter, both
+without optimization. Of this, 0.12 to 0.14 s is Cargo when nothing changed.
+
+A Rust `dylib` works only with the exact compiler and features it was built with, and it is
+larger because it exports everything. We may offer it as a `dynamic` feature for development, as
+Bevy does. Applications ship statically linked.
+
 ## Order of work
 
-1. **Slice.** Labels, boxes, buttons, rows, columns and scrolling, from state to pixels, on Metal
-   and on wgpu. It is a crate that is not published. It measures the four tests above, and draws
-   one screen of the dashboard example with its clips, images and overlapping content.
+1. **Slice.** Labels, boxes, buttons, rows, columns, scrolling and values, from state to pixels,
+   on Metal and on wgpu. A small C interface and Python module show that the core permits them.
+   It is a crate that is not published. It measures the four tests above, and draws one screen
+   of the dashboard example with its clips, images and overlapping content.
 2. **Decision.** Go on if the slice reaches the targets, or if it is clear what is missing. If raw
    Metal gains little over wgpu there, use wgpu-hal on macOS too.
 3. **Core.** Queues, storage and layout replace those of `rxui`. The tests of 0.2 that do not
    depend on flexbox have to pass.
 4. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
 5. **Scene and backends.** Metal, wgpu, then Vulkan.
-6. **Controls and examples** move to the new layout, one group at a time.
+6. **Controls and examples** move to the typed elements and the new layout, one group at a time.
 7. **Migration guide**, tried on a real application, and the release.
+8. **C++ and Python** packages, marked experimental, in a later 0.3 release.
 
 `main` stays at 0.2 and gets fixes until step 6 is done. `develop` takes them over regularly.
 
@@ -217,9 +331,9 @@ two more, each in a module of its own.
 | One shader for everything is slower on weak GPUs | Measure on the Intel machine |
 | Two versions for a long time | Each step has to be usable, and the slice can stop the work early |
 | Different pixels per backend | The wgpu backend is the reference |
+| Values and fields are two ways to hold state | Fields are the default in all guides; values are for data that changes often |
 
 ## Open questions
 
-1. Are bound values written as `cx.bind(...)`, or should `label` accept a closure directly?
-2. Should `margin` stay? Gaps, padding and spacers cover most of its 40 uses.
-3. Should system layers for panels, which scroll without drawing, be part of 0.3 or come later?
+1. Should `margin` stay? Gaps, padding and spacers cover most of its 40 uses.
+2. Should system layers for panels, which scroll without drawing, be part of 0.3 or come later?
