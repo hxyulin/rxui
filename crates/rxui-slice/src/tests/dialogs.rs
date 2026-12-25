@@ -402,10 +402,10 @@ impl View for Aligned {
             .wrap()
             .text_align(self.0);
         ui.button("ab").width(94.).text_align(self.0);
-        ui.text_input(&Value::new("ab".to_owned()))
+        ui.text_input(Value::new("ab".to_owned()))
             .width(82.)
             .text_align(self.0);
-        ui.text_input(&Value::new(String::new()))
+        ui.text_input(Value::new(String::new()))
             .width(82.)
             .placeholder("abcd")
             .text_align(self.0);

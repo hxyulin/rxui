@@ -11,8 +11,10 @@ use std::{
     rc::Rc,
 };
 
+/// Calls the function that it gets with a value.
+type With<T> = dyn Fn(&mut dyn FnMut(&T));
 /// Reads something in place, and follows it.
-pub struct Reader<T>(Rc<dyn Fn(&mut dyn FnMut(&T))>);
+pub struct Reader<T>(Rc<With<T>>);
 impl<T> Clone for Reader<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())

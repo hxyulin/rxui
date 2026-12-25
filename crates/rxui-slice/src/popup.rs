@@ -42,10 +42,12 @@ pub struct Place {
     /// The popup is at least as wide as its anchor.
     pub match_width: bool,
 }
+/// Runs for a popup that is asked to close.
+pub(crate) type CloseRequest = Rc<dyn Fn(&EventState)>;
 pub(crate) struct PopupSpec {
     pub open: Openness,
     /// Runs before it closes, and can refuse.
-    pub request: Option<Rc<dyn Fn(&EventState)>>,
+    pub request: Option<CloseRequest>,
     /// None for a dialog, which covers the window.
     pub place: Option<Place>,
     /// Color of a dialog behind its content.

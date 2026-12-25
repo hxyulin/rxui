@@ -93,7 +93,7 @@ inside it goes too.
 | `on_close_request` returns a `bool` | Other listeners refuse with `cx.prevent_default()` |
 | The listener has to close the dialog itself | The usual dialog would need a listener that only does this |
 | The first button gets the focus | Enter would press "Cancel" or "Delete", whichever comes first |
-| A press on the backdrop closes | It loses what was typed. An application can listen for it |
+| A press on the backdrop closes | It loses what was typed |
 
 ## The order of keys
 
@@ -155,7 +155,10 @@ A list without variants has one template and stores nothing more for each row.
 - `font_size`, `line_height`, `radius` and `border` take values, like `width`.
 - `line_height` is a factor of the font size. The default is 10/7, which gives 20 for a size of 14. The
   result is a whole number of logical pixels, so that rows of text have equal distances.
-- `text_align` works for labels, buttons and inputs. In wrapped text it applies to each line.
+- `text_align` works for labels, buttons and inputs. In wrapped text it applies to each line. In an
+  input it applies while the text is shorter than the input.
+- A row in `each` or `list` cannot compute these properties from its data yet, as it can with
+  `bind_background`.
 
 ## Tests
 
@@ -164,7 +167,7 @@ let mut t = TestUi::new(Page::new(), [800., 600.]);
 t.click("Review…");
 t.key(Key::Enter);
 assert!(t.find("Write all").is_disabled);
-t.click(Find::role(Role::Input).inside(Find::role(Role::Dialog)));
+t.click(Find::role(Role::Input).inside(Role::Dialog));
 t.write("4.1");
 t.advance(Duration::from_millis(500));
 assert_eq!(t.read(|page| page.value.get()), "4.1");
@@ -183,3 +186,23 @@ assert_eq!(t.read(|page| page.value.get()), "4.1");
 
 From 0.2 it keeps the finite number of frames until rest, the reading of the view, and finding by key.
 New are strict finding, texts and roles, because 0.2 took the first of several elements.
+
+## What the trial showed
+
+- The two mistakes are tests in `src/tests/traps.rs`. They fail without these rules.
+- One dashboard moved to `ui.dialog_by`, `on_submit`, `ui.variant` and `TestUi`. Its invisible anchor
+  and the code that moved the focus are gone. Its helpers for tests went from 233 to 69 lines.
+- The dashboard closed its dialog while it still wrote. `on_close_request` now refuses that.
+- Strict finding needed one change in 11 tests: "Close" was in the dialog and also behind it.
+- Side by side with the version before, creating 25,600 rows costs 0.7 % more instructions, and 100
+  rows 1.5 % more. A frame that changes the text of all labels costs 0.6 to 1.1 % more, about 13
+  instructions for each text. A change of one value costs the same.
+
+Limits:
+
+- A popup does not take the focus by itself. Tab then goes on in the page, not into the popup. A menu
+  for the keyboard asks for the focus in `on_mount`.
+- A dialog that is written inside a popup goes when the popup closes. Write it beside the popup.
+- A box with `focusable(true)` and `on_click` does not react to Space or Enter. Use a button.
+- `TestUi` finds the whole text of a label, also where the screen shows an ellipsis.
+- A window without room for a dialog cuts it. A long dialog needs a scroll area of its own.
