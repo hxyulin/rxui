@@ -4,6 +4,7 @@ use crate::{
     entity::{Cx, Entity},
     follow::Follower,
     input::EventState,
+    key::KeyId,
     list::{ListValue, Row, RowId, Step},
     record::{Fill, Run, Setting, Site},
     scene::Paint,
@@ -104,7 +105,7 @@ impl<V, T> Default for RowFns<V, T> {
 pub(crate) struct TypedRows<V: 'static, T> {
     entity: Entity<V>,
     /// The place of the list, for controls in its rows.
-    place: u64,
+    place: KeyId,
     list: ListValue<T>,
     fns: RowFns<V, T>,
     items: RefCell<Vec<Option<Row<T>>>>,
@@ -112,7 +113,7 @@ pub(crate) struct TypedRows<V: 'static, T> {
     seen: Cell<Option<u64>>,
 }
 impl<V, T> TypedRows<V, T> {
-    pub fn new(entity: Entity<V>, place: u64, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
+    pub fn new(entity: Entity<V>, place: KeyId, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
         Self {
             entity,
             place,

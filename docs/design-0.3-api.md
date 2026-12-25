@@ -192,7 +192,7 @@ Sizes and positions are `f32` in logical pixels. A size is `[width, height]`, a 
 | --- | --- |
 | `ui.part(\|this, ui\| ..)` | What the function creates. All of it runs again when something that it read changes |
 | `ui.when(\|this\| bool, \|this, ui\| ..)` | The content while the condition is true |
-| `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + Eq + Hash` |
+| `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + PartialEq` |
 | `ui.switch_by(&value, \|item\| key, \|this, item, ui\| ..)` | The same, but new content only if the key changes |
 | `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has |
 | `ui.each(&list, \|ui\| ..)` | A row for each item. See [Lists](#lists) |
@@ -478,7 +478,7 @@ impl<V: 'static> Control<V> for Stepper {
 | `Prop<T>`, `Text` | A property or a text that the control stores and passes on. A value, a `&Value` or a `&Derived` (now: the traits `Property`, `IntoText`) |
 | `Listener<E>`, `ui.listener(\|this, event, cx\| ..)`, `cx.listener(..)` | A function of the view that a control can store and `call`. It does not keep the view alive (now: `Handler`, `handler`) |
 | `Content`, `ui.content(\|this, ui\| ..)`, `ui.insert(&content)` | Elements of the application inside a control (now: `Slot`) |
-| `ui.keep(key, \|\| init)` | State that the control keeps while it is shown |
+| `ui.keep(key, \|\| init)` | State that the control keeps while it is shown. Two keys with the same `Hash` are the same key |
 | `ui.add_keyed(key, control)` | In a loop: the state of the control follows the key |
 
 ## Popups and dialogs
@@ -495,7 +495,7 @@ ui.dialog(&self.review, |this, review, ui| { .. });
 | `ui.popup(&open, \|this, ui\| ..)` | Shows the content next to **the element before it**, while the `Value<bool>` is true (now: has a `Place` as second argument) |
 | `.side(Side)`, `.align(Align)`, `.distance(n)`, `.match_width()` | Its place. If there is no room, it takes the other side (now: fields of `Place`) |
 | `ui.hover_card(\|this, ui\| ..)` | The same while the pointer is on the element before it **(new)** |
-| `ui.dialog(&item, \|this, item, ui\| ..)` | A modal dialog while the `Value<Option<T>>` is `Some`. The item needs `Clone + Eq + Hash`. An `Entity` has this |
+| `ui.dialog(&item, \|this, item, ui\| ..)` | A modal dialog while the `Value<Option<T>>` is `Some`. The item needs `Clone + PartialEq`. An `Entity` has this |
 | `ui.dialog_by(&item, \|item\| key, ..)` | The same with a key |
 | `.backdrop(color)` | The color behind a dialog |
 | `.on_close_request(\|this, cx\| ..)` | Runs before Escape or a press outside closes. `cx.prevent_default()` refuses |

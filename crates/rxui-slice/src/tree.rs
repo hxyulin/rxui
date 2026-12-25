@@ -6,10 +6,11 @@ use crate::{
     edit::Input,
     follow::{Follower, new_birth},
     input::Named,
+    key::KeyId,
     movable::{Focused, Homes, Left, Movable, Store},
     paint::Scene,
     popup::{Blocked, Popup, PopupSpec},
-    record::{Fill, Hook, Listener, References, Run, Site, State},
+    record::{Fill, Hook, Listener, References, Run, Site, State, Variant},
     refs::ElementRef,
     scene::Paint,
     style::{Align, Justify, Length, Style, Styles},
@@ -212,7 +213,7 @@ pub(crate) struct Scope {
     pub condition: Option<Box<Condition>>,
     pub states: Vec<State>,
     pub hooks: Vec<Hook>,
-    pub variant: u64,
+    pub variant: Option<Variant>,
     pub site: Site,
 }
 impl Scope {
@@ -224,7 +225,7 @@ impl Scope {
             condition: None,
             states: Vec::new(),
             hooks: Vec::new(),
-            variant: 0,
+            variant: None,
             site,
         }
     }
@@ -236,7 +237,7 @@ impl Scope {
 }
 /// What only some elements have.
 pub(crate) struct Extra {
-    pub key: Option<u64>,
+    pub key: Option<KeyId>,
     pub binds: Vec<ViewBind>,
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,

@@ -6,9 +6,9 @@ use crate::{
     RawKeyEvent, Role, View, Warning, Window, WindowChange, WindowId, Windows,
     edit::Press,
     focus::Key,
+    key::KeyId,
     native::Wish,
     scene::{GlyphUpload, Kind as Shape, Paint},
-    source::hash,
     text::{Fit, Glyph, TextEngine, TextStyle},
     timer,
     tree::{Kind, NONE},
@@ -128,7 +128,7 @@ pub struct Find {
     text: Option<String>,
     is_part: bool,
     role: Option<Role>,
-    key: Option<u64>,
+    key: Option<KeyId>,
     reference: Option<ElementRef>,
     inside: Option<Box<Find>>,
     nth: Option<usize>,
@@ -159,7 +159,7 @@ impl Find {
     /// type that they have there.
     pub fn key(key: impl Hash) -> Self {
         Self {
-            key: Some(hash(key)),
+            key: Some(KeyId::of(key)),
             ..Self::default()
         }
     }

@@ -1,9 +1,16 @@
 //! Findings of two reviews, each with the program that showed it.
 use super::{Test, docking::Desk, logged};
 use crate::{
-    Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View, refs::request_count,
+    Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View, key::KeyId,
+    refs::request_count,
 };
-use std::{cell::RefCell, fmt::Write, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    fmt::Write,
+    hash::{Hash, Hasher},
+    rc::Rc,
+    time::Duration,
+};
 
 /// Reads a plain field in each kind of function.
 struct Plain {
@@ -279,4 +286,65 @@ fn blur_without_a_window_collects_nothing() {
     (0..100).for_each(|_| view.update(|_, cx| cx.blur()));
     assert_eq!(request_count(), before);
     assert!(logged()[0].contains("cx.blur()"));
+}
+
+/// Each one has the same hash, which `Hash` permits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Document(u32);
+impl Hash for Document {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u8(0);
+    }
+}
+#[test]
+fn the_state_of_a_document_does_not_go_to_another_one_with_the_same_hash() {
+    struct Pages(Value<Document>, Value<Option<Document>>);
+    impl View for Pages {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            fn page(name: &'static str, document: Document, ui: &mut Ui<'_, Pages>) {
+                let first = ui.keep("first", || document.0);
+                ui.label(format!("{name}{} {first}", document.0));
+            }
+            ui.switch(&self.0, |_, document, ui| page("a", *document, ui));
+            ui.switch_by(&self.0, |d| *d, |_, document, ui| page("b", *document, ui));
+            ui.dialog(&self.1, |_, document, ui| page("c", *document, ui));
+            ui.dialog_by(&self.1, |d| *d, |_, document, ui| page("d", *document, ui));
+        }
+    }
+    let (open, asked) = (Value::new(Document(1)), Value::new(Some(Document(1))));
+    let mut t = TestUi::new(Pages(open.clone(), asked.clone()), [400., 300.]);
+    for n in [1, 2, 2, 3] {
+        open.set(Document(n));
+        asked.set(Some(Document(n)));
+        t.settle();
+        let expected = ["a", "b", "c", "d"].map(|name| format!("{name}{n} {n}"));
+        assert_eq!(t.texts(), expected);
+    }
+}
+#[test]
+fn a_key_has_128_bits_and_no_fixed_start() {
+    let here = KeyId::of("key");
+    assert_eq!(here, KeyId::of("key"));
+    assert_eq!(here, KeyId::of(String::from("key")));
+    assert_ne!(here, KeyId::of("other"));
+    assert_eq!(size_of::<Option<KeyId>>(), 16);
+    let there = std::thread::spawn(|| KeyId::of("key")).join().unwrap();
+    assert_ne!(here, there);
+}
+#[test]
+fn joined_places_differ() {
+    let near = |n: u32| {
+        [
+            KeyId::join(n),
+            KeyId::join((n, 0u8)),
+            KeyId::join((0u8, n)),
+            KeyId::join(&[0u8, 0][..(n % 3) as usize]),
+            KeyId::join((KeyId::of_id(n), n)),
+        ]
+    };
+    let mut seen: Vec<KeyId> = (1..=2_000).flat_map(near).collect();
+    seen.sort_by_key(|key| format!("{key:?}"));
+    seen.dedup();
+    // The slices have three values.
+    assert_eq!(seen.len(), 4 * 2_000 + 3);
 }

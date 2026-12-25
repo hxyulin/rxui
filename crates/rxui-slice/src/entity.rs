@@ -2,6 +2,7 @@
 use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
+    key::KeyId,
     native::WindowHandle,
     react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur},
@@ -27,7 +28,7 @@ struct Inner<V> {
     follow: Follow,
     /// Where `ui.keep` and `ui.on_mount` find something again when a part runs again. It is the ID
     /// of a view. Each control has its own.
-    place: u64,
+    place: KeyId,
     /// The windows and movables that showed it, see [`follow::queue_bit`].
     shown: Cell<u64>,
     value: RefCell<V>,
@@ -68,7 +69,7 @@ impl<V: 'static> Entity<V> {
     /// Makes an entity.
     pub fn new(value: V) -> Self {
         let follow = Follow::new();
-        let place = follow.id.into();
+        let place = KeyId::of_id(follow.id);
         Self::with_place(value, follow, place)
     }
     /// Makes an entity whose fields need something that belongs to it, such as a
@@ -98,7 +99,7 @@ impl<V: 'static> Entity<V> {
             let value = f(&mut setup);
             let follow = Follow::new();
             Inner {
-                place: follow.id.into(),
+                place: KeyId::of_id(follow.id),
                 follow,
                 shown: Cell::new(0),
                 value: RefCell::new(value),
@@ -107,7 +108,7 @@ impl<V: 'static> Entity<V> {
         }))
     }
     /// Makes the state of a control for its place.
-    pub(crate) fn of_control(value: V, place: u64) -> Self {
+    pub(crate) fn of_control(value: V, place: KeyId) -> Self {
         Self::with_place(value, Follow::new(), place)
     }
     /// The entity as something that a place keeps.
@@ -121,7 +122,7 @@ impl<V: 'static> Entity<V> {
     pub(crate) fn replace(&self, value: V) -> V {
         self.0.value.replace(value)
     }
-    fn with_place(value: V, follow: Follow, place: u64) -> Self {
+    fn with_place(value: V, follow: Follow, place: KeyId) -> Self {
         Self(Rc::new(Inner {
             follow,
             place,
@@ -201,7 +202,7 @@ impl<V: 'static> Entity<V> {
             request_sweep(self.0.clone());
         }
     }
-    pub(crate) fn place(&self) -> u64 {
+    pub(crate) fn place(&self) -> KeyId {
         self.0.place
     }
     pub(crate) fn id(&self) -> u32 {

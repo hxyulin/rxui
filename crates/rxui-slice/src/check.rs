@@ -180,7 +180,7 @@ impl Window {
                 continue;
             }
             let mut rec = self.recorder(scope.states.clone());
-            rec.last_variant = scope.variant;
+            rec.last_variant = scope.variant.clone();
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
                 _ => FORGOTTEN,

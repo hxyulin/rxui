@@ -7,6 +7,7 @@ use crate::{
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
+    key::KeyId,
     list::{ListSource, Row, derive_rows},
     movable::Movable,
     native::{MotionEvent, WindowChange},
@@ -17,7 +18,6 @@ use crate::{
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
-    source::hash,
     style::{Align, Justify, Length, Look},
     tree::Kind,
     value::Source,
@@ -60,7 +60,7 @@ pub struct Ui<'a, V: 'static> {
     entity: &'a Entity<V>,
     /// Where `ui.keep` finds something again: the place of the entity, or of a control that is
     /// being added.
-    place: u64,
+    place: KeyId,
 }
 impl<V> fmt::Debug for Ui<'_, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -275,16 +275,16 @@ impl<'a, V: 'static> Ui<'a, V> {
         })
     }
     /// Continues at a place that [`Self::place`] gave.
-    pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: u64) -> Self {
+    pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: KeyId) -> Self {
         entity.show_in(rec.home);
         Self { rec, entity, place }
     }
-    pub(crate) fn place(&self) -> u64 {
+    pub(crate) fn place(&self) -> KeyId {
         self.place
     }
     /// Whether this is the inside of a control.
     pub(crate) fn is_control(&self) -> bool {
-        self.place != u64::from(self.entity.id())
+        self.place != KeyId::of_id(self.entity.id())
     }
     elements!();
 
@@ -328,7 +328,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows another view here. One view can be shown in several places.
     #[track_caller]
     pub fn view<W: View>(&mut self, view: &Entity<W>) -> Element<'_, Self, kinds::Group> {
-        let key = u64::from(view.id());
+        let key = KeyId::of_id(view.id());
         let mut group: Element<'_, Self, kinds::Group> = self.group(Content::Build(build(view)));
         // Another view must not get the elements of this one.
         group.node().key = Some(key);
@@ -340,7 +340,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// It behaves like [`Self::stack`] in the layout.
     #[track_caller]
     pub fn movable(&mut self, movable: &Movable) -> Element<'_, Self, kinds::Group> {
-        let key = u64::from(movable.id());
+        let key = KeyId::of_id(movable.id());
         let mut group = self.group(Content::Movable(movable.clone()));
         group.node().key = Some(key);
         group
@@ -497,12 +497,12 @@ impl<'a, V: 'static> Ui<'a, V> {
         key: impl Hash,
         control: impl Control<V>,
     ) -> Element<'_, Self, kinds::Control> {
-        self.add_control(Some(hash(key)), control)
+        self.add_control(Some(KeyId::of(key)), control)
     }
     #[track_caller]
     fn add_control<C: Control<V>>(
         &mut self,
-        key: Option<u64>,
+        key: Option<KeyId>,
         control: C,
     ) -> Element<'_, Self, kinds::Control> {
         let (place, is_repeated) = self.rec.added::<C>(self.place, key);
@@ -525,7 +525,7 @@ impl<'a, V: 'static> Ui<'a, V> {
                 node.key = Some(if n == 0 {
                     key
                 } else {
-                    hash((key, n, node.key))
+                    KeyId::join((key, n, node.key))
                 });
             }
         }
@@ -545,6 +545,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     ///
     /// Each control has keys of its own. If one part uses a key twice for the same type, this is
     /// reported, and the second one keeps something of its own.
+    ///
+    /// Two keys with the same [`Hash`] are the same key. With a derived one, they are then also equal.
     #[track_caller]
     pub fn keep<S: Clone + 'static>(&self, key: impl Hash, init: impl FnOnce() -> S) -> S {
         self.rec.keep(self.place, key, init)
@@ -866,7 +868,8 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         look.focusable = others | (cursor as u32 + 1) << Look::CURSOR;
         self
     }
-    /// Finds this element again when a part or a view runs again, even if its place differs.
+    /// Finds this element again when a part or a view runs again, even if its place differs. Two keys
+    /// with the same [`Hash`] are the same key.
     ///
     /// A control in a loop needs [`Ui::add_keyed`] instead.
     #[track_caller]
@@ -877,7 +880,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
                 "`key` comes too late for the state of a control in a loop. Use `ui.add_keyed`",
             );
         }
-        self.node().key = Some(hash(key));
+        self.node().key = Some(KeyId::of(key));
         self
     }
     numbers! {

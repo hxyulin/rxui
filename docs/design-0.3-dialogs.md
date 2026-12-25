@@ -17,10 +17,10 @@ The content belongs to a **key**. Another key gives new elements, without the fo
 scroll offset and what `ui.keep` kept. `on_unmount` runs for the old content and `on_mount` for the
 new one.
 
-- `switch` uses the whole value as the key, so the value needs `Hash`. It cannot keep the wrong
-  elements.
-- `switch_by` takes a function for the key. It is for values without `Hash`, and for values that
-  change while the user works in the content. Another variant is always another key.
+- `switch` uses the whole value as the key, so the value needs `Clone + PartialEq`. RXUI
+  keeps a copy and compares it. It cannot keep the wrong elements.
+- `switch_by` takes a function for the key. It is for values that change while the user works in the
+  content, and for large ones. The key needs `PartialEq`. Another variant is always another key.
 
 A mistake with the key is now visible: a key that changes too often takes the focus away. Before, a
 mistake wrote into the wrong item without a sign.
@@ -29,7 +29,7 @@ mistake wrote into the wrong item without a sign.
 | --- | --- |
 | `switch` stays as it was, beside `switch_by` | The short name would stay the dangerous one |
 | `switch` always takes a key | `switch(&mode, \|m\| *m, ...)` repeats itself for each plain enum |
-| `switch` compares with `PartialEq` | It would have to keep a clone of the last value |
+| `switch` compares hashes | Two documents with the same hash would share their state |
 | Each change of the value counts as another item | A part around it that runs again could not tell a change from a repeat |
 
 ## What a value can be

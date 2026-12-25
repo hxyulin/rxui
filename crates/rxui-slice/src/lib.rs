@@ -33,6 +33,7 @@ mod follow;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub mod host;
 mod input;
+mod key;
 mod layout;
 mod list;
 #[cfg(target_os = "macos")]

@@ -10,7 +10,10 @@ use crate::{
     list::{RowId, Step},
     movable::Store,
     native::{self, Place, Shared},
-    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site},
+    record::{
+        Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site,
+        is_same_variant,
+    },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
@@ -829,7 +832,7 @@ impl Window {
         self.counts.parts += 1;
         let size = self.tree.geometry[e as usize].size;
         let mut rec = self.recorder(scope.states.clone());
-        rec.last_variant = scope.variant;
+        rec.last_variant = scope.variant.clone();
         // The followers of the last run die with the old birth number.
         scope.birth = new_birth();
         let me = scope_follower(window, e, scope.birth);
@@ -854,8 +857,8 @@ impl Window {
             return;
         }
         let old_states = std::mem::replace(&mut scope.states, rec.take_states());
-        let other = scope.variant != rec.variant;
-        scope.variant = rec.variant;
+        let other = !is_same_variant(&scope.variant, &rec.variant);
+        scope.variant = rec.variant.take();
         let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());
         self.tree.need_extra(e).scope = Some(scope);
         #[cfg(debug_assertions)]
