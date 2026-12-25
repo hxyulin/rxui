@@ -13,8 +13,6 @@ repository.workspace = true
 default = ["wgpu"]
 # The backend that runs everywhere and is the reference for pixels.
 wgpu = ["dep:wgpu"]
-# A trial of wgpu-hal: Vulkan on Linux, and Metal on macOS to compare.
-hal = ["dep:naga", "dep:wgpu-hal", "dep:wgpu-types"]
 # Windows on macOS, with the Metal backend.
 window = [
     "dep:winit",
@@ -36,16 +34,7 @@ unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 wgpu = { workspace = true, optional = true }
 
-# The version that wgpu uses, so that a program with both has them once.
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"], optional = true }
-wgpu-types = { version = "31.0.1", default-features = false, optional = true }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-wgpu-hal = { version = "31.0.1", default-features = false, features = ["vulkan"], optional = true }
-
 [target.'cfg(target_os = "macos")'.dependencies]
-wgpu-hal = { version = "31.0.1", default-features = false, features = ["metal"], optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
@@ -101,7 +90,7 @@ rxui-draw.workspace = true
 # A second opinion for layouts that both can express.
 taffy = { workspace = true, features = ["taffy_tree"] }
 
-# Only the Metal and wgpu-hal backends and the layer of a window may allow unsafe code, in their own modules.
+# Only the Metal backend, some loops of the CPU backend, and the layer of a window may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"

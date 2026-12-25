@@ -1,58 +1,66 @@
-//! All backends with an offscreen target.
+//! All backends with an offscreen target. That of the CPU has two pictures in turn, as a window.
 //!
 //! `RXUI_SLICE_GPU` is a part of the name of the GPU to use. `RXUI_SLICE_BACKENDS` has the names
 //! of the backends to measure, with commas between them.
 #![allow(dead_code, reason = "not every example needs all of it")]
-#[cfg(feature = "hal")]
-use rxui_slice::hal::{Hal, HalOptions, HalScene, HalTexture, Memory};
 #[cfg(target_os = "macos")]
 use rxui_slice::metal::{Metal, MetalScene, OffscreenTexture};
 #[cfg(feature = "wgpu")]
 use rxui_slice::webgpu::{WebGpu, WebGpuScene};
 use rxui_slice::{
+    cpu::{Cpu, CpuScene, CpuTarget, Format},
     engine::Engine,
     scene::{Backend, Frame, Nv12, VideoId},
     text::TextEngine,
 };
 
+/// The pictures of the CPU backend.
+pub struct Pictures {
+    all: [Vec<u32>; 2],
+    width: usize,
+    frames: usize,
+}
+impl Pictures {
+    fn next(&mut self) -> CpuTarget<'_> {
+        self.all.swap(0, 1);
+        self.frames += 1;
+        let [target, newest] = &mut self.all;
+        CpuTarget {
+            pixels: bytemuck::cast_slice_mut(target),
+            stride: self.width * 4,
+            format: Format::Bgra,
+            age: if self.frames > 2 { 2 } else { 0 },
+            newest: (self.frames > 1).then_some(bytemuck::cast_slice(newest)),
+        }
+    }
+}
 /// A backend with a picture to draw to.
 pub enum Gpu {
+    Cpu(Box<(Cpu, CpuScene)>, Pictures),
     #[cfg(target_os = "macos")]
     Metal(Box<(Metal, MetalScene)>, OffscreenTexture),
     #[cfg(feature = "wgpu")]
     Wgpu(Box<(WebGpu, WebGpuScene)>, wgpu::TextureView),
-    #[cfg(feature = "hal")]
-    Hal(Box<(Hal, HalScene)>, HalTexture),
 }
 /// Runs the same code for each backend.
 macro_rules! each {
-    ($gpu:expr, $pair:ident, $target:ident => $code:expr) => {
+    ($gpu:expr, $pair:ident => $code:expr) => {
         match $gpu {
+            Gpu::Cpu($pair, _) => $code,
             #[cfg(target_os = "macos")]
-            Gpu::Metal($pair, $target) => {
-                let $target = $target.target();
-                $code
-            }
+            Gpu::Metal($pair, _) => $code,
             #[cfg(feature = "wgpu")]
-            Gpu::Wgpu($pair, $target) => $code,
-            #[cfg(feature = "hal")]
-            Gpu::Hal($pair, $target) => {
-                let $target = $target.target();
-                $code
-            }
+            Gpu::Wgpu($pair, _) => $code,
         }
     };
 }
 impl Gpu {
-    /// The names of all backends. `hal-up` is `hal` with upload buffers for all changes.
+    /// The names of all backends.
     pub fn names() -> Vec<&'static str> {
         let all = [
+            "CPU",
             #[cfg(target_os = "macos")]
             "Metal",
-            #[cfg(feature = "hal")]
-            "hal",
-            #[cfg(feature = "hal")]
-            "hal-up",
             #[cfg(feature = "wgpu")]
             "wgpu",
         ];
@@ -64,6 +72,14 @@ impl Gpu {
     /// Creates a backend that has its pipelines.
     pub fn new(name: &str, size: [u32; 2]) -> Self {
         match name {
+            "CPU" => {
+                let pictures = Pictures {
+                    all: [(); 2].map(|()| vec![0; size[0] as usize * size[1] as usize]),
+                    width: size[0] as usize,
+                    frames: 0,
+                };
+                Self::Cpu(Box::default(), pictures)
+            }
             #[cfg(target_os = "macos")]
             "Metal" => {
                 let mut metal = Metal::new().unwrap();
@@ -71,21 +87,6 @@ impl Gpu {
                 let format = objc2_metal::MTLTexture::pixelFormat(texture.target().texture);
                 metal.prepare(format).unwrap();
                 Self::Metal(Box::new((metal, MetalScene::default())), texture)
-            }
-            #[cfg(feature = "hal")]
-            "hal" | "hal-up" => {
-                let options = HalOptions {
-                    gpu: std::env::var("RXUI_SLICE_GPU").ok(),
-                    memory: match name {
-                        "hal" => Memory::Automatic,
-                        _ => Memory::Upload,
-                    },
-                    validate: false,
-                };
-                let mut hal = Hal::new(&options).unwrap();
-                let texture = HalTexture::new(&mut hal, size).unwrap();
-                hal.prepare(texture.target()).unwrap();
-                Self::Hal(Box::new((hal, HalScene::default())), texture)
             }
             #[cfg(feature = "wgpu")]
             "wgpu" => {
@@ -118,31 +119,42 @@ impl Gpu {
     /// Takes the new glyph images, which has to come before [`Self::draw`].
     pub fn set_glyphs(&mut self, engine: &mut Engine) {
         let (size, glyphs) = (engine.texture_size(), engine.take_uploads());
-        each!(self, gpu, _target => gpu.0.set_glyphs(size, &glyphs).unwrap());
+        each!(self, gpu => gpu.0.set_glyphs(size, &glyphs).unwrap());
     }
     pub fn draw(&mut self, frame: &Frame<'_>) {
-        each!(self, gpu, target => {
-            let (gpu, scene) = &mut **gpu;
-            gpu.draw(scene, frame, target).unwrap();
-        });
+        match self {
+            Self::Cpu(cpu, pictures) => {
+                let (cpu, scene) = &mut **cpu;
+                cpu.draw(scene, frame, pictures.next()).unwrap();
+            }
+            #[cfg(target_os = "macos")]
+            Self::Metal(metal, texture) => {
+                let (metal, scene) = &mut **metal;
+                metal.draw(scene, frame, texture.target()).unwrap();
+            }
+            #[cfg(feature = "wgpu")]
+            Self::Wgpu(gpu, texture) => {
+                let (gpu, scene) = &mut **gpu;
+                gpu.draw(scene, frame, texture).unwrap();
+            }
+        }
     }
     pub fn set_video(&mut self, picture: &Nv12<'_>) {
-        each!(self, gpu, _target => gpu.0.set_video(VideoId(1), picture).unwrap());
+        each!(self, gpu => gpu.0.set_video(VideoId(1), picture).unwrap());
     }
     pub fn ready(&mut self) -> bool {
-        each!(self, gpu, _target => {
+        each!(self, gpu => {
             let (gpu, scene) = &mut **gpu;
             gpu.ready(scene)
         })
     }
     pub fn wait(&mut self) {
         match self {
+            Self::Cpu(..) => {}
             #[cfg(target_os = "macos")]
             Self::Metal(gpu, _) => gpu.0.wait(),
             #[cfg(feature = "wgpu")]
             Self::Wgpu(gpu, _) => gpu.0.wait(),
-            #[cfg(feature = "hal")]
-            Self::Hal(gpu, _) => gpu.0.wait().unwrap(),
         }
     }
 }

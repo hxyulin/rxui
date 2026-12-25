@@ -34,6 +34,8 @@ pub struct Dashboard {
     /// From 0 to 1.
     pub line: Value<Vec<f32>>,
     pub tab: Value<usize>,
+    /// The blur of the shadows of cards, or zero for none.
+    pub shadow: f32,
 }
 /// Numbers from 0 to 1 that look like a measurement.
 pub fn wave(count: usize, start: usize) -> Vec<f32> {
@@ -65,6 +67,7 @@ impl Dashboard {
             selection: Selection::new(),
             line: Value::new(wave(POINTS, 0)),
             tab: Value::new(0),
+            shadow: 0.,
         }
     }
     /// A chart whose line is made of upright boxes, each from one point to the next.
@@ -143,12 +146,14 @@ impl Dashboard {
         });
     }
 }
-fn card(ui: &mut Ui<'_, Dashboard>, card: &Card) {
+fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
     ui.stack().fill_width().show(|ui| {
+        let color = if shadow > 0. { 140 } else { 0 };
         ui.column()
             .padding(12.)
             .gap(6.)
             .radius(8.)
+            .shadow(shadow, Paint::rgba(0, 0, 0, color))
             .clip()
             .border(1.)
             .border_color(LINE)
@@ -221,7 +226,7 @@ impl View for Dashboard {
                 });
                 ui.row().gap(14.).show(|ui| {
                     for data in &self.cards {
-                        card(ui, data);
+                        card(ui, data, self.shadow);
                     }
                 });
                 ui.stack()

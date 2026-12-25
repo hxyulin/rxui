@@ -1,0 +1,286 @@
+//! Pictures without fonts and without a GPU.
+use super::*;
+use crate::scene::{Draw, Instance, Kind, Paint, Space, Write};
+
+const SIZE: [u32; 2] = [300, 200];
+
+struct Random(u32);
+impl Random {
+    fn below(&mut self, n: u32) -> u32 {
+        // Xorshift.
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0 % n
+    }
+    fn paint(&mut self) -> Paint {
+        let [r, g, b, a] = [(); 4].map(|()| self.below(256) as u8);
+        Paint::rgba(r, g, b, if a < 100 { 255 } else { a })
+    }
+    /// A place in the picture, most often on a whole pixel.
+    fn place(&mut self, n: u32) -> f32 {
+        let part = if self.below(3) == 0 { 7. } else { 1. };
+        (self.below(n * part as u32) as f32) / part
+    }
+}
+/// A backend with glyphs and a picture of a video.
+fn cpu(random: &mut Random) -> Cpu {
+    let mut cpu = Cpu::new();
+    let mut bytes = |count: usize| {
+        (0..count)
+            .map(|_| random.below(256) as u8)
+            .collect::<Vec<_>>()
+    };
+    let mask: Vec<u8> = (bytes(64 * 64).into_iter())
+        .map(|v| if v < 80 { 0 } else { v })
+        .collect();
+    let color: Vec<u8> = (bytes(64 * 64).into_iter())
+        .flat_map(|v| [v / 2, v / 3, v, v])
+        .collect();
+    let upload = |texture, pixels| GlyphUpload {
+        texture,
+        rect: [0, 0, 64, 64],
+        pixels,
+    };
+    let glyphs = [
+        upload(GlyphTexture::Mask, mask),
+        upload(GlyphTexture::Color, color),
+    ];
+    cpu.set_glyphs(64, &glyphs).unwrap();
+    let (luma, chroma) = (bytes(48 * 32), bytes(48 * 16));
+    let picture = Nv12 {
+        size: [48, 32],
+        luma: &luma,
+        chroma: &chroma,
+    };
+    cpu.set_video(VideoId(0), &picture).unwrap();
+    cpu
+}
+fn random_instance(r: &mut Random) -> Instance {
+    let kind = [Kind::Box, Kind::Shadow, Kind::Glyph, Kind::ColorGlyph][r.below(4) as usize];
+    let rect = [
+        r.place(280),
+        r.place(180),
+        1. + r.place(90),
+        1. + r.place(60),
+    ];
+    let radius = [0., 4., 9.5, 30.][r.below(4) as usize];
+    let mut instance = Instance {
+        rect,
+        shape: [radius; 4],
+        color: r.paint(),
+        border_color: r.paint(),
+        border: [0., 1., 2.5][r.below(3) as usize],
+        space_kind: Instance::pack(r.below(4), kind),
+    };
+    if r.below(5) == 0 {
+        instance.shape[1] = 12.;
+    }
+    if matches!(kind, Kind::Glyph | Kind::ColorGlyph) {
+        let [w, h] = [1 + r.below(30), 1 + r.below(30)].map(|v| v as f32);
+        instance.shape = [r.below(30) as f32, r.below(30) as f32, w, h];
+        if r.below(3) > 0 {
+            (instance.rect[2], instance.rect[3]) = (w, h);
+        }
+    }
+    instance
+}
+fn space(offset: [f32; 2], scale: f32, opacity: f32, clip: [f32; 4]) -> Space {
+    Space {
+        offset,
+        scale,
+        opacity,
+        clip,
+    }
+}
+struct Scene {
+    instances: Vec<Instance>,
+    spaces: Vec<Space>,
+    draws: Vec<Draw>,
+    background: [f32; 4],
+}
+impl Scene {
+    fn random(r: &mut Random) -> Self {
+        let all = [0., 0., 300., 200.];
+        let video = |rect, space| Draw::Video {
+            video: VideoId(0),
+            rect,
+            space,
+        };
+        Self {
+            instances: (0..200).map(|_| random_instance(r)).collect(),
+            spaces: vec![
+                space([0.; 2], 1., 1., all),
+                space([10., 5.], 1., 1., [20., 20., 200., 150.]),
+                space([3.3, 7.], 1.5, 0.6, all),
+                space([0.; 2], 1., 0.3, all),
+            ],
+            draws: vec![
+                video([5., 5., 48., 32.], 0),
+                Draw::Instances(0..100),
+                video([100., 40., 160., 90.], 2),
+                Draw::Instances(100..200),
+            ],
+            background: [0.1, 0.2, 0.3, 1.],
+        }
+    }
+    fn draw(&self, cpu: &mut Cpu, format: Format) -> Vec<u32> {
+        let frame = Frame {
+            size: SIZE,
+            scale_factor: 1.,
+            background: self.background,
+            instances: self.instances.len() as u32,
+            writes: &[Write {
+                at: 0,
+                data: 0..self.instances.len() as u32,
+            }],
+            data: &self.instances,
+            spaces: Some(&self.spaces),
+            colors: Some(&[]),
+            draws: &self.draws,
+        };
+        let mut pixels = vec![0; (SIZE[0] * SIZE[1]) as usize];
+        let target = target(&mut pixels, format, 0);
+        cpu.draw(&mut CpuScene::default(), &frame, target).unwrap();
+        pixels
+    }
+}
+fn target(pixels: &mut [u32], format: Format, age: usize) -> CpuTarget<'_> {
+    CpuTarget {
+        pixels: bytemuck::cast_slice_mut(pixels),
+        stride: SIZE[0] as usize * 4,
+        format,
+        age,
+        newest: None,
+    }
+}
+
+#[test]
+fn all_processors_draw_the_same_pixels() {
+    let mut random = Random(5);
+    let mut cpu = cpu(&mut random);
+    // FNV-1a.
+    let mut sum = 0xcbf2_9ce4_8422_2325u64;
+    for _ in 0..10 {
+        let mut scene = Scene::random(&mut random);
+        let rgba = scene.draw(&mut cpu, Format::Rgba);
+        for (a, b) in rgba.iter().zip(scene.draw(&mut cpu, Format::Bgra)) {
+            let [b, g, r, alpha] = b.to_ne_bytes();
+            assert_eq!(a.to_ne_bytes(), [r, g, b, alpha]);
+        }
+        // A window that shows what is behind it.
+        scene.background[3] = 0.5;
+        let clear = scene.draw(&mut cpu, Format::Rgba);
+        for byte in [rgba, clear].concat().iter().flat_map(|p| p.to_ne_bytes()) {
+            sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    assert_eq!(sum, 0x9338_5fbf_70a7_9f78, "{sum:#x}");
+}
+
+/// Many small and large changes to a scene with all kinds of instances.
+#[test]
+fn a_changed_scene_has_the_pixels_of_a_new_one() {
+    let mut random = Random(9);
+    let r = &mut random;
+    let mut cpu = cpu(r);
+    let mut scene = Scene::random(r);
+    let mut kept = CpuScene::default();
+    let mut pixels = vec![0; (SIZE[0] * SIZE[1]) as usize];
+    for step in 0..100 {
+        let (mut writes, mut data) = (Vec::new(), Vec::new());
+        let mut spaces = step == 0;
+        if step == 0 {
+            data.clone_from(&scene.instances);
+            writes.push(Write {
+                at: 0,
+                data: 0..200,
+            });
+        }
+        match r.below(6) {
+            _ if step == 0 => {}
+            0 => {
+                scene.spaces[1].offset[1] += r.below(30) as f32 - 15.;
+                spaces = true;
+            }
+            1 => {
+                let space = &mut scene.spaces[r.below(4) as usize];
+                space.offset[0] += r.place(10) - 5.;
+                space.opacity = r.below(11) as f32 / 10.;
+                spaces = true;
+            }
+            2 => {
+                // Some instances leave the list or come back.
+                let start = r.below(90);
+                let gap = start..start + r.below(10);
+                scene.draws[1] = Draw::Instances(0..gap.start);
+                scene.draws[3] = Draw::Instances(gap.end..200);
+                if r.below(2) == 0 {
+                    scene.draws.swap(0, 2);
+                }
+            }
+            _ => {
+                let at = r.below(195);
+                let count = 1 + r.below(5);
+                data.extend((0..count).map(|_| random_instance(r)));
+                scene.instances[at as usize..][..count as usize].copy_from_slice(&data);
+                writes.push(Write { at, data: 0..count });
+            }
+        }
+        let frame = Frame {
+            size: SIZE,
+            scale_factor: 1.,
+            background: scene.background,
+            instances: 200,
+            writes: &writes,
+            data: &data,
+            spaces: spaces.then_some(&scene.spaces),
+            colors: (step == 0).then_some(&[]),
+            draws: &scene.draws,
+        };
+        let target = target(&mut pixels, Format::Bgra, 1);
+        cpu.draw(&mut kept, &frame, target).unwrap();
+        let new = scene.draw(&mut cpu, Format::Bgra);
+        for (i, (a, b)) in pixels.iter().zip(&new).enumerate() {
+            let at = [i as u32 % SIZE[0], i as u32 / SIZE[0]];
+            assert_eq!(a.to_ne_bytes(), b.to_ne_bytes(), "step {step}, {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_target_has_room_for_the_frame() {
+    let mut random = Random(3);
+    let mut cpu = cpu(&mut random);
+    let scene = Scene::random(&mut random);
+    let frame = Frame {
+        size: SIZE,
+        scale_factor: 1.,
+        background: [0.; 4],
+        instances: 0,
+        writes: &[],
+        data: &[],
+        spaces: Some(&scene.spaces),
+        colors: Some(&[]),
+        draws: &[],
+    };
+    let mut pixels = vec![0u32; 310 * 200];
+    let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut pixels);
+    let mut try_draw = |range: std::ops::Range<usize>, stride| {
+        let target = CpuTarget {
+            pixels: &mut bytes[range],
+            stride,
+            format: Format::Bgra,
+            age: 0,
+            newest: None,
+        };
+        cpu.draw(&mut CpuScene::default(), &frame, target).map(drop)
+    };
+    // The last row needs no room after its last pixel.
+    assert_eq!(try_draw(0..1240 * 199 + 1200, 1240), Ok(()));
+    let too_small = Err(CpuError::InvalidTarget);
+    assert_eq!(try_draw(0..1240 * 199 + 1199, 1240), too_small);
+    assert_eq!(try_draw(0..1240 * 200, 1196), too_small);
+    assert_eq!(try_draw(0..1240 * 200, 1201), too_small);
+    assert_eq!(try_draw(1..1240 * 199, 1200), too_small);
+}

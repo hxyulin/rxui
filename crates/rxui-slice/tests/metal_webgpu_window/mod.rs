@@ -2,8 +2,9 @@
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
 use rxui_slice::{
     Align, Entity, Key, ListValue, Place, Selection, Ui, Value, View, Window,
+    cpu::{Cpu, CpuScene, CpuTarget, Format},
     engine::Engine,
-    scene::{Paint, VideoId},
+    scene::{Backend, Frame, Paint, VideoId},
     text::TextEngine,
 };
 use std::time::Duration;
@@ -147,6 +148,71 @@ fn show(window: &mut Window, engine: &mut Engine, screens: &mut Screens) {
     }
 }
 
+const TEXTS: [&str; 6] = [
+    "Voltage",
+    "AVA To",
+    "سلام",
+    "a long name that is cut",
+    "x",
+    "",
+];
+fn random_row(r: &mut u32) -> Value<String> {
+    Value::new(TEXTS[below(r, 6) as usize].to_owned())
+}
+fn random_panel(r: &mut u32) -> Entity<Panel> {
+    Entity::new(Panel {
+        title: Value::new("Title".into()),
+        open: Value::new(false),
+        fade: Value::new(0.6),
+        width: Value::new(40.),
+        rows: ListValue::new((0..30).map(|_| random_row(r))),
+        selection: Selection::new(),
+        typed: Value::default(),
+        popup: Value::new(false),
+    })
+}
+/// Some random input and changes of values.
+fn change(view: &Entity<Panel>, old: &mut Window, r: &mut u32, step: u64) {
+    match below(r, 8) {
+        0 => view.read(|v| v.popup.update(|open| *open = !*open)),
+        1 => {
+            old.text_committed(TEXTS[below(r, 6) as usize]);
+        }
+        2 => {
+            old.composition_changed("ab", 1);
+        }
+        3 => old.set_time(Duration::from_millis(step * 170)),
+        n => {
+            let keys = [Key::Tab, Key::Left, Key::Backspace, Key::Home];
+            old.key_pressed(keys[n as usize - 4]);
+        }
+    }
+    for _ in 0..=below(r, 3) {
+        view.read(|v| {
+            let count = v.rows.len() as u32;
+            let at = below(r, count) as usize;
+            match below(r, 9) {
+                0 => v.title.set(format!("Title {}", below(r, 5000))),
+                1 => v.open.update(|open| *open = !*open),
+                2 => v.fade.set(below(r, 100) as f32 / 100.),
+                3 => v.width.set(below(r, 200) as f32 / 1.7),
+                4 => drop(v.rows.insert(at, random_row(r))),
+                5 if count > 5 => drop(v.rows.remove(at)),
+                6 => v
+                    .selection
+                    .select(v.rows.get(at).map(|row| rxui_slice::Row::id(&row))),
+                _ => {
+                    let name = TEXTS[below(r, 6) as usize];
+                    let text = format!("{name}{}", below(r, 900));
+                    v.rows.get(at).unwrap().set(text);
+                }
+            }
+        });
+    }
+    old.pointer_moved([below(r, 360) as f32, 200.]);
+    old.wheel([0., below(r, 200) as f32 - 90.]);
+}
+
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn a_changed_window_has_the_pixels_of_a_new_one() {
@@ -154,66 +220,11 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
         let physical = SIZE.map(|v| (v * scale) as u32);
         let mut random = 77 + scale.to_bits();
         let r = &mut random;
-        let names = [
-            "Voltage",
-            "AVA To",
-            "سلام",
-            "a long name that is cut",
-            "x",
-            "",
-        ];
-        let row = |r: &mut u32| Value::new(names[below(r, 6) as usize].to_owned());
-        let view = Entity::new(Panel {
-            title: Value::new("Title".into()),
-            open: Value::new(false),
-            fade: Value::new(0.6),
-            width: Value::new(40.),
-            rows: ListValue::new((0..30).map(|_| row(r))),
-            selection: Selection::new(),
-            typed: Value::default(),
-            popup: Value::new(false),
-        });
+        let view = random_panel(r);
         let (mut old, mut text, mut old_screens) =
             (window(&view, scale), engine(), screens(physical));
         for step in 0..60 {
-            match below(r, 8) {
-                0 => view.read(|v| v.popup.update(|open| *open = !*open)),
-                1 => {
-                    old.text_committed(names[below(r, 6) as usize]);
-                }
-                2 => {
-                    old.composition_changed("ab", 1);
-                }
-                3 => old.set_time(Duration::from_millis(step * 170)),
-                n => {
-                    let keys = [Key::Tab, Key::Left, Key::Backspace, Key::Home];
-                    old.key_pressed(keys[n as usize - 4]);
-                }
-            }
-            for _ in 0..=below(r, 3) {
-                view.read(|v| {
-                    let count = v.rows.len() as u32;
-                    let at = below(r, count) as usize;
-                    match below(r, 9) {
-                        0 => v.title.set(format!("Title {}", below(r, 5000))),
-                        1 => v.open.update(|open| *open = !*open),
-                        2 => v.fade.set(below(r, 100) as f32 / 100.),
-                        3 => v.width.set(below(r, 200) as f32 / 1.7),
-                        4 => drop(v.rows.insert(at, row(r))),
-                        5 if count > 5 => drop(v.rows.remove(at)),
-                        6 => v
-                            .selection
-                            .select(v.rows.get(at).map(|row| rxui_slice::Row::id(&row))),
-                        _ => {
-                            let name = names[below(r, 6) as usize];
-                            let text = format!("{name}{}", below(r, 900));
-                            v.rows.get(at).unwrap().set(text);
-                        }
-                    }
-                });
-            }
-            old.pointer_moved([below(r, 360) as f32, 200.]);
-            old.wheel([0., below(r, 200) as f32 - 90.]);
+            change(&view, &mut old, r, step);
             show(&mut old, &mut text, &mut old_screens);
             if step % 20 == 15 {
                 // As after a frame that failed: a new backend gets everything again from the same engine.
@@ -243,19 +254,89 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
     }
 }
 
+/// Each frame changes one of up to three targets. It has to look as if it was drawn completely.
+#[test]
+fn a_frame_of_the_cpu_draws_all_that_changed() {
+    for (scale, targets, seed) in [(1., 1, 3), (1.5, 2, 5), (2., 3, 7), (1., 3, 11)] {
+        let size = SIZE.map(|v| (v * scale) as u32);
+        let mut random = 1234 + seed;
+        let r = &mut random;
+        let view = random_panel(r);
+        let (mut window, mut text) = (window(&view, scale), engine());
+        let mut cpu = Cpu::new();
+        cpu.set_video(VideoId(1), &Plain::new([64, 32], [120, 90, 160]).nv12())
+            .unwrap();
+        let mut scene = CpuScene::default();
+        let stride = size[0] as usize * 4;
+        let mut all = vec![vec![0u32; stride / 4 * size[1] as usize]; targets];
+        for step in 0..150 {
+            if step % 3 == 0 {
+                change(&view, &mut window, r, step);
+            } else {
+                window.wheel([0., below(r, 60) as f32 - 25.]);
+            }
+            window.frame(&mut text);
+            cpu.set_glyphs(text.texture_size(), &text.take_uploads())
+                .unwrap();
+            all.rotate_right(1);
+            let (target, others) = all.split_at_mut(1);
+            let frame = window.scene();
+            let target = CpuTarget {
+                pixels: bytemuck::cast_slice_mut(&mut target[0]),
+                stride,
+                format: Format::Bgra,
+                age: if step < targets as u64 { 0 } else { targets },
+                newest: others.first().map(|o| bytemuck::cast_slice(o)),
+            };
+            let before = target.newest.map(<[u8]>::to_vec);
+            cpu.draw(&mut scene, &frame, target).unwrap();
+            let damage = scene.damage();
+            // The same scene in a target of unknown content.
+            let mut full = vec![0u32; all[0].len()];
+            let again = Frame {
+                writes: &[],
+                data: &[],
+                spaces: None,
+                colors: None,
+                ..frame
+            };
+            let target = CpuTarget {
+                pixels: bytemuck::cast_slice_mut(&mut full),
+                stride,
+                format: Format::Bgra,
+                age: 0,
+                newest: None,
+            };
+            let mut copy = scene.clone();
+            cpu.draw(&mut copy, &again, target).unwrap();
+            assert!(copy.damage().is_empty());
+            for (i, (found, full)) in all[0].iter().zip(&full).enumerate() {
+                let at = [i % size[0] as usize, i / size[0] as usize];
+                assert_eq!(found, full, "step {step} at {at:?}, scale {scale}");
+                // All that differs from the frame before is in the damage.
+                if let Some(before) = &before
+                    && step > 0
+                    && before[i * 4..i * 4 + 4] != found.to_ne_bytes()
+                {
+                    let at = at.map(|v| v as i32);
+                    let is_inside = damage.iter().any(|a| {
+                        let [l, t, r, b] = a.0;
+                        (l..r).contains(&at[0]) && (t..b).contains(&at[1])
+                    });
+                    assert!(is_inside, "step {step}: {at:?} is not in {damage:?}");
+                }
+            }
+        }
+    }
+}
+
 /// Several windows with one engine and one backend.
-#[cfg(any(target_os = "macos", feature = "hal"))]
 mod shared {
     use super::*;
-    use crate::Offscreen;
-    #[cfg(feature = "hal")]
-    use rxui_slice::hal::HalTexture;
+    use crate::{CpuPicture, Offscreen};
     #[cfg(target_os = "macos")]
     use rxui_slice::metal::OffscreenTexture;
-    use rxui_slice::{
-        scene::Backend,
-        text::{Fit, TextStyle},
-    };
+    use rxui_slice::text::{Fit, TextStyle};
 
     struct Shown<T: Offscreen> {
         window: Window,
@@ -306,11 +387,9 @@ mod shared {
     fn windows_share_an_engine_and_its_textures_on_metal() {
         windows_share_an_engine_and_its_textures::<OffscreenTexture>();
     }
-    #[cfg(feature = "hal")]
     #[test]
-    #[ignore = "requires a native GPU; run with -- --ignored"]
-    fn windows_share_an_engine_and_its_textures_on_wgpu_hal() {
-        windows_share_an_engine_and_its_textures::<HalTexture>();
+    fn windows_share_an_engine_and_its_textures_on_the_cpu() {
+        windows_share_an_engine_and_its_textures::<CpuPicture>();
     }
     fn windows_share_an_engine_and_its_textures<T: Offscreen>() {
         let views = [panel("Voltage"), panel("Current")];
@@ -369,11 +448,9 @@ mod shared {
     fn a_new_backend_restores_all_windows_on_metal() {
         a_new_backend_restores_all_windows::<OffscreenTexture>();
     }
-    #[cfg(feature = "hal")]
     #[test]
-    #[ignore = "requires a native GPU; run with -- --ignored"]
-    fn a_new_backend_restores_all_windows_on_wgpu_hal() {
-        a_new_backend_restores_all_windows::<HalTexture>();
+    fn a_new_backend_restores_all_windows_on_the_cpu() {
+        a_new_backend_restores_all_windows::<CpuPicture>();
     }
     fn a_new_backend_restores_all_windows<T: Offscreen>() {
         let view = panel("Voltage");

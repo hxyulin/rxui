@@ -13,50 +13,29 @@
 //! `whole_frame start` measures the time until the first frame has ended. `shared/gpu.rs` and
 //! `shared/usage.rs` have variables that choose the GPU, the backends and the font.
 
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "shared/controls.rs"]
 mod controls;
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "shared/dashboard.rs"]
 mod dashboard;
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "shared/gpu.rs"]
 mod gpu;
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "shared/usage.rs"]
 mod usage;
 
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     measure::main();
 }
-#[cfg(not(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    println!("this example needs macOS or Linux, and the feature `wgpu` or `hal`");
+    println!("this example needs macOS or Linux");
 }
 
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux"),
-    any(feature = "hal", feature = "wgpu")
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod measure {
     use super::{
         controls::{Filtered, combobox},
@@ -164,24 +143,43 @@ mod measure {
             });
     }
 
-    /// Medians of one kind of frame.
+    /// Medians of one kind of frame, if nothing else is said.
     #[derive(Default)]
     struct Result {
         core: f64,
         draw: f64,
         wait: f64,
         whole: f64,
-        /// Microseconds of the calling thread before it waits.
-        time: f64,
+        /// Microseconds of the calling thread before it waits: the median, and what 95% of the
+        /// frames need at most.
+        time: [f64; 2],
+        /// The same until the frame has ended.
+        end: [f64; 2],
         /// Microseconds of CPU time on all threads and in the kernel, for the whole frame.
         cpu: f64,
         /// Main memory, and memory of the GPU if it is apart.
         memory: [f64; 2],
         counts: FrameCounts,
     }
-    fn median(mut all: Vec<f64>) -> f64 {
-        all.sort_unstable_by(f64::total_cmp);
-        all[all.len() / 2]
+    impl Result {
+        /// From millions of instructions of the four parts, and the times.
+        fn new(parts: [Vec<f64>; 7], counts: FrameCounts) -> Self {
+            let [core, draw, wait, whole, time, end, cpu] = parts.map(|mut all| {
+                all.sort_unstable_by(f64::total_cmp);
+                [all[all.len() / 2], all[all.len() * 95 / 100]]
+            });
+            Self {
+                core: core[0],
+                draw: draw[0],
+                wait: wait[0],
+                whole: whole[0],
+                time,
+                end,
+                cpu: cpu[0],
+                memory: usage::memory().map(|v| v as f64 / 1e6),
+                counts,
+            }
+        }
     }
 
     /// Changes values, or tells the window about keys.
@@ -199,13 +197,13 @@ mod measure {
             gpu.set_video(picture);
         }
         let frames = std::env::var("RXUI_SLICE_FRAMES").map_or(frames, |v| v.parse().unwrap());
-        let mut parts: [Vec<f64>; 6] = Default::default();
+        let mut parts: [Vec<f64>; 7] = Default::default();
         let mut counts = FrameCounts::default();
         let mut draws = Vec::new();
         for index in 0..WARM + frames {
             // Making new texts is the work of the application.
             let change = change(index);
-            let time = Instant::now();
+            let begin = Instant::now();
             let cpu = cpu_time();
             let start = instructions();
             if let Some((picture, true)) = video {
@@ -231,30 +229,22 @@ mod measure {
                 ..frame
             });
             let drawn = instructions();
-            let time = time.elapsed().as_secs_f64() * 1e6;
+            let time = begin.elapsed().as_secs_f64() * 1e6;
             gpu.wait();
             let end = instructions();
+            let whole = begin.elapsed().as_secs_f64() * 1e6;
             let cpu = cpu_time() - cpu;
             if index >= WARM {
                 let spent = [core - uploaded, drawn - core, end - drawn, end - start];
                 for (all, spent) in parts.iter_mut().zip(spent) {
                     all.push(spent as f64 / 1e6);
                 }
-                parts[4].push(time);
-                parts[5].push(cpu);
+                for (all, time) in parts[4..].iter_mut().zip([time, whole, cpu]) {
+                    all.push(time);
+                }
             }
         }
-        let [core, draw, wait, whole, time, cpu] = parts.map(median);
-        Result {
-            core,
-            draw,
-            wait,
-            whole,
-            time,
-            cpu,
-            memory: usage::memory().map(|v| v as f64 / 1e6),
-            counts,
-        }
+        Result::new(parts, counts)
     }
 
     fn labels(backend: &str, count: usize, changed: usize, resize: bool) -> Result {
@@ -421,11 +411,11 @@ mod measure {
     fn create(backend: &str) -> Result {
         let mut gpu = Gpu::new(backend, SCREEN.map(|v| v as u32));
         let mut engine = engine();
-        let mut all: [Vec<f64>; 6] = Default::default();
+        let mut all: [Vec<f64>; 7] = Default::default();
         let mut counts = FrameCounts::default();
         for index in 0..30 {
             let view = Entity::new(Dashboard::new(200));
-            let time = Instant::now();
+            let begin = Instant::now();
             let cpu = cpu_time();
             let start = instructions();
             let mut window = Window::new(&view, SCREEN, 1.);
@@ -433,9 +423,10 @@ mod measure {
             let core = instructions();
             gpu.draw(&window.scene());
             let drawn = instructions();
-            let time = time.elapsed().as_secs_f64() * 1e6;
+            let time = begin.elapsed().as_secs_f64() * 1e6;
             gpu.wait();
             let end = instructions();
+            let whole = begin.elapsed().as_secs_f64() * 1e6;
             let cpu = cpu_time() - cpu;
             let spent = [core - start, drawn - core, end - drawn, end - start];
             if index == 0 {
@@ -449,24 +440,92 @@ mod measure {
             for (all, spent) in all.iter_mut().zip(spent) {
                 all.push(spent as f64 / 1e6);
             }
-            all[4].push(time);
-            all[5].push(cpu);
+            for (all, time) in all[4..].iter_mut().zip([time, whole, cpu]) {
+                all.push(time);
+            }
         }
-        let [core, draw, wait, whole, time, cpu] = all.map(median);
-        Result {
-            core,
-            draw,
-            wait,
-            whole,
-            time,
-            cpu,
-            memory: usage::memory().map(|v| v as f64 / 1e6),
-            counts,
+        Result::new(all, counts)
+    }
+
+    /// The dashboard with shadows, in a window that can fade.
+    struct Faded {
+        content: Entity<Dashboard>,
+        opacity: Value<f32>,
+    }
+    impl View for Faded {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.stack().opacity(&self.opacity).show(|ui| {
+                ui.view(&self.content);
+            });
         }
+    }
+    #[derive(Clone, Copy)]
+    enum Whole {
+        /// The number of a card changes.
+        Number,
+        /// The background changes, so all pixels are drawn.
+        Everything,
+        /// The opacity of all elements changes.
+        Opacity,
+    }
+    /// The dashboard with shadows in a window with a size in pixels.
+    fn large(backend: &str, size: [u32; 2], scale: f32, change: Whole) -> Result {
+        let mut content = Dashboard::new(200);
+        content.shadow = 10.;
+        let number = content.cards[2].number.clone();
+        let opacity = Value::new(1.);
+        let view = Entity::new(Faded {
+            content: Entity::new(content),
+            opacity: opacity.clone(),
+        });
+        let mut window = Window::new(&view, size.map(|v| v as f32 / scale), scale);
+        let mut gpu = Gpu::new(backend, size);
+        run(&mut gpu, &mut window, &mut engine(), 120, None, |t| {
+            let (number, opacity) = (number.clone(), opacity.clone());
+            Box::new(move |window| match change {
+                Whole::Number => number.set(100. + t as f64 * 1.7),
+                Whole::Everything => {
+                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                }
+                Whole::Opacity => opacity.set(0.3 + (t % 60) as f32 / 100.),
+            })
+        })
+    }
+    /// A list of texts that fills a window of 2200x1040 pixels.
+    struct Log(ListValue<usize>);
+    impl View for Log {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.list(&self.0, 20., |ui| {
+                ui.row().gap(20.).show(|ui| {
+                    for (width, more) in [(150., 3), (250., 77), (250., 7919), (250., 104_729)] {
+                        ui.text(move |_, row, out| {
+                            out.push("entry with number ")?;
+                            out.number((**row * more) as f64, 0)
+                        })
+                        .width(width);
+                    }
+                });
+            });
+        }
+    }
+    /// A step of zero draws everything instead.
+    fn scroll(backend: &str, step: f32) -> Result {
+        let view = Entity::new(Log(ListValue::new(0..10_000)));
+        let mut window = Window::new(&view, [1100., 520.], 2.);
+        let mut gpu = Gpu::new(backend, [2200, 1040]);
+        run(&mut gpu, &mut window, &mut engine(), 400, None, |t| {
+            Box::new(move |window| {
+                if step == 0. {
+                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                }
+                window.pointer_moved([500., 200.]);
+                window.wheel([0., step]);
+            })
+        })
     }
 
     type Case = (&'static str, Option<f64>, fn(&str) -> Result);
-    const CASES: [Case; 21] = [
+    const CASES: [Case; 33] = [
         ("400 labels, none changes", None, |b| {
             labels(b, 400, 0, false)
         }),
@@ -510,6 +569,34 @@ mod measure {
         ("dashboard, one number", None, |b| dashboard(b, false)),
         ("dashboard, the line chart", None, |b| dashboard(b, true)),
         ("dashboard, creation", None, create),
+        ("list, scrolls by 8 pixels", None, |b| scroll(b, 4.)),
+        ("list, scrolls by 15 pixels", None, |b| scroll(b, 7.5)),
+        ("list, scrolls by 200 pixels", None, |b| scroll(b, 100.)),
+        ("list, full redraw 2200x1040", None, |b| scroll(b, 0.)),
+        ("shadows 2880x1920, one number", None, |b| {
+            large(b, [2880, 1920], 2., Whole::Number)
+        }),
+        ("full redraw 1100x520", None, |b| {
+            large(b, [1100, 520], 1., Whole::Everything)
+        }),
+        ("full redraw 1920x1080", None, |b| {
+            large(b, [1920, 1080], 1., Whole::Everything)
+        }),
+        ("full redraw 3024x1964 at 2", None, |b| {
+            large(b, [3024, 1964], 2., Whole::Everything)
+        }),
+        ("full redraw 3840x2160 at 2", None, |b| {
+            large(b, [3840, 2160], 2., Whole::Everything)
+        }),
+        ("opacity 1920x1080", None, |b| {
+            large(b, [1920, 1080], 1., Whole::Opacity)
+        }),
+        ("opacity 3024x1964 at 2", None, |b| {
+            large(b, [3024, 1964], 2., Whole::Opacity)
+        }),
+        ("opacity 3840x2160 at 2", None, |b| {
+            large(b, [3840, 2160], 2., Whole::Opacity)
+        }),
     ];
 
     fn run_child(case: &str, backend: &str) {
@@ -558,13 +645,17 @@ mod measure {
                 None => "-".to_owned(),
             };
             println!(
-                "{:30} {backend:6} {:7.3} {:7.3} {:7.3} {:8.3} {ok:>8} {:6.0} {:6.0} {:6.0} {:6.0}   {:?}",
+                "{:30} {backend:6} {:7.3} {:7.3} {:7.3} {:8.3} {ok:>8} {:6.0} {:6.0} {:6.0} {:6.0} \
+                 {:6.0} {:6.0} {:6.0}   {:?}",
                 CASES[index].0,
                 r.core,
                 r.draw,
                 r.wait,
                 r.whole,
-                r.time,
+                r.time[0],
+                r.time[1],
+                r.end[0],
+                r.end[1],
                 r.cpu,
                 r.memory[0],
                 r.memory[1],
@@ -580,9 +671,23 @@ mod measure {
         }
         println!(
             "medians per frame: millions of instructions ({COUNTED}), microseconds before \
-             waiting and of all CPU time, MB of the process and of the GPU\n\
-             {:30} {:6} {:>7} {:>7} {:>7} {:>8} {:>8} {:>6} {:>6} {:>6} {:>6}",
-            "", "", "core", "draw", "wait", "whole", "target", "time", "cpu", "memory", "gpu"
+             waiting and until the end, each with that of 95% of the frames, and of all CPU \
+             time, MB of the process and of the GPU\n\
+             {:30} {:6} {:>7} {:>7} {:>7} {:>8} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
+            "",
+            "",
+            "core",
+            "draw",
+            "wait",
+            "whole",
+            "target",
+            "time",
+            "95%",
+            "end",
+            "95%",
+            "cpu",
+            "memory",
+            "gpu"
         );
         for index in 0..CASES.len() {
             for backend in Gpu::names() {

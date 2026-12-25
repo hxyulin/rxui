@@ -6,9 +6,7 @@ use crate::{
     scene::{
         Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
     },
-    webgpu_common::{
-        Uniforms, VideoDraw, clear_color, frame_is_valid, glyphs_are_valid, picture_is_valid,
-    },
+    valid::{frame_is_valid, glyphs_are_valid, picture_is_valid},
 };
 use rustc_hash::FxHashMap;
 use std::{
@@ -54,6 +52,24 @@ impl std::fmt::Display for WebGpuError {
 }
 impl std::error::Error for WebGpuError {}
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    size: [f32; 2],
+    scale: f32,
+    texture: f32,
+    spaces: u32,
+    colors: u32,
+    padding: [u32; 2],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct VideoDraw {
+    rect: [f32; 4],
+    size: [f32; 2],
+    space: u32,
+    padding: u32,
+}
 const VIDEO_DRAW: u64 = size_of::<VideoDraw>() as u64;
 
 #[derive(Debug)]
@@ -629,6 +645,18 @@ impl Backend for WebGpu {
     }
 }
 
+/// The background as premultiplied linear light.
+fn clear_color(background: [f32; 4]) -> [f64; 4] {
+    let [r, g, b, a] = background.map(f64::from);
+    let light = |v: f64| {
+        a * if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [light(r), light(g), light(b), a]
+}
 /// Keeps the first error, but the loss of the device replaces any other.
 fn report(reports: &Reports, error: WebGpuError) {
     let mut last = reports.error.lock().expect("lock poisoned");
