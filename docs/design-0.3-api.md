@@ -266,6 +266,7 @@ For labels, texts, buttons and inputs.
 | `selectable()` | | The user can select and copy. Also on a container |
 | `bind_text(\|this, out\| ..)` | | For a button: a text that you write |
 | `placeholder("..")`, `password()` | | For an input |
+| `selected_range(&value)` | | For an input: reads and sets the selection, as a `Value<Range<usize>>` in bytes |
 | `leading_icon(icon)`, `trailing_icon(icon)`, `icon_size(n)` | Yes | For labels and buttons |
 
 Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospace()`, and `out.link(id)` with
@@ -294,7 +295,7 @@ Several styles in one text: `out.bold().push(..)`, `out.color(c)`, `out.monospac
 | `theme::SURFACE`, `theme::TEXT_MUTED`, `theme::SUCCESS`, … | Colors of the theme. They follow light and dark |
 | `theme::ROW_HEIGHT`, `theme::CAPTION`, … | Sizes of the theme. They follow the density |
 | `Theme::light()`, `Theme::dark()`, `.with_color(name, color)`, `.with_size(..)`, `.with_own_colors([..])` | Own themes. `theme::own_color(0)` is the first own color |
-| `cx.set_theme_mode(ThemeMode::Dark)`, `cx.set_density(Density::Compact)` | From a listener |
+| `cx.set_theme_mode(ThemeMode::Dark)`, `cx.set_density(Density::Compact)` | From a listener. The modes are `System`, `Light`, `Dark` and `HighContrast` |
 
 [Style](design-0.3-style.md) has the full lists.
 
@@ -308,7 +309,7 @@ Each listener gets `this` first and `cx` last. In a row, `row` comes second: `|t
 | `on_double_click` | `\|this, cx\|` | |
 | `on_context_menu` | `\|this, e: &PointerEvent, cx\|` | The second button, or the key for it |
 | `on_pointer_down`, `on_pointer_move`, `on_pointer_up` | `\|this, e: &PointerEvent, cx\|` | `position`, `local` (in the element), `drag`, `button`, `target` (in a canvas) |
-| `on_wheel` | `\|this, e: &WheelEvent, cx\|` | `position`, `delta` |
+| `on_wheel` | `\|this, e: &WheelEvent, cx\|` | `position`, `delta`, `phase` |
 | `on_hover` | `\|this, is_over: bool, cx\|` | The pointer comes or goes |
 | `on_focus` | `\|this, is_focused: bool, cx\|` | The focus comes or goes |
 | `on_key` | `\|this, e: &KeyEvent, cx\|` | A key, with `key`, `modifiers`, `is_repeat` |
@@ -427,7 +428,7 @@ A removed row does not stay selected.
 | `cx.reveal_row(&list_ref, row_id)` | The same for a row that may have no elements |
 | `.scroll_handle(&self.log)` with a `ScrollHandle` | `offset()`, `area_size()`, `content_size()`, `set_offset(at)`, `scroll_to_end()`, `is_at_end()` |
 | `.axes(ScrollAxes::Both)`, `.bars(ScrollBars::Always)`, `.stay_at_end(true)` | |
-| `RowHeight::by(\|x\| ..)`, `RowHeight::measured(40.)` | In place of the row height |
+| `RowHeight::by(\|x\| ..)`, `RowHeight::measured(40.)` | In place of the row height. Both also take sizes of the theme, such as `theme::ROW_HEIGHT` |
 | `LazyList::new(source)` with a `RowSource` | Rows that are not in memory. `.update(..)` tells that they changed |
 
 ## Controls
@@ -631,6 +632,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 | `clipboard()`, `copy(text)`, `file_dialog()`, `choose_files(paths)`, `drop_files(paths, x)`, `choose_menu(title)`, `set_system(state)` | The system, without a real one |
 | `request_close()`, `request_quit()`, `has_quit()` | |
 | `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it |
+| `scroll_in(x, phase, delta)` | A step of a touchpad gesture |
 
 A string finds visible text, and only the text itself. An input, an icon button and all else with a name for
 screen readers need the role too: `t.click((Role::TextInput, "Search"))`, `t.click((Role::Button, "More"))`.

@@ -410,6 +410,7 @@ impl Window {
     /// The title, if it changed since the last call. Assistive technology gets it too.
     pub(crate) fn take_title(&mut self) -> Option<String> {
         let title = self.native.new_title.take()?;
+        #[cfg(feature = "accessibility")]
         self.name_accessibility(&title);
         Some(title)
     }

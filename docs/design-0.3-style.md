@@ -125,8 +125,9 @@ A NaN is not equal to itself, so styles are compared by their bytes.
 A random test changes the theme, the density, texts, rows and popups. After each step it compares every place and
 glyph with those of a new window.
 
-**Numbers that do not follow the density:** those that code calculates, such as `RowHeight::by`. Read
-`ui.theme()` there.
+**Numbers that do not follow the density:** those that code calculates. Read `ui.theme()` there.
+`RowHeight::by` runs again for all rows when the sizes of the theme change, and it can return a name such as
+`theme::ROW_HEIGHT`. See [rows of different heights](design-0.3-interaction.md#rows-of-different-heights).
 
 ### What it costs
 
@@ -177,7 +178,7 @@ App::new()
     .density(Density::Compact);
 
 // In a listener:
-cx.set_theme_mode(ThemeMode::Dark);          // or System, Light
+cx.set_theme_mode(ThemeMode::Dark);          // or System, Light, HighContrast
 cx.set_density(Density::Balanced);
 cx.set_themes(themes);
 
@@ -191,7 +192,10 @@ RXUI does not ask.
 
 `Themes::default()` has the three presets of 0.2. `Theme::generate(seed)` makes a theme from an accent
 color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values. RXUI does not follow the accent
-color of the system. The title bar follows the system too, also when the application chose a theme.
+color of the system.
+
+**The title bar** is light or dark as the theme of its window. In the mode `System` on macOS, it follows the
+system. On Wayland, a desktop that draws title bars itself, such as KDE, chooses their colors.
 
 Code that needs a value reads `ui.theme()`: `ui.theme().is_dark()`, `ui.theme().color(theme::TEXT)`,
 `ui.theme().size(theme::ROW_HEIGHT)`. A part or a canvas that reads it runs again with a new theme.
@@ -221,8 +225,9 @@ A button has the look of the theme by default, with colors for the pointer, a pr
 one. `primary` is for the most important button, `quiet` has no box, and `danger` is for what destroys something.
 An application that sets a color replaces only that color.
 
-Something disabled gets an opacity of 0.4, in all themes. In the light theme it is paler than in 0.2. A disabled
-`primary` button in high contrast is hard to read.
+Something disabled gets an opacity of 0.4, in all themes. In the light theme it is paler than in 0.2. That is
+hard to read on a disabled `primary` button if a dark theme has dark text on its accent color, as in high
+contrast. There, the button has the colors `ACCENT_SUBTLE` and `FOCUS`: bright text on a dark box.
 
 ## Icons
 
@@ -271,7 +276,8 @@ ui.label("Score").font_family(BRAND);                    // const BRAND: FontFam
 ```
 
 - The families of the system are the default. The first `.font(...)` turns the installed fonts off, as in
-  0.2. `.system_fonts(true)` turns them on again.
+  0.2. `.system_fonts(true)` turns them on again. This is on purpose: otherwise text without a family would have
+  the font of the system, and not the one that the application added.
 - An installed family is found by the name of its file. All installed fonts are only read for the first text
   with a character, a weight or a slope that the fonts so far lack. So they cost nothing before that. The
   text looks the same as if all fonts had been read at the start.

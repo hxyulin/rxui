@@ -139,8 +139,8 @@ assert!(t.wishes().wants_pointer_lock);
 t.window_event(WindowEvent::Lock(PointerLock::Locked));
 ```
 
-`Wishes` has `wants_pointer_lock`, `wants_focus`, `is_fullscreen`, `is_cursor_hidden`, the title and the shape of
-the pointer.
+`Wishes` has `wants_pointer_lock`, `wants_focus`, `is_fullscreen`, `is_cursor_hidden`, the title, the shape of
+the pointer, and `color_scheme`, which is the look of the title bar.
 
 ## What was tested
 
