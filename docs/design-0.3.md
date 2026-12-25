@@ -409,7 +409,10 @@ mouse and keyboard with little delay. It needs these things from the core:
   entry in the scene. Text is drawn at its final size, so a new scale also writes the glyphs, but it
   runs no view and no layout. Today each size and font size is
   multiplied by hand, and a new window size evaluates and lays out everything.
-- **Short delay.** A new video frame is drawn at once, with all other changes that wait.
+- **Short delay.** A new video frame is drawn at once, with all other changes that wait. On macOS,
+  the display link of the view paces the frames, and not `CAMetalDisplayLink`, which plans each frame
+  of a window 41.5 ms ahead. From an input to the screen it takes 28 to 29 ms at 120 Hz, against 47
+  ms with `CAMetalDisplayLink` and 25 to 28 ms in 0.2.
 - **A UI thread that never waits.** The UI thread reads input, lays out and writes the scene. It
   starts a frame only when a scene buffer and a window image are free, and otherwise does it at the
   next signal. So it never blocks for the GPU or the screen. A thread of its own for drawing is not

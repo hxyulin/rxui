@@ -201,7 +201,7 @@ impl Host {
                 presented: Arc::default(),
                 failure: None,
                 proxy: event_loop.create_proxy(),
-                pacing: Pacing::MetalLink,
+                pacing: Pacing::ViewLinkLate,
                 next_start: None,
             },
             event_loop,
