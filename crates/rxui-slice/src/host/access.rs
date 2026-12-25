@@ -1,10 +1,18 @@
 //! Connects a window with the assistive technology of the system.
+#[cfg(target_os = "macos")]
+use super::system::notices::first_tree;
 use super::{Canvas, Message, Renderer};
 use accesskit_winit::{Adapter, Event, WindowEvent};
 use winit::{
     event_loop::{ActiveEventLoop, EventLoopProxy},
     window::Window,
 };
+
+/// Runs `replace`, which gives the adapter the first real tree.
+#[cfg(not(target_os = "macos"))]
+fn first_tree(_: &Window, replace: impl FnOnce()) {
+    replace();
+}
 
 impl From<Event> for Message {
     fn from(event: Event) -> Self {
@@ -38,7 +46,9 @@ impl Accessibility {
             WindowEvent::InitialTreeRequested => {
                 let title = native.title();
                 let adapter = &mut self.adapter;
-                adapter.update_if_active(|| window.start_accessibility(&title));
+                first_tree(native, || {
+                    adapter.update_if_active(|| window.start_accessibility(&title));
+                });
             }
             WindowEvent::ActionRequested(request) => {
                 window.accessibility_action(request);

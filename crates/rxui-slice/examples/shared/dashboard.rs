@@ -1,6 +1,6 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Justify, ListValue, Row, Selection, Ui, Value, View, scene::Paint};
+use rxui_slice::{Align, Justify, ListValue, Role, Row, Selection, Ui, Value, View, scene::Paint};
 
 const BACK: Paint = Paint::rgba(16, 18, 23, 255);
 const CARD: Paint = Paint::rgba(27, 30, 38, 255);
@@ -73,33 +73,47 @@ impl Dashboard {
     /// A chart whose line is made of upright boxes, each from one point to the next.
     fn chart(&self, ui: &mut Ui<'_, Self>, [width, height]: [f32; 2]) {
         let step = width / (POINTS - 1) as f32;
-        ui.stack().width(width).height(height).clip().show(|ui| {
-            for i in 0..5 {
-                ui.block()
-                    .height(1.)
-                    .offset([0., height * i as f32 / 4.])
-                    .background(LINE);
-            }
-            for i in 0..POINTS - 1 {
-                let ends = move |line: &Vec<f32>| {
-                    let [a, b] = [line[i], line[i + 1]].map(|v| (1. - v) * height);
-                    (a.min(b), (a - b).abs() + 2.)
-                };
-                ui.block()
-                    .width(step.max(2.))
-                    .bind_height(move |this| this.line.with(|line| ends(line).1))
-                    .bind_offset(move |this| [i as f32 * step, this.line.with(|line| ends(line).0)])
-                    .background(BLUE);
-            }
-            // Above the lines.
-            ui.label("requests per second")
-                .align_self(Align::End, Align::Start)
-                .margin(8.)
-                .paddings([6., 2., 6., 2.])
-                .radius(4.)
-                .background(Paint::rgba(16, 18, 23, 200))
-                .color(WEAK);
-        });
+        ui.stack()
+            .width(width)
+            .height(height)
+            .clip()
+            .accessibility_role(Role::Image)
+            .accessibility_label("requests per second")
+            .bind_accessibility_value(|this, out| {
+                let last = this.line.with(|line| line.last().copied());
+                out.number(f64::from(last.unwrap_or(0.)) * 100., 0)?;
+                out.push(" % of the most")
+            })
+            .show(|ui| {
+                for i in 0..5 {
+                    ui.block()
+                        .height(1.)
+                        .offset([0., height * i as f32 / 4.])
+                        .background(LINE);
+                }
+                for i in 0..POINTS - 1 {
+                    let ends = move |line: &Vec<f32>| {
+                        let [a, b] = [line[i], line[i + 1]].map(|v| (1. - v) * height);
+                        (a.min(b), (a - b).abs() + 2.)
+                    };
+                    ui.block()
+                        .width(step.max(2.))
+                        .bind_height(move |this| this.line.with(|line| ends(line).1))
+                        .bind_offset(move |this| {
+                            [i as f32 * step, this.line.with(|line| ends(line).0)]
+                        })
+                        .background(BLUE);
+                }
+                // Above the lines.
+                ui.label("requests per second")
+                    .accessibility_hidden(true)
+                    .align_self(Align::End, Align::Start)
+                    .margin(8.)
+                    .paddings([6., 2., 6., 2.])
+                    .radius(4.)
+                    .background(Paint::rgba(16, 18, 23, 200))
+                    .color(WEAK);
+            });
     }
     fn table(&self, ui: &mut Ui<'_, Self>) {
         ui.row().gap(12.).paddings([12., 4., 12., 4.]).show(|ui| {
@@ -144,49 +158,55 @@ impl Dashboard {
                         .width(80.)
                         .tabular();
                 });
-        });
+        })
+        .accessibility_label("Services");
     }
 }
 fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
-    ui.stack().fill_width().show(|ui| {
-        let color = if shadow > 0. { 140 } else { 0 };
-        ui.column()
-            .padding(12.)
-            .gap(6.)
-            .radius(8.)
-            .shadow(shadow, Paint::rgba(0, 0, 0, color))
-            .clip()
-            .border(1.)
-            .border_color(LINE)
-            .background(CARD)
-            .show(|ui| {
-                ui.label(card.name).color(WEAK);
-                let number = card.number.clone();
-                ui.text(move |_, out| out.number(number.get(), 1))
-                    .fill_width()
-                    .font_size(24.)
-                    .line_height(1.25)
-                    .weight(600)
-                    .tabular();
-                ui.row().gap(2.).height(32.).align(Align::End).show(|ui| {
-                    for i in 0..24 {
-                        ui.block()
-                            .fill_width()
-                            .height(card.bars.derive(move |bars| bars[i] * 32.))
-                            .radius(1.)
-                            .background(BLUE);
-                    }
+    ui.stack()
+        .fill_width()
+        .accessibility_label(card.name)
+        .show(|ui| {
+            let color = if shadow > 0. { 140 } else { 0 };
+            ui.column()
+                .padding(12.)
+                .gap(6.)
+                .radius(8.)
+                .shadow(shadow, Paint::rgba(0, 0, 0, color))
+                .clip()
+                .border(1.)
+                .border_color(LINE)
+                .background(CARD)
+                .show(|ui| {
+                    ui.label(card.name).color(WEAK);
+                    let number = card.number.clone();
+                    ui.text(move |_, out| out.number(number.get(), 1))
+                        .fill_width()
+                        .font_size(24.)
+                        .line_height(1.25)
+                        .weight(600)
+                        .tabular();
+                    let bars = ui.row().gap(2.).height(32.).align(Align::End);
+                    let bars = bars.accessibility_role(Role::Image);
+                    bars.accessibility_label("History").show(|ui| {
+                        for i in 0..24 {
+                            ui.block()
+                                .fill_width()
+                                .height(card.bars.derive(move |bars| bars[i] * 32.))
+                                .radius(1.)
+                                .background(BLUE);
+                        }
+                    });
                 });
-            });
-        // It lies on the corner of the card.
-        ui.label("live")
-            .align_self(Align::End, Align::Start)
-            .offset([6., -6.])
-            .paddings([6., 0., 6., 0.])
-            .radius(8.)
-            .font_size(11.)
-            .background(STATES[0].1);
-    });
+            // It lies on the corner of the card.
+            ui.label("live")
+                .align_self(Align::End, Align::Start)
+                .offset([6., -6.])
+                .paddings([6., 0., 6., 0.])
+                .radius(8.)
+                .font_size(11.)
+                .background(STATES[0].1);
+        });
 }
 impl View for Dashboard {
     fn build(&self, ui: &mut Ui<'_, Self>) {
@@ -196,6 +216,7 @@ impl View for Dashboard {
                 .padding(12.)
                 .gap(4.)
                 .background(CARD)
+                .accessibility_label("Sections")
                 .show(|ui| {
                     for i in 0..18 {
                         ui.row()
@@ -219,7 +240,8 @@ impl View for Dashboard {
                     ui.label("Overview")
                         .font_size(20.)
                         .line_height(1.4)
-                        .weight(700);
+                        .weight(700)
+                        .accessibility_role(Role::Heading);
                     ui.spacer();
                     for name in ["Refresh", "Share", "Export", "Range", "Filter", "Settings"] {
                         ui.button(name).background(CARD).radius(6.);
@@ -239,7 +261,8 @@ impl View for Dashboard {
                     .show(|ui| {
                         self.chart(ui, [1000., 180.]);
                     });
-                ui.row().gap(4.).show(|ui| {
+                let tabs = ui.row().gap(4.).accessibility_role(Role::TabList);
+                tabs.accessibility_label("Tables").show(|ui| {
                     for (i, name) in TABS.into_iter().enumerate() {
                         ui.stack()
                             .paddings([12., 4., 12., 4.])
@@ -248,6 +271,8 @@ impl View for Dashboard {
                                 true => BLUE,
                                 false => CARD,
                             })
+                            .accessibility_role(Role::Tab)
+                            .bind_accessibility_selected(move |this| this.tab.get() == i)
                             .on_click(move |this, _| this.tab.set(i))
                             .show(|ui| {
                                 ui.label(name);

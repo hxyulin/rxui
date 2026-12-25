@@ -85,7 +85,11 @@ impl Reader {
     fn outline(&self) -> String {
         let mut out = String::new();
         for node in self.all() {
-            write!(out, "{:?}", node.role()).unwrap();
+            match node.role() {
+                // On macOS, see `describe.rs`.
+                Native::DocSubtitle => out.push_str("Heading"),
+                role => write!(out, "{role:?}").unwrap(),
+            }
             let name = node.label().or_else(|| node.value());
             if let Some(name) = name {
                 write!(out, " {name:?}").unwrap();
@@ -1295,4 +1299,88 @@ fn rows_of_several_kinds_have_their_own_properties() {
     t.frame();
     t.compare_access("another kind");
     assert_eq!(t.reader().outline().matches("ListBoxOption").count(), 2);
+}
+
+/// A field without a label, a combobox, and controls that only show a sign.
+struct Unnamed {
+    texts: [Value<String>; 3],
+    has_label: Value<bool>,
+    open: Value<bool>,
+    rows: ListValue<u32>,
+}
+impl View for Unnamed {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().show(|ui| {
+            ui.part(|this, ui| {
+                if this.has_label.get() {
+                    ui.label("Search");
+                }
+            });
+            ui.text_input(&self.texts[0]).placeholder("Filter");
+        });
+        ui.column().show(|ui| {
+            ui.label("City");
+            ui.text_input(&self.texts[1]).placeholder("None");
+            ui.popup(&self.open, Place::default(), |this, ui| {
+                ui.list(&this.rows, 20., |ui| {
+                    ui.text(|_, n, out| write!(out, "{}", **n));
+                });
+            });
+        });
+        ui.block().width(5.).height(5.);
+        ui.text_input(&self.texts[2]);
+        ui.button("+").on_click(|_, _| {});
+        ui.row().accessibility_hidden(true).show(|ui| {
+            ui.button("-");
+        });
+    }
+}
+#[test]
+fn a_field_and_a_popup_have_a_name_without_work_of_the_application() {
+    let mut t = Test::new(Unnamed {
+        texts: Default::default(),
+        has_label: Value::new(false),
+        open: Value::new(true),
+        rows: ListValue::new([1]),
+    });
+    t.start();
+    let field = |t: &Test<Unnamed>| {
+        let all = t.reader().all();
+        let field = all.iter().find(|n| n.role() == Native::TextInput).unwrap();
+        (field.label(), field.placeholder().map(str::to_owned))
+    };
+    let texts = |a: &str, b: Option<&str>| (Some(a.to_owned()), b.map(str::to_owned));
+    // A screen reader would say the same text twice.
+    assert_eq!(field(&t), texts("Filter", None));
+    // The adapters do not look for the name of the combobox, which is itself a label.
+    let outline = t.reader().outline();
+    for expected in ["EditableComboBox", "Group", "List"] {
+        assert!(
+            outline.contains(&format!("{expected} \"City\"")),
+            "{outline}"
+        );
+    }
+    t.view.peek(|v| v.has_label.set(true));
+    t.frame();
+    assert_eq!(field(&t), texts("Search", Some("Filter")));
+    t.view.peek(|v| v.has_label.set(false));
+    t.frame();
+    assert_eq!(field(&t), texts("Filter", None));
+}
+#[test]
+fn test_ui_finds_what_has_no_name() {
+    let t = crate::TestUi::new(
+        Unnamed {
+            texts: Default::default(),
+            has_label: Value::new(false),
+            open: Value::new(true),
+            rows: ListValue::new([1]),
+        },
+        [400., 300.],
+    );
+    let found: Vec<_> = (t.unnamed().iter())
+        .map(|e| (e.role, e.name.clone()))
+        .collect();
+    let expected = [(Role::TextInput, ""), (Role::Button, "+")];
+    assert_eq!(found, expected.map(|(role, name)| (role, name.to_owned())));
 }

@@ -422,6 +422,46 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let all = self.visible().into_iter().map(|e| self.own_text(e));
         all.filter(|t| !t.is_empty()).map(str::to_owned).collect()
     }
+    /// Visible elements that assistive technology says without a name: what takes clicks or the
+    /// focus, lists, popups and pictures. A name without a letter or a digit, such as "+", counts
+    /// as none, because screen readers often leave it out.
+    ///
+    /// A test can check each page of an application with it:
+    ///
+    /// ```
+    /// # use rxui_slice::{TestUi, Ui, Value, View};
+    /// struct Search(Value<String>);
+    /// impl View for Search {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.label("Search");
+    ///         ui.text_input(&self.0);
+    ///         ui.button("×").accessibility_label("Clear");
+    ///     }
+    /// }
+    /// let t = TestUi::new(Search(Value::default()), [400., 300.]);
+    /// assert_eq!(t.unnamed(), []);
+    /// ```
+    pub fn unnamed(&self) -> Vec<TestElement> {
+        let tree = &self.window.tree;
+        let is_hidden = |e: u32| {
+            let around = tree.path(e).into_iter().map(|(e, _)| e);
+            around
+                .chain([e])
+                .any(|e| self.window.facts_now(e).is_hidden)
+        };
+        let mut all = self.visible();
+        all.retain(|e| {
+            let role = self.window.role(*e);
+            let is_named_kind = matches!(
+                role,
+                Role::List | Role::ListBox | Role::Table | Role::Tree | Role::Popup | Role::Dialog
+            ) || matches!(role, Role::Image | Role::Canvas | Role::Video);
+            (is_named_kind || self.window.can_click(*e) || tree.takes_focus(*e)) && !is_hidden(*e)
+        });
+        let all = all.into_iter().map(|e| self.describe(e));
+        all.filter(|e| !e.name.contains(char::is_alphanumeric))
+            .collect()
+    }
     /// The element with the keyboard focus, also if it is not visible.
     pub fn focused(&self) -> Option<TestElement> {
         self.window.focused().map(|e| self.describe(e))

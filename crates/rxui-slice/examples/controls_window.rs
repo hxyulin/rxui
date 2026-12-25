@@ -9,7 +9,7 @@
 //! changes with each frame, and its chart moves ten times a second. With `--list`, there is only
 //! one window with the list, which scrolls by 8 pixels with each frame. `--fullscreen` lets it
 //! cover the screen.
-use rxui_slice::{Entity, ListValue, Ui, Value, View, scene::Paint};
+use rxui_slice::Entity;
 
 #[path = "shared/backend.rs"]
 mod backend;
@@ -19,54 +19,12 @@ mod controls;
 mod dashboard;
 #[path = "shared/meter.rs"]
 mod meter;
+#[path = "shared/controls_page.rs"]
+mod page;
 #[path = "shared/samples.rs"]
 mod samples;
 #[path = "shared/usage.rs"]
 mod usage;
-
-struct Controls {
-    name: Value<String>,
-    port: Value<String>,
-    cities: ListValue<String>,
-    city: Value<String>,
-    count: Value<i32>,
-    filtered: Entity<controls::Filtered>,
-}
-impl View for Controls {
-    fn build(&self, ui: &mut Ui<'_, Self>) {
-        let line = Paint::rgba(70, 76, 90, 255);
-        ui.row().padding(16.).gap(24.).show(|ui| {
-            ui.column().width(260.).gap(10.).show(|ui| {
-                ui.label("Any text");
-                ui.text_input(&self.name)
-                    .padding(6.)
-                    .border(1.)
-                    .border_color(line);
-                ui.label("Up to four digits");
-                ui.text_input(&self.port)
-                    .padding(6.)
-                    .border(1.)
-                    .border_color(line)
-                    .on_change(|this, e, _| {
-                        let digits = e.value.chars().filter(char::is_ascii_digit);
-                        this.port.set(digits.take(4).collect());
-                    });
-                ui.label("Combobox");
-                let choose = ui.handler(|this, city, _| this.city.set(city));
-                controls::combobox(ui, "city", &self.cities, &self.city, choose);
-                ui.label(self.city.derive(|city| format!("Chosen: {city}")));
-                ui.label("Stepper of the view, and one with its own number");
-                let step = ui.handler(|this, n, _| this.count.set(n));
-                controls::stepper(ui, "outside", Some(&self.count), step);
-                let ignore = ui.handler(|_, _, _| ());
-                controls::stepper(ui, "own", None, ignore);
-            });
-            ui.stack().width(320.).show(|ui| {
-                ui.view(&self.filtered);
-            });
-        });
-    }
-}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
@@ -75,31 +33,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     meter::start();
     let seconds = value("--seconds").map(|s| s.parse()).transpose()?;
     let mut host = Host::new(usage::engine(), backend::graphics()?)?;
-    let cities = [
-        "Amsterdam",
-        "Berlin",
-        "Bern",
-        "Cairo",
-        "Dakar",
-        "Delhi",
-        "Hanoi",
-        "Kyoto",
-        "Lagos",
-        "Lima",
-        "London",
-        "Madrid",
-        "Mumbai",
-        "Nairobi",
-        "Oslo",
-        "Paris",
-        "Quito",
-        "Rome",
-        "Seoul",
-        "Tokyo",
-        "Vienna",
-        "Warsaw",
-        "Zürich",
-    ];
     let options = |title: &str, size| WindowOptions {
         title: title.into(),
         size,
@@ -122,15 +55,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         host.run()?;
         return Ok(run.map_or(Ok(()), |run| run.finish(value("--samples")))?);
     }
-    let controls = Controls {
-        name: Value::default(),
-        port: Value::new("8080".into()),
-        cities: ListValue::new(cities.map(str::to_owned)),
-        city: Value::new("Kyoto".into()),
-        count: Value::new(3),
-        filtered: Entity::new(controls::Filtered::new(10_000)),
-    };
-    host.open(options("Controls", [680., 460.]), &Entity::new(controls));
+    host.open(
+        options("Controls", [680., 460.]),
+        &Entity::new(page::Controls::new()),
+    );
     let dashboard = dashboard::Dashboard::new(40);
     let number = dashboard.cards[0].number.clone();
     let line = dashboard.line.clone();

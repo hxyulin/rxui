@@ -9,6 +9,7 @@
 mod fullscreen;
 mod hardware;
 mod layer;
+pub(super) mod notices;
 mod pacing;
 mod pasteboard;
 mod stage;

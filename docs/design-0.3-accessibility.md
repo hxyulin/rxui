@@ -63,11 +63,11 @@ The records are in a table beside the elements, so an element without one pays n
 | `label` | Label | Its text |
 | `button` | Button | Its text, and whether it is disabled |
 | Container with `on_click` | Button if it can have the focus, otherwise a group that can be pressed | The labels inside, but not those in something else that can be pressed |
-| `text_input` | Text input | The label before it, or before the container that it is the first in. Text, caret, selection and placeholder |
+| `text_input` | Text input | The label before it, or before the container that it is the first in. Without one, its placeholder. Text, caret, selection and placeholder |
 | `scroll` | Scroll area | Offset and range |
 | `list` | List, or list box if its rows have a selected state | Number of all rows |
 | Row of a `list` | List item, or option | The labels inside, and its position |
-| `popup` | Popup, which is a group on all platforms | The name of its anchor. The anchor says whether it is open, and can open and close it |
+| `popup` | Popup, which is a group on all platforms | The name of its anchor, which a list directly in it has too. The anchor says whether it is open, and can open and close it |
 | `dialog` | Dialog, which is modal | Its first label |
 | `canvas` with a property | Image, or canvas if it has items | What the application writes |
 | `video` with a property | Video | What the application writes |
@@ -306,10 +306,43 @@ assert_eq!(t.find((Role::ComboBox, "Unit")).value, "V");
 neither the feature `accessibility` nor a tree. A row that only arranges others is a
 `Role::Container`.
 
+A test can also ask what has no name:
+
+```rust,ignore
+assert_eq!(t.unnamed(), []);
+```
+
+This finds visible elements that take clicks or the focus, lists, popups and pictures. A name without a
+letter or a digit, such as "+", counts as none, because a screen reader can leave it out. So an application
+names icons, signs, lists and pictures itself. Fields and popups rarely need it.
+
+- **Rejected: a container for a field and its label.** The label before a field names it already.
+- **Rejected: a warning in debug builds.** It would only come while assistive technology is active, and a
+  developer rarely has that.
+
+## macOS
+
+The test `macos_accessibility` asks a hidden window as VoiceOver does, through the methods of
+`NSAccessibility`. It compares all visible texts of `controls_window` with what it gets: the text, the
+place, the order, and what is at the place. It needs `RXUI_TEST_NATIVE_WINDOW=1`, but neither VoiceOver nor
+a permission, and shows nothing. With `--print`, it prints the tree.
+
+The slice works around three things in the adapter of AccessKit:
+
+- A heading gets the role `Heading`, which the system does not know. It is `AXHeading`. So a heading goes
+  there as `DocSubtitle`, with its level as the number.
+- A scroll area gets the role for unknown elements. It goes there as `Section`, which is a group.
+- The first question gets an empty tree, because the real one needs the event loop. The adapter then
+  replaces it, but does not tell the system that the old element is gone. The host does this now.
+
+VoiceOver reads plain text with its own keys, Control+Option with an arrow. Tab only stops at controls. A
+group or a list is one stop, and Control+Option+Shift+Down goes inside.
+
 ## Limits
 
-- No screen reader was used. The tests read the tree with the consumer of AccessKit, and on Linux
-  through AT-SPI in a headless compositor. The macOS side is only compiled.
+- The tests read the tree with the consumer of AccessKit, on Linux through AT-SPI in a headless
+  compositor, and on macOS from a hidden window. A person used VoiceOver for a short time, before the
+  changes for macOS. No other screen reader was used.
 - On macOS, the number and the position of rows are missing until the adapter of AccessKit passes them
   on.
 - The adapters for macOS and Linux do not pass on whether something is expanded.

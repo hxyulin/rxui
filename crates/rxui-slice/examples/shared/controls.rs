@@ -25,15 +25,17 @@ pub fn stepper<V: 'static>(
         None => ui.keep(key, || Value::new(0)),
     };
     ui.row().gap(4.).align(Align::Center).show(|ui| {
-        for (text, by) in [("-", -1), ("+", 1)] {
+        for (text, name, by) in [("-", "Less", -1), ("+", "More", 1)] {
             let (value, changed) = (value.clone(), changed.clone());
-            ui.button(text).on_click(move |_, _| {
-                let new = value.get() + by;
-                if own {
-                    value.set(new);
-                }
-                changed.call(new);
-            });
+            ui.button(text)
+                .accessibility_label(name)
+                .on_click(move |_, _| {
+                    let new = value.get() + by;
+                    if own {
+                        value.set(new);
+                    }
+                    changed.call(new);
+                });
         }
         ui.label(value).tabular();
     });
@@ -219,7 +221,8 @@ impl View for Filtered {
                     .show(|ui| {
                         ui.text(|_, row, out| out.push(row)).fill_width();
                     });
-            });
+            })
+            .accessibility_label("Channels");
         });
     }
 }

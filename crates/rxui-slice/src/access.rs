@@ -147,6 +147,8 @@ pub(crate) struct Access {
     pub range: Option<[f64; 3]>,
     pub labelled_by: Option<ElementRef>,
     pub controls: Option<ElementRef>,
+    /// Whether one of the functions says the name.
+    pub is_named: bool,
     pub facts: Vec<(FactRun, Site)>,
     pub items: Option<ItemsRun>,
     pub change: Option<Rc<dyn Fn(f64)>>,
@@ -361,7 +363,8 @@ macro_rules! texts {
     ($($(#[$doc:meta])+ $name:ident $fact:ident;)*) => {$(
         $(#[$doc])+
         #[track_caller]
-        pub fn $name(self, text: impl IntoText) -> Self {
+        pub fn $name(mut self, text: impl IntoText) -> Self {
+            self.access().is_named |= matches!(Fact::$fact, Fact::Label);
             self.fact(text_fact(text, Fact::$fact))
         }
     )*};
@@ -392,6 +395,7 @@ impl<U: Surface, K: Placed> Element<'_, U, K> {
     }
     texts! {
         /// The name, for elements without a text that says it, such as a button with an icon.
+        /// [`TestUi::unnamed`](crate::TestUi::unnamed) finds what needs one.
         accessibility_label Label;
         /// Help beside the name.
         accessibility_description Description;
@@ -521,7 +525,11 @@ macro_rules! bindings {
             })*
             $($(#[$text_doc])+
             #[track_caller]
-            pub fn $text(self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Self {
+            pub fn $text(
+                mut self,
+                f: impl Fn(&V, &mut Out) -> fmt::Result + 'static,
+            ) -> Self {
+                self.access().is_named |= matches!(Fact::$fact, Fact::Label);
                 let entity = self.view().clone();
                 self.fact(FactRun::Shared(Rc::new(move |out| {
                     entity
@@ -562,9 +570,10 @@ macro_rules! bindings {
             $($(#[$text_doc])+
             #[track_caller]
             pub fn $text(
-                self,
+                mut self,
                 f: impl Fn(&V, &Row<T>, &mut Out) -> fmt::Result + 'static,
             ) -> Self {
+                self.access().is_named |= matches!(Fact::$fact, Fact::Label);
                 self.row_fact(RowFact::Text(Box::new(f), Fact::$fact))
             })*
             /// See [`Self::accessibility_number`].
