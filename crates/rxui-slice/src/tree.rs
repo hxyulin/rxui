@@ -293,6 +293,8 @@ pub(crate) struct Tree {
     pub styles: Styles,
     /// Elements to lay out, by depth.
     pub layout_queue: Vec<Vec<u32>>,
+    /// Something was added to that queue, or to `overscrolled`, since the last layout.
+    pub layout_waits: bool,
     /// The axes in which a parent asks for the natural size now.
     pub probing: [bool; 2],
     /// Only for elements that stretch in a parent that fits its content.
@@ -345,6 +347,7 @@ impl Tree {
             free_extras: Vec::new(),
             styles: Styles::default(),
             layout_queue: Vec::new(),
+            layout_waits: false,
             probing: [false; 2],
             fitted: FxHashMap::default(),
             resized: Vec::new(),
@@ -745,6 +748,7 @@ impl Tree {
             return;
         }
         head.flags |= flag::LAYOUT;
+        self.layout_waits = true;
         let depth = self.depth(e);
         if self.layout_queue.len() <= depth {
             self.layout_queue.resize_with(depth + 1, Vec::new);

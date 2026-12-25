@@ -97,10 +97,10 @@ where
 
 /// Brings derived values up to date and runs handlers, until nothing changes any more.
 pub(crate) fn settle() {
-    run_derives();
-    if !follow::has_reactions() {
+    if !follow::has_values_to_settle() {
         return;
     }
+    run_derives();
     let mut queue = Vec::new();
     let mut waiting = BTreeSet::new();
     let mut runs = FxHashMap::<u32, u32>::default();

@@ -55,6 +55,9 @@ fn less(limit: [f32; 2], sides: [f32; 2]) -> [f32; 2] {
 impl Tree {
     /// Lays out what is marked, starting inside. A parent follows only if a size changed.
     pub fn run_layout(&mut self, text: &mut dyn TextEngine) {
+        if !std::mem::take(&mut self.layout_waits) {
+            return;
+        }
         for depth in (0..self.layout_queue.len()).rev() {
             while let Some(e) = self.layout_queue[depth].pop() {
                 let i = e as usize;
@@ -945,6 +948,7 @@ impl Tree {
         let is_new = std::mem::replace(&mut extra.content_size, content) != content;
         if (0..2).any(|a| extra.scroll[a] > (content[a] - size[a]).max(0.)) {
             self.overscrolled.push(e);
+            self.layout_waits = true;
         }
         if is_new {
             self.note(e);

@@ -274,16 +274,25 @@ impl Tree {
     /// Where the content of an element is. None if the element is not in the scene, or is
     /// written anyway.
     fn content_spot(&self, e: u32) -> Option<Spot> {
-        let mut parent = e;
+        // This is `content_of`, but every binding gets here, so one walk does both.
+        let (mut parent, mut space, mut at) = (e, NONE, [0.; 2]);
         while parent != NONE {
             let head = &self.heads[parent as usize];
             let shown = head.kind == Kind::Group || head.flags & flag::WRITTEN != 0;
             if !shown || head.flags & (flag::MOVED | flag::FRESH) != 0 {
                 return None;
             }
+            if space == NONE {
+                let [group, content] = self.spaces_of(parent);
+                space = if content != NONE { content } else { group };
+                if space == NONE {
+                    let place = self.geometry[parent as usize].place;
+                    at = [at[0] + place[0], at[1] + place[1]];
+                }
+            }
             parent = self.links[parent as usize].parent;
         }
-        let (space, at) = self.content_of(e);
+        let space = if space == NONE { 0 } else { space };
         Some(Spot {
             at,
             ..self.start_of(space)

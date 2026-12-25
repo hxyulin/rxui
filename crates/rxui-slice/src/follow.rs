@@ -79,6 +79,7 @@ thread_local! {
     static EPOCH: Cell<u32> = const { Cell::new(1) };
     static VALUES_SET: Cell<u32> = const { Cell::new(0) };
     /// Increases with each change of state, for the check in debug builds.
+    #[cfg(debug_assertions)]
     static TOUCHED: Cell<u32> = const { Cell::new(0) };
     /// Increases when something changes that was read, but not followed.
     #[cfg(debug_assertions)]
@@ -105,7 +106,9 @@ pub(crate) fn new_birth() -> u32 {
 pub(crate) fn new_id() -> u32 {
     next(&NEXT_ID)
 }
+#[inline]
 pub(crate) fn touch() {
+    #[cfg(debug_assertions)]
     TOUCHED.set(TOUCHED.get().wrapping_add(1));
 }
 #[cfg(debug_assertions)]
@@ -162,23 +165,24 @@ pub(crate) fn run<R>(
     }
     #[cfg(debug_assertions)]
     let _builds = Builds(CURRENT.with(|c| c.builds.replace(matches!(track, Track::Build))));
-    struct Restore([bool; 4], Follower, Follower, u32, u32);
-    impl Drop for Restore {
+    struct Restore<'a>(&'a Current, [bool; 4], Follower, Follower, u32, u32);
+    impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            CURRENT.with(|c| {
-                c.active.set(self.0[0]);
-                c.register.set(self.0[1]);
-                c.fresh.set(self.0[2]);
-                c.read_selection.set(self.0[3]);
-                c.me.set(self.1);
-                c.list.set(self.2);
-                c.signature.set(self.3);
-                c.level.set(self.4);
-            });
+            let Self(c, [active, register, fresh, read_selection], ..) = *self;
+            c.active.set(active);
+            c.register.set(register);
+            c.fresh.set(fresh);
+            c.read_selection.set(read_selection);
+            c.me.set(self.2);
+            c.list.set(self.3);
+            c.signature.set(self.4);
+            c.level.set(self.5);
         }
     }
-    let restore = CURRENT.with(|c| {
-        Restore(
+    // Finding the state of the thread takes a call, so this does it once.
+    CURRENT.with(|c| {
+        let restore = Restore(
+            c,
             [
                 c.active
                     .replace(!matches!(track, Track::Off | Track::Build)),
@@ -191,16 +195,16 @@ pub(crate) fn run<R>(
             c.list.replace(list),
             c.signature.replace(1),
             c.level.replace(0),
-        )
-    });
-    let result = f();
-    let reads = CURRENT.with(|c| Reads {
-        signature: c.signature.get().max(1),
-        selection: c.read_selection.get(),
-        level: c.level.get(),
-    });
-    drop(restore);
-    (result, reads)
+        );
+        let result = f();
+        let reads = Reads {
+            signature: c.signature.get().max(1),
+            selection: c.read_selection.get(),
+            level: c.level.get(),
+        };
+        drop(restore);
+        (result, reads)
+    })
 }
 /// Whether a binding or a part runs now.
 pub(crate) fn is_running() -> bool {
@@ -412,6 +416,9 @@ pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
 }
 /// Drops followers that are gone, where a value asked for it.
 pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bool) {
+    if SWEEPS.with_borrow(Vec::is_empty) {
+        return;
+    }
     let sweeps = SWEEPS.take();
     for value in &sweeps {
         value.follow().retain(|f| {
@@ -480,6 +487,11 @@ pub(crate) fn is_queued(window: u16) -> bool {
 pub(crate) fn has_reactions() -> bool {
     has_changes(REACTIONS)
 }
+/// Whether derived values or handlers have to run.
+pub(crate) fn has_values_to_settle() -> bool {
+    let is_waiting = |queue: &Option<Vec<Follower>>| queue.as_ref().is_some_and(|q| !q.is_empty());
+    QUEUES.with_borrow(|q| q.iter().take(FIRST_WINDOW).any(is_waiting)) || has_later()
+}
 fn has_later() -> bool {
     LATER.with_borrow(|l| !l.is_empty())
 }
@@ -492,8 +504,10 @@ pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
         }
     });
     EPOCH.set(EPOCH.get().wrapping_add(1).max(1));
-    out.sort_unstable();
-    out.dedup();
+    if out.len() > 1 {
+        out.sort_unstable();
+        out.dedup();
+    }
 }
 
 /// The function of a derived value.

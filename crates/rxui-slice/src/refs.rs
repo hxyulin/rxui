@@ -97,6 +97,9 @@ pub(crate) fn request(element: &ElementRef, make: impl Fn(Named) -> Request + 's
 /// Goes on with requests whose elements exist by now. With `is_last`, the others end.
 pub(crate) fn resolve_waiting(window: u16, is_last: bool) {
     WAITING.with_borrow_mut(|all| {
+        if all.is_empty() {
+            return;
+        }
         all.retain(|w| {
             if w.window != window && w.window != 0 {
                 return true;
@@ -118,9 +121,13 @@ pub(crate) fn resolve_waiting(window: u16, is_last: bool) {
 pub(crate) fn request_blur() {
     REQUESTS.with_borrow_mut(|r| r.push((CURRENT.get(), Request::Blur)));
 }
+#[inline]
 pub(crate) fn take_requests(window: u16) -> Vec<Request> {
     resolve_waiting(window, false);
-    REQUESTS.with_borrow_mut(|all| all.extract_if(.., |r| r.0 == window).map(|r| r.1).collect())
+    REQUESTS.with_borrow_mut(|all| match all.is_empty() {
+        true => Vec::new(),
+        false => all.extract_if(.., |r| r.0 == window).map(|r| r.1).collect(),
+    })
 }
 pub(crate) fn has_requests(window: u16) -> bool {
     REQUESTS.with_borrow(|r| r.iter().any(|r| r.0 == window))

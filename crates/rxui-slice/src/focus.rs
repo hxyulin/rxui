@@ -317,7 +317,17 @@ impl Window {
     }
     /// Takes the focus from an element that is gone. After a popup closed, the focus goes back. An
     /// open dialog always has it.
+    #[inline]
     pub(crate) fn check_focus(&mut self) {
+        // Each frame asks a few times, mostly without a reason.
+        let tree = &self.tree;
+        let nothing = !tree.rehomed && tree.focus_back.is_none() && tree.popups.is_empty();
+        if !nothing || !self.focus.is_empty() {
+            self.check_focus_now();
+        }
+    }
+    #[inline(never)]
+    fn check_focus_now(&mut self) {
         self.settle_moves();
         let back = self.tree.focus_back.take();
         if !self.focus.is_empty() && self.focused().is_none() {

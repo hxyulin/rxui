@@ -542,7 +542,14 @@ impl Window {
         found.next().unwrap_or_default()
     }
     /// Finds the hovered elements again, and tells them.
+    #[inline]
     pub(crate) fn update_hover(&mut self) {
+        if self.pointer.position.is_some() || !self.pointer.hovered.is_empty() {
+            self.update_hover_now();
+        }
+    }
+    #[inline(never)]
+    fn update_hover_now(&mut self) {
         let hit = self.pointer.position.and_then(|at| self.tree.hit(at));
         let new = hit.map_or_else(Vec::new, |e| self.tree.path(e));
         if new == self.pointer.hovered {
