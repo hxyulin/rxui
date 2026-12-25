@@ -7,38 +7,47 @@
 //! On X11, the CPU draws the video as a part of the content, and a timer paces the frames.
 mod card;
 mod clipboard;
+mod desktop;
 mod display;
 #[cfg(feature = "wgpu")]
 pub(super) mod gpu;
 mod pacing;
 mod planes;
+mod pointer;
 mod shm;
 mod stage;
 mod x11;
 
 use super::{
     Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Report, Shell,
-    WindowOptions, sleep,
+    WindowOptions,
+    capture::Native,
+    guarded, sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
     video::Follower,
 };
+use crate::PointerLock;
 use clipboard::{Seats, SystemClipboard};
+use desktop::{Desktop, X11Window};
 use display::Display;
 use pacing::{Pace, Start};
+use pointer::{News, WaylandWindow};
 pub(super) use shm::Surface;
 use stage::{Change, Stage};
 use std::{rc::Rc, sync::Arc};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
-    event::{StartCause, WindowEvent},
+    event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Fullscreen, Window, WindowId},
 };
 
 /// Seconds until the next try if the GPU or the compositor has no room for a frame.
 const RETRY: f64 = 0.002;
+/// Seconds until the next look for a motion that has to be there.
+const MOTION_RETRY: f64 = 0.0005;
 
 /// Seconds on the clock of the compositor.
 pub fn now() -> f64 {
@@ -61,12 +70,48 @@ enum Output {
     },
 }
 
+/// The window for the state of focus, pointer and fullscreen.
+enum System {
+    Wayland(WaylandWindow),
+    X11(X11Window),
+}
+impl System {
+    fn is_fullscreen(&self) -> bool {
+        match self {
+            Self::Wayland(window) => window.native.fullscreen().is_some(),
+            Self::X11(window) => window.is_fullscreen(),
+        }
+    }
+    fn any(&mut self) -> &mut dyn Native {
+        match self {
+            Self::Wayland(window) => window,
+            Self::X11(window) => window,
+        }
+    }
+}
+impl Native for System {
+    fn lock(&mut self, is_inside: bool) -> Result<PointerLock, String> {
+        self.any().lock(is_inside)
+    }
+    fn unlock(&mut self) {
+        self.any().unlock();
+    }
+    fn set_cursor_visible(&mut self, is_visible: bool) {
+        self.any().set_cursor_visible(is_visible);
+    }
+    fn set_fullscreen(&mut self, is_fullscreen: bool) {
+        self.any().set_fullscreen(is_fullscreen);
+    }
+}
+
 struct Shown {
     canvas: Canvas,
     /// The video, if it has a surface of its own.
     video: Option<Follower>,
     /// Dropped before the window that it belongs to.
     output: Output,
+    /// Also dropped before it.
+    system: System,
     native: Arc<Window>,
     /// Windows count from zero.
     number: usize,
@@ -104,6 +149,18 @@ impl Shown {
             _ => self.canvas.start_again(),
         }
     }
+    /// Does what the application asked for. Returns whether it asked for anything.
+    fn fulfill(&mut self) -> bool {
+        (self.input).fulfill(&mut self.canvas.window, &mut self.system, now())
+    }
+    /// Looks whether the window became fullscreen, or no longer is.
+    fn check_fullscreen(&mut self) {
+        let is_on = self.system.is_fullscreen();
+        let window = &mut self.canvas.window;
+        if window.known_fullscreen() != is_on {
+            (self.input).fullscreen_ended(is_on, window, &mut self.system, now());
+        }
+    }
     fn resize(&mut self, size: PhysicalSize<u32>, scale: f64) {
         (self.size, self.scale) = (size.into(), scale as f32);
         self.needs_commit = true;
@@ -128,6 +185,10 @@ pub(super) struct State {
     display: Option<Arc<Display>>,
     /// For the CPU on X11.
     x11: Option<x11::Connection>,
+    /// On X11.
+    desktop: Option<Rc<Desktop>>,
+    /// winit got a motion, but our connection did not yet.
+    waits_for_motion: bool,
     /// When a waiting change can be drawn, if nothing wakes the thread before.
     next_start: Option<f64>,
 }
@@ -143,12 +204,20 @@ impl State {
         } else {
             None
         };
+        let desktop = match &display {
+            Some(_) => None,
+            None => Desktop::new()
+                .inspect_err(|error| log::warn!("no connection to the window manager: {error}"))
+                .ok(),
+        };
         Ok(Self {
+            desktop: desktop.map(Rc::new),
             shell,
             windows: Vec::new(),
             seats: display.as_ref().and_then(Seats::new),
             display,
             x11,
+            waits_for_motion: false,
             next_start: None,
         })
     }
@@ -195,6 +264,14 @@ impl State {
         let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
         let native = Arc::new(native);
         let output = self.output(&native, own_video.is_some())?;
+        let surface = (self.display.as_ref())
+            .and_then(|display| Some((display.clone(), display.surface(&native)?)));
+        let system = match surface {
+            Some((display, surface)) => {
+                System::Wayland(WaylandWindow::new(display, surface, native.clone()))
+            }
+            None => System::X11(X11Window::new(native.clone(), self.desktop.clone())),
+        };
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
@@ -210,6 +287,7 @@ impl State {
             },
             video: own_video.map(Follower::new),
             output,
+            system,
             native,
             number: self.shell.opened,
             size: [0; 2],
@@ -221,7 +299,7 @@ impl State {
             is_hidden: false,
             is_retrying: false,
             needs_commit: false,
-            input: Input::default(),
+            input: Input::new(false),
         };
         self.shell.opened += 1;
         shown.resize(size, scale);
@@ -461,23 +539,123 @@ impl State {
         }
         Ok(())
     }
+    /// Gives what our own mouse did to the window with the lock.
+    fn take_pointer(&mut self) {
+        let Some(display) = &self.display else { return };
+        let news = std::mem::take(&mut display.dispatch().1.mouse.news);
+        for news in news {
+            self.pointer_news(news);
+        }
+    }
+    /// Does the same on X11.
+    fn take_motion(&mut self) {
+        let is_confined = |w: &Shown| w.input.capture.lock() == PointerLock::Confined;
+        let Some(desktop) = self.desktop.clone() else {
+            return;
+        };
+        let mut found = false;
+        // A listener can end the lock.
+        while self.windows.iter().any(is_confined)
+            && let Some(motion) = desktop.motion()
+        {
+            found = true;
+            self.pointer_news(News::Motion(motion));
+        }
+        // The two connections can get the same motion one after the other.
+        self.waits_for_motion = !found && self.windows.iter().any(is_confined);
+    }
+    fn pointer_news(&mut self, news: News) {
+        for shown in &mut self.windows {
+            let window = &mut shown.canvas.window;
+            let has = |number| matches!(&shown.system, System::Wayland(w) if w.has_lock(number));
+            match news {
+                News::Motion(event) => shown.input.motion(window, event),
+                News::Locked(number) if has(number) => {
+                    shown.input.lock_started(window, &mut shown.system);
+                }
+                News::Unlocked(number) if has(number) => {
+                    shown.input.let_go(window, &mut shown.system);
+                }
+                _ => continue,
+            }
+            shown.fulfill();
+        }
+    }
+    /// Releases all keys and the pointer after a panic of a listener.
+    fn let_go(&mut self) {
+        for shown in &mut self.windows {
+            let window = &mut shown.canvas.window;
+            (shown.input).let_go_after_panic(window, &mut shown.system);
+        }
+    }
+    fn close(&mut self, at: usize) {
+        let shown = &mut self.windows[at];
+        let window = &mut shown.canvas.window;
+        shown.input.focus(false, window, &mut shown.system);
+        self.windows.remove(at);
+    }
+    fn fulfill(&mut self) -> bool {
+        let mut any = false;
+        for shown in &mut self.windows {
+            any |= shown.fulfill();
+        }
+        any
+    }
     fn window(&mut self, id: WindowId) -> Option<usize> {
         self.windows.iter().position(|w| w.native.id() == id)
     }
 }
 impl ApplicationHandler<Message> for State {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
-        self.shell.report(Report::Wake);
-        self.take_presented();
+        guarded(self, Self::let_go, |state| {
+            state.shell.report(Report::Wake);
+            state.take_presented();
+            state.take_pointer();
+            if state.waits_for_motion {
+                state.take_motion();
+                state.waits_for_motion = false;
+            }
+        });
     }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        guarded(self, Self::let_go, |state| state.start(event_loop));
+    }
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
+        guarded(self, Self::let_go, |state| {
+            state.message(event_loop, message)
+        });
+    }
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        guarded(self, Self::let_go, |state| {
+            state.event(event_loop, id, &event);
+        });
+    }
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        // This only wakes the thread, see `desktop.rs`. On Wayland, `new_events` looks.
+        if let DeviceEvent::MouseMotion { .. } = event {
+            guarded(self, Self::let_go, Self::take_motion);
+        }
+    }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        guarded(self, Self::let_go, |state| state.finish(event_loop));
+    }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        guarded(self, Self::let_go, |state| {
+            while !state.windows.is_empty() {
+                state.close(0);
+            }
+        });
+    }
+}
+impl State {
+    fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
         for (options, create) in std::mem::take(&mut self.shell.waiting) {
             let result = self.open(event_loop, options, create);
             self.shell.check(event_loop, result);
         }
     }
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
+    fn message(&mut self, event_loop: &ActiveEventLoop, message: Message) {
         match message {
             // `about_to_wait` looks what changed.
             Message::Wake => {}
@@ -489,13 +667,13 @@ impl ApplicationHandler<Message> for State {
             }
         }
     }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    fn event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: &WindowEvent) {
         let Some(at) = self.window(id) else { return };
         let shown = &mut self.windows[at];
         shown.canvas.window.set_time(time());
-        match &event {
+        match event {
             WindowEvent::CloseRequested => {
-                self.windows.remove(at);
+                self.close(at);
                 if self.windows.is_empty() {
                     event_loop.exit();
                 }
@@ -514,16 +692,29 @@ impl ApplicationHandler<Message> for State {
         // winit does not give the time of an event.
         (shown.input).event(
             &mut shown.canvas.window,
-            &event,
+            &mut shown.system,
+            event,
             shown.scale,
             || Some(now()),
         );
+        if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+            shown.check_fullscreen();
+        }
+        shown.fulfill();
     }
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn finish(&mut self, event_loop: &ActiveEventLoop) {
         for shown in (self.windows.iter_mut()).filter(|w| w.input.keyboard.is_active) {
             shown.canvas.window.set_time(time());
         }
-        let result = self.turn();
+        self.fulfill();
+        let mut result = self.turn();
+        // A binding or a mounted view can ask for something too, and the answer can change values.
+        if result.is_ok() && self.fulfill() {
+            result = self.turn();
+        }
+        if self.waits_for_motion {
+            self.start_at(now() + MOTION_RETRY);
+        }
         self.shell.check(event_loop, result);
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());

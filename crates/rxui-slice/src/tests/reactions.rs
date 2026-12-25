@@ -365,12 +365,16 @@ impl View for Bound {
             .bind_translate(|this| [0., this.size.get()])
             .bind_opacity(|this| if this.on.get() { 1. } else { 0.5 })
             .bind_background(|this| Paint::theme(u32::from(this.on.get())))
-            .bind_border_color(|_| Paint::theme(3));
+            .bind_border_color(|_| Paint::theme(3))
+            .bind_border(|this| this.size.get() / 10.)
+            .bind_radius(|this| this.size.get() / 5.);
         ui.button("")
             .align_self(Align::Start, Align::Start)
             .bind_disabled(|this| !this.on.get())
             .bind_color(|this| Paint::theme(u32::from(this.on.get())))
             .bind_text(|this, out| write!(out, "size{}", this.size.get()))
+            .bind_font_size(|this| this.size.get())
+            .bind_line_height(|this| this.size.get() / 10.)
             .on_click(|this, _| this.size.set(20.));
         ui.each(&self.rows, |ui| {
             ui.button("")
@@ -378,6 +382,10 @@ impl View for Bound {
                 .bind_opacity(|_, row| **row)
                 .bind_translate(|_, row| [**row, 0.])
                 .bind_offset(|_, row| [**row, 0.])
+                .bind_font_size(|this, row| **row * this.size.get() * 4.)
+                .bind_line_height(|_, row| **row * 4.)
+                .bind_border(|_, row| **row * 2.)
+                .bind_radius(|_, row| **row * 8.)
                 .bind_border_color(|_, _| Paint::theme(2));
         });
     }
@@ -573,4 +581,78 @@ fn a_derived_value_waits_for_an_entity_that_is_being_updated() {
     assert!(log.len() == 1 && log[0].contains("reactions.rs"), "{log:?}");
     assert_eq!(double.get(), 11);
     assert_eq!(logged(), Vec::<String>::new());
+}
+
+#[test]
+fn a_row_of_another_variant_follows_only_its_own_values() {
+    struct Item {
+        is_group: bool,
+        known: Value<bool>,
+        live: Value<u32>,
+    }
+    struct Items(ListValue<Item>);
+    impl View for Items {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.each(&self.0, |ui| {
+                ui.variant(
+                    |item| item.is_group,
+                    |ui| {
+                        ui.label("group");
+                        ui.text(|_, item, out| write!(out, "{}", item.known.get()));
+                    },
+                );
+                ui.text(|_, item, out| match item.known.get() {
+                    true => out.push("known"),
+                    false => write!(out, "live{}", item.live.get()),
+                });
+            });
+        }
+    }
+    let (known, live) = (Value::new(false), Value::new(1));
+    let item = |is_group| Item {
+        is_group,
+        known: known.clone(),
+        live: live.clone(),
+    };
+    let list = ListValue::new([item(false)]);
+    let mut t = Test::new(Items(list.clone()));
+    // The binding of the row gets a number of its own.
+    for on in [true, false] {
+        known.set(on);
+        t.frame();
+    }
+    list.set(0, item(true));
+    assert_eq!(t.text(), "group false");
+    live.set(2);
+    assert_eq!(t.frame().bindings, 0);
+    known.set(true);
+    assert_eq!(t.text(), "group true");
+    list.set(0, item(false));
+    assert_eq!(t.text(), "known");
+    known.set(false);
+    assert_eq!(t.text(), "live2");
+    live.set(3);
+    assert_eq!(t.text(), "live3");
+}
+#[test]
+fn messages_reach_a_view_in_a_test_of_an_application() {
+    struct Page(Value<u32>, Value<Option<u32>>);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label(self.0.derive(|n| format!("sum {n}")));
+            ui.dialog(&self.1, |_, n, ui| {
+                ui.label(format!("dialog {n}"));
+            });
+        }
+    }
+    let mut t = crate::TestUi::new(Page(Value::new(0), Value::new(None)), [200., 100.]);
+    let sender = t.view().update(|this, cx| {
+        cx.on_change(&this.0, |this, sum, _| this.1.set(Some(sum)));
+        cx.sender(|this, n: u32, _| this.0.modify(|sum| *sum += n))
+    });
+    let thread = std::thread::spawn(move || (1..=100).try_for_each(|n| sender.send(n)));
+    assert!(thread.join().unwrap().is_ok());
+    t.settle();
+    t.find("sum 5050");
+    t.find("dialog 5050");
 }

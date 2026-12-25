@@ -51,6 +51,28 @@ pub trait TextEngine {
         raster_scale: f32,
         out: &mut Vec<Glyph>,
     ) -> [f32; 2];
+    /// Appends the glyphs of a text that breaks lines at `width`, as [`Self::glyphs`]. `share` is
+    /// the part of the free room of each line that is at its left: 0.5 centers the lines, and 1
+    /// aligns them to the right.
+    ///
+    /// This version moves all lines together, by the free room of the longest one.
+    fn aligned_glyphs(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        width: f32,
+        share: f32,
+        raster_scale: f32,
+        out: &mut Vec<Glyph>,
+    ) -> [f32; 2] {
+        let first = out.len();
+        let size = self.glyphs(text, style, Fit::Wrap(width), raster_scale, out);
+        let by = ((width - size[0]) * share * raster_scale).round() / raster_scale;
+        for glyph in &mut out[first..] {
+            glyph.rect[0] += by.max(0.);
+        }
+        size
+    }
     /// Appends the places where a caret can be in a text of one line: a byte of the text, and
     /// the distance from the left. The bytes increase, and the last one is the length.
     ///

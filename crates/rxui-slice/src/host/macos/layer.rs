@@ -354,6 +354,9 @@ impl Layer {
             Content::Cpu { .. } => {}
         }
     }
+    pub fn window(&self) -> &NSWindow {
+        &self.native
+    }
     /// Whether a part of the window can be on the screen. For other windows, the system keeps
     /// the images that it gets, so a frame would never be shown.
     pub fn is_visible(&self) -> bool {

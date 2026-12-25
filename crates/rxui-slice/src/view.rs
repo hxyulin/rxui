@@ -6,16 +6,16 @@ use crate::{
     focus::{KeyEvent, RawKeyEvent},
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
-    popup::{Place, PopupSpec},
+    native::{MotionEvent, WindowChange},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
         Recorder, Run, Setting, Site, Slot, TextSource,
     },
     refs::ElementRef,
     scene::{Paint, VideoId},
-    style::{Align, Justify, Length},
+    source::hash,
+    style::{Align, Justify, Length, Look},
     tree::Kind,
-    value::Value,
     words::{Out, Words},
 };
 use std::{any::TypeId, fmt, hash::Hash, marker::PhantomData, rc::Rc};
@@ -54,6 +54,8 @@ impl<V> fmt::Debug for Ui<'_, V> {
 pub struct RowUi<'a, V: 'static, T: 'static> {
     rec: &'a mut Recorder,
     fns: &'a mut RowFns<V, T>,
+    /// The templates of the variants so far. None inside of a variant.
+    variants: Option<&'a mut Vec<Vec<Node>>>,
 }
 impl<V, T> fmt::Debug for RowUi<'_, V, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -125,7 +127,11 @@ pub mod kinds {
         /// An area whose size decides the content, or a list.
         Area,
         /// A group without a place of its own.
-        Group
+        Group,
+        /// Content next to an element, above everything else.
+        Popup,
+        /// Content in the middle of the window, which has to be finished first.
+        Dialog
     );
 }
 /// The builder of an element. `K` is one of [`kinds`], and methods that only make sense for one
@@ -255,7 +261,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.element()
     }
     #[track_caller]
-    fn group(&mut self, content: Content) -> Element<'_, Self, kinds::Group> {
+    pub(crate) fn group<K>(&mut self, content: Content) -> Element<'_, Self, K> {
         add(self.rec, Kind::Group).content = Some(content);
         self.element()
     }
@@ -263,7 +269,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     #[track_caller]
     pub fn view<W: View>(&mut self, view: &Entity<W>) -> Element<'_, Self, kinds::Group> {
         let key = u64::from(view.id());
-        let mut group = self.group(Content::Build(build(view)));
+        let mut group: Element<'_, Self, kinds::Group> = self.group(Content::Build(build(view)));
         // Another view must not get the elements of this one.
         group.node().key = Some(key);
         group
@@ -306,42 +312,6 @@ impl<'a, V: 'static> Ui<'a, V> {
         });
         self.group(Content::When(condition, fill))
     }
-    /// Shows content next to the element before this, above everything else, while `open` is true.
-    /// Without an element before it, the one around it counts. A press outside or Escape sets
-    /// `open` to false.
-    ///
-    /// The content is a column. Keys and other events in it also reach the elements around this
-    /// place.
-    #[track_caller]
-    pub fn popup(
-        &mut self,
-        open: &Value<bool>,
-        place: Place,
-        f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
-    ) -> Element<'_, Self, kinds::Group> {
-        let entity = self.entity.clone();
-        self.group(Content::Popup(Rc::new(PopupSpec {
-            open: open.clone(),
-            place,
-            fill: Rc::new(move |rec| entity.read(|view| f(view, &mut Ui::new(rec, &entity)))),
-        })))
-    }
-    /// Shows content for the state of a value, usually an `Option` or an enum. Another variant
-    /// starts with new elements.
-    #[track_caller]
-    pub fn switch<T: 'static>(
-        &mut self,
-        value: &Value<T>,
-        f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
-    ) -> Element<'_, Self, kinds::Group> {
-        let (entity, value) = (self.entity.clone(), value.clone());
-        self.group(Content::Part(Rc::new(move |rec| {
-            value.with(|item| {
-                rec.variant = hash(std::mem::discriminant(item));
-                entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));
-            });
-        })))
-    }
     /// Shows all rows of a list. `f` runs once and records a row.
     #[track_caller]
     pub fn each<T: 'static>(
@@ -381,12 +351,15 @@ impl<'a, V: 'static> Ui<'a, V> {
     ) -> Content {
         let mut rec = self.rec.template();
         let mut fns = RowFns::default();
+        let mut variants = Vec::new();
         f(&mut RowUi {
             rec: &mut rec,
             fns: &mut fns,
+            variants: Some(&mut variants),
         });
         let rows = TypedRows::new(self.entity.clone(), list.list(), fns);
-        Content::Each(Rc::new(rec.nodes), Rc::new(rows))
+        variants.push(rec.nodes);
+        Content::Each(Rc::new(variants), Rc::new(rows))
     }
     /// Shows content that depends on the size of its area. `f` runs again if the size changes,
     /// or like a part.
@@ -468,18 +441,42 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.rec.window_size.get()
     }
 }
-fn hash(value: impl Hash) -> u64 {
-    use std::hash::{DefaultHasher, Hasher};
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
 pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
     let view = view.clone();
     Rc::new(move |rec| view.peek(|v| v.build(&mut Ui::new(rec, &view))))
 }
 impl<V: 'static, T: 'static> RowUi<'_, V, T> {
     elements!();
+
+    /// Gives rows of one kind a template of their own. What is written after all variants is the
+    /// template of the other rows.
+    ///
+    /// A row uses the first variant whose condition is true. The condition gets only the data of
+    /// the row, and it does not follow values. If the data is replaced and has another
+    /// variant, the row gets new elements.
+    ///
+    /// # Panics
+    /// If it is not at the start of the template, or in another variant.
+    pub fn variant(
+        &mut self,
+        condition: impl Fn(&T) -> bool + 'static,
+        f: impl FnOnce(&mut RowUi<'_, V, T>),
+    ) {
+        let variants = self.variants.as_deref_mut();
+        let variants = variants.expect("a variant of a row does not contain another one");
+        assert!(
+            self.rec.nodes.is_empty(),
+            "`ui.variant` comes before the elements of the other rows"
+        );
+        assert!(variants.len() < 255, "a list has too many variants of rows");
+        self.fns.variants.push(Box::new(condition));
+        f(&mut RowUi {
+            rec: self.rec,
+            fns: self.fns,
+            variants: None,
+        });
+        variants.push(std::mem::take(&mut self.rec.nodes));
+    }
 
     /// A text that `f` writes for each row.
     #[track_caller]
@@ -551,7 +548,7 @@ macro_rules! properties {
     )*};
 }
 impl<U: Surface, K> Element<'_, U, K> {
-    fn node(&mut self) -> &mut Node {
+    pub(crate) fn node(&mut self) -> &mut Node {
         self.ui.recorder().last()
     }
     properties! {
@@ -563,6 +560,18 @@ impl<U: Surface, K> Element<'_, U, K> {
         color Paint, Color;
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
+        /// Radius of the corners.
+        radius f32, Radius;
+    }
+    /// Width of the border, inside the element.
+    #[track_caller]
+    pub fn border(mut self, width: impl Property<f32>) -> Self {
+        let width = width.prop();
+        if matches!(width, Prop::Bound(_)) {
+            self.node().style.look.changes = 1;
+        }
+        set(self.ui, width, Setting::Border);
+        self
     }
     /// Fill color.
     #[track_caller]
@@ -614,7 +623,8 @@ impl<U: Surface, K> Element<'_, U, K> {
     }
     /// Whether the element can have the keyboard focus. Buttons and inputs can by themselves.
     pub fn focusable(mut self, focusable: bool) -> Self {
-        self.node().style.look.focusable = if focusable { 1 } else { 2 };
+        let look = &mut self.node().style.look;
+        look.focusable = look.focusable & Look::DEFAULT_BUTTON | if focusable { 1 } else { 2 };
         self
     }
     /// Finds this element again when a part or a view runs again, even if its place differs.
@@ -669,10 +679,6 @@ impl<U: Surface, K> Element<'_, U, K> {
         align_self(x: Align, y: Align) node {
             node.style.layout.align_self = [x.code(), y.code()];
         }
-        /// Width of the border, inside the element.
-        border(width: f32) node { node.style.look.border = width; }
-        /// Radius of the corners.
-        radius(radius: f32) node { node.style.look.radius = radius; }
         /// A shadow with the standard deviation `blur`.
         shadow(blur: f32, color: Paint) node {
             node.style.look.shadow = blur;
@@ -692,11 +698,17 @@ impl<U: Surface, K> Element<'_, U, K> {
 macro_rules! text_methods {
     ($($kind:ident)*) => {$(
         impl<U: Surface> Element<'_, U, kinds::$kind> {
-            numbers! {
+            properties! {
                 /// Size of the font.
-                font_size(size: f32) node { node.style.layout.font_size = size; }
-                /// Distance between lines.
-                line_height(height: f32) node { node.style.layout.line_height = height; }
+                font_size f32, FontSize;
+                /// Distance between lines, as a factor of the font size. The distance is a
+                /// whole number of logical pixels.
+                line_height f32, LineHeight;
+            }
+            numbers! {
+                /// Place of the text in the element, if there is more room than it needs. Each
+                /// line of a wrapped text has it by itself.
+                text_align(align: Align) node { node.style.layout.align = align.code(); }
                 /// Weight of the font, such as 400 or 700.
                 weight(weight: u16) node { node.style.layout.weight = weight.into(); }
                 /// All digits have the same width.
@@ -708,6 +720,12 @@ macro_rules! text_methods {
     )*};
 }
 text_methods!(Label Button Input);
+impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
+    /// The view or the control that listeners get.
+    pub(crate) fn view(&self) -> &Entity<V> {
+        self.ui.entity
+    }
+}
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
     fn spec(&mut self) -> &mut InputSpec {
         let spec = self.node().input.as_mut();
@@ -722,9 +740,28 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
         }));
         self
     }
+    /// Runs `f` for Enter. The key then goes nowhere else.
+    ///
+    /// Without this, Enter goes to the elements around the input, and to the default button of a
+    /// dialog.
+    pub fn on_submit(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
+        let entity = self.ui.entity.clone();
+        self.listen(
+            On::Submit,
+            false,
+            Rc::new(move |event| entity.update_for(Some(event), |view, cx| f(view, cx))),
+        )
+    }
     /// A text that is visible while the input is empty.
     pub fn placeholder(mut self, text: &str) -> Self {
         text.clone_into(&mut self.spec().placeholder);
+        self
+    }
+}
+impl<U: Surface> Element<'_, U, kinds::Button> {
+    /// Enter presses this button if nothing else in the dialog around it uses the key.
+    pub fn default_button(mut self) -> Self {
+        self.node().style.look.focusable |= Look::DEFAULT_BUTTON;
         self
     }
 }
@@ -857,15 +894,26 @@ listeners! {
     /// A key went down or up, at its place on the keyboard. This comes before [`Self::on_key`],
     /// for applications that read held keys, such as a game. `cx.prevent_default()` stops
     /// everything else that the key does: listeners, text, shortcuts and moving the focus.
+    ///
+    /// All events of a held key go to the elements that got its press. The release also comes when
+    /// the window loses the focus or the pointer lock ends, and also to an element that became
+    /// disabled. So no key stays held.
     on_raw_key RawKeyEvent, RawKey false raw_key;
+    /// The mouse moved while the pointer is locked, see [`crate::WindowHandle::lock_pointer`]. The
+    /// events go to the element with the focus and those around it, or to the outermost element.
+    /// Each movement comes alone, with its own time.
+    on_motion MotionEvent, Motion false motion;
+    /// The focus, the pointer lock or fullscreen of the window changed. Each element that listens
+    /// gets this, wherever the focus is.
+    on_window WindowChange, Window false window;
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
 macro_rules! bindings {
-    ($($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
+    ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
         /// Properties that a function of the view computes. It runs again when a value that it
         /// reads changes.
-        impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
+        impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
@@ -877,7 +925,7 @@ macro_rules! bindings {
             })*
         }
         /// Properties that a function computes for each row.
-        impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
+        impl<V: 'static, T: 'static $(, $k)?> Element<'_, RowUi<'_, V, T>, $kind> {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V, &Row<T>) -> $t + 'static) -> Self {
@@ -889,6 +937,7 @@ macro_rules! bindings {
     };
 }
 bindings! {
+    [K] K;
     /// See [`Self::width`].
     bind_width f32, Number Width;
     /// See [`Self::height`].
@@ -897,6 +946,10 @@ bindings! {
     bind_color Paint, Paint Color;
     /// See [`Self::offset`].
     bind_offset [f32; 2], Pair Offset;
+    /// See [`Self::radius`].
+    bind_radius f32, Number Radius;
+    /// See [`Self::border`].
+    bind_border f32, Number Border changes;
     /// See [`Self::background`].
     bind_background Paint, Paint Background changes;
     /// See [`Self::border_color`].
@@ -908,6 +961,16 @@ bindings! {
     /// See [`Self::disabled`].
     bind_disabled bool, Bool Disabled grouped;
 }
+macro_rules! text_bindings {
+    ($($kind:ident)*) => {$(bindings! {
+        [] kinds::$kind;
+        /// See [`Self::font_size`].
+        bind_font_size f32, Number FontSize;
+        /// See [`Self::line_height`].
+        bind_line_height f32, Number LineHeight;
+    })*};
+}
+text_bindings!(Label Button Input);
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].
     #[track_caller]

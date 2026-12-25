@@ -2,6 +2,7 @@
 use crate::{
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
+    native::WindowHandle,
     react,
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
@@ -253,6 +254,11 @@ impl<V: 'static> Cx<'_, V> {
     /// Scrolls a [`crate::Ui::list`] until a row is visible.
     pub fn reveal_row(&mut self, list: &ElementRef, row: usize) {
         request(list, move |e| Request::Reveal(e, Some(row)));
+    }
+    /// The window of the element of this listener, or the one where a view was mounted. None if no
+    /// window caused this call.
+    pub fn window(&self) -> Option<WindowHandle> {
+        WindowHandle::current()
     }
     /// No further element gets this event.
     pub fn stop_propagation(&mut self) {

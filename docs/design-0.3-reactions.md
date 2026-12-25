@@ -68,6 +68,18 @@ Rejected:
 - **Loops.** A handler runs at most 100 times in one frame. Then RXUI drops this run, and logs an error
   with the place of the handler in debug builds. Other handlers go on. The next change starts it again.
 
+### A hidden panel
+
+A panel can be hidden while its view stays built. Two rules hold for it:
+
+- **What belongs to the view waits** until the panel is shown again: bindings, parts, conditions of
+  `when`, and the content of `switch`, `popup` and `dialog`.
+- **What belongs to the entity never waits:** `cx.sender`, `cx.on_change` and derived values that a
+  handler follows.
+
+So a lost link resets the state also if the panel with the link is hidden. A `ui.on_change` would
+have to wait, because it would belong to the view. This is one more reason why it does not exist.
+
 Rejected: going on with a loop in the next frame, because the window then never sleeps.
 
 ## Computed properties
@@ -88,6 +100,9 @@ There are three ways, each for one purpose:
 - `value.map(f)` and the type `Map` go away. A `Map` was a closure for one element, which `bind_`
   does without a clone.
 - The sources of `(&a, &b).derive(f)` can also be lists, derived values and selections, up to four.
+- `switch`, `popup`, `dialog` and `cx.on_change` take a reference to a source, like `each` and `list`.
+  A computed one is `&value.derive(f)`. They need no `bind_` form, because they have to know the value
+  itself: its variant, its key or how to close it.
 - `derive(f)` stays for sources that are not a fixed number, such as all rows of a list.
 - `value.modify(f)` changes a value in place and compares it with a copy of the old one. `update` always
   counts as a change and needs no copy.

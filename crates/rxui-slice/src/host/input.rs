@@ -1,5 +1,8 @@
 //! Pointer and keyboard of one window.
-use super::keyboard::Keyboard;
+use super::{
+    capture::{Capture, Native},
+    keyboard::Keyboard,
+};
 use crate::{PointerButton, Window};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 
@@ -24,24 +27,38 @@ pub(super) struct Input {
     /// When the oldest input since the last frame happened.
     pub since: Option<f64>,
     /// Buttons that are down. The pointer stays in the window until all are up.
-    buttons: u32,
-    has_left: bool,
+    pub buttons: Vec<PointerButton>,
+    /// The pointer is not above the window, or was never there.
+    pub has_left: bool,
+    pub capture: Capture,
 }
 impl Input {
+    /// `is_animated` says whether the system animates a change of fullscreen.
+    pub fn new(is_animated: bool) -> Self {
+        Self {
+            has_left: true,
+            capture: Capture::new(is_animated),
+            ..Self::default()
+        }
+    }
     /// Gives an event to the window, if it is one of the pointer or the keyboard. `time` says
     /// when it happened.
     pub fn event(
         &mut self,
         window: &mut Window,
+        native: &mut impl Native,
         event: &WindowEvent,
         scale: f32,
         time: impl FnOnce() -> Option<f64>,
     ) {
         match event {
+            WindowEvent::Focused(has_focus) => {
+                self.since = self.since.or_else(time);
+                self.focus(*has_focus, window, native);
+            }
             WindowEvent::KeyboardInput { .. }
             | WindowEvent::ModifiersChanged(_)
-            | WindowEvent::Ime(_)
-            | WindowEvent::Focused(_) => {
+            | WindowEvent::Ime(_) => {
                 self.since = self.since.or_else(time);
                 self.keyboard.event(window, event);
             }
@@ -66,16 +83,36 @@ impl Input {
             }
         }
     }
+    /// A button went down or up. The release does not count if the press was somewhere else, or if
+    /// the host let go of the button before.
+    pub fn button(&mut self, window: &mut Window, button: PointerButton, is_down: bool) {
+        let held = self.buttons.iter().position(|held| *held == button);
+        match (is_down, held) {
+            (true, None) => {
+                self.buttons.push(button);
+                window.pointer_pressed(button);
+            }
+            (false, Some(at)) => {
+                self.buttons.remove(at);
+                window.pointer_released(button);
+            }
+            _ => {}
+        }
+    }
     fn pointer(&mut self, window: &mut Window, event: &WindowEvent, scale: f32) {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.has_left = false;
+                // A confined pointer still moves, but nobody sees it.
+                if self.capture.lock().is_active() {
+                    return;
+                }
                 window.pointer_moved([position.x, position.y].map(|v| v as f32 / scale));
             }
             WindowEvent::CursorEntered { .. } => self.has_left = false,
             WindowEvent::CursorLeft { .. } => {
                 self.has_left = true;
-                if self.buttons == 0 {
+                if self.buttons.is_empty() {
                     window.pointer_left();
                 }
             }
@@ -86,14 +123,8 @@ impl Input {
                     MouseButton::Middle => PointerButton::Middle,
                     _ => return,
                 };
-                if *state == ElementState::Pressed {
-                    self.buttons += 1;
-                    window.pointer_pressed(button);
-                    return;
-                }
-                self.buttons = self.buttons.saturating_sub(1);
-                window.pointer_released(button);
-                if self.has_left && self.buttons == 0 {
+                self.button(window, button, *state == ElementState::Pressed);
+                if self.has_left && self.buttons.is_empty() {
                     window.pointer_left();
                 }
             }

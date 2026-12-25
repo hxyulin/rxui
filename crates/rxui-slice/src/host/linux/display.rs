@@ -3,7 +3,7 @@
 //! They have a queue of their own. winit reads the connection, which also fills this queue, and
 //! [`Display::dispatch`] takes its events. It never waits.
 #![allow(unsafe_code)]
-use super::card;
+use super::{card, pointer::Mouse};
 use crate::cpu::Converter;
 use std::{
     os::fd::AsFd,
@@ -23,6 +23,7 @@ use wayland_client::{
         wl_compositor::WlCompositor,
         wl_region::WlRegion,
         wl_registry::{self, WlRegistry},
+        wl_seat::WlSeat,
         wl_shm::{self, WlShm},
         wl_shm_pool::WlShmPool,
         wl_subcompositor::WlSubcompositor,
@@ -41,6 +42,7 @@ use wayland_protocols::wp::{
         zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
         zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
     },
+    pointer_constraints::zv1::client::zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
     presentation_time::client::{
         wp_presentation::{self, WpPresentation},
         wp_presentation_feedback::{self, WpPresentationFeedback},
@@ -69,6 +71,7 @@ pub(in crate::host) struct Events {
     pub presented: Vec<(u64, f64)>,
     /// Seconds between two refreshes.
     pub interval: Option<f64>,
+    pub mouse: Mouse,
 }
 /// What is needed for a video below the content.
 #[derive(Debug)]
@@ -99,6 +102,9 @@ pub(in crate::host) struct Display {
     presentation: Option<WpPresentation>,
     pictures: OnceLock<Pictures>,
     dmabuf: Option<ZwpLinuxDmabufV1>,
+    /// If the compositor can lock the pointer.
+    pub constraints: Option<ZwpPointerConstraintsV1>,
+    _seat: Option<WlSeat>,
     /// If the compositor can be told that a picture is BT.709.
     representation: Option<WpColorRepresentationManagerV1>,
     pub converter: Mutex<Converter>,
@@ -138,6 +144,9 @@ impl Display {
         // Version 3 tells all formats at once.
         let dmabuf = globals.bind(&handle, 3..=3, ()).ok();
         let mut events = Events::default();
+        // The seat uses it when it tells about its mouse.
+        events.mouse.manager = globals.bind(&handle, 1..=1, ()).ok();
+        let seat = globals.bind(&handle, 1..=5, ()).ok();
         // The formats and the clock.
         queue.roundtrip(&mut events)?;
         Ok(Arc::new(Self {
@@ -146,6 +155,8 @@ impl Display {
             presentation: presentation.filter(|_| events.is_our_clock),
             pictures: OnceLock::new(),
             dmabuf: dmabuf.filter(|_| events.takes_nv12),
+            constraints: globals.bind(&handle, 1..=1, ()).ok(),
+            _seat: seat,
             representation: representation.filter(|_| events.knows_bt709),
             converter: Mutex::default(),
             queue: Mutex::new((queue, events)),
