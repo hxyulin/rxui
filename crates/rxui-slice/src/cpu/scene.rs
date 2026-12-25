@@ -345,7 +345,7 @@ impl CpuScene {
                 let before = std::mem::replace(&mut self.areas[i], area);
                 self.instances[i] = *new;
                 self.note_home(i, &mut known);
-                if shift.is_none() && before.meets(area) {
+                if is_glyph && shift.is_none() && before.meets(area) {
                     // Often another letter at the same place.
                     area = area.around(before);
                     if !join(&mut come, area) {
