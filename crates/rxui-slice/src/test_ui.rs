@@ -2,8 +2,9 @@
 #[cfg(debug_assertions)]
 use crate::record::WARNINGS;
 use crate::{
-    Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent, PointerButton,
-    PointerLock, RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowId, Windows,
+    Checked, ColorScheme, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent,
+    PointerButton, PointerLock, RawKeyEvent, Role, View, Warning, WheelPhase, Window, WindowEvent,
+    WindowId, Windows,
     app::{self, Life, Opening, Stage},
     clipboard,
     edit::Press,
@@ -405,6 +406,9 @@ pub struct Wishes {
     pub wants_focus: bool,
     /// The text in the title bar. It is empty for a window that the test opened itself.
     pub title: String,
+    /// The colors that the title bar has to have, because of [`Cx::set_theme_mode`] or
+    /// [`WindowOptions::theme`](crate::WindowOptions::theme). None means as the system is set.
+    pub color_scheme: Option<ColorScheme>,
 }
 
 /// A view in a window without a screen, for tests.
@@ -781,6 +785,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             if let Some(title) = self.on(id).take_title() {
                 self.wishes_of(id).title = title;
             }
+            self.wishes_of(id).color_scheme = self.on(id).title_scheme();
             for wish in self.on(id).take_wishes() {
                 any = true;
                 match wish {
@@ -1165,6 +1170,18 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.hover(what);
         let moved = self.window().wheel(delta);
         self.window().end_wheel();
+        self.settle();
+        moved
+    }
+    /// Gives one step of a gesture on a touchpad to an element. Returns whether an area or a listener
+    /// used it.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn scroll_in(&mut self, what: impl Into<Find>, phase: WheelPhase, delta: [f32; 2]) -> bool {
+        self.hover(what);
+        let moved = self.window().wheel_in(phase, delta);
         self.settle();
         moved
     }

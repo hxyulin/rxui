@@ -2,8 +2,8 @@
 use super::{Test, logged};
 use crate::{
     DragEvent, Element, Find, ListValue, Modifiers, PointerButton, Pose, RowHeight, ScrollAxes,
-    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, scene::Color, theme, timer,
-    tree::Kind, view::kinds,
+    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, WheelPhase, scene::Color, theme,
+    timer, tree::Kind, view::kinds,
 };
 use std::time::Duration;
 
@@ -583,4 +583,41 @@ fn the_picture_of_a_list_shows_the_rows_that_were_visible() {
         .find(|&e| tree.is_here(e))
         .expect("a picture of the row stays");
     assert_eq!(tree.window_rect(e)[1], row[1]);
+}
+#[test]
+fn a_listener_hears_the_phases_of_a_gesture() {
+    use WheelPhase::{Began, Changed, Ended, Momentum, MomentumEnded, None};
+    #[derive(Default)]
+    struct Zoom {
+        heard: Value<Vec<(WheelPhase, f32)>>,
+        area: ScrollHandle,
+    }
+    impl View for Zoom {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.scroll()
+                .scroll_handle(&self.area)
+                .key("area")
+                .height(100.)
+                .on_wheel(|this, e, _| this.heard.update(|all| all.push((e.phase, e.delta[1]))))
+                .show(|ui| {
+                    ui.block().height(500.);
+                });
+        }
+    }
+    let mut t = TestUi::new(Zoom::default(), [100., 100.]);
+    let steps = [
+        (Began, 0.),
+        (Changed, 10.),
+        (Ended, 0.),
+        (Momentum, 5.),
+        (MomentumEnded, 0.),
+        (None, 40.),
+    ];
+    for (phase, by) in steps {
+        let moved = t.scroll_in(Find::key("area"), phase, [0., by]);
+        // What moves nothing is no scroll, but a listener gets it.
+        assert_eq!(moved, by > 0., "{phase:?}");
+    }
+    assert_eq!(t.read(|v| v.heard.get()), steps);
+    assert_eq!(t.read(|v| v.area.offset()[1]), 55.);
 }

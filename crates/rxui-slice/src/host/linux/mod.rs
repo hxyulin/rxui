@@ -142,6 +142,8 @@ struct Shown {
     /// The window has a new state, which the compositor only shows after a commit.
     needs_commit: bool,
     input: Input,
+    /// What the title bar was told, see [`life::color_title`].
+    title_scheme: Option<crate::ColorScheme>,
 }
 impl Shown {
     fn can_draw(&self, window: &Content) -> bool {
@@ -172,6 +174,7 @@ impl Shown {
         if let Some(title) = window.take_title() {
             self.native.set_title(&title);
         }
+        life::color_title(window, &self.native, &mut self.title_scheme);
         self.input.fulfill(window, &mut self.system, now())
     }
     /// Looks whether the window became fullscreen, or no longer is.
@@ -380,7 +383,9 @@ impl State {
             is_retrying: false,
             needs_commit: false,
             input: Input::new(false),
+            title_scheme: None,
         };
+        life::color_title(window, &shown.native, &mut shown.title_scheme);
         self.shell.opened += 1;
         shown.resize(size, scale);
         self.windows.push(shown);

@@ -1,5 +1,6 @@
 //! Views with their state, and what listeners get.
 use crate::{
+    app::{self, Rendering},
     engine::{self, InvalidFontError},
     focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
@@ -336,7 +337,9 @@ impl<V: 'static> Cx<'_, V> {
     pub fn set_themes(&mut self, themes: Themes) {
         theme::set_themes(themes);
     }
-    /// Chooses the theme for the whole application: light, dark, or as the system is set.
+    /// Chooses the theme for the whole application: light, dark, high contrast, or as the system is
+    /// set. The title bars follow. On Wayland, only a title bar that the application draws itself
+    /// does, and a desktop such as KDE colors its own.
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         theme::set_theme_mode(mode);
     }
@@ -344,6 +347,12 @@ impl<V: 'static> Cx<'_, V> {
     /// else stay.
     pub fn set_density(&mut self, density: Density) {
         theme::set_density(density);
+    }
+    /// What draws the application: [`Rendering::Cpu`] or [`Rendering::Gpu`]. After a wish for the
+    /// GPU, this tells whether there was one that helps. It stays the same while the application
+    /// runs. In a [`TestUi`](crate::TestUi) and in a window of another toolkit, it is the CPU.
+    pub fn rendering(&self) -> Rendering {
+        app::rendering()
     }
     /// Makes a listener of this view for another one, such as a dialog that this listener opens.
     ///

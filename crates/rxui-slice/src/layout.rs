@@ -97,7 +97,10 @@ impl Tree {
         let count = self.extra(e).map_or(0, |x| x.rows);
         let has_one = self.each(e).is_some_and(|each| each.heights.is_none());
         let size = f64::from(self.geometry[e as usize].size[1]);
-        // Rows of different heights keep the first visible one themselves.
+        // Rows of different heights keep the first visible one themselves, when they follow.
+        if let Some(each) = self.each_mut(e).filter(|each| each.heights.is_some()) {
+            each.has_old_sizes = true;
+        }
         let content = self.area(e).map_or(0., |area| area.content[1]);
         if has_one && content > size {
             let old = content / f64::from(count);

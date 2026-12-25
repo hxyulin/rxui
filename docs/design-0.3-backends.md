@@ -211,6 +211,14 @@ Shaders must not need optional GPU features, such as unpacking half floats, whic
 Vulkan drivers do not have. The wgpu backend runs on all platforms. Tests compare its pixels
 with those of the others.
 
+**The width of an edge.** A shader asks how much the distance to an edge changes from one pixel to the next.
+With `fwidth`, a GPU may answer once for four pixels, and Intel GPUs do. Rounded corners then differ by several
+steps of a color. So the shaders use `fwidthFine`, which asks for each pixel. WebGL2 has no such question, so
+corners there can still differ on such a GPU.
+
+**Dark shadows.** An Intel GPU also rounds a little differently when it blends dark shadows. One test therefore
+allows a few pixels more that are two steps away, on all systems but macOS.
+
 A custom element that draws with wgpu needs the `wgpu` feature. RXUI then creates the wgpu device
 on top of its own. A small test on Metal did this: wgpu and our own queue used each other's
 buffers. The order of work in one window image is not tested yet.

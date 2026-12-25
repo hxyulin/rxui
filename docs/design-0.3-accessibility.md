@@ -129,6 +129,8 @@ These changes put an element into the queue:
 A node in the queue is described again and compared with the last one. Only a difference is sent. So a
 change that has no meaning, such as a color, costs a comparison and only while accessibility is on.
 
+The root has the title of the window. A new title reaches it without a frame.
+
 The host takes the update after the frame is on its way. So it does not delay the frame. A window that
 nobody can see draws nothing, but a screen reader can still read it. While assistive technology is
 active, the core of such a window has frames that are not drawn.
