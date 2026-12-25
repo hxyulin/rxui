@@ -539,7 +539,7 @@ nothing about elements.
 
 | Platform | Backend | Reason |
 | --- | --- | --- |
-| macOS 14 or newer | Metal | No wgpu in the program, compiled shaders in the package, and control over partial redraws and layers |
+| macOS 14 or newer | Metal, or the CPU as a trial | No wgpu in the program, compiled shaders in the package, and control over partial redraws and layers |
 | Linux, Windows, browsers | wgpu | One implementation without unsafe code. It meets the targets on Linux |
 
 The slice also has a trial backend on wgpu-hal. These are frames on Linux in which one of 400 labels
@@ -556,6 +556,39 @@ RXUI 0.2 needs 1.31 and 1.38 million instructions there. wgpu-hal saves at most 
 2.4 MB in the program. It needs about 2,000 lines with 47 `unsafe` blocks, and old computers need
 wgpu for OpenGL anyway. So it is not worth a third backend. If this changes, a backend with upload
 buffers is enough.
+
+### Windows without the GPU
+
+A host of the slice on macOS draws with Metal or with the CPU: `Host::new(engine, Graphics::Cpu)`.
+On the CPU it creates no Metal device. Whether this becomes the default is open, because the delay
+and the pacing in a visible window are not measured yet.
+
+- **Surfaces.** The CPU draws into two `IOSurface`s per window, and a third one if the window server
+  still uses both. If none is free, the change waits for the next refresh. A hidden window keeps
+  only the surface that it shows.
+- **Colors.** Surfaces and the Metal layer have the sRGB color space. An opaque pixel differs by at
+  most 2 of 255 between both.
+- **Video.** The video of a window is a layer below the content. The thread of the writer copies a
+  picture into an NV12 surface, and the UI thread only shows it. The HUD is not drawn again. The
+  surface needs the matrix of BT.709 and the transfer function of sRGB. Without them, the window
+  server takes BT.601.
+- **Mixing.** The window server mixes sRGB values, and the backends mix light. So the CPU backend
+  changes the alpha of what is above a video. Black and white below then look the same as in linear
+  light, and values between them come close. These are the largest differences, in steps of 255,
+  for a gray above any other gray:
+
+  | Content above the video | Usual sRGB and alpha | Changed alpha |
+  | --- | ---: | ---: |
+  | Black, half transparent | 61 | 4 |
+  | Dark panel, 90% opaque | 46 | 11 |
+  | White, half transparent | 60 | 18 |
+
+- **Pacing.** The system does not tell when a surface was on the screen. A late frame stays unknown,
+  so a frame keeps 3 ms free before the end of its refresh, and not 2. No refresh is left out to
+  empty a queue, because a newer surface replaces an older one.
+
+Metal does not have the video layer. Its shaders would have to change the alpha after all else is
+mixed, which needs one more pass.
 
 Shaders must not need optional GPU features, such as unpacking half floats, which software
 Vulkan drivers do not have. The wgpu backend runs on all platforms. Tests compare its pixels
