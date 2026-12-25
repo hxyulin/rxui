@@ -256,4 +256,13 @@ impl Backend for AnyBackend {
         }
         Ok(())
     }
+    fn remove_video(&mut self, video: VideoId) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Metal(metal) => metal.remove_video(video),
+            #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
+            Self::Wgpu(gpu) => gpu.backend.remove_video(video),
+            Self::Cpu(cpu) => cpu.remove_video(video),
+        }
+    }
 }

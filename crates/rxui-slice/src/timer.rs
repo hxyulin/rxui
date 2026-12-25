@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-type Key = (Duration, u32);
+type Key = (Duration, u64);
 thread_local! {
     /// What the first call of [`set_now`] got. Before it, the clock stands still.
     static START: Cell<Option<Duration>> = const { Cell::new(None) };
@@ -21,8 +21,8 @@ thread_local! {
     static TIMERS: RefCell<BTreeMap<Key, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Something that happens later, or work beside the UI thread. Dropping it cancels it, so a new one
-/// in the same field replaces the old one.
+/// Something that happens later, work beside the UI thread, or a [`Reaction`](crate::Reaction).
+/// Dropping it ends it, so a new one in the same field replaces the old one.
 ///
 /// After that, the function for the end does not run. A future is dropped before its next step.
 /// Blocking work that runs already goes on, and its result is dropped.
@@ -35,14 +35,15 @@ thread_local! {
 ///     send(task);
 /// }
 /// ```
-#[must_use = "dropping it cancels it"]
+#[must_use = "dropping it ends it"]
 pub struct Task(Work, OfThread);
-/// The timer or the job is known only to the thread that started it.
+/// What it names is known only to the thread that started it.
 type OfThread = std::marker::PhantomData<Rc<()>>;
 enum Work {
     Timer(Key),
     /// See [`crate::tasks`].
-    Job(u32),
+    Job(u64),
+    Reaction(u64),
 }
 impl fmt::Debug for Task {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -50,7 +51,10 @@ impl fmt::Debug for Task {
     }
 }
 impl Task {
-    pub(crate) fn job(id: u32) -> Self {
+    pub(crate) fn of_reaction(key: u64) -> Self {
+        Self(Work::Reaction(key), OfThread::default())
+    }
+    pub(crate) fn job(id: u64) -> Self {
         Self(Work::Job(id), OfThread::default())
     }
     /// Lets it go on until its entity ends.
@@ -65,6 +69,7 @@ impl Drop for Task {
             Work::Job(id) => {
                 crate::send::remove_end(id);
             }
+            Work::Reaction(key) => crate::react::end(key),
         }
     }
 }
@@ -91,7 +96,7 @@ fn cancel(key: Key) {
 pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     set_now(Duration::from_secs_f64(crate::web::now()));
-    let key = (ELAPSED.get().saturating_add(time), crate::follow::new_id());
+    let key = (ELAPSED.get().saturating_add(time), crate::follow::new_key());
     TIMERS.with_borrow_mut(|t| t.insert(key, f));
     // Any code of a page can call this, and no event loop looks afterwards.
     #[cfg(target_arch = "wasm32")]
@@ -125,7 +130,7 @@ pub(crate) fn run_due() {
     if !is_due() {
         return;
     }
-    let end = (ELAPSED.get(), crate::follow::new_id());
+    let end = (ELAPSED.get(), crate::follow::new_key());
     loop {
         // One of them can cancel others.
         let first = TIMERS.with_borrow_mut(|t| {

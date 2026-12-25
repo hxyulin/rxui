@@ -409,6 +409,45 @@ fn odd_input_gives_no_glyphs() {
     );
     assert_eq!(empty.load_font(vec![1, 2, 3]), Err(InvalidFontError));
 }
+/// Each line has another size, so the lines share no image.
+struct Headlines(crate::Value<u32>);
+impl crate::View for Headlines {
+    fn build(&self, ui: &mut crate::Ui<'_, Self>) {
+        ui.part(|this, ui| {
+            for n in 0..this.0.get() {
+                ui.label("MWMW").font_size(200. + n as f32);
+            }
+        });
+        ui.label("Q").font_size(256.);
+    }
+}
+#[test]
+fn glyphs_without_room_come_back() {
+    crate::tests::logged();
+    let mut engine = engine();
+    let lines = crate::Value::new(1);
+    let view = crate::Entity::new(Headlines(lines.clone()));
+    let mut window = crate::Window::new(&view, [2000., 200_000.], 2.);
+    let mut glyphs = |lines: Option<u32>| {
+        if let Some(n) = lines {
+            view.read(|view| view.0.set(n));
+        }
+        window.frame(&mut engine);
+        engine.take_uploads();
+        window.scene();
+        assert!(!window.needs_frame());
+        let live = window.tree.scene.data.iter();
+        live.filter(|i| i.space_kind >> 24 == Kind::Glyph as u32)
+            .count()
+    };
+    assert_eq!(glyphs(None), 5);
+    // Not all of them fit, and one warning says so.
+    assert!(glyphs(Some(120)) < 120 * 4);
+    assert!(glyphs(Some(119)) < 119 * 4);
+    assert_eq!(crate::tests::logged().len(), 1);
+    // Nothing stays blank once there is room.
+    assert_eq!(glyphs(Some(3)), 13);
+}
 
 #[test]
 fn a_font_file_gives_the_same_as_its_bytes() {

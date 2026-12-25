@@ -4,6 +4,7 @@ use crate::{
         Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep, run_derives,
     },
+    seal::{CORE, Core, Sealed},
     value::{Derived, Source, derive},
 };
 use std::{
@@ -362,17 +363,18 @@ impl<T: 'static> ListValue<T> {
 }
 
 /// A [`ListValue`] or a [`DerivedList`].
-pub trait ListSource<T> {
-    /// The list to follow.
-    fn list(&self) -> ListValue<T>;
+/// Only RXUI implements it.
+pub trait ListSource<T>: Sealed {
+    #[doc(hidden)]
+    fn list(&self, _: Core) -> ListValue<T>;
 }
 impl<T> ListSource<T> for &ListValue<T> {
-    fn list(&self) -> ListValue<T> {
+    fn list(&self, _: Core) -> ListValue<T> {
         (*self).clone()
     }
 }
 impl<T> ListSource<T> for &DerivedList<T> {
-    fn list(&self) -> ListValue<T> {
+    fn list(&self, _: Core) -> ListValue<T> {
         self.0.clone()
     }
 }
@@ -442,21 +444,21 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
         }
     }
 }
-/// Makes a filtered, sorted or shortened list. Its rows are rows of the source and keep their IDs,
-/// so a selection works for both. `f` changes the rows of the source, and runs again when the source or a value
-/// that it reads changes.
+/// Makes a filtered, sorted or shortened list from a [`ListValue`] or another derived one. Its rows
+/// are rows of the source and keep their IDs, so a selection works for both. `f` changes the rows of
+/// the source, and runs again when the source or a value that it reads changes.
 ///
 /// # Panics
 /// Showing the list panics if `f` repeats a row.
 #[track_caller]
 pub fn derive_list<T: 'static>(
-    source: &ListValue<T>,
+    source: impl ListSource<T>,
     f: impl Fn(&mut Vec<Row<T>>) + 'static,
 ) -> DerivedList<T> {
     prepare_queues();
     let list = ListValue::new([]);
     let node = Rc::new(ListNode {
-        source: source.clone(),
+        source: source.list(CORE),
         list: Rc::downgrade(&list.0),
         slot: DeriveSlot::new(),
         f,

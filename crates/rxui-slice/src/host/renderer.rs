@@ -119,6 +119,8 @@ pub struct Renderer {
     engine: Engine,
     /// The streams that [`Ui::video`](crate::Ui::video) can show.
     videos: Vec<Weak<VideoStream>>,
+    /// The streams whose pictures the backend has.
+    given: Vec<(VideoId, Weak<VideoStream>)>,
     /// Streams that an element showed, but that are not here. Each is reported once.
     unknown: Vec<VideoId>,
     errors: u32,
@@ -135,6 +137,7 @@ impl Renderer {
             backend: AnyBackend::new(graphics)?,
             engine,
             videos: Vec::new(),
+            given: Vec::new(),
             unknown: Vec::new(),
             errors: 0,
             good: 0,
@@ -149,6 +152,27 @@ impl Renderer {
     pub fn add_video(&mut self, video: &Rc<VideoStream>) {
         self.videos.retain(|v| v.strong_count() > 0);
         self.videos.push(Rc::downgrade(video));
+    }
+    /// Notes that the backend has pictures of a stream.
+    fn note_given(&mut self, video: &Rc<VideoStream>) {
+        let id = video.id();
+        match self.given.iter_mut().find(|(v, _)| *v == id) {
+            Some((_, stream)) if stream.as_ptr() == Rc::as_ptr(video) => {}
+            // A new stream has the name of an old one.
+            Some((_, stream)) => *stream = Rc::downgrade(video),
+            None => self.given.push((id, Rc::downgrade(video))),
+        }
+    }
+    /// Frees the pictures of streams that nobody has any more. A window that shows one has it.
+    fn forget_ended(&mut self) {
+        let backend = &mut self.backend;
+        self.given.retain(|(id, video)| {
+            let lives = video.strong_count() > 0;
+            if !lives {
+                backend.remove_video(*id);
+            }
+            lives
+        });
     }
     /// The backend, if it is Metal.
     #[cfg(target_os = "macos")]
@@ -173,6 +197,7 @@ impl Renderer {
             backend: AnyBackend::Wgpu(Box::new(gpu)),
             engine,
             videos: Vec::new(),
+            given: Vec::new(),
             unknown: Vec::new(),
             errors: 0,
             good: 0,
@@ -217,6 +242,7 @@ impl Renderer {
             .inspect_err(|_| self.engine.upload_again())?;
         let frame = window.scene();
         let has_picture = self.take_videos(canvas, frame.draws, logical)?;
+        self.forget_ended();
         let is_same = !has_picture
             && frame.writes.is_empty()
             && frame.changed_spaces.is_empty()
@@ -292,6 +318,7 @@ impl Renderer {
                     }
                     continue;
                 }
+                self.note_given(&video);
                 let old = layer.take().filter(|f| f.shows(&video));
                 let follower =
                     (canvas.follower).insert(old.unwrap_or_else(|| Follower::inside(video)));
@@ -303,6 +330,7 @@ impl Renderer {
                 }
                 continue;
             }
+            self.note_given(&video);
             video.take(|picture| self.backend.show(id, picture))?;
             canvas.new_draws.push(draw.clone());
             if canvas.drawn.iter().any(|(v, _)| v.id() == id) {
@@ -337,6 +365,7 @@ impl Renderer {
     /// thread wakes, because the GPU does not say when it has finished.
     #[cfg(any(target_os = "macos", feature = "wgpu"))]
     pub(super) fn free_finished(&mut self) {
+        self.forget_ended();
         self.backend.free_finished();
     }
     /// Prepares all windows for another try after an error. The first error only writes all
@@ -376,3 +405,7 @@ impl Renderer {
         Ok(is_new)
     }
 }
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[path = "renderer_tests.rs"]
+mod tests;

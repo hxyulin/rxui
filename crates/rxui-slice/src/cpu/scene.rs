@@ -648,7 +648,8 @@ fn moved_by(old: &Place, new: &Place) -> Option<[i32; 2]> {
     let whole = by.map(f32::round);
     let is_whole = (0..2).all(|i| (by[i] - whole[i]).abs() < 1. / 16.);
     let same = old.scale == new.scale && old.opacity == new.opacity;
-    (is_whole && same && whole != [0.; 2]).then_some(whole.map(|v| v as i32))
+    let is_near = whole.iter().all(|v| v.abs() <= Area::FAR);
+    (is_whole && is_near && same && whole != [0.; 2]).then_some(whole.map(|v| v as i32))
 }
 
 /// The difference between two draw lists.

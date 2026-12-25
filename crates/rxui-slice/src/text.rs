@@ -179,6 +179,11 @@ pub trait TextEngine {
     fn take_uploads(&mut self) -> Vec<GlyphUpload>;
     /// Gives all glyph images again with the next [`Self::take_uploads`], for a new backend.
     fn upload_again(&mut self);
+    /// Whether a glyph had no room in the textures since the last call. The core then writes all glyphs
+    /// again with the next change, because there may be room by then.
+    fn take_missing(&mut self) -> bool {
+        false
+    }
     /// Increases when texels moved, so that all glyphs of all windows have to be written again.
     /// Each window compares it in its next frame. Until then, its last picture stays right.
     fn generation(&self) -> u32;
