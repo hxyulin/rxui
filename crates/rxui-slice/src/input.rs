@@ -287,7 +287,15 @@ impl Tree {
     fn hit_children(&self, e: u32, at: [f32; 2]) -> Option<u32> {
         let mut child = self.links[e as usize].last;
         while child != NONE {
-            if let Some(hit) = self.hit_in(child, at) {
+            // Most of many siblings are somewhere else. One with a space can have moved.
+            let (head, g) = (&self.heads[child as usize], &self.geometry[child as usize]);
+            let is_inside = (0..2).all(|a| at[a] >= g.place[a] && at[a] - g.place[a] < g.size[a]);
+            let is_plain = head.flags & flag::OVERFLOW == 0
+                && head.kind != Kind::Group
+                && self.extra(child).is_none();
+            if (is_inside || !is_plain)
+                && let Some(hit) = self.hit_in(child, at)
+            {
                 return Some(hit);
             }
             child = self.links[child as usize].previous;
