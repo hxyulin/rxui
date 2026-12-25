@@ -1,6 +1,10 @@
 //! Draws the same frames with all backends and with RXUI 0.2, without a window.
 //!
 //! Set `RXUI_SLICE_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "a frame has a list of changed ranges"
+)]
 #![cfg(feature = "wgpu")]
 
 use rxui_draw::{

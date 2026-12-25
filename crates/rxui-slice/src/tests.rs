@@ -132,11 +132,8 @@ impl Screen {
                 let [left, top, right, bottom] = space.clip;
                 // A clip without room hides everything, also what is at its edge.
                 let is_empty = left >= right || top >= bottom;
-                let outside = is_empty
-                    || x >= right
-                    || y >= bottom
-                    || x + w <= left
-                    || y + h <= top;
+                let outside =
+                    is_empty || x >= right || y >= bottom || x + w <= left || y + h <= top;
                 if kind == Shape::Empty as u32 || outside {
                     continue;
                 }

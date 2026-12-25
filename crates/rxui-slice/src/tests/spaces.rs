@@ -140,19 +140,24 @@ impl View for Panel {
                     });
                 });
                 ui.list(&this.lines, 20., |ui| {
-                    ui.stack().bind_opacity(|_, line| line.fade.get()).show(|ui| {
-                        ui.text(|_, line, out| out.write_str(&line.text.get()));
-                    });
+                    ui.stack()
+                        .bind_opacity(|_, line| line.fade.get())
+                        .show(|ui| {
+                            ui.text(|_, line, out| out.write_str(&line.text.get()));
+                        });
                 })
                 .height(50.);
-                ui.fit([100., 50.]).width(&this.width).height(30.).show(|ui| {
-                    ui.canvas(|this, canvas| {
-                        canvas.rect([1., 1., this.gap.get(), 9.], 0., Paint::theme(2));
+                ui.fit([100., 50.])
+                    .width(&this.width)
+                    .height(30.)
+                    .show(|ui| {
+                        ui.canvas(|this, canvas| {
+                            canvas.rect([1., 1., this.gap.get(), 9.], 0., Paint::theme(2));
+                        });
+                        ui.label(&this.text).opacity(&this.fade);
+                        ui.video(VideoId(1)).width(9.).height(9.);
+                        this.show_inner(ui, 3);
                     });
-                    ui.label(&this.text).opacity(&this.fade);
-                    ui.video(VideoId(1)).width(9.).height(9.);
-                    this.show_inner(ui, 3);
-                });
                 ui.popup(&this.popup, Place::default(), |this, ui| {
                     ui.text_input(&this.text).width(50.);
                     ui.label("in front").opacity(&this.fade);

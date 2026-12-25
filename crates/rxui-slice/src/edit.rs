@@ -372,7 +372,12 @@ impl Window {
         let e = self.focused()?;
         let extra = self.tree.extra(e)?;
         let caret = extra.input.as_ref()?.caret_box.rect;
-        let space = self.tree.scene.table.spaces.get(extra.content_space as usize)?;
+        let space = self
+            .tree
+            .scene
+            .table
+            .spaces
+            .get(extra.content_space as usize)?;
         let [x, y] = [0, 1].map(|a| space.offset[a] + caret[a] * space.scale);
         Some([x, y, caret[2] * space.scale, caret[3] * space.scale])
     }
@@ -601,7 +606,12 @@ impl Window {
     fn input_position(&self, e: u32, at: [f32; 2]) -> Option<usize> {
         let extra = self.tree.extra(e)?;
         let input = extra.input.as_deref().filter(|i| i.composition.is_none())?;
-        let space = self.tree.scene.table.spaces.get(extra.content_space as usize)?;
+        let space = self
+            .tree
+            .scene
+            .table
+            .spaces
+            .get(extra.content_space as usize)?;
         let position = input.position((at[0] - space.offset[0]) / space.scale);
         let text = self.tree.texts[e as usize].as_str();
         // The places can be those of a longer text until the next frame.

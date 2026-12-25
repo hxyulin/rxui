@@ -12,7 +12,6 @@ use crate::{
     record::{Fill, Hook, Listener, References, Run, Site, State},
     refs::ElementRef,
     scene::Paint,
-    spaces::space_flag,
     style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
@@ -737,16 +736,11 @@ impl Tree {
         }
     }
     /// Marks an element that has another place.
+    #[inline]
     pub fn mark_placed(&mut self, e: u32) {
-        let Head { flags, spaces, .. } = self.heads[e as usize];
-        if flags & flag::FRESH == 0 {
-            if flags & (flag::PAINT | flag::MOVED) == 0 {
-                self.scene.queue.push(e);
-            }
-            self.heads[e as usize].flags = flags | flag::MOVED;
-        }
+        self.mark_moved(e);
         self.scene.moved = true;
-        if spaces & space_flag::INSIDE != 0 {
+        if self.may_have_spaces(e) {
             self.queue_spaces(e);
         }
     }

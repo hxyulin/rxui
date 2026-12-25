@@ -53,8 +53,7 @@ impl<V: 'static> Control<V> for Checkbox {
                         .accessibility_hidden(true)
                         .bind_background(|this| if this.on.get() { ACCENT } else { INPUT })
                         .show(|ui| {
-                            // A color changes only this label. An opacity costs a little for each
-                            // element with one in the window.
+                            // A color needs no entry in the table of spaces, unlike an opacity.
                             ui.label("✓")
                                 .font_size(11.)
                                 .align_self(Align::Center, Align::Center)

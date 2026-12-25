@@ -80,9 +80,9 @@ mod measure {
                     if self.marks {
                         ui.each(&self.rows, |ui| {
                             ui.row().height(20.).show(|ui| {
-                                ui.label("✓").font_size(11.).bind_opacity(|_, item| {
-                                    if item.on.get() { 1. } else { 0. }
-                                });
+                                ui.label("✓")
+                                    .font_size(11.)
+                                    .bind_opacity(|_, item| if item.on.get() { 1. } else { 0. });
                                 ui.text(|_, item, out| out.push(&item.name));
                             });
                         });
@@ -104,7 +104,7 @@ mod measure {
 
     type Change = fn(&Page, &mut Window, usize);
     /// The name, whether the rows have marks, and what changes in a frame.
-    const CASES: [(&str, bool, Change); 11] = [
+    const CASES: [(&str, bool, Change); 14] = [
         ("nothing", true, |_, _, _| ()),
         ("one opacity of many", true, |page, _, t| {
             let row = page.rows.get(t % 12).expect("a row");
@@ -139,6 +139,22 @@ mod measure {
         }),
         ("the window grows", true, |_, window, t| {
             window.resize([900., 520. - (t % 5) as f32], 1.);
+        }),
+        // These still grow, but not because of a space.
+        ("a text, pointer over rows", false, |page, window, t| {
+            window.pointer_moved([500., 100.]);
+            page.text.set(format!("{:05}", t));
+        }),
+        ("the pointer moves over rows", false, |_, window, t| {
+            window.pointer_moved([500., 100. + (t % 9) as f32]);
+        }),
+        ("a row comes or goes", false, |page, _, t| {
+            if t % 2 == 0 {
+                let (name, on) = ("another row".into(), Value::new(false));
+                page.rows.insert(5, Item { name, on });
+            } else {
+                page.rows.remove(5);
+            }
         }),
     ];
 

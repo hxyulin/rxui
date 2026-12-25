@@ -88,6 +88,8 @@ pub(crate) struct Table {
     changed: Vec<u32>,
     pub send_all: bool,
     ranges: Vec<Range<u32>>,
+    /// Kept for its memory.
+    update: Update,
 }
 impl Default for Table {
     fn default() -> Self {
@@ -101,6 +103,7 @@ impl Default for Table {
             changed: Vec::new(),
             send_all: true,
             ranges: Vec::new(),
+            update: Update::default(),
         }
     }
 }
@@ -196,7 +199,7 @@ impl Table {
     }
 }
 /// Empties a list, and frees its memory if one large change needed it.
-fn give_back(list: &mut Vec<u32>) {
+fn give_back<T>(list: &mut Vec<T>) {
     match list.capacity() > KEPT {
         true => *list = Vec::new(),
         false => list.clear(),
@@ -208,6 +211,8 @@ fn give_back(list: &mut Vec<u32>) {
 struct Update {
     /// Entries whose window changed, and the old window. An entry comes before those inside.
     windows: Vec<(u32, Rect)>,
+    /// Elements from the queue, with their depth.
+    order: Vec<(u32, u32)>,
     /// Elements with [`space_flag::DONE`].
     done: Vec<u32>,
     /// Everything is computed, also where nothing seems to differ.
@@ -263,10 +268,12 @@ impl Tree {
         }
     }
     /// Whether an element, or something inside it, can have a space.
+    #[inline]
     pub fn may_have_spaces(&self, e: u32) -> bool {
         self.heads[e as usize].spaces & space_flag::INSIDE != 0
     }
     /// The next update computes the entries of an element, or those inside it.
+    #[inline(never)]
     pub fn queue_spaces(&mut self, e: u32) {
         self.scene.table.is_stale = true;
         let flags = &mut self.heads[e as usize].spaces;
@@ -333,12 +340,10 @@ impl Tree {
     pub(crate) fn update_spaces(&mut self) -> Vec<(u32, Rect)> {
         let table = &mut self.scene.table;
         table.is_stale = false;
-        let mut update = Update {
-            is_full: std::mem::take(&mut table.all_changed) || self.scene.rewrite,
-            ..Update::default()
-        };
+        let mut update = std::mem::take(&mut table.update);
+        update.is_full = std::mem::take(&mut table.all_changed) || self.scene.rewrite;
         let mut queue = std::mem::take(&mut table.queue);
-        let mut order = Vec::with_capacity(queue.len());
+        let mut order = std::mem::take(&mut update.order);
         for &e in &queue {
             // It can be gone, or be another element now.
             if self.heads[e as usize].spaces & space_flag::QUEUED == 0 {
@@ -348,20 +353,19 @@ impl Tree {
                 self.heads[e as usize].spaces &= !space_flag::QUEUED;
                 continue;
             };
-            let own = self.outer_space(e);
-            if own != NONE && !self.scene.table.is_linked(own) {
-                self.note_space(e);
-                let (around, _) = self.outer(e);
-                self.scene.table.link(own, around);
-            }
             order.push((depth, e));
         }
         give_back(&mut queue);
         self.scene.table.queue = queue;
 
         if update.is_full {
-            for (_, e) in order {
+            for &(_, e) in &order {
                 self.heads[e as usize].spaces &= !space_flag::QUEUED;
+                let own = self.outer_space(e);
+                if own != NONE && !self.scene.table.is_linked(own) {
+                    self.note_space(e);
+                    self.scene.table.link(own, self.outer(e).0);
+                }
             }
             let [w, h] = self.scene.size;
             let window = [0., 0., w, h];
@@ -376,12 +380,19 @@ impl Tree {
             if !order.is_sorted_by_key(|o| o.0) {
                 order.sort_unstable_by_key(|o| o.0);
             }
-            for (_, e) in order {
+            for &(_, e) in &order {
                 if self.heads[e as usize].spaces & space_flag::QUEUED == 0 {
                     // It was inside of another one.
                     continue;
                 }
                 let (around, at) = self.outer(e);
+                let own = self.outer_space(e);
+                if own != NONE && !self.scene.table.is_linked(own) {
+                    self.note_space(e);
+                    self.scene.table.link(own, around);
+                    self.compute_spaces(e, around, at, &mut update);
+                    continue;
+                }
                 let owner = self.scene.table.owner(around);
                 if owner != NONE && self.heads[owner as usize].spaces & space_flag::DONE != 0 {
                     self.heads[e as usize].spaces &= !space_flag::QUEUED;
@@ -390,16 +401,26 @@ impl Tree {
                 }
             }
         }
-        for e in update.done {
+        for &e in &update.done {
             self.heads[e as usize].spaces &= !space_flag::DONE;
         }
-        update.windows
+        let windows = std::mem::take(&mut update.windows);
+        give_back(&mut order);
+        give_back(&mut update.done);
+        update.order = order;
+        self.scene.table.update = update;
+        windows
     }
     /// Computes the entries of an element that is at `at` in the space `around`. If it has none,
     /// computes those inside it.
     fn compute_near(&mut self, e: u32, around: u32, at: [f32; 2], update: &mut Update) {
-        if self.outer_space(e) != NONE {
-            return self.compute_spaces(e, around, at, update);
+        let own = self.outer_space(e);
+        if own != NONE {
+            // A new one is in the queue too, and is linked in its turn.
+            if self.scene.table.is_linked(own) {
+                self.compute_spaces(e, around, at, update);
+            }
+            return;
         }
         self.heads[e as usize].spaces &= !space_flag::QUEUED;
         let mut has_any = false;
@@ -534,27 +555,28 @@ impl Tree {
                     clip,
                     ..base
                 };
-                let view = moved([0., 0., size[0], size[1]], scroll);
-                // The window is larger than the view and stays until the view leaves it, so
-                // most frames that scroll write only this entry.
-                let old = self.scene.table.window(space);
-                let fits = old[2] - old[0] == size[0] * 3. && old[3] - old[1] == size[1] * 3.;
                 // The offset is rounded, so a part of a pixel outside of the view can show.
                 let pixel = 1. / (base.scale * self.scene.scale_factor);
                 let near = [
-                    view[0] - pixel,
-                    view[1] - pixel,
-                    view[2] + pixel,
-                    view[3] + pixel,
+                    scroll[0] - pixel,
+                    scroll[1] - pixel,
+                    scroll[0] + size[0] + pixel,
+                    scroll[1] + size[1] + pixel,
                 ];
-                let window = match fits && contains(old, near) && !is_full {
+                // The window is larger than the view and stays until the view leaves it, so
+                // most frames that scroll write only this entry.
+                let old = self.scene.table.window(space);
+                let new_window = [
+                    near[0] - size[0],
+                    near[1] - size[1],
+                    near[2] + size[0],
+                    near[3] + size[1],
+                ];
+                let extent = |r: Rect, a: usize| r[a + 2] - r[a];
+                let fits = [0, 1].map(|a| (extent(old, a) - extent(new_window, a)).abs() < pixel);
+                let window = match fits == [true; 2] && contains(old, near) && !is_full {
                     true => old,
-                    false => [
-                        view[0] - size[0],
-                        view[1] - size[1],
-                        view[0] - size[0] + size[0] * 3.,
-                        view[1] - size[1] + size[1] * 3.,
-                    ],
+                    false => new_window,
                 };
                 (new, window)
             }

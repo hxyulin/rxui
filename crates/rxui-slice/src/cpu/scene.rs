@@ -53,6 +53,8 @@ mod mark {
 }
 /// No chunk.
 const NOWHERE: [u32; 2] = [u32::MAX, 0];
+/// No space and no chunk.
+const NO_HOME: (usize, usize) = (usize::MAX, 0);
 
 /// What the CPU backend keeps of one window.
 #[derive(Clone, Debug, Default)]
@@ -230,18 +232,23 @@ impl CpuScene {
     /// Finds the chunks of each space again, because they can have become too many.
     fn find_homes(&mut self) {
         self.homes.fill(NOWHERE);
+        let mut known = NO_HOME;
         for i in 0..self.instances.len() {
-            self.note_home(i);
+            self.note_home(i, &mut known);
         }
     }
+    /// Notes the chunk of an instance for its space. Neighbors often have the same as `known`.
     #[inline]
-    fn note_home(&mut self, i: usize) {
+    fn note_home(&mut self, i: usize, known: &mut (usize, usize)) {
         let instance = &self.instances[i];
-        let chunk = (i / CHUNK) as u32;
+        let home = (space(instance), i / CHUNK);
         // Numbers for a shape have no space.
-        if kind(instance) != Kind::Empty
-            && let Some([first, last]) = self.homes.get_mut(space(instance))
-        {
+        if home == *known || kind(instance) == Kind::Empty {
+            return;
+        }
+        *known = home;
+        if let Some([first, last]) = self.homes.get_mut(home.0) {
+            let chunk = home.1 as u32;
             (*first, *last) = ((*first).min(chunk), (*last).max(chunk));
         }
     }
@@ -261,11 +268,6 @@ impl CpuScene {
     /// Takes a frame, and collects where it differs from the last one.
     fn change(&mut self, frame: &Frame<'_>, order: &Order, new_glyphs: bool) {
         let mut shift = self.find_shift().filter(|shift| self.is_worth(shift));
-        if shift.is_none() {
-            for (space, _) in &self.old {
-                self.marks[*space as usize] &= !mark::MOVES;
-            }
-        }
         let mut damage = std::mem::take(&mut self.damage);
         // What looked different at a place. If it moved, its pixels are now at another one.
         let left = |damage: &mut Damage, area: Area, moves: bool| {
@@ -278,8 +280,8 @@ impl CpuScene {
             }
             damage.add(area);
         };
-        // Only a shift gives a space this mark.
-        let moves = |scene: &Self, instance: &Instance| scene.moves(space(instance));
+        let moves =
+            |scene: &Self, instance: &Instance| shift.is_some() && scene.moves(space(instance));
 
         for item in &order.removed {
             match item {
@@ -296,6 +298,7 @@ impl CpuScene {
                 Item::Video { place, .. } => left(&mut damage, place.area, false),
             }
         }
+        let mut known = NO_HOME;
         let count = frame.instances as usize;
         let resized = self.instances.len() != count;
         self.instances.resize(count, Instance::default());
@@ -329,7 +332,7 @@ impl CpuScene {
                 let before = std::mem::replace(&mut self.areas[i], area);
                 self.instances[i] = *new;
                 let moves = moves(self, &old);
-                self.note_home(i);
+                self.note_home(i, &mut known);
                 if moves != gone_moves || !is_near(gone, before) {
                     left(&mut damage, gone, gone_moves);
                     (gone, gone_moves) = (Area::NONE, moves);
@@ -384,6 +387,20 @@ impl CpuScene {
             }
         }
         (self.damage, self.shift) = (damage, shift);
+        #[cfg(test)]
+        self.check_homes();
+    }
+    /// Checks that the chunks of each space contain all of its instances.
+    #[cfg(test)]
+    fn check_homes(&self) {
+        for (i, instance) in self.instances.iter().enumerate() {
+            if kind(instance) != Kind::Empty
+                && let Some([first, last]) = self.homes.get(space(instance))
+            {
+                let chunk = (i / CHUNK) as u32;
+                assert!((*first..=*last).contains(&chunk), "instance {i}");
+            }
+        }
     }
     /// Finds what differs because of numbers that follow a shape. If the shape itself changed,
     /// it is in the damage already.
@@ -467,7 +484,11 @@ impl CpuScene {
                 if area.is_empty() {
                 } else if self.moves(space) {
                     moving = moving.around(area);
-                } else if !is_flat(&self.instances[i], self.old_place(space), shift.area) {
+                } else if kind(&self.instances[i]) != Kind::Glyph
+                    && is_flat(&self.instances[i], self.old_place(space), shift.area)
+                {
+                    // It looks the same after a move.
+                } else {
                     staying.add(area);
                     staying.add(area.moved(shift.by).and(shift.area));
                 }
@@ -480,7 +501,10 @@ impl CpuScene {
     }
     /// The chunks that can have an instance in a changed space, as ranges in order.
     fn changed_chunks(&self) -> Vec<[u32; 2]> {
-        let homes = self.old.iter().map(|(space, _)| self.homes[*space as usize]);
+        let homes = self
+            .old
+            .iter()
+            .map(|(space, _)| self.homes[*space as usize]);
         let mut all: Vec<_> = homes.filter(|home| *home != NOWHERE).collect();
         all.sort_unstable();
         all.dedup_by(|next, last| {
@@ -496,6 +520,11 @@ impl CpuScene {
     fn change_spaces(&mut self, shift: &Option<Shift>, damage: &mut Damage) {
         let changed = self.changed_chunks();
         let mut changed = changed.into_iter().peekable();
+        // All their instances are visited now, which makes the ranges exact again.
+        for (space, _) in &self.old {
+            self.homes[*space as usize] = NOWHERE;
+        }
+        let mut known = NO_HOME;
         // Without a shift, nothing else matters. The buffer can have become shorter.
         let mut at = 0;
         while at < self.chunks.len() {
@@ -530,6 +559,9 @@ impl CpuScene {
                     false => (before, true),
                 };
                 self.areas[i] = after;
+                if is_changed {
+                    self.note_home(i, &mut known);
+                }
                 let Some(shift) = shift else {
                     if is_changed {
                         damage.add(before);

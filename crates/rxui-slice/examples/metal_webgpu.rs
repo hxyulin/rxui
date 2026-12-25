@@ -13,6 +13,10 @@
 //! - `submit`: `draw` of a frame without changes.
 //! - `wait`: until the GPU is done, including the work of the driver on other threads.
 //! - `busy`: time per frame without changes while the GPU always has another one to draw.
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "a frame has a list of changed ranges"
+)]
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {

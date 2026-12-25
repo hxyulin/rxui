@@ -606,7 +606,9 @@ impl WebGpu {
             return false;
         }
         // Room for half as much again, as for the instances. A binding needs at least one entry.
-        let size = needed.max((size / 2 * 3).next_multiple_of(SPACE)).max(SPACE);
+        let size = needed
+            .max((size / 2 * 3).next_multiple_of(SPACE))
+            .max(SPACE);
         *table = Some(Table::new(&self.device, size, self.has_table_textures));
         *group = None;
         true
