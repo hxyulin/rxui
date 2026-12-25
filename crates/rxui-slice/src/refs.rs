@@ -1,5 +1,5 @@
 //! References to elements, and what listeners ask their window to do.
-use crate::{input::Named, list::RowId, seal::identity};
+use crate::{MenuRole, input::Named, list::RowId, seal::identity};
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -55,6 +55,8 @@ pub(crate) enum Request {
     Reveal(Named, Option<RowId>),
     /// Runs a command by its number.
     Command(u32),
+    /// Does something for the element that had the focus before a menu.
+    Role(MenuRole),
 }
 thread_local! {
     /// The window whose listener runs now, or zero.
@@ -125,11 +127,17 @@ pub(crate) fn resolve_waiting(window: u16, is_last: bool) {
 }
 /// Asks the window of the current listener, or the one that the user used last.
 pub(crate) fn request_command(id: u32) {
+    request_here(Request::Command(id));
+}
+pub(crate) fn request_role(role: MenuRole) {
+    request_here(Request::Role(role));
+}
+fn request_here(request: Request) {
     let window = match CURRENT.get() {
         0 => crate::commands::active_window(),
         window => window,
     };
-    REQUESTS.with_borrow_mut(|r| r.push((window, Request::Command(id))));
+    REQUESTS.with_borrow_mut(|r| r.push((window, request)));
 }
 pub(crate) fn request_blur() {
     let window = CURRENT.get();

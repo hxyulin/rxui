@@ -1,9 +1,11 @@
-//! Menus of the application. macOS shows them, and their shortcuts work everywhere.
+//! Menus: what they contain, and the menu bar of the application. macOS shows that bar, and its
+//! shortcuts work everywhere.
 use crate::{
-    Command, Cx, Listener,
+    Command, Cx, Icon, Listener,
     entity::run_deferred,
     focus::{Key, KeyEvent},
-    refs::in_window,
+    record::Prop,
+    refs::{in_window, request_role},
     window::Window,
 };
 use std::{
@@ -35,6 +37,25 @@ pub enum MenuRole {
     Zoom,
 }
 impl MenuRole {
+    /// The text of its item.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+            Self::Cut => "Cut",
+            Self::Copy => "Copy",
+            Self::Paste => "Paste",
+            Self::SelectAll => "Select All",
+            Self::CloseWindow => "Close Window",
+            Self::Minimize => "Minimize",
+            Self::Zoom => "Zoom",
+        }
+    }
+    /// Does it after this listener. From a menu in the window, it goes to the element that had the
+    /// focus before. Only macOS does [`Self::Minimize`] and [`Self::Zoom`], from its own menus.
+    pub fn choose<V: 'static>(self, _: &mut Cx<'_, V>) {
+        request_role(self);
+    }
     /// The key with Command that does this in a text field.
     pub(crate) fn edit_key(self) -> Option<KeyEvent> {
         let key = match self {
@@ -56,8 +77,9 @@ impl MenuRole {
 pub struct MenuItem {
     pub(crate) title: String,
     pub(crate) command: Option<Command>,
-    pub(crate) is_enabled: bool,
-    pub(crate) is_checked: bool,
+    pub(crate) icon: Option<Icon>,
+    pub(crate) is_disabled: Prop<bool>,
+    pub(crate) is_checked: Option<Prop<bool>>,
     pub(crate) run: Option<Listener<()>>,
 }
 impl fmt::Debug for MenuItem {
@@ -69,7 +91,7 @@ impl MenuItem {
     /// Runs the item without a window.
     #[cfg(all(target_os = "macos", feature = "window"))]
     pub(crate) fn run(&self) {
-        if let Some(run) = self.run.as_ref().filter(|_| self.is_enabled) {
+        if let Some(run) = self.run.as_ref().filter(|_| !self.is_disabled.now()) {
             run.call(());
             run_deferred();
         }
@@ -79,8 +101,9 @@ impl MenuItem {
         Self {
             title: title.into(),
             command: None,
-            is_enabled: true,
-            is_checked: false,
+            icon: None,
+            is_disabled: false.into(),
+            is_checked: None,
             run: None,
         }
     }
@@ -97,24 +120,58 @@ impl MenuItem {
             ..Self::new(command.name())
         }
     }
+    /// Its text.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    /// Its command, if it has one.
+    pub fn as_command(&self) -> Option<&Command> {
+        self.command.as_ref()
+    }
+    /// The icon from [`Self::icon`].
+    pub fn shown_icon(&self) -> Option<Icon> {
+        self.icon
+    }
+    /// Whether it shows a check mark, or `None` if it never does.
+    pub fn is_checked(&self) -> Option<bool> {
+        self.is_checked.as_ref().map(Prop::now)
+    }
     /// The key that does the same.
-    pub(crate) fn shortcut(&self) -> Option<KeyEvent> {
+    pub fn shortcut(&self) -> Option<KeyEvent> {
         self.command.as_ref()?.shortcut()
     }
-    /// Whether the user can choose it now.
-    #[cfg(all(target_os = "macos", feature = "window"))]
-    pub(crate) fn is_on(&self) -> bool {
-        let is_handled = |command: &Command| self.run.is_some() || command.is_enabled();
-        self.is_enabled && self.command.as_ref().is_none_or(is_handled)
+    /// Whether the user can choose it now. A binding or a part follows it.
+    pub fn is_enabled(&self) -> bool {
+        // The command is read in any case, so that it is known when the item is enabled.
+        let is_handled = |command: &Command| command.is_enabled() || self.run.is_some();
+        self.command.as_ref().is_none_or(is_handled) && !self.is_disabled.now()
     }
-    /// The user sees it but cannot choose it.
-    pub fn disabled(mut self, is_disabled: bool) -> Self {
-        self.is_enabled = !is_disabled;
+    /// Does what the item means, for a control that shows it. A command runs after this listener, see
+    /// [`Cx::run_command`]. Without an element that handles it, the function of [`Self::on_click`]
+    /// runs.
+    pub fn choose<V: 'static>(&self, cx: &mut Cx<'_, V>) {
+        if !self.is_enabled() {
+            return;
+        }
+        match (&self.command, &self.run) {
+            (Some(command), _) if command.is_enabled() => cx.run_command(command),
+            (_, Some(run)) => run.call(()),
+            _ => {}
+        }
+    }
+    /// The user sees it but cannot choose it. This can be a value.
+    pub fn disabled(mut self, is_disabled: impl Into<Prop<bool>>) -> Self {
+        self.is_disabled = is_disabled.into();
         self
     }
-    /// Shows a check mark.
-    pub fn checked(mut self, is_checked: bool) -> Self {
-        self.is_checked = is_checked;
+    /// Shows a check mark, or room for one. This can be a value, which the item then follows.
+    pub fn checked(mut self, is_checked: impl Into<Prop<bool>>) -> Self {
+        self.is_checked = Some(is_checked.into());
+        self
+    }
+    /// An icon, for menus in the window and for toolbars. The menu bar of macOS does not show it.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
     /// Runs a listener of a view, from [`Cx::listener`]. There, `cx.window()` is the window with the
@@ -124,11 +181,16 @@ impl MenuItem {
         self
     }
 }
+/// What a [`Menu`] contains, for a control that shows it.
 #[derive(Clone, Debug)]
-pub(crate) enum Entry {
+pub enum MenuEntry {
+    /// An item of the application.
     Item(MenuItem),
+    /// An item that RXUI or the system knows.
     Role(MenuRole),
+    /// A menu inside of this one.
     Submenu(Menu),
+    /// A line between groups of items.
     Separator,
 }
 /// A list of items with a title.
@@ -136,7 +198,7 @@ pub(crate) enum Entry {
 #[must_use = "add it to a menu bar"]
 pub struct Menu {
     pub(crate) title: String,
-    pub(crate) entries: Vec<Entry>,
+    pub(crate) entries: Vec<MenuEntry>,
 }
 impl Menu {
     /// A menu without items.
@@ -145,6 +207,14 @@ impl Menu {
             title: title.into(),
             entries: Vec::new(),
         }
+    }
+    /// Its text.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    /// What it contains, in order.
+    pub fn entries(&self) -> &[MenuEntry] {
+        &self.entries
     }
     /// The usual menu "Edit", for the text field with the focus.
     pub fn edit() -> Self {
@@ -165,31 +235,31 @@ impl Menu {
             .separator()
             .role(MenuRole::CloseWindow)
     }
-    fn entry(mut self, entry: Entry) -> Self {
+    fn entry(mut self, entry: MenuEntry) -> Self {
         self.entries.push(entry);
         self
     }
     /// Adds an item.
     pub fn item(self, item: MenuItem) -> Self {
-        self.entry(Entry::Item(item))
+        self.entry(MenuEntry::Item(item))
     }
     /// Adds an item that macOS or a text field knows.
     pub fn role(self, role: MenuRole) -> Self {
-        self.entry(Entry::Role(role))
+        self.entry(MenuEntry::Role(role))
     }
     /// Adds a menu inside of this one.
     pub fn submenu(self, menu: Menu) -> Self {
-        self.entry(Entry::Submenu(menu))
+        self.entry(MenuEntry::Submenu(menu))
     }
     /// Adds a line between groups of items.
     pub fn separator(self) -> Self {
-        self.entry(Entry::Separator)
+        self.entry(MenuEntry::Separator)
     }
     fn find(&self, fits: &impl Fn(&MenuItem) -> bool) -> Option<&MenuItem> {
         self.entries.iter().find_map(|entry| match entry {
-            Entry::Item(item) => fits(item).then_some(item),
-            Entry::Submenu(menu) => menu.find(fits),
-            Entry::Role(_) | Entry::Separator => None,
+            MenuEntry::Item(item) => fits(item).then_some(item),
+            MenuEntry::Submenu(menu) => menu.find(fits),
+            MenuEntry::Role(_) | MenuEntry::Separator => None,
         })
     }
 }
@@ -230,7 +300,8 @@ impl MenuBar {
     }
 }
 
-/// Shows the menus again when a command has another key, or when something else handles it.
+/// Shows the menus again when a command has another key or something else handles it, or when a
+/// check mark changes.
 #[cfg(all(target_os = "macos", feature = "window"))]
 fn follow(menus: &MenuBar) {
     thread_local! {
@@ -241,7 +312,7 @@ fn follow(menus: &MenuBar) {
     menus.find(|item| {
         items
             .borrow_mut()
-            .extend(item.command.is_some().then(|| item.clone()));
+            .push(item.clone());
         false
     });
     let items = items.into_inner();
@@ -249,7 +320,7 @@ fn follow(menus: &MenuBar) {
         let state = move || {
             items
                 .iter()
-                .map(|i| (i.shortcut(), i.is_on()))
+                .map(|i| (i.shortcut(), i.is_enabled(), i.is_checked()))
                 .collect::<Vec<_>>()
         };
         let state = crate::derive(state);
@@ -282,7 +353,7 @@ impl Window {
     /// Runs an item as the user chose it, with this window as that of the listener. Returns whether
     /// it could.
     pub(crate) fn choose_item(&mut self, item: &MenuItem) -> bool {
-        if !item.is_enabled {
+        if item.is_disabled.now() {
             return false;
         }
         let handled = item.command.as_ref();
@@ -294,7 +365,7 @@ impl Window {
     }
     /// Runs the own function of an item.
     pub(crate) fn run_item(&mut self, item: &MenuItem) -> bool {
-        let Some(run) = item.run.as_ref().filter(|_| item.is_enabled) else {
+        let Some(run) = item.run.as_ref().filter(|_| !item.is_disabled.now()) else {
             return false;
         };
         in_window(self.id, self.id, || {
@@ -316,8 +387,8 @@ impl Window {
     }
 }
 impl<V: 'static> Cx<'_, V> {
-    /// Replaces the menus of the application. To change a check mark or a title, set all menus
-    /// again.
+    /// Replaces the menus of the application. A check mark can follow a value. To change a title, set
+    /// all menus again.
     ///
     /// Only macOS shows them. The keys of commands work everywhere, also those of items with an own
     /// function.
@@ -332,10 +403,9 @@ impl<V: 'static> Cx<'_, V> {
     /// impl Page {
     ///     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
     ///         let grid = MenuItem::command(&self.grid)
-    ///             .checked(self.has_grid.get())
-    ///             .on_click(cx.listener(|this: &mut Self, (), cx| {
+    ///             .checked(&self.has_grid)
+    ///             .on_click(cx.listener(|this: &mut Self, (), _| {
     ///                 this.has_grid.update(|has| *has = !*has);
-    ///                 this.set_menus(cx);
     ///             }));
     ///         cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(grid)));
     ///     }

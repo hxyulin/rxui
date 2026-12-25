@@ -126,7 +126,7 @@ pub use host::{App, AppError, AppIcon};
 pub use icon::{Icon, IconError};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListValue, Row, RowId, StoredList};
-pub use menu::{Menu, MenuBar, MenuItem, MenuRole};
+pub use menu::{Menu, MenuBar, MenuEntry, MenuItem, MenuRole};
 pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowEvent, WindowHandle, unlock_pointer};
 pub use popup::Side;
