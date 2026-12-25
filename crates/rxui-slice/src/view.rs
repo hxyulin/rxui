@@ -24,7 +24,7 @@ use std::{any::TypeId, fmt, hash::Hash, marker::PhantomData, rc::Rc};
 pub trait View: Sized + 'static {
     /// Creates the elements, once for each place where the view is shown.
     ///
-    /// A plain field that is read here does not update the screen. Use a [`Value`], or read it
+    /// A plain field that is read here does not update the screen. Use a [`Value`](crate::Value), or read it
     /// in [`Ui::part`].
     fn build(&self, ui: &mut Ui<'_, Self>);
 }
@@ -375,7 +375,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.element()
     }
 
-    /// Something that belongs to this place of the view, usually a [`Value`] or an
+    /// Something that belongs to this place of the view, usually a [`Value`](crate::Value) or an
     /// [`ElementRef`]. `init` runs only the first time. Later runs of the part or the view get a
     /// clone of the same thing. It ends with the part of the view that uses it.
     ///

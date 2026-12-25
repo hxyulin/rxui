@@ -155,6 +155,9 @@ now. Five of them copy data. Its tests pass without a change.
 | Chart with four lines, all boxes change | 6.19 | 4.66 |
 | Open the page | 2.8 | 3.1 |
 
+Side by side with the version before, creating 25,600 rows costs 0.1 % more instructions, and 100 rows
+0.6 % less. A row with one new value costs the same. New texts for all labels cost 1 to 3 % less.
+
 The chart is cheaper because the boxes of a line are now bindings of a row and need no derived values.
 Opening costs more because the row with its 160 boxes is recorded before there is a line.
 
