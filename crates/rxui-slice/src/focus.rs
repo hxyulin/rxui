@@ -250,6 +250,19 @@ impl Window {
         }
         moved
     }
+    /// The elements that get keys: from the one with the focus to the root. Without a focus, it is
+    /// the outermost element of the view, so that shortcuts work before anything has the focus.
+    fn key_path(&mut self) -> Vec<Named> {
+        self.check_focus();
+        if !self.focus.is_empty() {
+            return self.focus.clone();
+        }
+        let first = self.tree.first_child(ROOT);
+        if first == NONE {
+            return Vec::new();
+        }
+        self.tree.path(first)
+    }
     /// A key was pressed. The focused element gets it first, and then the ones around it.
     ///
     /// Returns whether something used the key. If not, and if the key writes a text, the caller
@@ -257,8 +270,7 @@ impl Window {
     /// not pass the keys that the input method uses.
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
-        self.check_focus();
-        let path = self.focus.clone();
+        let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         self.dispatch(&path, On::Key, &state);
         if state.prevented.get() {

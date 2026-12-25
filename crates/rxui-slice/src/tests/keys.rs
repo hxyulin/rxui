@@ -104,8 +104,9 @@ fn tab_goes_through_the_elements_in_order() {
 #[test]
 fn keys_go_from_the_focus_outwards() {
     let (mut t, log) = form();
+    // Without a focus, the outermost element gets them.
     assert!(!t.window.key_pressed(Key::Up));
-    assert_eq!(take(&log), "");
+    assert_eq!(take(&log), "first Up last Up");
     t.click("a");
     assert_eq!(take(&log), "focus true click a");
     assert!(!t.window.key_pressed(Key::Up));
