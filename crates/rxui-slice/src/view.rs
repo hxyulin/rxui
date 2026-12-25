@@ -1,5 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
+    access::RowFact,
     canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
@@ -477,6 +478,10 @@ pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
     Rc::new(move |rec| view.peek(|v| v.build(&mut Ui::new(rec, &view))))
 }
 impl<V: 'static, T: 'static> RowUi<'_, V, T> {
+    pub(crate) fn add_fact(&mut self, fact: RowFact<V, T>) -> u16 {
+        self.fns.facts.push(fact);
+        count(self.fns.facts.len() - 1)
+    }
     elements!();
 
     /// Gives rows of one kind a template of their own. What is written after all variants is the
@@ -578,7 +583,10 @@ macro_rules! properties {
         }
     )*};
 }
-impl<U: Surface, K> Element<'_, U, K> {
+impl<'u, U: Surface, K> Element<'u, U, K> {
+    pub(crate) fn ui(&mut self) -> &mut U {
+        self.ui
+    }
     pub(crate) fn node(&mut self) -> &mut Node {
         self.ui.recorder().last()
     }

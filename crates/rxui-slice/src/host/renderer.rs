@@ -40,6 +40,8 @@ pub struct Canvas {
     new_draws: Vec<Draw>,
     size: [u32; 2],
     background: [f32; 4],
+    /// The window had a frame that was not drawn, so its scene lacks changes.
+    is_ahead: bool,
 }
 impl Canvas {
     /// Shows a window, above a video that fills it if there is one.
@@ -55,6 +57,7 @@ impl Canvas {
             new_draws: Vec::new(),
             size: [0; 2],
             background: [0.; 4],
+            is_ahead: false,
         }
     }
     /// Shows a window without a background, for a layer above something else. Only
@@ -72,6 +75,7 @@ impl Canvas {
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
         self.size == [0; 2]
+            || self.is_ahead
             || self.window.needs_frame()
             || (self.video.as_ref()).is_some_and(|v| v.version() != self.version || v.is_waiting())
     }
@@ -182,6 +186,9 @@ impl Renderer {
         // A layer gives the size of an image, which can be older than the size of the window.
         let logical = size.map(|v| v as f32 / scale);
         canvas.window.resize(logical, scale);
+        if std::mem::take(&mut canvas.is_ahead) {
+            canvas.window.invalidate_scene();
+        }
         canvas.arrival = None;
         let mut has_picture = false;
         if let Some(video) = &canvas.video {
@@ -232,6 +239,11 @@ impl Renderer {
             self.errors = 0;
         }
         Ok(Some(counts))
+    }
+    /// Brings the elements of a window up to date without drawing them.
+    pub(super) fn frame_without_drawing(&mut self, canvas: &mut Canvas) {
+        canvas.window.frame(&mut self.engine);
+        canvas.is_ahead = true;
     }
     /// Gives buffers of a decoder back that only ended frames read. The host calls this when its
     /// thread wakes, because the GPU does not say when it has finished.

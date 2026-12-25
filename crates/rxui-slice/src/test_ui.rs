@@ -1,6 +1,6 @@
 //! A window without a screen, for the tests of applications.
 use crate::{
-    Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, View, Window,
+    Checked, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, Role, View, Window,
     edit::Press,
     focus::Key,
     scene::{GlyphUpload, Kind as Shape, Paint},
@@ -113,43 +113,11 @@ impl TextEngine for FixedText {
     }
 }
 
-/// What an element is for its user, as far as [`TestUi`] tells elements apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Role {
-    /// Text that is only shown.
-    Label,
-    /// A button.
-    Button,
-    /// A text input.
-    Input,
-    /// Rows of `ui.list`.
-    List,
-    /// The content of a popup.
-    Popup,
-    /// A dialog with the backdrop around its content.
-    Dialog,
-    /// Any other element, such as a row or an area that scrolls.
-    Container,
-}
-impl Role {
-    fn of(kind: Kind) -> Self {
-        match kind {
-            Kind::Label => Self::Label,
-            Kind::Button => Self::Button,
-            Kind::Input => Self::Input,
-            Kind::List => Self::List,
-            Kind::Popup => Self::Popup,
-            Kind::Dialog => Self::Dialog,
-            _ => Self::Container,
-        }
-    }
-}
-
 /// Which element a test means.
 ///
 /// A text means the element that shows exactly this text. A [`Role`] and a pair such as
-/// `(Role::Button, "Save")` work too.
+/// `(Role::Button, "Save")` work too. With a role, the text can also be the name that assistive
+/// technology says, such as that of a switch with a label inside or of an input after a label.
 #[derive(Clone, Default)]
 pub struct Find {
     text: Option<String>,
@@ -273,8 +241,27 @@ pub struct TestElement {
     pub text: String,
     /// What an input shows while it is empty.
     pub placeholder: String,
-    /// What it is.
+    /// What it is, from its kind or from
+    /// [`Element::accessibility_role`](crate::Element::accessibility_role).
     pub role: Role,
+    /// What assistive technology calls it.
+    pub name: String,
+    /// Help beside the name.
+    pub description: String,
+    /// The value of a control that is not a text input.
+    pub value: String,
+    /// The number of a slider or a progress.
+    pub number: Option<f32>,
+    /// Whether a check box, a switch or a radio button is on.
+    pub checked: Option<Checked>,
+    /// Whether it is chosen among others.
+    pub selected: Option<bool>,
+    /// Whether what it opens is open.
+    pub expanded: Option<bool>,
+    /// The keyboard is here, while another element has the focus.
+    pub is_active: bool,
+    /// Its value cannot be used.
+    pub is_invalid: bool,
     /// Left, top, width and height in logical pixels of the window.
     pub rect: [f32; 4],
     /// The part of [`Self::rect`] that no area around it cuts off. Something can still be above.
@@ -576,18 +563,21 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                 "" => self.placeholder(e),
                 text => text,
             };
-            match what.is_part {
-                true => shown.contains(wanted.as_str()),
-                false => shown == wanted,
-            }
+            let is_wanted = |text: &str| match what.is_part {
+                true => text.contains(wanted.as_str()),
+                false => text == wanted,
+            };
+            // Without a role, a label and the button around it would both fit.
+            is_wanted(shown)
+                || what.role.is_some()
+                    && is_wanted(&self.window.name_now(e, &self.window.facts_now(e)))
         };
         let is_inside = |other: &Find| {
             let around = tree.path(e).into_iter().skip(1);
             around.into_iter().any(|(e, _)| self.fits(e, other))
         };
         let named = |r: &ElementRef| r.place_in(tree.window).is_some_and(|place| place.0 == e);
-        what.role
-            .is_none_or(|r| r == Role::of(tree.heads[e as usize].kind))
+        what.role.is_none_or(|r| r == self.window.role(e))
             && what.text.as_ref().is_none_or(has_text)
             && what
                 .key
@@ -610,9 +600,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             [e] => e,
             [] => {
                 let mut all = self.visible();
-                all.retain(|e| {
-                    Role::of(self.window.tree.heads[*e as usize].kind) != Role::Container
-                });
+                all.retain(|e| self.window.role(*e) != Role::Container);
                 panic!("no {what:?} is visible. There are:{}", list(&all))
             }
             ref several => panic!(
@@ -626,6 +614,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     fn line(&self, e: u32) -> String {
         let found = self.describe(e);
         let text = match (&*found.text, &*found.placeholder) {
+            ("", "") => &found.name,
             ("", placeholder) => placeholder,
             (text, _) => text,
         };
@@ -647,10 +636,20 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             }
             at = tree.links[at as usize].parent;
         }
+        let facts = self.window.facts_now(e);
         TestElement {
             text: self.own_text(e).to_owned(),
             placeholder: self.placeholder(e).to_owned(),
-            role: Role::of(tree.heads[e as usize].kind),
+            role: self.window.role(e),
+            name: self.window.name_now(e, &facts),
+            description: facts.description.unwrap_or_default(),
+            value: facts.value.unwrap_or_default(),
+            number: facts.number.map(|n| n as f32),
+            checked: facts.checked,
+            selected: facts.selected,
+            expanded: facts.expanded,
+            is_active: facts.active,
+            is_invalid: facts.is_invalid,
             rect,
             visible,
             opacity,

@@ -7,6 +7,7 @@
 //! A movable without a place has no parent. It has no layout, scene or events, and its changes
 //! wait in a queue of its own.
 use crate::{
+    access::Access,
     entity::Entity,
     follow,
     input::{Named, On},
@@ -161,6 +162,9 @@ pub(crate) struct Store {
     homes: Homes,
     focused: Vec<Focused>,
     left: Vec<Left>,
+    /// See [`crate::access::Changes`].
+    written: FxHashMap<u32, Rc<Access>>,
+    signatures: FxHashMap<u32, (u32, u32)>,
 }
 
 impl Tree {
@@ -181,6 +185,8 @@ impl Tree {
         swap(&mut self.homes, &mut store.homes);
         swap(&mut self.focused, &mut store.focused);
         swap(&mut self.left, &mut store.left);
+        swap(&mut self.access.written, &mut store.written);
+        swap(&mut self.access.signatures, &mut store.signatures);
     }
 
     /// The parent, and for a popup the element that holds it.
@@ -331,7 +337,10 @@ impl Tree {
         let (holder, birth) = left.holder;
         if holder != NONE && self.is_live(holder, birth) && self.is_here(holder) {
             self.mark_layout(holder);
+            self.note_children(holder);
         }
+        // Its popups left too.
+        self.note_children(self.layer);
         self.rehomed = true;
     }
     /// Puts a movable that has no place into a holder of this window.
@@ -346,6 +355,8 @@ impl Tree {
         }
         for &e in &all {
             self.enter_window(e);
+            // It can have changed in another window, and what is around it is new.
+            self.note_children(e);
         }
         self.mark_layout(holder);
         self.rehomed = true;

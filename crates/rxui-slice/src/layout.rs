@@ -85,6 +85,9 @@ impl Tree {
                 }
             }
         }
+        for e in std::mem::take(&mut self.overscrolled) {
+            self.limit_scroll(e);
+        }
     }
     /// Asks for the natural size in some axes. Changes inside then reach the parent, even if the
     /// element gets another size afterwards.
@@ -184,6 +187,7 @@ impl Tree {
         }
         let old = std::mem::replace(&mut self.geometry[i].size, size);
         if old != size {
+            self.note(e);
             match self.has(e, flag::WRITTEN) {
                 true => self.mark_paint(e),
                 // It can reach into the window now.
@@ -247,6 +251,7 @@ impl Tree {
         let old = &mut self.geometry[e as usize].place;
         if *old != place {
             *old = place;
+            self.note(e);
             self.scene.spaces_changed = true;
             self.mark_moved(e);
         }
@@ -909,33 +914,51 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let [mut row, all] = self.extra(e).map_or([0; 2], |x| x.rows);
+        let [_, all] = self.extra(e).map_or([0; 2], |x| x.rows);
+        let places: Vec<_> = (self.each(e)).map_or_else(Vec::new, |each| each.places().collect());
         let height = all as f32 * style.row_height;
         let exact = Self::exact(style, limit);
         let natural = [0., height];
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a]).min(limit[a])));
         let mut child = self.first_child(e);
-        while child != NONE {
+        for row in places {
+            if child == NONE {
+                break;
+            }
             let limit = [size[0], style.row_height];
             self.set_stretched(child, self.stretches(child, [true; 2]), limit);
             self.layout(text, child, limit);
             // The number of a row can be too large for an exact `f32`, its place can be too.
             self.set_place(child, [0., (row as f64 * style.row_height as f64) as f32]);
-            row += 1;
             child = self.next_child(child, e);
         }
         self.set_content_size(e, [size[0], height.max(size[1])], size);
         size
     }
-    /// Keeps the offset of a scroll area within its content.
+    /// Notes a new size of the content. The offset has to wait, because a parent can ask for the
+    /// size within a larger limit first, in which nothing would have to scroll.
     fn set_content_size(&mut self, e: u32, content: [f32; 2], size: [f32; 2]) {
         let extra = self.need_extra(e);
-        extra.content_size = content;
+        let is_new = std::mem::replace(&mut extra.content_size, content) != content;
+        if (0..2).any(|a| extra.scroll[a] > (content[a] - size[a]).max(0.)) {
+            self.overscrolled.push(e);
+        }
+        if is_new {
+            self.note(e);
+        }
+    }
+    /// Keeps the offset of a scroll area within its content.
+    fn limit_scroll(&mut self, e: u32) {
+        let size = self.geometry[e as usize].size;
+        let Some(extra) = self.extra_mut(e) else {
+            return;
+        };
+        let content = extra.content_size;
         let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
-        if scroll != extra.scroll {
-            extra.scroll = scroll;
+        if std::mem::replace(&mut extra.scroll, scroll) != scroll {
             self.scene.spaces_changed = true;
+            self.note(e);
         }
     }
 }

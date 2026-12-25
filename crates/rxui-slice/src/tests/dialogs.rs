@@ -353,7 +353,7 @@ impl View for Submit {
 fn enter_submits_an_input() {
     let (text, sent) = (Value::default(), Value::new(Vec::new()));
     let mut t = TestUi::new(Submit { text, sent }, [200., 100.]);
-    t.click(Find::role(Role::Input).nth(0));
+    t.click(Find::role(Role::TextInput).nth(0));
     t.write("Hello");
     assert!(t.key(Key::Enter));
     // While an input method composes, Enter is not meant for the application.

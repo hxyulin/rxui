@@ -179,7 +179,8 @@ ranges and movables.
 - An element that is live can be in another window or in none. `is_here` asks for this window.
 - A follower names a queue and not a window. The queue belongs to a window or to a movable.
 - What a window keeps for each element has to be given back in `leave_window` and made in
-  `enter_window`. This holds for spaces and references, and later for nodes of accessibility.
+  `enter_window`. This holds for spaces and references. Nodes of accessibility follow the
+  changes that the two note.
 - Derived values run even if only hidden panels read them, and they ask for a frame. That a popup
   or a dialog is open is such a value.
 - `Popup::before` and the list of popups can name elements of other windows. `has_popup` and

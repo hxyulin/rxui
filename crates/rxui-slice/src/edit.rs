@@ -83,7 +83,26 @@ pub(crate) struct Input {
     caret_box: Instance,
     caret_slot: u32,
 }
+#[cfg(feature = "accessibility")]
+impl InputSpec {
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.write.is_none() && self.change.is_none()
+    }
+}
+/// The place of each caret: a byte of the text, and the distance from the start.
+#[cfg(feature = "accessibility")]
+type Carets<'a> = &'a [(usize, f32)];
 impl Input {
+    /// The shown text, both ends of the selection in it, and the places of its carets.
+    #[cfg(feature = "accessibility")]
+    pub fn for_access<'a>(&self, text: &'a str) -> (Cow<'a, str>, [usize; 2], Carets<'_>) {
+        let (shown, caret, _) = self.shown(text);
+        let anchor = match self.composition {
+            Some(_) => caret,
+            None => self.anchor,
+        };
+        (shown, [anchor, caret], &self.carets)
+    }
     pub fn new(spec: InputSpec, text: &str) -> Self {
         Self {
             spec,
@@ -186,6 +205,7 @@ impl Tree {
             input.stale |= is_stale;
             input.lit = true;
             self.inputs.push(e);
+            self.note(e);
             self.mark_paint(e);
         }
     }
@@ -398,7 +418,7 @@ impl Window {
             self.show_caret(e, composed);
         }
     }
-    fn select(&mut self, e: u32, anchor: usize, caret: usize) {
+    pub(crate) fn select(&mut self, e: u32, anchor: usize, caret: usize) {
         if let Some(input) = self.tree.input_mut(e) {
             (input.anchor, input.caret) = (anchor, caret);
             self.show_caret(e, false);
@@ -427,6 +447,24 @@ impl Window {
             self.tree.set_text(e, self.out.as_str());
         }
         Some(e)
+    }
+    /// Assistive technology proposes another whole text, or a dictated one.
+    #[cfg(feature = "accessibility")]
+    pub(crate) fn replace_text(&mut self, e: u32, text: &str) -> bool {
+        let is_open = |input: &Input| !input.spec.is_read_only();
+        if !self.tree.input(e).is_some_and(is_open) {
+            return false;
+        }
+        if self.read_input(e) {
+            self.tree.set_text(e, self.out.as_str());
+        }
+        if let Some(input) = self.tree.input_mut(e) {
+            input.composition = None;
+        }
+        self.tree.touch_input(e, true);
+        let all = 0..self.tree.texts[e as usize].as_str().len();
+        self.edit(e, all, &clean(text));
+        true
     }
     /// Proposes an edit, and shows what the application makes of it.
     fn edit(&mut self, e: u32, range: Range<usize>, insert: &str) {

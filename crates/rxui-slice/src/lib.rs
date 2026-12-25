@@ -11,6 +11,7 @@
 #[cfg(test)]
 extern crate self as rxui_slice;
 
+mod access;
 mod canvas;
 mod check;
 pub mod cpu;
@@ -58,6 +59,7 @@ mod window;
 mod windows;
 mod words;
 
+pub use access::{Checked, Item, Items, Live, Role};
 pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, WeakEntity};
@@ -74,7 +76,7 @@ pub use send::{SendError, Sender};
 pub use series::Series;
 pub use source::{DialogState, OpenState};
 pub use style::{Align, Justify};
-pub use test_ui::{Find, FixedText, Role, TestElement, TestUi};
+pub use test_ui::{Find, FixedText, TestElement, TestUi};
 pub use value::{Derived, Source, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};
 pub use window::{FrameCounts, Window};

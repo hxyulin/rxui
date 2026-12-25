@@ -80,7 +80,10 @@ fn message(f: impl FnOnce(&mut TestUi<Names>) + std::panic::UnwindSafe) -> Strin
 fn it_finds_what_is_visible() {
     let mut t = test();
     let input = t.find("New name");
-    assert_eq!((input.role, input.rect), (Role::Input, [0., 0., 100., 28.]));
+    assert_eq!(
+        (input.role, input.rect),
+        (Role::TextInput, [0., 0., 100., 28.])
+    );
     assert_eq!((&*input.text, &*input.placeholder), ("", "New name"));
     assert!(t.find(Find::key("add")).is_disabled);
     assert_eq!(t.find("quiet").opacity, 0.5);
@@ -124,7 +127,7 @@ fn it_uses_elements_as_a_user() {
     t.advance(Duration::from_millis(600));
     assert!(!t.window().needs_frame());
     t.update(|v, _| v.text.set("new".into()));
-    assert!(t.has((Role::Input, "new")));
+    assert!(t.has((Role::TextInput, "new")));
 }
 #[test]
 fn a_query_must_mean_one_element() {
@@ -146,7 +149,7 @@ fn a_query_must_mean_one_element() {
         text.starts_with("no Button \"Gone\" is visible. There are:"),
         "{text}"
     );
-    assert!(text.contains("Input \"New name\" at [0.0, 0.0, 100.0, 28.0]"));
+    assert!(text.contains("TextInput \"New name\" at [0.0, 0.0, 100.0, 28.0]"));
 }
 #[test]
 fn a_click_must_reach_the_element() {

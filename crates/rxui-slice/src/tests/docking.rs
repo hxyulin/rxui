@@ -27,6 +27,9 @@ struct Desk {
     screens: Vec<(WindowId, Screen)>,
     /// Debug builds run everything again, which the logs would contain.
     checks: bool,
+    /// What assistive technology knows of some windows.
+    #[cfg(feature = "accessibility")]
+    readers: Vec<(WindowId, super::access::Reader)>,
 }
 impl Desk {
     fn open<V: View>(&mut self, view: &Entity<V>, size: [f32; 2], scale: f32) -> WindowId {
@@ -42,6 +45,8 @@ impl Desk {
     fn close(&mut self, id: WindowId) {
         self.windows.close(id);
         self.screens.retain(|s| s.0 != id);
+        #[cfg(feature = "accessibility")]
+        self.readers.retain(|r| r.0 != id);
     }
     fn on(&mut self, id: WindowId) -> OpenWindow<'_> {
         self.windows.get(id).unwrap()
@@ -52,6 +57,10 @@ impl Desk {
         window.tree.check_scene();
         let screen = self.screens.iter_mut().find(|s| s.0 == id).unwrap();
         screen.1.draw(&window.scene());
+        #[cfg(feature = "accessibility")]
+        if let Some(reader) = self.readers.iter_mut().find(|r| r.0 == id) {
+            reader.1.update(window.accessibility_update());
+        }
         counts
     }
     /// Draws all windows that need it, in this order or the opposite one.
@@ -116,6 +125,20 @@ impl Desk {
             let differs = differs.map(|at| (&shown[at], &full[at]));
             assert_eq!((differs, shown.len()), (None, full.len()), "{what}");
         }
+        #[cfg(feature = "accessibility")]
+        for (id, reader) in &self.readers {
+            reader.compare(&mut self.windows.get(*id).unwrap(), what);
+        }
+    }
+    /// Assistive technology reads a window from now on. Without the feature, nothing does.
+    fn read(&mut self, id: WindowId) {
+        #[cfg(feature = "accessibility")]
+        {
+            let reader = super::access::Reader::new(&mut self.on(id));
+            self.readers.push((id, reader));
+        }
+        #[cfg(not(feature = "accessibility"))]
+        let _ = id;
     }
 }
 
@@ -888,6 +911,10 @@ impl Pages {
         let ids = [0, 1].map(|i| desk.open(&around[i], [320., 240.], 1. + i as f32));
         desk.frames(false);
         assert_eq!(take(&log), "build");
+        for id in ids {
+            desk.read(id);
+        }
+        desk.frames(false);
         Self {
             desk,
             ids,
@@ -1374,7 +1401,10 @@ fn random_moves_leave_nothing_behind() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.column().show(|ui| {
                 ui.label(&self.0);
-                ui.video(VideoId(1)).width(9.).height(9.);
+                ui.video(VideoId(1))
+                    .width(9.)
+                    .height(9.)
+                    .bind_accessibility_label(|this, out| out.push(&this.0.get().to_string()));
                 ui.text_input_with(|this, out| out.push(&this.0.get().to_string()))
                     .width(50.);
                 ui.when(
@@ -1401,9 +1431,11 @@ fn random_moves_leave_nothing_behind() {
                             ui.text(|_, v, out| out.push(&v.get().to_string()));
                         },
                     );
-                    ui.row().show(|ui| {
-                        ui.text(|_, v, out| out.push(&v.get().to_string()));
-                    });
+                    ui.row()
+                        .bind_accessibility_selected(|this, v| v.get() == this.0.get())
+                        .show(|ui| {
+                            ui.text(|_, v, out| out.push(&v.get().to_string()));
+                        });
                 });
             });
         }
@@ -1433,6 +1465,13 @@ fn random_moves_leave_nothing_behind() {
             let view = Entity::new(DockArea::new(&dock, area));
             desk.open(&view, [500., 400.], 1. + area as f32)
         });
+        desk.frames(false);
+        // Both windows, one of them or none.
+        for (area, id) in ids.iter().enumerate() {
+            if seed % 4 == 3 || seed % 4 == area as u64 {
+                desk.read(*id);
+            }
+        }
         let first = [start(), Layout::tabs(&[])];
         let reset = |desk: &mut Desk| {
             // Each panel is visible once without rows, so its list starts again at the top.
@@ -1531,8 +1570,10 @@ fn random_moves_leave_nothing_behind() {
         assert_eq!(super::logged(), [""; 0], "seed {seed}");
         // Gone followers leave when the list has doubled.
         let now = panels[0].0.followers();
+        let is_read = cfg!(feature = "accessibility") && seed % 4 != 2;
         assert!(
-            now <= followers.max(4) * 4,
+            // With assistive technology, each row follows it too.
+            now <= followers.max(if is_read { 30 } else { 4 }) * 4,
             "{followers} followers, now {now}"
         );
         drop(dock);

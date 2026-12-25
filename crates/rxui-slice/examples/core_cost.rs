@@ -248,6 +248,100 @@ fn rows(count: usize) {
     );
 }
 
+/// The same work while assistive technology is active. Each number has the frame and the update.
+#[cfg(feature = "accessibility")]
+fn accessibility() {
+    println!("\nwith assistive technology");
+    let (one, all) = (1, 400);
+    let cells: Vec<_> = (0..all).map(|i| Value::new(text(0, i, false))).collect();
+    let view = Entity::new(Grid {
+        cells: cells.clone(),
+        resize: false,
+    });
+    let create = (0..41).map(|_| {
+        let mut window = Window::new(&view, [1100., 520.], 1.);
+        window.frame(&mut Fixed);
+        let before = instructions();
+        black_box(window.start_accessibility("test"));
+        instructions() - before
+    });
+    println!("{all:>6} labels  start {:>29.1}", median(create.collect()));
+    let mut window = Window::new(&view, [1100., 520.], 1.);
+    window.frame(&mut Fixed);
+    window.start_accessibility("test");
+    for changed in [one, all] {
+        let (mut frame, mut update, mut sent) = (Vec::new(), Vec::new(), 0);
+        for t in 1..=401 {
+            for i in (0..changed).map(|i| (i + t * changed) % all) {
+                cells[i].set(text(t, i, false));
+            }
+            let before = instructions();
+            window.frame(&mut Fixed);
+            let between = instructions();
+            sent = window.accessibility_update().map_or(0, |u| u.nodes.len());
+            update.push(instructions() - between);
+            frame.push(between - before);
+        }
+        println!(
+            "{all:>6} labels  {changed:>3} changed {:>20.1}   and update {:.1}, {sent} nodes",
+            median(frame),
+            median(update)
+        );
+    }
+    let rows = ListValue::new((0..10_000).map(|i| Signal {
+        name: format!("signal.{i}.voltage"),
+        voltage: Value::new(i as f64),
+    }));
+    let view = Entity::new(Long(rows));
+    for is_on in [false, true] {
+        let mut window = Window::new(&view, [600., 520.], 1.);
+        window.frame(&mut Fixed);
+        if is_on {
+            let before = instructions();
+            black_box(window.start_accessibility("test"));
+            let spent = (instructions() - before) as f64 / 1e3;
+            println!("10,000 rows    start {spent:>29.1}");
+        }
+        window.frame(&mut Fixed);
+        window.accessibility_update();
+        window.pointer_moved([50., 50.]);
+        for (name, by) in [("3 pixels", 3.), ("a page", 520.)] {
+            let (mut frame, mut update, mut sent) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..301 {
+                window.wheel([0., by]);
+                let before = instructions();
+                window.frame(&mut Fixed);
+                let between = instructions();
+                let nodes = window.accessibility_update().map_or(0, |u| u.nodes.len());
+                sent.push(nodes as u64 * 1000);
+                update.push(instructions() - between);
+                frame.push(between - before);
+            }
+            let average = update.iter().sum::<u64>() as f64 / update.len() as f64 / 1e3;
+            println!(
+                "10,000 rows    {name:<9}{:>25.1}   and update {:.1}, average {average:.1}, {} nodes",
+                median(frame),
+                median(update),
+                median(sent),
+            );
+        }
+    }
+}
+#[cfg(feature = "accessibility")]
+struct Long(ListValue<Signal>);
+#[cfg(feature = "accessibility")]
+impl View for Long {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.0, 20., |ui| {
+            ui.row().gap(8.).show(|ui| {
+                ui.text(|_, signal, out| out.push(&signal.name)).width(120.);
+                ui.text(|_, signal, out| out.number(signal.voltage.get(), 1))
+                    .width(80.);
+            });
+        });
+    }
+}
+
 fn main() {
     println!("Thousands of instructions, medians\n");
     let mut idle = Vec::new();
@@ -265,4 +359,6 @@ fn main() {
     for count in [100, 6_400, 25_600] {
         rows(count);
     }
+    #[cfg(feature = "accessibility")]
+    accessibility();
 }

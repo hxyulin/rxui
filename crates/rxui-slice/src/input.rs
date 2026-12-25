@@ -342,6 +342,7 @@ impl Tree {
             return false;
         }
         self.scene.spaces_changed = true;
+        self.note(e);
         if is_list {
             self.resized.push(e);
         }

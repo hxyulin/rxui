@@ -1,0 +1,358 @@
+//! What an element is, from its kind, its state and what the application wrote.
+use super::{Access, Checked, Item, Live, Role, meaning::Facts, tree::text_id};
+use crate::{
+    tree::{Kind, NONE},
+    window::Window,
+};
+use accesskit::{Action, Affine, Node, NodeId, Rect, Role as Native, TextDirection, Toggled};
+use unicode_segmentation::UnicodeSegmentation;
+
+fn rect(at: [f32; 2], size: [f32; 2]) -> Rect {
+    let [x, y, width, height] = [at[0], at[1], size[0], size[1]].map(f64::from);
+    Rect::new(x, y, x + width, y + height)
+}
+/// Where the characters of a text start, and its end.
+pub(super) fn starts(text: &str) -> Vec<usize> {
+    let starts = text.grapheme_indices(true).map(|(at, _)| at);
+    starts.chain([text.len()]).collect()
+}
+fn native(role: Role) -> Native {
+    match role {
+        Role::Container => Native::GenericContainer,
+        Role::Group | Role::Popup => Native::Group,
+        Role::Form => Native::Form,
+        Role::Heading => Native::Heading,
+        Role::Label => Native::Label,
+        Role::Image => Native::Image,
+        Role::Video => Native::Video,
+        Role::Canvas => Native::Canvas,
+        Role::ScrollArea => Native::ScrollView,
+        Role::Button => Native::Button,
+        Role::CheckBox => Native::CheckBox,
+        Role::Switch => Native::Switch,
+        Role::RadioButton => Native::RadioButton,
+        Role::RadioGroup => Native::RadioGroup,
+        Role::Slider => Native::Slider,
+        Role::Splitter => Native::Splitter,
+        Role::Progress => Native::ProgressIndicator,
+        Role::TextInput => Native::TextInput,
+        Role::ComboBox => Native::EditableComboBox,
+        Role::List => Native::List,
+        Role::ListItem => Native::ListItem,
+        Role::ListBox => Native::ListBox,
+        Role::Option => Native::ListBoxOption,
+        Role::Tree => Native::Tree,
+        Role::TreeItem => Native::TreeItem,
+        Role::Table => Native::Table,
+        Role::TableRow => Native::Row,
+        Role::TableCell => Native::Cell,
+        Role::ColumnHeader => Native::ColumnHeader,
+        Role::TabList => Native::TabList,
+        Role::Tab => Native::Tab,
+        Role::TabPanel => Native::TabPanel,
+        Role::Toolbar => Native::Toolbar,
+        Role::Menu => Native::Menu,
+        Role::MenuItem => Native::MenuItem,
+        Role::Dialog => Native::Dialog,
+        Role::Status => Native::Status,
+        Role::Alert => Native::Alert,
+    }
+}
+
+impl Window {
+    /// The list of a row of `ui.list`, and the place of the row in it.
+    fn list_row(&self, e: u32) -> Option<(u32, usize)> {
+        let list = self.list_around(e)?;
+        let record = self.tree.record(e)?;
+        let each = self.tree.each(list)?;
+        let at = each.order.iter().position(|r| *r == record)?;
+        Some((list, each.places().nth(at)?))
+    }
+    /// Whether the user has to finish the popup first.
+    pub(super) fn is_modal(&self, popup: u32) -> bool {
+        let is_marked = |e: u32| self.access_of(e).is_some_and(|a| a.is_modal);
+        let first = self.tree.first_child(popup);
+        self.tree.heads[popup as usize].kind == Kind::Dialog
+            || is_marked(popup)
+            || first != NONE && is_marked(first)
+    }
+    /// Whether a dialog above hides the content, or a popup.
+    fn is_below_dialog(&self, e: u32) -> bool {
+        let (root, layer) = (self.tree.root, self.tree.layer);
+        let mut popup = match e {
+            _ if e == root => self.tree.links[layer as usize].first,
+            _ if self.tree.links[e as usize].parent == layer => self.tree.links[e as usize].next,
+            _ => return false,
+        };
+        while popup != NONE {
+            if self.is_modal(popup) {
+                return true;
+            }
+            popup = self.tree.links[popup as usize].next;
+        }
+        false
+    }
+    /// Whether a dialog hides an element, wherever that is.
+    pub(super) fn is_behind_dialog(&self, e: u32) -> bool {
+        let top = self.tree.popup_around(e).unwrap_or(self.tree.root);
+        self.is_below_dialog(top)
+    }
+    /// Describes an element without its children and relations.
+    pub(super) fn element_node(&self, e: u32, facts: &Facts) -> Node {
+        let i = e as usize;
+        let kind = self.tree.heads[i].kind;
+        let access = self.access_of(e).map(AsRef::as_ref);
+        let role = native(self.role(e));
+        let mut node = Node::new(role);
+        let geometry = &self.tree.geometry[i];
+        node.set_bounds(rect([0.; 2], geometry.size));
+        if e == self.tree.root || e == self.tree.layer {
+            // All places inside are in logical pixels.
+            node.set_transform(Affine::scale(f64::from(self.tree.scene.scale_factor)));
+        } else {
+            let by = self.tree.style(e).look.translate;
+            let at = [0, 1].map(|a| f64::from(geometry.place[a] + by[a]));
+            if at != [0.; 2] {
+                node.set_transform(Affine::translate((at[0], at[1])));
+            }
+        }
+        if self.is_below_dialog(e) {
+            node.set_hidden();
+        }
+        // Other elements that clip do not move what is in them. See `mark_reachable`.
+        if kind.scrolls() {
+            node.set_clips_children();
+        }
+        if kind == Kind::Dialog {
+            node.set_modal();
+        }
+        self.set_name(e, &mut node, facts);
+        self.set_state(e, &mut node, access, facts);
+        self.set_scrolling(e, &mut node);
+        if let Some((_, place)) = self.list_row(e) {
+            node.set_position_in_set(place);
+            if role == Native::Row {
+                node.set_row_index(place);
+            }
+        }
+        if kind == Kind::List {
+            let count = self.tree.extra(e).map_or(0, |x| x.rows[1] as usize);
+            node.set_size_of_set(count);
+            if role == Native::Table {
+                node.set_row_count(count);
+            }
+        }
+        node
+    }
+    fn set_name(&self, e: u32, node: &mut Node, facts: &Facts) {
+        let own = match self.tree.heads[e as usize].kind {
+            Kind::Label | Kind::Button => Some(self.tree.texts[e as usize].as_str()),
+            _ => None,
+        };
+        if let Some(name) = facts.label.as_deref().or(own) {
+            match node.role() {
+                Native::Label => node.set_value(name),
+                _ => node.set_label(name),
+            }
+        }
+        if let Some(description) = &facts.description {
+            node.set_description(description.as_str());
+        }
+        if let Some(value) = &facts.value {
+            node.set_value(value.as_str());
+        }
+    }
+    fn set_state(&self, e: u32, node: &mut Node, access: Option<&Access>, facts: &Facts) {
+        let can_click = self.can_click(e);
+        let takes_focus = self.tree.takes_focus(e);
+        let is_disabled = (can_click || takes_focus || self.tree.style(e).look.disabled != 0)
+            && self.tree.is_disabled(e);
+        if is_disabled {
+            node.set_disabled();
+        }
+        let popup = || self.has_open_popup(e).filter(|_| can_click || takes_focus);
+        let expanded = facts.expanded.or_else(popup);
+        if let Some(checked) = facts.checked {
+            node.set_toggled(match checked {
+                Checked::No => Toggled::False,
+                Checked::Yes => Toggled::True,
+                Checked::Mixed => Toggled::Mixed,
+            });
+        }
+        if let Some(selected) = facts.selected {
+            node.set_selected(selected);
+        }
+        if let Some(number) = facts.number {
+            node.set_numeric_value(number);
+        }
+        if facts.is_invalid {
+            node.set_invalid(accesskit::Invalid::True);
+        }
+        if facts.is_hidden {
+            node.set_hidden();
+        }
+        if let Some(is_open) = expanded {
+            node.set_expanded(is_open);
+        }
+        if node.role() != Native::GenericContainer {
+            node.add_action(Action::ScrollIntoView);
+        }
+        if !is_disabled {
+            if takes_focus {
+                node.add_action(Action::Focus);
+            }
+            if can_click {
+                node.add_action(Action::Click);
+                match expanded {
+                    Some(true) => node.add_action(Action::Collapse),
+                    Some(false) => node.add_action(Action::Expand),
+                    None => {}
+                }
+            }
+        }
+        let Some(access) = access else {
+            return;
+        };
+        match (access.level, node.role()) {
+            (Some(level), _) => node.set_level(level as usize),
+            (None, Native::Heading) => node.set_level(1),
+            _ => {}
+        }
+        if let Some(live) = access.live {
+            node.set_live(match live {
+                Live::Polite => accesskit::Live::Polite,
+                Live::Assertive => accesskit::Live::Assertive,
+            });
+            node.set_live_atomic();
+        }
+        if access.is_modal {
+            node.set_modal();
+        }
+        if let Some([least, most, step]) = access.range {
+            node.set_min_numeric_value(least);
+            node.set_max_numeric_value(most);
+            node.set_numeric_value_step(step);
+            if access.change.is_some() && !is_disabled {
+                node.add_action(Action::SetValue);
+                node.add_action(Action::Increment);
+                node.add_action(Action::Decrement);
+            }
+        }
+    }
+    fn set_scrolling(&self, e: u32, node: &mut Node) {
+        if !self.tree.heads[e as usize].kind.scrolls() {
+            return;
+        }
+        let Some(extra) = self.tree.extra(e) else {
+            return;
+        };
+        let size = self.tree.geometry[e as usize].size;
+        let range = [0, 1].map(|a| f64::from((extra.content_size[a] - size[a]).max(0.)));
+        let scroll = extra.scroll.map(f64::from);
+        if range[0] > 0. {
+            node.set_scroll_x(scroll[0]);
+            node.set_scroll_x_min(0.);
+            node.set_scroll_x_max(range[0]);
+            node.add_action(Action::ScrollLeft);
+            node.add_action(Action::ScrollRight);
+        }
+        if range[1] > 0. {
+            node.set_scroll_y(scroll[1]);
+            node.set_scroll_y_min(0.);
+            node.set_scroll_y_max(range[1]);
+            node.add_action(Action::ScrollUp);
+            node.add_action(Action::ScrollDown);
+        }
+        if range != [0.; 2] {
+            node.add_action(Action::SetScrollOffset);
+        }
+    }
+    /// Describes the text of an input, and sets what the input itself has to say about it.
+    pub(super) fn text_run(&self, e: u32, node: &mut Node, birth: u32) -> Option<(NodeId, Node)> {
+        let input = self.tree.input(e)?;
+        let (text, selection, carets) = input.for_access(self.tree.texts[e as usize].as_str());
+        if input.spec.is_read_only() {
+            node.set_read_only();
+        }
+        let placeholder = &input.spec.placeholder;
+        if !placeholder.is_empty() {
+            node.set_placeholder(placeholder.as_str());
+        }
+        let can_edit = !node.is_disabled();
+        if can_edit && !input.spec.is_read_only() {
+            node.add_action(Action::SetValue);
+        }
+        let starts = starts(&text);
+        let lengths: Option<Vec<u8>> = (starts.windows(2))
+            .map(|pair| u8::try_from(pair[1] - pair[0]).ok())
+            .collect();
+        let Some(lengths) = lengths else {
+            // AccessKit cannot express such a long character, so there is only the whole text.
+            node.set_value(&*text);
+            return None;
+        };
+        let id = text_id(birth, &text);
+        let mut run = Node::new(Native::TextRun);
+        run.set_value(&*text);
+        run.set_character_lengths(lengths);
+        let layout = &self.tree.style(e).layout;
+        let at = [layout.padding[0] - input.scroll, layout.padding[1]];
+        let is_known = carets.iter().map(|c| c.0).eq(starts.iter().copied())
+            && carets.windows(2).all(|pair| pair[0].1 <= pair[1].1);
+        let width = carets.last().map_or(0., |c| c.1);
+        run.set_bounds(rect(at, [width, layout.line_height]));
+        if is_known {
+            run.set_text_direction(TextDirection::LeftToRight);
+            run.set_character_positions(
+                carets[..carets.len() - 1]
+                    .iter()
+                    .map(|c| c.1)
+                    .collect::<Vec<_>>(),
+            );
+            let widths = carets.windows(2).map(|pair| pair[1].1 - pair[0].1);
+            run.set_character_widths(widths.collect::<Vec<_>>());
+        }
+        {
+            let [anchor, focus] = selection.map(|end| accesskit::TextPosition {
+                node: id,
+                character_index: starts.partition_point(|at| *at <= end) - 1,
+            });
+            node.set_text_selection(accesskit::TextSelection { anchor, focus });
+            if can_edit {
+                node.add_action(Action::SetTextSelection);
+            }
+        }
+        Some((id, run))
+    }
+    pub(super) fn item_node(&self, e: u32, item: &Item) -> Node {
+        let mut node = Node::new(native(item.role));
+        let [x, y, width, height] = item.rect;
+        node.set_bounds(rect([x, y], [width, height]));
+        node.set_label(item.label.as_str());
+        if !item.value.is_empty() {
+            node.set_value(item.value.as_str());
+        }
+        if let Some(selected) = item.selected {
+            node.set_selected(selected);
+        }
+        node.add_action(Action::ScrollIntoView);
+        if item.can_press && !self.tree.is_disabled(e) {
+            node.add_action(Action::Click);
+        }
+        node
+    }
+
+    /// Whether an element has relations.
+    pub(super) fn is_related(&self, e: u32) -> bool {
+        let kind = self.tree.heads[e as usize].kind;
+        matches!(kind, Kind::Input | Kind::List) || self.list_around(e).is_some() || self.is_far(e)
+    }
+    /// Whether the relations of an element can change without a change next to it.
+    pub(super) fn is_far(&self, e: u32) -> bool {
+        let access = self.access_of(e);
+        matches!(self.tree.heads[e as usize].kind, Kind::Popup | Kind::Dialog)
+            || self.has_open_popup(e).is_some()
+            || access.is_some_and(|a| a.labelled_by.is_some() || a.controls.is_some())
+            || self.is_pressed_area(e)
+    }
+}

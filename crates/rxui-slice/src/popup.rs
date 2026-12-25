@@ -91,6 +91,11 @@ impl Tree {
             parent => parent,
         }
     }
+    /// The open popup of a group.
+    pub(crate) fn popup_of(&self, holder: u32) -> Option<u32> {
+        let popup = self.popups.iter().find(|p| p.holder == holder);
+        popup.map(|p| p.element)
+    }
     fn holds_dialog(&self, e: u32) -> bool {
         self.heads[e as usize].kind == Kind::Group
             && self
@@ -99,7 +104,7 @@ impl Tree {
                 .is_some_and(|s| matches!(&s.what, What::Popup(spec) if spec.is_dialog()))
     }
     /// The element that a popup is next to: the last one before its holder.
-    fn anchor(&self, holder: u32) -> u32 {
+    pub(crate) fn anchor(&self, holder: u32) -> u32 {
         let mut e = holder;
         loop {
             let mut before = self.links[e as usize].previous;
@@ -144,6 +149,7 @@ impl Tree {
     pub(crate) fn remove_popup(&mut self, holder: u32) {
         if let Some(at) = self.popups.iter().position(|p| p.holder == holder) {
             let popup = self.popups.remove(at);
+            self.note_anchor(holder);
             let is_here = self.has_popup(&popup);
             let named = (popup.element, self.heads[popup.element as usize].birth);
             for other in &mut self.popups {
@@ -329,6 +335,7 @@ impl Window {
                     Some(back) if self.focused().is_none() => back.clone(),
                     _ => self.focus.clone(),
                 };
+                self.tree.note_anchor(holder);
                 let popup = Popup {
                     element,
                     holder,
