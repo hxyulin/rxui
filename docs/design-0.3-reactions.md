@@ -183,3 +183,9 @@ Opening costs more because the row with its 160 boxes is recorded before there i
 - `ui.control` does not give its value to its closure. To read it there without a clone, the content has
   to be in a `ui.part`. `ui.control(value, |this, ui| ...)` would be better.
 - A hidden window handles messages after 50 ms. This was tested without real windows.
+
+### Changes of dependencies
+
+A single read normally compares the source ID directly. For a sequence of reads,
+RXUI checks that each source still has the follower. The signature helps discard
+obsolete subscriptions. A collision can cause an extra run but cannot hide a new source.

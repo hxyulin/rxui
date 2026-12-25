@@ -472,8 +472,8 @@ impl Window {
         let (run, known, site) = (bind.run.clone(), bind.signature, bind.site);
         let me = self.bind_follower(e, n, bind.birth);
         let result = self.run_bind(site, |out| {
-            let first = follow::run(me, Follower::NOBODY, Track::Signature, || run(out));
-            if first.1.signature == known {
+            let first = follow::run(me, Follower::NOBODY, Track::Signature(known), || run(out));
+            if known != 0 && first.1.signature == known {
                 return (first, me.birth);
             }
             // It read other values. Its old followers die with the old birth number.
@@ -782,7 +782,8 @@ impl Window {
         let me = self.bind_follower(e, CONDITION, condition.birth);
         let result = self.run_bind(site, |_| {
             if known != 0 {
-                let (is_met, reads) = follow::run(me, Follower::NOBODY, Track::Signature, &*run);
+                let (is_met, reads) =
+                    follow::run(me, Follower::NOBODY, Track::Signature(known), &*run);
                 if reads.signature == known {
                     return (is_met, known, me.birth);
                 }
@@ -1417,10 +1418,10 @@ impl Window {
         let result = self.run_bind(bind.site, |out| -> (Setting, Reads) {
             let first = match is_new {
                 true => Track::Fresh,
-                false => Track::Signature,
+                false => Track::Signature(known),
             };
             let first = follow::run(me, selection, first, || rows.run(number, record, out));
-            if is_new || first.1.signature == known {
+            if is_new || (known != 0 && first.1.signature == known) {
                 return first;
             }
             // It read other values. Its old followers die with the old birth number.

@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Names a binding, a part or a derived value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Follower {
     /// Index of the element, or of the derived value.
     pub element: u32,
@@ -47,6 +47,16 @@ pub(crate) const REACTIONS: u16 = 1;
 /// Windows count from this number.
 const FIRST_WINDOW: usize = 2;
 
+// A low, nonzero signature is exactly one source ID. All other sequences and
+// high IDs use the tagged form and require a membership check on the next run.
+const MULTIPLE: u32 = 1 << 31;
+#[derive(Clone, Copy)]
+enum Check {
+    Skip,
+    Membership,
+    Missing,
+}
+
 /// What is running now, for reads of values.
 struct Current {
     active: Cell<bool>,
@@ -58,6 +68,7 @@ struct Current {
     list: Cell<Follower>,
     read_selection: Cell<bool>,
     signature: Cell<u32>,
+    check: Cell<Check>,
     level: Cell<u32>,
     /// A view is built.
     #[cfg(debug_assertions)]
@@ -68,7 +79,7 @@ thread_local! {
     static CURRENT: Current = const { Current {
         active: Cell::new(false), register: Cell::new(false), fresh: Cell::new(false),
         me: Cell::new(Follower::NOBODY), list: Cell::new(Follower::NOBODY),
-        read_selection: Cell::new(false), signature: Cell::new(0), level: Cell::new(0),
+        read_selection: Cell::new(false), signature: Cell::new(0), check: Cell::new(Check::Skip), level: Cell::new(0),
         #[cfg(debug_assertions)]
         builds: Cell::new(false),
     } };
@@ -124,7 +135,7 @@ pub(crate) fn take_values_set() -> u32 {
 /// What a run read.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reads {
-    /// Changes if the run read other values, or in another order. Never zero.
+    /// Zero for a missing subscription. Otherwise a filter for retiring obsolete followers.
     pub signature: u32,
     pub selection: bool,
     level: u32,
@@ -136,8 +147,8 @@ pub(crate) enum Track {
     Off,
     /// The same for the build of a view. Debug builds look again after a change of what it read.
     Build,
-    /// Only the signature is computed.
-    Signature,
+    /// Check membership too. A matching hash alone cannot prove subscription.
+    Signature(u32),
     /// Registers a follower that has never been registered before.
     Fresh,
     /// Registers a follower that may be registered already.
@@ -162,7 +173,7 @@ pub(crate) fn run<R>(
     }
     #[cfg(debug_assertions)]
     let _builds = Builds(CURRENT.with(|c| c.builds.replace(matches!(track, Track::Build))));
-    struct Restore([bool; 4], Follower, Follower, u32, u32);
+    struct Restore([bool; 4], Follower, Follower, u32, u32, Check);
     impl Drop for Restore {
         fn drop(&mut self) {
             CURRENT.with(|c| {
@@ -170,6 +181,7 @@ pub(crate) fn run<R>(
                 c.register.set(self.0[1]);
                 c.fresh.set(self.0[2]);
                 c.read_selection.set(self.0[3]);
+                c.check.set(self.5);
                 c.me.set(self.1);
                 c.list.set(self.2);
                 c.signature.set(self.3);
@@ -189,13 +201,24 @@ pub(crate) fn run<R>(
             ],
             c.me.replace(me),
             c.list.replace(list),
-            c.signature.replace(1),
+            c.signature.replace(0),
             c.level.replace(0),
+            c.check.replace(match track {
+                Track::Signature(old) if old & MULTIPLE != 0 => Check::Membership,
+                _ => Check::Skip,
+            }),
         )
     });
     let result = f();
     let reads = CURRENT.with(|c| Reads {
-        signature: c.signature.get().max(1),
+        signature: if matches!(c.check.get(), Check::Missing) {
+            0
+        } else {
+            match c.signature.get() {
+                0 => MULTIPLE,
+                id => id,
+            }
+        },
         selection: c.read_selection.get(),
         level: c.level.get(),
     });
@@ -215,6 +238,8 @@ pub(crate) trait Followed {
 #[derive(Default)]
 struct Rest {
     followers: Vec<Follower>,
+    // Avoid scanning a shared source once for every binding that reads it.
+    index: Option<Box<rustc_hash::FxHashSet<Follower>>>,
     /// Followers that are gone are dropped when the list is this long.
     sweep_at: usize,
     /// Keeps the function of a derived value.
@@ -261,6 +286,15 @@ impl Follow {
         rest.owner = Some(owner);
         self.rest.set(Some(rest));
     }
+    #[inline]
+    fn note(&self, c: &Current) {
+        let old = c.signature.get();
+        c.signature.set(if old == 0 {
+            self.id
+        } else {
+            MULTIPLE | (old.rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1)
+        });
+    }
     /// Notes the running binding. Returns true if the list should be swept.
     #[inline]
     #[must_use]
@@ -271,9 +305,15 @@ impl Follow {
         }
         CURRENT.with(|c| {
             c.active.get() && {
-                c.signature
-                    .set((c.signature.get().rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1));
-                c.register.get() && self.add(c.me.get(), c.fresh.get())
+                self.note(c);
+                if c.register.get() {
+                    self.add(c.me.get(), c.fresh.get())
+                } else {
+                    if matches!(c.check.get(), Check::Membership) && !self.has(c.me.get()) {
+                        c.check.set(Check::Missing);
+                    }
+                    false
+                }
             }
         })
     }
@@ -284,8 +324,10 @@ impl Follow {
                 return None;
             }
             c.read_selection.set(true);
-            c.signature
-                .set((c.signature.get().rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1));
+            self.note(c);
+            if matches!(c.check.get(), Check::Membership) && !self.has(c.list.get()) {
+                c.check.set(Check::Missing);
+            }
             Some((c.list.get(), c.register.get()))
         });
         match list {
@@ -305,8 +347,16 @@ impl Follow {
     }
     fn has(&self, me: Follower) -> bool {
         self.first.get() == me || {
-            let rest = self.rest.take();
-            let known = rest.as_ref().is_some_and(|r| r.followers.contains(&me));
+            let mut rest = self.rest.take();
+            let known = rest.as_mut().is_some_and(|r| {
+                if r.followers.len() < 64 {
+                    return r.followers.contains(&me);
+                }
+                let index = r
+                    .index
+                    .get_or_insert_with(|| Box::new(r.followers.iter().copied().collect()));
+                index.contains(&me)
+            });
             self.rest.set(rest);
             known
         }
@@ -329,6 +379,9 @@ impl Follow {
         };
         if !known {
             rest.followers.push(me);
+            if let Some(index) = &mut rest.index {
+                index.insert(me);
+            }
         }
         let sweep = rest.followers.len() >= rest.sweep_at.max(8);
         if sweep {
@@ -369,6 +422,7 @@ impl Follow {
             self.first.set(Follower::NOBODY);
         }
         if let Some(mut rest) = self.rest.take() {
+            rest.index = None;
             rest.followers.retain(|f| live(*f));
             if self.first.get() == Follower::NOBODY
                 && let Some(f) = rest.followers.pop()
@@ -582,7 +636,7 @@ impl DeriveSlot {
         };
         let first = match known {
             0 => Track::Fresh,
-            _ => Track::Signature,
+            _ => Track::Signature(known),
         };
         let (mut result, mut reads) = run(me(birth), Follower::NOBODY, first, &mut f);
         if known != 0 && reads.signature != known {
