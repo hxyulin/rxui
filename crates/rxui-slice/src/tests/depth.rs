@@ -114,10 +114,13 @@ fn a_view_that_shows_itself_panics_with_a_message() {
     me.take();
     assert!(result.unwrap_err().is::<String>());
 }
-/// Tells how much of the stack a level needs, for the limit.
+/// Tells how much of the stack a level needs, for the limit. It needs `KIND`, `DEPTH` and `STACK`.
 #[test]
 #[ignore = "ends the process if the stack is too small"]
 fn measure() {
+    if std::env::var("KIND").is_err() {
+        return;
+    }
     let number = |name| std::env::var(name).unwrap().parse::<u32>().unwrap();
     let (kind, depth, stack) = (number("KIND"), number("DEPTH"), number("STACK"));
     let thread = std::thread::Builder::new().stack_size(stack as usize * 1024);
