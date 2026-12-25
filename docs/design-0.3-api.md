@@ -677,19 +677,30 @@ An application does not need these modules.
 | `rxui::render` | Fonts and backends, for `embed` and own backends |
 | `rxui::web` | `WebCanvas`, in a browser |
 
+## Ready-made controls
+
+These are in `rxui::controls`. `ui.add(..)` shows one and gives its builder. All take a `Binding` and
+have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) describes them.
+
+| What | Calls |
+| --- | --- |
+| Checkbox, switch | `checkbox(&on, "Wrap")`, `switch(&on, "Wi-Fi")` |
+| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")`, `segmented(..)` |
+| Slider, number field | `slider(&gain).range(0., 1.).step(0.1)`, `number_field(&size).range(6., 72.)` |
+| Select, combobox | `select(&size).option(..)`, `combobox(&items, \|item\| item.name.clone())` |
+| Tabs, disclosure | `tabs(&page).tab(Page::Log, "Log")`, `disclosure(&open, "Advanced")` |
+| Split | `split_row(&position, first, second)`, `split_column(..)` |
+| Field, callout | `field("Name", \|ui\| ..).error(&mistake)`, `callout(Tone::Danger, "..")` |
+| Progress, spinner | `progress(&part)`, `spinner()` |
+
 ## Not built yet
 
 | What | Calls |
 | --- | --- |
 | Layout | `ui.wrap()`, `ui.grid()`, `ui.divider()` |
-| Checkbox, switch | `checkbox(&on, "Wrap")`, `switch(&on, "Wi-Fi")` |
-| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")`, `segmented(..)` |
-| Slider, number field | `slider(&gain).range(0., 1.).step(0.1)`, `number_field(&size).range(6., 72.)` |
-| Select, combobox | `select(&size).option(..)`, `combobox(&items, \|item, out\| ..)` |
-| Tabs, split | `tabs(&page).tab(Page::Log, "Log")`, `split_row(&position, first, second)` |
 | Table, tree | `table(&rows, 22.).column(..).sort(&sort).selection(&selection)`, `tree(&nodes, \|ui\| ..)` |
 | Menu in the window | `ui.menu(&open, &menu)`, `ui.context_menu(&menu)` |
-| Others | `toolbar`, `toasts`, `field`, `callout` |
+| Others | `toolbar`, `toasts` |
 
 [Controls](design-0.3-controls.md#the-ready-made-controls) describes them. All controls work with `Binding`,
 `on_propose` and `Prop` as above. The macro `ui!` is a shorter form of the same calls and is not decided. See

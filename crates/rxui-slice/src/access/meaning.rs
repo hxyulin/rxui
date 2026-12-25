@@ -167,6 +167,8 @@ impl Window {
             let label = self.asker(e).and_then(|a| a.ask().label);
             label.unwrap_or_else(|| own(e).unwrap_or_default().to_owned())
         });
+        // An icon without a name is a decoration.
+        let names = names.filter(|name| !name.is_empty());
         let name = names.collect::<Vec<_>>().join(" ");
         match self.tree.input(e) {
             Some(input) if name.is_empty() => input.spec.placeholder.to_string(),

@@ -1587,6 +1587,31 @@ fn a_list_with_many_chosen_rows_tells_the_active_one() {
     }
     assert_eq!(t.reader().focus().label().as_deref(), Some("row 2"));
 }
+
+struct Units(Value<u32>);
+impl View for Units {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let unit = crate::controls::radio(&self.0);
+        ui.add(unit.option(1, "Degrees").option(2, "Radians"))
+            .accessibility_label("Unit");
+    }
+}
+#[test]
+fn a_group_of_options_tells_the_active_one() {
+    let mut t = Test::new(Units(Value::new(1)));
+    t.start();
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    assert_eq!(t.reader().focus().label().as_deref(), Some("Degrees"));
+    t.window.key_pressed(Key::Down);
+    t.frame();
+    let active = t.reader().focus();
+    assert_eq!(active.label().as_deref(), Some("Radians"));
+    assert_eq!(active.role(), Native::RadioButton);
+    assert_eq!(active.toggled(), Some(Toggled::True));
+    t.compare_access("the second option");
+}
+
 #[test]
 fn a_new_title_reaches_the_root() {
     struct Plain;

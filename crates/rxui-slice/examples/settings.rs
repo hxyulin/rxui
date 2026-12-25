@@ -1,5 +1,5 @@
 //! A dialog that changes a copy of the settings, and keeps it only with "Save".
-use rxui_slice::*;
+use rxui_slice::{controls::checkbox, *};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
@@ -92,7 +92,7 @@ impl View for Draft {
     }
 }
 
-/// A number with two buttons.
+/// A number with two buttons, as an example of an own control.
 struct Stepper {
     value: Binding<i32>,
     name: Text,
@@ -127,54 +127,6 @@ impl<V: 'static> Control<V> for Stepper {
                 ui.icon_button(Icon::PLUS, "More")
                     .on_click(|this, _| this.step(1));
             });
-        });
-    }
-}
-
-struct Checkbox {
-    is_on: Binding<bool>,
-    name: Text,
-}
-
-fn checkbox(is_on: impl Into<Binding<bool>>, name: impl Into<Text>) -> Checkbox {
-    Checkbox {
-        is_on: is_on.into(),
-        name: name.into(),
-    }
-}
-
-impl<V: 'static> Control<V> for Checkbox {
-    fn show(self, ui: &mut Ui<'_, V>) {
-        ui.control(self, |this, ui| {
-            ui.row()
-                .gap(8.)
-                .align(Align::Center)
-                .pressable()
-                .on_click(|this, _| this.is_on.propose(!this.is_on.get()))
-                .accessibility_role(Role::CheckBox)
-                .accessibility_label(&this.name)
-                .bind_accessibility_checked(|this| this.is_on.get())
-                .show(|ui| {
-                    ui.stack()
-                        .width(16.)
-                        .height(16.)
-                        .radius(3.)
-                        .border(1.)
-                        .border_color(theme::BORDER)
-                        .bind_background(|this| match this.is_on.get() {
-                            true => theme::ACCENT,
-                            false => Color::NONE,
-                        })
-                        .show(|ui| {
-                            ui.when(
-                                |this| this.is_on.get(),
-                                |_, ui| {
-                                    ui.icon(Icon::CHECK).color(theme::ACCENT_TEXT);
-                                },
-                            );
-                        });
-                    ui.label(&this.name);
-                });
         });
     }
 }

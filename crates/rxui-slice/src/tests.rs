@@ -30,8 +30,6 @@ mod dock;
 mod docking;
 mod drag;
 mod edits;
-#[path = "../examples/shared/forms.rs"]
-mod forms;
 mod hazards;
 mod heights;
 mod icons;

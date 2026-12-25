@@ -964,7 +964,8 @@ impl Tree {
     /// Paints what shows other colors while it is disabled. All else only fades.
     fn paint_accents(&mut self, e: u32) {
         let look = &self.style(e).look;
-        if look.background == theme::ACCENT || look.color == theme::ACCENT_TEXT {
+        let accents = [theme::ACCENT, theme::ACCENT_TEXT];
+        if accents.contains(&look.background) || look.color == theme::ACCENT_TEXT {
             self.mark_paint(e);
         }
         let mut child = self.links[e as usize].first;
