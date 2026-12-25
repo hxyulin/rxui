@@ -149,6 +149,78 @@ impl Table {
     }
 }
 
+/// Instances and texels in a row of [`Numbers`]. `webgpu_textures.wgsl` has them too.
+const NUMBERS_ROW: u32 = 512;
+const NUMBERS_WIDTH: u32 = NUMBERS_ROW * (INSTANCE as u32 / TEXEL);
+/// The instances again as a texture, in which WebGL2 finds the points of a path or series. The
+/// GPU copies them from the vertex buffer. A scene without such a shape has none.
+#[derive(Debug)]
+struct Numbers {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    /// The instances that this frame changed.
+    changed: Vec<Range<u32>>,
+}
+impl Numbers {
+    fn new(device: &wgpu::Device, instances: u32) -> Self {
+        // More than a million instances do not fit. The shader finds zeros instead of the rest.
+        let most = device.limits().max_texture_dimension_2d;
+        let rows = instances.div_ceil(NUMBERS_ROW).clamp(1, most);
+        let format = wgpu::TextureFormat::Rgba32Float;
+        let texture = create_texture(device, format, [NUMBERS_WIDTH, rows]);
+        Self {
+            view: texture.create_view(&Default::default()),
+            texture,
+            changed: Vec::new(),
+        }
+    }
+    fn room(&self) -> u32 {
+        self.texture.height() * NUMBERS_ROW
+    }
+    /// Copies what changed. It has to come before the pass that draws.
+    fn update(&mut self, encoder: &mut wgpu::CommandEncoder, instances: &wgpu::Buffer) {
+        let room = self.room();
+        for Range { mut start, end } in self.changed.drain(..) {
+            let end = end.min(room);
+            while start < end {
+                let [x, y] = [start % NUMBERS_ROW, start / NUMBERS_ROW];
+                // Whole rows go together.
+                let (count, rows) = match (x, (end - start) / NUMBERS_ROW) {
+                    (0, rows @ 1..) => (NUMBERS_ROW, rows),
+                    _ => ((NUMBERS_ROW - x).min(end - start), 1),
+                };
+                let texels = INSTANCE as u32 / TEXEL;
+                encoder.copy_buffer_to_texture(
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: instances,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: u64::from(start) * INSTANCE,
+                            bytes_per_row: Some(NUMBERS_WIDTH * TEXEL),
+                            rows_per_image: None,
+                        },
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: x * texels,
+                            y,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: count * texels,
+                        height: rows,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                start += count * rows;
+            }
+        }
+    }
+}
+
 /// What wgpu keeps of one window.
 #[derive(Debug, Default)]
 pub struct WebGpuScene {
@@ -157,6 +229,7 @@ pub struct WebGpuScene {
     /// Whether the buffers hold what the core believes. Not at the start and after an error.
     valid: bool,
     instances: Option<wgpu::Buffer>,
+    numbers: Option<Numbers>,
     uniforms: Option<wgpu::Buffer>,
     last_uniforms: Option<Uniforms>,
     spaces: Option<Table>,
@@ -270,9 +343,10 @@ impl WebGpu {
                 count: None,
             },
         ];
-        if !has_table_textures {
-            scene.push(buffer(4, fragment, storage));
-        }
+        scene.push(match has_table_textures {
+            false => buffer(4, fragment, storage),
+            true => texture(4, fragment, false),
+        });
         let layouts = [
             layout(&scene),
             layout(&[texture(0, fragment, true), texture(1, fragment, true)]),
@@ -426,6 +500,9 @@ impl WebGpu {
         let pipelines = self.pipelines(format)?;
         let mut counts = Counts::default();
         self.write_instances(scene, frame, &mut counts);
+        if self.has_table_textures {
+            self.write_numbers(scene, frame);
+        }
         self.write_tables(scene, frame, &mut counts);
         self.write_video_draws(scene, frame, &mut counts);
         self.encode(scene, frame, target, pipelines, &mut counts);
@@ -484,6 +561,30 @@ impl WebGpu {
             write(last);
         }
     }
+    /// Notes the changed instances for [`Numbers`].
+    fn write_numbers(&self, scene: &mut WebGpuScene, frame: &Frame<'_>) {
+        let has_points =
+            |i: &Instance| matches!(i.space_kind >> 24, k if k >= crate::scene::Kind::Path as u32);
+        if scene.numbers.is_none() && !frame.data.iter().any(has_points) {
+            return;
+        }
+        // As much as the vertex buffer has, so both grow together.
+        let room = scene.instances.as_ref().map_or(0, wgpu::Buffer::size) / INSTANCE;
+        let most = u64::from(self.device.limits().max_texture_dimension_2d * NUMBERS_ROW);
+        let old = scene
+            .numbers
+            .as_mut()
+            .filter(|n| u64::from(n.room()) >= room.min(most));
+        if let Some(numbers) = old {
+            let ranges = (frame.writes.iter()).map(|w| w.at..w.at + (w.data.end - w.data.start));
+            numbers.changed.extend(ranges);
+            return;
+        }
+        let mut numbers = Numbers::new(&self.device, room as u32);
+        numbers.changed.push(0..frame.instances);
+        scene.numbers = Some(numbers);
+        scene.tables = None;
+    }
     fn write_tables(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
         let spaces = frame.spaces.map(bytemuck::cast_slice);
         let colors = frame.colors.map(bytemuck::cast_slice);
@@ -535,19 +636,27 @@ impl WebGpu {
             )
         {
             let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            let blank;
+            let points = match &scene.numbers {
+                Some(numbers) => wgpu::BindingResource::TextureView(&numbers.view),
+                None if self.has_table_textures => {
+                    // No shape reads it.
+                    blank = self.blank.create_view(&Default::default());
+                    wgpu::BindingResource::TextureView(&blank)
+                }
+                None => instances.as_entire_binding(),
+            };
             let entries = [
                 entry(0, uniforms.as_entire_binding()),
                 entry(1, spaces.resource()),
                 entry(2, colors.resource()),
                 entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
-                entry(4, instances.as_entire_binding()),
+                entry(4, points),
             ];
-            // WebGL2 cannot read the instances again.
-            let count = entries.len() - usize::from(self.has_table_textures);
             scene.tables = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("RXUI tables"),
                 layout: &self.layouts[0],
-                entries: &entries[..count],
+                entries: &entries,
             }));
         }
     }
@@ -605,7 +714,7 @@ impl WebGpu {
     }
     fn encode(
         &mut self,
-        scene: &WebGpuScene,
+        scene: &mut WebGpuScene,
         frame: &Frame<'_>,
         target: &wgpu::TextureView,
         pipelines: usize,
@@ -617,6 +726,9 @@ impl WebGpu {
         }
         let pipelines = &self.pipelines[pipelines];
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        if let (Some(numbers), Some(instances)) = (&mut scene.numbers, &scene.instances) {
+            numbers.update(&mut encoder, instances);
+        }
         {
             let [r, g, b, a] = clear_color(frame.background);
             let clear = wgpu::Color { r, g, b, a };

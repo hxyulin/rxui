@@ -102,9 +102,9 @@ hint matters more than any other choice here.
 - WebGL2 has no storage buffers. If the device allows fewer than two in a shader stage, the spaces
   and colors lie in `Rgba32Float` textures, which the vertex shader reads with `textureLoad`. The
   instances stay a vertex buffer. The two ways differ in one small file of WGSL each.
-- The fragment shader reads the points of paths and series from the instances as storage. WebGL2
-  cannot do that. So polygons, polylines and series of a canvas are left out there, without an
-  error. All other shapes are drawn. The CPU backend and WebGPU draw everything.
+- The fragment shader reads the points of paths and series from the instances as storage. On WebGL2
+  it reads them from a texture with a copy of the instances. So each backend draws every shape of a
+  canvas. [Canvas for 0.3](design-0.3-canvas.md) describes the copy.
 - A WebGPU canvas has no sRGB format, only a view with one. WebGL2 has the format, but no views.
 - Adapter and device come asynchronously, so `mount` is asynchronous.
 - A canvas keeps its first kind of context. So the host asks for a WebGPU device before it takes the

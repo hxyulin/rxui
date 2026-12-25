@@ -326,7 +326,7 @@ impl Line {
             }
             for (square, y) in squares.iter_mut().zip(ys) {
                 let below = y - part.start;
-                let t = (along + below * part.shares[1]).max(0.).min(1.);
+                let t = (along + below * part.shares[1]).clamp(0., 1.);
                 let (ex, ey) = (side - t * self.step, below - t * part.rise);
                 let new = ex * ex + ey * ey;
                 // This is false at a gap.

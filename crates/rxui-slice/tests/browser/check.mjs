@@ -332,9 +332,11 @@ const cases = [
     const places = [[40, 40], [140, 40], [240, 60], [50, 130], [140, 130], [250, 130]];
     const drawn = (await t.colors(...places.map((p) => p.map((v) => v * 2))))
       .map(([red]) => red > 200);
-    // WebGL2 leaves out the shapes with a list of points.
-    const has = t.backend !== "webgl2";
-    equal("shapes", drawn, [true, true, true, has, has, has]);
+    equal("shapes", drawn, places.map(() => true));
+    // Its end goes down, and the rest stays.
+    await t.drawsAfter("a sample", () => t.run(() => page.push_samples()));
+    const series = [[210, 130], [280, 130], [280, 154]].map((p) => p.map((v) => v * 2));
+    equal("series", (await t.colors(...series)).map(([red]) => red > 200), [true, false, true]);
   }, { view: "shapes" }],
   ["keys and buttons are released when the page loses the focus", async (t) => {
     await t.click(LIST);

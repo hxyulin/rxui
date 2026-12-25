@@ -124,7 +124,7 @@ impl Arc {
 pub(super) fn line_coverage(distance: f32, width: f32) -> f32 {
     let half = width * 0.5;
     // `clamp` needs more instructions, because it keeps what is no number.
-    let part = |v: f32| v.max(0.).min(1.);
+    let part = |v: f32| v.clamp(0., 1.);
     part(0.5 + half - distance) - part(0.5 - half - distance)
 }
 
