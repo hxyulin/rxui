@@ -67,6 +67,43 @@ pub struct KeyEvent {
     /// The key is held, and this is not the first event.
     pub repeat: bool,
 }
+/// The place of a key, with the name that it has on a US keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "the names say it")]
+#[non_exhaustive]
+pub enum KeyCode {
+    /// A letter in upper case, or a digit of the main block.
+    Char(char),
+    /// F1 is 1.
+    Function(u8),
+    Backquote,
+    Enter,
+    Escape,
+    Tab,
+    Space,
+    ShiftLeft,
+    ShiftRight,
+    ControlLeft,
+    ControlRight,
+    AltLeft,
+    AltRight,
+    Left,
+    Right,
+    Up,
+    Down,
+    /// Any other key.
+    Other,
+}
+/// A key went down or up. See [`crate::Element::on_raw_key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RawKeyEvent {
+    /// The place of the key.
+    pub code: KeyCode,
+    /// It went down.
+    pub pressed: bool,
+    /// The key is held, and this is not the first event.
+    pub repeat: bool,
+}
 impl From<Key> for KeyEvent {
     fn from(key: Key) -> Self {
         Self {
@@ -254,6 +291,27 @@ impl Window {
         }
         moved
     }
+    /// The elements that get keys: from the one with the focus to the root. Without a focus, it is
+    /// the outermost element of the view, so that shortcuts work before anything has the focus.
+    fn key_path(&mut self) -> Vec<Named> {
+        self.check_focus();
+        if !self.focus.is_empty() {
+            return self.focus.clone();
+        }
+        let first = self.tree.first_child(ROOT);
+        if first == NONE {
+            return Vec::new();
+        }
+        self.tree.path(first)
+    }
+    /// A key went down or up. The caller does this before [`Self::key_pressed`], and leaves that
+    /// out if this returns true.
+    pub fn raw_key(&mut self, event: RawKeyEvent) -> bool {
+        let path = self.key_path();
+        let state = EventState::new(Data::RawKey(event));
+        self.dispatch(&path, On::RawKey, &state);
+        state.prevented.get()
+    }
     /// A key was pressed. The focused element gets it first, and then the ones around it.
     ///
     /// Returns whether something used the key. If not, and if the key writes a text, the caller
@@ -261,8 +319,7 @@ impl Window {
     /// not pass the keys that the input method uses.
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
-        self.check_focus();
-        let path = self.focus.clone();
+        let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         self.dispatch(&path, On::Key, &state);
         if state.prevented.get() {

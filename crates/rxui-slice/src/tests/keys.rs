@@ -1,7 +1,7 @@
 use super::{Test, layout::Random, logged};
 use crate::{
-    ElementRef, Entity, Key, KeyEvent, ListValue, Modifiers, PointerButton, Ui, Value, View,
-    scene::Paint,
+    ElementRef, Entity, Key, KeyCode, KeyEvent, ListValue, Modifiers, PointerButton, RawKeyEvent,
+    Ui, Value, View, scene::Paint,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -104,8 +104,9 @@ fn tab_goes_through_the_elements_in_order() {
 #[test]
 fn keys_go_from_the_focus_outwards() {
     let (mut t, log) = form();
+    // Without a focus, the outermost element gets them.
     assert!(!t.window.key_pressed(Key::Up));
-    assert_eq!(take(&log), "");
+    assert_eq!(take(&log), "first Up last Up");
     t.click("a");
     assert_eq!(take(&log), "focus true click a");
     assert!(!t.window.key_pressed(Key::Up));
@@ -271,4 +272,52 @@ fn a_listener_can_focus_what_it_opens() {
     t.frame();
     assert_eq!(focused(&t), Some("query"));
     assert_eq!(logged(), Vec::<String>::new());
+}
+
+struct Game {
+    log: Log,
+    playing: Value<bool>,
+}
+impl View for Game {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column()
+            .on_raw_key(|this, e, cx| {
+                let log = format!("{:?} {}", e.code, e.pressed);
+                this.log.borrow_mut().push(log);
+                if this.playing.get() {
+                    cx.prevent_default();
+                }
+            })
+            .on_key(|this, e, _| this.log.borrow_mut().push(format!("key {:?}", e.key)))
+            .show(|ui| {
+                ui.button("a");
+            });
+    }
+}
+#[test]
+fn raw_keys_come_first_and_can_replace_the_others() {
+    let (log, playing) = (Log::default(), Value::new(false));
+    let mut t = Test::new(Game {
+        log: log.clone(),
+        playing: playing.clone(),
+    });
+    // What a host does with a key.
+    let mut tab = |pressed| {
+        let raw = RawKeyEvent {
+            code: KeyCode::Tab,
+            pressed,
+            repeat: false,
+        };
+        if !t.window.raw_key(raw) && pressed {
+            t.window.key_pressed(Key::Tab);
+        }
+        (focused(&t).map(str::to_owned), take(&log))
+    };
+    playing.set(true);
+    assert_eq!(tab(true), (None, "Tab true".into()));
+    assert_eq!(tab(false), (None, "Tab false".into()));
+    playing.set(false);
+    assert_eq!(tab(true), (Some("a".into()), "Tab true key Tab".into()));
+    // They also come from the element with the focus.
+    assert_eq!(tab(false).1, "Tab false");
 }

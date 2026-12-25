@@ -116,8 +116,13 @@ impl Tree {
         }
     }
     /// Left, top, width and height in the window, from the last layout.
-    pub(crate) fn window_rect(&self, mut e: u32) -> [f32; 4] {
+    pub(crate) fn window_rect(&self, e: u32) -> [f32; 4] {
         let size = self.geometry[e as usize].size;
+        let (at, scale) = self.window_place(e);
+        [at[0], at[1], size[0] * scale, size[1] * scale]
+    }
+    /// Left and top in the window from the last layout, and the scale that applies there.
+    pub(crate) fn window_place(&self, mut e: u32) -> ([f32; 2], f32) {
         let (mut at, mut scale) = ([0.; 2], 1.);
         while e != NONE {
             let place = self.geometry[e as usize].place;
@@ -141,7 +146,7 @@ impl Tree {
                 _ => {}
             }
         }
-        [at[0], at[1], size[0] * scale, size[1] * scale]
+        (at, scale)
     }
     /// Lays out the popups and puts them next to their anchors.
     pub(crate) fn place_popups(&mut self, text: &mut dyn TextEngine) {

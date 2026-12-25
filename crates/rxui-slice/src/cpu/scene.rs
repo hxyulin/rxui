@@ -225,7 +225,7 @@ impl CpuScene {
     /// Takes a frame, and collects where it differs from the last one.
     fn change(&mut self, frame: &Frame<'_>, old: &[Place], order: &Order, new_glyphs: bool) {
         if frame.spaces.is_some() {
-            self.shift = find_shift(old, &self.places);
+            self.shift = find_shift(old, &self.places).filter(|s| self.is_worth(s, old));
         }
         let mut shift = self.shift.take();
         let mut damage = std::mem::take(&mut self.damage);
@@ -335,6 +335,28 @@ impl CpuScene {
             }
         }
         (self.damage, self.shift) = (damage, shift);
+    }
+    /// Whether moving pixels saves more than it costs. All that stays at its place in the area
+    /// has to be drawn again, and the area of an element without a clip is the whole window.
+    fn is_worth(&self, shift: &Shift, old: &[Place]) -> bool {
+        let mut moving = Area::NONE;
+        let mut staying = Damage::default();
+        for chunk in (0..self.chunks.len()).filter(|&c| self.chunks[c].area.meets(shift.area)) {
+            for i in chunk * CHUNK..((chunk + 1) * CHUNK).min(self.instances.len()) {
+                let (area, space) = (self.areas[i].and(shift.area), space(&self.instances[i]));
+                if area.is_empty() {
+                } else if shift.has(space) {
+                    moving = moving.around(area);
+                } else if !is_flat(&self.instances[i], &old[space], shift.area) {
+                    staying.add(area);
+                    staying.add(area.moved(shift.by).and(shift.area));
+                }
+            }
+        }
+        let moving = moving.around(moving.moved(shift.by)).and(shift.area);
+        let uncovered = shift.area.pixels() - shift.target().pixels();
+        let cost = staying.areas.iter().map(|a| a.pixels()).sum::<usize>() + uncovered;
+        cost < moving.pixels()
     }
     /// Moves the areas of instances in changed spaces, and finds what does not move with them.
     fn change_spaces(&mut self, changed: &[bool], shift: &Option<Shift>, damage: &mut Damage) {

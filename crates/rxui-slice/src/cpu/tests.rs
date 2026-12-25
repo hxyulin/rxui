@@ -249,6 +249,59 @@ fn a_changed_scene_has_the_pixels_of_a_new_one() {
     }
 }
 
+/// A box that moves over others is not a scroll, although its clip is the whole window too.
+#[test]
+fn a_moved_box_draws_nothing_far_from_it() {
+    let mut cpu = Cpu::new();
+    let instance = |rect, space| Instance {
+        rect,
+        shape: [0.; 4],
+        color: Paint::rgba(200, 90, 20, 255),
+        border_color: Paint::NONE,
+        border: 0.,
+        space_kind: Instance::pack(space, Kind::Box),
+    };
+    let data = [
+        instance([10., 10., 280., 30.], 0),
+        instance([10., 120., 130., 70.], 0),
+        instance([200., 120., 40., 40.], 1),
+    ];
+    let all = [0., 0., 300., 200.];
+    let mut kept = CpuScene::default();
+    let mut pixels = vec![0; (SIZE[0] * SIZE[1]) as usize];
+    for step in 0..3 {
+        let by = step as f32 * 3.;
+        let spaces = [space([0.; 2], 1., 1., all), space([by, by], 1., 1., all)];
+        let frame = Frame {
+            size: SIZE,
+            scale_factor: 1.,
+            background: [0.1, 0.2, 0.3, 1.],
+            instances: 3,
+            writes: if step == 0 {
+                &[Write { at: 0, data: 0..3 }]
+            } else {
+                &[]
+            },
+            data: &data,
+            spaces: Some(&spaces),
+            colors: (step == 0).then_some(&[]),
+            draws: &[Draw::Instances(0..3)],
+        };
+        let target = target(&mut pixels, Format::Bgra, 1);
+        cpu.draw(&mut kept, &frame, target).unwrap();
+        if step > 0 {
+            let [x, y] = [200., 120.].map(|v| (v + by) as i32);
+            let near = Area([x - 4, y - 4, x + 41, y + 41]);
+            assert!(kept.shift.is_none());
+            assert!(
+                kept.damage().iter().all(|a| near.contains(*a)),
+                "{:?}",
+                kept.damage()
+            );
+        }
+    }
+}
+
 #[test]
 fn a_target_has_room_for_the_frame() {
     let mut random = Random(3);
