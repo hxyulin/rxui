@@ -74,6 +74,8 @@ mod checkbox_tests;
 #[cfg(test)]
 mod combobox_tests;
 #[cfg(test)]
+mod data_places_tests;
+#[cfg(test)]
 mod field_tests;
 #[cfg(test)]
 mod matcher_tests;

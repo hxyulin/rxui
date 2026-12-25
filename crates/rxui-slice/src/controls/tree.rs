@@ -404,6 +404,8 @@ impl<T: 'static, K: Hash + Eq + Clone + 'static> Acts<T, K> {
         match (e.key, node.is_open) {
             (Key::Right, Some(false)) | (Key::Left, Some(true)) => self.toggle(row),
             (Key::Enter, Some(_)) if !e.is_repeat => self.toggle(row),
+            // At a leaf it can press the default button of a dialog.
+            (Key::Enter, None) => return false,
             (Key::Right, Some(true)) => {
                 let next = self.state.rows.position(row).map(|at| at + 1);
                 let rows = &self.state.rows;

@@ -422,7 +422,7 @@ fn item_button<'u, 'a>(ui: &'u mut Ui<'a, Scope>, item: &MenuItem) -> Button<'u,
         (None, Some(_)) => button.tooltip(item.title()),
         (None, None) => button,
     };
-    if item.is_checked().is_none() {
+    if !item.has_check_mark() {
         return button;
     }
     let (look, state) = (item.clone(), item.clone());

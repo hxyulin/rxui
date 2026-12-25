@@ -358,9 +358,9 @@ fn level(ui: &mut Ui<'_, Level>, this: &Level) {
                         let mut all = entries.iter();
                         all.any(|e| matches!(e, MenuEntry::Item(item) if f(item)))
                     };
-                    let columns = if has(|i| i.is_checked().is_some() && i.shown_icon().is_some()) {
+                    let columns = if has(|i| i.has_check_mark() && i.shown_icon().is_some()) {
                         Columns::Two
-                    } else if has(|i| i.is_checked().is_some() || i.shown_icon().is_some()) {
+                    } else if has(|i| i.has_check_mark() || i.shown_icon().is_some()) {
                         Columns::One
                     } else {
                         Columns::None
@@ -434,13 +434,13 @@ fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, colum
                 Some(key) => write!(out, "{key}"),
                 None => Ok(()),
             });
-        if item.is_checked().is_some() {
+        if item.has_check_mark() {
             let item = item.clone();
             row = row.bind_accessibility_checked(move |_| item.is_checked() == Some(true));
         }
     }
     row.show(|ui| {
-        let has_mark = item.is_some_and(|item| item.is_checked().is_some());
+        let has_mark = item.is_some_and(MenuItem::has_check_mark);
         if columns == Columns::Two || columns == Columns::One && has_mark {
             let item = item.cloned();
             ui.icon(Icon::CHECK).bind_color(move |_| {

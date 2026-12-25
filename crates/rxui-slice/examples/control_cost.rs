@@ -3,6 +3,8 @@
 //! The numbers are bytes of the heap and thousands of CPU instructions, without shaping of text, the
 //! backend and the GPU driver.
 #![allow(unsafe_code, reason = "counts the memory of this program")]
+#[path = "shared/data_costs.rs"]
+mod data_costs;
 #[path = "shared/usage.rs"]
 mod usage;
 
@@ -318,4 +320,5 @@ fn main() {
         rows("and its elements in the row", 10_000, is_virtual, template);
         rows("and a mark with an opacity", 10_000, is_virtual, faded);
     }
+    data_costs::run();
 }
