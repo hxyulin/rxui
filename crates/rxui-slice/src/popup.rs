@@ -44,6 +44,8 @@ pub(crate) struct Place {
     pub distance: f32,
     /// The popup is at least as wide as its anchor.
     pub match_width: bool,
+    /// A point in the window that replaces the anchor.
+    pub at: Option<[f32; 2]>,
 }
 /// Runs for a popup that is asked to close.
 pub(crate) type CloseRequest = Rc<dyn Fn(&EventState)>;
@@ -242,7 +244,10 @@ impl Tree {
                 self.set_place(e, [0.; 2]);
                 continue;
             };
-            let anchor = self.window_rect(self.anchor(holder));
+            let anchor = match place.at {
+                Some([x, y]) => [x, y, 0., 0.],
+                None => self.window_rect(self.anchor(holder)),
+            };
             self.place_beside(text, e, anchor, place);
         }
         if let Some((e, target)) = self.tooltip {
