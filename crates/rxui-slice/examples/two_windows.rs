@@ -5,7 +5,8 @@
 //! ```
 //!
 //! `--seconds 5` stops after this time and prints how many frames each window drew. Nothing is
-//! drawn while the screen is off or locked.
+//! drawn while the screen is off or locked. `--pacing view` chooses when frames start, as in
+//! `hud_window`.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Entity, Ui, Value, View, engine::Engine, scene::Paint};
 
@@ -41,7 +42,7 @@ impl View for Counter {
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use rxui_slice::host::{Host, Report, WindowOptions};
+    use rxui_slice::host::{Host, Pacing, Report, WindowOptions};
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,6 +55,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     engine.set_family("System Font");
 
     let mut host = Host::new(engine)?;
+    if let Some(at) = args.iter().position(|a| a == "--pacing") {
+        let name = args.get(at + 1).map(String::as_str);
+        let found = Pacing::ALL.iter().find(|(n, _)| Some(*n) == name);
+        host.set_pacing(found.ok_or("no pacing has this name")?.1);
+    }
     let counter = Counter {
         count: Value::new(0),
         seconds: Value::new(0),

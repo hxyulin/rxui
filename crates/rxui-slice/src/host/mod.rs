@@ -1,14 +1,16 @@
 //! Windows on macOS, drawn with Metal.
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
-//! screen: a frame starts when the display offers a free image and the backend has a free
-//! buffer. Otherwise the changes wait for the next refresh.
+//! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
+//! the changes wait for the next refresh. A window draws at most once per refresh. When exactly
+//! a frame starts is still a trial, see `pacing.rs`.
 //!
 //! After a window has nothing to draw for some refreshes, the display stops asking. Then the
 //! thread sleeps until an event, a [`Writer`](crate::Writer) or a [`VideoWriter`] wakes it. The
 //! display also stops for a window that nobody can see.
 mod keyboard;
 mod layer;
+mod pacing;
 mod renderer;
 mod video;
 
@@ -18,6 +20,10 @@ use crate::{
 use keyboard::{Keyboard, Pasteboard};
 pub use layer::now;
 use layer::{Image, Layer};
+#[doc(hidden)]
+pub use pacing::Pacing;
+pub use pacing::Refresh;
+use pacing::{Pace, Start};
 pub use renderer::{Canvas, Renderer};
 use std::{
     fmt,
@@ -25,7 +31,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-pub use video::{Picture, VideoStream, VideoWriter};
+pub use video::{Arrival, Picture, VideoStream, VideoWriter};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -112,8 +118,14 @@ pub enum Report {
         frame: u64,
         /// Before the first work of the frame.
         start: f64,
-        /// After the last one.
+        /// When the GPU got it.
+        commit: f64,
+        /// After the last work.
         end: f64,
+        /// The last call of the display before the frame, if it was calling.
+        refresh: Option<Refresh>,
+        /// When the picture of the video arrived, if the frame has a new one.
+        picture: Option<Arrival>,
         /// When the oldest input since the last frame of the window happened.
         input: Option<f64>,
         /// The work of the core.
@@ -121,6 +133,9 @@ pub enum Report {
     },
     /// The display had an image, but the GPU still used all buffers.
     Busy,
+    /// A refresh got no frame although something changed, because all images were in use or
+    /// frames waited behind each other.
+    LeftOut,
     /// A frame was on the screen. This comes when the thread wakes for another reason.
     Presented {
         /// The number of the frame.
@@ -176,7 +191,6 @@ impl Host {
         let mut renderer = Renderer::new(engine)?;
         renderer.metal().prepare(layer::FORMAT)?;
         Ok(Self {
-            event_loop,
             state: State {
                 renderer,
                 waiting: Vec::new(),
@@ -186,7 +200,11 @@ impl Host {
                 report: None,
                 presented: Arc::default(),
                 failure: None,
+                proxy: event_loop.create_proxy(),
+                pacing: Pacing::MetalLink,
+                next_start: None,
             },
+            event_loop,
             videos: 0,
         })
     }
@@ -205,6 +223,11 @@ impl Host {
         });
         (Rc::new(stream), writer)
     }
+    /// Sets when frames start, for windows that open later.
+    #[doc(hidden)]
+    pub fn set_pacing(&mut self, pacing: Pacing) {
+        self.state.pacing = pacing;
+    }
     /// Sets what gets reports about each frame.
     pub fn on_report(&mut self, f: impl FnMut(Report) + 'static) {
         self.state.report = Some(Box::new(f));
@@ -221,7 +244,7 @@ impl Host {
     pub fn run(self) -> Result<(), HostError> {
         let mut state = self.state;
         let result = self.event_loop.run_app(&mut state);
-        state.report_presented();
+        state.take_presented();
         match state.failure {
             Some(error) => Err(error),
             None => result.map_err(HostError::EventLoop),
@@ -243,6 +266,10 @@ struct Shown {
     number: usize,
     size: [u32; 2],
     scale: f32,
+    /// Only without a `CAMetalDisplayLink`.
+    pace: Option<Pace>,
+    /// The last call of the display, while it calls.
+    refresh: Option<Refresh>,
     /// Refreshes without a change.
     idle: u32,
     /// Buttons that are down. The pointer stays in the window until all are up.
@@ -254,6 +281,9 @@ struct Shown {
 impl Shown {
     fn needs_frame(&self) -> bool {
         self.canvas.needs_frame() || self.canvas.size() != self.size
+    }
+    fn is_visible(&self) -> bool {
+        self.layer.is_visible() && !self.size.contains(&0)
     }
     fn resize(&mut self, size: PhysicalSize<u32>, scale: f64) {
         (self.size, self.scale) = (size.into(), scale as f32);
@@ -317,6 +347,10 @@ struct State {
     /// Frame and time, from the thread of the system.
     presented: Arc<Mutex<Vec<(u64, f64)>>>,
     failure: Option<HostError>,
+    proxy: EventLoopProxy<Message>,
+    pacing: Pacing,
+    /// When a waiting change can be drawn, if the display does not call before.
+    next_start: Option<f64>,
 }
 impl State {
     fn report(&mut self, report: Report) {
@@ -324,12 +358,14 @@ impl State {
             f(report);
         }
     }
-    fn report_presented(&mut self) {
-        if self.report.is_some() {
-            let presented = std::mem::take(&mut *self.presented.lock().expect("lock poisoned"));
-            for (frame, time) in presented {
-                self.report(Report::Presented { frame, time });
+    fn take_presented(&mut self) {
+        let presented = std::mem::take(&mut *self.presented.lock().expect("lock poisoned"));
+        for (frame, time) in presented {
+            // Each window only knows its own frames.
+            for pace in self.windows.iter_mut().filter_map(|w| w.pace.as_mut()) {
+                pace.presented(frame, time);
             }
+            self.report(Report::Presented { frame, time });
         }
     }
     fn open(
@@ -343,7 +379,12 @@ impl State {
             .with_inner_size(LogicalSize::new(options.size[0], options.size[1]))
             .with_visible(false);
         let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
-        let layer = Layer::new(&native, self.renderer.metal().device())?;
+        let proxy = self.proxy.clone();
+        let wake = move || {
+            proxy.send_event(Message::Wake).ok();
+        };
+        let device = self.renderer.metal().device();
+        let layer = Layer::new(&native, device, self.pacing, wake)?;
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
@@ -356,6 +397,8 @@ impl State {
             number: self.opened,
             size: [0; 2],
             scale: 1.,
+            pace: (!self.pacing.has_metal_link()).then(|| Pace::new(self.pacing)),
+            refresh: None,
             idle: 0,
             buttons: 0,
             has_left: false,
@@ -370,15 +413,18 @@ impl State {
         if let Some(image) = self.windows[at].layer.first_image() {
             self.draw(at, &image)?;
         }
+        if self.windows[at].pace.is_some() {
+            self.windows[at].layer.prepare_image();
+        }
         self.windows[at].native.set_visible(true);
         Ok(())
     }
-    /// Draws the changes of a window into an image.
-    fn draw(&mut self, at: usize, image: &Image) -> Result<(), HostError> {
+    /// Draws the changes of a window into an image. Returns whether the image was used.
+    fn draw(&mut self, at: usize, image: &Image) -> Result<bool, HostError> {
         let start = now();
         self.frames += 1;
         let frame = self.frames;
-        if self.report.is_some() {
+        if self.report.is_some() || self.windows[at].pace.is_some() {
             let presented = self.presented.clone();
             image.on_presented(move |time| {
                 let mut presented = presented.lock().expect("lock poisoned");
@@ -392,22 +438,33 @@ impl State {
             Ok(Some(counts)) => counts,
             Ok(None) => {
                 shown.idle += 1;
-                return Ok(());
+                return Ok(false);
             }
-            Err(error) => return self.recover(error),
+            Err(error) => {
+                self.recover(error)?;
+                return Ok(true);
+            }
         };
+        let commit = now();
+        if let Some(pace) = &mut shown.pace {
+            pace.drew(frame, start, commit, self.renderer.metal().gpu_seconds());
+        }
         shown.layer.set_background(shown.canvas.background());
         shown.idle = 0;
         let (window, input) = (shown.number, shown.input.take());
+        let (refresh, picture) = (shown.refresh, shown.canvas.arrival());
         self.report(Report::Frame {
             window,
             frame,
             start,
+            commit,
             end: now(),
+            refresh,
+            picture,
             input,
             counts,
         });
-        Ok(())
+        Ok(true)
     }
     fn recover(&mut self, error: MetalError) -> Result<(), HostError> {
         let canvases = self.windows.iter_mut().map(|shown| &mut shown.canvas);
@@ -421,25 +478,81 @@ impl State {
         self.report(Report::Failed);
         Ok(())
     }
-    /// Draws where the display has an image, and says which windows need further ones.
+    /// Draws the image that a `CAMetalDisplayLink` brought.
+    fn turn_offered(&mut self, at: usize) -> Result<(), HostError> {
+        let shown = &mut self.windows[at];
+        let Some(image) = shown.layer.take_offered() else {
+            return Ok(());
+        };
+        if !shown.needs_frame() {
+            shown.idle += 1;
+        } else if self.renderer.ready(&mut shown.canvas) {
+            self.draw(at, &image)?;
+        } else {
+            self.report(Report::Busy);
+        }
+        Ok(())
+    }
+    /// Draws a window without a `CAMetalDisplayLink`, if its refresh has room for a frame.
+    fn turn_paced(&mut self, at: usize, called: Option<Refresh>) -> Result<(), HostError> {
+        let shown = &mut self.windows[at];
+        let Some(pace) = &mut shown.pace else {
+            return Ok(());
+        };
+        let left_out = called.is_some_and(|refresh| pace.called(refresh));
+        let needs_frame = shown.canvas.needs_frame() || shown.canvas.size() != shown.size;
+        if !needs_frame {
+            shown.idle += u32::from(called.is_some());
+            return Ok(());
+        }
+        if left_out {
+            self.report(Report::LeftOut);
+            return Ok(());
+        }
+        if !(shown.layer.is_visible() && !shown.size.contains(&0)) {
+            return Ok(());
+        }
+        if let Start::At(time) = pace.start(now()) {
+            self.next_start = Some(self.next_start.map_or(time, |t| t.min(time)));
+            return Ok(());
+        }
+        if !self.renderer.ready(&mut shown.canvas) {
+            // The next call tries again.
+            self.report(Report::Busy);
+            return Ok(());
+        }
+        let Some(image) = shown.layer.take_image(shown.size) else {
+            if pace.no_image(now()) {
+                self.report(Report::LeftOut);
+            }
+            return Ok(());
+        };
+        let was_used = self.draw(at, &image)?;
+        let layer = &mut self.windows[at].layer;
+        if was_used {
+            layer.prepare_image();
+        } else {
+            layer.give_back(image);
+        }
+        Ok(())
+    }
+    /// Draws the windows that can have a frame now, and says which ones need further calls.
     fn turn(&mut self) -> Result<(), HostError> {
+        self.next_start = None;
         for at in 0..self.windows.len() {
             let shown = &mut self.windows[at];
-            let Some(image) = shown.layer.take_image() else {
-                continue;
-            };
-            if !shown.needs_frame() {
-                shown.idle += 1;
-            } else if self.renderer.ready(&mut shown.canvas) {
-                self.draw(at, &image)?;
+            let called = shown.layer.take_refresh();
+            shown.refresh = called.or(shown.refresh);
+            if shown.pace.is_some() {
+                self.turn_paced(at, called)?;
             } else {
-                self.report(Report::Busy);
+                self.turn_offered(at)?;
             }
         }
         // A frame of one window can change values that another one follows.
         for shown in &mut self.windows {
             (shown.keyboard).follow_caret(&shown.canvas.window, &shown.native);
-            let visible = shown.layer.is_visible() && !shown.size.contains(&0);
+            let visible = shown.is_visible();
             let needed = shown.needs_frame();
             if needed {
                 shown.idle = 0;
@@ -449,6 +562,12 @@ impl State {
             }
             let running = visible && (needed || shown.idle < IDLE_REFRESHES);
             shown.layer.set_running(running);
+            if !running {
+                shown.refresh = None;
+                if let Some(pace) = &mut shown.pace {
+                    pace.stop();
+                }
+            }
         }
         Ok(())
     }
@@ -462,7 +581,7 @@ impl State {
 impl ApplicationHandler<Message> for State {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         self.report(Report::Wake);
-        self.report_presented();
+        self.take_presented();
     }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
@@ -522,6 +641,8 @@ impl ApplicationHandler<Message> for State {
         // Only the caret of the active window blinks.
         let active = self.windows.iter().filter(|w| w.keyboard.is_active);
         let next = active.filter_map(|w| w.canvas.window.wakes_at()).min();
+        let start = self.next_start.map(Duration::from_secs_f64);
+        let next = next.into_iter().chain(start).min();
         event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),
             None => ControlFlow::Wait,

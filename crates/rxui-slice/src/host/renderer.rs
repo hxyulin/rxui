@@ -1,6 +1,6 @@
 //! What all windows share: fonts, glyph textures, videos and the GPU. No window system is here,
 //! so tests can draw the same frames to a texture.
-use super::video::VideoStream;
+use super::video::{Arrival, VideoStream};
 use crate::{
     FrameCounts, Window,
     engine::Engine,
@@ -24,6 +24,8 @@ pub struct Canvas {
     video: Option<Rc<VideoStream>>,
     /// The picture in the last frame.
     version: u64,
+    /// About the picture that was new in the last frame.
+    arrival: Option<Arrival>,
     /// The last frame, to notice one that would be the same.
     draws: Vec<Draw>,
     new_draws: Vec<Draw>,
@@ -38,6 +40,7 @@ impl Canvas {
             scene: MetalScene::default(),
             video,
             version: 0,
+            arrival: None,
             draws: Vec::new(),
             new_draws: Vec::new(),
             size: [0; 2],
@@ -49,6 +52,10 @@ impl Canvas {
         self.size == [0; 2]
             || self.window.needs_frame()
             || (self.video.as_ref()).is_some_and(|v| v.version() != self.version || v.is_waiting())
+    }
+    /// When the picture arrived, if the last frame had a new one.
+    pub fn arrival(&self) -> Option<Arrival> {
+        self.arrival
     }
     /// The next frame contains everything.
     fn start_again(&mut self) {
@@ -112,11 +119,13 @@ impl Renderer {
         // A layer gives the size of an image, which can be older than the size of the window.
         let logical = size.map(|v| v as f32 / scale);
         canvas.window.resize(logical, scale);
+        canvas.arrival = None;
         let mut has_picture = false;
         if let Some(video) = &canvas.video {
             video.take(|picture| self.metal.set_video(video.id(), picture))?;
             has_picture = video.version() != canvas.version;
             canvas.version = video.version();
+            canvas.arrival = has_picture.then(|| video.arrival());
         }
         let counts = canvas.window.frame(&mut self.engine);
         // Before the next window, which can empty the textures.

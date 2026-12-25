@@ -1,19 +1,24 @@
 //! Measures the UI thread of a host from its reports, and makes input for tests.
 #![allow(unsafe_code)]
 #![allow(dead_code, reason = "not every example needs all of it")]
-use objc2::{msg_send, rc::Retained};
+use objc2::{
+    msg_send,
+    rc::{Retained, autoreleasepool},
+    runtime::AnyObject,
+};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventType};
 use objc2_foundation::{MainThreadMarker, NSPoint};
-use rxui_slice::host::{Report, now};
+use rxui_slice::host::{Arrival, Refresh, Report, now};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     ffi::c_void,
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 unsafe extern "C" {
@@ -72,37 +77,88 @@ pub fn percentile(all: &mut [f64], part: f64) -> f64 {
     all[((all.len() - 1) as f64 * part).round() as usize]
 }
 
-/// Posts a movement of the pointer to this application only. The point is in logical pixels
-/// from the bottom left of the window.
-pub fn post_move(x: f64, y: f64) {
-    let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
-    let Some(window) = app.windows().firstObject() else {
-        return;
-    };
-    let number = window.windowNumber();
-    let none: Option<&NSEvent> = None;
-    // SAFETY: The method has this signature. The graphics context may be nil.
-    let event: Option<Retained<NSEvent>> = unsafe {
-        msg_send![
-            objc2::class!(NSEvent),
-            mouseEventWithType: NSEventType::MouseMoved,
-            location: NSPoint::new(x, y),
-            modifierFlags: 0usize,
-            timestamp: now(),
-            windowNumber: number,
-            context: none,
-            eventNumber: 0isize,
-            clickCount: 0isize,
-            pressure: 0f32
-        ]
-    };
-    if let Some(event) = event {
-        app.postEvent_atStart(&event, false);
+/// Posts movements of the pointer to the first window of this application, from its own thread.
+pub struct Mover {
+    window: Arc<AtomicIsize>,
+}
+impl Mover {
+    /// Starts when [`Self::find_window`] has a window, and works while `active` is set.
+    pub fn new(active: Arc<AtomicBool>) -> Self {
+        let window = Arc::new(AtomicIsize::new(0));
+        let number = window.clone();
+        std::thread::spawn(move || {
+            // 11.618 refreshes at 120 Hz. The part after the point is the golden ratio, so the
+            // times spread evenly over a refresh, also after few movements. The distance is
+            // long enough that each movement finds an idle window.
+            let step = Duration::from_secs_f64(11.618_034 / 120.);
+            let start = Instant::now();
+            for index in 1u32.. {
+                let next = start + step * index;
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                if !active.load(Ordering::Relaxed) {
+                    return;
+                }
+                let number = number.load(Ordering::Relaxed);
+                if number != 0 {
+                    post_move(number, 200. + f64::from(index % 50) * 7., 300.);
+                }
+            }
+        });
+        Self { window }
     }
+    /// Looks for the window, on the main thread. Returns the seconds of a refresh of its
+    /// screen when it finds it.
+    pub fn find_window(&self) -> Option<f64> {
+        if self.window.load(Ordering::Relaxed) != 0 {
+            return None;
+        }
+        let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+        let window = app.windows().firstObject()?;
+        self.window.store(window.windowNumber(), Ordering::Relaxed);
+        Some(1. / window.screen()?.maximumFramesPerSecond() as f64)
+    }
+}
+/// The point is in logical pixels from the bottom left of the window.
+fn post_move(window: isize, x: f64, y: f64) {
+    autoreleasepool(|_| {
+        let none: Option<&NSEvent> = None;
+        // SAFETY: The method has this signature. The graphics context may be nil. An event is
+        // an object without a thread.
+        let event: Option<Retained<NSEvent>> = unsafe {
+            msg_send![
+                objc2::class!(NSEvent),
+                mouseEventWithType: NSEventType::MouseMoved,
+                location: NSPoint::new(x, y),
+                modifierFlags: 0usize,
+                timestamp: now(),
+                windowNumber: window,
+                context: none,
+                eventNumber: 0isize,
+                clickCount: 0isize,
+                pressure: 0f32
+            ]
+        };
+        let Some(event) = event else { return };
+        // SAFETY: The methods have these signatures. The host has created the application.
+        // AppKit allows to post events from every thread.
+        unsafe {
+            let app: Retained<AnyObject> =
+                msg_send![objc2::class!(NSApplication), sharedApplication];
+            let _: () = msg_send![&app, postEvent: &*event, atStart: false];
+        }
+    });
 }
 
 /// Wakes of the UI thread, which another thread can read.
 pub type Wakes = Arc<AtomicU32>;
+
+struct Shot {
+    start: f64,
+    commit: f64,
+    refresh: Option<Refresh>,
+    picture: Option<Arrival>,
+    input: Option<f64>,
+}
 
 #[derive(Default)]
 pub struct Meter {
@@ -118,11 +174,23 @@ pub struct Meter {
     blocked: Vec<f64>,
     /// Frames that only had a new picture, and the parts and layouts in them.
     pictures: [u32; 3],
-    frames: HashMap<u64, Option<f64>>,
+    frames: HashMap<u64, Shot>,
     /// Milliseconds from an input to the screen.
     delays: Vec<f64>,
+    /// Milliseconds from the arrival of a picture to the screen.
+    video: Vec<f64>,
+    /// Milliseconds from the call of the display: to the start of the frame, to the time until
+    /// which the system wants it, and to the time at which it plans to show it.
+    waits: Vec<f64>,
+    targets: Vec<f64>,
+    plans: Vec<f64>,
+    /// Milliseconds from the commit to the screen.
+    commits: Vec<f64>,
     presented: Vec<f64>,
     never: u32,
+    /// Pictures that never were on the screen.
+    lost_pictures: u32,
+    left_out: u32,
     busy: u32,
     failed: u32,
     /// When the first frame went to the GPU.
@@ -150,7 +218,10 @@ impl Meter {
             Report::Frame {
                 frame,
                 start,
+                commit,
                 end,
+                refresh,
+                picture,
                 input,
                 counts,
                 ..
@@ -158,7 +229,14 @@ impl Meter {
                 self.drawn += 1;
                 self.first.get_or_insert(end);
                 self.times.push((end - start) * 1e6);
-                self.frames.insert(frame, input);
+                let shot = Shot {
+                    start,
+                    commit,
+                    refresh,
+                    picture,
+                    input,
+                };
+                self.frames.insert(frame, shot);
                 if counts.values == 0 {
                     let all = [1, counts.parts, counts.laid_out];
                     for (sum, n) in self.pictures.iter_mut().zip(all) {
@@ -167,20 +245,67 @@ impl Meter {
                 }
             }
             Report::Presented { frame, time } => {
-                let Some(input) = self.frames.remove(&frame) else {
+                let Some(shot) = self.frames.remove(&frame) else {
                     return;
                 };
+                if let Some(picture) = shot.picture.filter(|_| !self.presented.is_empty()) {
+                    self.lost_pictures += picture.skipped + u32::from(time == 0.);
+                }
                 if time == 0. {
                     self.never += 1;
                     return;
                 }
                 self.presented.push(time);
-                self.delays.extend(input.map(|input| (time - input) * 1e3));
+                let ms = |from: f64| (time - from) * 1e3;
+                self.commits.push(ms(shot.commit));
+                self.delays.extend(shot.input.map(ms));
+                self.video.extend(shot.picture.map(|p| ms(p.time)));
+                if let Some(refresh) = shot.refresh {
+                    let after = |to: f64| (to - refresh.call) * 1e3;
+                    self.waits.push(after(shot.start));
+                    self.targets.push(after(refresh.target));
+                    self.plans.extend(refresh.presentation.map(after));
+                }
             }
+            Report::LeftOut => self.left_out += 1,
             Report::Busy => self.busy += 1,
             Report::Failed => self.failed += 1,
             _ => {}
         }
+    }
+    /// Forgets the time in which the window opens, but not the frames under way.
+    pub fn restart(&mut self) {
+        *self = Self {
+            wakes: self.wakes.clone(),
+            wake: self.wake.take(),
+            frames: std::mem::take(&mut self.frames),
+            first: self.first,
+            ..Self::default()
+        };
+    }
+    pub fn has_shown(&self) -> bool {
+        !self.presented.is_empty()
+    }
+    /// All numbers by name, for a table of several runs.
+    pub fn samples(&mut self) -> BTreeMap<&'static str, Vec<f64>> {
+        let gaps = (self.presented.windows(2)).map(|w| (w[1] - w[0]) * 1e3);
+        let count = |n: u32| vec![f64::from(n)];
+        BTreeMap::from([
+            ("gap", gaps.collect()),
+            ("input", std::mem::take(&mut self.delays)),
+            ("picture", std::mem::take(&mut self.video)),
+            ("wait", std::mem::take(&mut self.waits)),
+            ("target", std::mem::take(&mut self.targets)),
+            ("plan", std::mem::take(&mut self.plans)),
+            ("commit", std::mem::take(&mut self.commits)),
+            ("work", std::mem::take(&mut self.times)),
+            ("blocked", std::mem::take(&mut self.blocked)),
+            ("lost", count(self.never)),
+            ("lost-pictures", count(self.lost_pictures)),
+            ("left-out", count(self.left_out)),
+            ("busy", count(self.busy)),
+            ("failed", count(self.failed)),
+        ])
     }
     /// Prints everything so far.
     pub fn print(&mut self) {
@@ -209,7 +334,19 @@ impl Meter {
         let first = self.presented.first().map(|t| (t - start) * 1e3);
         line("between two frames on the screen, ms", &mut gaps);
         line("from an input to the screen, ms", &mut self.delays);
+        line("from the arrival of a picture, ms", &mut self.video);
+        line(
+            "from the call of the display to the frame, ms",
+            &mut self.waits,
+        );
+        line("  to the end of the refresh, ms", &mut self.targets);
+        line("  to the planned time on the screen, ms", &mut self.plans);
+        line("from the commit to the screen, ms", &mut self.commits);
         let [pictures, parts, layouts] = self.pictures;
+        println!(
+            "{} refreshes left out, {} pictures never shown",
+            self.left_out, self.lost_pictures
+        );
         println!(
             "{pictures} frames without a changed value ran {parts} parts and {layouts} layouts\n\
              {} frames on the screen, {} never shown, {} times the GPU was busy, {} failed",

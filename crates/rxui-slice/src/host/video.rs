@@ -1,4 +1,5 @@
 //! Pictures from another thread. A small hook until the core has an element for video.
+use super::now;
 use crate::scene::{Nv12, VideoId};
 use std::{
     cell::{Cell, RefCell},
@@ -27,9 +28,19 @@ impl Picture {
     }
 }
 
+/// When a picture arrived that a frame shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Arrival {
+    /// The time of [`VideoWriter::send`], on the clock of [`now`].
+    pub time: f64,
+    /// Pictures since the last one that no frame took, because a newer one replaced them.
+    pub skipped: u32,
+}
+
 #[derive(Default)]
 struct Queue {
-    newest: Option<Picture>,
+    newest: Option<(Picture, Arrival)>,
     /// An old picture, whose memory the writer can use again.
     spare: Option<Picture>,
 }
@@ -50,9 +61,14 @@ impl VideoWriter {
     /// Replaces the picture. Returns an old one, so that the caller can use its memory again.
     pub fn send(&self, picture: Picture) -> Option<Picture> {
         let mut queue = self.0.queue.lock().expect("lock poisoned");
-        let skipped = queue.newest.replace(picture);
-        let is_first = skipped.is_none();
-        let old = skipped.or_else(|| queue.spare.take());
+        let old = queue.newest.take();
+        let is_first = old.is_none();
+        let arrival = Arrival {
+            time: now(),
+            skipped: old.as_ref().map_or(0, |(_, old)| old.skipped + 1),
+        };
+        queue.newest = Some((picture, arrival));
+        let old = old.map(|(old, _)| old).or_else(|| queue.spare.take());
         drop(queue);
         // The UI thread already knows about a picture that it has not taken.
         if is_first {
@@ -68,6 +84,7 @@ pub struct VideoStream {
     shared: Arc<Shared>,
     /// Kept for a new backend.
     current: RefCell<Option<Picture>>,
+    arrival: Cell<Arrival>,
     version: Cell<u64>,
 }
 impl fmt::Debug for VideoStream {
@@ -86,6 +103,7 @@ impl VideoStream {
             id,
             shared: shared.clone(),
             current: RefCell::new(None),
+            arrival: Cell::default(),
             version: Cell::new(0),
         };
         (stream, VideoWriter(shared))
@@ -98,6 +116,10 @@ impl VideoStream {
     pub(super) fn version(&self) -> u64 {
         self.version.get()
     }
+    /// About the last picture that was taken.
+    pub(super) fn arrival(&self) -> Arrival {
+        self.arrival.get()
+    }
     pub(super) fn is_waiting(&self) -> bool {
         let queue = self.shared.queue.lock().expect("lock poisoned");
         queue.newest.is_some()
@@ -105,13 +127,14 @@ impl VideoStream {
     /// Takes the newest picture, if there is one, and gives it to `f`.
     pub(super) fn take<E>(&self, f: impl FnOnce(&Nv12<'_>) -> Result<(), E>) -> Result<(), E> {
         let mut queue = self.shared.queue.lock().expect("lock poisoned");
-        let Some(new) = queue.newest.take() else {
+        let Some((new, arrival)) = queue.newest.take() else {
             return Ok(());
         };
         let mut current = self.current.borrow_mut();
         queue.spare = current.replace(new);
         // The writer does not wait while the backend copies.
         drop(queue);
+        self.arrival.set(arrival);
         self.version.set(self.version.get() + 1);
         current.as_ref().map_or(Ok(()), |p| f(&p.planes()))
     }
@@ -158,9 +181,11 @@ mod tests {
         assert_eq!(writer.send(picture(2)), Some(picture(1)));
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
         assert_eq!((take(), take(), stream.version()), (Some(2), None, 1));
+        assert_eq!(stream.arrival().skipped, 1);
         assert_eq!(writer.send(picture(3)), None);
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
         assert_eq!(take(), Some(3));
+        assert_eq!(stream.arrival().skipped, 0);
         // The picture before the current one is free.
         assert_eq!(writer.send(picture(4)), Some(picture(2)));
     }
