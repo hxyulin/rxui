@@ -865,7 +865,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     #[track_caller]
     pub fn drag_over(&mut self, what: impl Into<Find>) {
         let position = self.find(what).center();
-        self.windows.move_drag(Some((self.current, position)));
+        self.drag_to((self.current, position));
+    }
+    /// Moves what is dragged to a place in a window.
+    pub fn drag_to(&mut self, to: (WindowId, [f32; 2])) {
+        self.windows.move_drag(Some(to));
         self.settle();
     }
     /// Moves what is dragged out of all windows.
