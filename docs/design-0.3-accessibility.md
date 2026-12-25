@@ -40,8 +40,14 @@ listeners of an element that is not in a row. It contains the role, fixed texts,
 functions. Functions are for what changes, such as whether a row is selected.
 
 These functions do not run when the element is created. The first tree runs them, and they then follow
-what they read, like a binding. A change puts the element into the queue. After assistive technology
-goes away, nobody runs them again.
+what they read. A change puts the element into the queue. After assistive technology goes away, the
+next change ends them.
+
+They keep the rules of other [computed properties](design-0.3-reactions.md#computed-properties). A
+property takes a value or a derived value, and a `bind_accessibility_` method takes a function of the
+view, or of the view and the row. If a function reads other values than before, it follows the old
+ones no more. If it panics, an error is logged with its place, and this property is missing until a
+value changes.
 
 The records are in a table beside the elements, so an element without one pays nothing.
 
@@ -61,7 +67,10 @@ The records are in a table beside the elements, so an element without one pays n
 | `scroll` | Scroll area | Offset and range |
 | `list` | List, or list box if its rows have a selected state | Number of all rows |
 | Row of a `list` | List item, or option | The labels inside, and its position |
-| `popup` | Group | The name of its anchor. The anchor says whether it is open, and can open and close it |
+| `popup` | Popup, which is a group on all platforms | The name of its anchor. The anchor says whether it is open, and can open and close it |
+| `dialog` | Dialog, which is modal | Its first label |
+| `canvas` with a property | Image, or canvas if it has items | What the application writes |
+| `video` with a property | Video | What the application writes |
 | `text_input` before a `popup` | Combobox | As a text input, and the open popup that it controls |
 
 The application writes the rest: names of fields and icons without a label, roles of its own controls,
@@ -130,23 +139,23 @@ is missing.
 ### The cost
 
 Thousands of instructions on an M-series Mac, from the example `core_cost` with the feature
-`accessibility`. The counter itself takes 6.5 of each number.
+`accessibility` and one codegen unit. The counter itself takes 6.5 of each number.
 
 | Work | Frame | Update | Nodes |
 | --- | --- | --- | --- |
-| Start with 400 labels | | 2150 | all |
-| 1 of 400 labels changes | 9.7 | 16.2 | 1 |
-| All 400 labels change | 636 | 2077 | 400 |
-| Start with a list of 10,000 rows | | 765 | all |
-| The list scrolls by 3 pixels | 13.6 | 41.5 | 2 |
-| The list scrolls by a page | 302 | 711 | 105 |
+| Start with 400 labels | | 2322 | all |
+| 1 of 400 labels changes | 9.7 | 16.6 | 1 |
+| All 400 labels change | 611 | 2257 | 400 |
+| Start with a list of 10,000 rows | | 806 | all |
+| The list scrolls by 3 pixels | 13.8 | 42.0 | 2 |
+| The list scrolls by a page | 295 | 709 | 105 |
 
-Without assistive technology, the numbers of `core_cost` are at most 1.1 % higher than before, and a
-row still takes 454 to 466 bytes. One changed label takes 10.2, as before.
+Without assistive technology, the numbers of `core_cost` are at most 1.7 % higher than without all
+this. A row still takes 454 to 466 bytes. One changed label takes 10.0 to 10.1, as before.
 
 A check in the function that decides whether a binding still exists made some frames 6 % slower. That
-function runs for each value that changed. So the functions for accessibility use the birth number of
-their element, and need no check of their own.
+function runs for each value that changed. So functions for accessibility are looked up in their table
+only when one of them is in the queue.
 
 ## Lists
 
@@ -195,12 +204,29 @@ today, a field in a row loses the focus when the row scrolls away.
 
 ## Popups and dialogs
 
-A popup is after all other content in the tree. The relation from its anchor leads there.
+A popup is after all other content in the tree. The relation from its anchor leads there. What the
+application writes on the builder that `ui.popup` or `ui.dialog` returns belongs to the whole popup.
 
-A dialog is marked with `accessibility_role(Role::Dialog)` and `accessibility_modal(true)`. While it is
-open, the content below it is marked as hidden. This changes one node when it opens and one when it
+`ui.dialog` is a dialog and modal without more. While it is open, the content below it is marked as
+hidden, and requests for that content do nothing. This changes one node when it opens and one when it
 closes. 0.2 removed the content from the tree instead, and had to send all of it again.
-Keeping the keyboard focus inside is a matter of the dialog, not of this part.
+A popup can also be modal with `accessibility_modal(true)`, but this does not keep the focus inside.
+
+### The lit entry
+
+A select keeps the focus while the arrow keys go through its popup. `accessibility_active` marks the
+entry where the keyboard is, and the element with the focus names it:
+
+```rust,ignore
+ui.row()
+    .accessibility_role(Role::Option)
+    .bind_accessibility_active(move |this| this.lit.get() == i)
+    .bind_accessibility_selected(move |this| this.chosen.get() == i)
+```
+
+Another lit entry changes only the node of the select. This works in the popup of the element, in what
+it names with `accessibility_controls`, and in a list with the focus. A list without such an entry
+uses its selected row.
 
 ## Content that an element draws itself
 
@@ -215,8 +241,9 @@ A drawn element, such as a chart, has no children. It describes them with a func
 .on_accessibility_press(|this, key, cx| ...)
 ```
 
-The function follows what it reads. Each item has a key and becomes a node, and only items that differ
-are sent.
+The function follows what it reads, and the size of the element with `items.size()`. Each item has a key
+and becomes a node, and only items that differ are sent. A canvas is described in this way too. The
+places are those of the canvas without the transforms that it draws with.
 
 ## Text input
 
@@ -248,23 +275,36 @@ Nothing here needs a view to be built again.
 
 ## Windows that share elements
 
-Elements can be in a store that several windows share, and move from one to another. This fits,
-but it is not connected yet:
+A [panel](design-0.3-docking.md) can move between windows, or be hidden.
 
-- An ID needs no change. Birth numbers are unique in a thread, so an ID also means one element in all
-  windows.
-- What the application wrote, and what its functions read last, belong to the element. Both tables
-  go into the store.
-- The queue, the nodes, the row in use and the adapter belong to a window. An entry in the queue for an
-  element that is not in the nodes of the window does nothing.
-- An element that enters a window is linked there. This notes its parent, which then
-  describes the element with everything inside. One that leaves is unlinked, which notes the old parent.
-  If another window took it, that note has to go to the window that it left, together with the room in
-  its scene.
-- A function follows its values with the queue of the movable around it, as a binding does.
-- A request has to ask whether its element is in this window, not only whether it is alive.
-- For a screen reader, the element disappears in one window and appears in another. No
-  platform can say that it moved. The focus says where it is.
+- An ID means one element in all windows, because birth numbers are unique in a thread. So a panel
+  keeps its IDs.
+- What the application wrote, and what its functions read last, belong to the element. Both tables are
+  in the store that the windows share.
+- The queue, the nodes, the row in use and the adapter belong to a window.
+- An element that leaves notes its old parent, and one that enters notes the new one. If another window
+  took it, the old window does this when it works the next time. The popups and dialogs in the panel go
+  the same way.
+- A panel that arrives is described completely, because it can have changed elsewhere, and what is
+  around it can be disabled.
+- A hidden panel has no nodes, and its functions wait like its bindings.
+- A request does nothing if its element is not in this window.
+- For a screen reader, the panel disappears in one window and appears in another. No platform can say
+  that it moved. The focus says where it is.
+
+## Tests of applications
+
+`TestUi` and `Find` use the same roles, and read the one that the element really has, including one that
+the application writes. With a role, a text can also be the name:
+
+```rust,ignore
+t.click((Role::Switch, "Logging"));
+assert_eq!(t.find((Role::ComboBox, "Unit")).value, "V");
+```
+
+`TestElement` has the name, the description, the value, the number and the states. Reading them needs
+neither the feature `accessibility` nor a tree. A row that only arranges others is a
+`Role::Container`.
 
 ## Limits
 
@@ -277,6 +317,7 @@ but it is not connected yet:
   they were not visible.
 - A request to show an item of a drawn element shows the whole element.
 - An item of a drawn element has no items inside.
+- Marks with `Canvas::target` are not items. An application describes both.
 - A new row at the start of a long `each` moves all rows after it, and each is a node in the update.
 - Nothing can be announced without an element that shows it.
 - Text from right to left, or with characters that the engine joins, has no places for
