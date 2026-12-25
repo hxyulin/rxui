@@ -274,8 +274,8 @@ impl<'a, V: 'static> Ui<'a, V> {
             entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
         })))
     }
-    /// Shows content while a value is true. The content runs again only if this changes, or for
-    /// what it reads itself.
+    /// Shows content while a value is true. The content runs again only if this changes, or
+    /// like a part for what it reads itself.
     #[track_caller]
     pub fn when(
         &mut self,
@@ -292,7 +292,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         };
         self.group(Content::Part(Rc::new(move |rec| {
             if condition() {
-                entity.peek(|view| f(view, &mut Ui::new(rec, &entity)));
+                entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
             }
         })))
     }
@@ -328,7 +328,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.group(Content::Part(Rc::new(move |rec| {
             value.with(|item| {
                 rec.variant = hash(std::mem::discriminant(item));
-                entity.peek(|view| f(view, item, &mut Ui::new(rec, &entity)));
+                entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));
             });
         })))
     }

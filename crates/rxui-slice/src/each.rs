@@ -181,7 +181,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             let mut show = |view: &V| (part.fill)(view, &row, &mut Ui::new(rec, &entity));
             match &part.condition {
                 None => entity.read(show),
-                Some(condition) => entity.peek(|view| {
+                Some(condition) => entity.read(|view| {
                     if condition(view, &row) {
                         show(view);
                     }
