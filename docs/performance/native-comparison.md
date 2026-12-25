@@ -104,20 +104,20 @@ driver also takes about 120 MB for some seconds after the first copy to the GPU.
 
 The three portable programs on a Ryzen 9 9950X3D with a GeForce RTX 5090, in a KDE session
 without a screen. All of them draw 60 frames per second. Each number is the median of three runs
-of three seconds. GPUI and Rune have the same versions as above. RXUI ran as version
-0.2.0 and at `dd2b780`, which prepares and paints less when little changes, measures a label
-that resizes fewer times, and places simple rows and columns without Taffy. The 0.2.0 column
-comes from an earlier run on the same machine.
+of three seconds, recorded on 2026-12-25. GPUI and Rune have the same versions as above. RXUI
+ran as version 0.2.0 and at `3ca4a87`.
 
-| Millions of instructions per frame | RXUI `dd2b780` | RXUI 0.2.0 | GPUI | Rune |
+| Millions of instructions per frame | RXUI `3ca4a87` | RXUI 0.2.0 | GPUI | Rune |
 | --- | ---: | ---: | ---: | ---: |
-| `one` | 1.6 | 3.4 | 2.2 | 4.2 |
-| `all` | 19.5 | 21.0 | 36.3 | 24.0 |
-| `one-resizes` | 2.2 | 4.4 | 2.4 | 4.1 |
-| `all-resize` | 28.5 | 48.3 | 42.6 | 48.7 |
+| `one` | 1.5 | 3.4 | 2.2 | 4.1 |
+| `all` | 10.7 | 21.0 | 36.3 | 23.9 |
+| `one-resizes` | 1.9 | 4.4 | 2.4 | 4.1 |
+| `all-resize` | 18.0 | 48.3 | 42.8 | 48.7 |
 
-RXUI at `dd2b780` does the least in all four modes. When labels keep their size it does not lay
-out again. When all labels resize it does a third less than GPUI, and 8% less when one does.
+RXUI at `3ca4a87` does the least in all four modes. GPUI is second when one label changes or when
+all labels resize, and RXUI does 32% and 58% less than it there. When all labels keep their size,
+Rune is second, and RXUI does 55% less. Since 0.2.0, RXUI measures short text without the shaper,
+places simple rows and columns without Taffy, and visits fewer elements when little changes.
 
 RXUI holds 45 MB of graphics memory, GPUI 62 MB and Rune 44 MB.
 
