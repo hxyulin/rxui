@@ -11,7 +11,7 @@ measured.
 | How long does a busy dashboard take per frame? | 1 ms of CPU time with live charts, tables and logs when frames run back to back, and 3 to 5 ms at 120 frames per second, where a frame has 8.33 ms | [Dashboard](dashboard.md) |
 | How soon does a window appear? | The first frame is submitted 98 ms after the start of `main`, most of it in AppKit | [Startup](startup.md) |
 | Does the length of a list matter? | Scrolling costs the same with 100 and 100,000 rows | [Virtual lists](virtual-lists.md) |
-| How much memory does it use? | 49 MB idle and 167 MB while animating on an M3 Pro; a program that only clears its window with Metal uses 32 and 149 MB | [Comparison](native-comparison.md#memory) |
+| How much memory does it use? | 49 MB idle and 165 MB while animating on an M3 Pro; a program that only clears its window with Metal uses 32 and 149 MB | [Comparison](native-comparison.md#memory) |
 | How large is a program? | 9.0 MB for a minimal one, with thin LTO and stripped | [Build](build.md) |
 | How long does a build take after an edit? | About 0.5 s in debug | [Build](build.md) |
 
@@ -22,15 +22,14 @@ on an M3 Pro:
 
 | | RXUI | GPUI | Rune | AppKit | SwiftUI |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| One label changes | 2.8 | 2.8 | 4.2 | 3.9 | 7.9 |
-| All labels change | 27.4 | 40.7 | 22.7 | 270 | 277 |
-| One label changes and resizes | 3.9 | 3.0 | 4.6 | 5.9 | 8.8 |
-| All labels change and resize | 56.4 | 46.4 | 48.5 | 344 | 261 |
+| One label changes | 2.7 | 2.8 | 4.2 | 3.9 | 7.9 |
+| All labels change | 11.3 | 40.7 | 22.7 | 269 | 302 |
+| One label changes and resizes | 3.0 | 3.0 | 4.7 | 7.7 | 8.8 |
+| All labels change and resize | 18.4 | 46.2 | 48.4 | 350 | 277 |
 
-RXUI and GPUI do the least work when one label changes. Rune does the least when all labels
-change, and GPUI when labels resize. The three use about the same memory, most of it in the Metal
-driver. AppKit and SwiftUI need
-less memory, because the system draws part of their windows in another process, but they skip
+RXUI and GPUI do the least work when one label changes, and RXUI does the least when all labels
+change. The three frameworks that draw themselves use about the same memory, most of it in the
+Metal driver. AppKit and SwiftUI need less memory, because the system draws part of their windows in another process, but they skip
 frames when all labels change. The [comparison](native-comparison.md) has the details, the
 programs, what each framework is built on, and numbers from Linux.
 

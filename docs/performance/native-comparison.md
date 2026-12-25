@@ -36,43 +36,40 @@ the frameworks themselves. Each program uses the default font of its framework.
 
 ## CPU work
 
-Recorded on 2026-12-24 on an Apple M3 Pro with macOS 27.2, on battery power, with RXUI at commit
-`1a91477`, GPUI 0.3.0 at `c267f38` and Rune at `fe9b5cf`. Each number is the median of three runs
-of four seconds. RXUI and GPUI ran again after the others. RXUI 0.2.0 ran both times, and its
-numbers differed by at most 1%.
+Recorded on 2026-12-25 on an Apple M3 Pro with macOS 27.2, on power, with RXUI at commit
+`3ca4a87`, GPUI 0.3.0 at `c267f38` and Rune at `fe9b5cf`. Each number is the median of three runs
+of four seconds.
 
 Millions of instructions per frame in the process. Instructions depend much less on other load
 and on the CPU speed than time does.
 
-| Mode | RXUI | GPUI | Rune | AppKit | SwiftUI | Metal alone |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `one` | 2.8 | 2.8 | 4.2 | 3.9 | 7.9 | 0.8 |
-| `all` | 27.4 | 40.7 | 22.7 | 270 | 277 | 0.8 |
-| `one-resizes` | 3.9 | 3.0 | 4.6 | 5.9 | 8.8 | 0.8 |
-| `all-resize` | 56.4 | 46.4 | 48.5 | 344 | 261 | 0.8 |
-
-RXUI 0.2.0 needs 4.3, 28.6, 5.2 and 57.9.
+| Mode | RXUI | RXUI 0.2.0 | GPUI | Rune | AppKit | SwiftUI | Metal alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 2.7 | 4.3 | 2.8 | 4.2 | 3.9 | 7.9 | 0.8 |
+| `all` | 11.3 | 28.6 | 40.7 | 22.7 | 269 | 302 | 0.8 |
+| `one-resizes` | 3.0 | 5.2 | 3.0 | 4.7 | 7.7 | 8.8 | 0.8 |
+| `all-resize` | 18.4 | 57.7 | 46.2 | 48.4 | 350 | 277 | 0.8 |
 
 Frames per second:
 
 | Mode | RXUI | GPUI | Rune | AppKit | SwiftUI | Metal alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `one`, `one-resizes` | 120 | 120 | 120 | 120 | 120 | 120 |
-| `all` | 120 | 120 | 120 | 49 | 53 | 120 |
-| `all-resize` | 120 | 120 | 120 | 39 | 57 | 120 |
+| `one` | 120 | 120 | 119 | 120 | 120 | 120 |
+| `one-resizes` | 120 | 120 | 87 | 120 | 120 | 120 |
+| `all` | 120 | 120 | 119 | 49 | 50 | 120 |
+| `all-resize` | 120 | 120 | 120 | 40 | 55 | 120 |
 
 - An idle window does almost nothing in any of them: at most 0.3 million instructions per
   second.
-- For one small change RXUI and GPUI do the least. If the label resizes, GPUI does the least, and
-  RXUI needs 1.3 times its work.
-- When everything changes, Rune does the least. RXUI needs 1.2 times its work and GPUI 1.8 times.
-  If the labels also resize, GPUI does the least, and RXUI needs 1.2 times its work.
+- For one small change RXUI and GPUI do the least, with less than 5% between them.
+- When everything changes, RXUI does the least. Rune needs 2.0 times its work and GPUI 3.6 times.
+  If the labels also resize, GPUI needs 2.5 times its work and Rune 2.6 times.
 - AppKit and SwiftUI cannot redraw 400 labels 120 times per second here. They skip changes, and
-  each frame takes them 4.6 to 10 times the work of RXUI.
-- In three of twelve runs where all labels change, only 72 of GPUI's 120 frames per second
-  reached the screen. An earlier version of this page counted 120 frames in such runs of `all`
-  and gave GPUI 25.3, although it did 38% less work per second. The numbers above come from runs
-  that showed all frames.
+  each frame takes them 15 to 27 times the work of RXUI.
+- Rune drew 87 frames per second in `one-resizes`, and 120 in an earlier recording. Its work per
+  frame was nearly the same in both.
+- In two of twelve runs of GPUI, one of `one` and one of `all-resize`, only 61 and 77 of its 120
+  frames per second reached the screen. The medians come from runs that showed all frames.
 
 A frame of RXUI, GPUI, Rune or Metal alone is a window buffer that the program drew. A frame of
 AppKit or SwiftUI is a pass of the main loop that drew layers. These two draw text into layers,
@@ -86,9 +83,9 @@ Memory footprint in MB, as Activity Monitor shows it.
 | Mode | RXUI | GPUI | Rune | AppKit | SwiftUI | Metal alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `idle` | 49 | 45 | 44 | 19 | 24 | 32 |
-| `one` | 166 | 159 | 157 | 40 | 45 | 149 |
-| `all` | 167 | 160 | 166 | 81 | 54 | 149 |
-| `all-resize` | 168 | 160 | 168 | 57 | 58 | 149 |
+| `one` | 164 | 159 | 166 | 40 | 45 | 149 |
+| `all` | 165 | 160 | 167 | 81 | 60 | 149 |
+| `all-resize` | 165 | 160 | 168 | 57 | 57 | 149 |
 
 Most of the memory of an animating window that draws itself belongs to the Metal driver. On
 an M5 Max, a program that clears its window at least twice per second uses 220 MB, and 201 MB if
@@ -127,7 +124,8 @@ The [sources](native-comparison) are beside this page. The machine needs an unlo
 because a hidden RXUI window does not draw. Put each Rust file in a package of its own, build
 it in release mode with thin LTO and one codegen unit, and copy it beside the others:
 
-- `rxui.rs` depends on `rxui` with the `native` feature.
+- `rxui.rs` depends on `rxui` with the `native` feature. `rxui-020` is the same file with version
+  0.2.0.
 - `gpui.rs` depends on `gpui` and `gpui_platform` with the `font-kit` feature. Without Xcode's
   `metal` tool, add `runtime_shaders`, as this recording did.
 - `rune.rs` depends on `rune` from its repository.
@@ -138,7 +136,7 @@ swiftc -O -parse-as-library swiftui.swift -o swiftui
 swiftc -O -parse-as-library metal.swift -o metal
 clang -O2 -fobjc-arc -dynamiclib frames.m -framework AppKit -framework Metal \
   -framework QuartzCore -o frames.dylib
-python3 bench.py rxui,gpui,rune,appkit,swiftui,metal idle,one,all,one-resizes,all-resize 4 3 \
+python3 bench.py rxui,rxui-020,gpui,rune,appkit,swiftui,metal idle,one,all,one-resizes,all-resize 4 3 \
   > results.csv
 ```
 
