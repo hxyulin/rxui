@@ -146,6 +146,9 @@ impl Scene {
     pub fn take_back(&mut self, rooms: Vec<Room>) {
         self.dead.extend(rooms);
     }
+    fn is_mostly_unused(&self) -> bool {
+        self.unused > self.end / 2 + 1024
+    }
     pub fn has_dead(&self) -> bool {
         !self.dead.is_empty()
     }
@@ -572,7 +575,9 @@ impl Tree {
         self.scene.data.clear();
         self.scene.write_end = NONE;
         self.drop_dead();
-        self.scene.rewrite |= text.generation() != self.scene.generation;
+        // If much content has left, writing the changes first would be for nothing.
+        self.scene.rewrite |=
+            text.generation() != self.scene.generation || self.scene.is_mostly_unused();
         self.paint_until_stable(text);
         if let Some(e) = self.scene.blinking.take()
             && let Some((at, caret)) = self.blink(e)
@@ -594,7 +599,7 @@ impl Tree {
             }
             self.scene.rewrite |= text.generation() != self.scene.generation
                 || self.scene.segments.len() > MOST_SEGMENTS
-                || self.scene.unused > self.scene.end / 2 + 1024;
+                || self.scene.is_mostly_unused();
             if !self.scene.rewrite {
                 return;
             }
