@@ -143,7 +143,9 @@ impl Window {
                 .look;
             let mut style = *self.tree.named_style(e);
             (style.look.background, style.look.hover_background) = match is_chosen {
-                true if self.focused() == Some(each.me.element) => (theme::ROW_SELECTED, Paint::NONE),
+                true if self.focused() == Some(each.me.element) => {
+                    (theme::ROW_SELECTED, Paint::NONE)
+                }
                 true => (theme::ROW_SELECTED_INACTIVE, Paint::NONE),
                 false => (own.background, own.hover_background),
             };

@@ -4,6 +4,12 @@
 //! cargo run -p rxui-slice --example style_pictures -- folder
 //! ```
 #[cfg(target_os = "macos")]
+#[path = "shared/dock.rs"]
+mod dock;
+#[cfg(target_os = "macos")]
+#[path = "shared/states_page.rs"]
+mod states_page;
+#[cfg(target_os = "macos")]
 #[path = "shared/style_page.rs"]
 mod style_page;
 
@@ -26,7 +32,8 @@ fn main() {
     let mut engine = Engine::new();
     engine.load_system_fonts();
     for (name, theme, density) in looks {
-        draw::page(&folder, name, theme, density, &mut engine);
+        draw::page(&folder, name, theme.clone(), density, &mut engine);
+        draw::states(&folder, name, theme, density, &mut engine);
     }
     contrast::table(&mut engine);
 }
@@ -37,16 +44,16 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod draw {
-    use super::style_page::Page;
+    use super::{states_page::States, style_page::Page};
     use rxui_slice::{
-        Density, Entity, Key, Theme, View, Window,
+        Density, Entity, Key, PointerButton, Theme, View, Window,
         cpu::{Cpu, CpuScene, CpuTarget, Format},
         engine::Engine,
         metal::{Metal, MetalScene, OffscreenTexture},
         scene::{Backend, Frame, GlyphUpload},
         text::TextEngine,
     };
-    use std::{fs::File, io::BufWriter, path::Path};
+    use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 
     /// Width and height in logical pixels, and the scale.
     const SIZE: [f32; 2] = [760., 530.];
@@ -60,10 +67,45 @@ mod draw {
         // The first link gets the focus.
         window.frame(engine);
         window.key_pressed(Key::Tab);
-        // Rows of a list and content that needs its size come with the second frame.
+        picture(folder, name, &mut window, engine);
+    }
+    /// What a window shows only while the user does something, in two pictures.
+    pub fn states(folder: &Path, name: &str, theme: Theme, density: Density, engine: &mut Engine) {
+        let view = States::new();
+        view.update(|_, cx| cx.set_density(density));
+        let mut window = Window::new(&view, SIZE, SCALE);
+        window.set_theme(theme);
+        settle(&mut window, engine);
+        window.set_time(Duration::from_secs(1));
+        // Selects text, gives the focus to the first list, and rests above a button.
+        window.pointer_moved([21., 28.]);
+        window.pointer_pressed(PointerButton::Primary);
+        window.pointer_moved([140., 28.]);
+        window.pointer_released(PointerButton::Primary);
+        window.key_pressed(Key::Tab);
+        settle(&mut window, engine);
+        window.pointer_moved([430., 66.]);
+        settle(&mut window, engine);
+        window.set_time(Duration::from_secs(2));
+        view.update(|v, _| v.card.set(true));
+        picture(folder, &format!("{name}-states"), &mut window, engine);
+        // Drags the first panel of the dock to the right side of the last one.
+        window.pointer_moved([40., 230.]);
+        window.pointer_pressed(PointerButton::Primary);
+        for to in [[50., 235.], [600., 300.], [700., 310.]] {
+            window.pointer_moved(to);
+            settle(&mut window, engine);
+        }
+        picture(folder, &format!("{name}-drag"), &mut window, engine);
+    }
+    /// Rows of a list and content that needs its size come with the second frame.
+    fn settle(window: &mut Window, engine: &mut Engine) {
         for _ in 0..3 {
             window.frame(engine);
         }
+    }
+    fn picture(folder: &Path, name: &str, window: &mut Window, engine: &mut Engine) {
+        settle(window, engine);
         window.invalidate_scene();
         window.frame(engine);
         engine.upload_again();

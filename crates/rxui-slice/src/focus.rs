@@ -425,7 +425,10 @@ impl Window {
             }
         }
         for &(e, birth) in old.first().into_iter().chain(new.first()) {
-            let has_choice = self.tree.area(e).is_some_and(|a| a.spec.selection.is_some());
+            let has_choice = self
+                .tree
+                .area(e)
+                .is_some_and(|a| a.spec.selection.is_some());
             if has_choice && self.tree.is_live(e, birth) {
                 self.show_choice_again(e);
             }

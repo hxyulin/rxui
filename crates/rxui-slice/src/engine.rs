@@ -495,15 +495,23 @@ impl TextEngine for Engine {
         share: f32,
         out: &mut Vec<CaretLine>,
     ) {
-        self.lines_of(text, style, fit, share, out, |engine, text, _, limit, out| {
-            engine.paragraph_carets(text, style, limit, out);
-        });
+        self.lines_of(
+            text,
+            style,
+            fit,
+            share,
+            out,
+            |engine, text, _, limit, out| {
+                engine.paragraph_carets(text, style, limit, out);
+            },
+        );
     }
     fn rich_caret_lines(&mut self, text: &RichText<'_>, out: &mut Vec<CaretLine>) {
         let share = text.share.unwrap_or(0.);
-        let paragraph = |engine: &mut Self, shown: &str, range: Range<usize>, limit, out: &mut _| {
-            engine.rich_carets(shown, text, range, limit, out);
-        };
+        let paragraph =
+            |engine: &mut Self, shown: &str, range: Range<usize>, limit, out: &mut _| {
+                engine.rich_carets(shown, text, range, limit, out);
+            };
         self.lines_of(text.text, &text.style, text.fit, share, out, paragraph);
     }
     fn icon(&mut self, icon: Icon, size: f32, raster_scale: f32) -> Option<Glyph> {

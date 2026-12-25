@@ -1,12 +1,11 @@
-//! Scroll bars. They are two instances in a room of their own after the content of an area, and no
-//! elements.
+//! Scroll bars, and the border of an area with the focus. They are instances in a room of their own
+//! after the content of an area, and no elements.
 use crate::{
     input::Named,
     paint::Spot,
     scene::{Instance, Kind as Shape},
     scroll::ScrollBars,
-    theme,
-    timer,
+    theme, timer,
     tree::{Room, Tree, flag},
     window::Window,
 };
@@ -21,8 +20,9 @@ const THICKNESS: f32 = 6.;
 const SHORTEST: f32 = 24.;
 /// How long a bar shows after the area scrolled.
 const LIT: Duration = Duration::from_millis(1000);
-/// The number of instances: one for each axis.
-const COUNT: u32 = 2;
+/// The number of instances: the border of the focus, which the content would cover, and one for each
+/// axis.
+const COUNT: u32 = 3;
 
 /// The state of the bars of an area.
 #[derive(Default)]
@@ -104,11 +104,14 @@ impl Tree {
     }
     fn bar_shapes(&self, e: u32, spot: Spot) -> [Instance; COUNT as usize] {
         let mut shapes = [Instance::default(); COUNT as usize];
+        if self.has(e, flag::FOCUS) {
+            shapes[0] = self.focus_ring(e, spot);
+        }
         if !self.shows_bars(e) {
             return shapes;
         }
         let held = self.area(e).and_then(|a| a.bars.held);
-        for (axis, shape) in shapes.iter_mut().enumerate() {
+        for (axis, shape) in shapes[1..].iter_mut().enumerate() {
             let Some(bar) = self.bar(e, axis) else {
                 continue;
             };
@@ -116,12 +119,35 @@ impl Tree {
             *shape = Instance {
                 rect: spot.snapped([spot.at[0] + x, spot.at[1] + y, w, h]),
                 shape: [THICKNESS / 2.; 4],
-                color: if held == Some(axis) { theme::SCROLL_BAR_HELD } else { theme::SCROLL_BAR },
+                color: if held == Some(axis) {
+                    theme::SCROLL_BAR_HELD
+                } else {
+                    theme::SCROLL_BAR
+                },
                 space_kind: Instance::pack(spot.space, Shape::Box),
                 ..Instance::default()
             };
         }
         shapes
+    }
+    fn focus_ring(&self, e: u32, spot: Spot) -> Instance {
+        let look = &self.style(e).look;
+        let [width, height] = self.geometry[e as usize].size;
+        let rect = spot.snapped([spot.at[0], spot.at[1], width, height]);
+        let most = (rect[2] / 2.).min(rect[3] / 2.);
+        Instance {
+            rect,
+            shape: look.radii.map(|r| r.min(most).max(0.)),
+            border: look.borders[0].max(2.),
+            border_color: look.focus_border,
+            space_kind: Instance::pack(spot.space, Shape::Box),
+            ..Instance::default()
+        }
+    }
+    /// Whether the border of the focus is above the content of an element.
+    pub fn has_ring_above(&self, e: u32) -> bool {
+        self.area(e)
+            .is_some_and(|a| a.spec.bars != ScrollBars::None)
     }
     /// Appends the bars after the content of an area, in a full write or for a new area.
     #[inline(never)]
@@ -155,8 +181,15 @@ impl Tree {
         if room.capacity == 0 || area.bars.shapes == shapes {
             return;
         }
+        // The border of the focus rarely changes.
+        let first = usize::from(area.bars.shapes[0] == shapes[0]);
         area.bars.shapes = shapes;
-        self.scene.write(room, &shapes);
+        let rest = Room {
+            at: room.at + first as u32,
+            len: room.len - first as u32,
+            capacity: room.capacity - first as u32,
+        };
+        self.scene.write(rest, &shapes[first..]);
     }
     /// The next frame looks whether the bars of an area differ.
     pub fn queue_bars(&mut self, e: u32) {
@@ -243,7 +276,7 @@ impl Window {
             let at = self.place_in(e, position);
             let found = (0..2).find(|&axis| {
                 // Only what the last frame showed.
-                area.bars.shapes[axis] != Instance::default()
+                area.bars.shapes[axis + 1] != Instance::default()
                     && self.tree.bar(e, axis).is_some_and(|bar| {
                         let along = at[axis] - bar.track[0];
                         let across = at[1 - axis] - bar.edge;

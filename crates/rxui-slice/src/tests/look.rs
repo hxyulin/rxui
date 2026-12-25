@@ -1,8 +1,9 @@
 //! Themes and densities.
 use super::{Test, layout::Random, logged};
 use crate::{
-    Density, Entity, FrameCounts, ListValue, Movable, Place, Shadow, Size, TextRole, Theme,
-    ThemeMode, Themes, Ui, Value, View, scene::Paint, theme, tree::Kind,
+    Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, Place, PointerButton, ScrollBars,
+    Selection, Shadow, Size, TextRole, Theme, ThemeMode, Themes, Ui, Value, View, scene::Paint,
+    theme, tree::Kind,
 };
 use std::cell::Cell;
 
@@ -389,4 +390,89 @@ fn a_nan_of_the_application_is_never_the_name_of_a_size() {
             }
         }
     }
+}
+
+struct Chosen {
+    rows: ListValue<u32>,
+    selection: Selection,
+}
+impl View for Chosen {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.button("before");
+        ui.list(&self.rows, theme::ROW_HEIGHT, |ui| {
+            ui.row().hover_background(theme::ROW_HOVER).show(|ui| {
+                ui.text(|_, n, out| out.push(&n.to_string()));
+            });
+        })
+        .selection(&self.selection)
+        .height(100.);
+    }
+}
+#[test]
+fn a_chosen_row_shows_whether_its_list_has_the_focus() {
+    let view = Chosen {
+        rows: ListValue::new(0..50),
+        selection: Selection::new(),
+    };
+    view.selection.select(&view.rows.get(1).unwrap());
+    let mut t = Test::new(view);
+    t.frame();
+    let list = t.rect(t.kind(Kind::List));
+    // The place of the chosen row and of the border of the focus in the order of drawing.
+    let look = |t: &Test<Chosen>| {
+        let shown = t.screen.shown();
+        let row = |color| shown.iter().position(|s| s.color == color);
+        let ring = |s: &super::Shown| s.kind == 1 && s.color == Paint::NONE && s.rect == list;
+        (
+            row(theme::ROW_SELECTED),
+            row(theme::ROW_SELECTED_INACTIVE),
+            shown.iter().rposition(ring),
+        )
+    };
+    assert!(matches!(look(&t), (None, Some(_), None)), "{:?}", look(&t));
+    t.window.key_pressed(Key::Tab);
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    // The rows do not cover the border.
+    let (row, _, ring) = look(&t);
+    assert!(row.is_some() && row < ring, "{:?}", look(&t));
+    assert_eq!(look(&t).1, None);
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    assert!(matches!(look(&t), (None, Some(_), None)), "{:?}", look(&t));
+}
+#[test]
+fn a_scroll_bar_and_selected_text_have_colors_of_the_theme() {
+    struct Text;
+    impl View for Text {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text(|_, out| {
+                out.push("ab")?;
+                out.bold().push("cd")?;
+                out.link(0).push("ef")
+            })
+            .leading_icon(Icon::STAR)
+            .on_link(|_, _, _| {})
+            .selectable();
+            ui.scroll().height(50.).bars(ScrollBars::Always).show(|ui| {
+                ui.block().height(500.);
+            });
+        }
+    }
+    let mut t = Test::new(Text);
+    t.frame();
+    let has = |t: &Test<Text>, color| t.screen.shown().iter().any(|s| s.color == color);
+    assert!(has(&t, theme::SCROLL_BAR) && !has(&t, theme::SELECTION));
+    let [x, y, width, height] = t.rect(t.kind(Kind::Label));
+    t.window.pointer_moved([x + width - 0.5, y + height / 2.]);
+    t.window.pointer_pressed(PointerButton::Primary);
+    t.window.pointer_moved([x, y + height / 2.]);
+    t.frame();
+    assert_eq!(t.window.selected_text().as_deref(), Some("abcdef"));
+    assert!(has(&t, theme::SELECTION));
+    let shown = t.screen.shown();
+    let letters: Vec<_> = shown.iter().filter(|s| s.kind == 3).collect();
+    // The icon is a picture among the letters and keeps its color.
+    let selected = letters.iter().filter(|s| s.color == theme::SELECTION_TEXT);
+    assert_eq!(selected.map(|s| s.glyph).collect::<String>(), "abcdef");
 }

@@ -15,8 +15,7 @@ use crate::{
     native::{self, Place, Shared},
     record::{
         Around, Bound, Content, Fill, NO_PARENT, Node, OwnSpec, Recorder, References, Setting,
-        Shows, Site,
-        Target, is_same_variant,
+        Shows, Site, Target, is_same_variant,
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},

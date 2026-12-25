@@ -11,8 +11,8 @@ use crate::{
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Look},
     text::{Glyph, RichText, TextEngine},
-    tree::{Head, Kind, NONE, Room, Tree, flag},
     theme,
+    tree::{Head, Kind, NONE, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -475,6 +475,10 @@ impl Tree {
                 // It can have left the window in this frame, and its room is no longer its own.
                 if flags & flag::WRITTEN != 0 {
                     self.write_again(text, e, spot);
+                    if self.heads[e as usize].kind.scrolls() {
+                        // They have the border of the focus.
+                        self.queue_bars(e);
+                    }
                 }
             }
             if self.scene.segments.len() > MOST_SEGMENTS {
@@ -799,7 +803,9 @@ impl Tree {
             }
             () => self.shown_color(e, BACKGROUND, look.background),
         };
-        let has_focus = head.flags & flag::FOCUS != 0 && !self.has_links(e);
+        let has_focus = head.flags & flag::FOCUS != 0
+            && !self.has_links(e)
+            && !(head.kind.scrolls() && self.has_ring_above(e));
         let border_color = self.shown_color(e, BORDER, look.border_color);
         let has_box = background != Paint::NONE
             || look.borders[0] > 0.
