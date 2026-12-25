@@ -106,6 +106,7 @@ pub(crate) enum Content {
     Build(Fill),
     Part(Fill),
     Sized(SizedFill),
+    Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
     Each(Rc<Vec<Node>>, Rc<dyn RowSet>),
     /// Number of the part in the [`RowSet`].

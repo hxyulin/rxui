@@ -1,0 +1,102 @@
+//! Measures frames that change a canvas, on each backend and without a window.
+//!
+//! ```sh
+//! cargo run --release -p rxui-slice --example canvas_cost
+//! ```
+//!
+//! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
+//! the GPU. An argument chooses the lines that contain it, and `RXUI_SLICE_FRAMES` the number of
+//! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "shared/canvas.rs"]
+mod canvas;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "shared/gpu.rs"]
+mod gpu;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "shared/usage.rs"]
+mod usage;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn main() {
+    println!("this example needs macOS or Linux");
+}
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn main() {
+    use canvas::{Chart, Hud};
+    use rxui_slice::{Entity, View, Window};
+
+    const WARM: usize = 40;
+    const SAMPLES: usize = 2000;
+
+    fn measure<V: View>(
+        name: &str,
+        backend: &str,
+        scale: f32,
+        view: V,
+        mut change: impl FnMut(&V, usize),
+    ) {
+        let frames = std::env::var("RXUI_SLICE_FRAMES").map_or(200, |n| n.parse().unwrap());
+        if std::env::args().nth(1).is_some_and(|part| !name.contains(&part)) {
+            return;
+        }
+        let size = [1100., 520.];
+        let view = Entity::new(view);
+        let mut engine = usage::engine();
+        let mut window = Window::new(&view, size, scale);
+        let mut gpu = gpu::Gpu::new(backend, size.map(|v| (v * scale) as u32));
+        let (mut core, mut all) = (0, 0);
+        let mut counts = Default::default();
+        for t in 0..WARM + frames {
+            let start = usage::instructions();
+            view.read(|v| change(v, t));
+            counts = window.frame(&mut engine);
+            let middle = usage::instructions();
+            gpu.set_glyphs(&mut engine);
+            gpu.draw(&window.scene());
+            gpu.wait();
+            if t >= WARM {
+                core += middle - start;
+                all += usage::instructions() - start;
+            }
+        }
+        let each = |sum: u64| sum as f64 / frames as f64 / 1000.;
+        let (core, all) = (each(core), each(all));
+        println!("{name:26} {scale} {backend:6} {core:8.1} {all:9.1}   {counts:?}");
+    }
+
+    usage::start();
+    println!("{:26} scale and backend, core and whole frame", "");
+    for backend in gpu::Gpu::names() {
+        for scale in [1., 2.] {
+            // Half of the samples, so that the line does not scroll.
+            measure("chart, nothing", backend, scale, Chart::new(SAMPLES, 1000), |_, _| {});
+            measure("chart, a sample", backend, scale, Chart::new(SAMPLES, 1000), |v, t| {
+                v.lines[0].push(50. + (t % 9) as f32);
+            });
+            measure("chart, a sample per line", backend, scale, Chart::new(SAMPLES, 1000), |v, t| {
+                v.push(1000 + t);
+            });
+            measure("chart, it scrolls", backend, scale, Chart::new(SAMPLES, SAMPLES), |v, t| {
+                v.push(SAMPLES + t);
+            });
+            let jumping = Chart {
+                jump: 100,
+                ..Chart::new(SAMPLES, SAMPLES)
+            };
+            measure("chart, it scrolls by 100", backend, scale, jumping, |v, t| {
+                v.push(SAMPLES + t);
+            });
+            measure("chart, another scale", backend, scale, Chart::new(SAMPLES, SAMPLES), |v, t| {
+                v.high.set(100. + (t % 7) as f32);
+            });
+            measure("hud, one arc", backend, scale, Hud::new(), |v, t| {
+                v.heat.set(0.3 + (t % 20) as f32 * 0.02);
+            });
+            measure("hud, it turns", backend, scale, Hud::new(), |v, t| {
+                v.yaw.set(t as f32 * 0.01);
+            });
+        }
+    }
+}

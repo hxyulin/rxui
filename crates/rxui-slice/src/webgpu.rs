@@ -185,6 +185,7 @@ impl WebGpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                buffer(4, wgpu::ShaderStages::FRAGMENT, storage),
             ]),
             layout(&[texture(0), texture(1)]),
         ];
@@ -346,7 +347,9 @@ impl WebGpu {
             let buffer = create_buffer(
                 &self.device,
                 needed.max(room),
-                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
+                wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC,
             );
             if let Some(old) = &scene.instances {
                 // The writes of this frame go into the new buffer, so the copy has to be
@@ -356,6 +359,7 @@ impl WebGpu {
                 self.queue.submit([encoder.finish()]);
             }
             scene.instances = Some(buffer);
+            scene.tables = None;
         }
         let buffer = scene.instances.as_ref().expect("created above");
         // Neighboring writes become one, because each costs wgpu a copy command.
@@ -431,8 +435,12 @@ impl WebGpu {
             counts.bytes += bytes.len() as u64;
         }
         if scene.tables.is_none()
-            && let (Some(uniforms), Some(spaces), Some(colors)) =
-                (&scene.uniforms, &scene.spaces, &scene.colors)
+            && let (Some(uniforms), Some(spaces), Some(colors), Some(instances)) = (
+                &scene.uniforms,
+                &scene.spaces,
+                &scene.colors,
+                &scene.instances,
+            )
         {
             let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
             scene.tables = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -443,6 +451,7 @@ impl WebGpu {
                     entry(1, spaces.as_entire_binding()),
                     entry(2, colors.as_entire_binding()),
                     entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
+                    entry(4, instances.as_entire_binding()),
                 ],
             }));
         }

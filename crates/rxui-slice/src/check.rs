@@ -2,6 +2,7 @@
 //! screen. This finds plain fields that nothing follows.
 #![cfg(debug_assertions)]
 use crate::{
+    canvas::Canvas,
     each::Each,
     follow::{self, Follower, Track, touched},
     record::{Bound, Content, NO_PARENT, Node, Setting, Site},
@@ -74,6 +75,14 @@ impl Window {
                 // Its content is checked where it is.
                 continue;
             }
+            if let What::Canvas(draw, drawing) = &scope.what {
+                let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
+                let done = quietly(|| draw(&mut canvas));
+                if done.is_some() && !canvas.drawing.is_same(drawing) {
+                    found.push((scope.site, FORGOTTEN));
+                }
+                continue;
+            }
             let mut rec = self.recorder(scope.states.clone());
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
@@ -83,7 +92,7 @@ impl Window {
             let done = quietly(|| match &scope.what {
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) | What::Popup(_) => {}
+                What::Each(_) | What::Popup(_) | What::Canvas(..) => {}
             });
             if let What::Each(each) = &scope.what {
                 self.check_rows(each, &mut found);

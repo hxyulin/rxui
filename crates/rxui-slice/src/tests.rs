@@ -7,6 +7,7 @@ use crate::{
 };
 use std::cell::RefCell;
 
+mod canvas;
 mod cases;
 #[path = "../examples/shared/controls.rs"]
 mod controls;

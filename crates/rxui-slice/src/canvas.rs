@@ -1,0 +1,752 @@
+//! Shapes that an application draws itself.
+use crate::{
+    scene::{Instance, Kind, Paint},
+    series::Series,
+    style::Align,
+    text::{Fit, Glyph, TextEngine, TextStyle},
+};
+use std::{
+    f32::consts::PI,
+    fmt,
+    ops::{Mul, Range},
+    rc::Rc,
+};
+
+type Point = [f32; 2];
+
+/// Writes the shapes of a canvas.
+pub(crate) type Draw = Rc<dyn Fn(&mut Canvas)>;
+
+/// The most points of a [`Canvas::polygon`] or [`Canvas::polyline`]. Each pixel near the shape
+/// looks at all of them.
+pub const MOST_POINTS: usize = 256;
+
+/// How a line looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stroke {
+    width: f32,
+    color: Paint,
+    flat: bool,
+}
+impl Stroke {
+    /// A line with round ends. One that is thinner than a pixel gets paler.
+    pub const fn new(width: f32, color: Paint) -> Self {
+        Self {
+            width,
+            color,
+            flat: false,
+        }
+    }
+    /// Ends the line exactly at its ends, instead of half its width later. It has no effect on
+    /// [`Canvas::polyline`], [`Canvas::polygon`] and [`Canvas::series`], which are always round.
+    pub const fn flat(self) -> Self {
+        Self { flat: true, ..self }
+    }
+    fn is_shown(&self) -> bool {
+        self.width > 0. && self.width.is_finite() && self.color != Paint::NONE
+    }
+}
+
+/// How a text on a canvas looks, and where it is next to its point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lettering {
+    size: f32,
+    color: Paint,
+    weight: u16,
+    tabular: bool,
+    align: [Align; 2],
+}
+impl Lettering {
+    /// A text on the right of its point and below it.
+    pub const fn new(size: f32, color: Paint) -> Self {
+        Self {
+            size,
+            color,
+            weight: 400,
+            tabular: false,
+            align: [Align::Start; 2],
+        }
+    }
+    /// Which part of the text is at the point. [`Align::Center`] puts its middle there, and
+    /// [`Align::End`] its right or bottom edge.
+    pub const fn align(self, x: Align, y: Align) -> Self {
+        Self {
+            align: [x, y],
+            ..self
+        }
+    }
+    /// Weight of the font, such as 400 or 700.
+    pub const fn weight(self, weight: u16) -> Self {
+        Self { weight, ..self }
+    }
+    /// All digits have the same width.
+    pub const fn tabular(self) -> Self {
+        Self {
+            tabular: true,
+            ..self
+        }
+    }
+}
+
+/// Moves, turns and scales shapes. All sides keep their proportions.
+///
+/// `a * b` does `b` first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    /// Cosine and sine of the angle, times the scale.
+    turn: Point,
+    offset: Point,
+}
+impl Transform {
+    /// Changes nothing.
+    pub const NONE: Self = Self {
+        turn: [1., 0.],
+        offset: [0.; 2],
+    };
+    /// Moves to the right and down.
+    pub const fn offset(x: f32, y: f32) -> Self {
+        Self {
+            offset: [x, y],
+            ..Self::NONE
+        }
+    }
+    /// Turns clockwise around the origin, by an angle in radians.
+    pub fn rotation(angle: f32) -> Self {
+        Self {
+            turn: [angle.cos(), angle.sin()],
+            ..Self::NONE
+        }
+    }
+    /// Scales from the origin, with a positive number.
+    pub const fn scale(scale: f32) -> Self {
+        Self {
+            turn: [scale, 0.],
+            ..Self::NONE
+        }
+    }
+    /// Where a point goes.
+    pub fn apply(self, [x, y]: Point) -> Point {
+        let ([c, s], [dx, dy]) = (self.turn, self.offset);
+        [c * x - s * y + dx, s * x + c * y + dy]
+    }
+    fn size(self) -> f32 {
+        self.turn[0].hypot(self.turn[1])
+    }
+    fn angle(self) -> f32 {
+        self.turn[1].atan2(self.turn[0])
+    }
+}
+impl Mul for Transform {
+    type Output = Self;
+    fn mul(self, inner: Self) -> Self {
+        let ([a, b], [c, d]) = (self.turn, inner.turn);
+        Self {
+            turn: [a * c - b * d, a * d + b * c],
+            offset: self.apply(inner.offset),
+        }
+    }
+}
+
+/// Where a series is on a canvas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plot {
+    area: [f32; 4],
+    values: [f32; 2],
+    samples: Option<Range<f64>>,
+    jump: u32,
+}
+impl Plot {
+    /// Left, top, width and height, and the values at the bottom and the top. What is outside of
+    /// the area is cut.
+    ///
+    /// The whole size of the series fills the width, with the oldest sample at the left. So new
+    /// samples come at the right until the series is full, and then the line scrolls.
+    pub fn new(area: [f32; 4], values: Range<f32>) -> Self {
+        Self {
+            area,
+            values: [values.start, values.end],
+            samples: None,
+            jump: 1,
+        }
+    }
+    /// Shows this range of samples from the left to the right, by the numbers of
+    /// [`Series::samples`]. The line then stays where it is while samples are added.
+    pub fn samples(self, samples: Range<f64>) -> Self {
+        Self {
+            samples: Some(samples),
+            ..self
+        }
+    }
+    /// Lets a full series scroll by this many samples at once, with room at the right for as
+    /// many new ones. Nothing changes with 0 or 1.
+    ///
+    /// With the CPU backend, a line that moves has to be drawn again as a whole, and a sample
+    /// that is added changes only a few columns of pixels. So this saves most of the work.
+    pub fn jump(self, samples: u32) -> Self {
+        let jump = samples.max(1);
+        Self { jump, ..self }
+    }
+    /// Where a sample is.
+    pub fn point(&self, series: &Series, number: u64, value: f32) -> Point {
+        let [x, y, ..] = self.area;
+        let [left, step, high, unit] = self.scale(series);
+        let place = number as f64 - self.start(series);
+        [
+            x + left + (place * f64::from(step)) as f32,
+            y + (high - value) * unit,
+        ]
+    }
+    /// The number of the sample that is nearest to a horizontal place, if the series has it.
+    pub fn sample_at(&self, series: &Series, x: f32) -> Option<u64> {
+        let [left, step, ..] = self.scale(series);
+        let sample = f64::from((x - self.area[0] - left) / step).round();
+        let known = series.known();
+        let number = self.start(series) + sample;
+        (step > 0. && number >= 0. && known.contains(&(number as u64))).then_some(number as u64)
+    }
+    /// The number of the sample at the place 0 of the line.
+    fn start(&self, series: &Series) -> f64 {
+        if let Some(samples) = &self.samples {
+            return samples.start.floor();
+        }
+        let origin = series.origin();
+        let gone = series.known().start - origin;
+        (origin + gone.next_multiple_of(self.jump.into())) as f64
+    }
+    /// The entry of the scene with the state of the series.
+    fn head(&self, series: &Series) -> Instance {
+        series.head((series.known().start as f64 - self.start(series)) as f32)
+    }
+    /// Left end of the line, the step, the value at the top and the height of 1.
+    fn scale(&self, series: &Series) -> [f32; 4] {
+        let [_, _, w, h] = self.area;
+        let [low, high] = self.values;
+        let (left, step) = match &self.samples {
+            Some(samples) => {
+                let step = f64::from(w) / (samples.end - samples.start);
+                ((samples.start.floor() - samples.start) * step, step)
+            }
+            None => (0., f64::from(w) / (series.size() - 1) as f64),
+        };
+        [left as f32, step as f32, high, h / (high - low)]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Shape {
+    /// A box, a line or an arc.
+    Instance(Instance),
+    Path {
+        instance: Instance,
+        points: Range<u32>,
+    },
+    Text {
+        at: Point,
+        text: Range<u32>,
+        style: Lettering,
+    },
+    Series {
+        series: Series,
+        plot: Plot,
+        stroke: Stroke,
+        /// Number of its instance among those of the element, and the samples written so far.
+        slot: u32,
+        written: Range<u64>,
+    },
+}
+/// What a canvas drew last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Drawing {
+    shapes: Vec<Shape>,
+    points: Vec<Point>,
+    text: String,
+    /// The first shape of each target, its end, and its number.
+    targets: Vec<(u32, u32, u32)>,
+}
+
+/// Draws shapes in the area of an element. See [`Ui::canvas`](crate::Ui::canvas).
+///
+/// Places are in logical pixels from the left top of the element, and angles in radians,
+/// clockwise from the right. Later shapes are above earlier ones. A shape with a number that is
+/// not finite is left out.
+pub struct Canvas {
+    size: [f32; 2],
+    transform: Transform,
+    pub(crate) drawing: Drawing,
+}
+impl fmt::Debug for Canvas {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Canvas")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+fn is_finite(numbers: &[f32]) -> bool {
+    numbers.iter().all(|v| v.is_finite())
+}
+/// Left, top, width and height around points, with room at each side.
+fn around(points: impl IntoIterator<Item = Point>, more: f32) -> [f32; 4] {
+    let mut edges = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for [x, y] in points {
+        edges = [
+            edges[0].min(x),
+            edges[1].min(y),
+            edges[2].max(x),
+            edges[3].max(y),
+        ];
+    }
+    let [left, top, right, bottom] = edges;
+    [
+        left - more,
+        top - more,
+        right - left + more * 2.,
+        bottom - top + more * 2.,
+    ]
+}
+impl Canvas {
+    pub(crate) fn new(size: [f32; 2]) -> Self {
+        Self {
+            size,
+            transform: Transform::NONE,
+            drawing: Drawing::default(),
+        }
+    }
+    /// Width and height of the element. The closure runs again if they change.
+    pub fn size(&self) -> [f32; 2] {
+        self.size
+    }
+    fn add(&mut self, kind: Kind, instance: Instance) {
+        let space_kind = Instance::pack(0, kind);
+        if is_finite(&instance.rect) && is_finite(&instance.shape) {
+            (self.drawing.shapes).push(Shape::Instance(Instance {
+                space_kind,
+                ..instance
+            }));
+        }
+    }
+    /// Width of a line for the scene, where a negative one has flat ends.
+    fn width(&self, stroke: Stroke) -> f32 {
+        let width = stroke.width * self.transform.size();
+        if stroke.flat { -width } else { width }
+    }
+
+    /// Draws a filled rectangle: left, top, width and height. A radius makes round corners.
+    ///
+    /// Without a transform, it is as sharp as a block if its edges are on whole pixels. After a
+    /// rotation, its corners are square.
+    pub fn rect(&mut self, [x, y, w, h]: [f32; 4], radius: f32, color: Paint) {
+        if self.transform.turn[1] != 0. {
+            let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+            return self.polygon(&corners, color, None);
+        }
+        let scale = self.transform.size();
+        let [left, top] = self.transform.apply([x, y]);
+        self.add(
+            Kind::Box,
+            Instance {
+                rect: [left, top, w * scale, h * scale],
+                shape: [radius * scale; 4],
+                color,
+                ..Instance::default()
+            },
+        );
+    }
+    /// Draws a filled circle.
+    pub fn disk(&mut self, center: Point, radius: f32, color: Paint) {
+        self.round(center, radius, color, Stroke::new(0., Paint::NONE));
+    }
+    /// Draws a circle. Its line is half inside and half outside of the radius.
+    pub fn circle(&mut self, center: Point, radius: f32, stroke: Stroke) {
+        if stroke.is_shown() {
+            self.round(center, radius + stroke.width / 2., Paint::NONE, stroke);
+        }
+    }
+    fn round(&mut self, center: Point, radius: f32, color: Paint, stroke: Stroke) {
+        let scale = self.transform.size();
+        let ([x, y], radius) = (self.transform.apply(center), radius * scale);
+        self.add(
+            Kind::Box,
+            Instance {
+                rect: [x - radius, y - radius, radius * 2., radius * 2.],
+                shape: [radius; 4],
+                color,
+                border_color: stroke.color,
+                border: stroke.width * scale,
+                ..Instance::default()
+            },
+        );
+    }
+    /// Draws a part of a circle, from one angle to another. An end before the start draws the
+    /// same part. A full turn or more is a circle.
+    pub fn arc(&mut self, center: Point, radius: f32, angles: Range<f32>, stroke: Stroke) {
+        let sweep = (angles.end - angles.start).abs();
+        if !stroke.is_shown() || !(sweep > 0. && radius > 0.) {
+            return;
+        }
+        if sweep >= 2. * PI {
+            return self.circle(center, radius, stroke);
+        }
+        let scale = self.transform.size();
+        let [x, y] = self.transform.apply(center);
+        let outer = (radius + stroke.width / 2.) * scale;
+        let middle = (angles.start + angles.end) / 2. + self.transform.angle();
+        self.add(
+            Kind::Arc,
+            Instance {
+                rect: [x - outer, y - outer, outer * 2., outer * 2.],
+                shape: [middle, sweep / 2., 0., 0.],
+                color: stroke.color,
+                border: self.width(stroke),
+                ..Instance::default()
+            },
+        );
+    }
+    /// Draws a straight line.
+    pub fn line(&mut self, from: Point, to: Point, stroke: Stroke) {
+        if !stroke.is_shown() {
+            return;
+        }
+        let [a, b] = [from, to].map(|p| self.transform.apply(p));
+        let width = self.width(stroke);
+        let rect = around([a, b], width.abs() / 2.);
+        self.add(
+            Kind::Line,
+            Instance {
+                rect,
+                shape: [a[0] - rect[0], a[1] - rect[1], b[0] - rect[0], b[1] - rect[1]],
+                color: stroke.color,
+                border: width,
+                ..Instance::default()
+            },
+        );
+    }
+    /// Draws a line through points, with round joins. It is even at the joins, also in a color
+    /// with alpha.
+    ///
+    /// Of more than [`MOST_POINTS`] points, it draws the first ones and logs a warning. Use a
+    /// [`Series`] for long lines.
+    pub fn polyline(&mut self, points: &[Point], stroke: Stroke) {
+        if points.len() > 1 && stroke.is_shown() {
+            self.path(points, Paint::NONE, stroke, false);
+        }
+    }
+    /// Fills the area inside of points, and can draw a line around it. The last point joins the
+    /// first. Where edges cross, a part that they go around twice is outside. It has the limit
+    /// of [`Self::polyline`].
+    pub fn polygon(&mut self, points: &[Point], color: Paint, outline: Option<Stroke>) {
+        let outline = outline.filter(Stroke::is_shown);
+        if points.len() > 2 && (color != Paint::NONE || outline.is_some()) {
+            let outline = outline.unwrap_or(Stroke::new(0., Paint::NONE));
+            self.path(points, color, outline, true);
+        }
+    }
+    fn path(&mut self, points: &[Point], color: Paint, stroke: Stroke, closed: bool) {
+        if points.len() > MOST_POINTS {
+            log::warn!("a canvas draws {MOST_POINTS} points of a path with more");
+        }
+        let points = &points[..points.len().min(MOST_POINTS)];
+        let width = stroke.width * self.transform.size();
+        let start = self.drawing.points.len();
+        let all = &mut self.drawing.points;
+        all.extend(points.iter().map(|p| self.transform.apply(*p)));
+        let rect = around(all[start..].iter().copied(), width / 2.);
+        if !all[start..].iter().all(|p| is_finite(p)) || !is_finite(&rect) {
+            all.truncate(start);
+            return;
+        }
+        let end = all.len() as u32;
+        for [x, y] in &mut all[start..] {
+            *x -= rect[0];
+            *y -= rect[1];
+        }
+        self.drawing.shapes.push(Shape::Path {
+            instance: Instance {
+                rect,
+                shape: [points.len() as f32, f32::from(u8::from(closed)), 0., 0.],
+                color,
+                border_color: stroke.color,
+                border: width,
+                space_kind: Instance::pack(0, Kind::Path),
+            },
+            points: start as u32..end,
+        });
+    }
+    /// Draws a text of one line next to a point. A transform moves the point and scales the
+    /// text, but a rotation does not turn the letters.
+    pub fn text(&mut self, at: Point, text: impl fmt::Display, style: Lettering) {
+        use std::fmt::Write as _;
+        let all = &mut self.drawing.text;
+        let start = all.len();
+        if write!(all, "{text}").is_err() {
+            log::warn!("a text of a canvas reported an error");
+        }
+        let at = self.transform.apply(at);
+        let size = style.size * self.transform.size();
+        if !is_finite(&at) || !(size > 0. && size.is_finite()) || all.len() == start {
+            all.truncate(start);
+            return;
+        }
+        let text = start as u32..all.len() as u32;
+        let style = Lettering { size, ..style };
+        self.drawing.shapes.push(Shape::Text { at, text, style });
+    }
+    /// Draws a line through the samples of a series. New samples appear without running the
+    /// closure again.
+    ///
+    /// A transform moves and scales the area. It cannot turn it.
+    pub fn series(&mut self, series: &Series, plot: &Plot, stroke: Stroke) {
+        let scale = self.transform.size();
+        let [x, y, w, h] = plot.area;
+        let [x, y] = self.transform.apply([x, y]);
+        let area = [x, y, w * scale, h * scale];
+        let plot = Plot {
+            area,
+            ..plot.clone()
+        };
+        let stroke = Stroke {
+            width: stroke.width * scale,
+            ..stroke
+        };
+        let [_, step, high, unit] = plot.scale(series);
+        let is_shown = area[2] > 0. && area[3] > 0. && step > 0.;
+        if is_finite(&area) && is_finite(&[step, high, unit]) && is_shown && stroke.is_shown() {
+            self.drawing.shapes.push(Shape::Series {
+                series: series.clone(),
+                plot,
+                stroke,
+                slot: 0,
+                written: 0..0,
+            });
+        }
+    }
+    /// Changes the places of all shapes that `f` draws. Transforms inside of others add up.
+    pub fn with(&mut self, transform: Transform, f: impl FnOnce(&mut Self)) {
+        let old = self.transform;
+        self.transform = old * transform;
+        f(self);
+        self.transform = old;
+    }
+    /// Gives a number to the shapes that `f` draws, except for texts and series. A pointer event
+    /// of this element has the number of the topmost shape at the pointer; see
+    /// [`PointerEvent::target`](crate::PointerEvent::target).
+    pub fn target(&mut self, number: u32, f: impl FnOnce(&mut Self)) {
+        let start = self.drawing.shapes.len() as u32;
+        f(self);
+        let end = self.drawing.shapes.len() as u32;
+        self.drawing.targets.push((start, end, number));
+    }
+}
+
+/// Lines are at least this wide for the pointer.
+const EASY: f32 = 8.;
+
+impl Drawing {
+    /// The number of the topmost shape with one at a place.
+    pub fn target_at(&self, at: Point) -> Option<u32> {
+        for (i, shape) in self.shapes.iter().enumerate().rev() {
+            // An inner target ends first, so it comes first.
+            let target = self.targets.iter().find(|(start, end, _)| {
+                (*start..*end).contains(&(i as u32))
+            });
+            if let Some((.., number)) = target
+                && self.is_hit(shape, at)
+            {
+                return Some(*number);
+            }
+        }
+        None
+    }
+    fn is_hit(&self, shape: &Shape, at: Point) -> bool {
+        let (instance, points) = match shape {
+            Shape::Instance(instance) => (instance, &[][..]),
+            Shape::Path { instance, points } => (
+                instance,
+                &self.points[points.start as usize..points.end as usize],
+            ),
+            Shape::Text { .. } | Shape::Series { .. } => return false,
+        };
+        let [x, y, w, h] = instance.rect;
+        let p = [at[0] - x, at[1] - y];
+        let reach = instance.border.abs().max(EASY) / 2.;
+        match instance.space_kind >> 24 {
+            kind if kind == Kind::Line as u32 => {
+                let [ax, ay, bx, by] = instance.shape;
+                distance(p, [ax, ay], [bx, by]) <= reach
+            }
+            kind if kind == Kind::Arc as u32 => {
+                let [x, y] = [p[0] - w / 2., p[1] - h / 2.];
+                let radius = (w - instance.border.abs()) / 2.;
+                let [middle, half, ..] = instance.shape;
+                let away = (y.atan2(x) - middle + PI).rem_euclid(2. * PI) - PI;
+                away.abs() <= half + reach / radius && (x.hypot(y) - radius).abs() <= reach
+            }
+            kind if kind == Kind::Path as u32 => {
+                let closed = instance.shape[1] > 0.;
+                let mut is_inside = false;
+                for (i, b) in points.iter().enumerate() {
+                    let a = match i {
+                        0 if !closed => continue,
+                        0 => points[points.len() - 1],
+                        _ => points[i - 1],
+                    };
+                    if instance.border > 0. && distance(p, a, *b) <= reach {
+                        return true;
+                    }
+                    if (a[1] <= p[1]) != (b[1] <= p[1])
+                        && a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) < p[0]
+                    {
+                        is_inside = !is_inside;
+                    }
+                }
+                closed && instance.color != Paint::NONE && is_inside
+            }
+            _ => {
+                let radius = instance.shape[0].min(w / 2.).min(h / 2.);
+                let q = [(p[0] - w / 2.).abs(), (p[1] - h / 2.).abs()];
+                let q = [q[0] - w / 2. + radius, q[1] - h / 2. + radius];
+                let outside = q[0].max(0.).hypot(q[1].max(0.)) + q[0].max(q[1]).min(0.) - radius;
+                match instance.color == Paint::NONE {
+                    true => (outside + instance.border / 2.).abs() <= reach,
+                    false => outside <= 0.,
+                }
+            }
+        }
+    }
+    /// Handles to all series.
+    pub fn series(&self) -> impl Iterator<Item = &Series> {
+        self.shapes.iter().filter_map(|shape| match shape {
+            Shape::Series { series, .. } => Some(series),
+            _ => None,
+        })
+    }
+    /// Whether both draw the same, apart from what is written already.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let shapes = self.shapes.iter().zip(&other.shapes);
+        self.shapes.len() == other.shapes.len()
+            && self.points == other.points
+            && self.text == other.text
+            && self.targets == other.targets
+            && shapes.into_iter().all(|(a, b)| match (a, b) {
+                (
+                    Shape::Series { series: a, plot: b, stroke: c, .. },
+                    Shape::Series { series: x, plot: y, stroke: z, .. },
+                ) => (a, b, c) == (x, y, z),
+                (a, b) => a == b,
+            })
+    }
+
+    /// Appends all instances. `first` is where those of the element start in `out`. Returns how
+    /// often it called the text engine.
+    pub fn write(
+        &mut self,
+        engine: &mut dyn TextEngine,
+        space: u32,
+        raster: f32,
+        first: usize,
+        glyphs: &mut Vec<Glyph>,
+        out: &mut Vec<Instance>,
+    ) -> u32 {
+        let mut shaped = 0;
+        for shape in &mut self.shapes {
+            match shape {
+                Shape::Instance(instance) => out.push(Instance {
+                    space_kind: instance.space_kind | space,
+                    ..*instance
+                }),
+                Shape::Path { instance, points } => {
+                    out.push(Instance {
+                        space_kind: instance.space_kind | space,
+                        ..*instance
+                    });
+                    let points = &self.points[points.start as usize..points.end as usize];
+                    let numbers = points.as_flattened().chunks(Instance::DATA);
+                    out.extend(numbers.map(Instance::data));
+                }
+                Shape::Text { at, text, style } => {
+                    let font = TextStyle {
+                        size: style.size,
+                        line_height: (style.size * 1.25).ceil(),
+                        weight: style.weight,
+                        tabular: style.tabular,
+                    };
+                    let text = &self.text[text.start as usize..text.end as usize];
+                    glyphs.clear();
+                    shaped += 1;
+                    let size = engine.glyphs(text, &font, Fit::Line, raster, glyphs);
+                    let [x, y] = [0, 1].map(|a| {
+                        let v = at[a] - size[a] * Align::share(style.align[a].code());
+                        match raster > 0. {
+                            true => (v * raster).round() / raster,
+                            false => v,
+                        }
+                    });
+                    out.extend(glyphs.iter().map(|g| Instance {
+                        rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
+                        shape: g.texels,
+                        color: style.color,
+                        space_kind: Instance::pack(space, g.kind),
+                        ..Instance::default()
+                    }));
+                }
+                Shape::Series {
+                    series,
+                    plot,
+                    stroke,
+                    slot,
+                    written,
+                } => {
+                    *slot = (out.len() - first) as u32;
+                    *written = series.known();
+                    out.push(series_instance(series, plot, *stroke, space));
+                    out.push(plot.head(series));
+                    series.write(0..series.entries(), out);
+                }
+            }
+        }
+        shaped
+    }
+    /// Gives the entries that new samples change to `write`, with their places among those of
+    /// the element.
+    pub fn write_samples(&mut self, mut write: impl FnMut(u32, &[Instance])) {
+        for shape in &mut self.shapes {
+            let Shape::Series {
+                series,
+                plot,
+                slot,
+                written,
+                ..
+            } = shape
+            else {
+                continue;
+            };
+            let known = series.known();
+            if *written == known {
+                continue;
+            }
+            write(*slot + 1, &[plot.head(series)]);
+            let mut entries = Vec::new();
+            for part in series.entries_since(written.end) {
+                entries.clear();
+                series.write(part.clone(), &mut entries);
+                write(*slot + 2 + part.start as u32, &entries);
+            }
+            *written = known;
+        }
+    }
+}
+fn series_instance(series: &Series, plot: &Plot, stroke: Stroke, space: u32) -> Instance {
+    Instance {
+        rect: plot.area,
+        shape: plot.scale(series),
+        color: stroke.color,
+        border: stroke.width,
+        space_kind: Instance::pack(space, Kind::Series),
+        ..Instance::default()
+    }
+}
+fn distance(p: Point, a: Point, b: Point) -> f32 {
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    let [qx, qy] = [p[0] - a[0], p[1] - a[1]];
+    let t = ((qx * dx + qy * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0., 1.);
+    (qx - t * dx).hypot(qy - t * dy)
+}
