@@ -38,7 +38,12 @@ impl Spot {
             return [x, y, w, h];
         }
         let snap = |v: f32| (v * self.raster).round() / self.raster;
-        [snap(x), snap(y), snap(x + w) - snap(x), snap(y + h) - snap(y)]
+        [
+            snap(x),
+            snap(y),
+            snap(x + w) - snap(x),
+            snap(y + h) - snap(y),
+        ]
     }
 }
 

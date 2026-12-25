@@ -1,7 +1,7 @@
 //! Finds the element under the pointer and gives it events.
 use crate::{
-    entity::run_deferred,
     bars::Drag,
+    entity::run_deferred,
     focus::{KeyEvent, Modifiers, RawKeyEvent},
     native::{MotionEvent, WindowChange},
     record::{Call, Listener, Site},

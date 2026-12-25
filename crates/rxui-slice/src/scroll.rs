@@ -5,8 +5,8 @@
 use crate::{
     bars::Drawn,
     follow::{self, Follow, Followed, Follower, SCROLL, Track, request_sweep},
-    record::{Site, found_mistake},
-    tree::{Kind, Tree},
+    record::{OwnSpec, Site, found_mistake},
+    tree::{Kind, Own, Tree},
     value::Value,
     view::{Element, Surface, Ui, kinds},
     window::Window,
@@ -164,16 +164,19 @@ impl Area {
 
 impl Tree {
     pub fn area(&self, e: u32) -> Option<&Area> {
-        self.extra(e)?.area.as_deref()
+        self.extra(e)?.area()
     }
     pub fn area_mut(&mut self, e: u32) -> Option<&mut Area> {
-        self.extra_mut(e)?.area.as_deref_mut()
+        self.extra_mut(e)?.area_mut()
     }
     /// The axes in which an element scrolls.
+    #[inline(never)]
     pub fn scrolling(&self, e: u32) -> [bool; 2] {
         match self.heads[e as usize].kind {
             Kind::List => [false, true],
-            Kind::Scroll => self.area(e).map_or([false, true], |a| a.spec.axes.scrolls()),
+            Kind::Scroll => self
+                .area(e)
+                .map_or([false, true], |a| a.spec.axes.scrolls()),
             _ => [false; 2],
         }
     }
@@ -223,6 +226,7 @@ impl Tree {
     }
     /// The offset, the view or the content of an area changed. The frame tells its handle after the
     /// layout.
+    #[inline(never)]
     pub fn note_area(&mut self, e: u32) {
         self.queue_bars(e);
         if self.area(e).is_some() {
@@ -231,13 +235,14 @@ impl Tree {
     }
     /// Notes a new size of the content. The offset has to wait, because a parent can ask for the
     /// size within a larger limit first, in which nothing would have to scroll.
+    #[inline(never)]
     pub fn set_content_size(&mut self, e: u32, content: [f32; 2], view: [f32; 2]) {
         let extra = self.need_extra(e);
         let is_new = std::mem::replace(&mut extra.content_size, content) != content;
         let most = [0, 1].map(|a| (content[a] - view[a]).max(0.));
         let scroll = extra.scroll;
         let sticks = |area: &Area| area.sticks && scroll[area.main()] != most[area.main()];
-        if (0..2).any(|a| scroll[a] > most[a]) || extra.area.as_deref().is_some_and(sticks) {
+        if (0..2).any(|a| scroll[a] > most[a]) || extra.area().is_some_and(sticks) {
             self.overscrolled.push(e);
         }
         if is_new {
@@ -246,6 +251,7 @@ impl Tree {
         }
     }
     /// Keeps the offset of a scroll area within its content, or at the end.
+    #[inline(never)]
     pub fn limit_scroll(&mut self, e: u32) {
         if !self.heads[e as usize].kind.scrolls() {
             return;
@@ -282,7 +288,7 @@ impl Tree {
     fn publish(&self, e: u32) {
         let birth = self.heads[e as usize].birth;
         if let Some(extra) = self.extra(e)
-            && let Some(Area { spec, .. }) = extra.area.as_deref()
+            && let Some(Area { spec, .. }) = extra.area()
             && let Some(ScrollHandle(handle)) = &spec.handle
             && handle.owner.get() == birth
         {
@@ -301,6 +307,9 @@ impl Tree {
     }
     /// The frame is finished, so jumps are too.
     pub fn settle_areas(&mut self) {
+        if self.changed_areas.is_empty() {
+            return;
+        }
         let mut areas = std::mem::take(&mut self.changed_areas);
         for &e in &areas {
             if self.heads[e as usize].kind.scrolls() {
@@ -329,7 +338,7 @@ impl Window {
     pub(crate) fn set_area(&mut self, e: u32, spec: AreaSpec) {
         let birth = self.tree.heads[e as usize].birth;
         let extra = self.tree.need_extra(e);
-        match extra.area.as_deref_mut() {
+        match extra.area_mut() {
             Some(area) => {
                 let same = |a: &ScrollHandle, b: &ScrollHandle| Rc::ptr_eq(&a.0, &b.0);
                 let is_same = match (&area.spec.handle, &spec.handle) {
@@ -358,7 +367,7 @@ impl Window {
             }
             None => {
                 let has_handle = spec.handle.is_some();
-                extra.area = Some(Box::new(Area::new(spec)));
+                extra.own = Some(Box::new(Own::Area(Area::new(spec))));
                 if has_handle {
                     self.follow_handle(e);
                 }
@@ -368,7 +377,8 @@ impl Window {
     /// Lets an area wait for what its handle asks for. It takes the handle in the same frame, when
     /// areas that leave are gone.
     fn follow_handle(&mut self, e: u32) {
-        let Some(ScrollHandle(handle)) = self.tree.area(e).and_then(|a| a.spec.handle.clone()) else {
+        let Some(ScrollHandle(handle)) = self.tree.area(e).and_then(|a| a.spec.handle.clone())
+        else {
             return;
         };
         let me = Follower {
@@ -386,6 +396,9 @@ impl Window {
     }
     /// Gives new areas their handles. Areas that these replace are gone by now.
     pub(crate) fn take_handles(&mut self) {
+        if self.tree.new_areas.is_empty() {
+            return;
+        }
         for (e, birth) in std::mem::take(&mut self.tree.new_areas) {
             if self.tree.is_live(e, birth) {
                 self.jump(e);
@@ -461,7 +474,10 @@ macro_rules! area_methods {
                 self
             }
             fn area(&mut self) -> &mut AreaSpec {
-                self.node().area.get_or_insert_default()
+                match self.node().own.as_deref_mut() {
+                    Some(OwnSpec::Area(spec)) => spec,
+                    _ => unreachable!("a scroll area has its own part"),
+                }
             }
         }
         impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {

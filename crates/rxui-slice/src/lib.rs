@@ -62,12 +62,12 @@ mod tree;
 mod valid;
 mod value;
 mod view;
-mod wheel;
 #[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
 #[path = "host/web/mod.rs"]
 pub mod web;
 #[cfg(feature = "wgpu")]
 pub mod webgpu;
+mod wheel;
 mod window;
 mod windows;
 mod words;

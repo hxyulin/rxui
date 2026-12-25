@@ -233,6 +233,12 @@ impl Scope {
             && matches!(&self.what, What::Part(old) if std::ptr::addr_eq(Rc::as_ptr(old), Rc::as_ptr(fill)))
     }
 }
+/// What elements of some kinds remember.
+pub(crate) enum Own {
+    Input(Input),
+    /// For a scroll area or a list.
+    Area(Area),
+}
 /// What only some elements have.
 pub(crate) struct Extra {
     pub key: Option<u64>,
@@ -240,7 +246,7 @@ pub(crate) struct Extra {
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
     pub references: Option<Box<References>>,
-    pub input: Option<Box<Input>>,
+    pub own: Option<Box<Own>>,
     /// The record, for the first level of elements of a row.
     pub record: u32,
     /// Space of the element and its content, or [`NONE`].
@@ -251,8 +257,6 @@ pub(crate) struct Extra {
     pub content_size: [f32; 2],
     /// Number of all rows of a virtual list.
     pub rows: u32,
-    /// Only scroll areas and lists have it.
-    pub area: Option<Box<Area>>,
 }
 impl Extra {
     const EMPTY: Self = Self {
@@ -261,15 +265,38 @@ impl Extra {
         listeners: Vec::new(),
         scope: None,
         references: None,
-        input: None,
+        own: None,
         record: NONE,
         group_space: NONE,
         content_space: NONE,
         scroll: [0.; 2],
         content_size: [0.; 2],
         rows: 0,
-        area: None,
     };
+    pub fn input(&self) -> Option<&Input> {
+        match self.own.as_deref()? {
+            Own::Input(input) => Some(input),
+            Own::Area(_) => None,
+        }
+    }
+    pub fn input_mut(&mut self) -> Option<&mut Input> {
+        match self.own.as_deref_mut()? {
+            Own::Input(input) => Some(input),
+            Own::Area(_) => None,
+        }
+    }
+    pub fn area(&self) -> Option<&Area> {
+        match self.own.as_deref()? {
+            Own::Area(area) => Some(area),
+            Own::Input(_) => None,
+        }
+    }
+    pub fn area_mut(&mut self) -> Option<&mut Area> {
+        match self.own.as_deref_mut()? {
+            Own::Area(area) => Some(area),
+            Own::Input(_) => None,
+        }
+    }
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
         self.references.iter().flat_map(|r| &r.0)
     }
@@ -531,7 +558,7 @@ impl Tree {
             for reference in extra.references() {
                 reference.leave(self.window, (e, head.birth));
             }
-            if let Some(area) = &extra.area {
+            if let Some(area) = extra.area() {
                 self.leave_handle(area, head.birth);
             }
             if let Some(scope) = &extra.scope {

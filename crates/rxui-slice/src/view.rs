@@ -11,8 +11,8 @@ use crate::{
     movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
-        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
-        Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
+        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, OwnSpec, Prop,
+        Property, Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
@@ -326,7 +326,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     ) -> Element<'_, Self, kinds::Input> {
         let run = self.writes(f);
         add_text(self, Kind::Input, TextSource::Bound(run));
-        self.rec.last().input = Some(Box::default());
+        self.rec.last().own = Some(Box::new(OwnSpec::Input(InputSpec::default())));
         self.element()
     }
     #[track_caller]
@@ -360,7 +360,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn text_input(&mut self, text: impl InputText) -> Element<'_, Self, kinds::Input> {
         let (text, spec) = text.source();
         add_text(self, Kind::Input, text);
-        self.rec.last().input = Some(Box::new(spec));
+        self.rec.last().own = Some(Box::new(OwnSpec::Input(spec)));
         self.element()
     }
     /// Runs `f` again when a value, a view or a list that it reads changes, or after
@@ -978,8 +978,10 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
 }
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
     fn spec(&mut self) -> &mut InputSpec {
-        let spec = self.node().input.as_mut();
-        spec.expect("an input has its functions")
+        match self.node().own.as_deref_mut() {
+            Some(OwnSpec::Input(spec)) => spec,
+            _ => unreachable!("an input has its functions"),
+        }
     }
     /// Gets each edit instead of the value. Directly afterwards, the input shows its value, so
     /// the listener decides what the edit becomes.

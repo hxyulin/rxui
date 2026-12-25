@@ -694,7 +694,10 @@ impl Host {
         }
         let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
         let bars = window.bars_hide_at().filter(|_| is_visible);
-        let wakes = [caret_wakes, bars, timer::next()].into_iter().flatten().min();
+        let wakes = [caret_wakes, bars, timer::next()]
+            .into_iter()
+            .flatten()
+            .min();
         let (session, caret) = (window.focused_input(), window.caret_rect());
         // Moving the focus sends events.
         drop(state);
@@ -810,33 +813,34 @@ impl Host {
         let is_tap = self.with(|state| {
             state.content.set_modifiers(modifiers);
             match name {
-            "pointercancel" => {
-                state.cancel_pointer();
-                false
-            }
-            "pointerleave" => {
-                state.input.has_left = true;
-                if state.input.buttons.is_empty() {
-                    state.content.pointer_left();
+                "pointercancel" => {
+                    state.cancel_pointer();
+                    false
                 }
-                false
-            }
-            _ if is_touch => state.finger(name, at),
-            _ => {
-                if name == "pointerdown" {
-                    // No button was down before.
-                    state.input.bits = 0;
+                "pointerleave" => {
+                    state.input.has_left = true;
+                    if state.input.buttons.is_empty() {
+                        state.content.pointer_left();
+                    }
+                    false
                 }
-                let delta = [event.movement_x(), event.movement_y()].map(f64::from);
-                if name == "pointermove" && delta != [0.; 2] {
-                    let time = event.time_stamp() / 1e3;
-                    let motion = MotionEvent { delta, time };
-                    state.input.motion(&mut state.content, motion);
+                _ if is_touch => state.finger(name, at),
+                _ => {
+                    if name == "pointerdown" {
+                        // No button was down before.
+                        state.input.bits = 0;
+                    }
+                    let delta = [event.movement_x(), event.movement_y()].map(f64::from);
+                    if name == "pointermove" && delta != [0.; 2] {
+                        let time = event.time_stamp() / 1e3;
+                        let motion = MotionEvent { delta, time };
+                        state.input.motion(&mut state.content, motion);
+                    }
+                    state.mouse(at, event.buttons());
+                    false
                 }
-                state.mouse(at, event.buttons());
-                false
             }
-        }});
+        });
         if had_keyboard && is_tap == Some(true) {
             self.field.refocus()?;
         }
@@ -1076,7 +1080,7 @@ impl State {
                 if finger.scrolls || by[0].hypot(by[1]) > SLOP {
                     if !std::mem::replace(&mut finger.scrolls, true) {
                         self.input.cancel_buttons(window);
-    window.wheel_held(true);
+                        window.wheel_held(true);
                     }
                     finger.at = at;
                     window.wheel(by);

@@ -160,10 +160,11 @@ impl Tree {
                 let exact = Self::exact(&style, limit);
                 [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
             }
-            Kind::Row => self.line(text, e, 0, &style, limit),
-            Kind::Column | Kind::Scroll | Kind::Popup | Kind::Dialog => {
-                self.line(text, e, 1, &style, limit)
+            Kind::Row => self.line::<false>(text, e, 0, &style, limit),
+            Kind::Column | Kind::Popup | Kind::Dialog => {
+                self.line::<false>(text, e, 1, &style, limit)
             }
+            Kind::Scroll => self.line::<true>(text, e, 1, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
             Kind::Stack
@@ -351,14 +352,14 @@ impl Tree {
         size
     }
     /// The axes in which the children decide whether an element depends on its limit.
+    #[inline]
     fn asks_children(&self, e: u32) -> [bool; 2] {
         let kind = self.heads[e as usize].kind;
         let size = self.style(e).layout.size;
         [0, 1].map(|a| {
-            let hides = || {
-                kind == Kind::List || kind == Kind::Scroll && self.scrolling(e)[a]
-            };
-            size[a].kind == Length::FIT && !hides()
+            // The width of a list does not depend on its rows either.
+            let hides = kind == Kind::List || kind == Kind::Scroll && self.scrolling(e)[a];
+            size[a].kind == Length::FIT && !hides
         })
     }
     /// Notes whether a child depends on the limit of this element.
@@ -423,7 +424,7 @@ impl Tree {
     }
 
     /// A row (`main` is 0), or a column or scroll area (`main` is 1).
-    fn line(
+    fn line<const SCROLLS: bool>(
         &mut self,
         text: &mut dyn TextEngine,
         e: u32,
@@ -432,9 +433,10 @@ impl Tree {
         limit: [f32; 2],
     ) -> [f32; 2] {
         let cross = 1 - main;
-        let scrolls = self.scrolling(e);
+        let mut scrolls = [false; 2];
         let mut padding = sides(&style.padding);
-        if scrolls != [false; 2] {
+        if SCROLLS {
+            scrolls = self.scrolling(e);
             let room = self.bar_room(e);
             padding = [padding[0] + room[0], padding[1] + room[1]];
         }

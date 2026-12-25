@@ -5,19 +5,21 @@ use crate::{
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
     focus::KeyCode,
-    follow::{self, ACCESS, CONDITION, Follower, Reads, SCOPE, SCROLL, SELECTION, Track, new_birth},
+    follow::{
+        self, ACCESS, CONDITION, Follower, Reads, SCOPE, SCROLL, SELECTION, Track, new_birth,
+    },
     input::{Named, Pointer},
     list::{RowId, Step},
     movable::Store,
     native::{self, Place, Shared},
-    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
+    record::{Bound, Content, Fill, NO_PARENT, Node, OwnSpec, Recorder, References, Setting, Site},
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
     text::TextEngine,
-    tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
+    tree::{Condition, Kind, NONE, Own, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
     words::{Out, Words},
@@ -243,7 +245,10 @@ impl Window {
             || scene.blinking.is_some()
             || !scene.bars.is_empty()
             || !self.tree.new_areas.is_empty()
-            || self.tree.bars_end().is_some_and(|at| at <= crate::timer::now())
+            || self
+                .tree
+                .bars_end()
+                .is_some_and(|at| at <= crate::timer::now())
             || !self.tree.inputs.is_empty()
             || scene.moved
             || scene.table.is_stale
@@ -648,7 +653,7 @@ impl Window {
             || !binds.is_empty()
             || !node.listeners.is_empty()
             || node.references.is_some()
-            || node.input.is_some();
+            || node.own.is_some();
         if needs_extra {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
@@ -658,14 +663,15 @@ impl Window {
         if let Some(access) = node.access {
             self.tree.access.written.insert(e, access);
         }
-        if let Some(spec) = node.area {
-            self.set_area(e, *spec);
-        }
         self.set_references(e, node.references);
-        if let Some(spec) = node.input {
-            let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
-            self.tree.need_extra(e).input = Some(Box::new(input));
-            self.tree.touch_input(e, true);
+        match node.own.map(|own| *own) {
+            Some(OwnSpec::Input(spec)) => {
+                let input = Input::new(spec, self.tree.texts[e as usize].as_str());
+                self.tree.need_extra(e).own = Some(Box::new(Own::Input(input)));
+                self.tree.touch_input(e, true);
+            }
+            Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
+            None => {}
         }
         e
     }
@@ -710,12 +716,15 @@ impl Window {
         {
             self.tree.note(popup);
         }
-        if let Some(spec) = node.area {
-            self.set_area(e, *spec);
-        }
         self.set_references(e, node.references);
-        if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
-            input.spec = *spec;
+        match node.own.map(|own| *own) {
+            Some(OwnSpec::Input(spec)) => {
+                if let Some(input) = self.tree.input_mut(e) {
+                    input.spec = spec;
+                }
+            }
+            Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
+            None => {}
         }
     }
 
@@ -1033,7 +1042,10 @@ impl Window {
                 text: node.text.clone(),
                 needs_extra: content.is_some(),
                 content,
-                area: node.area.clone(),
+                area: match node.own.as_deref() {
+                    Some(OwnSpec::Area(spec)) => Some(Box::new(spec.clone())),
+                    _ => None,
+                },
             });
             for (_, site, _) in &node.binds {
                 template.binds.push(PartBind {

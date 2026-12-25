@@ -126,6 +126,7 @@ impl Tree {
         shapes
     }
     /// Appends the bars after the content of an area, in a full write or for a new area.
+    #[inline(never)]
     pub fn write_bars(&mut self, e: u32, spot: Spot) {
         let shapes = self.bar_shapes(e, spot);
         let at = self.scene.end;
@@ -146,6 +147,7 @@ impl Tree {
         }
     }
     /// Writes the bars into their room if they differ.
+    #[inline(never)]
     pub fn write_bars_again(&mut self, e: u32, spot: Spot) {
         let shapes = self.bar_shapes(e, spot);
         let Some(area) = self.area_mut(e) else {
@@ -186,6 +188,9 @@ impl Tree {
     }
     /// Hides the bars whose time is over.
     pub fn end_bars(&mut self) {
+        if self.lit.is_empty() {
+            return;
+        }
         let now = timer::now();
         let mut lit = std::mem::take(&mut self.lit);
         lit.retain(|&(e, birth)| {
@@ -318,6 +323,9 @@ impl Window {
 impl Tree {
     /// Brings the bars of all areas up to date that changed. Their elements are written already.
     pub fn paint_bars(&mut self) {
+        if self.scene.bars.is_empty() {
+            return;
+        }
         let mut queue = std::mem::take(&mut self.scene.bars);
         queue.sort_unstable();
         queue.dedup();

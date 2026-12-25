@@ -1,8 +1,8 @@
 //! Handles, axes, bars and gestures of scroll areas and lists.
 use super::{Test, logged};
 use crate::{
-    Element, Modifiers, PointerButton, ScrollAxes, ScrollBars, ScrollHandle, Ui, Value,
-    View, ListValue, bars, scene::Paint, timer, tree::Kind, view::kinds,
+    Element, ListValue, Modifiers, PointerButton, ScrollAxes, ScrollBars, ScrollHandle, Ui, Value,
+    View, bars, scene::Paint, timer, tree::Kind, view::kinds,
 };
 use std::time::Duration;
 
@@ -179,7 +179,8 @@ fn a_second_area_does_not_take_the_handle() {
     if cfg!(debug_assertions) {
         assert_eq!(logged().len(), 1);
     }
-    t.window.pointer_moved([5., if owner == 200. { 60. } else { 5. }]);
+    t.window
+        .pointer_moved([5., if owner == 200. { 60. } else { 5. }]);
     t.window.wheel([0., 20.]);
     t.frame();
     assert_eq!(scroll.offset(), [0.; 2]);
@@ -272,10 +273,14 @@ fn a_wide_child_fills_an_area_that_scrolls_sideways() {
     struct Fill(f32);
     impl View for Fill {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.scroll().axes(ScrollAxes::Both).width(200.).height(100.).show(|ui| {
-                ui.label("line").fill_width();
-                ui.row().width(self.0).height(10.).show(|_| {});
-            });
+            ui.scroll()
+                .axes(ScrollAxes::Both)
+                .width(200.)
+                .height(100.)
+                .show(|ui| {
+                    ui.label("line").fill_width();
+                    ui.row().width(self.0).height(10.).show(|_| {});
+                });
         }
     }
     for (content, wanted) in [(500., 500.), (50., 200.)] {
@@ -296,7 +301,10 @@ fn overlay_bars_show_and_hide() {
         panic!("one bar shows while the pointer is in the area");
     };
     assert_eq!((x, y, w), (191., 3., 6.));
-    assert!((23. ..25.).contains(&h), "a quarter of the track, but not too short: {h}");
+    assert!(
+        (23. ..25.).contains(&h),
+        "a quarter of the track, but not too short: {h}"
+    );
     t.window.pointer_left();
     t.frame();
     assert_eq!(shown_bars(&t).len(), 0);
@@ -379,7 +387,10 @@ fn bars_can_have_their_own_room() {
     assert_eq!(t.view.peek(|v| v.clicks.get()), 0);
     // The room stays without a bar, so that content does not jump.
     let t = Pane::new([20., 20.], ScrollAxes::Vertical, ScrollBars::Always);
-    assert_eq!((handle(&t).area_size(), shown_bars(&t).len()), ([188., 100.], 0));
+    assert_eq!(
+        (handle(&t).area_size(), shown_bars(&t).len()),
+        ([188., 100.], 0)
+    );
 }
 
 /// An area in an area. The inner one has 100 pixels to go, the outer one more.
@@ -416,7 +427,11 @@ fn a_gesture_stays_in_its_area() {
     }
     assert_eq!(at(), (0., 100.));
     step(&mut t, 150, 40.);
-    assert_eq!(at(), (40., 100.), "after a pause, the outer one gets the next gesture");
+    assert_eq!(
+        at(),
+        (40., 100.),
+        "after a pause, the outer one gets the next gesture"
+    );
     // The other direction within the same gesture.
     step(&mut t, 100, -10.);
     assert_eq!(at(), (30., 100.));
@@ -448,6 +463,9 @@ fn the_area_of_a_gesture_can_leave() {
     shows.set(false);
     t.frame();
     assert!(!t.window.wheel([0., 30.]));
-    let list = t.elements().into_iter().any(|e| t.window.tree.heads[e as usize].kind == Kind::Scroll);
+    let list = t
+        .elements()
+        .into_iter()
+        .any(|e| t.window.tree.heads[e as usize].kind == Kind::Scroll);
     assert!(!list);
 }

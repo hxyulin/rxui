@@ -207,6 +207,13 @@ pub(crate) enum Content {
     Row(u16),
 }
 pub(crate) const NO_PARENT: u32 = u32::MAX;
+/// What the application wrote for elements of some kinds.
+#[derive(Clone)]
+pub(crate) enum OwnSpec {
+    Input(InputSpec),
+    /// For a scroll area or a list.
+    Area(AreaSpec),
+}
 #[derive(Clone)]
 pub(crate) struct Node {
     pub kind: Kind,
@@ -219,9 +226,7 @@ pub(crate) struct Node {
     pub listeners: Vec<Listener>,
     pub content: Option<Content>,
     pub references: Option<Box<References>>,
-    pub input: Option<Box<InputSpec>>,
-    /// Only scroll areas and lists have it.
-    pub area: Option<Box<AreaSpec>>,
+    pub own: Option<Box<OwnSpec>>,
     pub access: Option<Rc<Access>>,
     pub site: Site,
 }
@@ -360,8 +365,9 @@ impl Recorder {
             listeners: Vec::new(),
             content: None,
             references: None,
-            input: None,
-            area: kind.scrolls().then(Box::default),
+            own: kind
+                .scrolls()
+                .then(|| Box::new(OwnSpec::Area(AreaSpec::default()))),
             access: None,
             site: Site::here(),
         });
