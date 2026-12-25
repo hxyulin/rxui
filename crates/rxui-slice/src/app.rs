@@ -20,7 +20,7 @@ use crate::{
     words::Out,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     fmt,
     rc::{Rc, Weak},
@@ -30,6 +30,7 @@ use std::{
 const MOST_REQUESTS: usize = 1000;
 
 /// What draws an application. It is a wish: without a usable GPU, the CPU draws.
+/// [`Cx::rendering`] tells what became of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rendering {
     /// What suits most applications, which is the CPU. It needs much less memory and starts faster.
@@ -40,6 +41,19 @@ pub enum Rendering {
     /// The GPU, for large windows that change completely in each frame. This is Metal on macOS, and
     /// wgpu elsewhere, with the feature `wgpu`. In a browser, the feature `webgl` adds WebGL2.
     Gpu,
+}
+
+thread_local! {
+    static DRAWS: Cell<Rendering> = const { Cell::new(Rendering::Cpu) };
+}
+/// What the host of this thread draws with.
+pub(crate) fn rendering() -> Rendering {
+    DRAWS.get()
+}
+/// The host has its backend.
+#[cfg(any(feature = "window", feature = "web"))]
+pub(crate) fn set_rendering(rendering: Rendering) {
+    DRAWS.set(rendering);
 }
 
 /// The text in the title bar.
@@ -73,6 +87,11 @@ impl Title {
 pub struct WindowOptions {
     pub(crate) title: Title,
     pub(crate) size: [f32; 2],
+    #[cfg_attr(
+        not(all(any(target_os = "macos", target_os = "linux"), feature = "window")),
+        allow(dead_code, reason = "only windows of a system have a place")
+    )]
+    pub(crate) position: Option<[f32; 2]>,
     pub(crate) min_size: Option<[f32; 2]>,
     pub(crate) max_size: Option<[f32; 2]>,
     pub(crate) is_resizable: bool,
@@ -96,6 +115,7 @@ impl WindowOptions {
         Self {
             title: Title::new(title.into()),
             size: [800., 600.],
+            position: None,
             min_size: None,
             max_size: None,
             is_resizable: true,
@@ -112,6 +132,17 @@ impl WindowOptions {
     /// Width and height at the start.
     pub fn size(mut self, size: [f32; 2]) -> Self {
         self.size = size;
+        self
+    }
+    /// Where the top left corner of the frame is at the start, in logical pixels from the top left
+    /// of the main screen. If no screen is there, or not enough of one, the window moves into the
+    /// nearest one. A place from [`Self::saved_as`] counts more.
+    ///
+    /// Without this, a window on macOS opens in the middle of the screen, or a little below and
+    /// beside another one of the application that is there already. On X11, the window manager
+    /// chooses. Wayland gives no application a say, and it and a browser ignore this.
+    pub fn position(mut self, position: [f32; 2]) -> Self {
+        self.position = Some(position);
         self
     }
     /// The user cannot make the window smaller.
@@ -158,8 +189,8 @@ impl WindowOptions {
         self.saved_as = Some(name.replace(char::is_control, " "));
         self
     }
-    /// Colors of its own for this window, for example a dark window of a light application. The sizes
-    /// stay those of the application.
+    /// Colors of its own for this window, for example a dark window of a light application. The title
+    /// bar follows. The sizes stay those of the application.
     pub fn theme(mut self, theme: Theme) -> Self {
         self.theme = Some(theme);
         self

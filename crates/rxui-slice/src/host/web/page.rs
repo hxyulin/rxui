@@ -214,6 +214,7 @@ impl WebCanvas {
         }
         let wants_gpu = self.rendering == Rendering::Gpu && !self.is_above;
         let (renderer, output) = output(&element, engine, wants_gpu, self.is_above).await?;
+        crate::app::set_rendering(renderer.rendering());
         // Before the first window, which asks for the theme.
         settings::prepare();
         let mut content = Content::new(&root(), [0.; 2], 1.);

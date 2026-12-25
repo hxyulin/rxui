@@ -1,7 +1,7 @@
 //! Windows that open and close while the application runs, for all systems.
 use super::{AppError, Shell, files};
 use crate::{
-    WindowId as ContentId, Windows,
+    ColorScheme, WindowId as ContentId, Windows,
     app::{self, Opening, Stage},
     files::FileRequest,
 };
@@ -128,6 +128,24 @@ pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) ->
 pub(super) fn wake_again(shell: &Shell) {
     if app::has_requests() {
         shell.proxy.send_event(super::Message::Wake).ok();
+    }
+}
+/// Gives the title bar the colors of the content. `shown` is what it has.
+pub(super) fn color_title(
+    window: &crate::Window,
+    native: &winit::window::Window,
+    shown: &mut Option<ColorScheme>,
+) {
+    use winit::window::Theme;
+    let scheme = window.title_scheme();
+    // X11 has no way back to that of the system, but the theme follows it.
+    #[cfg(target_os = "linux")]
+    let scheme = scheme.or_else(|| Some(window.theme().scheme()));
+    if std::mem::replace(shown, scheme) != scheme {
+        native.set_theme(scheme.map(|scheme| match scheme {
+            ColorScheme::Light => Theme::Light,
+            ColorScheme::Dark => Theme::Dark,
+        }));
     }
 }
 /// The part of the options that all systems have.

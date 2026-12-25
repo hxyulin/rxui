@@ -8,6 +8,7 @@ mod look;
 mod presets;
 
 use crate::{
+    ColorScheme,
     scene::Color,
     style::{Shadow, Size},
 };
@@ -16,7 +17,8 @@ pub use generate::ThemeSeed;
 pub(crate) use look::set_system;
 pub use look::{Density, ThemeMode, Themes};
 pub(crate) use look::{
-    follow_system, look, notify, set_density, set_theme_mode, set_themes, sizes, version,
+    chosen_scheme, follow_system, look, notify, set_density, set_theme_mode, set_themes, sizes,
+    version,
 };
 use std::{
     fmt,
@@ -436,6 +438,12 @@ impl Theme {
     /// The number behind a size, in logical pixels.
     pub fn size(&self, size: impl Into<Size>) -> f32 {
         size.into().resolve(&self.0.sizes)
+    }
+    pub(crate) fn scheme(&self) -> ColorScheme {
+        match self.is_dark() {
+            true => ColorScheme::Dark,
+            false => ColorScheme::Light,
+        }
     }
     /// Whether the background is dark.
     pub fn is_dark(&self) -> bool {

@@ -285,6 +285,7 @@ impl Host {
             failure: None,
             proxy: event_loop.create_proxy(),
         };
+        crate::app::set_rendering(shell.renderer.rendering());
         let mut state = State::new(shell, &event_loop)?;
         let proxy = event_loop.create_proxy();
         video::set_maker(state.video_maker(), move || Box::new(waker(proxy.clone())));

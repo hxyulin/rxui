@@ -125,6 +125,13 @@ impl Window {
         self.access = Some(tree);
         update.expect("the first update has the whole tree")
     }
+    /// The window has another title. The next [`Self::accessibility_update`] tells it, also without a
+    /// frame.
+    pub(crate) fn name_accessibility(&mut self, title: &str) {
+        if let Some(tree) = &mut self.access {
+            title.clone_into(&mut tree.title);
+        }
+    }
     /// Forgets the tree, because nobody uses it any more.
     pub fn stop_accessibility(&mut self) {
         self.access = None;

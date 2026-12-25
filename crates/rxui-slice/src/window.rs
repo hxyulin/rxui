@@ -1,5 +1,6 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
+    ColorScheme,
     canvas::Canvas,
     drag::{Above, EdgeScroll},
     each::{Each, Part, PartBind, Pulled, Record, Template, targets},
@@ -308,6 +309,13 @@ impl Window {
         match &self.look.theme {
             Some(own) => own.clone().sized_like(&theirs),
             None => theirs,
+        }
+    }
+    /// What fits the content for a title bar. None means as the system is set.
+    pub(crate) fn title_scheme(&self) -> Option<ColorScheme> {
+        match &self.look.theme {
+            Some(own) => Some(own.scheme()),
+            None => theme::chosen_scheme(),
         }
     }
     /// Shows the current theme, density and fonts.

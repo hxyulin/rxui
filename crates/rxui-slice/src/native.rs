@@ -407,9 +407,11 @@ impl Window {
     pub fn set_shortcuts(&mut self, are_on: bool) {
         self.has_shortcuts = are_on;
     }
-    /// The title, if it changed since the last call.
+    /// The title, if it changed since the last call. Assistive technology gets it too.
     pub(crate) fn take_title(&mut self) -> Option<String> {
-        self.native.new_title.take()
+        let title = self.native.new_title.take()?;
+        self.name_accessibility(&title);
+        Some(title)
     }
     /// The mouse moved while the pointer is locked. The elements get it that also get raw keys.
     pub fn motion(&mut self, event: MotionEvent) {
