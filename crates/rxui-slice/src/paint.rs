@@ -644,7 +644,10 @@ impl Tree {
                 self.write_moved(text, e, spot);
             } else {
                 self.heads[e as usize].flags &= !flag::PAINT;
-                self.write_again(text, e, spot);
+                // It can have left the window in this frame, and its room is no longer its own.
+                if flags & flag::WRITTEN != 0 {
+                    self.write_again(text, e, spot);
+                }
             }
             if self.scene.segments.len() > MOST_SEGMENTS {
                 // All flags are cleared by the full write.
