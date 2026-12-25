@@ -97,8 +97,8 @@ thread_local! {
     static DERIVES: RefCell<Vec<DeriveEntry>> = const { RefCell::new(Vec::new()) };
     static FREE_DERIVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static DERIVING: Cell<bool> = const { Cell::new(false) };
-    /// Derived values that need an entity which was being updated.
-    static LATER: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
+    /// Derived values waiting for an entity update or an outer read to end.
+    static LATER: RefCell<Vec<Retry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[inline]
@@ -530,8 +530,42 @@ pub(crate) fn is_queued(window: u16) -> bool {
 pub(crate) fn has_reactions() -> bool {
     has_changes(REACTIONS)
 }
+struct Retry {
+    follower: Follower,
+    // Ask for one frame immediately. After a blocked attempt, wait for the borrow to end.
+    tried: bool,
+}
+impl Retry {
+    fn ready(&self) -> bool {
+        DERIVES.with_borrow(|d| {
+            let entry = &d[self.follower.element as usize];
+            entry.birth != self.follower.birth
+                || !entry
+                    .node
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .is_some_and(|node| node.busy())
+        })
+    }
+}
+fn defer(element: u32, birth: u32) {
+    LATER.with_borrow_mut(|later| {
+        let follower = Follower {
+            element,
+            birth,
+            binding: 0,
+            window: DERIVED,
+        };
+        if !later.iter().any(|r| r.follower == follower) {
+            later.push(Retry {
+                follower,
+                tried: false,
+            });
+        }
+    });
+}
 fn has_later() -> bool {
-    LATER.with_borrow(|l| !l.is_empty())
+    LATER.with_borrow(|l| l.iter().any(|retry| !retry.tried || retry.ready()))
 }
 /// Moves the queue of a window into `out`, sorted and without duplicates.
 pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
@@ -675,8 +709,17 @@ pub(crate) fn run_derives() {
         return;
     }
     if later {
-        let later = LATER.take();
-        QUEUES.with_borrow_mut(|q| q[DERIVED as usize].get_or_insert_default().extend(later));
+        LATER.with_borrow_mut(|later| {
+            later.retain_mut(|retry| {
+                retry.tried = true;
+                if retry.ready() {
+                    queue_again(retry.follower);
+                    false
+                } else {
+                    true
+                }
+            });
+        });
     }
     struct Done;
     impl Drop for Done {
@@ -710,14 +753,7 @@ pub(crate) fn run_derives() {
         let Some(node) = node else { continue };
         if node.busy() {
             // Only the next settlement can retry. The current one may be inside with().
-            LATER.with_borrow_mut(|l| {
-                l.push(Follower {
-                    element: at,
-                    binding: 0,
-                    window: DERIVED,
-                    birth,
-                })
-            });
+            defer(at, birth);
             continue;
         }
         let count = runs.entry(at).or_default();
@@ -735,13 +771,7 @@ pub(crate) fn run_derives() {
                 continue;
             }
             DERIVES.with_borrow_mut(|d| d[at as usize].is_late = true);
-            let me = Follower {
-                element: at,
-                binding: 0,
-                window: DERIVED,
-                birth,
-            };
-            LATER.with_borrow_mut(|l| l.push(me));
+            defer(at, birth);
         }
     }
 }

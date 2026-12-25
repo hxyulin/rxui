@@ -196,3 +196,6 @@ A nested read during a derived value or list's `with` sees the outer result.
 The next read or settlement after the borrow ends retries the computation.
 RXUI stops a derived node after 100 runs in one settlement and logs its source location.
 Each node has its own limit, so longer chains can finish.
+A busy result requests a frame. If that frame still finds it borrowed, the window can sleep.
+After the outer read ends, `needs_frame` reports the pending retry again.
+A panic consumes that attempt. Another source change can schedule a new one.

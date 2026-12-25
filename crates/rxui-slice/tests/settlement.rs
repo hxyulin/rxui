@@ -54,3 +54,49 @@ fn nested_list_reads_hold_the_published_rows() {
     });
     assert_eq!(rows.with(|r| r.len()), 2);
 }
+
+struct Label(Derived<i32>);
+impl View for Label {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label(&self.0);
+    }
+}
+
+#[test]
+fn a_nested_read_wakes_a_sleeping_window() {
+    let source = Value::new(1);
+    let double = source.derive(|n| n * 2);
+    let mut ui = TestUi::new(Label(double.clone()), [100., 30.]);
+    assert!(!ui.window().needs_frame());
+    double.with(|_| {
+        source.set(2);
+        assert_eq!(double.get(), 2);
+        assert!(ui.window().needs_frame());
+    });
+    assert!(ui.window().needs_frame());
+    ui.frame();
+    assert_eq!(ui.texts(), ["4"]);
+    assert!(!ui.window().needs_frame());
+}
+
+#[test]
+fn a_blocked_or_panicking_retry_does_not_spin() {
+    let source = Value::new(0);
+    let value = source.derive(|n| {
+        assert_eq!(*n % 2, 0);
+        *n
+    });
+    let mut ui = TestUi::new(Label(value.clone()), [100., 30.]);
+    for n in 1..=32 {
+        value.with(|_| {
+            source.set(n);
+            value.get();
+            ui.frame();
+            assert!(!ui.window().needs_frame());
+        });
+        assert!(ui.window().needs_frame());
+        ui.frame();
+        assert!(!ui.window().needs_frame());
+        assert_eq!(ui.texts(), [(n - n % 2).to_string()]);
+    }
+}
