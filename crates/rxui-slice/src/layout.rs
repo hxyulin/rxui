@@ -280,10 +280,10 @@ impl Tree {
     ) -> [f32; 2] {
         let mut padding = sides(&style.padding);
         let exact = Self::exact(style, limit);
-        let words = self.texts[e as usize].as_str();
+        let is_empty = self.texts[e as usize].is_empty();
         let has_icons = style.icons != [0; 2];
         if has_icons {
-            padding[0] += style.icon_room(!words.is_empty()).iter().sum::<f32>();
+            padding[0] += style.icon_room(!is_empty).iter().sum::<f32>();
         }
         let most = match style.size[0].kind {
             Length::SHRINK => limit[0].min(style.max[0]),
@@ -300,7 +300,8 @@ impl Tree {
                 false => Fit::Line,
             };
             self.shaped += 1;
-            let spans = self.texts[e as usize].spans();
+            let words = &self.texts[e as usize];
+            let (words, spans) = (words.as_str(), words.spans());
             content = match spans.is_empty() {
                 true => text.measure(words, &text_style, fit),
                 false => text.measure_rich(&RichText {
@@ -314,7 +315,7 @@ impl Tree {
             content[0] = content[0].min(room);
         }
         if has_icons {
-            let text = if words.is_empty() { 0. } else { content[1] };
+            let text = if is_empty { 0. } else { content[1] };
             // An icon is in the middle of the first line.
             content[1] = text + (style.icon_size - line.min(text)).max(0.);
         }

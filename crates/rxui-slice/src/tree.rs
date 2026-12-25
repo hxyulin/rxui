@@ -780,18 +780,34 @@ impl Tree {
         }
     }
 
-    pub fn set_text(&mut self, e: u32, text: &str) {
-        self.set_rich(e, text, &[]);
-    }
     pub fn set_rich(&mut self, e: u32, text: &str, spans: &[Span]) {
-        let old = &self.texts[e as usize];
-        if old.as_bytes() == text.as_bytes() && old.spans() == spans {
-            return;
+        if spans.is_empty() {
+            self.set_text(e, text);
+        } else {
+            self.set_spans(e, text, spans);
         }
+    }
+    #[cold]
+    #[inline(never)]
+    fn set_spans(&mut self, e: u32, text: &str, spans: &[Span]) {
+        let old = &self.texts[e as usize];
+        if old.as_bytes() != text.as_bytes() || old.spans() != spans {
+            self.replace_text(e, text, Words::with_spans(text, spans));
+        }
+    }
+    /// Sets a text without spans.
+    pub fn set_text(&mut self, e: u32, text: &str) {
+        let old = &self.texts[e as usize];
+        if old.as_bytes() != text.as_bytes() || old.is_rich() {
+            self.replace_text(e, text, Words::new(text));
+        }
+    }
+    #[inline(always)]
+    fn replace_text(&mut self, e: u32, text: &str, words: Words) {
         if self.heads[e as usize].kind == Kind::Input {
             self.move_carets(e, text);
         }
-        self.texts[e as usize] = Words::with_spans(text, spans);
+        self.texts[e as usize] = words;
         self.note(e);
         self.mark_paint(e);
         if self.has(e, flag::STEADY) {

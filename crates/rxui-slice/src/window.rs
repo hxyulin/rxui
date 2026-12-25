@@ -243,8 +243,16 @@ impl Window {
         }
     }
     /// Shows the current theme, density and fonts.
+    #[inline]
     fn update_look(&mut self, text: &mut dyn TextEngine) {
-        let version = theme::version();
+        let (version, fonts) = (theme::version(), text.fonts());
+        if self.look.version != version || self.tree.versions[1] != fonts {
+            self.change_look(version, fonts);
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn change_look(&mut self, version: u32, fonts: u32) {
         if self.look.version != version {
             self.look.version = version;
             let theme = self.theme();
@@ -262,7 +270,7 @@ impl Window {
             }
             self.around.theme.set(theme);
         }
-        let versions = [self.tree.styles.update_sizes(), text.fonts()];
+        let versions = [self.tree.styles.update_sizes(), fonts];
         if versions != self.tree.versions {
             // Nothing was measured before the first frame.
             let is_first = self.tree.versions == [versions[0], NO_FONTS];
@@ -533,7 +541,10 @@ impl Window {
     }
     fn put(&mut self, e: u32, setting: Setting) {
         if let Setting::Text = setting {
-            self.tree.set_rich(e, self.out.as_str(), &self.out.spans);
+            match self.out.spans.is_empty() {
+                true => self.tree.set_text(e, self.out.as_str()),
+                false => self.tree.set_rich(e, self.out.as_str(), &self.out.spans),
+            }
         } else {
             let mut style = *self.tree.named_style(e);
             setting.apply(&mut style);

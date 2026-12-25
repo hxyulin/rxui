@@ -1,6 +1,6 @@
 //! The themes and the density of the application, which all its windows share.
 use super::Theme;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Light or dark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,8 +74,7 @@ impl Choice {
 #[derive(Clone)]
 pub(crate) struct Look {
     pub theme: Theme,
-    /// Differs after each change. The second one only counts changes of sizes.
-    pub version: u32,
+    /// Differs after each change of the sizes.
     pub sizes: u32,
 }
 struct State {
@@ -87,17 +86,18 @@ thread_local! {
         choice: Choice::default(),
         look: Look {
             theme: Theme::dark(),
-            version: 1,
             sizes: 1,
         },
     });
+    /// Counts all changes. Each window reads it in each frame.
+    static VERSION: Cell<u32> = const { Cell::new(1) };
 }
 pub(crate) fn look() -> Look {
     STATE.with_borrow(|s| s.look.clone())
 }
 /// The number that differs after each change of the look.
 pub(crate) fn version() -> u32 {
-    STATE.with_borrow(|s| s.look.version)
+    VERSION.get()
 }
 /// Runs `f` with the sizes, and the number that differs after each change of them.
 pub(crate) fn sizes<R>(f: impl FnOnce(&[f32], u32) -> R) -> R {
@@ -105,7 +105,7 @@ pub(crate) fn sizes<R>(f: impl FnOnce(&[f32], u32) -> R) -> R {
 }
 /// Lets all windows look for a change, such as a new font.
 pub(crate) fn notify() {
-    STATE.with_borrow_mut(|s| s.look.version += 1);
+    VERSION.set(VERSION.get() + 1);
 }
 fn change(f: impl FnOnce(&mut Choice)) {
     // The old themes go last, in case that they are the last clones.
@@ -114,7 +114,7 @@ fn change(f: impl FnOnce(&mut Choice)) {
         let new = s.choice.theme();
         if new != s.look.theme {
             s.look.sizes += u32::from(new.sizes() != s.look.theme.sizes());
-            s.look.version += 1;
+            notify();
             s.look.theme = new;
         }
     });

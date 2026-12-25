@@ -10,7 +10,7 @@ use crate::{
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Length, Look},
     text::{Fit, Glyph, RichText, TextEngine},
-    tree::{Kind, NONE, Room, Tree, flag},
+    tree::{Head, Kind, NONE, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -712,10 +712,7 @@ impl Tree {
         let look = &style.look;
         let size = self.geometry[i].size;
         let raster = spot.raster;
-        let snap = |v: f32| match raster > 0. {
-            true => (v * raster).round() / raster,
-            false => v,
-        };
+        let snap = snap_to(raster);
         let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
             () if !reacts => look.background,
@@ -727,73 +724,19 @@ impl Tree {
             }
             () => look.background,
         };
-        let gradient = match look.changes & (Look::DOWN | Look::RIGHT) {
-            direction if direction != 0 && background == look.background => direction,
-            _ => 0,
-        };
-        let (border, border_color) = match head.flags & flag::FOCUS != 0 && !self.has_links(e) {
-            true => (look.borders[0].max(2.), look.focus_border),
-            false if look.changes & Look::SIDES != 0 => (0., look.border_color),
-            false => (look.borders[0], look.border_color),
-        };
-        let has_border = border > 0. && border_color != Paint::NONE;
-        let has_sides = look.changes & Look::SIDES != 0 && !has_border;
-        let has_shadow =
-            look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
-        if has_shadow || has_sides || has_border || background != Paint::NONE {
-            let [x, y] = spot.at.map(snap);
-            let rect = [
-                x,
-                y,
-                snap(spot.at[0] + size[0]) - x,
-                snap(spot.at[1] + size[1]) - y,
-            ];
-            let most = (rect[2] / 2.).min(rect[3] / 2.);
-            let shape = Instance {
-                rect,
-                shape: look.radii.map(|r| r.min(most).max(0.)),
-                ..Instance::default()
-            };
-            if has_shadow {
-                let by = look.shadow_spread;
-                let [left, top] = [0, 1].map(|a| rect[a] + look.shadow_offset[a] - by);
-                let [width, height] = [2, 3].map(|a| (rect[a] + by * 2.).max(0.));
-                self.scene.data.push(Instance {
-                    rect: [left, top, width, height],
-                    // Square corners stay square.
-                    shape: shape.shape.map(|r| if r > 0. { (r + by).max(0.) } else { 0. }),
-                    color: look.shadow_color,
-                    border: look.shadow / 2.,
-                    space_kind: Instance::pack(spot.space, Shape::Shadow),
-                    ..Instance::default()
-                });
-            }
-            if gradient != 0 {
-                self.scene.data.push(Instance {
-                    color: background,
-                    border_color: look.background_end,
-                    border: if gradient == Look::RIGHT { 1. } else { 0. },
-                    space_kind: Instance::pack(spot.space, Shape::Gradient),
-                    ..shape
-                });
-            }
-            let background = if gradient != 0 { Paint::NONE } else { background };
-            if has_border || background != Paint::NONE {
-                self.scene.data.push(Instance {
-                    color: background,
-                    border_color,
-                    border: if has_border { border } else { 0. },
-                    space_kind: Instance::pack(spot.space, Shape::Box),
-                    ..shape
-                });
-            }
-            if has_sides {
-                push_sides(&mut self.scene.data, look, &shape, spot, snap);
-            }
+        let has_focus = head.flags & flag::FOCUS != 0 && !self.has_links(e);
+        let has_box = background != Paint::NONE
+            || look.borders[0] > 0.
+            || look.shadow_color != Paint::NONE
+            || has_focus
+            || look.changes & Look::SIDES != 0;
+        if has_box
+            && push_box(&mut self.scene.data, look, spot, size, background, has_focus)
+        {
         } else if look.changes != 0
             || look.hover_background != Paint::NONE
             || look.pressed_background != Paint::NONE
-            || self.takes_focus(e)
+            || self.gets_focus_border(e)
         {
             // An element that gets its box later would need a new room, which cuts the draw list.
             self.scene.data.push(Instance::default());
@@ -836,15 +779,54 @@ impl Tree {
             }
             return;
         }
-        let words = &self.texts[i];
-        let layout = &style.layout;
-        let has_icons = layout.icons != [0; 2];
-        if !matches!(head.kind, Kind::Label | Kind::Button)
-            || Words::is_empty(words) && !has_icons
-        {
+        if !matches!(head.kind, Kind::Label | Kind::Button) {
             return;
         }
-        let icons = layout.icon_room(!Words::is_empty(words));
+        let words = &self.texts[i];
+        let is_plain = style.layout.icons == [0; 2]
+            && look.changes & Look::TEXT_SHADOW == 0
+            && !words.is_rich();
+        if !is_plain {
+            self.write_decorated(text, e, spot);
+        } else if !Words::is_empty(words) {
+            self.write_words::<true>(text, e, head, size, spot);
+        }
+    }
+    /// The text of an element with icons, several styles or a shadow.
+    #[cold]
+    #[inline(never)]
+    fn write_decorated(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
+        if self.has_links(e) {
+            // Room for the mark of the link that has the focus.
+            self.scene.data.push(Instance::default());
+        }
+        let i = e as usize;
+        self.write_words::<false>(text, e, self.heads[i], self.geometry[i].size, spot);
+    }
+    /// Appends the text of an element. A plain one skips all code for others, because a frame can
+    /// have thousands of them.
+    #[inline(always)]
+    fn write_words<const PLAIN: bool>(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        head: Head,
+        size: [f32; 2],
+        spot: Spot,
+    ) {
+        let style = self.styles.get(head.style);
+        let (look, layout) = (&style.look, &style.layout);
+        let words = &self.texts[e as usize];
+        let has_icons = !PLAIN && layout.icons != [0; 2];
+        if !PLAIN && Words::is_empty(words) && !has_icons {
+            return;
+        }
+        let raster = spot.raster;
+        let snap = snap_to(raster);
+        let icons = match has_icons {
+            true => layout.icon_room(!Words::is_empty(words)),
+            false => [0.; 2],
+        };
         let room = size[0] - layout.padding[0] - layout.padding[2] - icons[0] - icons[1];
         let room = room.max(0.);
         // Room for rounding in the sum of the text and its padding.
@@ -855,7 +837,7 @@ impl Tree {
             (true, true) => Fit::Wrap(room + SLACK),
             (false, true) => Fit::Ellipsis(room + SLACK),
         };
-        let text_shadow = (look.changes & Look::TEXT_SHADOW != 0).then_some((
+        let text_shadow = (!PLAIN && look.changes & Look::TEXT_SHADOW != 0).then_some((
             look.shadow_color,
             look.shadow_offset,
             [look.shadow, look.shadow_spread],
@@ -869,8 +851,8 @@ impl Tree {
         // A button without an alignment moves all lines of its text together.
         let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
         let mut got = match aligned {
-            _ if words.is_empty() => [0.; 2],
-            _ if !spans.is_empty() => {
+            _ if !PLAIN && words.is_empty() => [0.; 2],
+            _ if !PLAIN && !spans.is_empty() => {
                 let rich = RichText {
                     text: words,
                     spans,
@@ -930,7 +912,7 @@ impl Tree {
             at = [at[0] + icons[0], at[1] + higher.max(0.) / 2.];
         }
         let [x, y] = at.map(snap);
-        if !parts.is_empty() {
+        if !PLAIN && !parts.is_empty() {
             self.write_rich(e, &glyphs, &parts, spot, [x, y]);
         } else {
         self.scene.data.extend(glyphs.iter().map(|g| Instance {
@@ -997,6 +979,91 @@ impl Tree {
             }
         }
         self.scene.data.splice(first..first, shadows);
+    }
+}
+/// Appends the shadow, the fill and the border of an element. Returns whether it has any.
+#[inline(never)]
+fn push_box(
+    data: &mut Vec<Instance>,
+    look: &Look,
+    spot: Spot,
+    size: [f32; 2],
+    background: Paint,
+    has_focus: bool,
+) -> bool {
+    let snap = snap_to(spot.raster);
+    let gradient = match look.changes & (Look::DOWN | Look::RIGHT) {
+        direction if direction != 0 && background == look.background => direction,
+        _ => 0,
+    };
+    let (border, border_color) = match has_focus {
+        true => (look.borders[0].max(2.), look.focus_border),
+        false if look.changes & Look::SIDES != 0 => (0., look.border_color),
+        false => (look.borders[0], look.border_color),
+    };
+    let has_border = border > 0. && border_color != Paint::NONE;
+    let has_sides = look.changes & Look::SIDES != 0 && !has_border;
+    let has_shadow =
+        look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
+    if !(has_shadow || has_sides || has_border || background != Paint::NONE) {
+        return false;
+    }
+    let [x, y] = spot.at.map(snap);
+    let rect = [
+        x,
+        y,
+        snap(spot.at[0] + size[0]) - x,
+        snap(spot.at[1] + size[1]) - y,
+    ];
+    let most = (rect[2] / 2.).min(rect[3] / 2.);
+    let shape = Instance {
+        rect,
+        shape: look.radii.map(|r| r.min(most).max(0.)),
+        ..Instance::default()
+    };
+    if has_shadow {
+        let by = look.shadow_spread;
+        let [left, top] = [0, 1].map(|a| rect[a] + look.shadow_offset[a] - by);
+        let [width, height] = [2, 3].map(|a| (rect[a] + by * 2.).max(0.));
+        data.push(Instance {
+            rect: [left, top, width, height],
+            // Square corners stay square.
+            shape: shape.shape.map(|r| if r > 0. { (r + by).max(0.) } else { 0. }),
+            color: look.shadow_color,
+            border: look.shadow / 2.,
+            space_kind: Instance::pack(spot.space, Shape::Shadow),
+            ..Instance::default()
+        });
+    }
+    if gradient != 0 {
+        data.push(Instance {
+            color: background,
+            border_color: look.background_end,
+            border: if gradient == Look::RIGHT { 1. } else { 0. },
+            space_kind: Instance::pack(spot.space, Shape::Gradient),
+            ..shape
+        });
+    }
+    let background = if gradient != 0 { Paint::NONE } else { background };
+    if has_border || background != Paint::NONE {
+        data.push(Instance {
+            color: background,
+            border_color,
+            border: if has_border { border } else { 0. },
+            space_kind: Instance::pack(spot.space, Shape::Box),
+            ..shape
+        });
+    }
+    if has_sides {
+        push_sides(data, look, &shape, spot, snap);
+    }
+    true
+}
+/// Puts a place on a whole pixel.
+fn snap_to(raster: f32) -> impl Fn(f32) -> f32 + Copy {
+    move |v| match raster > 0. {
+        true => (v * raster).round() / raster,
+        false => v,
     }
 }
 /// Adds a thin box for each side with a border. It ends where a round corner starts.

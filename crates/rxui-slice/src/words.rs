@@ -5,7 +5,7 @@ use std::fmt::{self, Write};
 const INLINE: usize = 22;
 
 /// Text of an element. Up to 22 bytes are inside, longer text is on the heap.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Words {
     Inline(u8, [u8; INLINE]),
     Heap(Box<str>),
@@ -16,6 +16,20 @@ pub enum Words {
 pub struct Rich {
     text: Box<str>,
     spans: Box<[Span]>,
+}
+impl Clone for Words {
+    // Lists copy short texts often, so that is inlined.
+    #[inline]
+    fn clone(&self) -> Self {
+        #[cold]
+        fn from_heap(words: &Words) -> Words {
+            Words::with_spans(words.as_str(), words.spans())
+        }
+        match self {
+            Self::Inline(len, bytes) => Self::Inline(*len, *bytes),
+            _ => from_heap(self),
+        }
+    }
 }
 impl Words {
     pub const EMPTY: Self = Self::Inline(0, [0; INLINE]);
@@ -28,12 +42,14 @@ impl Words {
         Self::Inline(text.len() as u8, bytes)
     }
     /// A text with several styles, or a usual one without spans.
+    #[inline]
     pub fn with_spans(text: &str, spans: &[Span]) -> Self {
-        if spans.is_empty() {
-            return Self::new(text);
+        #[cold]
+        fn rich(text: &str, spans: &[Span]) -> Words {
+            let (text, spans) = (text.into(), spans.into());
+            Words::Rich(Box::new(Rich { text, spans }))
         }
-        let (text, spans) = (text.into(), spans.into());
-        Self::Rich(Box::new(Rich { text, spans }))
+        if spans.is_empty() { Self::new(text) } else { rich(text, spans) }
     }
     #[inline]
     pub fn spans(&self) -> &[Span] {
@@ -41,6 +57,10 @@ impl Words {
             Self::Rich(rich) => &rich.spans,
             _ => &[],
         }
+    }
+    #[inline]
+    pub const fn is_rich(&self) -> bool {
+        matches!(self, Self::Rich(_))
     }
     pub fn as_bytes(&self) -> &[u8] {
         match self {

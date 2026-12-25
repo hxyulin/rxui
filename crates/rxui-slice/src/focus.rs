@@ -173,11 +173,13 @@ impl Tree {
     }
     /// Whether an element can get the focus while it is not disabled.
     pub(crate) fn takes_focus(&self, e: u32) -> bool {
+        self.gets_focus_border(e)
+            || self.has_links(e) && self.style(e).look.focusable & Look::TAKES_FOCUS == 0
+    }
+    /// Whether an element shows the focus with its border. A text with links shows it at them.
+    pub(crate) fn gets_focus_border(&self, e: u32) -> bool {
         match self.style(e).look.focusable & Look::TAKES_FOCUS {
-            0 => match self.heads[e as usize].kind {
-                Kind::Button | Kind::Input => true,
-                _ => self.has_links(e),
-            },
+            0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
             1 => true,
             _ => false,
         }
