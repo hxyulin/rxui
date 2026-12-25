@@ -13,6 +13,7 @@ use crate::{
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
+    select::TextSelection,
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
@@ -90,6 +91,7 @@ pub struct Window {
     /// The user pressed a key after the last press of a button.
     pub(crate) used_key: bool,
     pub(crate) tooltip: Tooltip,
+    pub(crate) text_selection: Option<TextSelection>,
     /// Another element can handle commands now, and something shows which are enabled.
     pub(crate) commands_differ: bool,
     /// The list and the row that assistive technology used last. The row stays.
@@ -172,6 +174,7 @@ impl Window {
             modifiers: Modifiers::default(),
             used_key: false,
             tooltip: Tooltip::default(),
+            text_selection: None,
             commands_differ: false,
             kept_row: None,
             #[cfg(feature = "accessibility")]
@@ -252,6 +255,7 @@ impl Window {
             || !self.reveals.is_empty()
             || self.tooltip.is_due(self.time)
             || self.commands_differ
+            || self.has_new_selection()
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
@@ -310,6 +314,7 @@ impl Window {
         if scene.moved || scene.table.is_stale || !scene.queue.is_empty() {
             self.update_hover();
         }
+        self.update_text_selection(text);
         self.tree.prepare_inputs(text);
         self.tree.paint(text);
         self.tree.draws(&mut self.draws);

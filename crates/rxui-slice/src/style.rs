@@ -150,6 +150,8 @@ impl Look {
     pub const CURSOR: u32 = 8;
     /// A press on it leaves the focus where it is.
     pub const KEEPS_FOCUS: u32 = 64;
+    /// The user can select the texts inside.
+    pub const SELECTABLE: u32 = 128;
     /// The numbers in [`Self::focusable`] that are not a flag.
     pub const TAKES_FOCUS: u32 = 3;
     /// Whether the element and its content get no input.

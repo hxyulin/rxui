@@ -412,4 +412,4 @@ impl TextEngine for Engine {
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -896,6 +896,17 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         look.focusable = look.focusable & !Look::NO_POINTER | if on { 0 } else { Look::NO_POINTER };
         self
     }
+    /// Lets the user select and copy this text, or the texts of all labels inside of a container.
+    ///
+    /// Buttons and inputs inside keep their own use of the pointer. A window has one selection, which
+    /// ends with a press elsewhere, or when a label at one of its ends goes or gets another text. In a
+    /// [`Ui::list`], only rows near the visible area can be part of it.
+    ///
+    /// A drag that selects something is no click for the elements around.
+    pub fn selectable(mut self) -> Self {
+        self.node().style.look.focusable |= Look::SELECTABLE;
+        self
+    }
     /// The shape of the pointer above the element, unless something inside has its own. While an
     /// element has captured the pointer, its shape counts.
     pub fn cursor(mut self, cursor: Cursor) -> Self {

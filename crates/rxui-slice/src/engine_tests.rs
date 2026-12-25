@@ -5,7 +5,7 @@ const SOURCE_SANS: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSan
 const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic.ttf");
 const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");
 
-fn engine() -> Engine {
+pub(crate) fn engine() -> Engine {
     let mut engine = Engine::new();
     for font in [SOURCE_SANS, ARABIC, COLOR] {
         engine.load_font(font.to_vec()).unwrap();

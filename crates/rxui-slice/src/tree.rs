@@ -308,6 +308,8 @@ pub(crate) struct Tree {
     pub hooks: Vec<(u16, Rc<dyn Fn()>)>,
     /// From back to front.
     pub popups: Vec<Popup>,
+    /// The labels with selected text.
+    pub selected: rustc_hash::FxHashMap<u32, std::ops::Range<usize>>,
     /// What holds a popup that is open but does not show, because it is disabled.
     pub blocked: Vec<Blocked>,
     /// What had the focus before a popup that closed, and the elements around it.
@@ -354,6 +356,7 @@ impl Tree {
             scene: Scene::default(),
             hooks: Vec::new(),
             popups: Vec::new(),
+            selected: Default::default(),
             blocked: Vec::new(),
             focus_back: None,
             access: Changes::default(),

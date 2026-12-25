@@ -332,6 +332,7 @@ impl Tree {
             head.kind,
             Kind::Label | Kind::Button | Kind::Input | Kind::Dialog
         ) || head.kind.scrolls()
+            || look.focusable & Look::SELECTABLE != 0
             || look.background != Paint::NONE
             || look.hover_background != Paint::NONE
             || (self.extra(e)).is_some_and(|x| x.listeners.iter().any(|l| !l.on.ignores_pointer()))
@@ -610,11 +611,16 @@ impl Window {
             }
             match self.tree.style(e).look.focusable >> Look::CURSOR {
                 0 if self.tree.heads[e as usize].kind == Kind::Input => Some(Cursor::Text),
+                0 if self.shows_text_cursor((e, birth), &path) => Some(Cursor::Text),
                 0 => None,
                 number => Some(Cursor::of(number - 1)),
             }
         });
         found.next().unwrap_or_default()
+    }
+    fn shows_text_cursor(&self, e: Named, path: &[Named]) -> bool {
+        self.tree.heads[e.0 as usize].kind == Kind::Label
+            && self.tree.selectable_around(path).is_some()
     }
     /// Finds the hovered elements again, and tells them.
     pub(crate) fn update_hover(&mut self) {
@@ -648,6 +654,7 @@ impl Window {
         self.dispatch(&path, On::Move, &state);
         if !state.prevented.get() {
             self.drag_selection(position);
+            self.drag_text(position);
         }
     }
     /// The pointer left the window.
@@ -702,8 +709,14 @@ impl Window {
             }
             return;
         }
+        if button == PointerButton::Primary && (state.prevented.get() || self.has_captured()) {
+            self.end_text_selection();
+        }
         if button == PointerButton::Primary && !state.prevented.get() {
             self.focus_by_pointer(&path);
+            if !self.has_captured() {
+                self.press_text(&path, position);
+            }
             if let Some(e) = self.focused() {
                 self.press_input(e, position);
             }
@@ -733,6 +746,10 @@ impl Window {
         for &e in &pressed {
             self.tree.set_flag(e, flag::PRESSED, false);
         }
+        let was_moved = (0..2).any(|a| (position[a] - self.pointer.pressed_at[a]).abs() > 4.);
+        if self.drop_text() && was_moved {
+            return;
+        }
         // A click belongs to the elements that contain both ends of it.
         let hovered = &self.pointer.hovered;
         let common = pressed.iter().position(|e| hovered.contains(e));
@@ -754,6 +771,10 @@ impl Window {
         self.pointer.captured.take()
     }
     /// Whether an element captured the pointer. A finger then does not scroll.
+    fn has_captured(&self) -> bool {
+        self.pointer.captured.is_some()
+    }
+    /// The same for the page.
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     pub(crate) fn is_captured(&self) -> bool {
         self.pointer.captured.is_some()
@@ -768,6 +789,7 @@ impl Window {
         }
         if button == PointerButton::Primary {
             self.pointer.selecting = None;
+            self.drop_text();
         }
         let captured = self.release_capture(button);
         let held = &mut self.pointer.held;

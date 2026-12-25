@@ -34,6 +34,7 @@ mod page;
 mod popups;
 mod random;
 mod reactions;
+mod select;
 mod setup;
 mod spaces;
 mod tasks;

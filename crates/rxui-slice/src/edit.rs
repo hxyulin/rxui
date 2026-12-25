@@ -20,7 +20,7 @@ use crate::{
 use std::{borrow::Cow, ops::Range, rc::Rc, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
-const SELECTION: Paint = Paint::rgba(64, 110, 190, 160);
+pub(crate) const SELECTION: Paint = Paint::rgba(64, 110, 190, 160);
 const PLACEHOLDER: Paint = Paint::rgba(150, 150, 158, 255);
 /// The caret is visible and hidden for this long.
 const BLINK: Duration = Duration::from_millis(530);
@@ -1035,6 +1035,8 @@ impl Window {
             'a' => self.go_to(e, 0, text.len()),
             // The key does not go on, or it would copy something else.
             'c' | 'x' if is_password => {}
+            // Text of a label is selected instead.
+            'c' if selection.is_empty() && !self.tree.selected.is_empty() => return false,
             'c' | 'x' => {
                 if !selection.is_empty() {
                     let has_copy = self.clipboard.write(&text[selection.clone()]);

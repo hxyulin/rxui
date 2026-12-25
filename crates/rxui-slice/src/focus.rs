@@ -515,7 +515,7 @@ impl Window {
     /// 3. What the key means to a button or an input with the focus. If it means something, the
     ///    key ends here.
     /// 4. `on_key` of the elements around it, from the inside outwards.
-    /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, Enter for the default
+    /// 5. Copying selected text of labels, Up and Down in an input, Tab, Escape for popups and dialogs, Enter for the default
     ///    button of a dialog, and the key for a context menu.
     ///
     /// `cx.prevent_default()` ends this after the current step.
@@ -559,6 +559,8 @@ impl Window {
             Key::Enter if modifiers == Modifiers::default() => {
                 self.press_default_button(event.repeat)
             }
+            Key::Char('c') if modifiers == key.with_command().modifiers => self.copy_text(),
+            Key::Char('a') if modifiers == key.with_command().modifiers => self.select_all_text(),
             Key::Menu => self.open_context_menu(&path, None),
             Key::F(10) if modifiers == Key::F(10).with_shift().modifiers => {
                 self.open_context_menu(&path, None)
