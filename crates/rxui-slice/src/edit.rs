@@ -245,7 +245,7 @@ impl Tree {
                     false => (end - room).min(0.) * Align::share(layout.align),
                 };
                 if std::mem::replace(&mut input.scroll, scroll) != scroll {
-                    self.scene.spaces_changed = true;
+                    self.queue_spaces(e);
                 }
             }
             self.texts[i] = words;
@@ -258,7 +258,7 @@ impl Tree {
         let input = extra.input.as_deref().expect("an input has a state");
         let style = self.style(e);
         let (layout, color) = (style.layout, style.look.color);
-        let raster = self.scene.scale_factor * self.scene.spaces[space as usize].scale;
+        let raster = self.scene.scale_factor * self.scene.table.spaces[space as usize].scale;
         let (shown, caret, composed) = input.shown(self.texts[e as usize].as_str());
         let bar = |from: f32, to: f32, y: f32, height: f32, color| Instance {
             rect: [from.min(to), y, (to - from).abs(), height],
@@ -372,7 +372,12 @@ impl Window {
         let e = self.focused()?;
         let extra = self.tree.extra(e)?;
         let caret = extra.input.as_ref()?.caret_box.rect;
-        let space = self.tree.scene.spaces.get(extra.content_space as usize)?;
+        let space = self
+            .tree
+            .scene
+            .table
+            .spaces
+            .get(extra.content_space as usize)?;
         let [x, y] = [0, 1].map(|a| space.offset[a] + caret[a] * space.scale);
         Some([x, y, caret[2] * space.scale, caret[3] * space.scale])
     }
@@ -601,7 +606,12 @@ impl Window {
     fn input_position(&self, e: u32, at: [f32; 2]) -> Option<usize> {
         let extra = self.tree.extra(e)?;
         let input = extra.input.as_deref().filter(|i| i.composition.is_none())?;
-        let space = self.tree.scene.spaces.get(extra.content_space as usize)?;
+        let space = self
+            .tree
+            .scene
+            .table
+            .spaces
+            .get(extra.content_space as usize)?;
         let position = input.position((at[0] - space.offset[0]) / space.scale);
         let text = self.tree.texts[e as usize].as_str();
         // The places can be those of a longer text until the next frame.

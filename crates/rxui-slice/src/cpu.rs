@@ -21,7 +21,7 @@ mod video;
 
 use crate::{
     scene::{Backend, Counts, Frame, GlyphTexture, GlyphUpload, Nv12, VideoId},
-    valid::{frame_is_valid, glyphs_are_valid, picture_is_valid},
+    valid::{changed_spaces, frame_is_valid, glyphs_are_valid, picture_is_valid},
 };
 pub use area::Area;
 use light::Light;
@@ -184,7 +184,7 @@ impl Cpu {
         Ok(Counts {
             instances,
             bytes: u64::from(instances) * size_of::<crate::scene::Instance>() as u64
-                + frame.spaces.map_or(0, |s| size_of_val(s) as u64)
+                + (changed_spaces(frame) * size_of::<crate::scene::Space>()) as u64
                 + frame.colors.map_or(0, |c| size_of_val(c) as u64),
             draws: scene.items.len() as u32,
         })

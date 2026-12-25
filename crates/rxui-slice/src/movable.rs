@@ -309,6 +309,7 @@ impl Tree {
         }
         const SCENE: u16 = flag::WRITTEN | flag::PAINT | flag::MOVED;
         self.heads[i].flags &= !SCENE;
+        self.heads[i].spaces = 0;
         if left.window != self.window {
             // The other window does not see it any more.
             self.heads[i].flags &= !(flag::HOVER | flag::PRESSED);
@@ -334,7 +335,7 @@ impl Tree {
     fn take_back(&mut self, left: Left) {
         self.scene.take_back(left.rooms);
         for space in left.spaces {
-            self.scene.free_space(space);
+            self.scene.table.free_space(space);
         }
         let (holder, birth) = left.holder;
         if holder != NONE && self.is_live(holder, birth) && self.is_here(holder) {
@@ -434,6 +435,7 @@ impl Scene {
     /// Forgets elements that are not in the window.
     fn forget(&mut self, is_here: impl Fn(u32) -> bool) {
         self.queue.retain(|e| is_here(*e));
+        self.table.forget(&is_here);
         self.blinking = self.blinking.filter(|e| is_here(*e));
         self.grown.retain(|e| is_here(*e));
         self.forget_videos(is_here);

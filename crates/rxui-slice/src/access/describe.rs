@@ -146,7 +146,7 @@ impl Window {
             }
         }
         if kind == Kind::List {
-            let count = self.tree.extra(e).map_or(0, |x| x.rows[1] as usize);
+            let count = self.tree.extra(e).map_or(0, |x| x.rows as usize);
             node.set_size_of_set(count);
             if role == Native::Table {
                 node.set_row_count(count);

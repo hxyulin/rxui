@@ -150,6 +150,8 @@ pub(crate) struct Head {
     pub extra: u32,
     pub flags: u16,
     pub kind: Kind,
+    /// See [`crate::spaces::space_flag`].
+    pub spaces: u8,
 }
 /// Marks [`Head::extra`] of the first level of elements of a row.
 const ROW: u32 = 1 << 31;
@@ -246,8 +248,8 @@ pub(crate) struct Extra {
     pub content_space: u32,
     pub scroll: [f32; 2],
     pub content_size: [f32; 2],
-    /// First shown row and number of all rows of a virtual list.
-    pub rows: [u32; 2],
+    /// Number of all rows of a virtual list.
+    pub rows: u32,
 }
 impl Extra {
     const EMPTY: Self = Self {
@@ -262,7 +264,7 @@ impl Extra {
         content_space: NONE,
         scroll: [0.; 2],
         content_size: [0.; 2],
-        rows: [0; 2],
+        rows: 0,
     };
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
         self.references.iter().flat_map(|r| &r.0)
@@ -413,6 +415,7 @@ impl Tree {
             extra: NONE,
             flags: flag::FRESH,
             kind,
+            spaces: 0,
         };
         self.geometry[i] = NO_GEOMETRY;
         self.texts[i] = text;
@@ -509,8 +512,8 @@ impl Tree {
         if head.extra & ROW == 0 {
             let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
             self.free_extras.push(head.extra);
-            self.scene.free_space(extra.group_space);
-            self.scene.free_space(extra.content_space);
+            self.scene.table.free_space(extra.group_space);
+            self.scene.table.free_space(extra.content_space);
             for reference in extra.references() {
                 reference.leave(self.window, (e, head.birth));
             }
@@ -732,6 +735,15 @@ impl Tree {
             *flags |= flag::PAINT;
         }
     }
+    /// Marks an element that has another place.
+    #[inline]
+    pub fn mark_placed(&mut self, e: u32) {
+        self.mark_moved(e);
+        self.scene.moved = true;
+        if self.may_have_spaces(e) {
+            self.queue_spaces(e);
+        }
+    }
     pub fn mark_moved(&mut self, e: u32) {
         let flags = &mut self.heads[e as usize].flags;
         if *flags & flag::FRESH == 0 {
@@ -782,13 +794,18 @@ impl Tree {
             self.mark_layout_with_parent(e);
             self.mark_paint(e);
             self.touch_input(e, true);
+            if self.heads[e as usize].kind.has_space() {
+                // The padding of an input and the size of a canvas count there.
+                self.queue_spaces(e);
+            }
         }
         if before.look != style.look {
             let (a, b) = (&before.look, &style.look);
             if a.grouped != b.grouped || a.clip != b.clip {
+                self.loosen_spaces(e);
                 self.update_spaces_of(e);
             } else if (a.shown_opacity(), a.translate) != (b.shown_opacity(), b.translate) {
-                self.scene.spaces_changed = true;
+                self.queue_spaces(e);
                 let same = crate::style::Look {
                     opacity: a.opacity,
                     disabled: a.disabled,
@@ -809,6 +826,7 @@ const UNUSED: Head = Head {
     extra: NONE,
     flags: 0,
     kind: Kind::Group,
+    spaces: 0,
 };
 const NO_GEOMETRY: Geometry = Geometry {
     place: [0.; 2],

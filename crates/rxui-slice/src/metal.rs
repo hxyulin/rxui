@@ -13,8 +13,11 @@ mod glyphs;
 mod offscreen;
 mod video;
 
-use crate::scene::{
-    Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
+use crate::{
+    scene::{
+        Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
+    },
+    valid::{spaces_are_valid, tables_are_complete},
 };
 use buffer::SharedBuffer;
 use glyphs::Glyphs;
@@ -46,6 +49,7 @@ const BUFFERS: usize = 3;
 /// Offsets of tables need this alignment on some Macs.
 const TABLE_ALIGNMENT: usize = 256;
 const INSTANCE: usize = size_of::<Instance>();
+const SPACE: usize = size_of::<Space>();
 
 /// Why the Metal backend could not draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,8 +136,10 @@ struct Slot {
     missed: Vec<Range<u32>>,
     /// Colors, then spaces.
     tables: Option<SharedBuffer>,
-    /// The version of the tables in `tables`.
+    /// The version of the colors in `tables`.
     version: u64,
+    /// Ranges of spaces that differ from those of the last frame.
+    missed_spaces: Vec<Range<u32>>,
     /// The last frame that uses these buffers, or zero.
     frame: u64,
 }
@@ -148,7 +154,6 @@ pub struct MetalScene {
     valid: bool,
     /// Instances of the last frame.
     instances: u32,
-    spaces: Vec<Space>,
     colors: Vec<[f32; 4]>,
     version: u64,
 }
@@ -369,7 +374,7 @@ impl Metal {
         check_target(&self.device, frame, &target)?;
         check_frame(frame)?;
         if !scene.valid {
-            if frame.spaces.is_none() || frame.colors.is_none() {
+            if !tables_are_complete(frame) {
                 return Err(MetalError::IncompleteFrame);
             }
             // Running frames keep the old buffers and textures alive.
@@ -468,36 +473,52 @@ impl Metal {
         frame: &Frame<'_>,
         counts: &mut Counts,
     ) -> Result<(), MetalError> {
-        if let Some(spaces) = frame.spaces {
-            scene.spaces.clear();
-            scene.spaces.extend_from_slice(spaces);
-        }
         if let Some(colors) = frame.colors {
             scene.colors.clear();
             scene.colors.extend_from_slice(colors);
-        }
-        if frame.spaces.is_some() || frame.colors.is_some() {
             scene.version += 1;
         }
-        let slot = &mut scene.slots[next];
-        if slot.tables.is_some() && slot.version == scene.version {
-            return Ok(());
-        }
         let colors: &[u8] = bytemuck::cast_slice(&scene.colors);
-        let spaces: &[u8] = bytemuck::cast_slice(&scene.spaces);
+        let spaces: &[u8] = bytemuck::cast_slice(frame.spaces);
         let start = colors.len().next_multiple_of(TABLE_ALIGNMENT);
+        let slot = &mut scene.slots[next];
+        let mut is_known = slot.version == scene.version;
         // Shaders read no table without entries, but Metal wants a valid offset.
-        let needed = start + spaces.len().max(size_of::<Space>());
-        if slot.tables.as_ref().is_none_or(|b| b.len() < needed) {
-            slot.tables = Some(SharedBuffer::new(&self.device, needed)?);
+        let needed = start + spaces.len().max(SPACE);
+        let size = slot.tables.as_ref().map_or(0, SharedBuffer::len);
+        if size < needed {
+            // Room for half as much again, as for the instances.
+            let room = (size / 2 * 3).next_multiple_of(TABLE_ALIGNMENT);
+            slot.tables = Some(SharedBuffer::new(&self.device, needed.max(room))?);
+            is_known = false;
         }
         let buffer = slot.tables.as_mut().expect("created above");
         // SAFETY: As in `write_instances`.
         let to = unsafe { buffer.bytes_mut() };
-        to[..colors.len()].copy_from_slice(colors);
-        to[start..start + spaces.len()].copy_from_slice(spaces);
+        if is_known {
+            slot.missed_spaces.extend_from_slice(frame.changed_spaces);
+            without(&mut slot.missed_spaces, &[], &mut self.ranges);
+            for range in self.ranges.drain(..) {
+                // The table can have become shorter.
+                let end = range.end as usize * SPACE;
+                let range = range.start as usize * SPACE..end.min(spaces.len());
+                if !range.is_empty() {
+                    counts.bytes += range.len() as u64;
+                    to[start..][range.clone()].copy_from_slice(&spaces[range]);
+                }
+            }
+        } else {
+            to[..colors.len()].copy_from_slice(colors);
+            to[start..start + spaces.len()].copy_from_slice(spaces);
+            counts.bytes += (colors.len() + spaces.len()) as u64;
+        }
         slot.version = scene.version;
-        counts.bytes += (colors.len() + spaces.len()) as u64;
+        slot.missed_spaces.clear();
+        for (index, slot) in scene.slots.iter_mut().enumerate() {
+            if index != next && slot.tables.is_some() {
+                slot.missed_spaces.extend_from_slice(frame.changed_spaces);
+            }
+        }
         Ok(())
     }
     fn write_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
@@ -561,7 +582,7 @@ impl Metal {
             size: frame.size.map(|v| v as f32),
             scale: frame.scale_factor,
             texture: self.glyph_size.max(1) as f32,
-            spaces: scene.spaces.len() as u32,
+            spaces: frame.spaces.len() as u32,
             colors: scene.colors.len() as u32,
             instances: (instances.len() / INSTANCE) as u32,
             padding: 0,
@@ -765,7 +786,7 @@ fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
     });
-    (writes && draws)
+    (writes && draws && spaces_are_valid(frame))
         .then_some(())
         .ok_or(MetalError::InvalidFrame)
 }

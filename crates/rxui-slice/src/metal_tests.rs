@@ -45,7 +45,8 @@ fn a_frame_cannot_reach_outside_of_its_buffers() {
             instances: 4,
             writes,
             data,
-            spaces: None,
+            spaces: &[],
+            changed_spaces: &[],
             colors: None,
             draws,
         }

@@ -758,7 +758,7 @@ fn a_lost_frame_can_be_written_again() {
     t.window.invalidate_scene();
     t.window.frame(&mut t.engine);
     let frame = t.window.scene();
-    assert!(frame.spaces.is_some() && frame.colors.is_some());
+    assert!(crate::valid::tables_are_complete(&frame));
     t.screen.draw(&frame);
     assert_eq!(t.screen.shown(), before);
 }

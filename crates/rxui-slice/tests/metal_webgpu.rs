@@ -1,6 +1,10 @@
 //! Draws the same frames with all backends and with RXUI 0.2, without a window.
 //!
 //! Set `RXUI_SLICE_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "a frame has a list of changed ranges"
+)]
 #![cfg(feature = "wgpu")]
 
 use rxui_draw::{
@@ -328,7 +332,7 @@ impl Scene {
         f(&Frame {
             writes: &writes,
             data: &self.instances,
-            spaces: Some(&self.spaces),
+            changed_spaces: &[0..self.spaces.len() as u32],
             colors: Some(&self.colors),
             draws: &self.draws(),
             ..self.unchanged()
@@ -343,7 +347,8 @@ impl Scene {
             instances: self.instances.len() as u32,
             writes: &[],
             data: &[],
-            spaces: None,
+            spaces: &self.spaces,
+            changed_spaces: &[],
             colors: None,
             draws: &[],
         }
@@ -671,6 +676,59 @@ fn a_change_outside_of_a_smaller_scene_is_left_out() {
     }
 }
 
+/// Frames send only the spaces that differ, and the table grows. A buffer can lack the changes of
+/// several frames, and a table in a texture has 256 spaces in a row.
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn changed_spaces_reach_every_buffer() {
+    let size = [320, 320];
+    let at = |i: usize, step: usize| {
+        let place = [(i % 32 * 10) as f32, (i / 32 * 10 + step % 3) as f32];
+        space(place, 1., 1. - (step % 4) as f32 / 8., EVERYWHERE)
+    };
+    let boxes = |count: usize| {
+        let color = Paint::rgba(90, 200, 40, 255);
+        (0..count).map(move |i| boxed([1., 1., 7., 7.], 1., color, i as u32))
+    };
+    for (name, mut screen) in screens(size) {
+        let mut scene = Scene::new(size, 1.);
+        scene.spaces = (0..300).map(|i| at(i, 0)).collect();
+        scene.instances = boxes(300).collect();
+        scene.draw(&mut *screen);
+        for step in 1..12 {
+            // Near each other, far from each other, and across the end of a row.
+            let mut changed = vec![step as u32..step as u32 + 2, 254..258];
+            if step % 3 == 0 {
+                changed = vec![7..8];
+            }
+            let old = scene.spaces.len();
+            if step % 4 == 0 {
+                let count = old + 200;
+                scene.spaces.extend((old..count).map(|i| at(i, step)));
+                scene.instances = boxes(count).collect();
+                changed.push(old as u32..count as u32);
+            }
+            for i in changed.iter().flat_map(|r| r.clone()) {
+                scene.spaces[i as usize] = at(i as usize, step);
+            }
+            let writes = [Write {
+                at: old as u32,
+                data: 0..(scene.spaces.len() - old) as u32,
+            }];
+            screen.draw(&Frame {
+                writes: &writes,
+                data: &scene.instances[old..],
+                changed_spaces: &changed,
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+            let mut full = new_screen(name, size);
+            scene.draw(&mut *full);
+            assert!(screen.read() == full.read(), "{name}, step {step}");
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn glyphs_survive_a_larger_texture() {
@@ -697,7 +755,7 @@ fn glyphs_survive_a_larger_texture() {
             screen.draw(&Frame {
                 writes: &writes,
                 data: &scene.instances[old as usize..],
-                spaces: initial.then_some(&scene.spaces),
+                changed_spaces: if initial { &[0..1] } else { &[] },
                 colors: initial.then_some(&scene.colors),
                 draws: &scene.draws(),
                 ..scene.unchanged()
@@ -868,7 +926,7 @@ fn spaces_move_scale_fade_and_clip() {
         for step in 0..5 {
             scene.spaces[1].offset[1] = 10. + step as f32;
             let counts = screen.draw(&Frame {
-                spaces: Some(&scene.spaces),
+                changed_spaces: &[1..2],
                 draws: &scene.draws(),
                 ..scene.unchanged()
             });

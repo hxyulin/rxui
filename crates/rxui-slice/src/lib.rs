@@ -7,6 +7,13 @@
 //! A [`Window`] holds the elements of one window. Its content is a [`View`], which creates its
 //! elements once in [`View::build`]. After that, a [`Value`] updates the properties that follow
 //! it.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::single_range_in_vec_init,
+        reason = "a frame has a list of changed ranges"
+    )
+)]
 // The controls of the examples name this crate as an application does.
 #[cfg(test)]
 extern crate self as rxui_slice;
@@ -42,6 +49,7 @@ mod selection;
 mod send;
 mod series;
 mod source;
+mod spaces;
 mod style;
 mod test_ui;
 #[cfg(test)]

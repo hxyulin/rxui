@@ -32,6 +32,7 @@ mod page;
 mod popups;
 mod random;
 mod reactions;
+mod spaces;
 mod traps;
 mod updates;
 mod variants;
@@ -44,6 +45,13 @@ pub(crate) struct Screen {
     colors: Vec<[f32; 4]>,
     draws: Vec<Draw>,
 }
+/// Garbage in a table that grows.
+const UNKNOWN: Space = Space {
+    offset: [999.; 2],
+    scale: 9.,
+    opacity: 9.,
+    clip: [0.; 4],
+};
 /// The kind of the first video in [`Shown`].
 pub(crate) const VIDEO: u32 = 1000;
 /// Something visible, in logical pixels of the window.
@@ -78,9 +86,15 @@ impl Screen {
         for pair in ranges.windows(2) {
             assert!(pair[0].end <= pair[1].start, "writes overlap: {pair:?}");
         }
-        if let Some(spaces) = frame.spaces {
-            self.spaces = spaces.to_vec();
+        let mut end = 0;
+        self.spaces.resize(frame.spaces.len(), UNKNOWN);
+        for range in frame.changed_spaces {
+            assert!(end <= range.start && !range.is_empty(), "{range:?}");
+            end = range.end;
+            let range = range.start as usize..range.end as usize;
+            self.spaces[range.clone()].copy_from_slice(&frame.spaces[range]);
         }
+        assert_eq!(self.spaces, frame.spaces, "the frame has all changes");
         if let Some(colors) = frame.colors {
             self.colors = colors.to_vec();
         }
@@ -97,7 +111,8 @@ impl Screen {
                     let [x, y] = [0, 1].map(|a| space.offset[a] + rect[a] * space.scale);
                     let [w, h] = [rect[2] * space.scale, rect[3] * space.scale];
                     let [left, top, right, bottom] = space.clip;
-                    if x < right && y < bottom && x + w > left && y + h > top {
+                    let is_empty = left >= right || top >= bottom;
+                    if !is_empty && x < right && y < bottom && x + w > left && y + h > top {
                         shown.push(Shown {
                             kind: VIDEO + video.0,
                             rect: [x, y, w, h].map(|v| (v * 64.).round() / 64.),
@@ -115,7 +130,10 @@ impl Screen {
                 let [x, y] = [0, 1].map(|a| space.offset[a] + i.rect[a] * space.scale);
                 let [w, h] = [i.rect[2] * space.scale, i.rect[3] * space.scale];
                 let [left, top, right, bottom] = space.clip;
-                let outside = x >= right || y >= bottom || x + w <= left || y + h <= top;
+                // A clip without room hides everything, also what is at its edge.
+                let is_empty = left >= right || top >= bottom;
+                let outside =
+                    is_empty || x >= right || y >= bottom || x + w <= left || y + h <= top;
                 if kind == Shape::Empty as u32 || outside {
                     continue;
                 }

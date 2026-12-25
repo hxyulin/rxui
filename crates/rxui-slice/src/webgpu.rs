@@ -6,7 +6,7 @@ use crate::{
     scene::{
         Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
     },
-    valid::{frame_is_valid, glyphs_are_valid, picture_is_valid},
+    valid::{frame_is_valid, glyphs_are_valid, picture_is_valid, tables_are_complete},
 };
 use rustc_hash::FxHashMap;
 use std::{
@@ -20,6 +20,10 @@ use std::{
 /// Frames that the GPU can have at the same time.
 const FRAMES: u32 = 3;
 const INSTANCE: u64 = size_of::<Instance>() as u64;
+const SPACE: u64 = size_of::<Space>() as u64;
+/// Changed spaces with at most this many others between them are written together, because a
+/// copy command costs more than the bytes of the others.
+const SPACES_BETWEEN: u32 = 512;
 
 /// Why the wgpu backend could not draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,15 +140,20 @@ impl Table {
             Self::Texture(_, view) => wgpu::BindingResource::TextureView(view),
         }
     }
-    fn write(&self, queue: &wgpu::Queue, bytes: &[u8]) {
+    /// Writes bytes at an offset. Both are whole texels.
+    fn write(&self, queue: &wgpu::Queue, mut at: u64, mut bytes: &[u8]) {
         let texture = match self {
-            Self::Buffer(buffer) => return queue.write_buffer(buffer, 0, bytes),
+            Self::Buffer(buffer) => return queue.write_buffer(buffer, at, bytes),
             Self::Texture(texture, _) => texture,
         };
-        let row = (TABLE_WIDTH * TEXEL) as usize;
-        for (y, bytes) in (0..).zip(bytes.chunks(row)) {
-            let rect = [0, y, bytes.len() as u32 / TEXEL, 1];
-            write_texture(queue, texture, rect, bytes);
+        let row = u64::from(TABLE_WIDTH * TEXEL);
+        while !bytes.is_empty() {
+            let in_row = bytes.len().min((row - at % row) as usize);
+            let (now, rest) = bytes.split_at(in_row);
+            let x = (at % row) as u32 / TEXEL;
+            let rect = [x, (at / row) as u32, in_row as u32 / TEXEL, 1];
+            write_texture(queue, texture, rect, now);
+            (at, bytes) = (at + in_row as u64, rest);
         }
     }
 }
@@ -483,7 +492,7 @@ impl WebGpu {
             return Err(WebGpuError::InvalidFrame);
         }
         if !scene.valid {
-            if frame.spaces.is_none() || frame.colors.is_none() {
+            if !tables_are_complete(frame) {
                 return Err(WebGpuError::IncompleteFrame);
             }
             *scene = WebGpuScene {
@@ -585,26 +594,57 @@ impl WebGpu {
         scene.numbers = Some(numbers);
         scene.tables = None;
     }
-    fn write_tables(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
-        let spaces = frame.spaces.map(bytemuck::cast_slice);
-        let colors = frame.colors.map(bytemuck::cast_slice);
-        for (entries, table) in [(spaces, &mut scene.spaces), (colors, &mut scene.colors)] {
-            let Some(entries): Option<&[u8]> = entries else {
-                continue;
-            };
-            let size = table.as_ref().map_or(0, Table::size);
-            if size < entries.len() as u64 || size == 0 {
-                // A binding needs at least one entry.
-                let size = entries.len().max(size_of::<Space>()) as u64;
-                *table = Some(Table::new(&self.device, size, self.has_table_textures));
-                scene.tables = None;
-            }
-            let table = table.as_ref().expect("created above");
-            table.write(&self.queue, entries);
-            counts.bytes += entries.len() as u64;
+    /// Creates a table if there is none with this many bytes. Returns whether it did.
+    fn make_room(
+        &self,
+        table: &mut Option<Table>,
+        group: &mut Option<wgpu::BindGroup>,
+        needed: u64,
+    ) -> bool {
+        let size = table.as_ref().map_or(0, Table::size);
+        if size >= needed && size > 0 {
+            return false;
         }
-        if let Some(spaces) = frame.spaces {
-            scene.table_lengths[0] = spaces.len() as u32;
+        // Room for half as much again, as for the instances. A binding needs at least one entry.
+        let size = needed
+            .max((size / 2 * 3).next_multiple_of(SPACE))
+            .max(SPACE);
+        *table = Some(Table::new(&self.device, size, self.has_table_textures));
+        *group = None;
+        true
+    }
+    fn write_tables(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
+        if let Some(colors) = frame.colors {
+            let bytes: &[u8] = bytemuck::cast_slice(colors);
+            self.make_room(&mut scene.colors, &mut scene.tables, bytes.len() as u64);
+            let table = scene.colors.as_ref().expect("created above");
+            table.write(&self.queue, 0, bytes);
+            counts.bytes += bytes.len() as u64;
+        }
+        if !frame.changed_spaces.is_empty() {
+            let mut write = |spaces: Range<u32>, table: &Table| {
+                let bytes = &frame.spaces[spaces.start as usize..spaces.end as usize];
+                let at = u64::from(spaces.start) * SPACE;
+                table.write(&self.queue, at, bytemuck::cast_slice(bytes));
+                counts.bytes += size_of_val(bytes) as u64;
+            };
+            let size = size_of_val(frame.spaces) as u64;
+            let is_new = self.make_room(&mut scene.spaces, &mut scene.tables, size);
+            let table = scene.spaces.as_ref().expect("created above");
+            if is_new {
+                write(0..frame.spaces.len() as u32, table);
+            } else {
+                let mut joined = frame.changed_spaces[0].clone();
+                for next in &frame.changed_spaces[1..] {
+                    if next.start - joined.end <= SPACES_BETWEEN {
+                        joined.end = next.end;
+                    } else {
+                        write(std::mem::replace(&mut joined, next.clone()), table);
+                    }
+                }
+                write(joined, table);
+            }
+            scene.table_lengths[0] = frame.spaces.len() as u32;
         }
         if let Some(colors) = frame.colors {
             scene.table_lengths[1] = colors.len() as u32;

@@ -215,7 +215,7 @@ impl Renderer {
         canvas.new_draws.extend_from_slice(frame.draws);
         let is_same = !has_picture
             && frame.writes.is_empty()
-            && frame.spaces.is_none()
+            && frame.changed_spaces.is_empty()
             && frame.colors.is_none()
             && frame.background == canvas.background
             && size == canvas.size

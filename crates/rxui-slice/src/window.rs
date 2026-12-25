@@ -178,7 +178,8 @@ impl Window {
         }
         if scene.size != size {
             scene.size = size;
-            scene.spaces_changed = true;
+            scene.table.all_changed = true;
+            scene.table.is_stale = true;
             self.size.set(size);
             for queue in self.tree.homes.shown(self.id) {
                 self.tree.homes.list[&queue].size.set(size);
@@ -208,7 +209,7 @@ impl Window {
     /// backend also needs [`TextEngine::upload_again`].
     pub fn invalidate_scene(&mut self) {
         self.tree.scene.rewrite = true;
-        self.tree.scene.send_spaces = true;
+        self.tree.scene.table.send_all = true;
         self.send_colors = true;
     }
     /// Whether the next frame can differ from the last one.
@@ -234,7 +235,8 @@ impl Window {
             || scene.rewrite
             || scene.blinking.is_some()
             || !self.tree.inputs.is_empty()
-            || scene.spaces_changed
+            || scene.moved
+            || scene.table.is_stale
             || self.send_colors
             || !self.tree.resized.is_empty()
             || self.tree.layout_queue.iter().any(|q| !q.is_empty())
@@ -280,8 +282,8 @@ impl Window {
             self.check_focus();
         }
         resolve_waiting(self.id, true);
-        let moved = self.tree.scene.spaces_changed || !self.tree.scene.queue.is_empty();
-        if moved {
+        let scene = &self.tree.scene;
+        if scene.moved || scene.table.is_stale || !scene.queue.is_empty() {
             self.update_hover();
         }
         self.tree.prepare_inputs(text);
@@ -303,7 +305,7 @@ impl Window {
     /// The result of the last [`Self::frame`]. Each frame has to reach the backend once.
     pub fn scene(&mut self) -> Frame<'_> {
         let send_colors = std::mem::take(&mut self.send_colors);
-        let send_spaces = std::mem::take(&mut self.tree.scene.send_spaces);
+        self.tree.scene.table.collect_changes();
         let scene = &self.tree.scene;
         Frame {
             size: scene
@@ -314,7 +316,8 @@ impl Window {
             instances: scene.end,
             writes: &scene.writes,
             data: &scene.data,
-            spaces: send_spaces.then_some(&scene.spaces),
+            spaces: &scene.table.spaces,
+            changed_spaces: scene.table.ranges(),
             colors: send_colors.then_some(&self.colors),
             draws: &self.draws,
         }
@@ -1082,8 +1085,8 @@ impl Window {
             };
             let count = rows.len();
             let range = window.visible_rows(e, &old, count);
-            let shown = [range.start as u32, count as u32];
-            if std::mem::replace(&mut window.tree.need_extra(e).rows, shown) != shown {
+            let known = std::mem::replace(&mut window.tree.need_extra(e).rows, count as u32);
+            if known != count as u32 || range.start != old.start {
                 window.tree.mark_layout(e);
                 window.tree.note(e);
             }

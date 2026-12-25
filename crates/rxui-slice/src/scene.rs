@@ -199,8 +199,11 @@ pub struct Frame<'a> {
     pub writes: &'a [Write],
     /// Content for `writes`.
     pub data: &'a [Instance],
-    /// All spaces, if one changed.
-    pub spaces: Option<&'a [Space]>,
+    /// All spaces.
+    pub spaces: &'a [Space],
+    /// The spaces that are new or changed, as ranges in order and without overlap. A few others
+    /// can be between them. A backend that lacks other spaces can take them from `spaces`.
+    pub changed_spaces: &'a [Range<u32>],
     /// All colors of the theme as straight sRGB, if one changed.
     pub colors: Option<&'a [[f32; 4]]>,
     /// What to draw, from back to front.

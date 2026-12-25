@@ -21,8 +21,8 @@ fn take(log: &Log) -> String {
 
 /// Windows with one storage, and their screens.
 #[derive(Default)]
-struct Desk {
-    windows: Windows,
+pub(super) struct Desk {
+    pub windows: Windows,
     engine: FakeText,
     screens: Vec<(WindowId, Screen)>,
     /// Debug builds run everything again, which the logs would contain.
@@ -32,7 +32,7 @@ struct Desk {
     readers: Vec<(WindowId, super::access::Reader)>,
 }
 impl Desk {
-    fn open<V: View>(&mut self, view: &Entity<V>, size: [f32; 2], scale: f32) -> WindowId {
+    pub fn open<V: View>(&mut self, view: &Entity<V>, size: [f32; 2], scale: f32) -> WindowId {
         let id = self.windows.open(view, size, scale);
         self.screens.push((id, Screen::default()));
         #[cfg(debug_assertions)]
@@ -48,10 +48,10 @@ impl Desk {
         #[cfg(feature = "accessibility")]
         self.readers.retain(|r| r.0 != id);
     }
-    fn on(&mut self, id: WindowId) -> OpenWindow<'_> {
+    pub fn on(&mut self, id: WindowId) -> OpenWindow<'_> {
         self.windows.get(id).unwrap()
     }
-    fn frame(&mut self, id: WindowId) -> FrameCounts {
+    pub fn frame(&mut self, id: WindowId) -> FrameCounts {
         let mut window = self.windows.get(id).unwrap();
         let counts = window.frame(&mut self.engine);
         window.tree.check_scene();
@@ -64,7 +64,7 @@ impl Desk {
         counts
     }
     /// Draws all windows that need it, in this order or the opposite one.
-    fn frames(&mut self, backwards: bool) {
+    pub fn frames(&mut self, backwards: bool) {
         let mut ids: Vec<_> = self.windows.ids().collect();
         if backwards {
             ids.reverse();
@@ -115,7 +115,7 @@ impl Desk {
         window.pointer_released(PointerButton::Primary);
     }
     /// The screens have to be those of a full write.
-    fn check_screens(&mut self, what: &str) {
+    pub fn check_screens(&mut self, what: &str) {
         for id in self.windows.ids().collect::<Vec<_>>() {
             let shown = self.screen(id).shown();
             self.on(id).invalidate_scene();

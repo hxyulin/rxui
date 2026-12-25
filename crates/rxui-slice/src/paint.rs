@@ -5,7 +5,8 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
-    scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
+    scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
+    spaces::{Rect, Table, contains, overlap},
     style::{Align, Length},
     text::{Fit, Glyph, TextEngine},
     tree::{Kind, NONE, Room, Tree, flag},
@@ -18,51 +19,9 @@ const MOST_SEGMENTS: usize = 24;
 /// Up to this many instances of a removed element become empty. More leave the draw list.
 const MOST_CLEARED: u32 = 64;
 
-/// Left, top, right and bottom.
-type Rect = [f32; 4];
-const fn moved(r: Rect, by: [f32; 2]) -> Rect {
-    [r[0] + by[0], r[1] + by[1], r[2] + by[0], r[3] + by[1]]
-}
 fn meets(a: Rect, b: Rect) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
-fn contains(a: Rect, b: Rect) -> bool {
-    a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]
-}
-fn overlap(a: Rect, b: Rect) -> Rect {
-    [
-        a[0].max(b[0]),
-        a[1].max(b[1]),
-        a[2].min(b[2]),
-        a[3].min(b[3]),
-    ]
-}
-
-/// The place of a group of elements in the table of spaces.
-#[derive(Clone, Copy)]
-struct Entry {
-    /// The element, or [`NONE`] for an unused entry.
-    owner: u32,
-    /// The space has the element too, not only its content.
-    group: bool,
-    /// What is written to the scene, in the coordinates of the space.
-    window: Rect,
-    /// Physical pixels per unit of the space.
-    raster: f32,
-}
-const UNUSED: Entry = Entry {
-    owner: NONE,
-    group: false,
-    window: [0.; 4],
-    raster: 0.,
-};
-const NO_SPACE: Space = Space {
-    offset: [0.; 2],
-    scale: 1.,
-    opacity: 1.,
-    clip: [0.; 4],
-};
-
 /// Where an element is written.
 #[derive(Clone, Copy)]
 struct Spot {
@@ -96,13 +55,10 @@ pub(crate) struct Scene {
     pub data: Vec<Instance>,
     /// End of the room that belongs to the last write.
     write_end: u32,
-    entries: Vec<Entry>,
-    pub spaces: Vec<Space>,
-    free: Vec<u32>,
-    /// The table of spaces has to be computed again.
-    pub spaces_changed: bool,
-    /// The table differs from the one that was read last.
-    pub send_spaces: bool,
+    /// Where groups of elements are.
+    pub table: Table,
+    /// An element has another place or size, so the pointer can be over something else.
+    pub moved: bool,
     pub rewrite: bool,
     /// Elements that show a video.
     videos: Vec<Video>,
@@ -116,34 +72,6 @@ pub(crate) struct Scene {
     generation: u32,
 }
 impl Scene {
-    fn new_space(&mut self, owner: u32, group: bool) -> u32 {
-        self.spaces_changed = true;
-        if self.entries.is_empty() {
-            self.entries.push(UNUSED);
-            self.spaces.push(NO_SPACE);
-        }
-        let entry = Entry {
-            owner,
-            group,
-            ..UNUSED
-        };
-        if let Some(space) = self.free.pop() {
-            self.entries[space as usize] = entry;
-            return space;
-        }
-        self.entries.push(entry);
-        self.spaces.push(NO_SPACE);
-        self.entries.len() as u32 - 1
-    }
-    pub fn free_space(&mut self, space: u32) {
-        if space != NONE {
-            self.entries[space as usize] = UNUSED;
-            self.spaces[space as usize] = NO_SPACE;
-            self.free.push(space);
-            self.spaces_changed = true;
-        }
-    }
-
     /// Draws the rooms of elements that are gone no more.
     pub fn take_back(&mut self, rooms: Vec<Room>) {
         self.dead.extend(rooms);
@@ -273,32 +201,6 @@ const fn capacity(len: u32) -> u32 {
 }
 
 impl Tree {
-    /// Gives an element the spaces that its kind and style need.
-    pub fn update_spaces_of(&mut self, e: u32) {
-        let look = self.style(e).look;
-        let content = look.clip != 0 || self.heads[e as usize].kind.has_space();
-        let extra = self.need_extra(e);
-        let (mut group_space, mut content_space) = (extra.group_space, extra.content_space);
-        for (space, needed, group) in [
-            (&mut group_space, look.grouped != 0, true),
-            (&mut content_space, content, false),
-        ] {
-            if needed && *space == NONE {
-                *space = self.scene.new_space(e, group);
-            } else if !needed && *space != NONE {
-                self.scene.free_space(std::mem::replace(space, NONE));
-            }
-        }
-        let extra = self.need_extra(e);
-        (extra.group_space, extra.content_space) = (group_space, content_space);
-        if self.has(e, flag::WRITTEN) {
-            self.mark_moved(e);
-        }
-    }
-    fn spaces_of(&self, e: u32) -> [u32; 2] {
-        self.extra(e)
-            .map_or([NONE; 2], |x| [x.group_space, x.content_space])
-    }
     /// Notes that an element without a life leaves its room.
     pub fn leave_room(&mut self, e: u32) {
         if self.has(e, flag::WRITTEN) {
@@ -348,12 +250,12 @@ impl Tree {
         }
     }
     fn start_of(&self, space: u32) -> Spot {
-        let entry = &self.scene.entries[space as usize];
+        let table = &self.scene.table;
         Spot {
             space,
             at: [0.; 2],
-            window: entry.window,
-            raster: entry.raster,
+            window: table.window(space),
+            raster: table.spaces[space as usize].scale * self.scene.scale_factor,
         }
     }
     /// Where a child is, if the content of its parent starts at `spot`.
@@ -368,29 +270,6 @@ impl Tree {
             }
             space => self.start_of(space),
         }
-    }
-    /// Where an element is without its own group space: the space, and its place there.
-    fn outer(&self, e: u32) -> (u32, [f32; 2]) {
-        let place = self.geometry[e as usize].place;
-        let (space, at) = self.content_of(self.links[e as usize].parent);
-        (space, [at[0] + place[0], at[1] + place[1]])
-    }
-    /// Where the content of an element starts: the space, and the place there.
-    fn content_of(&self, mut e: u32) -> (u32, [f32; 2]) {
-        let mut at = [0.; 2];
-        while e != NONE {
-            let [group, content] = self.spaces_of(e);
-            if content != NONE {
-                return (content, at);
-            }
-            if group != NONE {
-                return (group, at);
-            }
-            let place = self.geometry[e as usize].place;
-            at = [at[0] + place[0], at[1] + place[1]];
-            e = self.links[e as usize].parent;
-        }
-        (0, at)
     }
     /// Where the content of an element is. None if the element is not in the scene, or is
     /// written anyway.
@@ -411,166 +290,6 @@ impl Tree {
         })
     }
 
-    /// Computes the table of spaces. Returns those whose window changed, with the old window.
-    fn update_spaces(&mut self) -> Vec<(u32, Rect)> {
-        self.scene.spaces_changed = false;
-        if self.scene.entries.is_empty() {
-            self.scene.entries.push(UNUSED);
-            self.scene.spaces.push(NO_SPACE);
-        }
-        let [w, h] = self.scene.size;
-        let factor = self.scene.scale_factor;
-        let mut changed = Vec::new();
-        self.set_space(
-            0,
-            Space {
-                clip: [0., 0., w, h],
-                ..NO_SPACE
-            },
-            [0., 0., w, h],
-            &mut changed,
-        );
-        // Parents first, because a space is computed from the one around it.
-        let entries = self.scene.entries.iter().enumerate();
-        let mut order: Vec<_> = entries
-            .filter(|(_, entry)| entry.owner != NONE)
-            .map(|(space, entry)| (self.depth_of(entry.owner), !entry.group, space as u32))
-            .collect();
-        order.sort_unstable();
-        for (_, _, space) in order {
-            let Entry {
-                owner: e,
-                group,
-                window: old,
-                ..
-            } = self.scene.entries[space as usize];
-            let own_group = self.spaces_of(e)[0];
-            let (around, at) = match !group && own_group != NONE {
-                true => (own_group, [0.; 2]),
-                false => self.outer(e),
-            };
-            let base = self.scene.spaces[around as usize];
-            let window = self.scene.entries[around as usize].window;
-            let mut window = moved(window, [-at[0], -at[1]]);
-            let shift =
-                |by: [f32; 2]| [0, 1].map(|a| base.offset[a] + (at[a] + by[a]) * base.scale);
-            let snap = |v: [f32; 2]| v.map(|v| (v * factor).round() / factor);
-            if group {
-                let look = &self.style(e).look;
-                if look.translate != [0.; 2] {
-                    // It can come from anywhere, and moving it must not write its content.
-                    let all = f32::INFINITY;
-                    window = [-all, -all, all, all];
-                }
-                let new = Space {
-                    offset: snap(shift(look.translate)),
-                    opacity: base.opacity * look.shown_opacity(),
-                    ..base
-                };
-                self.set_space(space, new, window, &mut changed);
-                continue;
-            }
-            let size = self.geometry[e as usize].size;
-            let corner = shift([0.; 2]);
-            let area = [
-                corner[0],
-                corner[1],
-                corner[0] + size[0] * base.scale,
-                corner[1] + size[1] * base.scale,
-            ];
-            let clip = overlap(base.clip, area);
-            let clip = [clip[0], clip[1], clip[2].max(clip[0]), clip[3].max(clip[1])];
-            let kind = self.heads[e as usize].kind;
-            if kind.scrolls() {
-                let scroll = self.extra(e).map_or([0.; 2], |x| x.scroll);
-                let new = Space {
-                    offset: snap(shift([-scroll[0], -scroll[1]])),
-                    clip,
-                    ..base
-                };
-                let view = moved([0., 0., size[0], size[1]], scroll);
-                // The window is larger than the view and stays until the view leaves it, so
-                // most frames that scroll write only this entry.
-                let fits = old[2] - old[0] == size[0] * 3. && old[3] - old[1] == size[1] * 3.;
-                let window = match fits && contains(old, view) && !self.scene.rewrite {
-                    true => old,
-                    false => [
-                        view[0] - size[0],
-                        view[1] - size[1],
-                        view[0] - size[0] + size[0] * 3.,
-                        view[1] - size[1] + size[1] * 3.,
-                    ],
-                };
-                self.set_space(space, new, window, &mut changed);
-            } else if kind == Kind::Input {
-                let layout = &self.style(e).layout;
-                let scroll = self.input(e).map_or(0., |i| i.scroll);
-                let top = (size[1] - layout.line()) / 2.;
-                // The caret can be directly at the edge.
-                let left = (layout.padding[0] - 2.).max(0.);
-                let right = size[0] - (layout.padding[2] - 2.).max(0.);
-                let from = base.offset[0] + (at[0] + left) * base.scale;
-                let to = base.offset[0] + (at[0] + right) * base.scale;
-                let new = Space {
-                    offset: snap(shift([layout.padding[0] - scroll, top])),
-                    clip: [
-                        clip[0].max(from),
-                        clip[1],
-                        clip[2].min(to).max(clip[0].max(from)),
-                        clip[3],
-                    ],
-                    ..base
-                };
-                self.set_space(space, new, window, &mut changed);
-            } else if kind == Kind::Fit {
-                let (rest, scale) = self.canvas_place(e, size);
-                let new = Space {
-                    offset: snap(shift(rest)),
-                    scale: base.scale * scale,
-                    clip,
-                    ..base
-                };
-                let window = moved(window, [-rest[0], -rest[1]]);
-                let window = window.map(|v| if scale > 0. { v / scale } else { 0. });
-                self.set_space(space, new, window, &mut changed);
-            } else {
-                let new = Space {
-                    offset: snap(corner),
-                    clip,
-                    ..base
-                };
-                self.set_space(space, new, window, &mut changed);
-            }
-        }
-        changed
-    }
-    /// Where a scaled canvas starts in its element, and its scale.
-    pub(crate) fn canvas_place(&self, e: u32, size: [f32; 2]) -> ([f32; 2], f32) {
-        let canvas = self.style(e).layout.canvas;
-        let scale = (size[0] / canvas[0]).min(size[1] / canvas[1]);
-        let scale = if scale.is_finite() { scale.max(0.) } else { 0. };
-        let rest = [0, 1].map(|a| (size[a] - canvas[a] * scale) / 2.);
-        (rest, scale)
-    }
-    fn set_space(&mut self, space: u32, new: Space, window: Rect, changed: &mut Vec<(u32, Rect)>) {
-        let raster = new.scale * self.scene.scale_factor;
-        let entry = &mut self.scene.entries[space as usize];
-        let old = std::mem::replace(&mut entry.window, window);
-        let old_raster = std::mem::replace(&mut entry.raster, raster);
-        let owner = entry.owner;
-        if old != window {
-            changed.push((space, old));
-        }
-        if self.scene.spaces[space as usize] != new {
-            self.scene.spaces[space as usize] = new;
-            self.scene.send_spaces = true;
-        }
-        if old_raster != raster && owner != NONE {
-            // Glyphs are drawn for one scale.
-            self.mark_moved(owner);
-        }
-    }
-
     /// Brings the scene up to date.
     pub fn paint(&mut self, text: &mut dyn TextEngine) {
         self.scene.writes.clear();
@@ -581,6 +300,7 @@ impl Tree {
         self.scene.rewrite |=
             text.generation() != self.scene.generation || self.scene.is_mostly_unused();
         self.paint_until_stable(text);
+        self.scene.moved = false;
         if let Some(e) = self.scene.blinking.take()
             && let Some((at, caret)) = self.blink(e)
         {
@@ -639,7 +359,7 @@ impl Tree {
         self.scene.rewrite = false;
     }
     fn paint_changes(&mut self, text: &mut dyn TextEngine) {
-        if self.scene.spaces_changed {
+        if self.scene.table.is_stale {
             for (space, old) in self.update_spaces() {
                 self.refresh(text, space, old);
             }
@@ -863,7 +583,7 @@ impl Tree {
     }
     /// Adds and removes content after the window of a space changed.
     fn refresh(&mut self, text: &mut dyn TextEngine, space: u32, old: Rect) {
-        let Entry { owner, group, .. } = self.scene.entries[space as usize];
+        let owner = self.scene.table.owner(space);
         let e = if owner == NONE { self.root } else { owner };
         let mut parent = e;
         while parent != NONE {
@@ -876,7 +596,7 @@ impl Tree {
             parent = self.links[parent as usize].parent;
         }
         let spot = self.start_of(space);
-        if group && self.spaces_of(e)[1] != NONE {
+        if matches!(self.spaces_of(e), [group, content] if group == space && content != NONE) {
             return;
         }
         let same = overlap(old, spot.window);
@@ -1143,7 +863,7 @@ impl Tree {
 #[cfg(test)]
 impl Scene {
     pub fn spaces_in_use(&self) -> usize {
-        self.entries.len() - self.free.len()
+        self.table.in_use()
     }
     pub fn videos_in_use(&self) -> usize {
         self.videos.len()
@@ -1153,6 +873,7 @@ impl Scene {
 impl Tree {
     /// Checks that the draw list contains the rooms of all elements in the right order.
     pub fn check_scene(&self) {
+        self.check_spaces();
         fn collect(tree: &Tree, e: u32, all: &mut Vec<Room>) {
             if tree.has(e, flag::WRITTEN) {
                 all.push(tree.rooms[e as usize]);
