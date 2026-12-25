@@ -129,9 +129,6 @@ impl CpuGlyph {
             _ => 0,
         }
     }
-    pub(super) fn outline_mask(&self) -> bool {
-        matches!(self, Self::Image(i, Kind::Mask) if matches!(i.source, Source::Outline))
-    }
 }
 pub(super) struct GlyphGenerator {
     scale: ScaleContext,
@@ -214,6 +211,20 @@ impl GlyphGenerator {
                 }
             }
             Representation::Coverage { phase, .. } => {
+                // As in the list of sources below, but without decoding a bitmap.
+                let ppem = size as u16;
+                if phase.is_some()
+                    && (scaler.scale_color_outline(glyph).is_some()
+                        || (font_ref.color_strikes())
+                            .find_by_nearest_ppem(ppem, glyph)
+                            .is_some()
+                        || scaler.scale_outline(glyph).is_none()
+                            && (font_ref.alpha_strikes())
+                                .find_by_nearest_ppem(ppem, glyph)
+                                .is_some())
+                {
+                    return Ok(CpuGlyph::RasterFallback);
+                }
                 // Check outline dimensions before Swash allocates its output image.
                 // Bitmap dimensions are validated after decoding; Swash owns decode scratch.
                 if let Some(mut outline) = scaler
@@ -239,9 +250,7 @@ impl GlyphGenerator {
                 ]);
                 render.format(swash::zeno::Format::Alpha);
                 render.transform(slant);
-                // Nonzero phases are requested only after the zero-phase probe
-                // classified a monochrome outline. Intrinsic artwork keeps phase zero.
-                if phase != [0; 2] {
+                if let Some(phase) = phase {
                     render.offset(swash::zeno::Vector::new(
                         f32::from(phase[0]) * 0.25,
                         f32::from(phase[1]) * 0.25,
@@ -280,13 +289,10 @@ impl GlyphPreparationRequest {
         let mut entries = VecDeque::new();
         let mut indexes = FxHashMap::default();
         let mut bytes = 0usize;
-        let mut ensure = |key: Key, font: &TextFont| -> Result<(bool, bool), TextRenderError> {
+        let mut ensure = |key: Key, font: &TextFont| -> Result<bool, TextRenderError> {
             if let Some(&index) = indexes.get(&key) {
                 let (_, value): &(Key, CpuGlyph) = &entries[index];
-                return Ok((
-                    value.outline_mask(),
-                    matches!(value, CpuGlyph::RasterFallback),
-                ));
+                return Ok(matches!(value, CpuGlyph::RasterFallback));
             }
             if entries.len() >= self.limits.max_glyphs {
                 return Err(TextRenderError::PreparationLimit);
@@ -310,71 +316,23 @@ impl GlyphPreparationRequest {
                     return Err(TextRenderError::InvalidRaster);
                 }
             }
-            let classification = (
-                value.outline_mask(),
-                matches!(value, CpuGlyph::RasterFallback),
-            );
+            let fallback = matches!(value, CpuGlyph::RasterFallback);
             indexes.insert(key, entries.len());
             entries.push_back((key, value));
-            Ok(classification)
+            Ok(fallback)
         };
         for glyph in self.layout.glyphs() {
             let font = &self.layout.fonts()[glyph.font_index];
             let physical_size = glyph.font_size * self.preparation.raster_scale();
             let size = raster_size(physical_size, self.options.max_raster_size);
-            let coverage = Representation::Coverage {
-                size: size.to_bits(),
-                hint: match self.preparation {
-                    TextPreparation::Coverage(v) => v.hinting,
-                    _ => true,
-                },
-                phase: [0; 2],
-            };
-            let key = Key {
-                font: font.id(),
-                glyph: glyph.glyph_id,
-                weight: font.weight(),
-                italic: glyph.synthetic_italic,
-                representation: match self.preparation {
-                    TextPreparation::Coverage(_) => coverage,
-                    TextPreparation::Mtsdf(v) => Representation::Mtsdf {
-                        pixels_per_em: v.pixels_per_em,
-                        range_em: v.range_em.to_bits(),
-                    },
-                },
-            };
-            let (outline, fallback) = ensure(key, font)?;
-            if fallback {
+            let (key, coverage, _) = glyph_keys(glyph, font, self.preparation, size)?;
+            if ensure(key, font)? {
                 if physical_size > self.options.max_raster_size {
                     return Err(TextRenderError::InvalidOptions);
                 }
                 ensure(
                     Key {
                         representation: coverage,
-                        ..key
-                    },
-                    font,
-                )?;
-            }
-            // Intrinsic artwork retains phase zero; monochrome outlines get the exact phase key.
-            if let TextPreparation::Coverage(raster) = self.preparation
-                && outline
-                && let Some(origin) = raster.physical_origin
-            {
-                let physical = std::array::from_fn::<_, 2, _>(|i| {
-                    glyph.position[i] * raster.raster_scale + origin[i].rem_euclid(1.)
-                });
-                if physical.iter().any(|v| !v.is_finite()) {
-                    return Err(TextRenderError::InvalidOptions);
-                }
-                let phase = physical.map(|p| coverage_phase(p).1);
-                ensure(
-                    Key {
-                        representation: Representation::Coverage {
-                            size: physical_size.to_bits(),
-                            hint: raster.hinting,
-                            phase,
-                        },
                         ..key
                     },
                     font,

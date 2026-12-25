@@ -506,7 +506,9 @@ enum Representation {
     Coverage {
         size: u32,
         hint: bool,
-        phase: [u8; 2],
+        /// Quarter pixels for an outline at an exact position, which color and bitmap
+        /// glyphs leave to their fallback without a phase.
+        phase: Option<[u8; 2]>,
     },
     Mtsdf {
         pixels_per_em: u32,
@@ -519,14 +521,13 @@ enum GlyphSource {
     Blank,
     // Temporary atlas pressure; never cached.
     Unavailable,
-    // Cached outline-source classification; image lookup uses a size-dependent coverage key.
+    // The glyph is no outline. Its image has the size-dependent coverage key without a phase.
     RasterFallback,
 }
 #[derive(Clone, Debug)]
 struct GlyphImage {
     page: Arc<Page>,
     uv: [f32; 4],
-    outline_mask: bool,
     left: i32,
     top: i32,
     width: u32,
@@ -1229,14 +1230,15 @@ impl TextRenderer {
             let font = &layout.fonts()[glyph.font_index];
             let physical_size = glyph.font_size * scale;
             let raster_size = raster_size(physical_size, self.options.max_raster_size);
-            let (key, coverage) = glyph_keys(glyph, font, preparation, raster_size);
+            let (key, coverage, pixel) = glyph_keys(glyph, font, preparation, raster_size)?;
             let at = GlyphAt {
                 layout,
                 preparation,
                 index,
             };
             let source = self.resolve_image(key, at, resolved)?;
-            let source = if matches!(source, GlyphSource::RasterFallback) {
+            let fallback = matches!(source, GlyphSource::RasterFallback);
+            let source = if fallback {
                 if physical_size > self.options.max_raster_size {
                     return Err(TextRenderError::InvalidOptions);
                 }
@@ -1251,52 +1253,14 @@ impl TextRenderer {
             } else {
                 source
             };
-            let GlyphSource::Image(mut image) = source else {
+            let GlyphSource::Image(image) = source else {
                 atlas_full |= matches!(source, GlyphSource::Unavailable);
                 skipped.push(index);
                 continue;
             };
-            let mut position = glyph.position;
-            let mut phased = false;
-            if image.outline_mask
-                && let TextPreparation::Coverage(raster) = preparation
-                && let Some(origin) = raster.physical_origin
-            {
-                // Integer translation cannot affect the phase. Reduce it first to
-                // avoid cancellation when placing reusable text far from the origin.
-                let origin = origin.map(|v| v.rem_euclid(1.));
-                let physical =
-                    std::array::from_fn::<_, 2, _>(|i| glyph.position[i] * scale + origin[i]);
-                if physical.iter().any(|v| !v.is_finite()) {
-                    return Err(TextRenderError::InvalidOptions);
-                }
-                let (x, px) = coverage_phase(physical[0]);
-                let (y, py) = coverage_phase(physical[1]);
-                let source = self.resolve_image(
-                    Key {
-                        representation: Representation::Coverage {
-                            size: physical_size.to_bits(),
-                            hint: raster.hinting,
-                            phase: [px, py],
-                        },
-                        ..key
-                    },
-                    at,
-                    resolved,
-                )?;
-                let GlyphSource::Image(phased_image) = source else {
-                    atlas_full |= matches!(source, GlyphSource::Unavailable);
-                    skipped.push(index);
-                    continue;
-                };
-                image = phased_image;
-                position = [
-                    (x - origin[0]) * inverse_scale,
-                    (y - origin[1]) * inverse_scale,
-                ];
-                phased = true;
-            }
-            let factor = if phased {
+            let pixel = pixel.filter(|_| !fallback);
+            let position = pixel.map_or(glyph.position, |p| p.map(|v| v * inverse_scale));
+            let factor = if pixel.is_some() {
                 inverse_scale
             } else if let Representation::Mtsdf { pixels_per_em, .. } = key.representation
                 && image.page.kind == Kind::Mtsdf
@@ -1813,7 +1777,6 @@ impl TextRenderer {
         let s = size as f32;
         self.atlas_full = false;
         Ok(GlyphImage {
-            outline_mask: kind == Kind::Mask && matches!(image.source, Source::Outline),
             page,
             uv: [
                 pos[0] as f32 / s,
@@ -1902,36 +1865,59 @@ fn coverage_phase(position: f32) -> (f32, u8) {
     (pixel as f32, ((quantized - pixel) * 4.) as u8)
 }
 
-/// The key that decides how a glyph is drawn, and its size-dependent representation
-/// without a phase.
+/// The key of a glyph's image, and its representation without a phase. That one has the
+/// image if the key turns out to be a [`GlyphSource::RasterFallback`]. With a phase, also the
+/// pixel that the image belongs to, relative to the origin of the text.
 fn glyph_keys(
     glyph: &super::TextGlyph,
     font: &TextFont,
     preparation: TextPreparation,
     raster_size: f32,
-) -> (Key, Representation) {
+) -> Result<(Key, Representation, Option<[f32; 2]>), TextRenderError> {
     let coverage = Representation::Coverage {
         size: raster_size.to_bits(),
         hint: match preparation {
             TextPreparation::Coverage(raster) => raster.hinting,
             TextPreparation::Mtsdf(_) => true,
         },
-        phase: [0; 2],
+        phase: None,
+    };
+    let mut pixel = None;
+    let representation = match preparation {
+        TextPreparation::Mtsdf(v) => Representation::Mtsdf {
+            pixels_per_em: v.pixels_per_em,
+            range_em: v.range_em.to_bits(),
+        },
+        TextPreparation::Coverage(raster) => match raster.physical_origin {
+            None => coverage,
+            Some(origin) => {
+                // Integer translation cannot affect the phase. Reduce it first to
+                // avoid cancellation when placing reusable text far from the origin.
+                let origin = origin.map(|v| v.rem_euclid(1.));
+                let physical = std::array::from_fn::<_, 2, _>(|i| {
+                    glyph.position[i] * raster.raster_scale + origin[i]
+                });
+                if physical.iter().any(|v| !v.is_finite()) {
+                    return Err(TextRenderError::InvalidOptions);
+                }
+                let [(x, px), (y, py)] = physical.map(coverage_phase);
+                pixel = Some([x - origin[0], y - origin[1]]);
+                Representation::Coverage {
+                    size: (glyph.font_size * raster.raster_scale).to_bits(),
+                    hint: raster.hinting,
+                    phase: Some([px, py]),
+                }
+            }
+        },
     };
     let key = Key {
         font: font.id(),
         glyph: glyph.glyph_id,
         weight: font.weight(),
-        representation: match preparation {
-            TextPreparation::Coverage(_) => coverage,
-            TextPreparation::Mtsdf(v) => Representation::Mtsdf {
-                pixels_per_em: v.pixels_per_em,
-                range_em: v.range_em.to_bits(),
-            },
-        },
+        representation,
         italic: glyph.synthetic_italic,
     };
-    (key, coverage)
+    Ok((key, coverage, pixel))
 }
 
 fn validate_preparation(preparation: TextPreparation) -> Result<(), TextRenderError> {

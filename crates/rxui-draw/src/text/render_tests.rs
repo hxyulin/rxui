@@ -2828,3 +2828,30 @@ fn clearing_the_cache_in_a_batch_keeps_the_images_of_its_texts() {
     assert!(drawn[0].iter().any(|v| *v != 0));
     assert!(drawn[0] == drawn[1]);
 }
+
+#[test]
+#[ignore = "requires a GPU; run with -- --ignored"]
+fn a_glyph_at_a_position_is_generated_once_and_artwork_is_shared() {
+    let g = pollster::block_on(GraphicsContext::headless()).unwrap();
+    let mut renderer = TextRenderer::new(&g);
+    let (letter, emoji) = (layout("M"), layout("\u{1f600}"));
+    let mut added = |text: &Arc<TextLayout>, origin: f32| {
+        let texts = [(text.clone(), phased(origin))];
+        let before = renderer.stats();
+        renderer.prepare_together(&texts, |r| r.prepare_text(&texts[0].0, texts[0].1).unwrap());
+        let after = renderer.stats();
+        (
+            after.cache_misses - before.cache_misses,
+            after.uploaded_bytes - before.uploaded_bytes,
+        )
+    };
+    let (misses, m) = added(&letter, 0.);
+    assert!(misses == 1 && m > 0);
+    assert_eq!(added(&letter, 0.), (0, 0));
+    let (misses, shifted) = added(&letter, 0.5);
+    assert!(misses == 1 && shifted > 0);
+    // The color image is generated for the first position and found for the second.
+    let (misses, bytes) = added(&emoji, 0.);
+    assert!(misses == 2 && bytes > 0);
+    assert_eq!(added(&emoji, 0.5), (1, 0));
+}

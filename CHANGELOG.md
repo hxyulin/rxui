@@ -100,6 +100,11 @@ version may contain breaking changes. The independently versioned
   that starts them, so that other programs do not delay the frame. On an M5 Max, a new scale
   of the gallery prepares in 1.4 ms instead of 5.7 ms, and 500 Chinese characters in 4.3 ms
   instead of 14 ms. The browser host stays on one thread.
+- Text needs about half the space in the glyph atlas. RXUI drew each outline glyph once to
+  find out its kind and again for its exact position, and kept both images. Now it keeps only
+  the second one. On an M5 Max, preparing 500 new Chinese characters takes 1.2 ms instead of
+  1.8 ms, and text that is already in the atlas prepares about 15% faster. New emoji cost
+  about 1 µs more each.
 - The browser host keeps a key from the browser only if the key did something in the view or
   a listener called `prevent_default`. Before, any key listener that ran stopped the
   browser's own shortcuts and dead keys. Call `prevent_default` for keys that would scroll

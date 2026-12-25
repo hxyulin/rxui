@@ -5,7 +5,7 @@
 //! the order of the texts. Only the generation of their images moves ahead of it. Without
 //! errors, the number of threads changes neither the atlas nor the picture.
 use super::*;
-use std::collections::hash_map::Entry;
+use rustc_hash::FxHashSet;
 
 /// Glyphs of a layout searched for missing images at a time. It bounds the work for a long
 /// text with a single new glyph.
@@ -22,59 +22,29 @@ const MAX_THREADS: usize = 6;
 /// One field takes longer than starting all threads.
 const FIELD_WORK: usize = MIN_THREADED_WORK;
 
-type Generated = (Key, Result<CpuGlyph, TextRenderError>);
-
-/// Missing glyphs with one outline.
+/// A missing glyph.
 struct Job<'a> {
     font: &'a TextFont,
     key: Key,
-    /// Images that are needed too if `key` turns out to be an outline with phases, or a
-    /// field that needs its raster fallback.
-    then: Vec<Key>,
-}
-impl Job<'_> {
-    fn run(&self, generator: &mut GlyphGenerator, done: &mut Vec<Generated>) {
-        let glyph = generator.generate(self.key, self.font);
-        let more = match (&glyph, self.key.representation) {
-            (Ok(glyph), Representation::Coverage { .. }) => glyph.outline_mask(),
-            (Ok(glyph), Representation::Mtsdf { .. }) => matches!(glyph, CpuGlyph::RasterFallback),
-            (Err(_), _) => false,
-        };
-        done.push((self.key, glyph));
-        if more {
-            for &key in &self.then {
-                done.push((key, generator.generate(key, self.font)));
-            }
-        }
-    }
+    /// The image that is needed instead if `key` turns out to be a raster fallback.
+    fallback: Option<Key>,
 }
 #[derive(Default)]
 struct Jobs<'a> {
     list: Vec<Job<'a>>,
-    indexes: FxHashMap<Key, usize>,
+    seen: FxHashSet<Key>,
     /// Images to generate, with a field counting as [`FIELD_WORK`].
     work: usize,
     bytes: usize,
 }
 impl<'a> Jobs<'a> {
-    fn add(&mut self, key: Key, font: &'a TextFont) -> usize {
-        match self.indexes.entry(key) {
-            Entry::Occupied(entry) => *entry.get(),
-            Entry::Vacant(entry) => {
-                let index = *entry.insert(self.list.len());
-                self.list.push(Job {
-                    font,
-                    key,
-                    then: Vec::new(),
-                });
-                self.count(key);
-                index
-            }
-        }
-    }
-    fn then(&mut self, index: usize, key: Key) {
-        if self.list[index].key != key && !self.list[index].then.contains(&key) {
-            self.list[index].then.push(key);
+    fn add(&mut self, key: Key, fallback: Option<Key>, font: &'a TextFont) {
+        if self.seen.insert(key) {
+            self.list.push(Job {
+                font,
+                key,
+                fallback,
+            });
             self.count(key);
         }
     }
@@ -124,6 +94,24 @@ impl Ahead {
         self.glyphs.insert(key, Ok(glyph));
     }
     fn generate(&mut self, jobs: &Jobs<'_>) {
+        self.run(jobs);
+        // Glyphs at several positions share a fallback.
+        let mut fallbacks = Jobs::default();
+        for job in &jobs.list {
+            if let Some(key) = job.fallback
+                && matches!(
+                    self.glyphs.get(&job.key),
+                    Some(Ok(CpuGlyph::RasterFallback))
+                )
+            {
+                fallbacks.add(key, None, job.font);
+            }
+        }
+        if !fallbacks.list.is_empty() {
+            self.run(&fallbacks);
+        }
+    }
+    fn run(&mut self, jobs: &Jobs<'_>) {
         let threads = threads(jobs.work, jobs.list.len()).min(self.max_threads);
         while self.generators.len() < threads {
             self.generators.push(GlyphGenerator::new(self.page_size));
@@ -132,7 +120,7 @@ impl Ahead {
         let work = |generator: &mut GlyphGenerator| {
             let mut done = Vec::new();
             while let Some(job) = jobs.list.get(next.fetch_add(1, Ordering::Relaxed)) {
-                job.run(generator, &mut done);
+                done.push((job.key, generator.generate(job.key, job.font)));
             }
             done
         };
@@ -255,7 +243,7 @@ impl TextRenderer {
         let glyphs = at.layout.glyphs();
         let window = at.index..glyphs.len().min(at.index + WINDOW);
         let mut jobs = Jobs::default();
-        jobs.add(key, &at.layout.fonts()[glyphs[at.index].font_index]);
+        jobs.add(key, None, &at.layout.fonts()[glyphs[at.index].font_index]);
         self.find_missing(at.layout, at.preparation, window, &mut jobs);
         self.ahead.generate(&jobs);
         self.ahead.glyphs.remove(&key).unwrap()
@@ -276,54 +264,33 @@ impl TextRenderer {
             }
             let font = &layout.fonts()[glyph.font_index];
             let physical_size = glyph.font_size * scale;
-            let (key, coverage) =
-                glyph_keys(glyph, font, preparation, raster_size(physical_size, max));
-            let next = match preparation {
-                TextPreparation::Coverage(raster) => raster.physical_origin.and_then(|origin| {
-                    let phase = std::array::from_fn::<_, 2, _>(|i| {
-                        glyph.position[i] * scale + origin[i].rem_euclid(1.)
-                    });
-                    let phase = phase
-                        .iter()
-                        .all(|v| v.is_finite())
-                        .then(|| phase.map(|v| coverage_phase(v).1))?;
-                    Some(Representation::Coverage {
-                        size: physical_size.to_bits(),
-                        hint: raster.hinting,
-                        phase,
-                    })
-                }),
-                TextPreparation::Mtsdf(_) => (physical_size <= max).then_some(coverage),
+            // An invalid position fails in the preparation itself.
+            let Ok((key, coverage, _)) =
+                glyph_keys(glyph, font, preparation, raster_size(physical_size, max))
+            else {
+                continue;
             };
-            let next = next.map(|representation| Key {
-                representation,
+            let fallback = Some(Key {
+                representation: coverage,
                 ..key
-            });
-            // Whether `next` is needed, if the first image is known already.
+            })
+            .filter(|fallback| *fallback != key && physical_size <= max);
+            // Whether the fallback is needed, if that is known already.
             let needed = match (self.cache.get(&key), self.ahead.glyphs.get(&key)) {
-                (Some(cached), _) => match &cached.source {
-                    GlyphSource::Image(image) => image.outline_mask,
-                    GlyphSource::RasterFallback => true,
-                    GlyphSource::Blank | GlyphSource::Unavailable => false,
-                },
-                (None, Some(Ok(glyph))) => {
-                    glyph.outline_mask() || matches!(glyph, CpuGlyph::RasterFallback)
-                }
-                (None, Some(Err(_))) => false,
+                (Some(cached), _) => matches!(cached.source, GlyphSource::RasterFallback),
+                (None, Some(glyph)) => matches!(glyph, Ok(CpuGlyph::RasterFallback)),
                 (None, None) => {
-                    let index = jobs.add(key, font);
-                    if let Some(next) = next {
-                        jobs.then(index, next);
-                    }
+                    let fallback = fallback.filter(|key| !self.cache.contains_key(key));
+                    jobs.add(key, fallback, font);
                     continue;
                 }
             };
-            if let Some(next) = next
+            if let Some(fallback) = fallback
                 && needed
-                && !self.cache.contains_key(&next)
-                && !self.ahead.glyphs.contains_key(&next)
+                && !self.cache.contains_key(&fallback)
+                && !self.ahead.glyphs.contains_key(&fallback)
             {
-                jobs.add(next, font);
+                jobs.add(fallback, None, font);
             }
         }
     }
