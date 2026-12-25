@@ -6,7 +6,7 @@
 #![allow(unsafe_code)]
 use crate::{
     Key, KeyEvent, MenuItem, MenuRole,
-    menu::{Entry, Menu, MenuBar},
+    menu::{Menu, MenuBar, MenuEntry},
 };
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -32,7 +32,7 @@ impl Choice {
     /// Whether this is the key of an item that the user cannot choose now.
     fn is_off_with(&self, event: &NSEvent) -> bool {
         let Self::Item(item) = self else { return false };
-        let key = item.shortcut().filter(|_| !item.is_on());
+        let key = item.shortcut().filter(|_| !item.is_enabled());
         let Some((key, held)) = key.and_then(equivalent) else {
             return false;
         };
@@ -145,19 +145,6 @@ fn action(role: MenuRole) -> Option<Sel> {
         MenuRole::Zoom => sel!(performZoom:),
     })
 }
-fn title(role: MenuRole) -> &'static str {
-    match role {
-        MenuRole::Undo => "Undo",
-        MenuRole::Redo => "Redo",
-        MenuRole::Cut => "Cut",
-        MenuRole::Copy => "Copy",
-        MenuRole::Paste => "Paste",
-        MenuRole::SelectAll => "Select All",
-        MenuRole::CloseWindow => "Close Window",
-        MenuRole::Minimize => "Minimize",
-        MenuRole::Zoom => "Zoom",
-    }
-}
 /// How AppKit writes a key and its modifiers.
 fn equivalent(event: KeyEvent) -> Option<(String, NSEventModifierFlags)> {
     let key = match event.key {
@@ -234,8 +221,8 @@ impl Builder {
     }
     fn item(&self, item: &MenuItem) -> Retained<NSMenuItem> {
         let native = self.own(&item.title, item.shortcut(), Choice::Item(item.clone()));
-        native.setEnabled(item.is_on());
-        if item.is_checked {
+        native.setEnabled(item.is_enabled());
+        if item.is_checked() == Some(true) {
             native.setState(NSControlStateValueOn);
         }
         native
@@ -243,10 +230,10 @@ impl Builder {
     fn role(&self, role: MenuRole) -> Retained<NSMenuItem> {
         let system = |key| self.key(key);
         match role {
-            MenuRole::Minimize => self.native(title(role), action(role), system('m')),
-            MenuRole::Zoom => self.native(title(role), action(role), None),
-            MenuRole::CloseWindow => self.own(title(role), system('w'), Choice::Role(role)),
-            _ => self.own(title(role), role.edit_key(), Choice::Role(role)),
+            MenuRole::Minimize => self.native(role.title(), action(role), system('m')),
+            MenuRole::Zoom => self.native(role.title(), action(role), None),
+            MenuRole::CloseWindow => self.own(role.title(), system('w'), Choice::Role(role)),
+            _ => self.own(role.title(), role.edit_key(), Choice::Role(role)),
         }
     }
     /// A key of the application or of the window, unless a program steers with the keyboard.
@@ -262,10 +249,10 @@ impl Builder {
         let native = self.menu(&menu.title);
         for entry in &menu.entries {
             match entry {
-                Entry::Item(item) => native.addItem(&self.item(item)),
-                Entry::Role(role) => native.addItem(&self.role(*role)),
-                Entry::Submenu(menu) => self.submenu(&native, &self.fill(menu)),
-                Entry::Separator => native.addItem(&NSMenuItem::separatorItem(self.mtm)),
+                MenuEntry::Item(item) => native.addItem(&self.item(item)),
+                MenuEntry::Role(role) => native.addItem(&self.role(*role)),
+                MenuEntry::Submenu(menu) => self.submenu(&native, &self.fill(menu)),
+                MenuEntry::Separator => native.addItem(&NSMenuItem::separatorItem(self.mtm)),
             }
         }
         native

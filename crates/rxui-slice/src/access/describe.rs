@@ -246,6 +246,9 @@ impl Window {
                 }
             }
         }
+        if let Some(level) = facts.level {
+            node.set_level(level as usize);
+        }
         let Some(access) = access else {
             return;
         };

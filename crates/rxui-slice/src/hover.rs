@@ -84,6 +84,12 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Popup> {
         self.place().distance = distance;
         self
     }
+    /// The popup is next to a point in the window instead of the element, as a menu is at the
+    /// pointer. The `position` of a [`PointerEvent`](crate::PointerEvent) is such a point.
+    pub fn at(mut self, point: [f32; 2]) -> Self {
+        self.place().at = Some(point);
+        self
+    }
     /// The popup is at least as wide as the element.
     pub fn match_width(mut self) -> Self {
         self.place().match_width = true;

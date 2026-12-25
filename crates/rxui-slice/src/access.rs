@@ -129,8 +129,9 @@ pub(crate) enum Fact {
     Checked(Checked),
     Selected(bool),
     Active(bool),
-    Expanded(bool),
+    Expanded(Option<bool>),
     Number(f64),
+    Level(u32),
     Invalid(bool),
     Hidden(bool),
 }
@@ -454,7 +455,7 @@ impl<U: AnyUi, K: Placed> Element<'_, U, K> {
         /// has the popup that this is in, controls the list or is the list.
         accessibility_active bool, Fact::Active;
         /// Whether what the element opens is open.
-        accessibility_expanded bool, Fact::Expanded;
+        accessibility_expanded bool, |is_open| Fact::Expanded(Some(is_open));
         /// Whether the value cannot be used.
         accessibility_invalid bool, Fact::Invalid;
         /// Whether assistive technology skips the element and its content. Everybody else can
@@ -544,6 +545,8 @@ pub(crate) enum RowFact<V, T> {
     Bool(RowGet<V, T, bool>, fn(bool) -> Fact),
     Checked(RowGet<V, T, Checked>),
     Number(RowGet<V, T, f32>),
+    Level(RowGet<V, T, u32>),
+    Expanded(RowGet<V, T, Option<bool>>),
 }
 impl<V, T> RowFact<V, T> {
     pub fn run(&self, view: &V, row: &Row<T>, out: &mut Out) -> Fact {
@@ -555,6 +558,8 @@ impl<V, T> RowFact<V, T> {
             Self::Bool(f, make) => make(f(view, row)),
             Self::Checked(f) => Fact::Checked(f(view, row)),
             Self::Number(f) => Fact::Number(f64::from(f(view, row))),
+            Self::Level(f) => Fact::Level(f(view, row)),
+            Self::Expanded(f) => Fact::Expanded(f(view, row)),
         }
     }
 }
@@ -594,6 +599,18 @@ macro_rules! bindings {
                 let entity = self.view().clone();
                 self.fact(FactRun::Shared(Rc::new(move |_| {
                     Fact::Checked(entity.peek(&f).into())
+                })))
+            }
+            /// See [`Self::accessibility_expanded`]. The function gives a `bool`, or an
+            /// `Option<bool>` for an element that does not always open something.
+            #[track_caller]
+            pub fn bind_accessibility_expanded<O: Into<Option<bool>>>(
+                self,
+                f: impl Fn(&V) -> O + 'static,
+            ) -> Self {
+                let entity = self.view().clone();
+                self.fact(FactRun::Shared(Rc::new(move |_| {
+                    Fact::Expanded(entity.peek(&f).into())
                 })))
             }
             /// See [`Self::accessibility_number`].
@@ -642,6 +659,15 @@ macro_rules! bindings {
             ) -> Self {
                 self.row_fact(RowFact::Checked(Box::new(move |view, row| f(view, row).into())))
             }
+            /// See [`Self::accessibility_expanded`]. The function gives a `bool`, or an
+            /// `Option<bool>` for rows of which only some open something.
+            #[track_caller]
+            pub fn bind_accessibility_expanded<O: Into<Option<bool>>>(
+                self,
+                f: impl Fn(&V, &Row<T>) -> O + 'static,
+            ) -> Self {
+                self.row_fact(RowFact::Expanded(Box::new(move |view, row| f(view, row).into())))
+            }
             /// See [`Self::accessibility_number`].
             #[track_caller]
             pub fn bind_accessibility_number(
@@ -653,6 +679,11 @@ macro_rules! bindings {
                 self.access().range = Some([least, most, step].map(f64::from));
                 self.row_fact(RowFact::Number(Box::new(f)))
             }
+            /// See [`Self::accessibility_level`].
+            #[track_caller]
+            pub fn bind_accessibility_level(self, f: impl Fn(&V, &Row<T>) -> u32 + 'static) -> Self {
+                self.row_fact(RowFact::Level(Box::new(f)))
+            }
         }
     };
 }
@@ -662,8 +693,6 @@ bindings! {
     bind_accessibility_selected Fact::Selected, is_selectable;
     /// See [`Self::accessibility_active`]. A list whose rows have this is a list box.
     bind_accessibility_active Fact::Active, is_selectable;
-    /// See [`Self::accessibility_expanded`].
-    bind_accessibility_expanded Fact::Expanded;
     /// See [`Self::accessibility_invalid`].
     bind_accessibility_invalid Fact::Invalid;
     /// See [`Self::accessibility_hidden`].

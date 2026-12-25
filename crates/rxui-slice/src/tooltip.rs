@@ -25,6 +25,7 @@ pub(crate) const PLACE: Place = Place {
     align: crate::Align::Center,
     distance: 6.,
     match_width: false,
+    at: None,
 };
 const MAX_WIDTH: f32 = 320.;
 

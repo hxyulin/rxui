@@ -518,6 +518,10 @@ impl Window {
                     Request::Focus(_) => {}
                     Request::Blur => self.set_focus(None, false),
                     Request::Reveal(e, row) => self.reveals.push((e, row)),
+                    Request::Role(role) => {
+                        self.leave_menu();
+                        self.choose_role(role);
+                    }
                     Request::Command(id) => {
                         if self.call_command(id, true).is_none() {
                             log::debug!("no element around the focus handles the command");
@@ -527,6 +531,15 @@ impl Window {
             }
         }
         log::warn!("listeners for the focus move it again and again");
+    }
+    /// Gives the focus back from a popup to what had it before.
+    fn leave_menu(&mut self) {
+        let popup = self.focused().and_then(|e| self.tree.popup_around(e));
+        let popup = self.tree.popups.iter().find(|p| Some(p.element) == popup);
+        if let Some(before) = popup.map(|p| p.before.clone()) {
+            let before = self.focus_target(&before);
+            self.set_focus(before, false);
+        }
     }
     /// Scrolls to what should be visible. It needs a finished layout. Returns whether anything
     /// moved.
@@ -678,7 +691,7 @@ impl Window {
         }
         let item = menu::find(|item| {
             let is_same = |key: KeyEvent| key.is_same(first);
-            item.is_enabled && item.shortcut().is_some_and(is_same)
+            !item.is_disabled.now() && item.shortcut().is_some_and(is_same)
         });
         // An element that handles the command already had the key.
         item.is_some_and(|item| event.is_repeat || self.run_item(&item))

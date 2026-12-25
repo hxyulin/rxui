@@ -1,6 +1,6 @@
 use super::testing::{Log, page};
 use super::{Tone, callout};
-use crate::Role;
+use crate::{Find, Role};
 
 #[test]
 fn a_message_has_buttons() {
@@ -22,4 +22,15 @@ fn a_message_has_buttons() {
     t.click("Retry");
     t.click((Role::Button, "Dismiss"));
     assert_eq!(log.take(), "retry close");
+}
+#[test]
+fn a_long_text_wraps() {
+    let long = "The disk is full, so the file is only in memory. Remove something and try again.";
+    let t = page(move |ui| {
+        ui.add(callout(Tone::Danger, long).title(long));
+    });
+    for at in 0..2 {
+        let [x, _, width, height] = t.find(Find::text(long).nth(at)).rect;
+        assert!(x + width <= 400. && height > 30., "{x} {width} {height}");
+    }
 }

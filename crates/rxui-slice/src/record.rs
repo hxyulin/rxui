@@ -661,6 +661,15 @@ impl<T> Prop<T> {
         Self(PropOf::Bound(Rc::new(f)))
     }
 }
+impl<T: Clone> Prop<T> {
+    /// The value now. What runs follows the values behind it.
+    pub(crate) fn now(&self) -> T {
+        match &self.0 {
+            PropOf::Fixed(value) => value.clone(),
+            PropOf::Bound(f) => f(),
+        }
+    }
+}
 impl<T> From<T> for Prop<T> {
     fn from(value: T) -> Self {
         Self(PropOf::Fixed(value))
