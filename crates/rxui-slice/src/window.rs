@@ -9,6 +9,7 @@ use crate::{
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
     refs::{ElementRef, has_requests, in_window, take_requests},
     scene::{Draw, Frame},
+    selection::take_found,
     text::TextEngine,
     tree::{Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, settle_values},
@@ -661,7 +662,7 @@ impl Window {
             order: Vec::new(),
             by_slot: Vec::new(),
             signatures: Vec::new(),
-            selected: None,
+            selections: Vec::new(),
             me,
             range: is_list.then_some(0..0),
             nodes,
@@ -689,7 +690,6 @@ impl Window {
             let listeners = node.listeners.iter().cloned();
             each.listeners.extend(listeners.map(|l| (part as u32, l)));
         }
-        each.selected = each.rows.selected();
 
         let old = self.tree.need_extra(e).scope.take().map(|s| *s);
         let mut birth = birth;
@@ -726,6 +726,8 @@ impl Window {
         new.by_slot = std::mem::take(&mut old.by_slot);
         new.signatures = std::mem::take(&mut old.signatures);
         new.range = old.range.take();
+        // They know the list already, so its rows do not find them again.
+        new.selections = std::mem::take(&mut old.selections);
         for (new, old) in new.binds.iter_mut().zip(&old.binds) {
             new.reads_selection = old.reads_selection;
         }
@@ -1006,6 +1008,13 @@ impl Window {
             out.clear();
             follow::run(me, selection, Track::Again, || rows.run(n, record, out))
         });
+        // Also after a panic, because the selection has noted the list already.
+        if result.as_ref().is_none_or(|(_, reads)| reads.selection) {
+            for selection in take_found() {
+                let selected = selection.now();
+                each.selections.push((selection, selected));
+            }
+        }
         if let Some((setting, reads)) = result {
             each.signatures[at] = reads.signature;
             bind.reads_selection |= reads.selection;
@@ -1026,13 +1035,20 @@ impl Window {
             }
         }
     }
-    /// Updates the row that was selected and the one that is.
+    /// Updates the rows that were selected and those that are.
     fn sync_selection(&mut self, e: u32) {
         self.with_each(e, |window, each| {
-            let new = each.rows.selected();
-            let old = std::mem::replace(&mut each.selected, new);
-            let rows = [old, new].map(|id| id.and_then(|id| each.record_of(id)));
-            for record in rows.into_iter().flatten() {
+            let mut rows = Vec::new();
+            for (selection, last) in &mut each.selections {
+                let old = std::mem::replace(last, selection.now());
+                if old != *last {
+                    rows.extend([old, *last].into_iter().flatten());
+                }
+            }
+            for id in rows {
+                let Some(record) = each.record_of(id) else {
+                    continue;
+                };
                 for n in 0..each.binds.len() {
                     if each.binds[n].reads_selection {
                         window.run_row_bind(e, each, record, n as u16, false);

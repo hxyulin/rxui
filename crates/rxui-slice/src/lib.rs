@@ -30,6 +30,7 @@ mod popup;
 mod record;
 mod refs;
 pub mod scene;
+mod selection;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,7 @@ pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot};
 pub use refs::ElementRef;
+pub use selection::Selection;
 pub use style::{Align, Justify};
 pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};

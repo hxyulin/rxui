@@ -5,13 +5,14 @@ use super::{
     lists::{Signal, signal},
 };
 use crate::{
-    Key, ListValue, Place, Ui, Value, View, derive_list,
+    Key, ListValue, Place, Selection, Ui, Value, View, derive_list,
     scene::{Paint, VideoId},
 };
 use std::fmt::Write;
 
 struct Everything {
     signals: ListValue<Signal>,
+    selection: Selection,
     filter: Value<usize>,
     open: Value<bool>,
     popup: Value<bool>,
@@ -59,7 +60,7 @@ impl View for Everything {
                 ui.column().show(|ui| {
                     ui.each(&self.signals, |ui| {
                         ui.row()
-                            .bind_background(|this, s| match this.signals.is_selected(s) {
+                            .bind_background(|this, s| match this.selection.is_selected(s) {
                                 true => Paint::theme(1),
                                 false => Paint::NONE,
                             })
@@ -110,6 +111,7 @@ impl View for Everything {
 fn everything(r: &mut Random) -> Test<Everything> {
     Test::new(Everything {
         signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
+        selection: Selection::new(),
         filter: Value::new(0),
         open: Value::new(false),
         popup: Value::new(false),
@@ -162,7 +164,7 @@ fn a_changed_window_looks_like_a_new_one() {
                             cx.notify();
                             if n > 0 {
                                 let row = v.signals.get(some(r)).unwrap();
-                                v.signals.select(Some(crate::Row::id(&row)));
+                                v.selection.select(Some(crate::Row::id(&row)));
                             }
                         }
                         _ => {}

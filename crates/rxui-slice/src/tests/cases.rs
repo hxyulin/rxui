@@ -147,6 +147,7 @@ fn a_combobox_follows_the_part_around_it() {
 fn a_selection_survives_the_filter() {
     let mut t = Test::new(Filtered::new(10_000));
     let (rows, filter) = t.view.peek(|v| (v.rows.clone(), v.filter.clone()));
+    let selection = t.view.peek(|v| v.selection.clone());
     let row = rows.get(3).unwrap();
     t.click("channel 00003");
     t.frame();
@@ -159,7 +160,7 @@ fn a_selection_survives_the_filter() {
         assert!(lit(&t).is_empty());
         t.compare_with_new_text();
     }
-    assert_eq!(rows.selected(), Some(Row::id(&row)));
+    assert_eq!(selection.get(), Some(Row::id(&row)));
     // Rows may come and go while the filter hides the selected one.
     rows.insert(0, "channel 9999x".into());
     assert!(t.text().contains("2 rows"));
@@ -268,6 +269,7 @@ fn a_dashboard_needs_few_draws() {
         let number = v.cards[2].number.clone();
         (number, v.line.clone(), v.tab.clone(), v.services.clone())
     });
+    let selection = t.view.peek(|v| v.selection.clone());
     number.set(99.9);
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.parts, frame.laid_out), (1, 0, 0));
@@ -283,7 +285,7 @@ fn a_dashboard_needs_few_draws() {
             tab.set((i / 10) as usize % 4);
         }
         if i % 25 == 0 {
-            services.select(Some(Row::id(&row)));
+            selection.select(Some(Row::id(&row)));
             t.window.pointer_moved([600., 700. + i as f32 / 4.]);
             t.window.wheel([0., 100.]);
         }

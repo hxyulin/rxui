@@ -1,8 +1,8 @@
 //! Controls and views that test the model. They use only the public interface.
 #![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
-    Align, DerivedList, ElementRef, Handler, Key, ListValue, Place, Row, RowId, Ui, Value, View,
-    derive, derive_list, scene::Paint,
+    Align, DerivedList, ElementRef, Handler, Key, ListValue, Place, Row, RowId, Selection, Ui,
+    Value, View, derive, derive_list, scene::Paint,
 };
 
 const PANEL: Paint = Paint::rgba(30, 33, 40, 255);
@@ -181,6 +181,7 @@ pub struct Filtered {
     pub rows: ListValue<String>,
     pub filter: Value<String>,
     pub shown: DerivedList<String>,
+    pub selection: Selection,
 }
 impl Filtered {
     pub fn new(count: usize) -> Self {
@@ -194,6 +195,7 @@ impl Filtered {
             rows,
             filter,
             shown,
+            selection: Selection::new(),
         }
     }
 }
@@ -211,11 +213,11 @@ impl View for Filtered {
             ui.list(&self.shown, 20., |ui| {
                 ui.row()
                     .fill_width()
-                    .bind_background(|this, row| match this.rows.is_selected(row) {
+                    .bind_background(|this, row| match this.selection.is_selected(row) {
                         true => LIT,
                         false => Paint::NONE,
                     })
-                    .on_click(|this, row, _| this.rows.select(Some(Row::id(row))))
+                    .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
                     .show(|ui| {
                         ui.text(|_, row, out| out.push(row)).fill_width();
                     });

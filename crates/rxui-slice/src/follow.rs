@@ -180,6 +180,13 @@ struct Rest {
     owner: Option<Rc<dyn Any>>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SelectionRead {
+    /// The list of the running row did not follow the selection before.
+    pub is_new: bool,
+    /// The followers should be swept.
+    pub sweep: bool,
+}
 /// The followers of a value, a list or an entity.
 pub(crate) struct Follow {
     pub id: u32,
@@ -214,8 +221,7 @@ impl Follow {
         })
     }
     /// Notes that the running row reads a selection. Only its list follows then.
-    #[must_use]
-    pub fn read_selection(&self) -> bool {
+    pub fn read_selection(&self) -> SelectionRead {
         let list = CURRENT.with(|c| {
             if !c.active.get() || c.list.get() == Follower::NOBODY {
                 return None;
@@ -226,8 +232,26 @@ impl Follow {
             Some((c.list.get(), c.register.get()))
         });
         match list {
-            Some((list, register)) => register && self.add(list, false),
-            None => self.read(),
+            Some((list, true)) => {
+                let is_new = !self.has(list);
+                SelectionRead {
+                    is_new,
+                    sweep: is_new && self.add(list, true),
+                }
+            }
+            Some((_, false)) => SelectionRead::default(),
+            None => SelectionRead {
+                is_new: false,
+                sweep: self.read(),
+            },
+        }
+    }
+    fn has(&self, me: Follower) -> bool {
+        self.first.get() == me || {
+            let rest = self.rest.take();
+            let known = rest.as_ref().is_some_and(|r| r.followers.contains(&me));
+            self.rest.set(rest);
+            known
         }
     }
     fn add(&self, me: Follower, fresh: bool) -> bool {

@@ -6,6 +6,7 @@ use crate::{
     list::{ListValue, Row, RowId, Step},
     record::{Fill, Run, Setting, Site},
     scene::Paint,
+    selection::Selection,
     view::Ui,
     words::{Out, Words},
 };
@@ -38,7 +39,6 @@ pub(crate) trait RowSet {
     fn run(&self, bind: u16, record: u32, out: &mut Out) -> Setting;
     fn call(&self, listener: u16, record: u32, event: &EventState);
     fn part(&self, part: u16, record: u32) -> Fill;
-    fn selected(&self) -> Option<RowId>;
 }
 
 /// Computes a property of a row.
@@ -183,9 +183,6 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             }
         })
     }
-    fn selected(&self) -> Option<RowId> {
-        self.list.selected_now()
-    }
 }
 
 /// An element of a template, ready to be copied.
@@ -203,7 +200,7 @@ pub(crate) struct Part {
 pub(crate) struct PartBind {
     pub part: u32,
     pub site: Site,
-    /// It has read the selection of the list.
+    /// It has read a selection.
     pub reads_selection: bool,
 }
 #[derive(Clone, Copy, Debug)]
@@ -228,7 +225,8 @@ pub(crate) struct Each {
     pub by_slot: Vec<u32>,
     /// What each binding of each record read last.
     pub signatures: Vec<u32>,
-    pub selected: Option<RowId>,
+    /// The selections that rows read, each with the row that was selected last.
+    pub selections: Vec<(Selection, Option<RowId>)>,
     /// Queued by the values that the list reads.
     pub me: Follower,
     /// The shown rows of a virtual list.

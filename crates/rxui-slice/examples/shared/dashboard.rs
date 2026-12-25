@@ -1,6 +1,6 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Justify, ListValue, Row, Ui, Value, View, scene::Paint};
+use rxui_slice::{Align, Justify, ListValue, Row, Selection, Ui, Value, View, scene::Paint};
 
 const BACK: Paint = Paint::rgba(16, 18, 23, 255);
 const CARD: Paint = Paint::rgba(27, 30, 38, 255);
@@ -30,6 +30,7 @@ pub struct Card {
 pub struct Dashboard {
     pub cards: Vec<Card>,
     pub services: ListValue<Service>,
+    pub selection: Selection,
     /// From 0 to 1.
     pub line: Value<Vec<f32>>,
     pub tab: Value<usize>,
@@ -61,6 +62,7 @@ impl Dashboard {
                 load: Value::new((i * 37 % 100) as f64),
                 delay: Value::new((i * 91 % 400) as f64 / 10.),
             })),
+            selection: Selection::new(),
             line: Value::new(wave(POINTS, 0)),
             tab: Value::new(0),
         }
@@ -115,11 +117,11 @@ impl Dashboard {
                 .paddings([12., 4., 12., 4.])
                 .align(Align::Center)
                 .hover_background(LINE)
-                .bind_background(|this, row| match this.services.is_selected(row) {
+                .bind_background(|this, row| match this.selection.is_selected(row) {
                     true => BLUE,
                     false => Paint::NONE,
                 })
-                .on_click(|this, row, _| this.services.select(Some(Row::id(row))))
+                .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
                 .show(|ui| {
                     ui.text(|_, row, out| out.push(&row.name)).width(160.);
                     ui.row()

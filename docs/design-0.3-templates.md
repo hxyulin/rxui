@@ -77,8 +77,14 @@ An earlier version, with constant data and types written by hand, created 100 ro
 macro can write that version, because a macro does not see types. The difference is 0.6 ms for
 25,600 rows, so it is not worth a second way.
 
-A selection that all rows follow costs work for each row. `ListValue` therefore has a selection
-of its own, which updates only the old and the new row.
+A selection that all rows follow costs work for each row. So there is a type for it. A view keeps
+a `Selection`, and its rows ask `this.selection.is_selected(row)`. The list notes which selections
+its rows ask. A change then runs only the old and the new row.
+
+The selection is not part of the list data, so two views of one list can have two selections. Rows
+keep their IDs in a derived list. A filter therefore hides the selected row, but does not unselect
+it. A row that is removed from its list stays selected too, and `list.find(id)` tells that it is
+gone.
 
 ## The macro
 
