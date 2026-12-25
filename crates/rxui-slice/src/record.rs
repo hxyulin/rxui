@@ -118,16 +118,16 @@ pub enum Setting {
 impl Setting {
     /// Writes everything but the text.
     pub(crate) fn apply(self, style: &mut Style) {
-        use crate::style::Length;
+        use crate::style::{Length, clean};
         match self {
             Self::Text => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w.0),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h.0),
             Self::WidthFraction(part) => {
-                style.layout.size[0] = Length::new(Length::FRACTION, part);
+                style.layout.size[0] = Length::new(Length::FRACTION, clean(part));
             }
             Self::HeightFraction(part) => {
-                style.layout.size[1] = Length::new(Length::FRACTION, part);
+                style.layout.size[1] = Length::new(Length::FRACTION, clean(part));
             }
             Self::Background(paint) => {
                 style.look.background = paint;
@@ -135,12 +135,12 @@ impl Setting {
             }
             Self::Color(paint) => style.look.color = paint,
             Self::BorderColor(paint) => style.look.border_color = paint,
-            Self::Opacity(opacity) => style.look.opacity = opacity,
-            Self::Translate(by) => style.look.translate = by,
-            Self::Offset(offset) => style.layout.offset = offset,
+            Self::Opacity(opacity) => style.look.opacity = clean(opacity),
+            Self::Translate(by) => style.look.translate = by.map(clean),
+            Self::Offset(offset) => style.layout.offset = offset.map(clean),
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
             Self::FontSize(size) => style.layout.font_size = size.0,
-            Self::LineHeight(factor) => style.layout.line_height = factor,
+            Self::LineHeight(factor) => style.layout.line_height = clean(factor),
             Self::Radius(radius) => style.look.radii = [radius.0; 4],
             Self::Border(width) => style.look.borders = [width.0; 4],
             Self::LeadingIcon(icon) => style.layout.icons[0] = Icon::code(icon),

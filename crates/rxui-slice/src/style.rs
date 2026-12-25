@@ -57,7 +57,8 @@ pub enum Justify {
 ///
 /// A name cannot be used for calculations. [`Theme::size`](crate::Theme::size) gives its number.
 ///
-/// It is stored as a number. A name is a NaN with a mark in its bits, which no calculation gives.
+/// It is stored as a number. A name is a NaN with a mark in its bits. What an application gives goes
+/// through [`clean`], so it is never a name.
 #[derive(Clone, Copy)]
 pub struct Size(pub(crate) f32);
 /// The high bits of a name. The highest one is set, so a color that is not a name never has them.
@@ -65,7 +66,7 @@ const NAME: u32 = 0xffd5_5300;
 impl Size {
     /// A length in logical pixels, for a constant. Elsewhere, a plain number is enough.
     pub const fn new(size: f32) -> Self {
-        Self(size)
+        Self(clean(size))
     }
     pub(crate) const fn name(number: u32) -> Self {
         assert!(number < 256, "a name has 8 bits");
@@ -78,6 +79,11 @@ impl Size {
         self.number().map_or(self.0, |at| sizes[at as usize])
     }
 }
+/// A number of the application for a style. Each NaN becomes the usual one, because others could be
+/// a name. Zero divided by zero gives the usual one, but data from outside can have any.
+pub(crate) const fn clean(number: f32) -> f32 {
+    if number.is_nan() { f32::NAN } else { number }
+}
 /// The number of the size that a word of a style names.
 const fn named(word: u32) -> Option<u32> {
     if word & 0xffff_ff00 == NAME {
@@ -88,7 +94,7 @@ const fn named(word: u32) -> Option<u32> {
 }
 impl From<f32> for Size {
     fn from(size: f32) -> Self {
-        Self(size)
+        Self(clean(size))
     }
 }
 /// Two names are equal if they are the same name.
@@ -133,21 +139,21 @@ impl Shadow {
     /// Moves it to the right and down.
     pub const fn offset(self, x: f32, y: f32) -> Self {
         Self {
-            offset: [Size(x), Size(y)],
+            offset: [Size::new(x), Size::new(y)],
             ..self
         }
     }
     /// The width of the soft edge, half inside and half outside, as in CSS.
     pub const fn blur(self, blur: f32) -> Self {
         Self {
-            blur: Size(blur),
+            blur: Size::new(blur),
             ..self
         }
     }
     /// Makes it larger on all sides.
     pub const fn spread(self, spread: f32) -> Self {
         Self {
-            spread: Size(spread),
+            spread: Size::new(spread),
             ..self
         }
     }

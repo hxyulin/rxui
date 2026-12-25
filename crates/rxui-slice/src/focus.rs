@@ -174,7 +174,10 @@ impl Tree {
     /// Whether an element can get the focus while it is not disabled.
     pub(crate) fn takes_focus(&self, e: u32) -> bool {
         match self.style(e).look.focusable & Look::TAKES_FOCUS {
-            0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
+            0 => match self.heads[e as usize].kind {
+                Kind::Button | Kind::Input => true,
+                _ => self.has_links(e),
+            },
             1 => true,
             _ => false,
         }
@@ -235,6 +238,9 @@ impl Tree {
     fn reveal(&mut self, e: u32, row: Option<usize>) -> bool {
         let g = self.geometry[e as usize];
         let mut rect = [0., 0., g.size[0], g.size[1]];
+        if let Some(link) = self.focused_link {
+            rect = self.link_rect(e, link).unwrap_or(rect);
+        }
         let mut moved = false;
         if let Some(row) = row {
             let height = self.style(e).layout.row_height;
@@ -299,6 +305,13 @@ impl Window {
         if e.is_some() {
             self.drop_waiting_focus();
         }
+        self.tree.focused_link = None;
+        // A text tells which of its links has the focus.
+        for (e, birth) in self.focus.first().into_iter().chain(new.first()) {
+            if self.tree.is_live(*e, *birth) && self.tree.has_links(*e) {
+                self.tree.note(*e);
+            }
+        }
         self.tree.note_focus(self.id, new.first().copied());
         let old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
@@ -329,6 +342,9 @@ impl Window {
         }
     }
     fn move_focus(&mut self, back: bool) -> bool {
+        if self.move_to_link(back) {
+            return true;
+        }
         let from = self.focused().unwrap_or(self.tree.root);
         // In a popup, it stays there.
         let root = self.tree.popup_around(from).unwrap_or(self.tree.root);
@@ -336,6 +352,9 @@ impl Window {
         let next = self.tree.next_focus(from, root, back, wraps);
         if next.is_some() || !wraps {
             self.set_focus(next, next.is_some());
+            if back && let Some(e) = next {
+                self.focus_link(e, self.tree.links_of(e).last().copied());
+            }
         }
         next.is_some()
     }
@@ -350,8 +369,11 @@ impl Window {
     pub fn focus_from_outside(&mut self, back: bool) -> bool {
         let root = self.tree.root;
         let next = self.tree.next_focus(root, root, back, false);
-        if next.is_some() {
+        if let Some(e) = next {
             self.set_focus(next, true);
+            if back {
+                self.focus_link(e, self.tree.links_of(e).last().copied());
+            }
         }
         next.is_some()
     }
@@ -486,6 +508,15 @@ impl Window {
     /// Lets the control with the focus use a key. Returns whether it did.
     fn control_key(&mut self, e: u32, path: &[Named], event: KeyEvent) -> bool {
         let is_plain = event.modifiers == Modifiers::default();
+        if is_plain
+            && event.key == Key::Enter
+            && let Some(link) = self.tree.link_in(e)
+        {
+            if !event.repeat {
+                self.open_link(e, link);
+            }
+            return true;
+        }
         let on = match (self.tree.heads[e as usize].kind, event.key) {
             (_, key @ (Key::Enter | Key::Char(' ')))
                 if is_plain
@@ -522,7 +553,11 @@ impl Window {
             if !self.tree.is_live(e, birth) {
                 continue;
             }
-            if self.tree.is_focusable(e) {
+            // Of a text, only its links take the focus.
+            let is_beside_link = self.tree.style(e).look.focusable & Look::TAKES_FOCUS == 0
+                && self.tree.has_links(e)
+                && self.link_below().is_none();
+            if self.tree.is_focusable(e) && !is_beside_link {
                 target = Some(e);
                 break;
             }

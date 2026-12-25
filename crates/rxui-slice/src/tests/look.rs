@@ -1,7 +1,7 @@
 //! Themes and densities.
 use super::{Test, layout::Random, logged};
 use crate::{
-    Density, Entity, FrameCounts, ListValue, Movable, Place, Size, TextRole, Theme,
+    Density, Entity, FrameCounts, ListValue, Movable, Place, Shadow, Size, TextRole, Theme,
     ThemeMode, Themes, Ui, Value, View,
 
     scene::Paint,
@@ -285,5 +285,60 @@ fn any_order_of_changes_looks_like_a_new_window() {
         }
         assert_eq!(logged(), [""; 0], "seed {seed}");
         assert!(t.window.tree.styles.len() < styles + 20);
+    }
+}
+
+/// A number for each property that takes one, also through bindings.
+struct Broken {
+    number: Value<f32>,
+}
+impl View for Broken {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let n = self.number.get();
+        let shadow = Shadow::new(theme::DANGER).offset(n, n).blur(n).spread(n);
+        ui.column().gap(n).padding(n).margins([n; 4]).shadow(shadow).show(|ui| {
+            ui.label("a").width(n).height(n).font_size(n).line_height(n).radius(n).border(n);
+            ui.label("b").width_fraction(n).height_fraction(n).offset([n; 2]).icon_size(n);
+            ui.label("c").opacity(n).translate([n; 2]).min_width(n).max_height(n);
+            ui.label("d").fill_width_weight(n).width(Size::new(n)).fill_height_weight(n);
+            ui.label("e").width(&self.number).opacity(&self.number);
+            ui.label("f")
+                .bind_width(|this| this.number.get())
+                .bind_height(|this| this.number.get())
+                .bind_radius(|this| this.number.get())
+                .bind_border(|this| this.number.get())
+                .bind_font_size(|this| this.number.get())
+                .bind_line_height(|this| this.number.get())
+                .bind_opacity(|this| this.number.get())
+                .bind_translate(|this| [this.number.get(); 2])
+                .bind_offset(|this| [this.number.get(); 2]);
+            ui.label("g").bind_width_fraction(|this| this.number.get());
+            ui.fit([n; 2]);
+        });
+    }
+}
+#[test]
+fn a_nan_of_the_application_is_never_the_name_of_a_size() {
+    let body = theme::BODY.0.to_bits();
+    let zero = std::hint::black_box(0f32);
+    let mut t = Test::new(Broken { number: Value::new(1.) });
+    let patterns = [f32::NAN, -f32::NAN, zero / zero, -(zero / zero)].map(f32::to_bits);
+    let names = (0..256).map(|n| body & !0xff | n).step_by(5);
+    for bits in patterns.into_iter().chain(names).chain([body, 0xffff_ffff, 0x7f80_0001]) {
+        for number in [3., f32::from_bits(bits)] {
+            t.view.peek(|v| v.number.set(number));
+            // The checks of `Test::frame` compare numbers.
+            t.window.frame(&mut t.engine);
+        }
+        for e in t.elements() {
+            let style = *t.window.tree.named_style(e);
+            let usual = crate::style::Style::DEFAULT;
+            let words = bytemuck::cast_slice::<_, u32>(std::slice::from_ref(&style));
+            let known = bytemuck::cast_slice::<_, u32>(std::slice::from_ref(&usual));
+            for (at, (word, known)) in words.iter().zip(known).enumerate() {
+                let is_name = Size(f32::from_bits(*word)).number().is_some();
+                assert!(!is_name || word == known, "{bits:x} is a name in word {at} of {e}");
+            }
+        }
     }
 }

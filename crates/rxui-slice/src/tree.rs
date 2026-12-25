@@ -1,5 +1,6 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
+    rich::Span,
     access::Changes,
     canvas::Drawing,
     each::Each,
@@ -302,6 +303,10 @@ pub(crate) struct Tree {
     pub probing: [bool; 2],
     /// Only for elements that stretch in a parent that fits its content.
     pub fitted: FxHashMap<u32, Fitted>,
+    /// Where the links of texts were drawn, from the top left of the element.
+    pub link_places: FxHashMap<u32, Vec<(u32, [f32; 4])>>,
+    /// The link that has the focus in the element that has it. Each window has its own.
+    pub focused_link: Option<u32>,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
     /// Scroll areas whose offset was too large within one of the limits of a layout.
@@ -354,6 +359,8 @@ impl Tree {
             layout_queue: Vec::new(),
             probing: [false; 2],
             fitted: FxHashMap::default(),
+            link_places: FxHashMap::default(),
+            focused_link: None,
             resized: Vec::new(),
             overscrolled: Vec::new(),
             inputs: Vec::new(),
@@ -516,6 +523,9 @@ impl Tree {
         self.texts[i] = Words::EMPTY;
         if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
+        }
+        if !self.link_places.is_empty() {
+            self.link_places.remove(&e);
         }
         self.access.forget(e);
         if head.extra & ROW == 0 {
@@ -771,14 +781,17 @@ impl Tree {
     }
 
     pub fn set_text(&mut self, e: u32, text: &str) {
+        self.set_rich(e, text, &[]);
+    }
+    pub fn set_rich(&mut self, e: u32, text: &str, spans: &[Span]) {
         let old = &self.texts[e as usize];
-        if old.as_bytes() == text.as_bytes() {
+        if old.as_bytes() == text.as_bytes() && old.spans() == spans {
             return;
         }
         if self.heads[e as usize].kind == Kind::Input {
             self.move_carets(e, text);
         }
-        self.texts[e as usize] = Words::new(text);
+        self.texts[e as usize] = Words::with_spans(text, spans);
         self.note(e);
         self.mark_paint(e);
         if self.has(e, flag::STEADY) {

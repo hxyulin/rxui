@@ -1,7 +1,7 @@
 //! One pass goes down with limits and comes back with sizes.
 use crate::{
     style::{Align, Justify, LayoutStyle, Length},
-    text::{Fit, TextEngine},
+    text::{Fit, RichText, TextEngine},
     tree::{Fitted, Kind, NONE, Tree, flag},
 };
 use std::cell::Cell;
@@ -300,7 +300,17 @@ impl Tree {
                 false => Fit::Line,
             };
             self.shaped += 1;
-            content = text.measure(words, &text_style, fit);
+            let spans = self.texts[e as usize].spans();
+            content = match spans.is_empty() {
+                true => text.measure(words, &text_style, fit),
+                false => text.measure_rich(&RichText {
+                    text: words,
+                    spans,
+                    style: text_style,
+                    fit,
+                    share: None,
+                }),
+            };
             content[0] = content[0].min(room);
         }
         if has_icons {

@@ -9,7 +9,7 @@ use crate::{
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Length},
-    text::{Fit, Glyph, TextEngine},
+    text::{Fit, Glyph, RichText, TextEngine},
     tree::{Kind, NONE, Room, Tree, flag},
     words::Words,
 };
@@ -25,12 +25,12 @@ fn meets(a: Rect, b: Rect) -> bool {
 }
 /// Where an element is written.
 #[derive(Clone, Copy)]
-struct Spot {
-    space: u32,
+pub(crate) struct Spot {
+    pub space: u32,
     /// Left and top of the element in the space.
-    at: [f32; 2],
+    pub at: [f32; 2],
     window: Rect,
-    raster: f32,
+    pub raster: f32,
 }
 
 /// A video in the scene. An instance that draws nothing keeps its place in the order.
@@ -727,7 +727,7 @@ impl Tree {
             }
             () => look.background,
         };
-        let (border, border_color) = match head.flags & flag::FOCUS != 0 {
+        let (border, border_color) = match head.flags & flag::FOCUS != 0 && !self.has_links(e) {
             true => (look.borders[0].max(2.), look.focus_border),
             false => (look.borders[0], look.border_color),
         };
@@ -838,11 +838,22 @@ impl Tree {
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
-        let (words, font) = (words.as_str(), layout.text());
+        let (words, spans, font) = (words.as_str(), words.spans(), layout.text());
+        let mut parts = Vec::new();
         // A button without an alignment moves all lines of its text together.
         let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
         let mut got = match aligned {
             _ if words.is_empty() => [0.; 2],
+            _ if !spans.is_empty() => {
+                let rich = RichText {
+                    text: words,
+                    spans,
+                    style: font,
+                    fit,
+                    share: aligned.then(|| Align::share(layout.align)),
+                };
+                text.rich_glyphs(&rich, raster, &mut glyphs, &mut parts)
+            }
             true => {
                 let share = Align::share(layout.align);
                 text.aligned_glyphs(words, &font, room, share, raster, &mut glyphs)
@@ -893,6 +904,11 @@ impl Tree {
             at = [at[0] + icons[0], at[1] + higher.max(0.) / 2.];
         }
         let [x, y] = at.map(snap);
+        if !parts.is_empty() {
+            self.write_rich(e, &glyphs, &parts, spot, [x, y]);
+            self.scene.glyphs = glyphs;
+            return;
+        }
         self.scene.data.extend(glyphs.iter().map(|g| Instance {
             rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
             shape: g.texels,

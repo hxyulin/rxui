@@ -45,6 +45,7 @@ mod popup;
 mod react;
 mod record;
 mod refs;
+mod rich;
 pub mod scene;
 mod selection;
 mod send;
@@ -85,6 +86,7 @@ pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_po
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot, Warning};
 pub use refs::ElementRef;
+pub use rich::{Span, Styled};
 pub use selection::Selection;
 pub use send::{SendError, Sender};
 pub use series::Series;

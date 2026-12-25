@@ -41,6 +41,17 @@ pub(super) struct Face {
     /// Bits of the font size in physical pixels.
     pub size: u32,
 }
+impl Face {
+    pub fn of(glyph: &cosmic::LayoutGlyph, scale: f32) -> Self {
+        let flags = glyph.cache_key_flags;
+        Self {
+            font: glyph.font_id,
+            weight: glyph.font_weight.0,
+            italic: flags.contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
+            size: (glyph.font_size * scale).to_bits(),
+        }
+    }
+}
 
 /// A place in a texture, and the place of the image next to the origin of the glyph.
 #[derive(Clone, Copy, Debug)]

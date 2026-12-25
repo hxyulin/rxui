@@ -172,6 +172,7 @@ pub(crate) struct Store {
     free_extras: Vec<u32>,
     styles: Styles,
     fitted: FxHashMap<u32, Fitted>,
+    link_places: FxHashMap<u32, Vec<(u32, [f32; 4])>>,
     popups: Vec<Popup>,
     blocked: Vec<Blocked>,
     homes: Homes,
@@ -196,6 +197,7 @@ impl Tree {
         swap(&mut self.free_extras, &mut store.free_extras);
         swap(&mut self.styles, &mut store.styles);
         swap(&mut self.fitted, &mut store.fitted);
+        swap(&mut self.link_places, &mut store.link_places);
         swap(&mut self.popups, &mut store.popups);
         swap(&mut self.blocked, &mut store.blocked);
         swap(&mut self.homes, &mut store.homes);

@@ -409,3 +409,78 @@ fn a_window_measures_again_after_a_new_font() {
     assert!(window.scene().instances >= count + 7);
     assert!(!window.needs_frame());
 }
+
+/// A text with spans, from pairs of a text and whether it is bold.
+fn rich(parts: &[(&str, bool)]) -> crate::words::Words {
+    let mut out = crate::Out::default();
+    for (text, bold) in parts {
+        match bold {
+            true => out.bold().push(text).unwrap(),
+            false => out.push(text).unwrap(),
+        }
+    }
+    out.words()
+}
+fn rich_glyphs(
+    engine: &mut Engine,
+    words: &crate::words::Words,
+    style: TextStyle,
+    fit: Fit,
+) -> ([f32; 2], Vec<Glyph>, Vec<TextPart>) {
+    let (mut glyphs, mut parts) = (Vec::new(), Vec::new());
+    let text = RichText {
+        text: words.as_str(),
+        spans: words.spans(),
+        style,
+        fit,
+        share: None,
+    };
+    let size = engine.rich_glyphs(&text, 2., &mut glyphs, &mut parts);
+    assert_eq!(size, engine.measure_rich(&text));
+    assert_eq!(parts.last().map_or(0, |p| p.glyphs), glyphs.len());
+    (size, glyphs, parts)
+}
+#[test]
+fn spans_that_change_no_letters_give_the_glyphs_of_plain_text() {
+    let mut engine = engine();
+    let text = "A longer text with several words, and \u{627}\u{644}\u{633} too\nsecond\n\nlast";
+    let mut out = crate::Out::default();
+    out.push(&text[..9]).unwrap();
+    out.link(1).push(&text[9..20]).unwrap();
+    out.underline().push(&text[20..60]).unwrap();
+    out.push(&text[60..]).unwrap();
+    for fit in [Fit::Line, Fit::Wrap(120.), Fit::Ellipsis(150.), Fit::Ellipsis(2000.)] {
+        let mut plain = Vec::new();
+        let size = engine.glyphs(text, &style(14.), fit, 2., &mut plain);
+        let (own, mut glyphs, _) = rich_glyphs(&mut engine, &out.words(), style(14.), fit);
+        assert!((own[0] - size[0]).abs() < 1., "{fit:?}: {own:?} {size:?}");
+        assert_eq!(own[1], size[1], "{fit:?}");
+        assert_eq!(glyphs.len(), plain.len(), "{fit:?}");
+        // Parts of one word can be shaped in another order.
+        let order = |g: &Glyph| (g.rect[1] as i32 / 20, (g.rect[0] * 64.) as i32);
+        glyphs.sort_by_key(order);
+        plain.sort_by_key(order);
+        for (a, b) in glyphs.iter().zip(&plain) {
+            assert!((a.rect[0] - b.rect[0]).abs() <= 0.51, "{fit:?} {a:?} {b:?}");
+        }
+    }
+}
+#[test]
+fn parts_lie_side_by_side_and_an_ellipsis_keeps_the_spans() {
+    let mut engine = engine();
+    let words = rich(&[("one ", false), ("two", true), (" three", false)]);
+    let (size, _, parts) = rich_glyphs(&mut engine, &words, style(14.), Fit::Line);
+    let spans: Vec<_> = parts.iter().map(|p| p.span).collect();
+    assert_eq!(spans, [0, 1, 2]);
+    for pair in parts.windows(2) {
+        let end = pair[0].rect[0] + pair[0].rect[2];
+        assert!((end - pair[1].rect[0]).abs() < 0.01, "{pair:?}");
+    }
+    // Any width shows as much as fits.
+    for width in 0..size[0] as u32 {
+        let fit = Fit::Ellipsis(width as f32);
+        let (cut, ..) = rich_glyphs(&mut engine, &words, style(14.), fit);
+        assert!(cut[0] <= width as f32 + 0.3, "{cut:?} {width}");
+        assert!(cut[0] == 0. || cut[0] > width as f32 - 14., "{cut:?} {width}");
+    }
+}

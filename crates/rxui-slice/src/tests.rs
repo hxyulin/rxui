@@ -37,6 +37,7 @@ mod random;
 mod reactions;
 mod setup;
 mod spaces;
+mod spans;
 mod traps;
 mod updates;
 mod variants;

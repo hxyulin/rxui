@@ -1,6 +1,7 @@
 //! What an element means to its user: its role, name and state.
 //!
 //! This needs no tree for assistive technology, so tests can use it too.
+use crate::rich::links;
 use super::{Access, Checked, Fact, FactRun, Items, Role};
 use crate::{
     each::RowSet,
@@ -113,6 +114,30 @@ impl Window {
             row,
             size: self.tree.geometry[e as usize].size,
         })
+    }
+    /// Adds the links of a text to what the application wrote.
+    pub(super) fn add_links(&self, e: u32, items: &mut Items) {
+        if !self.tree.has_links(e) {
+            return;
+        }
+        let words = &self.tree.texts[e as usize];
+        let size = self.tree.geometry[e as usize].size;
+        for link in links(words.spans()) {
+            // What is not drawn is somewhere in the element.
+            let rect = self.tree.link_rect(e, link);
+            let item = items.add(link, Role::Link, rect.unwrap_or([0., 0., size[0], size[1]]));
+            item.can_press = true;
+            let mut start = 0;
+            for span in words.spans() {
+                if span.link() == Some(link) {
+                    item.label.push_str(&words.as_str()[start..span.end()]);
+                }
+                start = span.end();
+            }
+        }
+        if self.focused() == Some(e) {
+            items.active = self.tree.link_in(e);
+        }
     }
     /// The state of an element now, for tests. Nothing follows it.
     pub(crate) fn facts_now(&self, e: u32) -> Facts {

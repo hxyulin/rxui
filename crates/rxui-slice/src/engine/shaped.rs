@@ -197,14 +197,7 @@ impl ShapedLines {
                         None => 0.,
                     };
                     for glyph in &line.glyphs {
-                        let face = Face {
-                            font: glyph.font_id,
-                            weight: glyph.font_weight.0,
-                            italic: glyph
-                                .cache_key_flags
-                                .contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
-                            size: (glyph.font_size * pen.scale).to_bits(),
-                        };
+                        let face = Face::of(glyph, pen.scale);
                         let position = [
                             start + glyph.x + glyph.font_size * glyph.x_offset,
                             baseline + glyph.y - glyph.font_size * glyph.y_offset,
@@ -227,7 +220,7 @@ fn shape(
     let attrs = cosmic::AttrsList::new(&attrs(family, style));
     cosmic::ShapeLine::new(fonts, text, &attrs, cosmic::Shaping::Advanced, 8)
 }
-fn lay_out(
+pub(super) fn lay_out(
     line: &cosmic::ShapeLine,
     scratch: &mut cosmic::ShapeBuffer,
     laid: &mut Vec<cosmic::LayoutLine>,

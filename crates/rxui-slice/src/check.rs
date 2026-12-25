@@ -244,7 +244,8 @@ impl Window {
     /// Whether an element has a property already.
     fn shows(&self, e: u32, setting: Setting, out: &Out) -> bool {
         if let Setting::Text = setting {
-            return self.tree.texts[e as usize].as_str() == out.as_str();
+            let words = &self.tree.texts[e as usize];
+            return words.as_str() == out.as_str() && words.spans() == out.spans;
         }
         let now = self.tree.named_style(e);
         let mut style = *now;
@@ -278,12 +279,12 @@ impl Window {
             if e == NONE || self.tree.heads[e as usize].kind != node.kind {
                 return Some(node.site);
             }
-            let (mut style, mut text) = (node.style, node.text.as_str().to_owned());
+            let (mut style, mut text) = (node.style, node.text.clone());
             for (bound, ..) in &node.binds {
                 let mut out = Out::default();
                 if let Bound::View(run) = bound {
                     match quietly(|| run(&mut out))? {
-                        Setting::Text => text = out.as_str().to_owned(),
+                        Setting::Text => text = out.words(),
                         setting => setting.apply(&mut style),
                     }
                 }
@@ -300,7 +301,7 @@ impl Window {
                 _ => true,
             };
             if style != *self.tree.named_style(e)
-                || text != self.tree.texts[e as usize].as_str()
+                || !text.is_same(&self.tree.texts[e as usize])
                 || extra.and_then(|x| x.key) != node.key
                 || !same_rows
             {
@@ -322,6 +323,6 @@ fn same_template(a: &[Node], b: &[Node]) -> bool {
             a.kind == b.kind
                 && a.parent == b.parent
                 && a.style == b.style
-                && a.text.as_str() == b.text.as_str()
+                && a.text.is_same(&b.text)
         })
 }

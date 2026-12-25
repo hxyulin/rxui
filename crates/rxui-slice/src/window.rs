@@ -533,7 +533,7 @@ impl Window {
     }
     fn put(&mut self, e: u32, setting: Setting) {
         if let Setting::Text = setting {
-            self.tree.set_text(e, self.out.as_str());
+            self.tree.set_rich(e, self.out.as_str(), &self.out.spans);
         } else {
             let mut style = *self.tree.named_style(e);
             setting.apply(&mut style);
@@ -685,7 +685,7 @@ impl Window {
             if let Some((setting, reads)) = result {
                 signature = reads.signature;
                 match setting {
-                    Setting::Text => node.text = Words::new(self.out.as_str()),
+                    Setting::Text => node.text = self.out.words(),
                     _ => setting.apply(&mut node.style),
                 }
             }
@@ -747,7 +747,7 @@ impl Window {
     }
     fn update(&mut self, e: u32, mut node: Node, has_content: bool) {
         let binds = self.first_binds(e, &mut node);
-        self.tree.set_text(e, node.text.as_str());
+        self.tree.set_rich(e, node.text.as_str(), node.text.spans());
         self.tree.set_style(e, &node.style);
         let needs_extra = has_content
             || !binds.is_empty()
@@ -1138,7 +1138,7 @@ impl Window {
                 a.reads_selection = b.reads_selection;
             }
             for (part, (a, b)) in new_one.parts.iter().zip(&old_one.parts).enumerate() {
-                if a.style == b.style && a.text.as_bytes() == b.text.as_bytes() {
+                if a.style == b.style && a.text.is_same(&b.text) {
                     continue;
                 }
                 let node = new.nodes[kind].get(part);
@@ -1151,7 +1151,7 @@ impl Window {
                     let style = *self.tree.styles.named(a.style);
                     self.tree.set_style(e, &style);
                     if !is_bound {
-                        self.tree.set_text(e, a.text.as_str());
+                        self.tree.set_rich(e, a.text.as_str(), a.text.spans());
                     }
                 }
             }
@@ -1528,7 +1528,7 @@ impl Window {
             // A new row is not linked yet, so nothing has to be marked.
             match setting {
                 Setting::Text if is_new => {
-                    self.tree.texts[e as usize] = Words::new(self.out.as_str());
+                    self.tree.texts[e as usize] = self.out.words();
                 }
                 _ if is_new => {
                     let mut style = *self.tree.named_style(e);

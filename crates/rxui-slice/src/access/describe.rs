@@ -33,6 +33,7 @@ fn native(role: Role) -> Native {
         Role::Form => Native::Form,
         Role::Heading => HEADING,
         Role::Label => Native::Label,
+        Role::Link => Native::Link,
         Role::Image => Native::Image,
         Role::Video => Native::Video,
         Role::Canvas => Native::Canvas,

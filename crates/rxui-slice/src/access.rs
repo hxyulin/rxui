@@ -48,6 +48,8 @@ pub enum Role {
     Form,
     Heading,
     Label,
+    /// A part of a text that opens something.
+    Link,
     Image,
     Video,
     /// Something drawn, with items inside.

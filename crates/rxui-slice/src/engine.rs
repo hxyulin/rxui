@@ -7,6 +7,7 @@ mod atlas;
 mod drawn;
 mod families;
 mod images;
+mod rich;
 mod shaped;
 mod simple;
 
@@ -17,7 +18,7 @@ mod font_rules;
 use crate::{
     icon::Icon,
     scene::GlyphUpload,
-    text::{FontFamily, Fit, Glyph, TextEngine, TextStyle},
+    text::{FontFamily, Fit, Glyph, RichText, TextEngine, TextPart, TextStyle},
 };
 use cosmic_text as cosmic;
 use families::Families;
@@ -56,6 +57,9 @@ pub struct Engine {
     shaped: ShapedLines,
     images: Images,
     cuts: rustc_hash::FxHashMap<u64, Cut>,
+    rich: rustc_hash::FxHashMap<u64, rich::Shaped>,
+    scratch: cosmic::ShapeBuffer,
+    laid: Vec<cosmic::LayoutLine>,
 }
 #[derive(Debug)]
 struct Cut {
@@ -83,6 +87,9 @@ impl Engine {
             shaped: ShapedLines::default(),
             images: Images::default(),
             cuts: Default::default(),
+            rich: Default::default(),
+            scratch: Default::default(),
+            laid: Vec::new(),
         }
     }
     /// Adds the faces of a font file. All text has to be measured again.
@@ -133,6 +140,7 @@ impl Engine {
         self.simple = Simple::default();
         self.shaped = ShapedLines::default();
         self.cuts.clear();
+        self.rich.clear();
         self.version += 1;
     }
 
@@ -341,6 +349,33 @@ impl TextEngine for Engine {
             aligned: Some((width, share)),
         };
         self.lay_out(text, style, fit, Some(pen))
+    }
+    fn measure_rich(&mut self, text: &RichText<'_>) -> [f32; 2] {
+        match usable(&text.style) {
+            true => self.lay_out_rich(text, None),
+            false => [0.; 2],
+        }
+    }
+    fn rich_glyphs(
+        &mut self,
+        text: &RichText<'_>,
+        raster_scale: f32,
+        out: &mut Vec<Glyph>,
+        parts: &mut Vec<TextPart>,
+    ) -> [f32; 2] {
+        if !usable(&text.style) || !raster_scale.is_finite() || raster_scale <= 0. {
+            return self.measure_rich(text);
+        }
+        let width = match text.fit {
+            Fit::Wrap(width) => width,
+            _ => 0.,
+        };
+        let mut pen = Pen {
+            scale: raster_scale,
+            out,
+            aligned: text.share.map(|share| (width, share)),
+        };
+        self.lay_out_rich(text, Some((&mut pen, parts)))
     }
     fn carets(&mut self, text: &str, style: &TextStyle, out: &mut Vec<(usize, f32)>) {
         let family = self.families.of(style.family);

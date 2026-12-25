@@ -7,6 +7,7 @@ use crate::{
     refs::in_window,
     scene::Paint,
     style::Look,
+    theme,
     tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
@@ -116,6 +117,8 @@ pub(crate) enum On {
     Focus,
     /// Enter in an input.
     Submit,
+    /// A link in a text was opened.
+    Link,
     Motion,
     Window,
 }
@@ -134,6 +137,7 @@ pub(crate) enum Data {
     Wheel(WheelEvent),
     Key(KeyEvent),
     RawKey(RawKeyEvent),
+    Link(u32),
     Motion(MotionEvent),
     Window(WindowChange),
     /// The pointer or the focus came, or left.
@@ -193,6 +197,12 @@ impl EventState {
             ref other => unreachable!("a listener for raw keys got {other:?}"),
         }
     }
+    pub(crate) fn link(&self) -> u32 {
+        match self.data {
+            Data::Link(link) => link,
+            ref other => unreachable!("a listener for links got {other:?}"),
+        }
+    }
     pub(crate) fn motion(&self) -> MotionEvent {
         match self.data {
             Data::Motion(event) => event,
@@ -227,9 +237,9 @@ pub(crate) type Named = (u32, u32);
 /// What a pointer did last. It belongs to the window, so a view in two places has it twice.
 #[derive(Default)]
 pub(crate) struct Pointer {
-    position: Option<[f32; 2]>,
+    pub position: Option<[f32; 2]>,
     /// From the element under the pointer to the root.
-    hovered: Vec<Named>,
+    pub hovered: Vec<Named>,
     pub pressed: Vec<Named>,
     /// Buttons that are down, and the elements that got their press.
     pub held: Vec<(PointerButton, Vec<Named>)>,
@@ -238,6 +248,8 @@ pub(crate) struct Pointer {
     pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
     pub selecting: Option<Named>,
+    /// The element and the link that got the press.
+    link: Option<(u32, u32)>,
 }
 
 impl Tree {
@@ -369,6 +381,7 @@ impl Tree {
         let look = &self.style(e).look;
         let shown = match flag {
             flag::HOVER => look.hover_background,
+            flag::FOCUS if self.has_links(e) => theme::FOCUS,
             flag::FOCUS => look.focus_border,
             _ => look.pressed_background,
         };
@@ -528,6 +541,9 @@ impl Window {
     }
     /// The shape of the pointer at its last position.
     pub fn cursor(&self) -> Cursor {
+        if self.pointer.captured.is_none() && self.link_below().is_some() {
+            return Cursor::Hand;
+        }
         let path = self.target();
         let mut found = self.enabled(&path).iter().filter_map(|&(e, birth)| {
             if !self.tree.is_live(e, birth) {
@@ -594,6 +610,7 @@ impl Window {
                 self.tree.set_flag(e, flag::PRESSED, true);
             }
             self.pointer.pressed.clone_from(&path);
+            self.pointer.link = self.link_below();
         }
         let enabled = self.enabled(&path).to_vec();
         self.pointer.held.push((button, enabled));
@@ -602,6 +619,11 @@ impl Window {
         self.dispatch(&path, On::Down, &state);
         if button == PointerButton::Primary && !state.prevented.get() {
             self.focus_by_pointer(&path);
+            if let Some((e, link)) = self.pointer.link
+                && self.focused() == Some(e)
+            {
+                self.focus_link(e, Some(link));
+            }
             if let Some(e) = self.focused() {
                 self.press_input(e, position);
             }
@@ -627,9 +649,13 @@ impl Window {
         if button != PointerButton::Primary {
             return;
         }
+        let link = self.pointer.link.take();
         let pressed = std::mem::take(&mut self.pointer.pressed);
         for &e in &pressed {
             self.tree.set_flag(e, flag::PRESSED, false);
+        }
+        if let Some((e, link)) = link.filter(|_| link == self.link_below()) {
+            return self.open_link(e, link);
         }
         // A click belongs to the elements that contain both ends of it.
         let hovered = &self.pointer.hovered;
@@ -653,6 +679,7 @@ impl Window {
             }
         }
         self.pointer.selecting = None;
+        self.pointer.link = None;
         let captured = self.pointer.captured.take();
         let held = &mut self.pointer.held;
         let Some(at) = held.iter().position(|held| held.0 == button) else {

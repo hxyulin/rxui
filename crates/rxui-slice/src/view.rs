@@ -18,7 +18,7 @@ use crate::{
     refs::ElementRef,
     scene::{Paint, VideoSource},
     source::hash,
-    style::{Align, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole},
+    style::{Align, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
     text::FontFamily,
     theme::{self, Theme},
     tree::Kind,
@@ -262,7 +262,7 @@ macro_rules! elements {
         /// there is. A new scale lays out nothing.
         #[track_caller]
         pub fn fit(&mut self, canvas: [f32; 2]) -> Element<'_, Self, kinds::Stack> {
-            add(self.rec, Kind::Fit).style.layout.canvas = canvas;
+            add(self.rec, Kind::Fit).style.layout.canvas = canvas.map(clean);
             self.element()
         }
         /// The current picture of a stream. It takes the room that is left, and the picture keeps
@@ -928,12 +928,12 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         /// Like [`Self::fill_width`], with a part of the room that grows with `weight`.
         fill_width_weight(weight: f32) node {
             node.unbind(Target::Width);
-            node.style.layout.size[0] = Length::new(Length::FILL, weight);
+            node.style.layout.size[0] = Length::new(Length::FILL, clean(weight));
         }
         /// Like [`Self::fill_height`], with a part of the room that grows with `weight`.
         fill_height_weight(weight: f32) node {
             node.unbind(Target::Height);
-            node.style.layout.size[1] = Length::new(Length::FILL, weight);
+            node.style.layout.size[1] = Length::new(Length::FILL, clean(weight));
         }
         /// As wide as the content, but at most as wide as the room that is left.
         shrink() node {
@@ -1036,6 +1036,52 @@ impl<U: Surface> Element<'_, U, kinds::Label> {
             true => self.accessibility_role(Role::Heading),
             false => self,
         }
+    }
+}
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Label> {
+    /// A link of the text was clicked, or opened with Enter. `f` gets the number that
+    /// [`Out::link`] got. The elements around the label get no click then.
+    ///
+    /// ```
+    /// # use rxui_slice::{Ui, Value, View};
+    /// struct Saved {
+    ///     path: Value<String>,
+    ///     is_open: Value<bool>,
+    /// }
+    /// const OPEN: u32 = 0;
+    /// impl View for Saved {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.text(|this, out| {
+    ///             out.push("Saved to ")?;
+    ///             out.monospace().push(&this.path.get())?;
+    ///             out.push(". ")?;
+    ///             out.link(OPEN).push("Open the folder")
+    ///         })
+    ///         .on_link(|this, link, _| this.is_open.set(link == OPEN));
+    ///     }
+    /// }
+    /// ```
+    #[track_caller]
+    pub fn on_link(self, f: impl Fn(&mut V, u32, &mut Cx<'_, V>) + 'static) -> Self {
+        let entity = self.ui.entity.clone();
+        self.listen(
+            On::Link,
+            false,
+            Rc::new(move |event| {
+                entity.update_for(Some(event), |view, cx| f(view, event.link(), cx));
+            }),
+        )
+    }
+}
+impl<V: 'static, T: 'static> Element<'_, RowUi<'_, V, T>, kinds::Label> {
+    /// A link of the text was clicked, or opened with Enter. `f` gets the number that
+    /// [`Out::link`] got. The elements around the label get no click then.
+    #[track_caller]
+    pub fn on_link(self, f: impl Fn(&mut V, &Row<T>, u32, &mut Cx<'_, V>) + 'static) -> Self {
+        let call: RowCall<V, T> =
+            Box::new(move |view, row, event, cx| f(view, row, event.link(), cx));
+        self.ui.listen_row(self.at, On::Link, false, call);
+        self
     }
 }
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {

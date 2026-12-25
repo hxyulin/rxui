@@ -1384,3 +1384,43 @@ fn test_ui_finds_what_has_no_name() {
     let expected = [(Role::TextInput, ""), (Role::Button, "+")];
     assert_eq!(found, expected.map(|(role, name)| (role, name.to_owned())));
 }
+
+struct Linked {
+    name: Value<String>,
+    opened: Value<u32>,
+}
+impl View for Linked {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text(|this, out| {
+            out.push("Read ")?;
+            out.link(4).push(&this.name.get())?;
+            out.push(" and ")?;
+            out.link(9).push("the licence")
+        })
+        .on_link(|this, link, _| this.opened.set(link));
+    }
+}
+#[test]
+fn links_are_links_for_a_screen_reader() {
+    let mut t = Test::new(Linked {
+        name: Value::new("the manual".into()),
+        opened: Value::new(0),
+    });
+    t.start();
+    let link = t.reader().named("the manual");
+    assert_eq!(link.role(), Native::Link);
+    let bounds = link.bounding_box().unwrap();
+    assert_eq!((bounds.x0, bounds.width()), (35., 70.));
+    t.press("the licence");
+    assert_eq!(t.view.peek(|v| v.opened.get()), 9);
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    assert_eq!(t.reader().focus().label().unwrap(), "the manual");
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    assert_eq!(t.reader().focus().label().unwrap(), "the licence");
+    t.view.peek(|v| v.name.set("the guide".into()));
+    t.frame();
+    t.press("the guide");
+    assert_eq!(t.view.peek(|v| v.opened.get()), 4);
+}
