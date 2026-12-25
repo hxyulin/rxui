@@ -36,7 +36,7 @@ use objc2_metal::{
 };
 pub use offscreen::OffscreenTexture;
 use rustc_hash::FxHashMap;
-use std::{collections::VecDeque, ffi::c_void, ops::Range, ptr::NonNull};
+use std::{collections::VecDeque, ffi::c_void, ops::Range, ptr::NonNull, sync::Arc};
 use video::{Keep, Video};
 
 type Device = ProtocolObject<dyn MTLDevice>;
@@ -144,9 +144,10 @@ struct Slot {
     frame: u64,
 }
 
-/// What Metal keeps of one window.
+/// What Metal keeps of one window. Only its original backend may draw it.
 #[derive(Debug, Default)]
 pub struct MetalScene {
+    owner: Option<Arc<()>>,
     slots: [Slot; BUFFERS],
     /// The slot of the last frame. Its instances are complete.
     newest: usize,
@@ -161,6 +162,7 @@ pub struct MetalScene {
 /// Draws frames with Metal.
 #[derive(Debug)]
 pub struct Metal {
+    identity: Arc<()>,
     device: Retained<Device>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
@@ -213,6 +215,7 @@ impl Metal {
         let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
         let blank = Glyphs::new(&device, MTLPixelFormat::R8Unorm, 1)?;
         Ok(Self {
+            identity: Arc::new(()),
             device,
             queue,
             library,
@@ -378,7 +381,10 @@ impl Metal {
                 return Err(MetalError::IncompleteFrame);
             }
             // Running frames keep the old buffers and textures alive.
-            *scene = MetalScene::default();
+            *scene = MetalScene {
+                owner: Some(self.identity.clone()),
+                ..MetalScene::default()
+            };
         }
         self.pipelines(target.texture.pixelFormat())?;
         let next = scene.next();
@@ -403,6 +409,9 @@ impl Metal {
         commands.commit();
         self.frame += 1;
         self.running.push_back(commands);
+        for atlas in self.glyphs.iter_mut().flatten() {
+            atlas.submitted(self.frame);
+        }
         scene.slots[next].frame = self.frame;
         scene.newest = next;
         scene.instances = frame.instances;
@@ -528,6 +537,9 @@ impl Metal {
             self.glyph_size = size;
             self.glyphs = [None, None];
         }
+        if !glyphs.is_empty() && self.finished < self.frame {
+            self.collect();
+        }
         for upload in glyphs {
             let (index, format) = match upload.texture {
                 GlyphTexture::Mask => (0, MTLPixelFormat::R8Unorm),
@@ -537,7 +549,7 @@ impl Metal {
                 Some(glyphs) => glyphs,
                 empty => empty.insert(Glyphs::new(&self.device, format, size)?),
             };
-            glyphs.write(&self.device, upload)?;
+            glyphs.write(&self.device, self.finished, upload)?;
         }
         Ok(())
     }
@@ -675,6 +687,12 @@ impl Metal {
 }
 
 impl MetalScene {
+    fn foreign(&self, metal: &Metal) -> bool {
+        self.owner
+            .as_ref()
+            .is_some_and(|owner| !Arc::ptr_eq(owner, &metal.identity))
+    }
+
     fn next(&self) -> usize {
         (self.newest + 1) % BUFFERS
     }
@@ -688,7 +706,9 @@ impl Backend for Metal {
     fn ready(&mut self, scene: &mut MetalScene) -> bool {
         self.collect();
         // An error is reported by the next `draw`.
-        self.error.is_some() || scene.slots[scene.next()].frame <= self.finished
+        scene.foreign(self)
+            || self.error.is_some()
+            || scene.slots[scene.next()].frame <= self.finished
     }
     fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
         let result = autoreleasepool(|_| self.write_glyphs(size, glyphs));
@@ -704,6 +724,10 @@ impl Backend for Metal {
         frame: &Frame<'_>,
         target: MetalTarget<'_>,
     ) -> Result<Counts, MetalError> {
+        // A different queue cannot interpret the submission numbers in these slots.
+        if scene.foreign(self) {
+            return Err(MetalError::InvalidTarget);
+        }
         let result = autoreleasepool(|_| self.try_draw(scene, frame, target));
         scene.valid = result.is_ok();
         result

@@ -225,3 +225,10 @@ own pipeline has two ways:
 1. It asks for the GPU instead of `Auto`, and gets an error if there is none.
 2. It draws into an image, and shows this image as it shows a video. This works with each backend.
    With the CPU backend, the image has to come back from the GPU.
+
+### Metal submissions
+
+A Metal scene belongs to the backend that first drew it. A different backend needs a fresh scene.
+When an upload reaches a busy glyph atlas, Metal rotates to a free buffer.
+It copies the rectangle covering missed uploads before writing the new glyphs.
+Each texture keeps at most three buffers in its pool. Submitted commands retain any displaced buffers.

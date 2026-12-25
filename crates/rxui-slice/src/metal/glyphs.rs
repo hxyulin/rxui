@@ -8,13 +8,22 @@ use objc2_metal::{MTLDevice, MTLPixelFormat};
 
 #[derive(Debug)]
 pub(super) struct Glyphs {
+    current: Atlas,
+    spare: Vec<Atlas>,
+    size: u32,
+    format: MTLPixelFormat,
+}
+
+#[derive(Debug)]
+struct Atlas {
+    last_read: u64,
+    // Bounding box of missed uploads, with horizontal coordinates in bytes.
+    dirty: Option<[usize; 4]>,
     buffer: SharedBuffer,
     texture: Texture,
-    format: MTLPixelFormat,
-    size: u32,
     stride: usize,
 }
-impl Glyphs {
+impl Atlas {
     pub fn new(device: &Device, format: MTLPixelFormat, size: u32) -> Result<Self, MetalError> {
         let texel = match format {
             MTLPixelFormat::R8Unorm => 1,
@@ -29,50 +38,83 @@ impl Glyphs {
         // `check_glyphs` limits the size to what every Mac supports.
         let texture = linear_texture(&buffer, format, [side, side], 0, stride)?;
         Ok(Self {
+            last_read: 0,
+            dirty: None,
             buffer,
             texture,
-            format,
-            size,
             stride,
         })
     }
-    pub fn texture(&self) -> &Texture {
-        &self.texture
+}
+impl Glyphs {
+    pub fn new(device: &Device, format: MTLPixelFormat, size: u32) -> Result<Self, MetalError> {
+        Ok(Self {
+            current: Atlas::new(device, format, size)?,
+            spare: Vec::new(),
+            size,
+            format,
+        })
     }
-    /// Writes a block that `check_glyphs` accepted. Frames may be running.
-    pub fn write(&mut self, device: &Device, upload: &GlyphUpload) -> Result<(), MetalError> {
-        let [x, y, width, height] = upload.rect.map(|v| v as usize);
-        if width == 0 || height == 0 {
-            return Ok(());
-        }
-        let row = upload.pixels.len() / height;
-        let start = y * self.stride + x * (row / width);
-        let rows = || upload.pixels.chunks_exact(row);
-        // New glyphs go where the texture was empty. If they replace others, because the engine
-        // emptied its textures, running frames keep the old texture. A glyph that only fills
-        // empty texels of an old one is not noticed, and can show in it for one frame.
-        let replaces = (self.buffer.bytes()[start..].chunks(self.stride))
-            .zip(rows())
-            .any(|(old, new)| {
-                old.iter()
-                    .zip(new)
-                    .any(|(old, new)| old != new && *old != 0)
-            });
-        if replaces {
-            let mut new = Self::new(device, self.format, self.size)?;
-            // SAFETY: No command buffer has seen the new buffer.
-            unsafe { new.buffer.bytes_mut() }.copy_from_slice(self.buffer.bytes());
-            *self = new;
-        }
-        // SAFETY: Only bytes that change are written. They are zero, so they lie outside of the
-        // glyphs of running frames, or the buffer is new. The next frame is committed after this function.
-        let bytes = unsafe { self.buffer.bytes_mut() };
-        for (to, from) in bytes[start..].chunks_mut(self.stride).zip(rows()) {
-            for (to, from) in to.iter_mut().zip(from) {
-                if to != from {
-                    *to = *from;
-                }
+    pub fn texture(&self) -> &Texture {
+        &self.current.texture
+    }
+    pub fn submitted(&mut self, frame: u64) {
+        self.current.last_read = frame;
+    }
+
+    fn rotate(&mut self, device: &Device, finished: u64) -> Result<(), MetalError> {
+        let mut next = if let Some(at) = self.spare.iter().position(|a| a.last_read <= finished) {
+            self.spare.swap_remove(at)
+        } else {
+            let mut new = Atlas::new(device, self.format, self.size)?;
+            new.dirty = Some([0, 0, new.stride, self.size as usize]);
+            new
+        };
+        if let Some([left, top, right, bottom]) = next.dirty.take() {
+            let src = self.current.buffer.bytes();
+            // SAFETY: This atlas is new or its last reader has completed.
+            let dst = unsafe { next.buffer.bytes_mut() };
+            for y in top..bottom {
+                let start = y * next.stride;
+                let range = start + left..start + right;
+                dst[range.clone()].copy_from_slice(&src[range]);
             }
+        }
+        let old = std::mem::replace(&mut self.current, next);
+        // Commands retain their resources even when several windows exceed the pool.
+        if self.spare.len() < super::BUFFERS - 1 {
+            self.spare.push(old);
+        }
+        Ok(())
+    }
+    /// Writes a validated block after the last submission using this atlas has ended.
+    pub fn write(
+        &mut self,
+        device: &Device,
+        finished: u64,
+        upload: &GlyphUpload,
+    ) -> Result<(), MetalError> {
+        if self.current.last_read > finished {
+            self.rotate(device, finished)?;
+        }
+        let [x, y, width, height] = upload.rect.map(|v| v as usize);
+        let row = upload.pixels.len() / height;
+        let left = x * (row / width);
+        for atlas in &mut self.spare {
+            atlas.dirty = Some(match atlas.dirty {
+                None => [left, y, left + row, y + height],
+                Some([l, t, r, b]) => [l.min(left), t.min(y), r.max(left + row), b.max(y + height)],
+            });
+        }
+        let stride = self.current.stride;
+        let start = y * stride + left;
+        // SAFETY: rotate replaces a busy atlas before any write. Submission needs exclusive access.
+        let bytes = unsafe { self.current.buffer.bytes_mut() };
+        for (to, from) in bytes[start..]
+            .chunks_mut(stride)
+            .zip(upload.pixels.chunks_exact(row))
+        {
+            to[..row].copy_from_slice(from);
         }
         Ok(())
     }
