@@ -81,6 +81,10 @@ pub struct CpuTarget<'a> {
     /// The target of the last frame with the same stride, if it is another one. Without it, a
     /// target with another age than 1 is drawn completely.
     pub newest: Option<&'a [u8]>,
+    /// The window system puts the pixels above something else, and mixes sRGB values instead of
+    /// light. Their alpha is then changed, so that black and white below them look as they do
+    /// when light is mixed. It has to be the same in all targets of a scene.
+    pub is_layer: bool,
 }
 
 /// The two glyph textures. Pages without a glyph take no memory.
@@ -160,6 +164,7 @@ impl Cpu {
             stride: stride / 4,
             top: 0,
             format: target.format,
+            is_layer: target.is_layer,
         };
         let whole = [Area::of_size(frame.size)];
         let areas = if canvas.catch_up(scene, age, newest) {
@@ -188,7 +193,7 @@ impl Cpu {
         }
         let Area([left, top, right, bottom]) = area;
         let skipped = (top - canvas.top) as usize * canvas.stride;
-        let format = canvas.format;
+        let (format, is_layer) = (canvas.format, canvas.is_layer);
         let stride = canvas.stride;
         let parts = canvas.pixels[skipped..].chunks_mut(PART as usize * stride);
         // Parts differ much in their work, so each thread takes the next one when it is ready.
@@ -205,6 +210,7 @@ impl Cpu {
                     stride,
                     top,
                     format,
+                    is_layer,
                 };
                 painter.paint(scene, stock, part, &mut canvas);
             }

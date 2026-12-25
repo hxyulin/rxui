@@ -111,6 +111,7 @@ impl CpuScreen {
             format: self.format,
             age: if self.frames < 3 { 0 } else { 3 },
             newest: (self.frames > 0).then_some(bytemuck::cast_slice(newest)),
+            is_layer: false,
         };
         self.frames += 1;
         self.cpu.draw(&mut self.scene, frame, target)
@@ -751,6 +752,7 @@ impl Offscreen for CpuPicture {
             format: Format::Rgba,
             age: 1,
             newest: None,
+            is_layer: false,
         };
         cpu.draw(scene, frame, target).unwrap()
     }

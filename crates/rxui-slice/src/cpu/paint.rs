@@ -18,6 +18,8 @@ pub(super) struct Canvas<'a> {
     /// The row that `pixels` start with.
     pub top: i32,
     pub format: Format,
+    /// See [`CpuTarget::is_layer`](super::CpuTarget::is_layer).
+    pub is_layer: bool,
 }
 impl Canvas<'_> {
     pub fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [u32] {
@@ -133,6 +135,11 @@ impl Painter {
             }
         }
         self.hits = hits;
+        if canvas.is_layer {
+            for y in area.0[1]..area.0[3] {
+                kernel::each_run(canvas.row(y, area.0[0], area.0[2]), |v| light.layer(v));
+            }
+        }
     }
     fn instance(
         &mut self,

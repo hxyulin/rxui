@@ -152,6 +152,7 @@ fn target(pixels: &mut [u32], format: Format, age: usize) -> CpuTarget<'_> {
         format,
         age,
         newest: None,
+        is_layer: false,
     }
 }
 
@@ -273,6 +274,7 @@ fn a_target_has_room_for_the_frame() {
             format: Format::Bgra,
             age: 0,
             newest: None,
+            is_layer: false,
         };
         cpu.draw(&mut CpuScene::default(), &frame, target).map(drop)
     };
