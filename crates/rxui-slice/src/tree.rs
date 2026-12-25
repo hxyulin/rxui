@@ -288,6 +288,8 @@ pub(crate) struct Tree {
     pub fitted: FxHashMap<u32, Fitted>,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
+    /// Scroll areas whose offset was too large within one of the limits of a layout.
+    pub overscrolled: Vec<u32>,
     /// Inputs whose text, caret or size changed.
     pub inputs: Vec<u32>,
     pub scene: Scene,
@@ -332,6 +334,7 @@ impl Tree {
             probing: [false; 2],
             fitted: FxHashMap::default(),
             resized: Vec::new(),
+            overscrolled: Vec::new(),
             inputs: Vec::new(),
             scene: Scene::default(),
             hooks: Vec::new(),

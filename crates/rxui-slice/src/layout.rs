@@ -85,6 +85,9 @@ impl Tree {
                 }
             }
         }
+        for e in std::mem::take(&mut self.overscrolled) {
+            self.limit_scroll(e);
+        }
     }
     /// Asks for the natural size in some axes. Changes inside then reach the parent, even if the
     /// element gets another size afterwards.
@@ -933,16 +936,28 @@ impl Tree {
         self.set_content_size(e, [size[0], height.max(size[1])], size);
         size
     }
-    /// Keeps the offset of a scroll area within its content.
+    /// Notes a new size of the content. The offset has to wait, because a parent can ask for the
+    /// size within a larger limit first, in which nothing would have to scroll.
     fn set_content_size(&mut self, e: u32, content: [f32; 2], size: [f32; 2]) {
         let extra = self.need_extra(e);
         let is_new = std::mem::replace(&mut extra.content_size, content) != content;
-        let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
-        if scroll != extra.scroll {
-            extra.scroll = scroll;
-            self.scene.spaces_changed = true;
+        if (0..2).any(|a| extra.scroll[a] > (content[a] - size[a]).max(0.)) {
+            self.overscrolled.push(e);
+        }
+        if is_new {
             self.note(e);
-        } else if is_new {
+        }
+    }
+    /// Keeps the offset of a scroll area within its content.
+    fn limit_scroll(&mut self, e: u32) {
+        let size = self.geometry[e as usize].size;
+        let Some(extra) = self.extra_mut(e) else {
+            return;
+        };
+        let content = extra.content_size;
+        let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
+        if std::mem::replace(&mut extra.scroll, scroll) != scroll {
+            self.scene.spaces_changed = true;
             self.note(e);
         }
     }

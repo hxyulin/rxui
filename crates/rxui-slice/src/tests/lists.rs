@@ -506,3 +506,44 @@ fn a_list_with_a_row_twice_is_an_error() {
     }));
     assert!(result.is_err());
 }
+
+struct Notice(ListValue<u32>, Value<bool>);
+impl View for Notice {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.when(
+            |this| this.1.get(),
+            |_, ui| {
+                ui.label("notice");
+            },
+        );
+        ui.column().show(|ui| {
+            ui.label("rows");
+            ui.list(&self.0, 20., |ui| {
+                ui.text(|_, n, out| out.push(&n.to_string()));
+            });
+        });
+    }
+}
+#[test]
+fn a_list_keeps_its_offset_when_something_appears_beside_it() {
+    let mut t = Test::new(Notice(ListValue::new(0..60), Value::new(false)));
+    let list = t.kind(Kind::List);
+    t.window.tree.scroll_by(list, [0., 264.]);
+    t.frame();
+    for shows in [true, false] {
+        t.view.peek(|v| v.1.set(shows));
+        t.frame();
+        let scroll = t.window.tree.extra(list).unwrap().scroll;
+        assert_eq!(scroll, [0., 264.], "{shows}");
+    }
+    // Fewer rows still move it back.
+    t.view.peek(|v| {
+        while v.0.len() > 15 {
+            v.0.remove(0);
+        }
+    });
+    t.frame();
+    let size = t.window.tree.geometry[list as usize].size[1];
+    let scroll = t.window.tree.extra(list).unwrap().scroll;
+    assert_eq!(scroll, [0., 15. * 20. - size]);
+}
