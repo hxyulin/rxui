@@ -1,6 +1,6 @@
 //! A window that nobody uses costs nothing: no frame, no timer and no wakeup.
 use crate::{
-    Key, ListValue, Pose, Spring, TestUi, Ui, Value, View, controls::*,
+    Key, ListValue, Menu, MenuItem, Pose, Spring, TestUi, Ui, Value, View, controls::*,
 };
 use std::time::Duration;
 
@@ -13,6 +13,11 @@ struct All {
     text: Value<String>,
     at: Value<SplitPosition>,
     names: ListValue<String>,
+    /// Two numbers in each branch.
+    nodes: TreeState<u32, u32>,
+    point: Value<Option<[f32; 2]>>,
+    messages: ListValue<Toast>,
+    menu: Menu,
 }
 impl View for All {
     fn build(&self, ui: &mut Ui<'_, Self>) {
@@ -32,6 +37,16 @@ fn page(fill: Fill) -> TestUi<All> {
         text: Value::new("text".to_owned()),
         at: Value::new(SplitPosition::Pixels(60.)),
         names: ListValue::from(names),
+        nodes: TreeState::new(
+            &ListValue::from([0, 1, 2, 3]),
+            |n| *n,
+            |n| (n % 2 == 1).then(|| n - 1),
+        ),
+        point: Value::new(None),
+        messages: ListValue::new(),
+        menu: Menu::new("Edit")
+            .item(MenuItem::new("Copy"))
+            .item(MenuItem::new("Paste")),
     };
     TestUi::new(all, [400., 400.])
 }
@@ -53,7 +68,7 @@ fn rests(t: &mut TestUi<All>, what: &str) {
     assert_eq!(wakes(t), [""; 0], "{what}");
 }
 /// Every ready-made control but `spinner()`, which moves for as long as it exists.
-const CONTROLS: [(&str, Fill); 18] = [
+const CONTROLS: [(&str, Fill); 24] = [
     ("callout", |ui, _| {
         ui.add(callout(Tone::Accent, "text"));
     }),
@@ -66,10 +81,19 @@ const CONTROLS: [(&str, Fill); 18] = [
     ("disclosure", |ui, this| {
         ui.add(disclosure(&this.on, "more"));
     }),
+    ("context menu", |ui, this| {
+        ui.button("open")
+            .on_click(|this, _| this.point.set(Some([90., 90.])));
+        ui.add(context_menu(&this.point, &this.menu));
+    }),
     ("field", |ui, this| {
         ui.add(field("Name", |ui| {
             ui.text_input(&this.text);
         }));
+    }),
+    ("menu", |ui, this| {
+        ui.button("open").on_click(|this, _| this.on.set(true));
+        ui.add(menu(&this.on, &this.menu));
     }),
     ("number field", |ui, this| {
         ui.add(number_field(&this.unit));
@@ -100,11 +124,31 @@ const CONTROLS: [(&str, Fill); 18] = [
     ("switch", |ui, this| {
         ui.add(switch(&this.on, "on"));
     }),
+    ("table", |ui, this| {
+        let table = table(&this.names, 20.)
+            .column(1, "Name", Width::fill(100.), |_, name, out| out.push(name))
+            .column(2, "Again", Width::fixed(100.), |_, name, out| out.push(name));
+        ui.add(table).height(60.);
+    }),
     ("tabs", |ui, this| {
         ui.add(tabs(&this.unit).tab(1, "one").tab(2, "two"));
     }),
     ("text area", |ui, this| {
         ui.text_area(&this.text).height(60.);
+    }),
+    ("toasts", |ui, this| {
+        ui.button("save")
+            .on_click(|this, _| drop(this.messages.push(Toast::new("Saved"))));
+        ui.add(toasts(&this.messages));
+    }),
+    ("toolbar", |ui, _| {
+        ui.add(toolbar(|bar| bar.item(MenuItem::new("Copy"))));
+    }),
+    ("tree", |ui, this| {
+        let tree = tree(&this.nodes, |ui| {
+            ui.text(|_, n, out| write!(out, "node {}", **n));
+        });
+        ui.add(tree).height(60.);
     }),
     ("list", |ui, this| {
         ui.list(&this.names, 20., |ui| {
@@ -150,7 +194,7 @@ fn a_window_rests_again_after_its_controls_were_used() {
             }
             t.advance(Duration::from_millis(50));
         }
-        let has_popup = ["combobox", "popup", "select"].contains(&name);
+        let has_popup = ["combobox", "context menu", "menu", "popup", "select"].contains(&name);
         assert_eq!(was_open, has_popup, "{name}");
         t.key(Key::Escape);
         // The caret blinks for as long as an input has the focus.

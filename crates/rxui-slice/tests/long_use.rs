@@ -1,6 +1,6 @@
 //! A program that opens and closes the same things for days needs no more memory for it.
 #![allow(unsafe_code, reason = "counts the memory of this program")]
-use rxui_slice::{ListValue, TestUi, Ui, Value, View, WindowId, controls::*};
+use rxui_slice::{ListValue, Menu, MenuItem, TestUi, Ui, Value, View, WindowId, controls::*};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -39,15 +39,23 @@ struct Shared {
     size: Value<f32>,
     text: Value<String>,
     names: ListValue<String>,
+    nodes: TreeState<u32, u32>,
+    menu: Value<bool>,
 }
 impl Shared {
     fn new() -> Self {
         Self {
             on: Value::new(true),
+            menu: Value::new(false),
             unit: Value::new(1),
             size: Value::new(0.5),
             text: Value::new("text".to_owned()),
             names: ListValue::from(["Ada", "Grace", "Mary"].map(str::to_owned)),
+            nodes: TreeState::new(
+                &ListValue::from([0, 1, 2, 3]),
+                |n| *n,
+                |n| (n % 2 == 1).then(|| n - 1),
+            ),
         }
     }
     fn show<V: 'static>(&self, ui: &mut Ui<'_, V>) {
@@ -68,6 +76,16 @@ impl Shared {
                 ui.text(|_, name, out| out.push(name));
             })
             .height(60.);
+            let names = table(&self.names, 20.);
+            ui.add(names.column(1, "Name", Width::fill(100.), |_, name, out| out.push(name)))
+                .height(60.);
+            let nodes = tree(&self.nodes, |ui| {
+                ui.text(|_, n, out| write!(out, "node {}", **n));
+            });
+            ui.add(nodes).height(60.);
+            ui.add(toolbar(|bar| bar.item(MenuItem::new("Copy"))));
+            let edit = Menu::new("Edit").item(MenuItem::new("Paste"));
+            ui.add(menu(&self.menu, &edit));
             ui.button("Save").tooltip("Save the file");
         });
     }
@@ -124,7 +142,9 @@ fn use_controls(t: &mut TestUi<Page>, shared: &Shared, i: usize) {
     t.click("one");
     shared.size.set((i % 10) as f32 / 10.);
     shared.text.set(format!("text {}", i % 10));
+    shared.menu.set(true);
     t.settle();
+    t.click("Paste");
 }
 
 #[test]
