@@ -35,6 +35,7 @@ pub mod scene;
 mod selection;
 mod source;
 mod style;
+mod test_ui;
 #[cfg(test)]
 mod tests;
 pub mod text;
@@ -58,6 +59,7 @@ pub use refs::ElementRef;
 pub use selection::Selection;
 pub use source::{DialogState, OpenState, Source};
 pub use style::{Align, Justify};
+pub use test_ui::{Find, FixedText, Role, TestElement, TestUi};
 pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};
 pub use window::{FrameCounts, Window};
