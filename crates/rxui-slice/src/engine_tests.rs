@@ -8,7 +8,7 @@ const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf")
 fn engine() -> Engine {
     let mut engine = Engine::new();
     for font in [SOURCE_SANS, ARABIC, COLOR] {
-        engine.load_font(font.to_vec()).unwrap();
+        engine.load_font(font).unwrap();
     }
     engine.set_family("Source Sans 3");
     engine
@@ -290,4 +290,22 @@ fn odd_input_gives_no_glyphs() {
         ([0., 40.], vec![])
     );
     assert_eq!(empty.load_font(vec![1, 2, 3]), Err(InvalidFontError));
+}
+
+#[test]
+fn a_font_file_gives_the_same_as_its_bytes() {
+    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../rxui-draw/tests/fonts/");
+    let mut mapped = Engine::new();
+    mapped
+        .load_font_file(format!("{fonts}SourceSans3-Regular.otf"))
+        .unwrap();
+    mapped.set_family("Source Sans 3");
+    let text = "12.5 V in AV To";
+    let of_file = glyphs(&mut mapped, text, &style(13.), Fit::Line);
+    let of_bytes = glyphs(&mut engine(), text, &style(13.), Fit::Line);
+    assert_eq!(of_file.0, of_bytes.0);
+    assert_eq!(of_file.1.len(), of_bytes.1.len());
+    assert!(mapped.load_font_file(format!("{fonts}missing.otf")).is_err());
+    let after = glyphs(&mut mapped, text, &style(13.), Fit::Line);
+    assert_eq!(after.0, of_file.0, "the engine did not stay as it was");
 }
