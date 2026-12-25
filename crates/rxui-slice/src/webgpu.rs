@@ -83,7 +83,8 @@ const VIDEO_DRAW: u64 = size_of::<VideoDraw>() as u64;
 struct Pipelines {
     format: wgpu::TextureFormat,
     instances: wgpu::RenderPipeline,
-    video: wgpu::RenderPipeline,
+    /// Only a frame with a video creates it, because it can need as long as the other one.
+    video: Option<wgpu::RenderPipeline>,
 }
 #[derive(Debug)]
 struct Video {
@@ -462,13 +463,14 @@ impl WebGpu {
             queue: queue.clone(),
         }
     }
-    /// Creates the pipelines for a format, which the first frame would do otherwise.
+    /// Creates the pipeline for a format, which the first frame would do otherwise. The first
+    /// frame with a video creates another one.
     ///
     /// # Errors
     ///
     /// Fails if the format cannot be a target.
     pub fn prepare(&mut self, format: wgpu::TextureFormat) -> Result<(), WebGpuError> {
-        self.pipelines(format).map(drop)
+        self.pipelines(format, false).map(drop)
     }
     /// Waits for all frames. Tests and measurements need it, a window does not.
     pub fn wait(&mut self) {
@@ -485,8 +487,13 @@ impl WebGpu {
             _ => error.take().map_or(Ok(()), Err),
         }
     }
-    fn pipelines(&mut self, format: wgpu::TextureFormat) -> Result<usize, WebGpuError> {
-        if let Some(index) = self.pipelines.iter().position(|p| p.format == format) {
+    fn pipelines(
+        &mut self,
+        format: wgpu::TextureFormat,
+        has_video: bool,
+    ) -> Result<usize, WebGpuError> {
+        let known = self.pipelines.iter().position(|p| p.format == format);
+        if let Some(index) = known.filter(|i| !has_video || self.pipelines[*i].video.is_some()) {
             return Ok(index);
         }
         if !matches!(
@@ -530,25 +537,30 @@ impl WebGpu {
                     cache: None,
                 })
         };
-        let instances = create(
-            "instance_vertex",
-            "instance_fragment",
-            INSTANCE,
-            &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x2,
-                3 => Float32, 4 => Uint32],
-        );
-        let video = create(
-            "video_vertex",
-            "video_fragment",
-            VIDEO_DRAW,
-            &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Uint32],
-        );
-        self.pipelines.push(Pipelines {
-            format,
-            instances,
-            video,
+        let index = known.unwrap_or_else(|| {
+            let instances = create(
+                "instance_vertex",
+                "instance_fragment",
+                INSTANCE,
+                &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x2,
+                    3 => Float32, 4 => Uint32],
+            );
+            self.pipelines.push(Pipelines {
+                format,
+                instances,
+                video: None,
+            });
+            self.pipelines.len() - 1
         });
-        Ok(self.pipelines.len() - 1)
+        if has_video {
+            self.pipelines[index].video = Some(create(
+                "video_vertex",
+                "video_fragment",
+                VIDEO_DRAW,
+                &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Uint32],
+            ));
+        }
+        Ok(index)
     }
 
     fn try_draw(
@@ -580,7 +592,8 @@ impl WebGpu {
         let format = texture.format().add_srgb_suffix();
         #[cfg(not(target_arch = "wasm32"))]
         let format = texture.format();
-        let pipelines = self.pipelines(format)?;
+        let has_video = (frame.draws.iter()).any(|draw| matches!(draw, Draw::Video { .. }));
+        let pipelines = self.pipelines(format, has_video)?;
         let mut counts = Counts::default();
         self.write_instances(scene, frame, &mut counts);
         if self.has_table_textures {
@@ -878,13 +891,15 @@ impl WebGpu {
                         pass.draw(0..4, range.clone());
                     }
                     Draw::Video { video, .. } => {
-                        let (Some(video), Some(draws)) =
-                            (self.videos.get(video), &scene.video_buffer)
-                        else {
+                        let (Some(video), Some(draws), Some(pipeline)) = (
+                            self.videos.get(video),
+                            &scene.video_buffer,
+                            &pipelines.video,
+                        ) else {
                             continue;
                         };
                         if bound != Some(true) {
-                            pass.set_pipeline(&pipelines.video);
+                            pass.set_pipeline(pipeline);
                             pass.set_vertex_buffer(0, draws.slice(..));
                             bound = Some(true);
                         }
