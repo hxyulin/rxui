@@ -273,7 +273,7 @@ impl Window {
             self.checks.listened.take();
             self.checks.loose = follow::loose_changes();
         }
-        let waits = follow::is_queued(self.id) || !self.tree.resized.is_empty();
+        let waits = self.has_queued() || !self.tree.resized.is_empty();
         if !self.checks.on || self.checks.at == now || waits {
             return;
         }

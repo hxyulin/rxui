@@ -1,9 +1,9 @@
 //! Handles, axes, bars and gestures of scroll areas and lists.
 use super::{Test, logged};
 use crate::{
-    DragEvent, Element, Find, ListValue, Modifiers, PointerButton, Pose, RowHeight, ScrollAxes,
-    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, WheelPhase, scene::Color, theme,
-    timer, tree::Kind, view::kinds,
+    DragEvent, Element, Entity, Find, ListValue, Modifiers, Movable, PointerButton, Pose,
+    RowHeight, ScrollAxes, ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, WheelPhase,
+    scene::Color, theme, timer, tree::Kind, view::kinds,
 };
 use std::time::Duration;
 
@@ -620,4 +620,32 @@ fn a_listener_hears_the_phases_of_a_gesture() {
     }
     assert_eq!(t.read(|v| v.heard.get()), steps);
     assert_eq!(t.read(|v| v.area.offset()[1]), 55.);
+}
+
+/// Shows the height of an area in a text beside it.
+struct Tells(ScrollHandle);
+impl View for Tells {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.text(|this, out| write!(out, "{}", this.0.area_size()[1]));
+        ui.scroll().fill_height().scroll_handle(&self.0).show(|ui| {
+            ui.block().height(900.);
+        });
+    }
+}
+struct Moves(Movable);
+impl View for Moves {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.movable(&self.0);
+    }
+}
+#[test]
+fn a_binding_in_a_movable_follows_an_area_in_the_same_frame() {
+    let inner = Entity::new(Tells(ScrollHandle::new()));
+    let mut t = TestUi::new(Moves(Movable::new(&inner)), [300., 220.]);
+    t.window().resize([300., 320.], 1.);
+    t.frame();
+    let height = inner.read(|v| v.0.area_size()[1]);
+    assert!(height > 220.);
+    t.find(height.to_string().as_str());
+    assert_eq!(t.warnings(), []);
 }

@@ -383,8 +383,7 @@ impl Window {
         if self.checks.is_needed() {
             return true;
         }
-        follow::is_queued(self.id)
-            || homes.shown(self.id).any(follow::has_changes)
+        self.has_queued()
             || homes.has_ended()
             || scene.has_dead()
             || is_written()
@@ -415,6 +414,11 @@ impl Window {
             || self.tree.layout_queue.iter().any(|q| !q.is_empty())
     }
 
+    /// Whether something follows a change and did not run yet, here or in a movable of this window.
+    pub(crate) fn has_queued(&self) -> bool {
+        let mut homes = self.tree.homes.shown(self.id);
+        follow::is_queued(self.id) || homes.any(follow::has_changes)
+    }
     /// Handles messages, runs what follows a change, lays out and writes the scene. The backend needs the new
     /// images of `text` before it draws; see [`Backend`](crate::scene::Backend).
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
@@ -456,7 +460,7 @@ impl Window {
             if changed > told {
                 self.tree.publish_areas(told);
             }
-            let is_followed = (changed > told || has_new_range) && follow::is_queued(self.id);
+            let is_followed = (changed > told || has_new_range) && self.has_queued();
             told = changed;
             if resized.is_empty() && !moved && !is_followed {
                 self.rests.clear();
