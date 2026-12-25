@@ -1,4 +1,4 @@
-//! The shapes of a canvas: lines, arcs, paths and series.
+//! The shapes of a canvas: lines, arcs and paths, and where a series changed.
 //!
 //! As in `webgpu.wgsl`, the distance to the nearest line decides how much of a pixel is covered.
 //! Only pixels near a line get a distance.
@@ -6,7 +6,7 @@ use super::{
     area::Area,
     shape::{Place, pixel},
 };
-use crate::scene::{GAP, Instance, Kind};
+use crate::scene::{Instance, Kind};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 type Point = [f32; 2];
@@ -121,17 +121,19 @@ impl Arc {
 
 /// Share of a pixel inside a line, from the distance to its middle.
 #[inline(always)]
-fn line_coverage(distance: f32, width: f32) -> f32 {
+pub(super) fn line_coverage(distance: f32, width: f32) -> f32 {
     let half = width * 0.5;
-    (0.5 + half - distance).clamp(0., 1.) - (0.5 - half - distance).clamp(0., 1.)
+    // `clamp` needs more instructions, because it keeps what is no number.
+    let part = |v: f32| v.max(0.).min(1.);
+    part(0.5 + half - distance) - part(0.5 - half - distance)
 }
 
 /// The numbers behind an instance, if all are there.
-struct Numbers<'a> {
+pub(super) struct Numbers<'a> {
     entries: &'a [Instance],
 }
 impl<'a> Numbers<'a> {
-    fn new(instances: &'a [Instance], index: usize) -> Self {
+    pub fn new(instances: &'a [Instance], index: usize) -> Self {
         Self {
             entries: instances.get(index + 1..).unwrap_or(&[]),
         }
@@ -147,18 +149,22 @@ impl<'a> Numbers<'a> {
         let fits = count >= 1. && count * 2. <= (self.entries.len() * Instance::DATA) as f32;
         fits.then_some(count as usize)
     }
-    fn ring(&self) -> Option<Ring> {
+    /// The numbers of an entry that is there.
+    pub fn entry(&self, at: usize) -> &[f32; Instance::DATA] {
+        self.entries[at].numbers()
+    }
+    pub fn ring(&self) -> Option<Ring> {
         Ring::of(self.entries.first()?, self.entries.len() - 1)
     }
 }
 /// The state of a series.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Ring {
-    size: usize,
-    first: usize,
-    count: usize,
+pub(super) struct Ring {
+    pub size: usize,
+    pub first: usize,
+    pub count: usize,
     /// Place of the oldest sample on the line.
-    lead: i64,
+    pub lead: i64,
 }
 impl Ring {
     /// Reads the first entry of a series that has `room` others.
@@ -241,16 +247,16 @@ pub(super) fn changed_series(
     }
     [changed, Area::NONE]
 }
-struct SeriesLine {
-    left: f32,
-    step: f32,
-    top: f32,
-    highest: f32,
-    unit: f32,
+pub(super) struct SeriesLine {
+    pub left: f32,
+    pub step: f32,
+    pub top: f32,
+    pub highest: f32,
+    pub unit: f32,
     width: f32,
 }
 impl SeriesLine {
-    fn new(instance: &Instance, place: &Place) -> Self {
+    pub fn new(instance: &Instance, place: &Place) -> Self {
         let [x, y, ..] = instance.rect;
         let [first, step, highest, unit] = instance.shape;
         let [left, top] = place.at([x, y]);
@@ -391,16 +397,6 @@ impl Field {
                 self.start(area);
                 self.segment(ends[0], ends[1], reach);
             }
-            Kind::Series => {
-                // The line goes from left to right, so few pixels of a column are near it. All
-                // places are turned, and a row of this field is a column.
-                let Area([left, top, right, bottom]) = area;
-                self.start(Area([top, left, bottom, right]));
-                self.series(&SeriesLine::new(instance, place), &numbers, reach);
-                return self.lines(width, alpha, |x, y, shares| {
-                    draw(y, x, Shares::Column(shares));
-                });
-            }
             _ => {
                 let Some(count) = numbers.path(instance) else {
                     return;
@@ -439,47 +435,6 @@ impl Field {
             draw(y, from, &shares);
         }
         self.shares = shares;
-    }
-    fn series(&mut self, line: &SeriesLine, numbers: &Numbers<'_>, reach: f32) {
-        let Some(ring) = numbers.ring() else {
-            return;
-        };
-        if ring.count < 2 || line.step.is_nan() || line.step <= 0. {
-            return;
-        }
-        let Area([top, left, bottom, right]) = self.area;
-        let last = (ring.count - 1) as f32;
-        let place = |x: f32| (x - line.left) / line.step;
-        let lead = ring.lead as f32;
-        let first = (place(left as f32 - reach).floor() - lead).clamp(0., last) as usize;
-        let end = (place(right as f32 + reach).ceil() - lead).clamp(0., last) as usize;
-        let (above, below) = (top as f32 - reach, bottom as f32 + reach);
-        let mut at = (ring.first + first) % ring.size;
-        let mut before = (0., f32::MAX);
-        let mut i = first;
-        while i <= end {
-            // The samples that follow in one entry.
-            let entry = numbers.entries[1 + at / Instance::DATA].numbers();
-            let start = at % Instance::DATA;
-            let count = (Instance::DATA - start)
-                .min(end + 1 - i)
-                .min(ring.size - at);
-            for value in &entry[start..start + count] {
-                let y = ((line.highest - value) * line.unit).clamp(-1e4, 1e4) + line.top;
-                let (last, sample) = std::mem::replace(&mut before, (y, *value));
-                let is_near = last.max(y) > above && last.min(y) < below;
-                if is_near && sample < GAP && *value < GAP && i > first {
-                    let x = |i: usize| line.left + (lead + i as f32) * line.step;
-                    self.segment([last, x(i - 1)], [y, x(i)], reach);
-                }
-                i += 1;
-            }
-            at = if at + count == ring.size {
-                0
-            } else {
-                at + count
-            };
-        }
     }
     /// A closed path with its fill and its line.
     fn filled(
@@ -620,8 +575,6 @@ impl Field {
 pub(super) enum Shares<'a> {
     /// The color of the instance.
     Fill(&'a [u32]),
-    /// The color of the instance, for pixels below each other.
-    Column(&'a [u32]),
     /// The color of its border.
     Line(&'a [u32]),
     Both(&'a [[u32; 2]]),
