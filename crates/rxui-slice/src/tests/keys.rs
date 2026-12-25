@@ -1,7 +1,7 @@
 use super::{Test, layout::Random, logged};
 use crate::{
     ElementRef, Entity, Key, KeyCode, KeyEvent, ListValue, Modifiers, PointerButton, RawKeyEvent,
-    Ui, Value, View, scene::Paint,
+    Row, Ui, Value, View, scene::Paint,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -183,7 +183,7 @@ fn the_focus_scrolls_to_its_element() {
             })
             .height(60.)
             .reference(&self.1);
-            ui.on_mount(|this, cx| cx.reveal_row(&this.1, 700));
+            ui.on_mount(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(700).unwrap())));
         }
     }
     let mut t = Test::new(Areas(ListValue::new(0..1000), ElementRef::new()));
@@ -192,7 +192,8 @@ fn the_focus_scrolls_to_its_element() {
     t.window.key_pressed(Key::Tab);
     t.frame();
     assert!(t.screen.text().starts_with("deep"), "{}", t.screen.text());
-    t.view.update(|this, cx| cx.reveal_row(&this.1, 2));
+    t.view
+        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(2).unwrap())));
     assert_eq!(t.text(), "deep 2 3 4");
 }
 #[test]
@@ -215,13 +216,15 @@ fn a_row_with_the_focus_stays_while_its_list_scrolls() {
     t.window.key_pressed(Key::Tab);
     t.frame();
     let focused = t.window.focus[0];
-    t.view.update(|this, cx| cx.reveal_row(&this.1, 700));
+    t.view
+        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(700).unwrap())));
     assert_eq!(t.text(), "698 edit 699 edit 700 edit");
     assert_eq!(t.window.focus.first(), Some(&focused));
     // It is still the first row, also after others come before it.
     rows.insert(0, Value::new("new".into()));
     rows.get(1).unwrap().set("changed".into());
-    t.view.update(|this, cx| cx.reveal_row(&this.1, 0));
+    t.view
+        .update(|this, cx| cx.reveal_row(&this.1, Row::id(&this.0.get(0).unwrap())));
     assert_eq!(t.text(), "new edit changed edit 1 edit");
     assert_eq!(t.window.focused(), Some(focused.0));
     rows.remove(1);

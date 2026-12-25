@@ -31,6 +31,7 @@ pub mod engine;
 mod entity;
 mod focus;
 mod follow;
+mod heights;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub mod host;
 mod input;
@@ -78,6 +79,7 @@ pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, Setup, WeakEntity};
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
+pub use heights::RowHeight;
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list, derive_rows};
 pub use movable::Movable;

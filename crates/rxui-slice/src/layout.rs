@@ -1,5 +1,6 @@
 //! One pass goes down with limits and comes back with sizes.
 use crate::{
+    heights::Heights,
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
     tree::{Fitted, Kind, NONE, Tree, flag},
@@ -588,7 +589,7 @@ impl Tree {
                 room[cross] = room[cross].max(across_all - padding[cross]);
             }
             let content = [0, 1].map(|a| (content[a] + padding[a] - bars[a]).max(view[a]));
-            self.set_content_size(e, content, view);
+            self.set_content_size(e, content.map(f64::from), view);
         }
 
         // Places never change a size.
@@ -940,7 +941,7 @@ impl Tree {
         let exact = Self::exact(style, limit);
         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, style.canvas[a])))
     }
-    /// Rows of a fixed height, of which only some exist.
+    /// Rows of a list, of which only some exist.
     fn rows(
         &mut self,
         text: &mut dyn TextEngine,
@@ -948,27 +949,121 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let all = self.extra(e).map_or(0, |x| x.rows);
-        let places: Vec<_> = (self.each(e)).map_or_else(Vec::new, |each| each.places().collect());
-        let height = all as f32 * style.row_height;
+        let one = f64::from(style.row_height);
+        let Some(each) = self.each_mut(e) else {
+            return Self::exact(style, limit).map(|size| size.unwrap_or(0.));
+        };
+        let places: Vec<_> = each.places().collect();
+        let is_measured = each.rows.is_measured();
+        let mut heights = each.heights.take();
+        let count = self.extra(e).map_or(0, |x| x.rows);
         let exact = Self::exact(style, limit);
-        let natural = [0., height];
-        let size =
-            [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a]).min(limit[a])));
-        let view = less(size, self.bar_room(e));
+        let width = exact[0].unwrap_or_else(|| style.clamp(0, 0.).min(limit[0]));
+        let width = (width - self.bar_room(e)[0]).max(0.);
+        if is_measured && let Some(heights) = &mut heights {
+            self.measure(text, e, &places, heights, width);
+        }
+        let area = self.area(e);
+        let origin = area.map_or(0., |a| a.origin);
         let mut child = self.first_child(e);
+        let mut next = (usize::MAX, 0.);
         for row in places {
             if child == NONE {
                 break;
             }
-            let limit = [view[0], style.row_height];
-            self.set_stretched(child, self.stretches(child, [true; 2]), limit);
-            self.layout(text, child, limit);
-            // The number of a row can be too large for an exact `f32`, its place can be too.
-            self.set_place(child, [0., (row as f64 * style.row_height as f64) as f32]);
+            let (top, height) = match &heights {
+                Some(heights) => {
+                    let top = if next.0 == row {
+                        next.1
+                    } else {
+                        heights.top(row)
+                    };
+                    (top, heights.height(row))
+                }
+                None => (row as f64 * one, style.row_height),
+            };
+            next = (row + 1, top + f64::from(height));
+            let limit = [width, height];
+            if !is_measured {
+                self.set_stretched(child, self.stretches(child, [true; 2]), limit);
+                self.layout(text, child, limit);
+            }
+            // The place in the whole list can be too large for an exact `f32`.
+            self.set_place(child, [0., (top - origin) as f32]);
             child = self.next_child(child, e);
         }
-        self.set_content_size(e, [view[0], height.max(view[1])], view);
+        let total = heights
+            .as_ref()
+            .map_or(f64::from(count) * one, |h| h.total());
+        if let Some(each) = self.each_mut(e) {
+            each.heights = heights;
+        }
+        let size = [0, 1].map(|a| {
+            let natural = [0., total as f32][a];
+            exact[a].unwrap_or_else(|| style.clamp(a, natural).min(limit[a]))
+        });
+        let view = less(size, self.bar_room(e));
+        let content = [f64::from(view[0]), total.max(view[1].into())];
+        self.set_content_size(e, content, view);
         size
+    }
+    /// The row that keeps its place: the one that did when others came or went, or the first visible
+    /// one that was on the screen before, because its height is not a guess. Without them, it is the
+    /// first visible one.
+    fn steady_row(&self, e: u32, places: &[usize], heights: &Heights, scroll: f64) -> usize {
+        if let Some(row) = self.area(e).and_then(|a| a.anchor) {
+            return row;
+        }
+        let first = heights.row_at(scroll);
+        let end = scroll + f64::from(self.view_of(e)[1]);
+        let mut child = self.first_child(e);
+        for &row in places {
+            if child == NONE || row >= first && heights.top(row) >= end {
+                break;
+            }
+            if row >= first && !self.has(child, flag::FRESH) {
+                return row;
+            }
+            child = self.next_child(child, e);
+        }
+        first
+    }
+    /// Lays out the rows whose content decides their height. The first visible one keeps its place.
+    fn measure(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        places: &[usize],
+        heights: &mut Heights,
+        width: f32,
+    ) {
+        let scroll = self.offset(e)[1];
+        let first = self.steady_row(e, places, heights, scroll);
+        let within = scroll - heights.top(first);
+        let mut child = self.first_child(e);
+        let mut differs = false;
+        for &row in places {
+            if child == NONE {
+                break;
+            }
+            let limit = [width, f32::INFINITY];
+            self.set_stretched(child, self.stretches(child, [true, false]), limit);
+            // An empty row still counts, or a list of them would have no end.
+            let height = self.layout(text, child, limit)[1].max(1.);
+            if heights.height(row) != height {
+                heights.set(row, height);
+                differs = true;
+            }
+            child = self.next_child(child, e);
+        }
+        if !differs {
+            return;
+        }
+        // Other rows can be visible now.
+        self.resized.push(e);
+        if scroll > 0. && !self.area(e).is_some_and(|a| a.sticks) {
+            let within = within.min(heights.height(first).into());
+            self.scroll_with_rows(e, heights.top(first) + within);
+        }
     }
 }

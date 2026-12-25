@@ -1,5 +1,5 @@
 //! References to elements, and what listeners ask their window to do.
-use crate::input::Named;
+use crate::{input::Named, list::RowId};
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -49,7 +49,7 @@ pub(crate) enum Request {
     Focus(Named),
     Blur,
     /// An element, or one row of a virtual list.
-    Reveal(Named, Option<usize>),
+    Reveal(Named, Option<RowId>),
 }
 thread_local! {
     /// The window whose listener runs now, or zero.

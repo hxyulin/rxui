@@ -213,6 +213,16 @@ impl Tree {
             _ => self.links[e as usize].parent,
         }
     }
+    /// The element directly in `list` that an element is in, also through popups.
+    pub fn row_around(&self, mut e: u32, list: u32) -> Option<u32> {
+        while e != NONE {
+            if self.links[e as usize].parent == list {
+                return Some(e);
+            }
+            e = self.around(e);
+        }
+        None
+    }
     /// Whether an element is in another one, or in a popup that was opened there.
     pub fn is_inside(&self, mut e: u32, root: u32) -> bool {
         while e != NONE && e != root {

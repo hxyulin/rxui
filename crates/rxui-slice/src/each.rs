@@ -3,6 +3,7 @@ use crate::{
     access::{Fact, RowFact},
     entity::{Cx, Entity},
     follow::Follower,
+    heights::{Height, Heights},
     input::EventState,
     list::{ListValue, Row, RowId, Step},
     record::{Fill, Run, Setting, Site},
@@ -33,6 +34,11 @@ pub(crate) trait RowSet {
     fn len(&self) -> usize;
     /// Returns what changed since the last call.
     fn pull(&self) -> Pulled;
+    /// The changes since the last call for a virtual list, or none if all rows can differ. Also
+    /// brings the heights up to date, which stay away if all rows have the same.
+    fn sync(&self, heights: &mut Option<Box<Heights>>) -> Option<Vec<Step>>;
+    /// Whether the content of a row decides its height.
+    fn is_measured(&self) -> bool;
     /// Returns some of the rows.
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId>;
     /// The place of a row, which is probably still `last`.
@@ -97,17 +103,25 @@ pub(crate) struct TypedRows<V: 'static, T> {
     /// The place of the list, for controls in its rows.
     place: u64,
     list: ListValue<T>,
+    height: Height<T>,
     fns: RowFns<V, T>,
     items: RefCell<Vec<Option<Row<T>>>>,
     pulled: RefCell<Vec<Option<Row<T>>>>,
     seen: Cell<Option<u64>>,
 }
 impl<V, T> TypedRows<V, T> {
-    pub fn new(entity: Entity<V>, place: u64, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
+    pub fn new(
+        entity: Entity<V>,
+        place: u64,
+        list: ListValue<T>,
+        height: Height<T>,
+        fns: RowFns<V, T>,
+    ) -> Self {
         Self {
             entity,
             place,
             list,
+            height,
             fns,
             items: RefCell::default(),
             pulled: RefCell::default(),
@@ -120,6 +134,21 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
         self.items.borrow()[record as usize]
             .clone()
             .expect("the record is in use")
+    }
+    /// The height of a new row, and its slot if the list has to find it again.
+    fn height_of(&self, row: &Row<T>) -> (f32, Option<u32>) {
+        match &self.height {
+            Height::One(height) => (*height, None),
+            Height::By(f) => {
+                let height = f(row);
+                assert!(
+                    height > 0. && height.is_finite(),
+                    "the height of a row is positive, not {height}"
+                );
+                (height, None)
+            }
+            Height::Measured(guess) => (*guess, Some(Row::id(row).slot)),
+        }
     }
 }
 impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
@@ -138,6 +167,44 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             Pulled::All(rows.iter().map(Row::id).collect())
         })
     }
+    fn is_measured(&self) -> bool {
+        matches!(self.height, Height::Measured(_))
+    }
+    fn sync(&self, heights: &mut Option<Box<Heights>>) -> Option<Vec<Step>> {
+        let mut new = Vec::new();
+        let steps = self.list.changes_since(&self.seen, &mut new);
+        if matches!(self.height, Height::One(_)) {
+            *heights = None;
+            return steps;
+        }
+        if let (Some(steps), Some(heights)) = (&steps, heights.as_deref_mut()) {
+            for (step, row) in steps.iter().zip(&new) {
+                let row = row.as_ref().map(|row| self.height_of(row));
+                match (*step, row) {
+                    (Step::Insert(at, _), Some((height, slot))) => heights.insert(at, height, slot),
+                    // What was measured stays until the row is laid out again.
+                    (Step::Set(at), Some((height, None))) => heights.set(at, height),
+                    (Step::Remove(at), _) => drop(heights.remove(at)),
+                    (Step::Move(from, to), _) => {
+                        let (height, slot) = heights.remove(from);
+                        heights.insert(to, height, slot);
+                    }
+                    (Step::Insert(..) | Step::Set(_), _) => {}
+                }
+            }
+            return Some(steps.clone());
+        }
+        let known = heights.take().map(|h| h.by_slot()).unwrap_or_default();
+        *heights = Some(Box::new(self.list.with(|rows| {
+            Heights::new(rows.iter().map(|row| {
+                let (height, slot) = self.height_of(row);
+                let known = slot.and_then(|slot| known.get(&slot));
+                (known.copied().unwrap_or(height), slot)
+            }))
+        })));
+        // Without heights before, this is a new list.
+        steps
+    }
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId> {
         self.list.with(|rows| {
             let mut pulled = self.pulled.borrow_mut();
@@ -148,9 +215,11 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
     }
     fn position(&self, id: RowId, last: usize) -> Option<usize> {
         self.list.with(|rows| {
-            let is_same = rows.get(last).is_some_and(|row| Row::id(row) == id);
-            let find = || rows.iter().position(|row| Row::id(row) == id);
-            if is_same { Some(last) } else { find() }
+            // Most rows move only a little.
+            let last = last.min(rows.len());
+            let both = (0..=rows.len()).flat_map(|by| [last.checked_sub(by), Some(last + by)]);
+            let is_row = |at: &usize| rows.get(*at).is_some_and(|row| Row::id(row) == id);
+            both.flatten().find(is_row)
         })
     }
     fn fact(&self, fact: u16, record: u32, out: &mut Out) -> Fact {
@@ -293,6 +362,8 @@ pub(crate) struct Each {
     pub range: Option<Range<usize>>,
     /// Rows outside of the range that exist too, with their places, in order.
     pub kept: Vec<(RowId, usize)>,
+    /// The heights of all rows of a virtual list, if they differ.
+    pub heights: Option<Box<Heights>>,
 }
 impl Each {
     /// The places in the list of the rows that a virtual list has, in order.

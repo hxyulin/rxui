@@ -62,7 +62,7 @@ impl Bar {
 /// A thumb that the pointer drags.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Drag {
-    area: Named,
+    pub area: Named,
     axis: usize,
     /// From the start of the thumb to the pointer.
     grab: f32,
@@ -84,9 +84,9 @@ impl Tree {
             return None;
         }
         let view = self.view_of(e)[axis];
-        let extra = self.extra(e)?;
-        let length = (track * view / extra.content_size[axis]).max(SHORTEST);
-        let start = (track - length) * (extra.scroll[axis] / most[axis]).clamp(0., 1.);
+        let share = f64::from(view) / self.area(e)?.content[axis];
+        let length = (track * share as f32).max(SHORTEST);
+        let start = (track - length) * (self.offset(e)[axis] / most[axis]).clamp(0., 1.) as f32;
         Some(Bar {
             track: [EDGE, track],
             thumb: [EDGE + start, length],
@@ -276,7 +276,7 @@ impl Window {
             self.pointer.bar = Some(Drag { area, axis, grab });
             self.tree.hold_bar(area, Some(axis));
         } else {
-            let page = self.tree.view_of(e)[axis];
+            let page = f64::from(self.tree.view_of(e)[axis]);
             let mut by = [0.; 2];
             by[axis] = if grab < 0. { -page } else { page };
             self.tree.scroll_by(e, by);
@@ -299,9 +299,9 @@ impl Window {
         let free = bar.track[1] - bar.thumb[1];
         let at = self.place_in(e, position)[axis] - grab - bar.track[0];
         if free > 0. && at.is_finite() {
-            let now = self.tree.extra(e).map_or(0., |x| x.scroll[axis]);
+            let now = self.tree.offset(e)[axis];
             let mut by = [0.; 2];
-            by[axis] = at / free * self.tree.most_scroll(e)[axis] - now;
+            by[axis] = f64::from(at / free) * self.tree.most_scroll(e)[axis] - now;
             self.tree.scroll_by(e, by);
         }
     }

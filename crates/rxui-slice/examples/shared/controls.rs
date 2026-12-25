@@ -130,9 +130,9 @@ pub fn combobox<V: 'static>(
                             Some(at) => at.saturating_sub(1),
                             None => 0,
                         });
-                        if let Some((at, row)) = row {
+                        if let Some((_, row)) = row {
                             typing.lit.set(Some(row));
-                            cx.reveal_row(&typing.list, at);
+                            cx.reveal_row(&typing.list, row);
                         }
                     }
                     Key::Enter if typing.open.get() => {

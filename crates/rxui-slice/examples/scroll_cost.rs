@@ -5,7 +5,7 @@
 //! those that the window needs for each row, without the data of the application.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
 use rxui_slice::{
-    Entity, ListValue, Ui, View, Window,
+    Entity, ListValue, RowHeight, Ui, View, Window,
     scene::{GlyphUpload, Kind},
     text::{Fit, Glyph, TextEngine, TextStyle},
 };
@@ -107,6 +107,8 @@ fn line(i: usize) -> Line {
 #[derive(Clone, Copy, Debug)]
 enum Heights {
     One,
+    By,
+    Measured,
 }
 struct Page {
     lines: ListValue<Line>,
@@ -114,11 +116,18 @@ struct Page {
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        match self.heights {
-            Heights::One => ui.list(&self.lines, 20., |ui| {
-                ui.text(|_, line, out| out.push(&line.0));
-            }),
+        let height = match self.heights {
+            Heights::One => 20.0.into(),
+            Heights::By => RowHeight::by(|line: &Line| 20. + (line.0.len() % 3) as f32 * 10.),
+            Heights::Measured => RowHeight::measured(20.),
         };
+        let is_measured = matches!(self.heights, Heights::Measured);
+        ui.list(&self.lines, height, |ui| {
+            let text = ui.text(|_, line, out| out.push(&line.0));
+            if is_measured {
+                text.wrap();
+            }
+        });
     }
 }
 
@@ -196,4 +205,6 @@ fn list(heights: Heights) {
 fn main() {
     println!("Thousands of instructions, medians\n");
     list(Heights::One);
+    list(Heights::By);
+    list(Heights::Measured);
 }

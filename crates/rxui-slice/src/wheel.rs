@@ -71,15 +71,15 @@ impl Window {
             self.pointer.gesture.area = Some(area);
             self.pointer.gesture.at = position;
         }
-        self.tree.scroll_by(area.0, delta);
+        self.tree.scroll_by(area.0, delta.map(f64::from));
         true
     }
     /// The closest area that can move in the main direction of a step.
     fn area_for(&self, path: &[Named], delta: [f32; 2]) -> Option<Named> {
         let axis = (delta[1].abs() >= delta[0].abs()) as usize;
         let can_move = |e: u32| {
-            let now = self.tree.extra(e).map_or(0., |x| x.scroll[axis]);
-            let to = (now + delta[axis]).min(self.tree.most_scroll(e)[axis]);
+            let now = self.tree.offset(e)[axis];
+            let to = (now + f64::from(delta[axis])).min(self.tree.most_scroll(e)[axis]);
             self.tree.scrolling(e)[axis] && to.max(0.) != now
         };
         let mut path = path.iter().copied();

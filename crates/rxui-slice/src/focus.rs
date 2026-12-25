@@ -2,6 +2,7 @@
 use crate::{
     access::Role,
     input::{Data, EventState, Named, On, Reach},
+    list::RowId,
     refs::{Request, take_requests},
     style::Look,
     tree::{Kind, NONE, Tree, flag},
@@ -232,15 +233,23 @@ impl Tree {
     }
     /// Scrolls the areas around an element, or around a row of a virtual list, until it is
     /// visible. Returns whether anything moved.
-    fn reveal(&mut self, e: u32, row: Option<usize>) -> bool {
+    fn reveal(&mut self, e: u32, row: Option<RowId>) -> bool {
         let g = self.geometry[e as usize];
         let mut rect = [0., 0., g.size[0], g.size[1]];
         let mut moved = false;
         if let Some(row) = row {
-            let height = self.style(e).layout.row_height;
-            let top = (row as f64 * f64::from(height)) as f32;
-            rect = [0., top, 0., height];
-            moved |= self.reveal_in(e, &mut rect);
+            let place = self.each(e).and_then(|each| {
+                let first = each.row_at(self.one_height(e), self.offset(e)[1]);
+                self.row_place(e, each.rows.position(row, first)?)
+            });
+            let Some([top, height]) = place else {
+                return false;
+            };
+            let (old, view) = (self.offset(e)[1], f64::from(self.view_of(e)[1]));
+            // The start wins if the row is larger than the list.
+            let to = old.max(top + height - view).min(top);
+            moved |= self.scroll_by(e, [0., to - old]);
+            rect = [0., (top - self.offset(e)[1]) as f32, 0., height as f32];
         }
         let mut child = e;
         loop {
@@ -262,7 +271,7 @@ impl Tree {
         let by = [0, 1].map(|a| {
             let end = rect[a] + rect[a + 2] - size[a];
             // The start wins if the element is larger than the area.
-            old[a].max(end).min(rect[a]) - old[a]
+            f64::from(old[a].max(end).min(rect[a]) - old[a])
         });
         let moved = self.scroll_by(area, by);
         let now = self.extra(area).map_or([0.; 2], |x| x.scroll);
@@ -382,8 +391,21 @@ impl Window {
     /// moved.
     pub(crate) fn run_reveals(&mut self) -> bool {
         let mut moved = false;
-        for ((e, birth), row) in std::mem::take(&mut self.reveals) {
-            moved |= self.tree.is_live(e, birth) && self.tree.reveal(e, row);
+        for (named, row) in std::mem::take(&mut self.reveals) {
+            let moves = self.tree.is_live(named.0, named.1) && self.tree.reveal(named.0, row);
+            moved |= moves;
+            // Heights that are measured on the way can move it out again.
+            let is_measured = |e| {
+                self.tree
+                    .each(e)
+                    .is_some_and(|each| each.rows.is_measured())
+            };
+            if moves
+                && (is_measured(named.0)
+                    || self.tree.path(named.0).iter().any(|p| is_measured(p.0)))
+            {
+                self.reveals.push((named, row));
+            }
         }
         moved
     }

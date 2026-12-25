@@ -253,6 +253,18 @@ pub(crate) struct Pointer {
     pub modifiers: Modifiers,
 }
 
+impl Pointer {
+    /// The elements that wait for the rest of a press or a drag.
+    pub fn in_use(&self) -> impl Iterator<Item = Named> + '_ {
+        let held = self.held.iter().filter_map(|held| held.1.first());
+        let pressed = self.pressed.first();
+        let bar = self.bar.as_ref().map(|bar| bar.area);
+        let others = [self.captured, self.selecting, bar];
+        held.chain(pressed)
+            .copied()
+            .chain(others.into_iter().flatten())
+    }
+}
 impl Tree {
     /// The topmost element at a position in the window.
     pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {

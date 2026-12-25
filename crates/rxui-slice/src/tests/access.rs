@@ -819,7 +819,7 @@ fn updates_give_the_same_tree_as_a_new_start() {
                     3 => {
                         let list = t.kind(Kind::List);
                         let by = r.below(900) as f32 - 400.;
-                        t.window.tree.scroll_by(list, [0., by]);
+                        t.window.tree.scroll_by(list, [0., f64::from(by)]);
                     }
                     4 => t.window.rebuild(),
                     5 => {

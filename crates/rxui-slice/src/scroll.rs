@@ -44,9 +44,9 @@ pub enum ScrollBars {
 }
 
 struct Inner {
-    offset: Value<[f32; 2]>,
+    offset: Value<[f64; 2]>,
     view: Value<[f32; 2]>,
-    content: Value<[f32; 2]>,
+    content: Value<[f64; 2]>,
     is_at_end: Value<bool>,
     /// The area follows it, for jumps. Others with the same handle wait here for their turn.
     jumps: Follow,
@@ -95,8 +95,9 @@ impl ScrollHandle {
             to_end: Cell::new(false),
         }))
     }
-    /// How far the content has moved to the left and up.
-    pub fn offset(&self) -> [f32; 2] {
+    /// How far the content has moved to the left and up. An `f32` could not name each pixel of a
+    /// list with a million rows.
+    pub fn offset(&self) -> [f64; 2] {
         self.0.offset.get()
     }
     /// Width and height of what is visible, without the room of [`ScrollBars::Always`]. Zero before the
@@ -106,7 +107,7 @@ impl ScrollHandle {
     }
     /// Width and height of the content, which is at least as large as the view. In a list with
     /// [`RowHeight::measured`](crate::RowHeight::measured), the height is an estimate.
-    pub fn content_size(&self) -> [f32; 2] {
+    pub fn content_size(&self) -> [f64; 2] {
         self.0.content.get()
     }
     /// Whether the last pixel is visible: at the bottom, or at the right if the area scrolls only
@@ -117,7 +118,7 @@ impl ScrollHandle {
     /// Jumps to an offset. The next layout limits it to the content.
     ///
     /// This also works before the area exists, for example to restore a position.
-    pub fn set_offset(&self, at: [f32; 2]) {
+    pub fn set_offset(&self, at: [f64; 2]) {
         self.0.offset.set(at.map(|v| v.max(0.)));
         self.jump(false);
     }
@@ -146,8 +147,21 @@ pub(crate) struct Area {
     pub spec: AreaSpec,
     /// The next layout moves to the end. With `stay_at_end`, this is set while the end is visible.
     pub sticks: bool,
+    /// The application chose the offset in this frame, so new rows do not move it.
+    pub has_jumped: bool,
+    /// The row that keeps its place in this frame, although rows came or went.
+    pub anchor: Option<usize>,
+    /// The places of the rows of a list, and [`Extra::scroll`](crate::tree::Extra::scroll), count
+    /// from here. So both stay small enough for an exact `f32`, however long the list is.
+    pub origin: f64,
+    /// The rows still have to move to the origin.
+    pub has_new_origin: bool,
+    /// Width and height of the content.
+    pub content: [f64; 2],
     pub bars: Drawn,
 }
+/// So far from the origin, an `f32` still names 1/256 of a pixel.
+const FAR: f64 = 32768.;
 impl Area {
     pub fn new(spec: AreaSpec) -> Self {
         Self {
@@ -196,28 +210,56 @@ impl Tree {
         [0, 1].map(|a| (size[a] - room[a]).max(0.))
     }
     /// The largest offset.
-    pub fn most_scroll(&self, e: u32) -> [f32; 2] {
+    pub fn most_scroll(&self, e: u32) -> [f64; 2] {
         let view = self.view_of(e);
-        let content = self.extra(e).map_or([0.; 2], |x| x.content_size);
-        [0, 1].map(|a| (content[a] - view[a]).max(0.))
+        let content = self.area(e).map_or([0.; 2], |a| a.content);
+        [0, 1].map(|a| (content[a] - f64::from(view[a])).max(0.))
     }
-    /// Scrolls as far as possible. Returns whether anything moved.
-    pub fn scroll_by(&mut self, e: u32, delta: [f32; 2]) -> bool {
-        let most = self.most_scroll(e);
-        let extra = self.need_extra(e);
-        let old = extra.scroll;
-        extra.scroll = [0, 1].map(|a| (old[a] + delta[a]).min(most[a]).max(0.));
-        if extra.scroll == old {
+    /// How far the content has moved, from its start.
+    pub fn offset(&self, e: u32) -> [f64; 2] {
+        let [x, y] = self.extra(e).map_or([0.; 2], |x| x.scroll).map(f64::from);
+        [x, y + self.area(e).map_or(0., |a| a.origin)]
+    }
+    /// Returns whether the offset differs. The caller tells everything else.
+    fn set_offset(&mut self, e: u32, to: [f64; 2]) -> bool {
+        if self.offset(e) == to {
             return false;
         }
-        if self.heads[e as usize].kind == Kind::List {
+        let is_list = self.heads[e as usize].kind == Kind::List;
+        let Some(area) = self.area_mut(e) else {
+            return false;
+        };
+        let is_far = is_list && (to[1] - area.origin).abs() > FAR;
+        if is_far {
+            area.origin = if to[1] < FAR { 0. } else { to[1].floor() };
+            area.has_new_origin = true;
+        }
+        let origin = area.origin;
+        self.need_extra(e).scroll = [to[0] as f32, (to[1] - origin) as f32];
+        if is_list {
             self.resized.push(e);
+        }
+        true
+    }
+    /// Scrolls as far as possible. Returns whether anything moved.
+    pub fn scroll_by(&mut self, e: u32, delta: [f64; 2]) -> bool {
+        let (most, old) = (self.most_scroll(e), self.offset(e));
+        if !self.set_offset(e, [0, 1].map(|a| (old[a] + delta[a]).min(most[a]).max(0.))) {
+            return false;
         }
         self.note_scrolled(e);
         self.light_bars(e);
         self.settle_area(e);
         self.publish(e);
         true
+    }
+    /// Moves a list with its first visible row.
+    pub fn scroll_with_rows(&mut self, e: u32, to: f64) {
+        let x = self.offset(e)[0];
+        if self.set_offset(e, [x, to.max(0.)]) {
+            self.overscrolled.push(e);
+            self.note_scrolled(e);
+        }
     }
     fn note_scrolled(&mut self, e: u32) {
         self.queue_spaces(e);
@@ -236,13 +278,15 @@ impl Tree {
     /// Notes a new size of the content. The offset has to wait, because a parent can ask for the
     /// size within a larger limit first, in which nothing would have to scroll.
     #[inline(never)]
-    pub fn set_content_size(&mut self, e: u32, content: [f32; 2], view: [f32; 2]) {
-        let extra = self.need_extra(e);
-        let is_new = std::mem::replace(&mut extra.content_size, content) != content;
-        let most = [0, 1].map(|a| (content[a] - view[a]).max(0.));
-        let scroll = extra.scroll;
-        let sticks = |area: &Area| area.sticks && scroll[area.main()] != most[area.main()];
-        if (0..2).any(|a| scroll[a] > most[a]) || extra.area().is_some_and(sticks) {
+    pub fn set_content_size(&mut self, e: u32, content: [f64; 2], view: [f32; 2]) {
+        let offset = self.offset(e);
+        let Some(area) = self.area_mut(e) else {
+            return;
+        };
+        let is_new = std::mem::replace(&mut area.content, content) != content;
+        let most = [0, 1].map(|a| (content[a] - f64::from(view[a])).max(0.));
+        let end = area.main();
+        if offset[0] > most[0] || offset[1] > most[1] || area.sticks && offset[end] != most[end] {
             self.overscrolled.push(e);
         }
         if is_new {
@@ -256,17 +300,12 @@ impl Tree {
         if !self.heads[e as usize].kind.scrolls() {
             return;
         }
-        let most = self.most_scroll(e);
-        let end = self.area(e).filter(|a| a.sticks).map(Area::main);
-        let extra = self.need_extra(e);
-        let mut scroll = [0, 1].map(|a| extra.scroll[a].min(most[a]).max(0.));
-        if let Some(axis) = end {
-            scroll[axis] = most[axis];
+        let (most, old) = (self.most_scroll(e), self.offset(e));
+        let mut to = [0, 1].map(|a| old[a].min(most[a]).max(0.));
+        if let Some(area) = self.area(e).filter(|a| a.sticks) {
+            to[area.main()] = most[area.main()];
         }
-        if std::mem::replace(&mut extra.scroll, scroll) != scroll {
-            if self.heads[e as usize].kind == Kind::List {
-                self.resized.push(e);
-            }
+        if self.set_offset(e, to) {
             self.note_scrolled(e);
         }
     }
@@ -275,26 +314,26 @@ impl Tree {
         let is_at_end = self.is_at_end(e);
         if let Some(area) = self.area_mut(e) {
             area.sticks = area.spec.stay_at_end && is_at_end;
+            area.has_jumped = false;
+            area.anchor = None;
         }
     }
     fn is_at_end(&self, e: u32) -> bool {
-        // Offsets are rounded in long lists.
-        const SLACK: f32 = 0.5;
+        // The size of the content is a sum of rounded numbers.
+        const SLACK: f64 = 0.5;
         let axis = self.area(e).map_or(1, Area::main);
-        let scroll = self.extra(e).map_or([0.; 2], |x| x.scroll);
-        scroll[axis] >= self.most_scroll(e)[axis] - SLACK
+        self.offset(e)[axis] >= self.most_scroll(e)[axis] - SLACK
     }
     /// Tells the handle of an area where it is.
     fn publish(&self, e: u32) {
         let birth = self.heads[e as usize].birth;
-        if let Some(extra) = self.extra(e)
-            && let Some(Area { spec, .. }) = extra.area()
+        if let Some(Area { spec, content, .. }) = self.area(e)
             && let Some(ScrollHandle(handle)) = &spec.handle
             && handle.owner.get() == birth
         {
-            handle.offset.set(extra.scroll);
+            handle.offset.set(self.offset(e));
             handle.view.set(self.view_of(e));
-            handle.content.set(extra.content_size);
+            handle.content.set(*content);
             handle.is_at_end.set(self.is_at_end(e));
             handle.is_placed.set(true);
         }
@@ -430,11 +469,10 @@ impl Window {
         }
         if handle.is_placed.get() {
             area.sticks = handle.to_end.take();
-            self.tree.need_extra(e).scroll = handle.offset.get();
+            area.has_jumped = true;
+            area.anchor = None;
+            self.tree.set_offset(e, handle.offset.get());
             self.tree.light_bars(e);
-        }
-        if self.tree.heads[e as usize].kind == Kind::List {
-            self.tree.resized.push(e);
         }
         self.tree.overscrolled.push(e);
         self.tree.note_scrolled(e);
@@ -446,7 +484,6 @@ impl<U: Surface> Element<'_, U, kinds::Scroll> {
     ///
     /// The children have no limit along these axes. So text does not wrap in an area that scrolls
     /// sideways, and `fill_width` there means the larger of the view and the content.
-    #[must_use]
     pub fn axes(mut self, axes: ScrollAxes) -> Self {
         self.area().axes = axes;
         self
@@ -459,7 +496,6 @@ macro_rules! area_methods {
             ///
             /// A thumb can be dragged, and a press beside it moves by a page. A bar that does not
             /// show takes no clicks.
-            #[must_use]
             pub fn bars(mut self, bars: ScrollBars) -> Self {
                 self.area().bars = bars;
                 self
@@ -468,7 +504,6 @@ macro_rules! area_methods {
             /// that has not scrolled yet starts at the end.
             ///
             /// Scrolling up releases it, and scrolling to the end takes it again.
-            #[must_use]
             pub fn stay_at_end(mut self, stays: bool) -> Self {
                 self.area().stay_at_end = stays;
                 self
@@ -482,7 +517,6 @@ macro_rules! area_methods {
         }
         impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {
             /// Lets `handle` tell where the area is, and move it.
-            #[must_use]
             pub fn scroll_handle(mut self, handle: &ScrollHandle) -> Self {
                 self.area().handle = Some(handle.clone());
                 self

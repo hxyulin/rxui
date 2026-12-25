@@ -257,11 +257,7 @@ impl Window {
         if !self.tree.heads[e as usize].kind.scrolls() {
             return;
         }
-        let Some(extra) = self.tree.extra(e) else {
-            return;
-        };
-        let range = self.tree.most_scroll(e).map(f64::from);
-        let scroll = extra.scroll.map(f64::from);
+        let (range, scroll) = (self.tree.most_scroll(e), self.tree.offset(e));
         if range[0] > 0. {
             node.set_scroll_x(scroll[0]);
             node.set_scroll_x_min(0.);

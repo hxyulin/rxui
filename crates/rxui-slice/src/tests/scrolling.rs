@@ -337,7 +337,7 @@ fn a_thumb_can_be_dragged() {
     t.window.pointer_moved([20., 45.]);
     t.frame();
     let track = 94. - shown_bars(&t)[0][3];
-    assert!((scroll.offset()[1] - 35. / track * 300.).abs() < 0.01);
+    assert!((scroll.offset()[1] - f64::from(35. / track) * 300.).abs() < 0.01);
     t.window.pointer_moved([20., 900.]);
     t.frame();
     assert_eq!(scroll.offset(), [0., 300.]);

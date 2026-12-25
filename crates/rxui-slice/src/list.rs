@@ -66,6 +66,22 @@ pub(crate) enum Step {
     Move(usize, usize),
     Set(usize),
 }
+impl Step {
+    /// The place of a row after the change, or none if it is gone.
+    pub fn moved(self, row: usize) -> Option<usize> {
+        match self {
+            Self::Insert(at, _) => Some(row + (at <= row) as usize),
+            Self::Remove(at) if at == row => None,
+            Self::Remove(at) => Some(row - (at < row) as usize),
+            Self::Move(from, to) if from == row => Some(to),
+            Self::Move(from, to) => {
+                let row = row - (from < row) as usize;
+                Some(row + (to <= row) as usize)
+            }
+            Self::Set(_) => Some(row),
+        }
+    }
+}
 /// The log must not keep the data of rows that are gone.
 struct WeakRow<T>(RowId, Weak<T>);
 impl<T> WeakRow<T> {

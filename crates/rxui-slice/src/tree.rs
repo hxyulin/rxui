@@ -254,7 +254,6 @@ pub(crate) struct Extra {
     /// Space of the content, or [`NONE`].
     pub content_space: u32,
     pub scroll: [f32; 2],
-    pub content_size: [f32; 2],
     /// Number of all rows of a virtual list.
     pub rows: u32,
 }
@@ -270,7 +269,6 @@ impl Extra {
         group_space: NONE,
         content_space: NONE,
         scroll: [0.; 2],
-        content_size: [0.; 2],
         rows: 0,
     };
     pub fn input(&self) -> Option<&Input> {
@@ -662,6 +660,12 @@ impl Tree {
     }
     pub fn each(&self, e: u32) -> Option<&Each> {
         match &self.extra(e)?.scope.as_ref()?.what {
+            What::Each(each) => Some(each),
+            _ => None,
+        }
+    }
+    pub fn each_mut(&mut self, e: u32) -> Option<&mut Each> {
+        match &mut self.extra_mut(e)?.scope.as_mut()?.what {
             What::Each(each) => Some(each),
             _ => None,
         }
