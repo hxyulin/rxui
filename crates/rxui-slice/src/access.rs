@@ -15,7 +15,7 @@
 mod action;
 #[cfg(feature = "accessibility")]
 mod describe;
-mod meaning;
+pub(crate) mod meaning;
 #[cfg(feature = "accessibility")]
 pub(crate) mod tree;
 
@@ -62,6 +62,10 @@ pub enum Role {
     /// How far something is.
     Progress,
     TextInput,
+    /// An input with several lines.
+    TextArea,
+    /// An input that shows dots.
+    PasswordInput,
     /// A text input with a popup.
     ComboBox,
     ScrollArea,
@@ -117,6 +121,7 @@ impl From<bool> for Checked {
 pub(crate) enum Fact {
     Label,
     Description,
+    Tooltip,
     Value,
     Checked(Checked),
     Selected(bool),
@@ -149,10 +154,19 @@ pub(crate) struct Access {
     pub controls: Option<ElementRef>,
     /// Whether one of the functions says the name.
     pub is_named: bool,
+    /// Whether one of them says the tooltip.
+    pub has_tooltip: bool,
     pub facts: Vec<(FactRun, Site)>,
     pub items: Option<ItemsRun>,
     pub change: Option<Rc<dyn Fn(f64)>>,
     pub press: Option<Rc<dyn Fn(u32)>>,
+}
+
+impl Access {
+    fn note(&mut self, fact: Fact) {
+        self.is_named |= matches!(fact, Fact::Label);
+        self.has_tooltip |= matches!(fact, Fact::Tooltip);
+    }
 }
 
 /// A part of an element that draws itself. See [`Element::accessibility_items`].
@@ -359,6 +373,8 @@ impl Placed for kinds::Button {}
 impl crate::seal::Sealed for kinds::Button {}
 impl Placed for kinds::Input {}
 impl crate::seal::Sealed for kinds::Input {}
+impl Placed for kinds::TextArea {}
+impl crate::seal::Sealed for kinds::TextArea {}
 impl Placed for kinds::Scroll {}
 impl crate::seal::Sealed for kinds::Scroll {}
 impl Placed for kinds::Area {}
@@ -375,7 +391,7 @@ macro_rules! texts {
         $(#[$doc])+
         #[track_caller]
         pub fn $name(mut self, text: impl IntoText) -> Self {
-            self.access().is_named |= matches!(Fact::$fact, Fact::Label);
+            self.access().note(Fact::$fact);
             self.fact(text_fact(text, Fact::$fact))
         }
     )*};
@@ -412,6 +428,14 @@ impl<U: Surface, K: Placed> Element<'_, U, K> {
         accessibility_description Description;
         /// The value of a control that is not a text input.
         accessibility_value Value;
+        /// A text that shows below the element after the pointer or, by a key, the focus was there
+        /// for 600 ms. It is also the description for assistive technology, unless there is another
+        /// one. An empty text shows nothing.
+        ///
+        /// A press, a key and the wheel close it. It gets no pointer and no focus. After one closed,
+        /// that of the next element shows at once for a short time. Disabled elements show theirs
+        /// too. For more than a text, use [`Ui::hover_card`].
+        tooltip Tooltip;
     }
     states! {
         /// Whether a check box, a switch or a radio button is on.
@@ -540,7 +564,7 @@ macro_rules! bindings {
                 mut self,
                 f: impl Fn(&V, &mut Out) -> fmt::Result + 'static,
             ) -> Self {
-                self.access().is_named |= matches!(Fact::$fact, Fact::Label);
+                self.access().note(Fact::$fact);
                 let entity = self.view().clone();
                 self.fact(FactRun::Shared(Rc::new(move |out| {
                     entity
@@ -584,7 +608,7 @@ macro_rules! bindings {
                 mut self,
                 f: impl Fn(&V, &Row<T>, &mut Out) -> fmt::Result + 'static,
             ) -> Self {
-                self.access().is_named |= matches!(Fact::$fact, Fact::Label);
+                self.access().note(Fact::$fact);
                 self.row_fact(RowFact::Text(Box::new(f), Fact::$fact))
             })*
             /// See [`Self::accessibility_number`].
@@ -621,6 +645,8 @@ bindings! {
     bind_accessibility_description Description;
     /// See [`Self::accessibility_value`].
     bind_accessibility_value Value;
+    /// See [`Self::tooltip`].
+    bind_tooltip Tooltip;
 }
 
 /// Calls a listener of an application for a window.

@@ -14,6 +14,7 @@ use crate::{
     source::{OpenState, Openness},
     style::Align,
     text::TextEngine,
+    tooltip,
     tree::{Kind, NONE, Scope, Tree, What, flag, scope_follower},
     value::settle_values,
     view::{Element, Ui, kinds},
@@ -82,7 +83,7 @@ pub(crate) struct Blocked {
     pub was_asked: bool,
 }
 /// Distance to the edge of the window.
-const EDGE: f32 = 4.;
+pub(crate) const EDGE: f32 = 4.;
 
 impl Tree {
     /// Whether a popup is in this window.
@@ -107,7 +108,7 @@ impl Tree {
     /// is next to, such as the trigger of a select. A view can have a hint beside a disabled button.
     fn is_popup_disabled(&self, holder: u32, spec: &PopupSpec) -> bool {
         (!spec.is_dialog() || spec.of_control)
-            && (self.style(holder).look.disabled != 0
+            && (self.style(holder).look.blocks_input()
                 || self.is_disabled(self.links[holder as usize].parent)
                 || (spec.of_control && !spec.is_dialog() && self.is_disabled(self.anchor(holder))))
     }
@@ -242,45 +243,61 @@ impl Tree {
                 continue;
             };
             let anchor = self.window_rect(self.anchor(holder));
-            let main = matches!(place.side, Side::Below | Side::Above) as usize;
-            let cross = 1 - main;
-            let (start, end) = (anchor[main], anchor[main] + anchor[main + 2]);
-            let before = (start - place.gap - EDGE).max(0.);
-            let after = (window[main] - end - place.gap - EDGE).max(0.);
-            let mut limit = [0.; 2];
-            limit[main] = before.max(after);
-            limit[cross] = (window[cross] - EDGE * 2.).max(0.);
-            if place.match_width {
-                let mut style = *self.style(e);
-                style.layout.min[0] = anchor[2].min(window[0] - EDGE * 2.).max(0.);
-                self.set_style(e, &style);
-            }
-            // While the anchor moves, only a popup that needs all the room has to change.
-            let g = self.geometry[e as usize];
-            let is_free = !self.has(e, flag::LAYOUT)
-                && g.limit[cross] == limit[cross]
-                && g.size[main] < g.limit[main]
-                && g.size[main] <= limit[main];
-            let size = match is_free {
-                true => g.size,
-                false => self.layout(text, e, limit),
-            };
-            let wants_after = matches!(place.side, Side::Below | Side::Right);
-            let (room, other) = match wants_after {
-                true => (after, before),
-                false => (before, after),
-            };
-            let is_after = wants_after == (size[main] <= room || other <= room);
-            let mut at = [0.; 2];
-            at[main] = match is_after {
-                true => end + place.gap,
-                false => start - place.gap - size[main],
-            };
-            let rest = anchor[cross + 2] - size[cross];
-            let aligned = anchor[cross] + rest * Align::share(place.align.code());
-            at[cross] = aligned.min(window[cross] - EDGE - size[cross]).max(EDGE);
-            self.set_place(e, at);
+            self.place_beside(text, e, anchor, place);
         }
+        if let Some((e, target)) = self.tooltip {
+            let anchor = self.window_rect(target);
+            self.place_beside(text, e, anchor, tooltip::PLACE);
+        }
+        self.place_preview(text);
+    }
+    /// Lays out a popup and puts it next to a place in the window.
+    pub(crate) fn place_beside(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        anchor: [f32; 4],
+        place: Place,
+    ) {
+        let window = self.scene.size;
+        let main = matches!(place.side, Side::Below | Side::Above) as usize;
+        let cross = 1 - main;
+        let (start, end) = (anchor[main], anchor[main] + anchor[main + 2]);
+        let before = (start - place.gap - EDGE).max(0.);
+        let after = (window[main] - end - place.gap - EDGE).max(0.);
+        let mut limit = [0.; 2];
+        limit[main] = before.max(after);
+        limit[cross] = (window[cross] - EDGE * 2.).max(0.);
+        if place.match_width {
+            let mut style = *self.style(e);
+            style.layout.min[0] = anchor[2].min(window[0] - EDGE * 2.).max(0.);
+            self.set_style(e, &style);
+        }
+        // While the anchor moves, only a popup that needs all the room has to change.
+        let g = self.geometry[e as usize];
+        let is_free = !self.has(e, flag::LAYOUT)
+            && g.limit[cross] == limit[cross]
+            && g.size[main] < g.limit[main]
+            && g.size[main] <= limit[main];
+        let size = match is_free {
+            true => g.size,
+            false => self.layout(text, e, limit),
+        };
+        let wants_after = matches!(place.side, Side::Below | Side::Right);
+        let (room, other) = match wants_after {
+            true => (after, before),
+            false => (before, after),
+        };
+        let is_after = wants_after == (size[main] <= room || other <= room);
+        let mut at = [0.; 2];
+        at[main] = match is_after {
+            true => end + place.gap,
+            false => start - place.gap - size[main],
+        };
+        let rest = anchor[cross + 2] - size[cross];
+        let aligned = anchor[cross] + rest * Align::share(place.align.code());
+        at[cross] = aligned.min(window[cross] - EDGE - size[cross]).max(EDGE);
+        self.set_place(e, at);
     }
 }
 
@@ -387,7 +404,14 @@ impl Window {
     }
     /// Closes popups whose control is disabled now. The application is asked, but cannot refuse. If
     /// it follows something that nobody sets, the popup is hidden until the control is usable.
+    #[inline]
     pub(crate) fn close_disabled(&mut self) {
+        if !self.tree.popups.is_empty() || !self.tree.blocked.is_empty() {
+            self.close_disabled_now();
+        }
+    }
+    #[inline(never)]
+    fn close_disabled_now(&mut self) {
         for _ in 0..8 {
             if self.tree.popups.is_empty() && self.tree.blocked.is_empty() {
                 return;

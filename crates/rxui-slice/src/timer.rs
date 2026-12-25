@@ -21,12 +21,28 @@ thread_local! {
     static TIMERS: RefCell<BTreeMap<Key, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Something that ends when this is dropped: a call of [`Cx::after`](crate::Cx::after), or a
-/// [`Reaction`](crate::Reaction). So a new one in the same field replaces the old one.
+/// Something that happens later, work beside the UI thread, or a [`Reaction`](crate::Reaction).
+/// Dropping it ends it, so a new one in the same field replaces the old one.
+///
+/// After that, the function for the end does not run. A future is dropped before its next step.
+/// Blocking work that runs already goes on, and its result is dropped.
+///
+/// A task belongs to the thread of its entity:
+///
+/// ```compile_fail
+/// fn send(_: impl Send) {}
+/// fn cancel_elsewhere(task: rxui_slice::Task) {
+///     send(task);
+/// }
+/// ```
 #[must_use = "dropping it ends it"]
-pub struct Task(What);
-enum What {
+pub struct Task(Work, OfThread);
+/// What it names is known only to the thread that started it.
+type OfThread = std::marker::PhantomData<Rc<()>>;
+enum Work {
     Timer(Key),
+    /// See [`crate::tasks`].
+    Job(u64),
     Reaction(u64),
 }
 impl fmt::Debug for Task {
@@ -36,7 +52,10 @@ impl fmt::Debug for Task {
 }
 impl Task {
     pub(crate) fn of_reaction(key: u64) -> Self {
-        Self(What::Reaction(key))
+        Self(Work::Reaction(key), OfThread::default())
+    }
+    pub(crate) fn job(id: u64) -> Self {
+        Self(Work::Job(id), OfThread::default())
     }
     /// Lets it go on until its entity ends.
     pub fn detach(self) {
@@ -46,8 +65,11 @@ impl Task {
 impl Drop for Task {
     fn drop(&mut self) {
         match self.0 {
-            What::Timer(key) => cancel(key),
-            What::Reaction(key) => crate::react::end(key),
+            Work::Timer(key) => cancel(key),
+            Work::Job(id) => {
+                crate::send::remove_end(id);
+            }
+            Work::Reaction(key) => crate::react::end(key),
         }
     }
 }
@@ -79,7 +101,7 @@ pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     // Any code of a page can call this, and no event loop looks afterwards.
     #[cfg(target_arch = "wasm32")]
     crate::value::wake();
-    (Task(What::Timer(key)), End(key))
+    (Task(Work::Timer(key), OfThread::default()), End(key))
 }
 /// Moves the clock. It never goes back.
 pub(crate) fn set_now(now: Duration) {

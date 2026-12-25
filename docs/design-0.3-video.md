@@ -14,13 +14,13 @@ A decoder has a small set of buffers and uses them again and again. So there are
 // Once for each buffer of the decoder.
 let buffer = writer.import(&Dmabuf { size, format, planes: &planes, colors: Some(colors) })?;
 // For each picture. `frame` is whatever keeps the buffer from being used again.
-writer.show(&buffer, frame);
+writer.show(&buffer, frame)?;
 ```
 
 - On Linux the source is a `Dmabuf`: borrowed file descriptors, offsets, strides, the DRM format and
   modifier, and the colors. On macOS it is a `CVPixelBuffer`, which has all of this in it.
 - `import` answers whether the picture can be shown. Its error says why not.
-- `show` never fails. `frame` is a value of the application, such as the frame of the decoder. RXUI
+- `show` returns `Result<(), Refusal>`. `frame` is a value of the application, such as the frame of the decoder. RXUI
   drops it when it does not need the buffer any more.
 - `send(picture)` stays. It copies, and works everywhere. Both can be mixed in one stream.
 - `formats()` lists what the window takes, on Linux.
@@ -85,6 +85,7 @@ When a buffer returns depends on the system:
 
 - **Wayland:** after `wl_buffer.release`.
 - **A GPU backend:** after the last frame that reads the buffer has finished.
+  Metal waits for outstanding decoder reads when the backend closes.
 - **Layers on macOS:** as soon as the layer has the next picture. The window server may still read the
   old one. A `CVPixelBufferPool` knows this and does not hand out such a surface. An application with
   surfaces of its own has to ask `IOSurfaceIsInUse`.
@@ -93,14 +94,16 @@ When a buffer returns depends on the system:
 
 - The compositor waits for the fence that the kernel keeps in a dmabuf.
 - Vulkan does not. With a GPU backend, `show` waits for the fence, for at most one second. This is on
-  the thread of the writer, never on the UI thread.
+  the thread of the writer. Both planes share that deadline. On timeout or a fence error,
+  `show` returns `Refusal::Timeout` or `Refusal::Fence`. It drops the rejected frame and leaves
+  the previous picture in place.
 - NVIDIA's driver has no such fences. The picture has to be finished before `show`.
 - An application with a fence in a file of its own waits for it before `show`. Explicit sync
   (`wp_linux_drm_syncobj_v1`) can later be a field next to the picture. It is not built.
 
 ## Refusal
 
-The application learns it from `import`, before the first picture is shown:
+The application learns about format and memory refusals from `import`:
 
 | `Refusal` | Meaning | What the application can do |
 | --- | --- | --- |

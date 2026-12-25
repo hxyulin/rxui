@@ -1,10 +1,11 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     canvas::Canvas,
+    drag::{Above, EdgeScroll},
     each::{Each, Part, PartBind, Pulled, Record, Template, targets},
-    edit::{Clipboard, Input, OwnClipboard, Press},
+    edit::{Clipboard, Input, InputSpec, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
-    focus::KeyCode,
+    focus::{KeyCode, Modifiers},
     follow::{self, ACCESS, CONDITION, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
@@ -16,11 +17,13 @@ use crate::{
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
+    select::TextSelection,
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
     siblings::{Searches, want},
     text::TextEngine,
+    tooltip::Tooltip,
     tree::{
         Condition, Kind, MOST_DEPTH, NONE, Scope, Tree, ViewBind, What, check_depth, scope_follower,
     },
@@ -70,11 +73,12 @@ pub struct FrameCounts {
 pub struct Window {
     pub(crate) tree: Tree,
     pub(crate) id: u16,
+    pub(crate) identity: crate::WindowId,
     /// The queue for what the running content follows: that of the window or of a movable.
     pub(crate) home: u16,
     pub(crate) size: Value<[f32; 2]>,
     background: [f32; 4],
-    colors: Vec<[f32; 4]>,
+    pub(crate) colors: Vec<[f32; 4]>,
     send_colors: bool,
     draws: Vec<Draw>,
     counts: FrameCounts,
@@ -100,6 +104,18 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    /// Keys that are held.
+    pub(crate) modifiers: Modifiers,
+    /// The user pressed a key after the last press of a button.
+    pub(crate) used_key: bool,
+    pub(crate) tooltip: Tooltip,
+    pub(crate) text_selection: Option<TextSelection>,
+    pub(crate) drag_above: Option<Above>,
+    pub(crate) edge_scroll: Option<EdgeScroll>,
+    /// When elements moved last.
+    pub(crate) moved_at: Duration,
+    /// Another element can handle commands now, and something shows which are enabled.
+    pub(crate) commands_differ: bool,
     /// The list and the row that assistive technology used last. The row stays.
     pub(crate) kept_row: Option<(Named, RowId)>,
     #[cfg(feature = "accessibility")]
@@ -121,6 +137,8 @@ impl fmt::Debug for Window {
 }
 impl Drop for Window {
     fn drop(&mut self) {
+        self.leave_commands();
+        self.drop_source();
         follow::close_queue(self.id);
         for queue in self.tree.homes.list.keys() {
             follow::close_queue(*queue);
@@ -157,6 +175,7 @@ impl Window {
         let mut window = Self {
             tree,
             id,
+            identity: crate::WindowId::new(),
             home: id,
             size: Value::new(size),
             background: [0., 0., 0., 1.],
@@ -178,6 +197,14 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            modifiers: Modifiers::default(),
+            used_key: false,
+            tooltip: Tooltip::default(),
+            text_selection: None,
+            drag_above: None,
+            edge_scroll: None,
+            moved_at: Duration::ZERO,
+            commands_differ: false,
             kept_row: None,
             #[cfg(feature = "accessibility")]
             access: None,
@@ -202,6 +229,8 @@ impl Window {
         }
         if scene.size != size {
             scene.size = size;
+            self.tree.drop_pictures();
+            let scene = &mut self.tree.scene;
             scene.table.all_changed = true;
             scene.table.is_stale = true;
             self.size.set(size);
@@ -255,6 +284,12 @@ impl Window {
             || is_written()
             || !self.tree.hooks.is_empty()
             || !self.reveals.is_empty()
+            || self.tooltip.is_due(self.time)
+            || self.commands_differ
+            || self.has_new_selection()
+            || self.has_old_drag()
+            || self.needs_edge_scroll()
+            || self.has_motion()
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
@@ -281,6 +316,16 @@ impl Window {
         self.run_hooks();
         self.run_requests();
         self.check_focus();
+        self.update_commands();
+        if self.tooltip.target.is_some() {
+            self.update_tooltip();
+        }
+        if self.has_old_drag() {
+            self.aim_again();
+        }
+        if self.edge_scroll.is_some() {
+            self.run_edge_scroll();
+        }
         for round in 0.. {
             self.tree.run_layout(text);
             self.tree.place_popups(text);
@@ -310,9 +355,13 @@ impl Window {
             self.check_focus();
         }
         resolve_waiting(self.id, true);
+        self.step_motion();
         let scene = &self.tree.scene;
         if scene.moved || scene.table.is_stale || !scene.queue.is_empty() {
             self.update_hover();
+        }
+        if self.text_selection.is_some() {
+            self.update_text_selection(text);
         }
         self.tree.prepare_inputs(text);
         self.tree.paint(text);
@@ -519,8 +568,10 @@ impl Window {
         let (run, known, site) = (bind.run.clone(), bind.signature, bind.site);
         let me = self.bind_follower(e, n, bind.birth);
         let result = self.run_bind(site, |out| {
-            let first = follow::run(me, Follower::NOBODY, Track::Signature, || run.run(out));
-            if first.1.signature == known {
+            let first = follow::run(me, Follower::NOBODY, Track::Signature(known), || {
+                run.run(out)
+            });
+            if known != 0 && first.1.signature == known {
                 return (first, me.birth);
             }
             // It read other values. Its old followers die with the old birth number.
@@ -551,20 +602,21 @@ impl Window {
 
     /// Makes the content of `parent` equal to what was recorded. Elements stay if kind and key
     /// are the same.
-    fn apply(&mut self, parent: u32, nodes: Vec<Node>) {
+    fn apply(&mut self, parent: u32, mut nodes: Vec<Node>) {
         // The element of each node, and the next old child that has not been found again.
         let mut places: Vec<(u32, u32)> = Vec::with_capacity(nodes.len() + 1);
         places.push((parent, self.tree.links[parent as usize].first));
         let mut scopes = Vec::new();
         let mut searches = Searches::default();
-        for mut node in nodes {
+        // Nodes are large, so they stay where they are.
+        for node in &mut nodes {
             let at = match node.parent {
                 NO_PARENT => 0,
                 parent => parent as usize + 1,
             };
             let (parent, next) = places[at];
             let (content, node_site) = (node.content.take(), node.site);
-            let want = want(&node, content.as_ref());
+            let want = want(node, content.as_ref());
             let old = searches.find(&self.tree, at as u32, next, want);
             let e = match old {
                 Some(e) => {
@@ -580,6 +632,9 @@ impl Window {
                 None => {
                     let e = self.create(node, content.is_some());
                     self.tree.enter(e, parent, next);
+                    if !self.tree.motions.is_empty() {
+                        self.tree.note_enter(e);
+                    }
                     self.tree.mark_layout(parent);
                     e
                 }
@@ -594,12 +649,16 @@ impl Window {
                 scopes.push((e, content, node_site));
             }
         }
+        drop(nodes);
         for (parent, mut rest) in places {
             if rest != NONE {
                 self.tree.mark_layout(parent);
             }
             while rest != NONE {
                 let next = self.tree.links[rest as usize].next;
+                if !self.tree.motions.is_empty() {
+                    self.tree.note_exit(rest);
+                }
                 self.tree.remove(rest);
                 rest = next;
             }
@@ -646,14 +705,22 @@ impl Window {
         }
         binds
     }
-    fn create(&mut self, mut node: Node, has_content: bool) -> u32 {
+    fn create(&mut self, node: &mut Node, has_content: bool) -> u32 {
         let e = self.tree.create_place();
         let binds = match node.binds.is_empty() {
             true => Vec::new(),
-            false => self.first_binds(e, &mut node),
+            false => self.first_binds(e, node),
         };
         let style = self.tree.styles.add(&node.style);
-        self.tree.fill(e, node.kind, style, node.text);
+        self.tree.fill(
+            e,
+            node.kind,
+            style,
+            std::mem::replace(&mut node.text, Words::EMPTY),
+        );
+        if let Some(references) = &node.references {
+            self.set_motion(e, references);
+        }
         let needs_extra = has_content
             || node.key.is_some()
             || !binds.is_empty()
@@ -664,18 +731,23 @@ impl Window {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
             extra.binds = binds;
-            extra.listeners = node.listeners;
+            extra.listeners = std::mem::take(&mut node.listeners);
         }
-        if let Some(access) = node.access {
+        if let Some(access) = node.access.take() {
             self.tree.access.written.insert(e, access);
         }
-        self.set_references(e, node.references);
-        if let Some(spec) = node.input {
+        self.set_references(e, node.references.take());
+        if let Some(spec) = node.input.take() {
             let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
             self.tree.need_extra(e).input = Some(Box::new(input));
             self.tree.touch_input(e, true);
         }
         e
+    }
+    fn set_motion(&mut self, e: u32, references: &References) {
+        if let Some(motion) = &references.motion {
+            self.tree.motions.insert(e, motion.clone());
+        }
     }
     fn set_references(&mut self, e: u32, new: Option<Box<References>>) {
         let Some(extra) = self.tree.extra_mut(e) else {
@@ -686,15 +758,21 @@ impl Window {
         }
         let old = std::mem::replace(&mut extra.references, new.clone());
         let named = (e, self.tree.heads[e as usize].birth);
-        for old in old.iter().flat_map(|r| &r.0) {
+        for old in old.iter().flat_map(|r| &r.names) {
             old.leave(self.id, named);
         }
-        for new in new.iter().flat_map(|r| &r.0) {
+        for new in new.iter().flat_map(|r| &r.names) {
             new.enter(self.id, named);
         }
     }
-    fn update(&mut self, e: u32, mut node: Node, has_content: bool) {
-        let binds = self.first_binds(e, &mut node);
+    fn update(&mut self, e: u32, node: &mut Node, has_content: bool) {
+        let binds = self.first_binds(e, node);
+        if !self.tree.motions.is_empty() {
+            self.tree.motions.remove(&e);
+        }
+        if let Some(references) = &node.references {
+            self.set_motion(e, references);
+        }
         self.tree.set_text(e, node.text.as_str());
         self.tree.set_style(e, &node.style);
         let needs_extra = has_content
@@ -704,9 +782,9 @@ impl Window {
         if needs_extra || self.tree.extra(e).is_some() {
             let extra = self.tree.need_extra(e);
             extra.binds = binds;
-            extra.listeners = node.listeners;
+            extra.listeners = std::mem::take(&mut node.listeners);
         }
-        match node.access {
+        match node.access.take() {
             Some(access) => drop(self.tree.access.written.insert(e, access)),
             None => drop(self.tree.access.written.remove(&e)),
         }
@@ -718,9 +796,14 @@ impl Window {
         {
             self.tree.note(popup);
         }
-        self.set_references(e, node.references);
-        if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
+        self.set_references(e, node.references.take());
+        if let (Some(spec), Some(input)) = (node.input.take(), self.tree.input_mut(e)) {
+            let shape = |spec: &InputSpec| (spec.area.map(|area| area.lines), spec.is_password);
+            let is_same = shape(&input.spec) == shape(&spec);
             input.spec = *spec;
+            if !is_same {
+                self.tree.touch_input(e, true);
+            }
         }
     }
 
@@ -736,7 +819,7 @@ impl Window {
                 condition = Some(Box::new(Condition {
                     run,
                     owner,
-                    birth: 0,
+                    birth: new_birth(),
                     signature: 0,
                     is_met: false,
                 }));
@@ -807,14 +890,15 @@ impl Window {
         let me = self.bind_follower(e, CONDITION, condition.birth);
         let result = self.run_bind(site, |_| {
             if known != 0 {
-                let (is_met, reads) = follow::run(me, Follower::NOBODY, Track::Signature, &*run);
+                let (is_met, reads) =
+                    follow::run(me, Follower::NOBODY, Track::Signature(known), &*run);
                 if reads.signature == known {
                     return (is_met, known, me.birth);
                 }
             }
             // It read other values. Its old followers die with the old birth number.
             let me = Follower {
-                birth: new_birth(),
+                birth: if known == 0 { me.birth } else { new_birth() },
                 ..me
             };
             let (is_met, reads) = follow::run(me, Follower::NOBODY, Track::Fresh, &*run);
@@ -851,8 +935,8 @@ impl Window {
         let mut rec = self.recorder(scope.states.clone());
         rec.last_variant = scope.variant.clone();
         // The followers of the last run die with the old birth number.
-        scope.birth = new_birth();
-        let me = scope_follower(window, e, scope.birth);
+        let birth = new_birth();
+        let me = scope_follower(window, e, birth);
         let track = match scope.what {
             What::Build(_) => Track::Build,
             _ => Track::Fresh,
@@ -869,10 +953,18 @@ impl Window {
             });
         }));
         if result.is_err() {
+            // On the first failure only the partial run has subscriptions.
+            if scope.birth == 0 {
+                scope.birth = birth;
+            }
+            if let Some(condition) = &mut scope.condition {
+                condition.is_met = false;
+            }
             log::error!("a view or a part panicked, so its old elements stay");
             self.tree.need_extra(e).scope = Some(scope);
             return;
         }
+        scope.birth = birth;
         let old_states = std::mem::replace(&mut scope.states, rec.take_states());
         let other = !is_same_variant(&scope.variant, &rec.variant);
         scope.variant = rec.variant.take();
@@ -884,6 +976,13 @@ impl Window {
         }
         let old_hooks = if other {
             // The old content leaves completely, also if the same view writes the new one.
+            if !self.tree.motions.is_empty() {
+                let mut child = self.tree.links[e as usize].first;
+                while child != NONE {
+                    self.tree.note_exit(child);
+                    child = self.tree.links[child as usize].next;
+                }
+            }
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
             self.tree.queue_hooks(self.home, &old_hooks, &[], true);
@@ -907,8 +1006,8 @@ impl Window {
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
         };
-        scope.birth = new_birth();
-        let me = scope_follower(window, e, scope.birth);
+        let birth = new_birth();
+        let me = scope_follower(window, e, birth);
         let What::Canvas(draw, drawing) = &mut scope.what else {
             return;
         };
@@ -917,9 +1016,14 @@ impl Window {
             follow::run(me, Follower::NOBODY, Track::Fresh, || draw(&mut canvas));
         }));
         if result.is_err() {
+            if scope.birth == 0 {
+                scope.birth = birth;
+            }
             log::error!("a canvas panicked, so its old shapes stay");
+            return;
         }
-        let is_new = result.is_ok() && !canvas.drawing.is_same(drawing);
+        scope.birth = birth;
+        let is_new = !canvas.drawing.is_same(drawing);
         if is_new {
             **drawing = canvas.drawing;
         }
@@ -952,12 +1056,15 @@ impl Window {
         f: impl FnOnce(&mut Self, &mut Each) -> R,
     ) -> Option<R> {
         let mut scope = self.tree.extra_mut(e)?.scope.take()?;
-        let result = match &mut scope.what {
+        let result = catch_unwind(AssertUnwindSafe(|| match &mut scope.what {
             What::Each(each) => Some(f(self, each)),
             _ => None,
-        };
+        }));
         self.tree.need_extra(e).scope = Some(scope);
-        result
+        match result {
+            Ok(value) => value,
+            Err(error) => std::panic::resume_unwind(error),
+        }
     }
     fn set_rows(&mut self, e: u32, nodes: Rc<Vec<Vec<Node>>>, rows: Rc<dyn crate::each::RowSet>) {
         let birth = new_birth();
@@ -1016,10 +1123,11 @@ impl Window {
                 // The same rows go on with the new functions and styles.
                 birth = old_birth;
                 self.retemplate(&mut each, &mut old);
+                // Without records, this gives back only the templates.
+                self.tree.free_rows(&old);
             } else {
-                self.tree.remove_children(e);
+                self.tree.remove_rows(e, &old);
             }
-            self.tree.drop_template(&old);
         }
         let rows = each.rows.clone();
         follow::run(each.me, Follower::NOBODY, Track::Again, || rows.len());
@@ -1048,6 +1156,7 @@ impl Window {
                 style: self.tree.styles.add(&node.style),
                 text: node.text.clone(),
                 needs_extra: content.is_some(),
+                motion: node.references.as_ref().and_then(|r| r.motion.clone()),
                 content,
             });
             for (_, site, _) in &node.binds {
@@ -1070,6 +1179,7 @@ impl Window {
                 style: self.tree.styles.add(&Kind::Group.style()),
                 text: Words::EMPTY,
                 needs_extra: false,
+                motion: None,
                 content: None,
             });
         }
@@ -1096,6 +1206,14 @@ impl Window {
                 a.reads_selection = b.reads_selection;
             }
             for (part, (a, b)) in new_one.parts.iter().zip(&old_one.parts).enumerate() {
+                if let Some(motion) = &a.motion {
+                    for &record in &new.order {
+                        if new.kinds.is_empty() || usize::from(new.kinds[record as usize]) == kind {
+                            let e = new.records[record as usize].base + part as u32;
+                            self.tree.motions.insert(e, motion.clone());
+                        }
+                    }
+                }
                 // What a binding wrote is not in the template.
                 if a.style == b.style
                     && a.text.as_bytes() == b.text.as_bytes()
@@ -1134,22 +1252,22 @@ impl Window {
             };
             let count = rows.len();
             let range = window.visible_rows(e, &old, count);
+            if same_rows && range == old && window.tree.need_extra(e).rows == count as u32 {
+                return;
+            }
+            let kept = window.kept_rows(e, each, &range);
+            let places: Vec<_> = Each::places_in(range.clone(), &kept).collect();
+            let ids = rows.pull_rows(&places);
             let known = std::mem::replace(&mut window.tree.need_extra(e).rows, count as u32);
             if known != count as u32 || range.start != old.start {
                 window.tree.mark_layout(e);
                 window.tree.note(e);
             }
-            if same_rows && range == old {
-                return;
-            }
-            let kept = window.kept_rows(e, each, &range);
             if kept != each.kept {
                 window.tree.mark_layout(e);
             }
             each.range = Some(range);
             each.kept = kept;
-            let places: Vec<_> = each.places().collect();
-            let ids = rows.pull_rows(&places);
             window.apply_rows(e, each, &ids);
         });
     }
@@ -1279,7 +1397,7 @@ impl Window {
             let new = rows.iter().filter(|r| r.0.is_none()).count();
             let more = new.saturating_sub(template.free.len());
             if more > 0 {
-                self.tree.expect(more * template.parts.len());
+                self.tree.expect(more, template.parts.len());
                 each.records.reserve_exact(more);
                 each.signatures.reserve_exact(more * each.most_binds);
             }
@@ -1332,6 +1450,9 @@ impl Window {
             if p.needs_extra {
                 self.tree.need_extra(part);
             }
+            if let Some(motion) = &p.motion {
+                self.tree.motions.insert(part, motion.clone());
+            }
             if p.parent == NO_PARENT {
                 self.tree.set_record(part, record);
             }
@@ -1342,7 +1463,13 @@ impl Window {
         }
         for (part, p) in (base..).zip(&each.templates[kind].parts) {
             match p.parent {
-                NO_PARENT => self.tree.enter(part, e, next),
+                NO_PARENT => {
+                    self.tree.enter(part, e, next);
+                    // Rows of a virtual list come and go while it scrolls.
+                    if p.motion.is_some() && each.range.is_none() {
+                        self.tree.note_enter(part);
+                    }
+                }
                 parent => self.tree.enter(part, base + parent, NONE),
             }
         }
@@ -1405,6 +1532,9 @@ impl Window {
         let kind = each.kind_of(record);
         let template = &mut each.templates[kind];
         for (part, p) in (base..).zip(&template.parts) {
+            if p.motion.is_some() && p.parent == NO_PARENT && each.range.is_none() {
+                self.tree.note_exit(part);
+            }
             if p.content.is_some() {
                 self.tree.remove_children(part);
             }
@@ -1455,10 +1585,10 @@ impl Window {
         let result = self.run_bind(bind.site, |out| -> (Setting, Reads) {
             let first = match is_new {
                 true => Track::Fresh,
-                false => Track::Signature,
+                false => Track::Signature(known),
             };
             let first = follow::run(me, selection, first, || rows.run(number, record, out));
-            if is_new || first.1.signature == known {
+            if is_new || (known != 0 && first.1.signature == known) {
                 return first;
             }
             // It read other values. Its old followers die with the old birth number.

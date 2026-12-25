@@ -50,6 +50,8 @@ pub(crate) enum Request {
     Blur,
     /// An element, or one row of a virtual list.
     Reveal(Named, Option<usize>),
+    /// Runs a command by its number.
+    Command(u32),
 }
 thread_local! {
     /// The window whose listener runs now, or zero.
@@ -97,6 +99,9 @@ pub(crate) fn request(element: &ElementRef, make: impl Fn(Named) -> Request + 's
 /// Goes on with requests whose elements exist by now. With `is_last`, the others end.
 pub(crate) fn resolve_waiting(window: u16, is_last: bool) {
     WAITING.with_borrow_mut(|all| {
+        if all.is_empty() {
+            return;
+        }
         all.retain(|w| {
             if w.window != window && w.window != 0 {
                 return true;
@@ -115,6 +120,14 @@ pub(crate) fn resolve_waiting(window: u16, is_last: bool) {
         });
     });
 }
+/// Asks the window of the current listener, or the one that the user used last.
+pub(crate) fn request_command(id: u32) {
+    let window = match CURRENT.get() {
+        0 => crate::commands::active_window(),
+        window => window,
+    };
+    REQUESTS.with_borrow_mut(|r| r.push((window, Request::Command(id))));
+}
 pub(crate) fn request_blur() {
     let window = CURRENT.get();
     if window == 0 {
@@ -127,9 +140,13 @@ pub(crate) fn request_blur() {
 pub(crate) fn request_count() -> usize {
     REQUESTS.with_borrow(Vec::len)
 }
+#[inline]
 pub(crate) fn take_requests(window: u16) -> Vec<Request> {
     resolve_waiting(window, false);
-    REQUESTS.with_borrow_mut(|all| all.extract_if(.., |r| r.0 == window).map(|r| r.1).collect())
+    REQUESTS.with_borrow_mut(|all| match all.is_empty() {
+        true => Vec::new(),
+        false => all.extract_if(.., |r| r.0 == window).map(|r| r.1).collect(),
+    })
 }
 pub(crate) fn has_requests(window: u16) -> bool {
     REQUESTS.with_borrow(|r| r.iter().any(|r| r.0 == window))

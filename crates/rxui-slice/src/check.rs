@@ -171,7 +171,7 @@ impl Window {
             }
             if let What::Canvas(draw, drawing) = &scope.what {
                 let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
-                let done = quietly_as(Track::Signature, || draw(&mut canvas));
+                let done = quietly_as(Track::Signature(0), || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));
                 }

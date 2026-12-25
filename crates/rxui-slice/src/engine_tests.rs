@@ -5,10 +5,10 @@ const SOURCE_SANS: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSan
 const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic.ttf");
 const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");
 
-fn engine() -> Engine {
+pub(crate) fn engine() -> Engine {
     let mut engine = Engine::new();
     for font in [SOURCE_SANS, ARABIC, COLOR] {
-        engine.load_font(font.to_vec()).unwrap();
+        engine.load_font(font).unwrap();
     }
     engine.set_family("Source Sans 3");
     engine
@@ -69,8 +69,10 @@ fn carets_are_between_the_glyphs() {
     let mut engine = engine();
     let carets = |engine: &mut Engine, text: &str| {
         let mut out = Vec::new();
-        engine.carets(text, &style(14.), &mut out);
-        out
+        engine.caret_lines(text, &style(14.), Fit::Line, 0., &mut out);
+        assert_eq!(out.len(), 1);
+        let carets = out.pop().unwrap().carets;
+        carets.iter().map(|c| (c.at, c.x)).collect::<Vec<_>>()
     };
     for text in [
         "",
@@ -104,6 +106,122 @@ fn carets_are_between_the_glyphs() {
         "{got:?}"
     );
     assert!(got.windows(2).all(|c| c[0].1 > c[1].1), "{got:?}");
+}
+/// The places of all characters are between the edges of the glyphs of their line.
+#[test]
+fn lines_of_carets_agree_with_the_glyphs() {
+    let mut engine = engine();
+    let style = style(14.);
+    for text in [
+        "Some words that wrap, and more of them",
+        "one\n\ntwo lines that are long enough\n",
+        "مرحبا بالعالم في كل مكان",
+        "mixed مرحبا بالعالم words and more",
+        "averyveryverylongwordwithoutanybreaks",
+        "",
+    ] {
+        for (width, share) in [(90., 0.), (90., 0.5), (90., 1.), (500., 0.)] {
+            let mut lines = Vec::new();
+            engine.caret_lines(text, &style, Fit::Wrap(width), share, &mut lines);
+            let mut out = Vec::new();
+            let size = match share > 0. {
+                true => engine.aligned_glyphs(text, &style, width, share, 2., &mut out),
+                false => engine.glyphs(text, &style, Fit::Wrap(width), 2., &mut out),
+            };
+            assert_eq!(lines.len() as f32 * 20., size[1], "{text:?}");
+            // All bytes belong to one line, except the breaks.
+            let mut next = 0;
+            for line in &lines {
+                let gap = &text[next..line.range.start];
+                assert!(gap.is_empty() || gap == "\n", "{gap:?}");
+                next = line.range.end;
+                let last = line.carets.last().unwrap();
+                assert_eq!(last.at, line.range.end);
+            }
+            assert_eq!(next, text.len());
+            for (n, line) in lines.iter().enumerate() {
+                let top = n as f32 * 20.;
+                let sides = line.carets.iter().flat_map(|c| [c.x, c.end]);
+                let [left, right] =
+                    sides.fold([f32::MAX, f32::MIN], |s, x| [s[0].min(x), s[1].max(x)]);
+                for glyph in &out {
+                    let [x, y, w, h] = glyph.rect;
+                    let middle = y + h / 2.;
+                    if middle >= top && middle < top + 20. {
+                        let is_inside = x > left - 3. && x + w < right + 3.;
+                        assert!(
+                            is_inside,
+                            "{text:?} {width} {share}: {x} {w} {left} {right}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+/// Every character is reached with the arrow keys, and each step goes to the side of its key.
+#[test]
+fn arrow_keys_go_over_the_screen() {
+    use crate::lines::{Lines, Position, Shape};
+    let mut engine = engine();
+    let text = "ab مرحبا cd\nمرحبا\nend";
+    let shape = Shape {
+        style: style(14.),
+        width: Some(300.),
+        share: 0.,
+    };
+    let mut lines = Lines::default();
+    lines.update(&mut engine, text, shape);
+    lines.need(&mut engine, text, &(0..3), &[]);
+    let place = |at: Position| lines.place(at).unwrap();
+    for to_left in [false, true] {
+        for (start, end) in [(0, 16), (17, 27)] {
+            // From the left end of the line to the right one, or back.
+            let all = text[start..end].char_indices().map(|c| start + c.0);
+            let all: Vec<_> = all.chain([end]).filter(|at| *at <= text.len()).collect();
+            let x = |at: usize| place(Position { at, is_end: false }).x;
+            let line = place(Position {
+                at: start,
+                is_end: false,
+            })
+            .line;
+            let by = |a: &&usize, b: &&usize| x(**a).total_cmp(&x(**b));
+            let first = match to_left {
+                true => all.iter().max_by(by),
+                false => all.iter().min_by(by),
+            };
+            let mut at = Position {
+                at: *first.unwrap(),
+                is_end: false,
+            };
+            for _ in 0..all.len() {
+                let Some(next) = lines.beside(at, to_left) else {
+                    break;
+                };
+                if place(next).line != line || next == at {
+                    break;
+                }
+                let moved = place(next).x - place(at).x;
+                assert!(
+                    if to_left { moved < 0. } else { moved > 0. },
+                    "{at:?} {next:?}"
+                );
+                at = next;
+            }
+            let edge = match to_left {
+                true => all.iter().map(|at| x(*at)).fold(f32::MAX, f32::min),
+                false => all.iter().map(|at| x(*at)).fold(f32::MIN, f32::max),
+            };
+            assert!(
+                (place(at).x - edge).abs() < 0.1,
+                "{to_left} {start}: {at:?}"
+            );
+        }
+    }
+    // A selection across both directions has two boxes.
+    let mut bars = Vec::new();
+    lines.bars(&(1..5), 0..3, 0., &mut bars);
+    assert_eq!(bars.len(), 2, "{bars:?}");
 }
 #[test]
 fn measuring_needs_no_images_and_agrees_with_the_glyphs() {
@@ -329,4 +447,26 @@ fn glyphs_without_room_come_back() {
     assert_eq!(crate::tests::logged().len(), 1);
     // Nothing stays blank once there is room.
     assert_eq!(glyphs(Some(3)), 13);
+}
+
+#[test]
+fn a_font_file_gives_the_same_as_its_bytes() {
+    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../rxui-draw/tests/fonts/");
+    let mut mapped = Engine::new();
+    mapped
+        .load_font_file(format!("{fonts}SourceSans3-Regular.otf"))
+        .unwrap();
+    mapped.set_family("Source Sans 3");
+    let text = "12.5 V in AV To";
+    let of_file = glyphs(&mut mapped, text, &style(13.), Fit::Line);
+    let of_bytes = glyphs(&mut engine(), text, &style(13.), Fit::Line);
+    assert_eq!(of_file.0, of_bytes.0);
+    assert_eq!(of_file.1.len(), of_bytes.1.len());
+    assert!(
+        mapped
+            .load_font_file(format!("{fonts}missing.otf"))
+            .is_err()
+    );
+    let after = glyphs(&mut mapped, text, &style(13.), Fit::Line);
+    assert_eq!(after.0, of_file.0, "the engine did not stay as it was");
 }

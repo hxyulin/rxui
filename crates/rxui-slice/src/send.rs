@@ -164,7 +164,7 @@ impl<M> std::error::Error for SendError<M> {}
 
 /// When messages have to wait for the next frame.
 #[cfg(not(target_arch = "wasm32"))]
-struct Deadline(std::time::Instant);
+pub(crate) struct Deadline(std::time::Instant);
 #[cfg(not(target_arch = "wasm32"))]
 impl Deadline {
     fn after(budget: Duration) -> Self {
@@ -176,7 +176,7 @@ impl Deadline {
 }
 /// The clock of the standard library panics in a browser, so this is the clock of the page.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
-struct Deadline(f64);
+pub(crate) struct Deadline(f64);
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 impl Deadline {
     fn after(budget: Duration) -> Self {
@@ -188,7 +188,7 @@ impl Deadline {
 }
 /// Without a host for a page there is no clock, so this counts messages.
 #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
-struct Deadline(std::cell::Cell<u32>);
+pub(crate) struct Deadline(std::cell::Cell<u32>);
 #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
 impl Deadline {
     fn after(_: Duration) -> Self {
@@ -201,11 +201,13 @@ impl Deadline {
 }
 
 /// The side of a [`Sender`] on the UI thread.
-trait Deliver {
+pub(crate) trait Deliver {
     /// Handles some messages, at least one if there is any. Returns whether others wait.
     fn deliver(&self, until: &Deadline) -> bool;
-    /// Whether no message can come any more.
-    fn is_over(&self) -> bool;
+    /// Whether no message can come any more. Others than senders remove themselves.
+    fn is_over(&self) -> bool {
+        false
+    }
 }
 struct End<V, M, F> {
     queue: Arc<Queue<M>>,
@@ -295,6 +297,20 @@ pub(crate) fn sender<V: 'static, M: Send + 'static>(
     (Sender(Arc::new(Side { queue, id, inbox })), closer)
 }
 
+/// Something else than a sender whose turn comes after [`Inbox::announce`] with its number.
+pub(crate) fn add_end(id: u64, end: Rc<dyn Deliver>) {
+    ENDS.with_borrow_mut(|ends| ends.insert(id, end));
+}
+pub(crate) fn has_end(id: u64) -> bool {
+    ENDS.with_borrow(|ends| ends.contains_key(&id))
+}
+/// Returns whether it was there.
+pub(crate) fn remove_end(id: u64) -> bool {
+    // The map is gone while the thread ends.
+    let end = ENDS.try_with(|ends| ends.borrow_mut().remove(&id));
+    // Dropping it may run code of the application.
+    end.is_ok_and(|end| end.is_some())
+}
 /// Whether messages wait that an earlier frame had no time for.
 pub(crate) fn is_waiting() -> bool {
     READY.with_borrow(|ready| !ready.is_empty())

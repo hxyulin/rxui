@@ -113,8 +113,9 @@ fn copied_text_goes_to_the_clipboard() {
         fn read(&mut self) -> Option<String> {
             Some(self.0.borrow().clone())
         }
-        fn write(&mut self, text: &str) {
+        fn write(&mut self, text: &str) -> bool {
             text.clone_into(&mut self.0.borrow_mut());
+            true
         }
     }
     let (mut t, value) = field("abcdef");
@@ -278,8 +279,8 @@ impl View for Port {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.text_input(&self.port)
             .reference(&self.input)
-            .on_change(|this, e, _| {
-                let digits = e.value.chars().filter(char::is_ascii_digit);
+            .on_propose(|this, text, _| {
+                let digits = text.chars().filter(char::is_ascii_digit);
                 this.port.set(digits.take(4).collect());
             });
         ui.on_mount(|this, cx| cx.focus(&this.input));

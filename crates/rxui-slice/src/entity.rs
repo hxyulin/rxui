@@ -1,5 +1,6 @@
 //! Views with their state, and what listeners get.
 use crate::{
+    focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
     key::KeyId,
@@ -7,6 +8,7 @@ use crate::{
     react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
+    tasks::{self, TaskResult},
     timer::{self, Task},
     value::Source,
 };
@@ -383,6 +385,82 @@ impl<V: 'static> Cx<'_, V> {
         self.entity.attach(end);
         task
     }
+    /// Runs a future on another thread, then `done` with its result.
+    ///
+    /// `done` runs before the bindings of a frame, at the place of messages from a [`Sender`]. If the
+    /// future panics, it gets a [`TaskError`](crate::TaskError). Dropping the [`Task`] cancels, and
+    /// the task ends with the entity.
+    ///
+    /// The threads belong to RXUI and have no driver for sockets or timers. A future that needs the
+    /// one of another runtime starts there: `cx.spawn(runtime.spawn(future), ..)`. Do not block in a
+    /// future, because only four threads run them all. In a browser, the thread of the page runs it.
+    ///
+    /// ```
+    /// use rxui_slice::{Task, TestUi, Ui, Value, View};
+    ///
+    /// #[derive(Default)]
+    /// struct Page {
+    ///     answer: Value<String>,
+    ///     load: Option<Task>,
+    /// }
+    /// impl View for Page {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.label(&self.answer);
+    ///         ui.button("Ask").on_click(|this, cx| {
+    ///             this.load = Some(cx.spawn(async { 6 * 7 }, |this, result, _| {
+    ///                 this.answer.set(match result {
+    ///                     Ok(n) => n.to_string(),
+    ///                     Err(panic) => panic.to_string(),
+    ///                 });
+    ///             }));
+    ///         });
+    ///     }
+    /// }
+    /// let mut t = TestUi::new(Page::default(), [400., 300.]);
+    /// t.click("Ask");
+    /// t.finish_tasks();
+    /// assert!(t.has("42"));
+    /// ```
+    pub fn spawn<T: Send + 'static>(
+        &mut self,
+        future: impl Future<Output = T> + Send + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn(self.entity.downgrade(), future, done);
+        self.entity.attach(end);
+        task
+    }
+    /// Runs work that waits or computes for long on another thread, such as reading a file, then
+    /// `done` with its result. See [`Self::spawn`].
+    ///
+    /// Up to 64 jobs run at the same time, and others wait. Work that has begun cannot be stopped,
+    /// so a cancelled job only loses its result. In a browser, the page stands still while it runs.
+    pub fn spawn_blocking<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn_blocking(self.entity.downgrade(), work, done);
+        self.entity.attach(end);
+        task
+    }
+    /// Runs a future that is not [`Send`] on this thread, between frames, then `done` with its
+    /// result. Futures of a browser are such. See [`Self::spawn`].
+    ///
+    /// Each step takes time from a frame, so steps have to be short.
+    pub fn spawn_local<T: 'static>(
+        &mut self,
+        future: impl Future<Output = T> + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn_local(self.entity.downgrade(), future, done);
+        self.entity.attach(end);
+        task
+    }
+    /// Keys that are held now, such as Shift during a click.
+    pub fn modifiers(&self) -> Modifiers {
+        held_modifiers()
+    }
     /// Gives the keyboard focus to an element, and scrolls to it. The element can also be one that
     /// the next frame creates.
     pub fn focus(&mut self, element: &ElementRef) {
@@ -500,11 +578,8 @@ impl<E: 'static> Handler<E> {
 /// Runs what handlers left to do, in order. Inside of an update, this waits for its end, because
 /// a handler can be for the entity that is being updated.
 pub(crate) fn run_deferred() {
-    while UPDATING.get() == 0 {
+    while DEFERRED.with_borrow(|d| !d.is_empty()) && UPDATING.get() == 0 {
         let calls = DEFERRED.take();
-        if calls.is_empty() {
-            return;
-        }
         for call in calls {
             call();
         }

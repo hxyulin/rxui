@@ -1,7 +1,7 @@
 //! Findings of two reviews, each with the program that showed it.
 use super::{Test, docking::Desk, logged};
 use crate::{
-    Cx, Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View,
+    Command, Cx, Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View,
     follow::repeat_numbers, key::KeyId, refs::request_count, scene::Paint, siblings::STEPS,
 };
 use std::{
@@ -533,4 +533,25 @@ fn numbers_that_repeat_replace_nothing_that_lives() {
         }
     });
     assert_eq!(heard(&mut t, 2), "sender0:2 sender1:2 value0:2 value1:2");
+}
+
+#[test]
+fn notify_reaches_the_condition_of_a_command() {
+    struct Page(bool, Command);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column()
+                .on_command_when(&self.1, |this| this.0, |_, _| {})
+                .show(|ui| _ = ui.button("Save").key("save").command(&self.1));
+        }
+    }
+    let mut t = TestUi::new(Page(false, Command::new("Save")), [100., 100.]);
+    for is_enabled in [true, false, true] {
+        t.update(|this, cx| {
+            this.0 = is_enabled;
+            cx.notify();
+        });
+        t.settle();
+        assert_eq!(!t.find("Save").is_disabled, is_enabled);
+    }
 }

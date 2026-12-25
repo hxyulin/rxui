@@ -13,7 +13,7 @@ use crate::{
     timer,
     tree::{Kind, NONE},
 };
-use std::{fmt, hash::Hash, time::Duration};
+use std::{borrow::Cow, fmt, hash::Hash, time::Duration};
 
 /// Frames after one action, before [`TestUi::settle`] gives up.
 const MOST_FRAMES: usize = 32;
@@ -35,50 +35,51 @@ impl FixedText {
         out: &mut Vec<Glyph>,
     ) -> [f32; 2] {
         let advance = style.size / 2.;
-        let count = text.chars().count();
-        let (most, wraps) = match fit {
-            Fit::Line => (count, false),
-            Fit::Wrap(width) => ((width / advance) as usize, true),
-            Fit::Ellipsis(width) => ((width / advance) as usize, false),
+        let (room, wraps) = match fit {
+            Fit::Line => (f32::INFINITY, false),
+            Fit::Wrap(width) => (width, true),
+            Fit::Ellipsis(width) => (width, false),
         };
-        let most = most.max(1);
-        let cut = !wraps && count > most;
-        for (i, c) in text.chars().enumerate() {
-            let (line, column) = if wraps { (i / most, i % most) } else { (0, i) };
-            if cut && i >= most {
-                break;
-            }
-            let c = if cut && i == most - 1 { '…' } else { c };
-            let left = match fit {
-                Fit::Wrap(width) if share > 0. => {
-                    let length = (count - line * most).min(most);
-                    ((width - length as f32 * advance) * share).max(0.).round()
+        let most = ((room / advance) as usize).max(1);
+        let (mut lines, mut widest) = (0, 0);
+        for paragraph in text.split(|c| wraps && c == '\n') {
+            let count = paragraph.chars().count();
+            let cut = !wraps && count > most;
+            for (i, c) in paragraph.chars().enumerate() {
+                let (line, column) = if wraps { (i / most, i % most) } else { (0, i) };
+                if cut && i >= most {
+                    break;
                 }
-                _ => 0.,
-            };
-            if c != ' ' {
-                out.push(Glyph {
-                    rect: [
-                        left + column as f32 * advance,
-                        line as f32 * style.line_height,
-                        advance,
-                        style.line_height,
-                    ],
-                    // The tests of this crate read the character here.
-                    texels: [c as u32 as f32, 0., 1., 1.],
-                    kind: Shape::Glyph,
-                });
+                let c = if cut && i == most - 1 { '…' } else { c };
+                let left = match wraps && share > 0. {
+                    true => {
+                        let length = (count - line * most).min(most);
+                        ((room - length as f32 * advance) * share).max(0.).round()
+                    }
+                    false => 0.,
+                };
+                if c != ' ' {
+                    out.push(Glyph {
+                        rect: [
+                            left + column as f32 * advance,
+                            (lines + line) as f32 * style.line_height,
+                            advance,
+                            style.line_height,
+                        ],
+                        // The tests of this crate read the character here.
+                        texels: [c as u32 as f32, 0., 1., 1.],
+                        kind: Shape::Glyph,
+                    });
+                }
             }
+            widest = widest.max(count.min(most));
+            lines += if wraps {
+                count.div_ceil(most).max(1)
+            } else {
+                1
+            };
         }
-        let lines = if wraps {
-            count.div_ceil(most).max(1)
-        } else {
-            1
-        };
-        [
-            count.min(most) as f32 * advance,
-            lines as f32 * style.line_height,
-        ]
+        [widest as f32 * advance, lines as f32 * style.line_height]
     }
 }
 impl TextEngine for FixedText {
@@ -273,7 +274,7 @@ pub struct TestElement {
     pub visible: [f32; 4],
     /// Product of its opacity and those around it. What is disabled is paler.
     pub opacity: f32,
-    /// It, or something around it, is disabled.
+    /// It, or something around it, is disabled. What is inert is not.
     pub is_disabled: bool,
     /// It has the keyboard focus.
     pub has_focus: bool,
@@ -670,6 +671,22 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         }
         self.settle();
     }
+    /// Waits until all tasks of this thread have given their results, such as those of
+    /// [`Cx::spawn`]. Timers are not among them, see [`Self::advance`].
+    ///
+    /// # Panics
+    /// If one still runs after ten seconds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_tasks(&mut self) {
+        let start = std::time::Instant::now();
+        self.settle();
+        while crate::tasks::running() > 0 {
+            let time = start.elapsed();
+            assert!(time.as_secs() < 10, "a task still runs after ten seconds");
+            std::thread::sleep(Duration::from_micros(200));
+            self.settle();
+        }
+    }
     /// Changes the size of the window.
     pub fn resize(&mut self, size: [f32; 2]) {
         self.window().resize(size, 1.);
@@ -696,7 +713,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// All visible texts in the order of drawing.
     pub fn texts(&self) -> Vec<String> {
         let all = self.visible().into_iter().map(|e| self.own_text(e));
-        all.filter(|t| !t.is_empty()).map(str::to_owned).collect()
+        all.filter(|t| !t.is_empty()).map(Cow::into_owned).collect()
     }
     /// Visible elements that assistive technology says without a name: what takes clicks or the
     /// focus, lists, popups and pictures. A name without a letter or a digit, such as "+", counts
@@ -823,6 +840,71 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.window().pointer_released(PointerButton::Primary);
         self.settle();
     }
+    /// Presses the primary button in the middle of an element and moves the pointer until a drag with
+    /// data begins, as with [`Element::on_drag_start`](crate::Element::on_drag_start).
+    ///
+    /// # Panics
+    /// As [`Self::click`], and if no drag begins.
+    #[track_caller]
+    pub fn grab(&mut self, what: impl Into<Find>) {
+        let what = what.into();
+        self.hover(what.clone());
+        let [x, y] = self.window().pointer.position().expect("it is there");
+        self.window().press = Press::default();
+        self.window().pointer_pressed(PointerButton::Primary);
+        self.settle();
+        self.window().pointer_moved([x + 5., y + 5.]);
+        self.settle();
+        assert!(self.window().is_drag_source(), "{what:?} starts no drag");
+    }
+    /// Moves what is dragged to the middle of an element of the current window, which can be another
+    /// one than at the start.
+    ///
+    /// # Panics
+    /// As [`Self::find`].
+    #[track_caller]
+    pub fn drag_over(&mut self, what: impl Into<Find>) {
+        let position = self.find(what).center();
+        self.drag_to((self.current, position));
+    }
+    /// Moves what is dragged to a place in a window.
+    pub fn drag_to(&mut self, to: (WindowId, [f32; 2])) {
+        self.windows.move_drag(Some(to));
+        self.settle();
+    }
+    /// Moves what is dragged out of all windows.
+    pub fn drag_outside(&mut self) {
+        self.windows.move_drag(None);
+        self.settle();
+    }
+    /// Releases the button during a drag. Returns whether an element took what was dragged.
+    pub fn release(&mut self) -> bool {
+        let was_dropped = self.windows.drop_drag();
+        self.settle();
+        was_dropped
+    }
+    /// Drags an element onto another one in the same window. Returns whether that took it.
+    ///
+    /// # Panics
+    /// As [`Self::grab`] and [`Self::find`].
+    #[track_caller]
+    pub fn drag_onto(&mut self, what: impl Into<Find>, target: impl Into<Find>) -> bool {
+        self.grab(what);
+        self.drag_over(target);
+        self.release()
+    }
+    /// Drops files of the system onto an element. Returns whether something took them.
+    ///
+    /// # Panics
+    /// As [`Self::find`].
+    #[track_caller]
+    pub fn drop_files(&mut self, paths: &[&str], target: impl Into<Find>) -> bool {
+        let position = self.find(target).center();
+        let paths = paths.iter().map(Into::into).collect();
+        self.window().files_over(paths, Some(position));
+        self.settle();
+        self.release()
+    }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
     /// something scrolled.
     ///
@@ -849,6 +931,9 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     #[track_caller]
     pub fn write(&mut self, text: &str) {
         for c in text.chars() {
+            if c == '\n' && self.key(Key::Enter) {
+                continue;
+            }
             let key = Key::Char(c.to_lowercase().next().unwrap_or(c));
             let used = match c.is_uppercase() {
                 true => self.key(key.with_shift()),
@@ -880,7 +965,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let kind = tree.heads[e as usize].kind;
         let look = &tree.style(e).look;
         let opacity = opacity * look.shown_opacity();
-        if opacity <= 0. {
+        if opacity <= 0. || tree.has_left(e) {
             return;
         }
         let visible = overlap(tree.window_rect(e), clip);
@@ -895,8 +980,14 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             child = tree.next_child(child, e);
         }
     }
-    fn own_text(&self, e: u32) -> &str {
-        self.shown().tree.texts[e as usize].as_str()
+    /// What the user sees, without an ellipsis.
+    fn own_text(&self, e: u32) -> Cow<'_, str> {
+        let tree = &self.shown().tree;
+        let text = tree.texts[e as usize].as_str();
+        match tree.input(e).filter(|input| !input.is_composing()) {
+            Some(input) => input.shown(text).0,
+            None => text.into(),
+        }
     }
     fn placeholder(&self, e: u32) -> &str {
         let input = self.shown().tree.input(e);
@@ -905,7 +996,8 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     fn fits(&self, e: u32, what: &Find) -> bool {
         let tree = &self.shown().tree;
         let has_text = |wanted: &String| {
-            let shown = match self.own_text(e) {
+            let own = self.own_text(e);
+            let shown = match &*own {
                 "" => self.placeholder(e),
                 text => text,
             };
@@ -984,7 +1076,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         }
         let facts = self.shown().facts_now(e);
         TestElement {
-            text: self.own_text(e).to_owned(),
+            text: self.own_text(e).into_owned(),
             placeholder: self.placeholder(e).to_owned(),
             role: self.shown().role(e),
             name: self.shown().name_now(e, &facts),
@@ -999,7 +1091,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             rect,
             visible,
             opacity,
-            is_disabled: tree.is_disabled(e),
+            is_disabled: tree.looks_disabled(e),
             has_focus: self.shown().focused() == Some(e),
             color: style.look.color,
             background: style.look.background,

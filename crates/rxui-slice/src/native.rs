@@ -3,6 +3,7 @@
 //! A call only leaves a wish. The host fulfills it after the current listener, see
 //! `host/capture.rs`.
 use crate::{
+    focus::Modifiers,
     input::{Data, EventState, Named, On},
     refs::current_place,
     window::Window,
@@ -317,6 +318,13 @@ impl Window {
     }
     /// Tells all elements that listen, also disabled ones, that something about the window changed.
     pub fn window_changed(&mut self, change: WindowChange) {
+        if change == WindowChange::Focus(false) {
+            self.dismiss_tooltip();
+            self.set_modifiers(Modifiers::default());
+        }
+        if change == WindowChange::Focus(true) {
+            self.make_active();
+        }
         let mut known = self.known();
         match change {
             WindowChange::Focus(has_focus) => known.has_focus = has_focus,

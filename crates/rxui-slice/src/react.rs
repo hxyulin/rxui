@@ -16,7 +16,7 @@ use std::{
 };
 
 /// How often a handler can run in one frame.
-const MOST_RUNS: u32 = 100;
+pub(crate) const MOST_RUNS: u32 = 100;
 
 trait React {
     fn run(&self);
@@ -65,6 +65,14 @@ impl Drop for End {
 /// The number of a handler, from both halves in its follower.
 pub(crate) fn key_of(f: &Follower) -> u64 {
     u64::from(f.element) << 32 | u64::from(f.birth)
+}
+fn follower_of(key: u64) -> Follower {
+    Follower {
+        element: (key >> 32) as u32,
+        binding: 0,
+        window: REACTIONS,
+        birth: key as u32,
+    }
 }
 pub(crate) fn end(key: u64) {
     // The map is gone while the thread ends.
@@ -128,12 +136,7 @@ where
 {
     follow::prepare_queues();
     let key = new_key();
-    let me = Follower {
-        element: (key >> 32) as u32,
-        binding: 0,
-        window: REACTIONS,
-        birth: key as u32,
-    };
+    let me = follower_of(key);
     let node = Rc::new(Watch {
         entity,
         source: source.clone(),
@@ -152,10 +155,10 @@ where
 
 /// Brings derived values up to date and runs handlers, until nothing changes any more.
 pub(crate) fn settle() {
-    run_derives();
-    if !follow::has_reactions() {
+    if !follow::has_values_to_settle() {
         return;
     }
+    run_derives();
     let mut queue = Vec::new();
     let mut waiting = BTreeSet::new();
     let mut runs = FxHashMap::<u64, u32>::default();
@@ -175,8 +178,15 @@ pub(crate) fn settle() {
             continue;
         }
         *count += 1;
-        node.run();
-        run_derives();
+        if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            node.run();
+            run_derives();
+        })) {
+            for key in waiting {
+                follow::queue_again(follower_of(key));
+            }
+            std::panic::resume_unwind(error);
+        }
     }
     if is_loop {
         report(runs);

@@ -2,7 +2,7 @@
 use crate::{
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
-    tree::{Fitted, Kind, NONE, Tree, flag},
+    tree::{Fitted, Kind, Link, NONE, Tree, flag},
 };
 use std::cell::Cell;
 
@@ -55,6 +55,9 @@ fn less(limit: [f32; 2], sides: [f32; 2]) -> [f32; 2] {
 impl Tree {
     /// Lays out what is marked, starting inside. A parent follows only if a size changed.
     pub fn run_layout(&mut self, text: &mut dyn TextEngine) {
+        if !std::mem::take(&mut self.layout_waits) {
+            return;
+        }
         for depth in (0..self.layout_queue.len()).rev() {
             while let Some(e) = self.layout_queue[depth].pop() {
                 let i = e as usize;
@@ -108,6 +111,7 @@ impl Tree {
         size
     }
     /// Lays out an element within a limit, unless nothing changed.
+    #[inline]
     pub fn layout(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
         let i = e as usize;
         let flags = self.heads[i].flags;
@@ -125,6 +129,12 @@ impl Tree {
             self.geometry[i].limit = limit;
             return self.geometry[i].size;
         }
+        self.layout_now(text, e, limit)
+    }
+    #[inline(never)]
+    fn layout_now(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
+        let i = e as usize;
+        let flags = self.heads[i].flags;
         if flags & flag::LAYOUT != 0 && flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
@@ -137,6 +147,11 @@ impl Tree {
         }
         let is_new = self.geometry[i].limit[0].is_nan();
         self.geometry[i].limit = limit;
+        if is_new && self.repeats_previous(e, limit) {
+            #[cfg(test)]
+            self.check_repeated(text, e, limit);
+            return self.geometry[i].size;
+        }
         self.laid_out += (e != self.layer) as u32;
         let mut style = self.style(e).layout;
         let own = style.size.map(|s| s.kind);
@@ -154,11 +169,16 @@ impl Tree {
             }
             Kind::Label | Kind::Button => self.text_size(text, e, &style, limit),
             Kind::Input => {
-                self.heads[i].flags |= flag::STEADY;
-                let padding = style.padding[1] + style.padding[3];
-                let natural = [INPUT_WIDTH, style.line() + padding];
                 let exact = Self::exact(&style, limit);
-                [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
+                match self.input(e).and_then(|input| input.spec.area) {
+                    Some(area) => self.area_size(text, e, area, &style, exact, INPUT_WIDTH),
+                    None => {
+                        self.heads[i].flags |= flag::STEADY;
+                        let padding = style.padding[1] + style.padding[3];
+                        let natural = [INPUT_WIDTH, style.line() + padding];
+                        [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
+                    }
+                }
             }
             Kind::Row => self.line(text, e, 0, &style, limit),
             Kind::Column | Kind::Scroll | Kind::Popup | Kind::Dialog => {
@@ -211,6 +231,103 @@ impl Tree {
             self.resized.push(e);
         }
         size
+    }
+    /// Gives a new container the sizes and places of the sibling before it, if both have the same
+    /// structure, styles and limit. Most rows of a table do.
+    fn repeats_previous(&mut self, e: u32, limit: [f32; 2]) -> bool {
+        const STRETCHED: u16 = flag::STRETCHED[0] | flag::STRETCHED[1];
+        const LIMITED: u16 = flag::LIMITED[0] | flag::LIMITED[1];
+        const NATURAL: u16 = flag::NATURAL[0] | flag::NATURAL[1];
+        let Link {
+            previous, first, ..
+        } = self.links[e as usize];
+        if previous == NONE
+            || first == NONE
+            || self.probing != [false; 2]
+            || self.geometry[previous as usize].limit != limit
+            || (self.heads[e as usize].flags ^ self.heads[previous as usize].flags) & STRETCHED != 0
+        {
+            return false;
+        }
+        #[cfg(test)]
+        if self.is_checking {
+            return false;
+        }
+        // Where the text decides the width, each row differs. Looking costs little, but not nothing.
+        const TRIES: u32 = 8;
+        self.differing += 1;
+        if self.differing > TRIES && !self.differing.is_multiple_of(4 * TRIES) {
+            return false;
+        }
+        let mut count = 0;
+        let is_same = self.walk_both(e, previous, |tree, e, like| {
+            let (a, b) = (&tree.heads[e as usize], &tree.heads[like as usize]);
+            let is_simple = matches!(
+                a.kind,
+                Kind::Row
+                    | Kind::Column
+                    | Kind::Stack
+                    | Kind::Label
+                    | Kind::Button
+                    | Kind::Spacer
+                    | Kind::Group
+            );
+            count += (a.kind != Kind::Group) as u32;
+            is_simple
+                && (a.kind, a.style) == (b.kind, b.style)
+                && a.flags & (flag::FRESH | NATURAL) == flag::FRESH
+                && b.flags & (flag::LAYOUT | NATURAL) == 0
+                && !tree.may_have_spaces(e)
+                && (b.flags & flag::STEADY != 0
+                    || tree.texts[e as usize].as_bytes() == tree.texts[like as usize].as_bytes())
+        });
+        if !is_same {
+            return false;
+        }
+        self.differing = 0;
+        let place = self.geometry[e as usize].place;
+        self.walk_both(e, previous, |tree, e, like| {
+            const COPIED: u16 = STRETCHED | LIMITED | flag::OVERFLOW | flag::STEADY;
+            tree.geometry[e as usize] = tree.geometry[like as usize];
+            let copied = tree.heads[like as usize].flags & COPIED;
+            let flags = &mut tree.heads[e as usize].flags;
+            *flags = *flags & !(COPIED | flag::LAYOUT) | copied;
+            tree.note(e);
+            true
+        });
+        // The parent decides this one.
+        self.geometry[e as usize].place = place;
+        self.laid_out += count;
+        self.scene.moved = true;
+        true
+    }
+    /// Calls `f` for each pair of elements in two trees, parents first, while it returns true.
+    /// Returns whether all pairs did and both trees have the same structure.
+    fn walk_both(
+        &mut self,
+        a: u32,
+        b: u32,
+        mut f: impl FnMut(&mut Self, u32, u32) -> bool,
+    ) -> bool {
+        let (mut x, mut y) = (a, b);
+        loop {
+            if !f(self, x, y) {
+                return false;
+            }
+            let mut next = (self.links[x as usize].first, self.links[y as usize].first);
+            while next == (NONE, NONE) {
+                if x == a {
+                    return true;
+                }
+                let (from, like) = (&self.links[x as usize], &self.links[y as usize]);
+                next = (from.next, like.next);
+                (x, y) = (from.parent, like.parent);
+            }
+            if next.0 == NONE || next.1 == NONE {
+                return false;
+            }
+            (x, y) = next;
+        }
     }
     /// The size of an element whose content does not matter.
     fn exact(style: &LayoutStyle, limit: [f32; 2]) -> [Option<f32>; 2] {
@@ -276,13 +393,18 @@ impl Tree {
         [0, 1].map(|a| may[a] && style.size[a].kind == Length::FIT && style.align_self[a] == 0)
     }
     /// Lets a child take its limit as its size in some axes. `limit` is the next one.
+    #[inline]
     fn set_stretched(&mut self, child: u32, axes: [bool; 2], limit: [f32; 2]) {
+        let flags = self.heads[child as usize].flags;
+        let was = flag::STRETCHED.map(|f| flags & f != 0);
+        if was != axes {
+            self.change_stretched(child, was, axes, limit);
+        }
+    }
+    #[inline(never)]
+    fn change_stretched(&mut self, child: u32, was: [bool; 2], axes: [bool; 2], limit: [f32; 2]) {
         let i = child as usize;
         let flags = self.heads[i].flags;
-        let was = flag::STRETCHED.map(|f| flags & f != 0);
-        if was == axes {
-            return;
-        }
         for (flag, on) in flag::STRETCHED.into_iter().zip(axes) {
             match on {
                 true => self.heads[i].flags |= flag,
@@ -945,6 +1067,7 @@ impl Tree {
         let is_new = std::mem::replace(&mut extra.content_size, content) != content;
         if (0..2).any(|a| extra.scroll[a] > (content[a] - size[a]).max(0.)) {
             self.overscrolled.push(e);
+            self.layout_waits = true;
         }
         if is_new {
             self.note(e);
@@ -962,5 +1085,92 @@ impl Tree {
             self.queue_spaces(e);
             self.note(e);
         }
+    }
+}
+
+#[cfg(test)]
+use crate::tree::Geometry;
+#[cfg(test)]
+impl Tree {
+    /// Lays out an element that took over the layout of its sibling, and compares.
+    fn check_repeated(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) {
+        let counts = (self.laid_out, self.shaped, self.geometry[e as usize].place);
+        let mut copied = Vec::new();
+        self.walk_both(e, e, |tree, x, _| {
+            copied.push((x, tree.geometry[x as usize], tree.heads[x as usize].flags));
+            if tree.heads[x as usize].kind != Kind::Group {
+                tree.geometry[x as usize] = Geometry {
+                    place: [0.; 2],
+                    size: [0.; 2],
+                    limit: [f32::NAN; 2],
+                };
+                tree.heads[x as usize].flags |= flag::LAYOUT;
+            }
+            true
+        });
+        self.is_checking = true;
+        self.layout(text, e, limit);
+        self.is_checking = false;
+        (self.laid_out, self.shaped, self.geometry[e as usize].place) = counts;
+        const COMPARED: u16 = !(flag::FRESH | flag::MOVED | flag::PAINT);
+        for (x, geometry, flags) in copied {
+            let (kind, new) = (self.heads[x as usize].kind, &self.geometry[x as usize]);
+            assert_eq!(new.size, geometry.size, "{kind:?}");
+            assert_eq!(new.place, geometry.place, "{kind:?}");
+            let flags = (self.heads[x as usize].flags & COMPARED, flags & COMPARED);
+            assert_eq!(
+                flags.0, flags.1,
+                "{kind:?}: {:016b} {:016b}",
+                flags.0, flags.1
+            );
+        }
+        REPEATED.set(REPEATED.get() + 1);
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// How often an element took over a layout.
+    static REPEATED: Cell<u32> = const { Cell::new(0) };
+}
+#[cfg(test)]
+mod tests {
+    use super::REPEATED;
+    use crate::{Entity, ListValue, Ui, Value, View, Window, engine::Engine};
+
+    struct Table {
+        rows: ListValue<Value<String>>,
+        labels: [Value<String>; 2],
+    }
+    impl View for Table {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().show(|ui| {
+                for label in &self.labels {
+                    ui.row().show(|ui| {
+                        ui.label(label);
+                        ui.button("Same");
+                    });
+                }
+                ui.each(&self.rows, |ui| {
+                    ui.row().gap(4.).show(|ui| {
+                        ui.text(|_, row, out| out.push(&row.get())).width(80.);
+                        ui.button("Select");
+                    });
+                });
+            });
+        }
+    }
+    #[test]
+    fn rows_take_over_the_layout_of_the_one_before() {
+        let texts = |n: usize| (0..n).map(|i| Value::new("x".repeat(i)));
+        let view = Entity::new(Table {
+            rows: ListValue::new(texts(20)),
+            labels: ["short", "much longer"].map(|t| Value::new(t.to_owned())),
+        });
+        let mut text = Engine::new();
+        let before = REPEATED.get();
+        let mut window = Window::new(&view, [400., 800.], 1.);
+        window.frame(&mut text);
+        // The text decides the width in the first two rows, so they differ.
+        assert_eq!(REPEATED.get() - before, 19);
     }
 }
