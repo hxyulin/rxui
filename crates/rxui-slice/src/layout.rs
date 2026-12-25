@@ -248,6 +248,12 @@ impl Tree {
         if self.is_checking {
             return false;
         }
+        // Where the text decides the width, each row differs. Looking costs little, but not nothing.
+        const TRIES: u32 = 8;
+        self.differing += 1;
+        if self.differing > TRIES && !self.differing.is_multiple_of(4 * TRIES) {
+            return false;
+        }
         let mut count = 0;
         let is_same = self.walk_both(e, previous, |tree, e, like| {
             let (a, b) = (&tree.heads[e as usize], &tree.heads[like as usize]);
@@ -273,6 +279,7 @@ impl Tree {
         if !is_same {
             return false;
         }
+        self.differing = 0;
         let place = self.geometry[e as usize].place;
         self.walk_both(e, previous, |tree, e, like| {
             const COPIED: u16 = STRETCHED | LIMITED | flag::OVERFLOW | flag::STEADY;
