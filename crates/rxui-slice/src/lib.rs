@@ -38,6 +38,7 @@ mod dialog;
 mod drag;
 mod each;
 mod edit;
+mod edit_range;
 pub mod embed;
 mod engine;
 mod entity;

@@ -46,6 +46,7 @@ mod page;
 mod places;
 mod popups;
 mod random;
+mod ranges;
 mod reactions;
 mod reuse;
 mod scrolling;

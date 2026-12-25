@@ -2,6 +2,7 @@
 //! selection and the composition of an input method belong to the element.
 use crate::{
     clipboard,
+    edit_range::SelectedRange,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     follow::{self, Follower, Track},
@@ -16,6 +17,7 @@ use crate::{
     text::TextEngine,
     theme, timer,
     tree::{Tree, flag},
+    value::Value,
     window::Window,
     words::Words,
 };
@@ -60,6 +62,8 @@ pub struct InputSpec {
     pub(crate) area: Option<AreaSpec>,
     /// The text shows as dots, and nobody can copy it.
     pub(crate) is_password: bool,
+    /// Has the selected range.
+    pub(crate) range: Option<Value<Range<usize>>>,
 }
 /// What only a text with several lines has.
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +111,7 @@ pub(crate) struct Input {
     /// The instance of the caret, and its number among those of the element.
     caret_box: Instance,
     caret_slot: u32,
+    pub range: Option<Box<SelectedRange>>,
 }
 impl InputSpec {
     pub(crate) fn is_read_only(&self) -> bool {
@@ -145,6 +150,7 @@ impl Input {
             lit: true,
             caret_box: Instance::default(),
             caret_slot: 0,
+            range: None,
         }
     }
     /// An input that shows the same and does nothing.
@@ -164,7 +170,11 @@ impl Input {
     pub fn is_composing(&self) -> bool {
         self.composition.is_some()
     }
-    fn selection(&self) -> Range<usize> {
+    /// Drops the unfinished text of an input method. Returns whether there was one.
+    pub fn stop_composing(&mut self) -> bool {
+        self.composition.take().is_some()
+    }
+    pub fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }
     /// The shown text, the caret in it, and the part that an input method composes.
@@ -337,6 +347,10 @@ impl Tree {
             input.is_end = false;
             // Its steps belong to another text.
             input.history = None;
+            if input.range.is_some() {
+                let birth = self.heads[e as usize].birth;
+                self.new_areas.push((e, birth));
+            }
         }
         self.texts[e as usize] = text;
         self.touch_input(e, true);
@@ -790,6 +804,7 @@ impl Window {
         if let Some(input) = self.tree.input_mut(e) {
             (input.anchor, input.caret, input.is_end) = (anchor, caret, false);
             self.show_caret(e, false);
+            self.tell_range(e);
         }
     }
 
@@ -814,6 +829,7 @@ impl Window {
         if self.read_input(e) {
             self.tree.set_text(e, self.out.as_str());
         }
+        self.sync_range(e);
         Some(e)
     }
     /// Assistive technology proposes another whole text, or a dictated one.

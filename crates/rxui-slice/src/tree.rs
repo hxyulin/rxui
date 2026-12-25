@@ -354,7 +354,7 @@ pub(crate) struct Tree {
     pub overscrolled: Vec<u32>,
     /// Scroll areas whose offset, view or content changed since the last frame.
     pub changed_areas: Vec<u32>,
-    /// Scroll areas that wait for their handle.
+    /// Scroll areas that wait for their handle, and inputs whose selected range can differ.
     pub new_areas: Vec<Named>,
     /// Scroll areas whose bars show for a while.
     pub lit: Vec<Named>,
