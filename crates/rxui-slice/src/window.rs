@@ -19,6 +19,7 @@ use crate::{
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
+    siblings::{Searches, want},
     text::TextEngine,
     tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
@@ -548,6 +549,7 @@ impl Window {
         let mut places: Vec<(u32, u32)> = Vec::with_capacity(nodes.len() + 1);
         places.push((parent, self.tree.links[parent as usize].first));
         let mut scopes = Vec::new();
+        let mut searches = Searches::default();
         for mut node in nodes {
             let at = match node.parent {
                 NO_PARENT => 0,
@@ -555,7 +557,8 @@ impl Window {
             };
             let (parent, next) = places[at];
             let (content, node_site) = (node.content.take(), node.site);
-            let old = self.find(next, &node, content.as_ref());
+            let want = want(&node, content.as_ref());
+            let old = searches.find(&self.tree, at as u32, next, want);
             let e = match old {
                 Some(e) => {
                     if e == next {
@@ -597,40 +600,6 @@ impl Window {
         for (e, content, site) in scopes {
             self.set_content(e, content, site);
         }
-    }
-    /// Finds the old element for a node among the siblings from `next`.
-    fn find(&self, next: u32, node: &Node, content: Option<&Content>) -> Option<u32> {
-        let mut e = next;
-        while e != NONE {
-            let extra = self.tree.extra(e);
-            let scope = extra.and_then(|x| x.scope.as_ref());
-            let has_condition = scope.is_some_and(|s| s.condition.is_some());
-            let same_content = matches!(
-                (scope.map(|s| &s.what), content),
-                (None, None)
-                    | (Some(What::Build(_)), Some(Content::Build(_)))
-                    | (
-                        Some(What::Part(_)),
-                        Some(Content::Part(_) | Content::When(..))
-                    )
-                    | (Some(What::Sized(_)), Some(Content::Sized(_)))
-                    | (Some(What::Canvas(..)), Some(Content::Canvas(_)))
-                    | (Some(What::Each(_)), Some(Content::Each(..)))
-                    | (Some(What::Movable(_)), Some(Content::Movable(_)))
-            ) || matches!(
-                (scope.map(|s| &s.what), content),
-                (Some(What::Popup(a)), Some(Content::Popup(b))) if a.is_dialog() == b.is_dialog()
-            );
-            if self.tree.heads[e as usize].kind == node.kind
-                && extra.and_then(|x| x.key) == node.key
-                && same_content
-                && has_condition == matches!(content, Some(Content::When(..)))
-            {
-                return Some(e);
-            }
-            e = self.tree.links[e as usize].next;
-        }
-        None
     }
     /// Runs the bindings of a node for the first time.
     fn first_binds(&mut self, e: u32, node: &mut Node) -> Vec<ViewBind> {

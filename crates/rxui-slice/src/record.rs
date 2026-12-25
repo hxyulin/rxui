@@ -311,6 +311,9 @@ struct Kept {
     old: Vec<State>,
     /// Where the next one of them probably is.
     next_old: usize,
+    /// How often one was far from there, and then the place of each.
+    far: u32,
+    index: Option<FxHashMap<KeyId, usize>>,
     states: Vec<State>,
     /// How often each place and each key was used so far.
     uses: FxHashMap<KeyId, u32>,
@@ -326,14 +329,25 @@ impl Kept {
     }
     fn old(&mut self, id: KeyId) -> Option<Rc<dyn Any>> {
         // Most runs ask in the order of the last one.
-        let (before, after) = self.old.split_at(self.next_old.min(self.old.len()));
-        let found = after.iter().position(|s| s.id == id);
-        let at = match found {
-            Some(at) => before.len() + at,
-            None => before.iter().position(|s| s.id == id)?,
-        };
+        let near = self.old.get(self.next_old).is_some_and(|s| s.id == id);
+        let at = if near { self.next_old } else { self.far(id)? };
         self.next_old = at + 1;
         Some(self.old[at].value.clone())
+    }
+    fn far(&mut self, id: KeyId) -> Option<usize> {
+        /// Fewer searches are cheaper than an index.
+        const FEW: u32 = 4;
+        if self.old.is_empty() {
+            return None;
+        }
+        self.far += 1;
+        if self.far <= FEW {
+            crate::siblings::count_steps(self.old.len());
+            return self.old.iter().position(|s| s.id == id);
+        }
+        let all = || self.old.iter().enumerate();
+        let index = (self.index).get_or_insert_with(|| all().map(|(at, s)| (s.id, at)).collect());
+        index.get(&id).copied()
     }
 }
 /// The key of the item that a content belongs to.
@@ -392,7 +406,9 @@ impl Recorder {
         let last = self.last_variant.take();
         let same = last.filter(|last| last.downcast_ref().is_some_and(|last| is_same(last, &key)));
         if same.is_none() {
-            self.kept.get_mut().old.clear();
+            let kept = self.kept.get_mut();
+            kept.old.clear();
+            kept.index = None;
         }
         self.variant = Some(same.unwrap_or_else(|| Rc::new(store(key))));
     }

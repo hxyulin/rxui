@@ -2,10 +2,11 @@
 use super::{Test, docking::Desk, logged};
 use crate::{
     Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View, key::KeyId,
-    refs::request_count, scene::Paint,
+    refs::request_count, scene::Paint, siblings::STEPS,
 };
 use std::{
     cell::RefCell,
+    collections::HashMap,
     fmt::Write,
     hash::{Hash, Hasher},
     rc::Rc,
@@ -409,4 +410,72 @@ fn many_nested_areas_all_get_their_content() {
     t.settle();
     assert_eq!(t.texts(), ["inside"]);
     assert_eq!(logged(), [""; 0]);
+}
+
+/// Children with keys, some of them with a state, in an order from outside.
+struct Sorted(Value<Vec<u32>>);
+impl View for Sorted {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.part(|this, ui| {
+            for n in this.0.get() {
+                let first = ui.keep(n, || Rc::new(n));
+                assert_eq!(*first, n);
+                match n % 3 {
+                    0 => _ = ui.label(format!("{n}")).key(n),
+                    1 => ui.column().key(n).show(|ui| _ = ui.label(format!("{n}"))),
+                    _ => _ = ui.part(move |_, ui| _ = ui.label(format!("{n}"))).key(n),
+                }
+            }
+        });
+    }
+}
+#[test]
+fn many_children_in_another_order_are_found_fast() {
+    const N: u32 = 3_000;
+    let all = || (0..N).collect::<Vec<_>>();
+    let order = Value::new(all());
+    let mut t = TestUi::new(Sorted(order.clone()), [300., 100_000.]);
+    t.window().set_checks(false);
+    let mut seed = 1u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed >> 8
+    };
+    let births = |t: &mut TestUi<Sorted>| -> HashMap<String, u32> {
+        let tree = &t.window().tree;
+        let texts = tree.texts.iter().map(|text| text.as_str().to_owned());
+        let births = tree.heads.iter().map(|head| head.birth);
+        texts
+            .zip(births)
+            .filter(|(text, _)| !text.is_empty())
+            .collect()
+    };
+    let mut mixed = all();
+    for _ in 0..N {
+        mixed.swap((random() % N) as usize, (random() % N) as usize);
+    }
+    let shorter = mixed.iter().copied().filter(|n| n % 5 != 0).collect();
+    let mut moved = all();
+    moved.rotate_left(1);
+    for next in [
+        all().into_iter().rev().collect(),
+        mixed,
+        shorter,
+        all(),
+        moved,
+    ] {
+        let before = births(&mut t);
+        STEPS.set(0);
+        order.set(next.clone());
+        t.settle();
+        assert!(STEPS.get() < 20 * N as usize, "{} steps", STEPS.get());
+        assert!(t.texts() == next.iter().map(u32::to_string).collect::<Vec<_>>());
+        // Each one keeps its element.
+        let after = births(&mut t);
+        assert!(
+            after
+                .iter()
+                .all(|(n, e)| before.get(n).is_none_or(|old| old == e))
+        );
+    }
 }

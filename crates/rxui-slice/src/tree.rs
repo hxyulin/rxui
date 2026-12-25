@@ -16,7 +16,7 @@ use crate::{
     style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -534,9 +534,17 @@ impl Tree {
     /// Queues hooks of one kind whose owner is not in `others`. `place` is the queue of the window or
     /// the movable that they are in.
     pub fn queue_hooks(&mut self, place: u16, hooks: &[Hook], others: &[Hook], leaves: bool) {
-        let some = hooks
-            .iter()
-            .filter(|h| h.leaves == leaves && !others.iter().any(|other| other.owner == h.owner));
+        let mut hooks = hooks.iter().filter(|h| h.leaves == leaves).peekable();
+        if hooks.peek().is_none() {
+            return;
+        }
+        // A few are faster without a set.
+        let set: Option<FxHashSet<KeyId>> =
+            (others.len() > 16).then(|| others.iter().map(|other| other.owner).collect());
+        let some = hooks.filter(|h| match &set {
+            Some(set) => !set.contains(&h.owner),
+            None => !others.iter().any(|other| other.owner == h.owner),
+        });
         self.hooks.extend(some.map(|h| (place, h.call.clone())));
     }
     /// Queues what has to run because the whole window goes.
