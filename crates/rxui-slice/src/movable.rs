@@ -485,7 +485,7 @@ impl Scene {
         self.blinking = self.blinking.filter(|e| is_here(*e));
         self.grown.retain(|e| is_here(*e));
         self.bars.retain(|e| is_here(*e));
-        self.forget_videos(is_here);
+        self.forget_cuts(is_here);
     }
 }
 

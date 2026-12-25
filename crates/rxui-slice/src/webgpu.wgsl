@@ -28,6 +28,7 @@ const ARC = 6u;
 const PATH = 7u;
 const SERIES = 8u;
 const GRADIENT = 9u;
+const IMAGE = 10u;
 // Numbers of an instance, and those that belong to the shape before it.
 const WORDS = 12u;
 const DATA = 11u;
@@ -96,7 +97,7 @@ struct Fragment {
     var out: Fragment;
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
-    if kind == 0u || kind > GRADIENT || space_index >= frame.spaces { return out; }
+    if kind == 0u || kind > IMAGE || space_index >= frame.spaces { return out; }
     let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let pixels = space.scale * frame.scale;
@@ -104,7 +105,7 @@ struct Fragment {
     out.kind = kind;
     out.color = paint_color(paints.x);
     out.color.a *= space.opacity;
-    if kind >= LINE && kind != GRADIENT {
+    if kind >= LINE && kind < GRADIENT {
         let half_size = rect.zw * 0.5 * pixels;
         if any(half_size <= vec2f(0.0)) { return out; }
         // A series ends at its area.
@@ -128,7 +129,7 @@ struct Fragment {
         }
         return out;
     }
-    if kind >= GLYPH && kind != GRADIENT {
+    if kind >= GLYPH && kind < GRADIENT {
         var size = rect.zw * pixels;
         // An image with one texel per pixel belongs on whole pixels. Half a pixel goes down.
         // The small offset keeps all glyphs of a text on the same side.
@@ -155,6 +156,10 @@ struct Fragment {
     if kind == GRADIENT || (kind == BOX && border > 0.0) {
         out.border_color = paint_color(paints.y);
         out.border_color.a *= space.opacity;
+    }
+    if kind == IMAGE {
+        out.color = vec4f(bitcast<vec2f>(paints), 0.0, space.opacity);
+        out.border_color = vec4f(rect.zw * pixels, 0.0, 0.0);
     }
     return out;
 }
@@ -323,8 +328,29 @@ fn canvas_color(in: Fragment) -> vec4f {
     return line + premultiplied(in.color, cover.x) * (1.0 - line.a);
 }
 
+// Without radii, no corner gets paler as that of a box does.
+fn image_coverage(in: Fragment) -> f32 {
+    let rounded = box_coverage(in.local, in.half_size, in.radii);
+    let square = filtered_box(in.local, in.half_size, max(fwidth(in.local), vec2f(1e-6)));
+    return select(rounded, square, all(in.radii == vec4f(0.0)));
+}
+// The middle of an image, whose shares are in `color`. `border_color` has the size in pixels.
+fn image_color(in: Fragment) -> vec4f {
+    let size = vec2f(textureDimensions(second));
+    let shown = size * in.color.xy;
+    let per_pixel = shown / in.border_color.xy;
+    let level = log2(max(per_pixel.x, per_pixel.y));
+    var texel = in.local / in.half_size * 0.5 * shown + size * 0.5;
+    // With one texel per pixel, a small error of the place would mix two texels.
+    if level <= 1.0 / 256.0 {
+        let center = floor(texel) + 0.5;
+        texel = select(texel, center, abs(texel - center) < vec2f(1.0 / 64.0));
+    }
+    return textureSampleLevel(second, linear_sampler, texel / size, max(level, 0.0)) * in.color.a;
+}
+
 @fragment fn instance_fragment(in: Fragment) -> @location(0) vec4f {
-    if in.kind >= LINE && in.kind != GRADIENT { return canvas_color(in); }
+    if in.kind >= LINE && in.kind < GRADIENT { return canvas_color(in); }
     if in.kind == GLYPH {
         return premultiplied(in.color, textureSampleLevel(first, linear_sampler, in.local, 0.0).r);
     }
@@ -335,6 +361,7 @@ fn canvas_color(in: Fragment) -> vec4f {
         return premultiplied(in.color,
             shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
+    if in.kind == IMAGE { return image_color(in) * image_coverage(in); }
     let outer = box_coverage(in.local, in.half_size, in.radii);
     if in.kind == GRADIENT {
         let part = saturate(in.local / in.half_size * 0.5 + 0.5);

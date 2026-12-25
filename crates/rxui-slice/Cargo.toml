@@ -53,6 +53,9 @@ window = [
     "objc2-foundation/NSRunLoop",
 ]
 
+# Reads images from files in the formats PNG and JPEG.
+image-decoding = ["dep:image_codec"]
+
 # A canvas of a page, drawn with the CPU. It exists only on wasm32. Add `wgpu` for WebGPU.
 web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 # WebGL2 for browsers without WebGPU. The download grows much.
@@ -62,6 +65,7 @@ webgl = ["web", "wgpu", "wgpu/webgl"]
 accesskit = { version = "0.25.1", optional = true }
 accesskit_winit = { version = "0.34.1", optional = true }
 bytemuck = { version = "1.25.2", features = ["derive"] }
+image_codec = { package = "image", version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
 log = "0.4.29"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 rustc-hash = "2.1.5"

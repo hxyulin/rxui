@@ -366,6 +366,9 @@ impl Window {
             let words = &self.tree.texts[e as usize];
             return words.as_str() == out.as_str() && words.spans() == out.spans;
         }
+        if let Setting::Image = setting {
+            return self.tree.texts[e as usize].image() == out.image.as_ref();
+        }
         let now = self.tree.named_style(e);
         let mut style = *now;
         setting.apply(&mut style);
@@ -469,6 +472,7 @@ impl Window {
                 if let Bound::View(run) = bound {
                     match quietly(|| run.run(&mut out))? {
                         Setting::Text => text = out.words(),
+                        Setting::Image => text = crate::words::Words::of_image(out.image.take()),
                         setting => setting.apply(&mut style),
                     }
                 }

@@ -101,6 +101,8 @@ pub enum Setting {
     Nothing,
     /// The text is in the buffer.
     Text,
+    /// The image is in the buffer.
+    Image,
     Width(Size),
     Height(Size),
     WidthFraction(f32),
@@ -122,11 +124,11 @@ pub enum Setting {
     IconSize(Size),
 }
 impl Setting {
-    /// Writes everything but the text.
+    /// Writes everything but a text and an image.
     pub(crate) fn apply(self, style: &mut Style) {
         use crate::style::{Length, clean};
         match self {
-            Self::Text | Self::Nothing => {}
+            Self::Text | Self::Image | Self::Nothing => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w.0),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h.0),
             Self::WidthFraction(part) => {
@@ -167,6 +169,7 @@ impl Setting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Nothing,
+    /// Also the image of an element.
     Text,
     Width,
     Height,
@@ -662,7 +665,7 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
     }
 }
 impl<T> Prop<T> {
-    fn bound(f: impl Fn() -> T + 'static) -> Self {
+    pub(crate) fn bound(f: impl Fn() -> T + 'static) -> Self {
         Self(PropOf::Bound(Rc::new(f)))
     }
 }

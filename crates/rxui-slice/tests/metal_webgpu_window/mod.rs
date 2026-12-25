@@ -1,5 +1,6 @@
 //! From values to pixels: a window that changes has to look like a new one, on each backend.
 mod bars;
+mod images;
 
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
 use rxui_slice::{

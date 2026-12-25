@@ -372,6 +372,8 @@ impl crate::seal::Sealed for kinds::Stack {}
 impl Placed for kinds::Block {}
 impl crate::seal::Sealed for kinds::Block {}
 impl Placed for kinds::Label {}
+impl Placed for kinds::Image {}
+impl crate::seal::Sealed for kinds::Image {}
 impl Placed for kinds::Icon {}
 impl crate::seal::Sealed for kinds::Icon {}
 impl crate::seal::Sealed for kinds::Label {}

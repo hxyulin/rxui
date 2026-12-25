@@ -6,6 +6,7 @@ use crate::{
     each::Each,
     edit::Input,
     follow::{Follower, new_birth},
+    image::Image,
     input::Named,
     key::KeyId,
     movable::{Focused, Homes, Left, Movable, Store},
@@ -39,6 +40,8 @@ pub(crate) enum Kind {
     Spacer,
     /// The current picture of a stream.
     Video,
+    /// Pixels in full color.
+    Image,
     Scroll,
     /// A canvas that is scaled.
     Fit,
@@ -963,6 +966,29 @@ impl Tree {
             self.replace_text(e, text, Words::new(text));
         }
     }
+    /// Sets what an element shows: a text, or an image.
+    pub fn set_words(&mut self, e: u32, words: &Words) {
+        if self.heads[e as usize].kind == Kind::Image {
+            self.set_image(e, words.image().cloned());
+        } else {
+            self.set_rich(e, words.as_str(), words.spans());
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    pub fn set_image(&mut self, e: u32, image: Option<Image>) {
+        let old = self.texts[e as usize].image();
+        if old == image.as_ref() {
+            return;
+        }
+        let resizes = old.map(Image::size) != image.as_ref().map(Image::size);
+        self.texts[e as usize] = Words::of_image(image);
+        self.note(e);
+        self.mark_paint(e);
+        if resizes {
+            self.content_changed(e);
+        }
+    }
     #[inline(always)]
     fn replace_text(&mut self, e: u32, text: &str, words: Words) {
         if self.heads[e as usize].kind == Kind::Input {
@@ -971,6 +997,11 @@ impl Tree {
         self.texts[e as usize] = words;
         self.note(e);
         self.mark_paint(e);
+        self.content_changed(e);
+    }
+    /// Marks the layout if the size depends on the content.
+    #[inline(always)]
+    fn content_changed(&mut self, e: u32) {
         if self.has(e, flag::STEADY) {
             return;
         }

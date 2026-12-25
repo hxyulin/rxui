@@ -2,6 +2,7 @@
 //!
 //! The backend keeps instances and tables between frames. A frame has only what changed, and
 //! the list of draws. Positions are in logical pixels with y down.
+use crate::image::Image;
 use std::ops::Range;
 
 /// One box, glyph or shape. All kinds share a format, a buffer and a shader.
@@ -88,6 +89,10 @@ pub enum Kind {
     /// A rounded box with a gradient from `color` to `border_color`. It goes down, or to the right
     /// if `border` is more than 0. The colors mix in linear light, premultiplied with their alpha.
     Gradient = 9,
+    /// The image of a [`Draw::Image`] in a rounded box. `shape` has the radii. `color` and
+    /// `border_color` have the bits of two floats: the share of the width and of the height of the
+    /// image that shows, which is its middle.
+    Image = 10,
 }
 /// The smallest value of a [`Kind::Series`] that means that there is no sample.
 pub const GAP: f32 = 1e30;
@@ -203,6 +208,17 @@ pub enum Draw {
         rect: [f32; 4],
         /// Index of the space.
         space: u32,
+    },
+    /// One instance of the kind [`Kind::Image`], with its pixels. A backend keeps what it makes of
+    /// them while a scene shows the image.
+    Image {
+        /// The pixels, also those of smaller copies.
+        image: Image,
+        /// The instance.
+        at: u32,
+        /// The copies that this size needs: one, or two between which it is. 0 is the image itself,
+        /// and each next one has half of the size.
+        levels: Range<u32>,
     },
 }
 /// Names a video stream of a backend.

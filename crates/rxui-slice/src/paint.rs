@@ -6,7 +6,9 @@
 //! written again.
 use crate::{
     animation::{BACKGROUND, BORDER, TEXT},
+    canvas::image_instance,
     icon::Icon,
+    image::{Image, ImageFit},
     scene::{Color, Draw, Instance, Kind as Shape, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Look},
@@ -15,6 +17,7 @@ use crate::{
     tree::{Head, Kind, NONE, Room, Tree, flag},
     words::Words,
 };
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 /// With more segments, one full write is cheaper than drawing them in each frame.
@@ -50,12 +53,36 @@ impl Spot {
     }
 }
 
-/// A video in the scene. An instance that draws nothing keeps its place in the order.
-struct Video {
-    element: u32,
-    /// Number of that instance among those of the element.
+/// Something of an element that has an entry of its own in the draw list.
+struct Cut {
+    /// Number of its instance among those of the element. That of a video draws nothing, and only
+    /// keeps its place in the order.
     slot: u32,
-    draw: Draw,
+    what: CutBy,
+}
+enum CutBy {
+    Video(Draw),
+    Image {
+        image: Image,
+        /// Pixels of the image per unit of the space.
+        texels: f32,
+        space: u32,
+    },
+}
+impl Cut {
+    fn image(slot: u32, instance: &Instance, image: &Image) -> Self {
+        let [.., w, h] = instance.rect;
+        let [width, height] = image.size().map(|v| v as f32);
+        let shares = [instance.color, instance.border_color].map(|v| f32::from_bits(v.0));
+        Self {
+            slot,
+            what: CutBy::Image {
+                image: image.clone(),
+                texels: (width * shares[0] / w).max(height * shares[1] / h),
+                space: instance.space_kind & 0xff_ffff,
+            },
+        }
+    }
 }
 /// What the backend has, without the instances themselves.
 #[derive(Default)]
@@ -80,8 +107,8 @@ pub(crate) struct Scene {
     pub rewrite: bool,
     /// Glyphs had no room in their texture when this was written.
     lacks_glyphs: bool,
-    /// Elements that show a video.
-    videos: Vec<Video>,
+    /// The videos and images of each element that has some.
+    cuts: FxHashMap<u32, Vec<Cut>>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
     pub blinking: Option<u32>,
     /// Canvases with new samples.
@@ -110,8 +137,8 @@ impl Scene {
     pub fn has_dead(&self) -> bool {
         !self.dead.is_empty()
     }
-    pub fn forget_videos(&mut self, is_here: impl Fn(u32) -> bool) {
-        self.videos.retain(|v| is_here(v.element));
+    pub fn forget_cuts(&mut self, is_here: impl Fn(u32) -> bool) {
+        self.cuts.retain(|e, _| is_here(*e));
     }
 
     /// Starts to write instances to `at`. The data has to follow directly.
@@ -491,28 +518,51 @@ impl Tree {
         self.scene.queue = queue;
     }
 
-    /// The draw list: all segments, cut where a video is.
+    /// The draw list: all segments, cut where a video or an image is.
     pub fn draws(&mut self, out: &mut Vec<Draw>) {
         out.clear();
+        if self.scene.cuts.is_empty() {
+            let segments = self.scene.segments.iter().filter(|s| !s.is_empty());
+            out.extend(segments.map(|s| Draw::Instances(s.clone())));
+        } else {
+            self.cut_draws(out);
+        }
+    }
+    #[inline(never)]
+    fn cut_draws(&mut self, out: &mut Vec<Draw>) {
         let heads = &self.heads;
-        self.scene.videos.retain(|v| {
-            let head = &heads[v.element as usize];
-            head.kind == Kind::Video && head.flags & flag::WRITTEN != 0
+        self.scene.cuts.retain(|e, _| {
+            let head = &heads[*e as usize];
+            matches!(head.kind, Kind::Video | Kind::Image | Kind::Canvas)
+                && head.flags & flag::WRITTEN != 0
         });
-        let place = |v: &Video| self.rooms[v.element as usize].at + v.slot;
-        for segment in &self.scene.segments {
+        let scene = &self.scene;
+        let mut cuts: Vec<(u32, &Cut)> = Vec::with_capacity(scene.cuts.len());
+        for (e, own) in &scene.cuts {
+            let at = self.rooms[*e as usize].at;
+            cuts.extend(own.iter().map(|cut| (at + cut.slot, cut)));
+        }
+        cuts.sort_unstable_by_key(|(at, _)| *at);
+        for segment in &scene.segments {
             let mut start = segment.start;
-            let inside = self
-                .scene
-                .videos
-                .iter()
-                .filter(|v| segment.contains(&place(v)));
-            let mut inside: Vec<_> = inside.collect();
-            inside.sort_unstable_by_key(|v| place(v));
-            for video in inside {
-                let at = place(video);
-                out.push(Draw::Instances(start..at));
-                out.push(video.draw.clone());
+            let first = cuts.partition_point(|(at, _)| *at < segment.start);
+            for (at, cut) in cuts[first..].iter().take_while(|c| c.0 < segment.end) {
+                out.push(Draw::Instances(start..*at));
+                out.push(match &cut.what {
+                    CutBy::Video(draw) => draw.clone(),
+                    CutBy::Image {
+                        image,
+                        texels,
+                        space,
+                    } => {
+                        let scale = scene.table.spaces[*space as usize].scale * scene.scale_factor;
+                        Draw::Image {
+                            image: image.clone(),
+                            at: *at,
+                            levels: image.levels_for(texels / scale),
+                        }
+                    }
+                });
                 start = at + 1;
             }
             out.push(Draw::Instances(start..segment.end));
@@ -876,13 +926,12 @@ impl Tree {
                 space: spot.space,
             };
             self.scene.data.push(Instance::default());
-            self.scene.videos.retain(|v| v.element != e);
-            self.scene.videos.push(Video {
-                element: e,
-                slot,
-                draw,
-            });
+            let what = CutBy::Video(draw);
+            self.scene.cuts.insert(e, vec![Cut { slot, what }]);
             return;
+        }
+        if head.kind == Kind::Image {
+            return self.write_image(e, spot, first);
         }
         if head.kind == Kind::Canvas {
             let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
@@ -892,6 +941,15 @@ impl Tree {
             let scene = &mut self.scene;
             let (glyphs, data) = (&mut scene.glyphs, &mut scene.data);
             self.shaped += drawing.write(text, space, raster, first, glyphs, data);
+            let images = drawing.images();
+            let cuts: Vec<_> = images
+                .map(|(slot, i, image)| Cut::image(slot, i, image))
+                .collect();
+            if !cuts.is_empty() {
+                self.scene.cuts.insert(e, cuts);
+            } else if !self.scene.cuts.is_empty() {
+                self.scene.cuts.remove(&e);
+            }
             if let Some(place) = self.drawing_mut(e) {
                 *place = drawing;
             }
@@ -909,6 +967,30 @@ impl Tree {
         } else if !Words::is_empty(words) {
             self.write_words::<true>(text, e, head, size, spot);
         }
+    }
+    /// Appends the image of an element, inside of its border and padding.
+    fn write_image(&mut self, e: u32, spot: Spot, first: usize) {
+        let slot = (self.scene.data.len() - first) as u32;
+        let Some(image) = self.texts[e as usize].image() else {
+            // One can come later, and then has its room.
+            self.scene.data.push(Instance::default());
+            self.scene.cuts.remove(&e);
+            return;
+        };
+        let style = self.style(e);
+        let look = &style.look;
+        let inset: [f32; 4] = std::array::from_fn(|i| style.layout.padding[i] + look.borders[i]);
+        let size = self.geometry[e as usize].size;
+        let room = [0, 1].map(|a| (size[a] - inset[a] - inset[a + 2]).max(0.));
+        let ([x, y, w, h], shares) = ImageFit::of_code(look.video).place(image.size(), room);
+        let [left, top] = [0, 1].map(|a| spot.at[a] + inset[a]);
+        let rect = spot.snapped([left + x, top + y, w, h]);
+        let least = inset.into_iter().fold(f32::MAX, f32::min);
+        let radii = look.radii.map(|r| (r - least).max(0.));
+        let instance = image_instance(rect, radii, shares, spot.space);
+        let cut = Cut::image(slot, &instance, image);
+        self.scene.data.push(instance);
+        self.scene.cuts.insert(e, vec![cut]);
     }
     /// The text of an element with icons, several styles or a shadow.
     #[cold]
@@ -1260,8 +1342,8 @@ impl Scene {
     pub fn spaces_in_use(&self) -> usize {
         self.table.in_use()
     }
-    pub fn videos_in_use(&self) -> usize {
-        self.videos.len()
+    pub fn cuts_in_use(&self) -> usize {
+        self.cuts.len()
     }
 }
 #[cfg(test)]

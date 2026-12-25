@@ -1,5 +1,5 @@
 //! Text of elements, and the buffer that bindings write into.
-use crate::rich::Span;
+use crate::{image::Image, rich::Span};
 use std::fmt::{self, Write};
 
 const INLINE: usize = 22;
@@ -10,6 +10,8 @@ pub enum Words {
     Inline(u8, [u8; INLINE]),
     Heap(Box<str>),
     Rich(Box<Rich>),
+    /// What an element of the kind `Image` shows instead of a text.
+    Image(Image),
 }
 /// A text with several styles. What is after the last span has the style of the element.
 #[derive(Clone, Debug)]
@@ -23,7 +25,10 @@ impl Clone for Words {
     fn clone(&self) -> Self {
         #[cold]
         fn from_heap(words: &Words) -> Words {
-            Words::with_spans(words.as_str(), words.spans())
+            match words {
+                Words::Image(image) => Words::Image(image.clone()),
+                _ => Words::with_spans(words.as_str(), words.spans()),
+            }
         }
         match self {
             Self::Inline(len, bytes) => Self::Inline(*len, *bytes),
@@ -71,6 +76,7 @@ impl Words {
             Self::Inline(len, bytes) => &bytes[..*len as usize],
             Self::Heap(text) => text.as_bytes(),
             Self::Rich(rich) => rich.text.as_bytes(),
+            Self::Image(_) => &[],
         }
     }
     pub fn as_str(&self) -> &str {
@@ -80,10 +86,22 @@ impl Words {
             }
             Self::Heap(text) => text,
             Self::Rich(rich) => &rich.text,
+            Self::Image(_) => "",
         }
     }
     pub fn is_same(&self, other: &Self) -> bool {
-        self.as_bytes() == other.as_bytes() && self.spans() == other.spans()
+        self.as_bytes() == other.as_bytes()
+            && self.spans() == other.spans()
+            && self.image() == other.image()
+    }
+    pub fn of_image(image: Option<Image>) -> Self {
+        image.map_or(Self::EMPTY, Self::Image)
+    }
+    pub fn image(&self) -> Option<&Image> {
+        match self {
+            Self::Image(image) => Some(image),
+            _ => None,
+        }
     }
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Inline(0, _))
@@ -97,6 +115,8 @@ impl Words {
 pub struct Out {
     text: String,
     pub(crate) spans: Vec<Span>,
+    /// What [`Setting::Image`](crate::record::Setting::Image) sets.
+    pub(crate) image: Option<Image>,
 }
 impl Out {
     /// Appends a text.

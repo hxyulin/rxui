@@ -2,6 +2,7 @@
 use super::{
     Format, Stock,
     area::Area,
+    image::ImageRows,
     kernel,
     light::{Ink, Light, ONE, part, share},
     ready::Ready,
@@ -36,10 +37,17 @@ impl Canvas<'_> {
         &mut self.pixels[start..]
     }
     /// Brings red, green and blue into the order of the target.
-    pub fn ordered<T: Copy>(&self, [r, g, b, a]: [T; 4]) -> [T; 4] {
-        match self.format {
-            Format::Rgba => [r, g, b, a],
-            Format::Bgra => [b, g, r, a],
+    pub fn ordered<T: Copy>(&self, color: [T; 4]) -> [T; 4] {
+        self.format.ordered(color)
+    }
+}
+impl Format {
+    /// Brings red, green and blue into this order.
+    #[inline(always)]
+    pub(super) fn ordered<T: Copy>(self, [r, g, b, a]: [T; 4]) -> [T; 4] {
+        match self {
+            Self::Rgba => [r, g, b, a],
+            Self::Bgra => [b, g, r, a],
         }
     }
 }
@@ -87,6 +95,7 @@ pub(super) struct Painter {
     shares: Vec<u32>,
     pairs: Vec<[u32; 2]>,
     video: VideoRows,
+    image: ImageRows,
     field: Field,
     near: Vec<Near>,
 }
@@ -252,6 +261,11 @@ impl Painter {
                     false => fill,
                 };
                 self.shape(light, &shape, [&fill, &border], area, canvas);
+            }
+            Kind::Image => {
+                if let Some(image) = scene.image(index) {
+                    (self.image).paint(image, instance, place, light, area, canvas);
+                }
             }
             Kind::Gradient => {
                 if let Some(shape) = Shape::new(instance, place) {

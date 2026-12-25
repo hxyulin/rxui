@@ -10,6 +10,7 @@ use crate::{
     focus::{KeyEvent, RawKeyEvent},
     heights::RowHeight,
     icon::Icon,
+    image::{Image, ImageFit},
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
     key::KeyId,
     list::{Row, StoredList, derive_rows},
@@ -154,6 +155,8 @@ pub mod kinds {
         Label,
         /// A picture in one color.
         Icon,
+        /// A picture in full color.
+        Image,
         /// A text that can be pressed.
         Button,
         /// A text that can be edited.
@@ -203,6 +206,23 @@ fn add_text(ui: &mut dyn AnyUi, kind: Kind, text: TextSource) {
         TextSource::Bound(run) => {
             add(ui.recorder(CORE), kind);
             let at = ui.recorder(CORE).nodes.len() as u32 - 1;
+            ui.bind(CORE, at, run, SiteOf(Site::here()), Target::Text);
+        }
+    }
+}
+#[track_caller]
+fn add_image(ui: &mut dyn AnyUi, image: Prop<Option<Image>>) {
+    match image.0 {
+        PropOf::Fixed(image) => {
+            ui.recorder(CORE).add(Kind::Image, Words::of_image(image));
+        }
+        PropOf::Bound(f) => {
+            add(ui.recorder(CORE), Kind::Image);
+            let at = ui.recorder(CORE).nodes.len() as u32 - 1;
+            let run = Rc::new(move |out: &mut Out| {
+                out.image = f();
+                Setting::Image
+            });
             ui.bind(CORE, at, run, SiteOf(Site::here()), Target::Text);
         }
     }
@@ -303,6 +323,43 @@ macro_rules! elements {
         #[track_caller]
         pub fn video(&mut self, video: &impl VideoSource) -> Element<'_, Self, kinds::Block> {
             add(self.rec, Kind::Video).style.look.video = video.video_id().0;
+            self.element()
+        }
+        /// A picture in full color. It is as large as the image has pixels, or as its [`width`] and
+        /// [`height`]. With only one of them, or a maximum, it keeps its proportions.
+        /// [`fit`](Element::fit) decides the rest. Without an image, this shows nothing.
+        ///
+        /// It belongs to the elements around it like a [`block`](Self::block): others can be below
+        /// and above, and it has a background, a border and a radius. Without
+        /// [`accessibility_label`](Element::accessibility_label), it is a decoration that a screen
+        /// reader leaves out.
+        ///
+        /// [`width`]: Element::width
+        /// [`height`]: Element::height
+        ///
+        /// ```
+        /// use rxui_slice::{Image, ImageFit, Ui, Value, View};
+        ///
+        /// struct Person {
+        ///     photo: Value<Option<Image>>,
+        /// }
+        /// impl View for Person {
+        ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+        ///         ui.image(&self.photo)
+        ///             .width(48.)
+        ///             .height(48.)
+        ///             .radius(24.)
+        ///             .fit(ImageFit::Cover)
+        ///             .accessibility_label("Photo");
+        ///     }
+        /// }
+        /// ```
+        #[track_caller]
+        pub fn image(
+            &mut self,
+            image: impl Into<Prop<Option<Image>>>,
+        ) -> Element<'_, Self, kinds::Image> {
+            add_image(self, image.into());
             self.element()
         }
         /// The builder of the last element.
@@ -1830,6 +1887,39 @@ converted_bindings! {
     bind_icon Option<Icon>, Icon LeadingIcon;
     /// See [`Self::size`].
     bind_size Size, Size IconSize;
+}
+impl<U: AnyUi> Element<'_, U, kinds::Image> {
+    /// How the image fits into an element with other proportions, [`ImageFit::Contain`] by default.
+    pub fn fit(mut self, fit: ImageFit) -> Self {
+        self.node().style.look.video = fit as u32;
+        self
+    }
+}
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Image> {
+    /// The image, instead of that of [`Ui::image`]. `f` runs again when a value that it reads
+    /// changes, or after `cx.notify()`.
+    #[track_caller]
+    pub fn bind_image(self, f: impl Fn(&V) -> Option<Image> + 'static) -> Self {
+        let run: Run = Rc::new(OfView {
+            entity: self.ui.entity.clone(),
+            f: move |view: &V, out: &mut Out| {
+                out.image = f(view);
+                Setting::Image
+            },
+        });
+        self.ui
+            .bind(CORE, self.at, run, SiteOf(Site::here()), Target::Text);
+        self
+    }
+}
+impl<V: 'static, T: 'static> Element<'_, RowUi<'_, V, T>, kinds::Image> {
+    /// The image for each row, instead of that of [`RowUi::image`].
+    #[track_caller]
+    pub fn bind_image(self, f: impl Fn(&V, &Row<T>) -> Option<Image> + 'static) -> Self {
+        let bind = RowBind::Image(Box::new(f));
+        self.ui.bind_row(self.at, bind, Site::here(), Target::Text);
+        self
+    }
 }
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].

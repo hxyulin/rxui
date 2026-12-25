@@ -45,6 +45,7 @@ pub(super) fn kind(instance: &Instance) -> Kind {
         7 => Kind::Path,
         8 => Kind::Series,
         9 => Kind::Gradient,
+        10 => Kind::Image,
         _ => Kind::Empty,
     }
 }
@@ -165,6 +166,10 @@ impl Shape {
             border,
             is_shadow: kind(instance) == Kind::Shadow && border > 0.,
         })
+    }
+    /// The left top and the size.
+    pub fn bounds(&self) -> [[f32; 2]; 2] {
+        [self.low, self.half.map(|v| v * 2.)]
     }
     /// The pixels that it can cover.
     pub fn area(&self) -> Area {
@@ -342,6 +347,19 @@ impl Shape {
                 .clamp(0., 1.)
                 .min(one(half[0], xs[i]) * row)
         })
+    }
+    /// The shares of a row for an image, whose corners are not weak if they are not round.
+    pub fn image_row(&self, y: i32, [from, to]: [i32; 2], opacity: f32, out: &mut Vec<[u32; 2]>) {
+        if self.largest > 0. {
+            return self.share_row(y, [from, to], [opacity, 0.], out);
+        }
+        let one = |axis: usize, pixel: i32| {
+            let (low, high) = (self.low[axis], self.high[axis]);
+            let at = pixel as f32;
+            (high - at).clamp(0., 1.) - (low - at).clamp(0., 1.)
+        };
+        let row = opacity * one(1, y);
+        out.extend((from..to).map(|x| [share(row * one(0, x)), 0]));
     }
     /// The corner pixels of a plain box that `fwidth` makes weaker, with their cover. Both
     /// neighbors in the block of such a pixel are outside.
