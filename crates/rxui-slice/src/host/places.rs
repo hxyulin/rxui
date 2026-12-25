@@ -63,7 +63,41 @@ impl Monitor {
         part(0).hypot(part(1))
     }
 }
+/// A place in the units of the desktop, for winit.
+pub(super) fn desktop([x, y]: [f64; 2]) -> Position {
+    match cfg!(target_os = "macos") {
+        true => Position::Logical(LogicalPosition::new(x, y)),
+        false => Position::Physical(PhysicalPosition::new(x as i32, y as i32)),
+    }
+}
+/// Moves a window down and to the right until it covers none of the others exactly.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "a window manager does it")
+)]
+pub(super) fn beside(mut at: [f64; 2], others: &[[f64; 2]]) -> [f64; 2] {
+    /// About the height of a title bar, so that the one below stays visible.
+    const STEP: f64 = 28.;
+    let covers = |at: [f64; 2]| {
+        let is_near = |other: &[f64; 2]| (0..2).all(|i| (other[i] - at[i]).abs() < STEP / 2.);
+        others.iter().any(is_near)
+    };
+    while covers(at) {
+        at = at.map(|v| v + STEP);
+    }
+    at
+}
 impl Place {
+    /// What an application chose, in logical pixels of the first screen.
+    fn chosen(at: [f32; 2], size: [f32; 2], monitors: &[Monitor]) -> Self {
+        let unit = monitors.first().map_or(1., |main| main.unit);
+        let place = Self {
+            size: size.map(f64::from),
+            position: Some(at.map(|v| f64::from(v) * unit)),
+            is_maximized: false,
+        };
+        place.fit(monitors)
+    }
     /// Moves it into the nearest screen, because the one that it was on can be gone.
     fn fit(mut self, monitors: &[Monitor]) -> Self {
         let nearest = match self.position {
@@ -191,7 +225,7 @@ pub(super) struct Places {
     pub is_changed: bool,
 }
 impl Places {
-    /// Changes how a window opens, if it has a saved place.
+    /// Changes where a window opens, if it has a saved place or the application chose one.
     pub fn restore(
         &self,
         id: &str,
@@ -199,10 +233,15 @@ impl Places {
         mut attributes: WindowAttributes,
         event_loop: &ActiveEventLoop,
     ) -> WindowAttributes {
-        let Some(name) = &options.saved_as else {
-            return attributes;
-        };
-        let Some(place) = file(id).and_then(|path| read(&path, name).1) else {
+        let saved = options.saved_as.as_ref().and_then(|name| {
+            let place = read(&file(id)?, name).1?;
+            Some((name, place))
+        });
+        let Some((name, place)) = saved else {
+            if let Some(at) = options.position {
+                let place = Place::chosen(at, options.size, &Monitor::all(event_loop));
+                attributes.position = place.position.map(desktop);
+            }
             return attributes;
         };
         let place = place.fit(&Monitor::all(event_loop));
@@ -218,11 +257,8 @@ impl Places {
         }
         // Two windows with one name would hide each other.
         let is_free = self.windows.iter().all(|w| w.name != *name);
-        if let Some([x, y]) = place.position.filter(|_| is_free) {
-            attributes = attributes.with_position(match cfg!(target_os = "macos") {
-                true => Position::Logical(LogicalPosition::new(x, y)),
-                false => Position::Physical(PhysicalPosition::new(x as i32, y as i32)),
-            });
+        if let Some(at) = place.position.filter(|_| is_free) {
+            attributes.position = Some(desktop(at));
         }
         attributes
     }
@@ -300,6 +336,26 @@ mod tests {
         let anywhere = place([9000., 300.], None).fit(&SCREENS);
         assert_eq!(anywhere, place([1248., 300.], None));
         assert_eq!(large.fit(&[]), large);
+    }
+    #[test]
+    fn an_application_can_choose_a_place() {
+        let at = |x, y| Place::chosen([x, y], [600., 400.], &SCREENS).position;
+        assert_eq!(at(100., 50.), Some([200., 100.]));
+        // To the left of the first screen is another one.
+        assert_eq!(at(-500., 50.), Some([-1000., 100.]));
+        assert_eq!(at(5000., 50.), Some([2560. - 632. * 2., 100.]));
+        assert_eq!(
+            Place::chosen([7., 8.], [1., 1.], &[]).position,
+            Some([7., 8.])
+        );
+    }
+    #[test]
+    fn a_new_window_covers_no_other_one_exactly() {
+        assert_eq!(beside([10., 10.], &[]), [10., 10.]);
+        assert_eq!(beside([10., 10.], &[[10., 300.]]), [10., 10.]);
+        // The first one was moved a little, and the third one is where the second would be.
+        let others = [[12., 9.], [600., 0.], [38., 38.]];
+        assert_eq!(beside([10., 10.], &others), [66., 66.]);
     }
     #[test]
     fn a_window_that_is_not_in_its_usual_state_keeps_the_place_before() {

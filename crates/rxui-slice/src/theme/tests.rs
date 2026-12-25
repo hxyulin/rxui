@@ -110,3 +110,27 @@ fn the_mode_and_the_system_choose_the_theme() {
     set_theme_mode(ThemeMode::System);
     assert_eq!(version(), before + 1);
 }
+#[test]
+fn a_disabled_primary_button_stays_readable_on_black() {
+    let faded = |theme: &Theme, [fill, text]: [Color; 2]| {
+        let of = |name, opacity| {
+            let [r, g, b, a] = theme.color(name);
+            [decode(r), decode(g), decode(b), a * opacity]
+        };
+        // Each is drawn with the opacity of what is disabled.
+        let fill = over(of(fill, 0.4), of(SURFACE, 1.));
+        contrast(over(of(text, 0.4), fill), fill)
+    };
+    let yellow = ThemeSeed::new(ColorScheme::Dark, Color::hex(0xffc600));
+    for theme in [Theme::high_contrast(), Theme::generate(yellow)] {
+        let old = faded(&theme, [ACCENT, ACCENT_TEXT]);
+        let new = faded(&theme, [DISABLED_ACCENT, DISABLED_ACCENT_TEXT]);
+        assert!(new > 3. && new > old, "{old} became {new}");
+    }
+    // White text on the usual accent only fades. A changed accent counts too.
+    let theme = Theme::dark();
+    assert_eq!(theme.color(DISABLED_ACCENT), theme.color(ACCENT));
+    let theme = theme.with_color(ACCENT, Color::hex(0x10a37f));
+    assert_eq!(theme.color(DISABLED_ACCENT), theme.color(ACCENT));
+    assert_eq!(theme.color(DISABLED_ACCENT_TEXT), theme.color(ACCENT_TEXT));
+}

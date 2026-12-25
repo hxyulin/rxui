@@ -354,7 +354,7 @@ pub(crate) struct Tree {
     pub overscrolled: Vec<u32>,
     /// Scroll areas whose offset, view or content changed since the last frame.
     pub changed_areas: Vec<u32>,
-    /// Scroll areas that wait for their handle.
+    /// Scroll areas that wait for their handle, and inputs whose selected range can differ.
     pub new_areas: Vec<Named>,
     /// Scroll areas whose bars show for a while.
     pub lit: Vec<Named>,
@@ -961,6 +961,18 @@ impl Tree {
             self.mark_layout(e);
         }
     }
+    /// Paints what shows other colors while it is disabled. All else only fades.
+    fn paint_accents(&mut self, e: u32) {
+        let look = &self.style(e).look;
+        if look.background == theme::ACCENT || look.color == theme::ACCENT_TEXT {
+            self.mark_paint(e);
+        }
+        let mut child = self.links[e as usize].first;
+        while child != NONE {
+            self.paint_accents(child);
+            child = self.links[child as usize].next;
+        }
+    }
     /// Gives an element another style, and marks what depends on the difference.
     pub fn set_style(&mut self, e: u32, style: &Style) {
         let new = self.styles.add(style);
@@ -976,6 +988,9 @@ impl Tree {
             true => self.note(e),
             // What is inside is disabled too.
             false => self.note_all(e),
+        }
+        if (before.look.disabled == 0) != (style.look.disabled == 0) {
+            self.paint_accents(e);
         }
         if before.layout != style.layout {
             self.mark_layout_with_parent(e);

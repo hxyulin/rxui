@@ -1,13 +1,13 @@
 //! Heights of the rows of a list, when they differ.
-use crate::{each::Each, style::Size, tree::Tree};
+use crate::{each::Each, style::Size, theme, tree::Tree};
 use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
 
 /// Computes the height of a row from its data.
-pub(crate) type HeightOf<T> = Rc<dyn Fn(&T) -> f32>;
+pub(crate) type HeightOf<T> = Rc<dyn Fn(&T) -> Size>;
 pub(crate) enum Height<T> {
     One(Size),
     By(HeightOf<T>),
-    Measured(f32),
+    Measured(Size),
 }
 /// The height of the rows of [`Ui::list`](crate::Ui::list). A number, or a name such as
 /// [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT), is the height of all rows. It is the fastest: a
@@ -20,7 +20,7 @@ impl<T> fmt::Debug for RowHeight<T> {
         match &self.0 {
             Height::One(height) => write!(f, "RowHeight({height:?})"),
             Height::By(_) => f.write_str("RowHeight::by"),
-            Height::Measured(guess) => write!(f, "RowHeight::measured({guess})"),
+            Height::Measured(guess) => write!(f, "RowHeight::measured({guess:?})"),
         }
     }
 }
@@ -47,28 +47,35 @@ impl<T> From<Size> for RowHeight<T> {
 impl<T> RowHeight<T> {
     /// Computes the height of a row from its data, for example a header among normal rows.
     ///
-    /// `f` runs once for each row of the list, and again when [`ListValue::set`] or
-    /// [`ListValue::replace`] gives a row other data. Sources that it reads are not followed. The
-    /// compiler needs the type of the row: `RowHeight::by(|hit: &Hit| hit.height())`.
+    /// `f` returns a number or a name such as [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT). It runs
+    /// once for each row of the list, and again when [`ListValue::set`] or [`ListValue::replace`]
+    /// gives a row other data. After another [`Density`](crate::Density), or another theme with other
+    /// sizes, it runs for all rows. Sources that it reads are not followed. The compiler needs the type
+    /// of the row: `RowHeight::by(|hit: &Hit| hit.height())`.
     ///
     /// The list panics if a height is not a positive number.
     ///
     /// [`ListValue::set`]: crate::ListValue::set
     /// [`ListValue::replace`]: crate::ListValue::replace
-    pub fn by(f: impl Fn(&T) -> f32 + 'static) -> Self {
-        Self(Height::By(Rc::new(f)))
+    pub fn by<H: Into<Size>>(f: impl Fn(&T) -> H + 'static) -> Self {
+        Self(Height::By(Rc::new(move |row| f(row).into())))
     }
     /// Each row is as high as its content. Until a row was visible once, the list counts it with
-    /// `guess`, in logical pixels. So the thumb of the scroll bar can change its length a little
-    /// while the user scrolls. The first visible row stays at its place.
+    /// `guess`: logical pixels, or a name such as [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT). So
+    /// the thumb of the scroll bar can change its length a little while the user scrolls. The first
+    /// visible row stays at its place.
+    ///
+    /// If the guess is a name, the rows that are not visible grow and shrink with it when the density
+    /// changes.
     ///
     /// # Panics
     /// If the guess is not a positive number.
     #[track_caller]
-    pub fn measured(guess: f32) -> Self {
+    pub fn measured(guess: impl Into<Size>) -> Self {
+        let guess = guess.into();
         assert!(
-            is_height(guess),
-            "the height of a row is positive, not {guess}"
+            guess.number().is_some() || is_height(guess.0),
+            "the height of a row is positive, not {guess:?}"
         );
         Self(Height::Measured(guess))
     }
@@ -76,7 +83,7 @@ impl<T> RowHeight<T> {
     pub(crate) fn guess(&self) -> Size {
         match self.0 {
             Height::One(height) => height,
-            Height::Measured(height) => Size::new(height),
+            Height::Measured(height) => height,
             // Accessibility actions scroll by a line, which this replaces.
             Height::By(_) => Size::new(1.),
         }
@@ -84,6 +91,18 @@ impl<T> RowHeight<T> {
 }
 fn is_height(height: f32) -> bool {
     height > 0. && height.is_finite()
+}
+/// The number of a height in the current density.
+///
+/// # Panics
+/// If it is no height.
+pub(crate) fn pixels(height: Size) -> f32 {
+    let height = theme::sizes(|sizes, _| height.resolve(sizes));
+    assert!(
+        is_height(height),
+        "the height of a row is positive, not {height}"
+    );
+    height
 }
 
 /// A block has at most this many rows. An insertion moves the rows of one block.
@@ -101,8 +120,18 @@ struct Block {
 pub(crate) struct Heights {
     blocks: Vec<Block>,
     len: usize,
+    /// What rows count that were not measured yet. Zero if none are.
+    pub guess: f32,
 }
 impl Heights {
+    /// Follows another guess with all rows.
+    pub fn scale_to(&mut self, guess: f32) {
+        let by = guess / std::mem::replace(&mut self.guess, guess);
+        for block in &mut self.blocks {
+            block.heights.iter_mut().for_each(|height| *height *= by);
+            block.sum = block.heights.iter().copied().map(f64::from).sum();
+        }
+    }
     /// Without `slots`, the slots are left out.
     pub fn new(rows: impl IntoIterator<Item = (f32, Option<u32>)>) -> Self {
         let mut all = Self::default();

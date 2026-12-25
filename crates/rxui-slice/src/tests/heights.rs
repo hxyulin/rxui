@@ -1,8 +1,9 @@
 //! Lists with rows of different heights.
 use super::{Test, layout::Random};
 use crate::{
-    ListValue, Row, RowHeight, ScrollHandle, Ui, View,
+    Density, ListValue, Row, RowHeight, ScrollHandle, Ui, View,
     heights::Heights,
+    theme,
     tree::{Kind, NONE},
 };
 
@@ -209,6 +210,67 @@ fn heights_come_from_the_content() {
             .find(|r| r.0 == row as u32)
             .expect("it shows");
         assert!(top >= 0. && top + f64::from(height(row as u32)) <= f64::from(VIEW));
+    }
+}
+/// The heights of rows follow the density, also where the user is not, and the first visible row stays.
+#[test]
+fn heights_follow_the_density() {
+    struct Sized {
+        list: ListValue<u32>,
+        scroll: ScrollHandle,
+        is_measured: bool,
+    }
+    impl View for Sized {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let height = match self.is_measured {
+                true => RowHeight::measured(theme::CONTROL_HEIGHT),
+                false => RowHeight::by(|n: &u32| match n % 10 {
+                    0 => theme::CONTROL_HEIGHT,
+                    _ => theme::ROW_HEIGHT,
+                }),
+            };
+            ui.list(&self.list, height, |ui| {
+                ui.row().height(theme::CONTROL_HEIGHT).show(|ui| {
+                    ui.text(|_, n, out| out.push(&format!("row{} ", **n)));
+                });
+            })
+            .height(VIEW)
+            .scroll_handle(&self.scroll);
+        }
+    }
+    let size = |name| f64::from(theme::look().theme.size(name));
+    for is_measured in [false, true] {
+        let scroll = ScrollHandle::new();
+        let mut t = Test::new(Sized {
+            list: ListValue::from_iter(0..1000),
+            scroll: scroll.clone(),
+            is_measured,
+        });
+        // Rows that came later are no headers.
+        let total = |more: f64| match is_measured {
+            true => (1000. + more) * size(theme::CONTROL_HEIGHT),
+            false => 100. * size(theme::CONTROL_HEIGHT) + (900. + more) * size(theme::ROW_HEIGHT),
+        };
+        let first = |t: &Test<Sized>| {
+            let list = t.kind(Kind::List);
+            let y = t.window.tree.offset(list)[1];
+            t.window.tree.each(list).unwrap().row_at(1., y)
+        };
+        assert_eq!(scroll.content_size()[1], total(0.));
+        scroll.set_offset([0., 9000.]);
+        t.frame();
+        let before = first(&t);
+        assert!(before > 200);
+        for (more, density) in [(1., Density::Compact), (2., Density::Balanced)] {
+            t.view.update(|_, cx| cx.set_density(density));
+            // A row that comes in the same frame counts once.
+            t.view.peek(|v| v.list.push(1));
+            t.frame();
+            let now = scroll.content_size()[1];
+            assert!((now - total(more)).abs() < 0.01, "{now} {density:?}");
+            assert_eq!(first(&t), before, "{density:?}");
+        }
+        assert!((scroll.offset()[1] - 9000.).abs() < 30.);
     }
 }
 /// A text that wraps gives each row another height in another width.

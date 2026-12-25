@@ -80,8 +80,24 @@ arrow key moves by one row of a list, or by 40 pixels. In a list with a
    a little, so any movement would be too strict.
 3. At the end of the area, the gesture stops there. The next gesture can move the area around it.
 
-`.on_wheel` with `cx.prevent_default()` still wins. A host that knows the phases of a touchpad calls
-`Window::wheel_held` and `Window::end_wheel`.
+`.on_wheel` with `cx.prevent_default()` still wins.
+
+### Phases of a gesture
+
+`WheelEvent::phase` tells where in a gesture a step is. An application needs it to snap to a place after a
+gesture, or to tell a swipe from the movement that follows it.
+
+| System | Phases |
+| --- | --- |
+| macOS, touchpad | `Began`, `Changed`, `Ended`, and then `Momentum` and `MomentumEnded` if the content goes on moving |
+| Wayland, touchpad | `Began`, `Changed`, `Ended` |
+| Browser, finger on a screen | `Began`, `Changed`, `Ended` |
+| X11, touchpad in a browser, wheel of a mouse | `None` |
+
+- A step at the start or the end can have a `delta` of zero. Listeners get it too.
+- Where the phase is `None`, nothing tells the end. An application can only wait for a pause.
+- A program that owns the event loop gives the phase to `Window::wheel_in` or `Embedded::wheel_in`. In a test,
+  `TestUi::scroll_in` does it.
 
 ### Rows of different heights
 
@@ -97,7 +113,10 @@ ui.list(&self.messages, RowHeight::measured(40.), |ui| ...);            // 40 un
 - `measured` is for text that wraps. A label wraps only with a width or `fill_width`. The scroll bar is an
   estimate until all rows were visible. A row that is empty counts as one pixel.
 - `by` runs for each row once, and again when the row changes. It does not follow values, and the height has to
-  be positive. Rust needs the type of the row in the closure.
+  be positive. It can also return a name such as `theme::ROW_HEIGHT`. Rust needs the type of the row in the closure.
+- With another density, or a theme with other sizes, `by` runs again for all rows. `measured` measures the
+  visible rows again. If its guess is a name of the theme, the known heights of the other rows grow or shrink
+  with it. With a number, they stay until the rows are visible.
 - A row that leaves the view loses its elements, unless something goes on in it: it has the focus, holds an open
   popup or dialog, or the pointer pressed it. There is one rule for all lists.
 
@@ -347,6 +366,9 @@ ui.text_input(&self.port).on_propose(|this, text, _| {
   and Shift with Enter then makes a line break. Without `on_submit`, Enter always makes a line break.
 - Enter in a `text_input` runs its `on_submit`. In a dialog, Enter that nothing else uses presses the
   button with `default_button()`.
+- `selected_range(&value)` connects the selection with a `Value<Range<usize>>`, in both directions. The range
+  counts bytes of the text, and an empty one is the caret. A range from the application moves to the borders
+  of characters, ends a composition, and works without the focus. It does not tell at which end the caret is.
 - Up in the first line goes to the start of the text, and Down in the last line to its end.
 - Tab moves the focus. An editor for code is a custom element, not a text area.
 - `password` shows a dot for each letter. It allows no copying, cutting or input method. The keys for words

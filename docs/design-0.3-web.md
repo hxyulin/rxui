@@ -151,7 +151,8 @@ canvas, and gives no clipboard events. 0.2 came to the same result.
   it.
   Motion is what the browser gives as `movementX` and `movementY`, whose unit depends on it.
 - **Wheel.** The page scrolls if nothing in the canvas did. `wheel` returns true if a listener
-  prevented it, or the page would scroll then.
+  prevented it, or the page would scroll then. A finger tells the phases `Began`, `Changed` and `Ended`. A
+  wheel or touchpad tells none.
 - **Clipboard.** The browser gives the text only in its own `copy`, `cut` and `paste` events. So the
   host leaves these shortcuts to the browser and gives the key to the core in the event.
 - **Input method** through a hidden text field, as in 0.2.

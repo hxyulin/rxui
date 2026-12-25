@@ -8,6 +8,7 @@ mod look;
 mod presets;
 
 use crate::{
+    ColorScheme,
     scene::Color,
     style::{Shadow, Size},
 };
@@ -16,7 +17,8 @@ pub use generate::ThemeSeed;
 pub(crate) use look::set_system;
 pub use look::{Density, ThemeMode, Themes};
 pub(crate) use look::{
-    follow_system, look, notify, set_density, set_theme_mode, set_themes, sizes, version,
+    chosen_scheme, follow_system, look, notify, set_density, set_theme_mode, set_themes, sizes,
+    version,
 };
 use std::{
     fmt,
@@ -120,6 +122,11 @@ colors! {
     /// The color of [`TEXT_SHADOW`].
     TEXT_SHADOW_COLOR;
 }
+/// What is disabled shows these instead of [`ACCENT`] and [`ACCENT_TEXT`]. An application does not see
+/// them. See [`Theme::with_disabled_accent`].
+pub(crate) const DISABLED_ACCENT: Color = Color::theme(RESERVED - 1);
+pub(crate) const DISABLED_ACCENT_TEXT: Color = Color::theme(RESERVED - 2);
+
 /// A color of the application, which gives the numbers from 0 itself. Each theme gets their values
 /// from [`Theme::with_own_colors`].
 ///
@@ -347,6 +354,26 @@ impl Theme {
             sizes: BALANCED,
             own_sizes: Vec::new(),
         }))
+        .with_disabled_accent()
+    }
+    /// Sets the two colors that [`ACCENT`] and [`ACCENT_TEXT`] have in what is disabled. Dark text on
+    /// an accent that fades to a dark background nearly disappears, so a faint accent with bright
+    /// text replaces both there.
+    fn with_disabled_accent(mut self) -> Self {
+        let light = |name| {
+            let [r, g, b, a] = self.color(name);
+            luminance([decode(r), decode(g), decode(b), a])
+        };
+        let new = match self.is_dark() && light(ACCENT_TEXT) < light(ACCENT) {
+            true => [ACCENT_SUBTLE, FOCUS],
+            false => [ACCENT, ACCENT_TEXT],
+        };
+        let new = new.map(|name| self.color(name));
+        let colors = &mut Arc::make_mut(&mut self.0).colors;
+        for (name, color) in [DISABLED_ACCENT, DISABLED_ACCENT_TEXT].into_iter().zip(new) {
+            colors[name.theme_index().expect("it is a name") as usize] = color;
+        }
+        self
     }
     /// Replaces a color, for example `theme::ACCENT`. The colors for hover and pressed do not
     /// follow by themselves, but [`Self::generate`] calculates them.
@@ -360,7 +387,7 @@ impl Theme {
         let colors = &mut Arc::make_mut(&mut self.0).colors;
         colors.resize(colors.len().max(at + 1), MAGENTA);
         colors[at] = color;
-        self
+        self.with_disabled_accent()
     }
     /// Gives values to the colors of the application, from [`own_color(0)`](own_color) on.
     #[must_use]
@@ -411,6 +438,12 @@ impl Theme {
     /// The number behind a size, in logical pixels.
     pub fn size(&self, size: impl Into<Size>) -> f32 {
         size.into().resolve(&self.0.sizes)
+    }
+    pub(crate) fn scheme(&self) -> ColorScheme {
+        match self.is_dark() {
+            true => ColorScheme::Dark,
+            false => ColorScheme::Light,
+        }
     }
     /// Whether the background is dark.
     pub fn is_dark(&self) -> bool {

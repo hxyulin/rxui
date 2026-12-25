@@ -173,7 +173,9 @@ fn filtered_box(p: vec2f, bounds: vec2f, footprint: vec2f) -> f32 {
 }
 fn box_coverage(p: vec2f, half_size: vec2f, radii: vec4f) -> f32 {
     let distance = rounded_box_distance(p, half_size, radii);
-    let edge = max(fwidth(distance), 1e-6);
+    // Each pixel has to look at its own neighbors. `fwidth` leaves that to the GPU, and some take
+    // one result for all four pixels of a block, which makes the corners of a square box paler.
+    let edge = max(fwidthFine(distance), 1e-6);
     let footprint = max(fwidth(p), vec2f(1e-6));
     return min(saturate(0.5 - distance / edge), filtered_box(p, half_size, footprint));
 }

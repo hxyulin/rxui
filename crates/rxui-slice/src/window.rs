@@ -1,5 +1,6 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
+    ColorScheme,
     canvas::Canvas,
     drag::{Above, EdgeScroll},
     each::{Each, Part, PartBind, Pulled, Record, Template, targets},
@@ -310,6 +311,13 @@ impl Window {
             None => theirs,
         }
     }
+    /// What fits the content for a title bar. None means as the system is set.
+    pub(crate) fn title_scheme(&self) -> Option<ColorScheme> {
+        match &self.look.theme {
+            Some(own) => Some(own.scheme()),
+            None => theme::chosen_scheme(),
+        }
+    }
     /// Shows the current theme, density and fonts.
     #[inline]
     fn update_look(&mut self, text: &mut dyn TextEngine) {
@@ -437,7 +445,7 @@ impl Window {
         let mut told = 0;
         let mut rounds = 0;
         for all in 0.. {
-            self.take_handles();
+            let has_new_range = self.take_handles();
             self.tree.run_layout(text);
             self.tree.place_popups(text);
             // Only marks are left.
@@ -445,10 +453,10 @@ impl Window {
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
             let changed = self.tree.changed_areas.len();
-            let is_followed = changed > told && {
+            if changed > told {
                 self.tree.publish_areas(told);
-                follow::is_queued(self.id)
-            };
+            }
+            let is_followed = (changed > told || has_new_range) && follow::is_queued(self.id);
             told = changed;
             if resized.is_empty() && !moved && !is_followed {
                 self.rests.clear();
@@ -603,6 +611,10 @@ impl Window {
                     self.run_scope(f.element);
                 }
                 CONDITION => self.run_condition(f.element),
+                // Its range counts after the bindings of this frame, which can change the text.
+                SCROLL if self.tree.input(f.element).is_some() => {
+                    self.tree.new_areas.push((f.element, f.birth));
+                }
                 SCROLL => self.jump(f.element),
                 _ if self.tree.drawing(f.element).is_some() => {
                     self.tree.scene.grown.push(f.element);
@@ -878,10 +890,12 @@ impl Window {
         }
         self.set_references(e, node.references.take());
         match node.own.take().map(|own| *own) {
-            Some(OwnSpec::Input(spec)) => {
+            Some(OwnSpec::Input(mut spec)) => {
+                let range = spec.range.take();
                 let input = Input::new(spec, self.tree.texts[e as usize].as_str());
                 self.tree.need_extra(e).own = Some(Box::new(Own::Input(input)));
                 self.tree.touch_input(e, true);
+                self.set_range(e, range);
             }
             Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
             None => {}
@@ -942,7 +956,8 @@ impl Window {
         }
         self.set_references(e, node.references.take());
         match node.own.take().map(|own| *own) {
-            Some(OwnSpec::Input(spec)) => {
+            Some(OwnSpec::Input(mut spec)) => {
+                let range = spec.range.take();
                 if let Some(input) = self.tree.input_mut(e) {
                     let shape =
                         |spec: &InputSpec| (spec.area.map(|area| area.lines), spec.is_password);
@@ -952,6 +967,7 @@ impl Window {
                         self.tree.touch_input(e, true);
                     }
                 }
+                self.set_range(e, range);
             }
             Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
             None => {}
@@ -1270,6 +1286,7 @@ impl Window {
             range: is_list.then_some(0..0),
             kept: Vec::new(),
             heights: None,
+            has_old_sizes: false,
         });
 
         let old = self.tree.need_extra(e).scope.take().map(|s| *s);
@@ -1372,6 +1389,7 @@ impl Window {
         new.range = old.range.take();
         new.kept = std::mem::take(&mut old.kept);
         new.heights = old.heights.take();
+        new.has_old_sizes = old.has_old_sizes;
         // They know the list already, so its rows do not find them again.
         new.selections = std::mem::take(&mut old.selections);
         let pairs = new.templates.iter_mut().zip(&mut old.templates);
@@ -1426,7 +1444,7 @@ impl Window {
                 return;
             };
             let count = rows.len();
-            if !same_rows {
+            if !same_rows || each.has_old_sizes {
                 let steps = window.sync_heights(e, each);
                 window.check_choice(each, steps.as_deref());
             }
@@ -1503,12 +1521,17 @@ impl Window {
             anchors.extend(rows.map(|row| (row, scroll - each.row_top(height, row))));
         }
         let rows = each.rows.clone();
+        let has_old_sizes = std::mem::take(&mut each.has_old_sizes);
+        if has_old_sizes {
+            rows.follow_sizes(&mut each.heights);
+        }
         let steps = rows.sync(&mut each.heights);
-        if each.heights.is_some() && steps.as_ref().is_none_or(|s| !s.is_empty()) {
+        let is_same = |s: &Vec<Step>| s.is_empty() && !has_old_sizes;
+        if each.heights.is_some() && !steps.as_ref().is_some_and(is_same) {
             self.tree.mark_layout(e);
         }
         let place = match &steps {
-            Some(steps) if steps.is_empty() => return Some(Vec::new()),
+            Some(steps) if is_same(steps) => return Some(Vec::new()),
             Some(steps) => anchors.iter().find_map(|&(row, within)| {
                 let row = steps.iter().try_fold(row, |row, step| step.moved(row))?;
                 Some((row, within))
@@ -1523,6 +1546,11 @@ impl Window {
             }
         };
         if let Some((row, within)) = place {
+            // Less of the row can be there now.
+            let within = match &each.heights {
+                Some(heights) if has_old_sizes => within.min(heights.height(row).into()),
+                _ => within,
+            };
             let to = each.row_top(height, row) + within;
             self.tree.scroll_with_rows(e, to);
             if let Some(area) = self.tree.area_mut(e) {
