@@ -7,7 +7,7 @@ use crate::{
     list::{DerivedList, ListValue, Row, RowId},
     react,
     selection::Selection,
-    send,
+    send, timer,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -401,9 +401,9 @@ impl<T: Send> Writer<T> {
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
     INBOX.with(|inbox| *inbox.waker.lock().expect("lock poisoned") = Some(Arc::new(wake)));
 }
-/// Whether a writer or a sender waits.
+/// Whether a writer, a sender or a timer waits for a frame.
 pub(crate) fn is_written() -> bool {
-    INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting()
+    INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting() || timer::is_due()
 }
 /// How often [`receive`] ran.
 #[cfg(feature = "window")]
@@ -439,6 +439,7 @@ pub(crate) fn receive(budget: Duration) {
     RECEIVED.set(RECEIVED.get().wrapping_add(1));
     open_inbox();
     send::deliver(budget);
+    timer::run_due();
     react::settle();
 }
 

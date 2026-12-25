@@ -87,6 +87,8 @@ impl<V, T> Default for RowFns<V, T> {
 }
 pub(crate) struct TypedRows<V: 'static, T> {
     entity: Entity<V>,
+    /// The place of the list, for controls in its rows.
+    place: u64,
     list: ListValue<T>,
     fns: RowFns<V, T>,
     items: RefCell<Vec<Option<Row<T>>>>,
@@ -94,9 +96,10 @@ pub(crate) struct TypedRows<V: 'static, T> {
     seen: Cell<Option<u64>>,
 }
 impl<V, T> TypedRows<V, T> {
-    pub fn new(entity: Entity<V>, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
+    pub fn new(entity: Entity<V>, place: u64, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
         Self {
             entity,
+            place,
             list,
             fns,
             items: RefCell::default(),
@@ -192,10 +195,10 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
         });
     }
     fn part(&self, part: u16, record: u32) -> Fill {
-        let (entity, row) = (self.entity.clone(), self.row(record));
+        let (entity, place, row) = (self.entity.clone(), self.place, self.row(record));
         let part = self.fns.parts[part as usize].clone();
         Rc::new(move |rec| {
-            let mut show = |view: &V| (part.fill)(view, &row, &mut Ui::new(rec, &entity));
+            let mut show = |view: &V| (part.fill)(view, &row, &mut Ui::at(rec, &entity, place));
             match &part.condition {
                 None => entity.read(show),
                 Some(condition) => entity.read(|view| {

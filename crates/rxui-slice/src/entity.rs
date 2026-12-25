@@ -6,12 +6,15 @@ use crate::{
     react,
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
+    timer::{self, Task},
     value::Source,
 };
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     fmt,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 /// Something that ends with an entity, by its `Drop`.
@@ -21,7 +24,9 @@ pub(crate) trait Attached {
 }
 struct Inner<V> {
     follow: Follow,
-    place: Place,
+    /// Where `ui.keep` and `ui.on_mount` find something again when a part runs again. It is the ID
+    /// of a view. Each control has its own.
+    place: u64,
     value: RefCell<V>,
     attached: RefCell<Vec<Box<dyn Attached>>>,
 }
@@ -29,15 +34,6 @@ impl<V> Followed for Inner<V> {
     fn follow(&self) -> &Follow {
         &self.follow
     }
-}
-
-/// How `ui.keep` and `ui.on_mount` find something again when a part runs again.
-#[derive(Clone, Copy)]
-pub(crate) struct Place {
-    /// ID of the view. A control uses that of the view around it.
-    pub scope: u32,
-    /// Differs for each view and control in a part.
-    pub owner: u64,
 }
 
 /// Shared state, usually a view. It ends with its last handle, and `Drop` cleans up.
@@ -62,17 +58,25 @@ impl<V: 'static> Entity<V> {
     /// Makes an entity.
     pub fn new(value: V) -> Self {
         let follow = Follow::new();
-        let place = Place {
-            scope: follow.id,
-            owner: follow.id.into(),
-        };
+        let place = follow.id.into();
         Self::with_place(value, follow, place)
     }
-    /// Makes the state of a control for one run of the part around it.
-    pub(crate) fn of_control(value: V, place: Place) -> Self {
+    /// Makes the state of a control for its place.
+    pub(crate) fn of_control(value: V, place: u64) -> Self {
         Self::with_place(value, Follow::new(), place)
     }
-    fn with_place(value: V, follow: Follow, place: Place) -> Self {
+    /// The entity as something that a place keeps.
+    pub(crate) fn state(&self) -> Rc<dyn Any> {
+        self.0.clone()
+    }
+    pub(crate) fn from_state(state: Rc<dyn Any>) -> Option<Self> {
+        state.downcast().ok().map(Self)
+    }
+    /// Gives a control its new value, and returns the old one.
+    pub(crate) fn replace(&self, value: V) -> V {
+        self.0.value.replace(value)
+    }
+    fn with_place(value: V, follow: Follow, place: u64) -> Self {
         Self(Rc::new(Inner {
             follow,
             place,
@@ -147,7 +151,7 @@ impl<V: 'static> Entity<V> {
             request_sweep(self.0.clone());
         }
     }
-    pub(crate) fn place(&self) -> Place {
+    pub(crate) fn place(&self) -> u64 {
         self.0.place
     }
     pub(crate) fn id(&self) -> u32 {
@@ -237,6 +241,25 @@ impl<V: 'static> Cx<'_, V> {
     {
         let handler = react::on_change(self.entity.downgrade(), source, f);
         self.entity.attach(handler);
+    }
+    /// Runs `f` once after some time, before the bindings of a frame. Dropping the [`Task`] cancels it.
+    /// It also ends with the entity.
+    ///
+    /// The host moves the clock, and tests do it with [`TestUi::advance`](crate::TestUi::advance).
+    pub fn after(
+        &mut self,
+        time: Duration,
+        f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let entity = self.entity.downgrade();
+        let call = move || {
+            if let Some(entity) = entity.upgrade() {
+                entity.update(&f);
+            }
+        };
+        let (task, end) = timer::after(time, Rc::new(call));
+        self.entity.attach(end);
+        task
     }
     /// Gives the keyboard focus to an element, and scrolls to it. The element can also be one that
     /// the next frame creates.
@@ -336,10 +359,14 @@ impl<E: 'static> Handler<E> {
     }
     /// Runs the listener directly after the current one. So both views may be the same.
     pub fn call(&self, event: E) {
+        self.call_with(move || event);
+    }
+    /// Like [`Self::call`], with an event that is made when the listener runs.
+    pub(crate) fn call_with(&self, event: impl FnOnce() -> E + 'static) {
         let (f, event) = (self.0.clone(), Cell::new(Some(event)));
         let call = move || {
             if let Some(event) = event.take() {
-                f(event);
+                f(event());
             }
         };
         DEFERRED.with_borrow_mut(|d| d.push(Rc::new(call)));

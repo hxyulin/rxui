@@ -8,6 +8,7 @@ use crate::{
     scene::{Instance, Kind as Shape, Paint},
     style::Align,
     text::{Fit, TextEngine},
+    timer,
     tree::{Tree, flag},
     window::Window,
     words::Words,
@@ -318,9 +319,11 @@ pub(crate) struct Press {
 
 impl Window {
     /// Tells the window the time, from any start that stays the same. The caret blinks with it,
-    /// and it decides whether two presses are a double click.
+    /// it decides whether two presses are a double click, and [`Cx::after`](crate::Cx::after) waits
+    /// for it. That needs only one window of the thread.
     pub fn set_time(&mut self, now: Duration) {
         self.time = now;
+        timer::set_now(now);
         let Some(e) = self.focused() else {
             return;
         };

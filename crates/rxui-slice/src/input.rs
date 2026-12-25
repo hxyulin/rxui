@@ -3,9 +3,10 @@ use crate::{
     entity::run_deferred,
     focus::{KeyEvent, RawKeyEvent},
     native::{MotionEvent, WindowChange},
-    record::{Call, Listener},
+    record::{Call, Listener, Site},
     refs::in_window,
     scene::Paint,
+    style::Look,
     tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
@@ -57,6 +58,48 @@ pub struct WheelEvent {
     pub position: [f32; 2],
     /// How far the content should move. Positive numbers show what is right and below.
     pub delta: [f32; 2],
+}
+
+/// The shape of the pointer. See [`crate::Element::cursor`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[repr(u32)]
+pub enum Cursor {
+    /// The usual arrow.
+    #[default]
+    Arrow,
+    /// A hand, for links.
+    Hand,
+    /// For text that can be selected or edited. Inputs have it by themselves.
+    Text,
+    /// For an edge between two columns.
+    ColumnResize,
+    /// For an edge between two rows.
+    RowResize,
+    /// Something here can be dragged.
+    Grab,
+    /// Something is being dragged.
+    Grabbing,
+    /// For choosing a point.
+    Crosshair,
+    /// The pointer cannot do anything here.
+    Forbidden,
+}
+impl Cursor {
+    fn of(number: u32) -> Self {
+        let all = [
+            Self::Arrow,
+            Self::Hand,
+            Self::Text,
+            Self::ColumnResize,
+            Self::RowResize,
+            Self::Grab,
+            Self::Grabbing,
+            Self::Crosshair,
+            Self::Forbidden,
+        ];
+        all[number as usize]
+    }
 }
 
 /// The event that a listener waits for.
@@ -206,6 +249,9 @@ impl Tree {
     /// `at` is relative to the content of the parent.
     fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
         let head = &self.heads[e as usize];
+        if self.style(e).look.focusable & Look::NO_POINTER != 0 {
+            return None;
+        }
         if head.kind == Kind::Group && self.style(e).look.grouped == 0 {
             return self.hit_children(e, at);
         }
@@ -368,18 +414,22 @@ impl Window {
             pointer.set(new);
         }
     }
-    /// Calls the listeners of an element.
-    fn call(&self, (e, birth): Named, on: On, capture: bool, event: &EventState) {
+    /// Calls the listeners of an element. Returns whether one of a control ran, or one of an
+    /// element that acts as a button.
+    fn call(&self, (e, birth): Named, on: On, capture: bool, event: &EventState) -> bool {
         if !self.tree.is_live(e, birth) {
-            return;
+            return false;
         }
+        let is_pressable = self.tree.is_pressable(e);
+        let mut of_control = false;
         let wanted = |l: &&Listener| l.on == on && l.capture == capture;
         event.rect.set(self.tree.window_rect(e));
         if let Some(extra) = self.tree.extra(e) {
             for listener in extra.listeners.iter().filter(wanted) {
                 if let Call::View(f) = &listener.call {
+                    of_control |= listener.of_control || is_pressable;
                     self.localize(e, event);
-                    in_window(self.id, || {
+                    self.listen(listener.site, || {
                         f(event);
                         run_deferred();
                     });
@@ -394,13 +444,25 @@ impl Window {
                 if let Call::Row(n) = listener.call
                     && wanted(&listener)
                 {
+                    of_control |= listener.of_control || is_pressable;
                     self.localize(e, event);
-                    in_window(self.id, || {
+                    self.listen(listener.site, || {
                         each.rows.call(n, record, event);
                         run_deferred();
                     });
                 }
             }
+        }
+        of_control
+    }
+    /// Runs a listener.
+    fn listen(&self, site: Site, f: impl FnOnce()) {
+        #[cfg(debug_assertions)]
+        self.checks.listen(site, || in_window(self.id, f));
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = site;
+            in_window(self.id, f);
         }
     }
     /// Gives an event to a single element.
@@ -446,7 +508,11 @@ impl Window {
             if event.stopped.get() {
                 return;
             }
-            self.call(e, on, capture, event);
+            let of_control = self.call(e, on, capture, event);
+            if on == On::Click && of_control && !capture {
+                // It used the click, like a key that means something to it.
+                return;
+            }
             if event.captured.take() {
                 self.pointer.captured = Some(e);
             }
@@ -457,6 +523,21 @@ impl Window {
             Some((e, birth)) if self.tree.is_live(e, birth) => self.tree.path(e),
             _ => self.pointer.hovered.clone(),
         }
+    }
+    /// The shape of the pointer at its last position.
+    pub fn cursor(&self) -> Cursor {
+        let path = self.target();
+        let mut found = self.enabled(&path).iter().filter_map(|&(e, birth)| {
+            if !self.tree.is_live(e, birth) {
+                return None;
+            }
+            match self.tree.style(e).look.focusable >> Look::CURSOR {
+                0 if self.tree.heads[e as usize].kind == Kind::Input => Some(Cursor::Text),
+                0 => None,
+                number => Some(Cursor::of(number - 1)),
+            }
+        });
+        found.next().unwrap_or_default()
     }
     /// Finds the hovered elements again, and tells them.
     pub(crate) fn update_hover(&mut self) {

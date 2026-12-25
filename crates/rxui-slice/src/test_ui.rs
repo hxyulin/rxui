@@ -6,6 +6,7 @@ use crate::{
     scene::{GlyphUpload, Kind as Shape, Paint},
     source::hash,
     text::{Fit, Glyph, TextEngine, TextStyle},
+    timer,
     tree::{Kind, NONE},
 };
 use std::{fmt, hash::Hash, time::Duration};
@@ -348,8 +349,9 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             view: view.clone(),
             window: Window::new(view, size, 1.),
             engine,
-            time: Duration::ZERO,
+            time: timer::now(),
         };
+        test.window.set_time(test.time);
         test.settle();
         test
     }
@@ -392,10 +394,17 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     pub fn window(&mut self) -> &mut Window {
         &mut self.window
     }
-    /// Lets time pass, for the caret and for double clicks.
+    /// Lets time pass, for the caret, for double clicks and for [`Cx::after`].
     pub fn advance(&mut self, by: Duration) {
-        self.time += by;
-        self.window.set_time(self.time);
+        let end = self.time + by;
+        // Each timer runs at its own time, so one that it starts can run too.
+        while let Some(at) = timer::next().filter(|at| *at <= end) {
+            self.time = at.max(self.time);
+            self.window.set_time(self.time);
+            self.settle();
+        }
+        self.time = end;
+        self.window.set_time(end);
         self.settle();
     }
     /// Changes the size of the window.
@@ -488,6 +497,26 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             at = tree.links[at as usize].parent;
         }
         self.window.pointer_moved(position);
+        self.settle();
+    }
+    /// Presses the primary button in the middle of the visible part of an element, moves the pointer
+    /// by this many logical pixels in two steps, and releases the button.
+    ///
+    /// # Panics
+    /// As [`Self::click`].
+    #[track_caller]
+    pub fn drag(&mut self, what: impl Into<Find>, by: [f32; 2]) {
+        let what = what.into();
+        self.hover(what.clone());
+        let [x, y] = self.find(what).center();
+        self.window.press = Press::default();
+        self.window.pointer_pressed(PointerButton::Primary);
+        self.settle();
+        for part in [0.5, 1.] {
+            self.window.pointer_moved([x + by[0] * part, y + by[1] * part]);
+            self.settle();
+        }
+        self.window.pointer_released(PointerButton::Primary);
         self.settle();
     }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether

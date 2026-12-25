@@ -323,15 +323,17 @@ fn guarded<S>(state: &mut S, let_go: impl FnOnce(&mut S), f: impl FnOnce(&mut S)
         resume_unwind(panic);
     }
 }
-/// Lets the thread sleep until the caret of an active window blinks, a window needs a look, or
-/// until `start`.
+/// Lets the thread sleep until the caret of an active window blinks, a window needs a look, a timer
+/// is due, or until `start`.
 fn sleep<'a>(
     event_loop: &ActiveEventLoop,
     windows: impl Iterator<Item = (&'a Input, &'a Window)>,
     start: Option<f64>,
 ) {
     let now = now();
-    let mut next = start.map(Duration::from_secs_f64);
+    let timer = crate::timer::next();
+    let start = start.map(Duration::from_secs_f64);
+    let mut next = [start, timer].into_iter().flatten().min();
     for (input, window) in windows {
         let caret = window.wakes_at().filter(|_| input.keyboard.is_active);
         let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);

@@ -48,18 +48,20 @@ impl<V: 'static> Ui<'_, V> {
         key: impl Fn(&T) -> K + 'static,
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Dialog> {
-        let entity = self.entity().clone();
+        let (entity, place) = (self.entity().clone(), self.place());
+        let of_control = self.is_control();
         let (item, open) = (item.clone(), item.openness());
         self.group(Content::Popup(Rc::new(PopupSpec {
             open,
             request: None,
             place: None,
             backdrop: BACKDROP,
+            of_control,
             fill: Rc::new(move |rec| {
                 item.read(|item| {
                     let Some(item) = item else { return };
                     rec.start_variant(hash(key(item)));
-                    entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));
+                    entity.read(|view| f(view, item, &mut Ui::at(rec, &entity, place)));
                 });
             }),
         })))

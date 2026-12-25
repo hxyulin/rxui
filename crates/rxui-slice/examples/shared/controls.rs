@@ -103,7 +103,7 @@ pub fn combobox<V: 'static>(
         shown,
         choose,
     };
-    ui.control(combo, |ui| {
+    ui.control(combo, |_, ui| {
         ui.text_input(text)
             .width(220.)
             .placeholder("Search")

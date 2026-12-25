@@ -1,0 +1,105 @@
+//! Calls after some time, see [`crate::Cx::after`].
+//!
+//! The thread has one clock, which the host or a test moves with [`crate::Window::set_time`]. Timers
+//! that are due run together with messages, before the bindings of a frame.
+use crate::entity::Attached;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    fmt,
+    rc::Rc,
+    time::Duration,
+};
+
+type Key = (Duration, u32);
+thread_local! {
+    /// What the first call of [`set_now`] got. Before it, the clock stands still.
+    static START: Cell<Option<Duration>> = const { Cell::new(None) };
+    /// Time since then.
+    static ELAPSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    /// By the elapsed time at which they are due.
+    static TIMERS: RefCell<BTreeMap<Key, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Something that happens later. Dropping it cancels it, so a new one in the same field replaces the
+/// old one.
+#[must_use = "dropping it cancels it"]
+pub struct Task(Key);
+impl fmt::Debug for Task {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Task")
+    }
+}
+impl Task {
+    /// Lets it go on until its entity ends.
+    pub fn detach(self) {
+        std::mem::forget(self);
+    }
+}
+impl Drop for Task {
+    fn drop(&mut self) {
+        cancel(self.0);
+    }
+}
+/// Belongs to the entity, and ends the timer with it.
+pub(crate) struct End(Key);
+impl Attached for End {
+    fn is_live(&self) -> bool {
+        // The numbers in the keys never repeat while a timer waits.
+        TIMERS.with_borrow(|t| t.contains_key(&self.0))
+    }
+}
+impl Drop for End {
+    fn drop(&mut self) {
+        cancel(self.0);
+    }
+}
+fn cancel(key: Key) {
+    // The map is gone while the thread ends.
+    let f = TIMERS.try_with(|t| t.borrow_mut().remove(&key));
+    // This may run code of the application.
+    drop(f);
+}
+
+pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
+    let key = (ELAPSED.get().saturating_add(time), crate::follow::new_id());
+    TIMERS.with_borrow_mut(|t| t.insert(key, f));
+    (Task(key), End(key))
+}
+/// Moves the clock. It never goes back.
+pub(crate) fn set_now(now: Duration) {
+    let start = START.get().unwrap_or(now);
+    START.set(Some(start));
+    ELAPSED.set(ELAPSED.get().max(now.saturating_sub(start)));
+}
+/// The last time that the clock got.
+pub(crate) fn now() -> Duration {
+    START.get().unwrap_or_default() + ELAPSED.get()
+}
+/// When the next timer is due.
+pub(crate) fn next() -> Option<Duration> {
+    let (at, _) = TIMERS.with_borrow(|t| t.first_key_value().map(|(key, _)| *key))?;
+    START.get().unwrap_or_default().checked_add(at)
+}
+/// Whether a timer waits for a frame.
+pub(crate) fn is_due() -> bool {
+    TIMERS.with_borrow(|t| t.first_key_value().is_some_and(|(key, _)| key.0 <= ELAPSED.get()))
+}
+/// Runs the timers that are due. Those that begin meanwhile have to wait, also without a time.
+pub(crate) fn run_due() {
+    if !is_due() {
+        return;
+    }
+    let end = (ELAPSED.get(), crate::follow::new_id());
+    loop {
+        // One of them can cancel others.
+        let first = TIMERS.with_borrow_mut(|t| {
+            let first = t.first_entry().filter(|e| *e.key() < end)?;
+            Some(first.remove())
+        });
+        match first {
+            Some(f) => f(),
+            None => return,
+        }
+    }
+}

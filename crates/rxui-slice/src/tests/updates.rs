@@ -125,7 +125,7 @@ fn a_view_in_two_placements_shares_values_but_not_state() {
             let opened = ui.keep("opened", || Entity::new(Counter::new()));
             ui.label(&self.text);
             let count = opened.peek(|c| c.count.clone());
-            ui.control(count.clone(), |ui| {
+            ui.control(count.clone(), |_, ui| {
                 ui.button(count)
                     .on_click(|count, _| count.update(|c| *c += 1));
             });
@@ -420,7 +420,7 @@ fn a_control_calls_the_application() {
             open: open.clone(),
             choose,
         };
-        ui.control(combo, |ui| {
+        ui.control(combo, |_, ui| {
             ui.button("choose")
                 .on_click(|this, _| this.open.update(|o| *o = !*o));
             ui.when(
@@ -465,7 +465,7 @@ fn state_ends_with_its_part() {
                     let content = ui.content(|_, ui| {
                         ui.label("content");
                     });
-                    ui.control((), |ui| ui.insert(&content));
+                    ui.control((), |_, ui| ui.insert(&content));
                 },
             );
         }
@@ -519,7 +519,7 @@ fn views_and_controls_know_when_they_appear_and_leave() {
                 if shown & 4 != 0 {
                     // A control without elements of its own that end.
                     let log = this.log.clone();
-                    ui.control(log, |ui| {
+                    ui.control(log, |_, ui| {
                         ui.on_mount(|log, _| log.borrow_mut().push("+c".into()));
                         ui.on_unmount(|log, _| log.borrow_mut().push("-c".into()));
                     });
@@ -569,7 +569,7 @@ fn a_control_gets_new_arguments_and_keeps_its_state() {
         struct Counting(Value<i32>, i32, &'static str, Log);
         let count = ui.keep(key, Value::<i32>::default);
         let this = Counting(count.clone(), step, key, log.clone());
-        ui.control(this, |ui| {
+        ui.control(this, |_, ui| {
             ui.on_mount(|this, _| this.3.borrow_mut().push(format!("+{}", this.2)));
             ui.on_unmount(|this, _| {
                 let left = format!("-{}{}", this.2, this.1);
@@ -585,7 +585,7 @@ fn a_control_gets_new_arguments_and_keeps_its_state() {
             ui.part(|this, ui| {
                 let step = this.0.get();
                 let (first, log) = (this.1.get(), this.2.clone());
-                ui.control((), |ui| {
+                ui.control((), |_, ui| {
                     if first {
                         counter(ui, "a", &log, step);
                     }
