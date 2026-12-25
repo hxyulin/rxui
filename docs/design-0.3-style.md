@@ -227,7 +227,9 @@ An application that sets a color replaces only that color.
 
 Something disabled gets an opacity of 0.4, in all themes. In the light theme it is paler than in 0.2. That is
 hard to read on a disabled `primary` button if a dark theme has dark text on its accent color, as in high
-contrast. There, the button has the colors `ACCENT_SUBTLE` and `FOCUS`: bright text on a dark box.
+contrast. There, the button has the colors `ACCENT_SUBTLE` and `FOCUS`: bright text on a dark box. The same happens to
+every background in `ACCENT` and to texts and backgrounds in `ACCENT_TEXT`, so marks of controls stay visible. A
+border in `ACCENT` only fades.
 
 ## Icons
 

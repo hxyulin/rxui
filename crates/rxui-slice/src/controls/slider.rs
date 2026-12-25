@@ -148,7 +148,9 @@ impl<V: 'static, T: Number> Control<V> for Slider<T> {
                             .bind_width_fraction(|this| this.set.fraction())
                             .height(RAIL)
                             .radius(RAIL / 2.)
-                            .background(theme::ACCENT);
+                            // A disabled background in this color would be too faint on the rail.
+                            .border(RAIL / 2.)
+                            .border_color(theme::ACCENT);
                         ui.block()
                             .width(THUMB)
                             .height(THUMB)

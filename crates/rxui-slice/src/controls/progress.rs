@@ -35,7 +35,9 @@ impl<V: 'static> Control<V> for Progress {
                         .bind_width_fraction(Self::part)
                         .fill_height()
                         .radius(3.)
-                        .background(theme::ACCENT);
+                        // A disabled background in this color would be too faint on the bar.
+                        .border(3.)
+                        .border_color(theme::ACCENT);
                 });
         });
     }
