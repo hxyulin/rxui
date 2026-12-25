@@ -50,6 +50,7 @@ pub struct Window {
     background: [f32; 4],
     colors: Vec<[f32; 4]>,
     send_colors: bool,
+    send_glyphs: bool,
     uploads: Vec<GlyphUpload>,
     texture_size: u32,
     draws: Vec<Draw>,
@@ -95,6 +96,8 @@ impl Window {
             background: [0., 0., 0., 1.],
             colors: Vec::new(),
             send_colors: true,
+            // The engine may have given its images to an earlier window.
+            send_glyphs: true,
             uploads: Vec::new(),
             texture_size: 0,
             draws: Vec::new(),
@@ -147,6 +150,7 @@ impl Window {
         self.tree.scene.rewrite = true;
         self.tree.scene.send_spaces = true;
         self.send_colors = true;
+        self.send_glyphs = true;
     }
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
@@ -186,6 +190,9 @@ impl Window {
             self.update_hover();
         }
         self.tree.paint(text);
+        if std::mem::take(&mut self.send_glyphs) {
+            text.upload_again();
+        }
         self.uploads = text.take_uploads();
         self.texture_size = text.texture_size();
         let scene = &self.tree.scene;

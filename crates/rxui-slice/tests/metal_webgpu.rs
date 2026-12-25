@@ -19,6 +19,9 @@ use rxui_slice::{
     webgpu::{WebGpu, WebGpuError},
 };
 
+#[path = "metal_webgpu_window/mod.rs"]
+mod window;
+
 const SOURCE_SANS: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
 const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic.ttf");
 const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");

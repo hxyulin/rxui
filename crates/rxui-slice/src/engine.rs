@@ -109,11 +109,6 @@ impl Engine {
         self.shaped = ShapedLines::default();
         self.cuts.clear();
     }
-    /// Gives both glyph textures in full with the next [`TextEngine::take_uploads`], for a new
-    /// backend or after an error.
-    pub fn upload_again(&mut self) {
-        self.images.upload_again();
-    }
 
     /// Lays text out, and gives its glyphs to a pen if there is one.
     fn lay_out(
@@ -288,6 +283,9 @@ impl TextEngine for Engine {
     }
     fn take_uploads(&mut self) -> Vec<GlyphUpload> {
         self.images.take_uploads()
+    }
+    fn upload_again(&mut self) {
+        self.images.upload_again();
     }
     fn generation(&self) -> u32 {
         self.images.generation()

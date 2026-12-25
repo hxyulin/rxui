@@ -54,6 +54,9 @@ pub trait TextEngine {
     fn texture_size(&self) -> u32;
     /// Takes the glyph images that are new since the last call.
     fn take_uploads(&mut self) -> Vec<GlyphUpload>;
+    /// Gives all glyph images again with the next [`Self::take_uploads`], for a new backend or
+    /// after a frame that failed.
+    fn upload_again(&mut self);
     /// Increases when texels moved, so that all glyphs have to be written again.
     fn generation(&self) -> u32;
 }

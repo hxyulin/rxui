@@ -13,7 +13,6 @@
 //! - `submit`: `draw` of a frame without changes.
 //! - `wait`: until the GPU is done, including the work of the driver on other threads.
 //! - `busy`: time per frame without changes while the GPU always has another one to draw.
-#![allow(unsafe_code)]
 
 #[cfg(all(target_os = "macos", feature = "wgpu"))]
 fn main() {
@@ -25,94 +24,20 @@ fn main() {
 }
 
 #[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[path = "shared/gpu.rs"]
+mod gpu;
+
+#[cfg(all(target_os = "macos", feature = "wgpu"))]
 mod measure {
+    use super::gpu::{Gpu, usage};
     use rxui_slice::{
         engine::Engine,
-        metal::{Metal, OffscreenTexture},
-        scene::{Backend, Draw, Frame, Instance, Kind, Nv12, Paint, Space, VideoId, Write},
+        scene::{Draw, Frame, Instance, Kind, Nv12, Paint, Space, VideoId, Write},
         text::{Fit, Glyph, TextEngine, TextStyle},
-        webgpu::WebGpu,
     };
     use std::time::Instant;
 
-    unsafe extern "C" {
-        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
-    }
-    /// Instructions so far, and the physical footprint in bytes.
-    fn usage() -> (u64, u64) {
-        // More than `rusage_info_v6` has.
-        let mut words = [0u64; 128];
-        // SAFETY: flavor 6 writes one `rusage_info_v6`, which is smaller than `words`.
-        let result = unsafe { proc_pid_rusage(std::process::id() as i32, 6, words.as_mut_ptr()) };
-        assert_eq!(result, 0, "cannot read the usage of this process");
-        (words[31], words[9])
-    }
-
     const WARM: usize = 60;
-
-    enum Gpu {
-        Metal(Box<Metal>, OffscreenTexture),
-        Wgpu(Box<WebGpu>, wgpu::TextureView),
-    }
-    impl Gpu {
-        fn new(name: &str, size: [u32; 2]) -> Self {
-            if name == "Metal" {
-                let metal = Metal::new().unwrap();
-                let texture = OffscreenTexture::new(&metal, size).unwrap();
-                return Self::Metal(Box::new(metal), texture);
-            }
-            // The same device as in 0.2.
-            let instance = wgpu::Instance::default();
-            let adapter = pollster::block_on(instance.request_adapter(&Default::default()));
-            let descriptor = wgpu::DeviceDescriptor {
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                ..Default::default()
-            };
-            let (device, queue) =
-                pollster::block_on(adapter.unwrap().request_device(&descriptor)).unwrap();
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            let gpu = WebGpu::new(&device, &queue);
-            Self::Wgpu(Box::new(gpu), texture.create_view(&Default::default()))
-        }
-        fn draw(&mut self, frame: &Frame<'_>) {
-            match self {
-                Self::Metal(gpu, texture) => drop(gpu.draw(frame, texture.target()).unwrap()),
-                Self::Wgpu(gpu, view) => drop(gpu.draw(frame, view).unwrap()),
-            }
-        }
-        fn set_video(&mut self, picture: &Nv12<'_>) {
-            match self {
-                Self::Metal(gpu, _) => gpu.set_video(VideoId(1), picture).unwrap(),
-                Self::Wgpu(gpu, _) => gpu.set_video(VideoId(1), picture).unwrap(),
-            }
-        }
-        fn ready(&mut self) -> bool {
-            match self {
-                Self::Metal(gpu, _) => gpu.ready(),
-                Self::Wgpu(gpu, _) => gpu.ready(),
-            }
-        }
-        fn wait(&mut self) {
-            match self {
-                Self::Metal(gpu, _) => gpu.wait(),
-                Self::Wgpu(gpu, _) => gpu.wait(),
-            }
-        }
-    }
 
     struct Content {
         size: [u32; 2],
@@ -406,14 +331,6 @@ mod measure {
         let size = if index < 6 { [1100, 520] } else { [1920, 1080] };
         let start = Instant::now();
         let mut gpu = Gpu::new(backend, size);
-        match &mut gpu {
-            Gpu::Metal(gpu, texture) => {
-                use objc2_metal::MTLTexture;
-                let format = texture.target().texture.pixelFormat();
-                gpu.prepare(format).unwrap();
-            }
-            Gpu::Wgpu(gpu, _) => gpu.prepare(wgpu::TextureFormat::Rgba8UnormSrgb).unwrap(),
-        }
         let created = start.elapsed().as_secs_f64();
         let frames = if index == 5 { 100 } else { 500 };
         let (parts, busy) = match index {

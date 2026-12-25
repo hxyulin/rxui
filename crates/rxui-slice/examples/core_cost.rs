@@ -86,6 +86,7 @@ impl TextEngine for Fixed {
     fn take_uploads(&mut self) -> Vec<GlyphUpload> {
         Vec::new()
     }
+    fn upload_again(&mut self) {}
     fn generation(&self) -> u32 {
         0
     }
