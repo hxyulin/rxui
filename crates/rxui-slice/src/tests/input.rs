@@ -309,3 +309,45 @@ fn a_drag_is_in_the_units_of_the_canvas() {
     t.window.pointer_moved([90., 90.]);
     assert_eq!(at.get(), [31., 40.], "without a button nothing moves");
 }
+#[test]
+fn a_capture_ends_with_its_own_button() {
+    struct Splitter(Log);
+    impl View for Splitter {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.block()
+                .width(20.)
+                .height(20.)
+                .on_pointer_down(|_, e, cx| {
+                    if e.button == Some(PointerButton::Primary) {
+                        cx.capture_pointer();
+                    }
+                })
+                .on_pointer_move(|this, e, _| {
+                    let is_dragged = e.drag.is_some();
+                    this.0.borrow_mut().push(format!("move {is_dragged}"));
+                })
+                .on_pointer_up(|this, e, _| {
+                    this.0
+                        .borrow_mut()
+                        .push(format!("up {:?}", e.button.unwrap()));
+                });
+        }
+    }
+    let log = Log::default();
+    let mut t = Test::new(Splitter(log.clone()));
+    for is_cancelled in [false, true] {
+        let w = &mut t.window;
+        w.pointer_moved([10., 10.]);
+        take(&log);
+        w.pointer_pressed(PointerButton::Primary);
+        w.pointer_pressed(PointerButton::Secondary);
+        match is_cancelled {
+            true => w.pointer_cancelled(PointerButton::Secondary),
+            false => w.pointer_released(PointerButton::Secondary),
+        }
+        w.pointer_moved([200., 200.]);
+        w.pointer_released(PointerButton::Primary);
+        w.pointer_moved([210., 200.]);
+        assert_eq!(take(&log), "up Secondary move true up Primary");
+    }
+}

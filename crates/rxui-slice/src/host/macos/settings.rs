@@ -44,7 +44,7 @@ fn scheme() -> ColorScheme {
 }
 /// Reads the settings now and after each change of the colors or of the options for accessibility.
 /// It ends with the process.
-pub(super) fn follow(state: &Value<SystemState>) {
+pub(super) fn follow(state: &Value<SystemState>, _: bool) {
     state.set(read());
     // SAFETY: AppKit defines the names, and they never change.
     let (options, colors) = unsafe {

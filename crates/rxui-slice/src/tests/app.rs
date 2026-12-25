@@ -1,7 +1,8 @@
 //! Windows that open and close while an application runs, and quitting.
 use crate::{
-    Clipboard, CloseRequest, Cx, Entity, FileDialog, Key, KeyEvent, Movable, TestUi, Ui, Value,
-    View, WindowEvent, WindowHandle, WindowOptions, Windows, clipboard,
+    Clipboard, CloseRequest, Command, Cx, Entity, FileDialog, Key, KeyEvent, Menu, MenuBar,
+    MenuItem, MenuRole, Movable, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowOptions,
+    Windows, clipboard,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -477,4 +478,138 @@ fn a_dialog_for_files_ends_with_the_view_that_wanted_it() {
     t.choose_files(["late"]);
     t.choose_files(["late"]);
     assert!(chosen.get().is_empty());
+}
+
+#[test]
+fn nothing_opens_a_window_after_the_end() {
+    let (mut t, log) = page();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    // The test keeps the entity, so the task goes on after the end.
+    let kept = t.view().clone();
+    let open = {
+        let log = log.clone();
+        move |cx: &mut Cx<'_, Page>| {
+            cx.open_window(WindowOptions::new("Late"), &Page::asked("late", &log))
+        }
+    };
+    let late = open.clone();
+    t.update(|_, cx| {
+        cx.spawn_blocking(move || wait.recv(), move |_, _, cx| drop(late(cx)))
+            .detach();
+        cx.quit();
+    });
+    // Quitting did not wait for the task.
+    assert!(t.has_quit());
+    go.send(()).unwrap();
+    t.settle();
+    let handle = kept.update(|_, cx| open(cx));
+    t.settle();
+    assert!(t.windows().is_empty() && !handle.is_open());
+}
+
+/// Two places that can do the same, and a list of what happened.
+struct Tools {
+    save: Command,
+    open: Command,
+    is_changed: Value<bool>,
+    text: Value<String>,
+    log: Log,
+}
+impl View for Tools {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.on_mount(|this, cx| {
+            let open =
+                cx.handler(|this: &mut Self, (), _| this.log.borrow_mut().push("open".into()));
+            let file = Menu::new("File")
+                .item(MenuItem::command(&this.open).on_click(open))
+                .item(MenuItem::command(&this.save));
+            cx.set_menus(MenuBar::usual().menu(file));
+        });
+        ui.column()
+            .on_command_when(
+                &self.save,
+                |this| this.is_changed.get(),
+                |this, _| this.log.borrow_mut().push("save".into()),
+            )
+            .show(|ui| {
+                ui.text_input(&self.text).placeholder("Text");
+                ui.column()
+                    .on_command(&self.open, |this, _| {
+                        this.log.borrow_mut().push("open inside".into());
+                    })
+                    .show(|ui| {
+                        ui.button("Inside");
+                    });
+                ui.label("Read me").selectable();
+            });
+    }
+}
+fn desk() -> (TestUi<Tools>, Log) {
+    let log = Log::default();
+    let command = |name, key| Command::new(name).with_shortcut(Key::Char(key).with_command());
+    let desk = Tools {
+        save: command("Save", 's'),
+        open: command("Open", 'o'),
+        is_changed: Value::new(false),
+        text: Value::new("Some".into()),
+        log: log.clone(),
+    };
+    (TestUi::new(desk, [400., 300.]), log)
+}
+#[test]
+fn an_item_and_the_key_of_a_command_do_the_same() {
+    let (mut t, log) = desk();
+    let (open, save) = (Key::Char('o').with_command(), Key::Char('s').with_command());
+    // Nothing around the focus handles it.
+    t.choose_menu("Open");
+    t.key(open);
+    assert_eq!(take(&log), "open, open");
+    t.click("Inside");
+    t.choose_menu("Open");
+    t.key(open);
+    assert_eq!(take(&log), "open inside, open inside");
+    t.key(save);
+    assert_eq!(take(&log), "");
+    t.update(|desk, _| desk.is_changed.set(true));
+    t.choose_menu("Save");
+    t.key(save);
+    assert_eq!(take(&log), "save, save");
+    // Another key counts at once, also for an item with an own function.
+    t.click("Some");
+    t.update(|desk, _| desk.open.set_shortcut(Some(Key::Char('p').with_command())));
+    t.key(open);
+    t.key(Key::Char('p').with_command());
+    assert_eq!(take(&log), "open");
+}
+#[test]
+#[should_panic(expected = "disabled")]
+fn an_item_of_a_disabled_command_does_nothing() {
+    let (mut t, _) = desk();
+    t.choose_menu("Save");
+}
+#[test]
+fn the_roles_of_edit_mean_the_input_or_the_selected_labels() {
+    let (mut t, _) = desk();
+    t.click("Some");
+    for role in [
+        MenuRole::SelectAll,
+        MenuRole::Copy,
+        MenuRole::Paste,
+        MenuRole::Paste,
+    ] {
+        t.window().choose_role(role);
+        t.settle();
+    }
+    let text = |t: &TestUi<Tools>| t.read(|desk| desk.text.get());
+    assert_eq!(text(&t), "SomeSome");
+    t.window().choose_role(MenuRole::Undo);
+    assert_eq!(text(&t), "Some");
+    t.window().choose_role(MenuRole::Redo);
+    assert_eq!(text(&t), "SomeSome");
+    t.click("Read me");
+    for role in [MenuRole::SelectAll, MenuRole::Copy] {
+        t.window().choose_role(role);
+        t.settle();
+    }
+    assert_eq!(t.clipboard().as_deref(), Some("Read me"));
 }

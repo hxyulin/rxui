@@ -103,6 +103,15 @@ impl Paint {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self(r as u32 | (g as u32) << 8 | (b as u32) << 16 | ((a >> 1) as u32) << 24)
     }
+    /// The straight sRGB color, for a theme.
+    pub(crate) fn straight(self, theme: &[[f32; 4]]) -> [f32; 4] {
+        if self.0 >> 31 != 0 {
+            let index = (self.0 & !(1 << 31)) as usize;
+            return theme.get(index).copied().unwrap_or_default();
+        }
+        let part = |shift: u32, most: u32| (self.0 >> shift & most) as f32 / most as f32;
+        [part(0, 255), part(8, 255), part(16, 255), part(24, 127)]
+    }
     /// A color of the theme.
     pub const fn theme(index: u32) -> Self {
         Self(1 << 31 | index)

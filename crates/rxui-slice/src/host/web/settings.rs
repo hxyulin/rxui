@@ -16,7 +16,7 @@ pub(super) fn prepare() {
     if IS_READY.replace(true) {
         return;
     }
-    settings::on_first_use(|state| {
+    settings::on_first_use(|state, _| {
         state.set(read());
         let state = state.clone();
         let changed = Closure::<dyn Fn()>::new(move || state.set(read()));

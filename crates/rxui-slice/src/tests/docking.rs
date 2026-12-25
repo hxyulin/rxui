@@ -5,9 +5,9 @@ use super::{
     layout::Random,
 };
 use crate::{
-    ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable, Place,
-    Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View, Window, WindowEvent,
-    WindowId, Windows,
+    ElementRef, Entity, Find, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable,
+    Place, Plot, PointerButton, RawKeyEvent, Role, Series, Stroke, TestUi, Ui, Value, View, Window,
+    WindowEvent, WindowId, Windows,
     follow::queue_len,
     scene::{Paint, VideoId},
     tree::{Kind, NONE},
@@ -321,7 +321,7 @@ fn the_focus_the_caret_and_undo_move_along() {
             ..Key::Char('z').into()
         };
         let text = t.editor.peek(|e| e.text.clone());
-        for expected in ["abcXde", "abcde", "abcd", "abc"] {
+        for expected in ["abcXde", "abcde", "abc"] {
             assert_eq!(text.get(), expected, "{step:?}");
             window.key_pressed(undo);
         }
@@ -649,6 +649,78 @@ fn tabs_and_splits_keep_their_panels() {
     dock.close("a");
     desk.frames(false);
     assert_eq!(take(&log), "end a");
+}
+#[test]
+fn the_user_drags_tabs_to_other_places_and_windows() {
+    let log = Log::default();
+    let (dock, _) = dock(&log);
+    dock.add_area(start());
+    dock.add_area(Layout::tabs(&[]));
+    let areas = [0, 1].map(|area| Entity::new(DockArea::new(&dock, area)));
+    let mut t = TestUi::of(&areas[0], [600., 400.]);
+    let first = t.current();
+    let second = t.open(&areas[1], [300., 200.]);
+    t.select(first);
+    take(&log);
+    let tab = |name: &str| Find::from((Role::Button, name));
+    let show = |area: usize| dock.layout(area).panels().join(" ");
+    // A click still selects.
+    t.click(tab("B"));
+    assert!(t.has("b"), "the panel is visible");
+    take(&log);
+    // Onto another tab, which moves to the side.
+    assert!(t.drag_onto(tab("A"), tab("E")));
+    assert_eq!(show(0), "b c d a e f");
+    // Behind the last tab.
+    let at = |t: &TestUi<DockArea>, x, y| (t.current(), [x, y]);
+    let drop = |t: &mut TestUi<DockArea>, name, to| {
+        t.grab(Find::from((Role::Button, name)));
+        t.drag_to(to);
+        t.release()
+    };
+    let end = at(&t, 280., 5.);
+    assert!(drop(&mut t, "A", end));
+    assert_eq!(show(0), "b a c d e f");
+    // To the edges of the content, and into its middle.
+    let left = at(&t, 20., 200.);
+    assert!(drop(&mut t, "C", left));
+    assert_eq!(show(0), "c b a d e f");
+    let Layout::Split { children, .. } = dock.layout(0) else {
+        panic!("the area is split")
+    };
+    let expected = Layout::split(
+        Axis::Row,
+        0.5,
+        Layout::tabs(&["c"]),
+        Layout::Tabs {
+            panels: ["b", "a"].map(str::to_owned).into(),
+            selected: 1,
+        },
+    );
+    assert_eq!(children[0], expected);
+    let middle = at(&t, 80., 200.);
+    assert!(drop(&mut t, "D", middle));
+    assert_eq!(show(0), "c d b a e f");
+    // The only panel of its tabs has no other place there.
+    let before = dock.layout(0);
+    dock.set_layout(0, Layout::tabs(&["a"]));
+    t.settle();
+    let edge = at(&t, 5., 200.);
+    assert!(!drop(&mut t, "A", edge));
+    dock.set_layout(0, before);
+    t.settle();
+    // Into the empty area of the other window.
+    assert!(drop(&mut t, "D", (second, [150., 100.])));
+    assert_eq!((show(0), show(1)), ("c b a e f".into(), "d".into()));
+    // And back, onto the bottom of a panel.
+    t.select(second);
+    let bottom = (first, [80., 390.]);
+    assert!(drop(&mut t, "D", bottom));
+    assert_eq!((show(0), show(1)), ("c d b a e f".into(), String::new()));
+    t.select(first);
+    assert!(!t.window().needs_frame());
+    let all = take(&log);
+    assert!(!all.contains("end d"), "the panel kept its state: {all}");
 }
 #[test]
 fn a_splitter_moves_without_a_part() {

@@ -108,6 +108,29 @@ impl Desktop {
             }
         }
     }
+    /// The first window on the way from the root to the pointer that `is_ours`, and the place in it
+    /// in physical pixels.
+    pub fn window_at_pointer(
+        &self,
+        is_ours: impl Fn(u32) -> bool,
+    ) -> Result<Option<(u32, [f32; 2])>, Error> {
+        let pointer = self.connection.query_pointer(self.root)?.reply()?;
+        let (x, y) = (pointer.root_x, pointer.root_y);
+        let mut window = self.root;
+        loop {
+            let place = self
+                .connection
+                .translate_coordinates(self.root, window, x, y)?
+                .reply()?;
+            if is_ours(window) {
+                return Ok(Some((window, [place.dst_x, place.dst_y].map(f32::from))));
+            }
+            if place.child == 0 {
+                return Ok(None);
+            }
+            window = place.child;
+        }
+    }
     fn is_fullscreen(&self, window: u32) -> Result<bool, Error> {
         let kind = AtomEnum::ATOM;
         let states = self
@@ -170,6 +193,23 @@ impl X11Window {
             .inspect_err(|error| log::warn!("the frame of a window is unknown: {error}"))
             .ok()?;
         Some([inner.x - left, inner.y - top].map(f64::from))
+    }
+    pub fn desktop(&self) -> Option<&Desktop> {
+        self.desktop.as_ref().map(|(desktop, _)| &**desktop)
+    }
+    pub fn number(&self) -> Option<u32> {
+        self.desktop.as_ref().map(|(_, number)| *number)
+    }
+    /// Where the pointer is, in physical pixels from the top left.
+    pub fn pointer(&self) -> Option<[f32; 2]> {
+        let (desktop, number) = self.desktop.as_ref()?;
+        let place = desktop
+            .connection
+            .query_pointer(*number)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some([place.win_x, place.win_y].map(f32::from))
     }
     /// Asks the server, so this is only for events that a change of fullscreen causes.
     pub fn is_fullscreen(&self) -> bool {

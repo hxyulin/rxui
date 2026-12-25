@@ -4,6 +4,7 @@
 //! `host/capture.rs`.
 use crate::{
     app::{self, Request},
+    focus::Modifiers,
     input::{Data, EventState, Named, On},
     refs::{current_place, in_window},
     window::Window,
@@ -410,6 +411,13 @@ impl Window {
     }
     /// Tells all elements that listen, also disabled ones, that something about the window changed.
     pub fn window_event(&mut self, event: WindowEvent) {
+        if event == WindowEvent::Focus(false) {
+            self.dismiss_tooltip();
+            self.set_modifiers(Modifiers::default());
+        }
+        if event == WindowEvent::Focus(true) {
+            self.make_active();
+        }
         let mut known = self.known();
         match event {
             WindowEvent::Focus(has_focus) => known.has_focus = has_focus,

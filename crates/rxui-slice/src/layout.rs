@@ -169,11 +169,16 @@ impl Tree {
             }
             Kind::Label | Kind::Button => self.text_size(text, e, &style, limit),
             Kind::Input => {
-                self.heads[i].flags |= flag::STEADY;
-                let padding = style.padding[1] + style.padding[3];
-                let natural = [INPUT_WIDTH, style.line() + padding];
                 let exact = Self::exact(&style, limit);
-                [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
+                match self.input(e).and_then(|input| input.spec.area) {
+                    Some(area) => self.area_size(text, e, area, &style, exact, INPUT_WIDTH),
+                    None => {
+                        self.heads[i].flags |= flag::STEADY;
+                        let padding = style.padding[1] + style.padding[3];
+                        let natural = [INPUT_WIDTH, style.line() + padding];
+                        [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
+                    }
+                }
             }
             Kind::Row => self.line(text, e, 0, &style, limit),
             Kind::Column | Kind::Scroll | Kind::Popup | Kind::Dialog => {

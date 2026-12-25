@@ -37,10 +37,10 @@ ui.column()
     })
     .on_motion(|this, e, _| this.aim(e.delta, e.time))
     .on_window(|this, change, _| match change {
-        WindowChange::Focus(has_focus) => this.has_focus.set(*has_focus),
-        WindowChange::Lock(lock) => this.lock.set(*lock),
-        WindowChange::LockRefused => this.note("no pointer lock here"),
-        WindowChange::Fullscreen(is_on) => this.is_fullscreen.set(*is_on),
+        WindowEvent::Focus(has_focus) => this.has_focus.set(*has_focus),
+        WindowEvent::Lock(lock) => this.lock.set(*lock),
+        WindowEvent::LockRefused => this.note("no pointer lock here"),
+        WindowEvent::Fullscreen(is_on) => this.is_fullscreen.set(*is_on),
         _ => {}
     })
     .on_click(|_, cx| cx.window().unwrap().lock_pointer());
@@ -131,12 +131,12 @@ application has to offer one, usually Escape.
 ## Tests of an application
 
 `TestUi` has no system, so a test plays its part. `wishes()` shows what the application asked for, and
-`window_changed` answers:
+`window_event` answers:
 
 ```rust,ignore
 t.click("Steer");
 assert!(t.wishes().pointer_lock);
-t.window_changed(WindowChange::Lock(PointerLock::Locked));
+t.window_event(WindowEvent::Lock(PointerLock::Locked));
 ```
 
 `Wishes` has `pointer_lock`, `fullscreen`, `cursor_hidden` and the shape of the pointer.

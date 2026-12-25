@@ -28,6 +28,23 @@ pub(super) enum Choice {
     Role(MenuRole),
     Quit,
 }
+impl Choice {
+    /// Whether this is the key of an item that the user cannot choose now.
+    fn is_off_with(&self, event: &NSEvent) -> bool {
+        let Self::Item(item) = self else { return false };
+        let key = item.shortcut().filter(|_| !item.is_on());
+        let Some((key, held)) = key.and_then(equivalent) else {
+            return false;
+        };
+        let all = NSEventModifierFlags::Shift
+            | NSEventModifierFlags::Control
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Command;
+        let pressed = event.charactersIgnoringModifiers();
+        event.modifierFlags() & all == held
+            && pressed.is_some_and(|pressed| pressed.to_string().to_lowercase() == key)
+    }
+}
 /// What the items of a menu bar share.
 struct Shared {
     /// The tag of an item is a place in this list.
@@ -97,6 +114,10 @@ define_class!(
 impl Bar {
     fn find(&self, event: &NSEvent, only_looks: bool) -> bool {
         let shared = self.ivars().ivars();
+        // AppKit takes the key of a disabled item too, and no window would get it.
+        if only_looks && shared.choices.borrow().iter().any(|c| c.is_off_with(event)) {
+            return false;
+        }
         shared.only_looks.set(only_looks);
         shared.was_found.set(false);
         // SAFETY: These are the types of the method of NSMenu.
@@ -114,6 +135,7 @@ fn has_panel(mtm: MainThreadMarker) -> bool {
 fn action(role: MenuRole) -> Option<Sel> {
     Some(match role {
         MenuRole::Undo => sel!(undo:),
+        MenuRole::Redo => sel!(redo:),
         MenuRole::Cut => sel!(cut:),
         MenuRole::Copy => sel!(copy:),
         MenuRole::Paste => sel!(paste:),
@@ -126,6 +148,7 @@ fn action(role: MenuRole) -> Option<Sel> {
 fn title(role: MenuRole) -> &'static str {
     match role {
         MenuRole::Undo => "Undo",
+        MenuRole::Redo => "Redo",
         MenuRole::Cut => "Cut",
         MenuRole::Copy => "Copy",
         MenuRole::Paste => "Paste",
@@ -210,8 +233,8 @@ impl Builder {
         item
     }
     fn item(&self, item: &MenuItem) -> Retained<NSMenuItem> {
-        let native = self.own(&item.title, item.shortcut, Choice::Item(item.clone()));
-        native.setEnabled(item.is_enabled);
+        let native = self.own(&item.title, item.shortcut(), Choice::Item(item.clone()));
+        native.setEnabled(item.is_on());
         if item.is_checked {
             native.setState(NSControlStateValueOn);
         }
@@ -365,16 +388,18 @@ mod tests {
         let woken = Rc::new(Cell::new(0));
         let count = woken.clone();
         let menus = Menus::new(mtm, move || count.set(count.get() + 1));
+        let command = |name: &str, key| {
+            crate::Command::new(name).with_shortcut(Key::Char(key).with_command())
+        };
         let view = Menu::new("View")
             .item(
-                MenuItem::new("Grid")
-                    .shortcut(Key::Char('g').with_command())
+                MenuItem::command(&command("Grid", 'g'))
+                    .on_click(crate::Entity::new(()).update(|(), cx| cx.handler(|_, (), _| {})))
                     .checked(true),
             )
             .item(
-                MenuItem::new("Off")
-                    .shortcut(Key::Char('o').with_command())
-                    .enabled(false),
+                // Nothing handles it.
+                MenuItem::command(&command("Off", 'o')),
             );
         let model = MenuBar::usual()
             .app_item(MenuItem::new("Settings…"))
@@ -404,7 +429,7 @@ mod tests {
         assert!(own.find(&key('q', command), false));
         assert!(matches!(menus.take_chosen()[..], [Choice::Quit]));
         // A window gets the key, and nothing happens here.
-        for c in ['q', 'w', 'c', 'g'] {
+        for c in ['q', 'w', 'c', 'g', 'o'] {
             assert!(!own.find(&key(c, command), true), "{c}");
         }
         assert!(menus.take_chosen().is_empty());

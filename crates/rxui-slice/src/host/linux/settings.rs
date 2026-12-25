@@ -13,7 +13,7 @@ const GNOME: &str = "org.gnome.desktop.interface";
 const PATIENCE: Duration = Duration::from_millis(100);
 
 /// Reads the settings, and follows their changes in a thread. Without a portal, the thread ends.
-pub(super) fn follow(state: &Value<SystemState>) {
+pub(super) fn follow(state: &Value<SystemState>, can_wait: bool) {
     let writer = state.writer();
     let (sender, first) = mpsc::channel();
     let thread = thread::Builder::new().name("rxui settings".into());
@@ -29,7 +29,7 @@ pub(super) fn follow(state: &Value<SystemState>) {
     });
     match result {
         Ok(_) => {
-            if let Ok(first) = first.recv_timeout(PATIENCE) {
+            if can_wait && let Ok(first) = first.recv_timeout(PATIENCE) {
                 state.set(first);
             }
         }

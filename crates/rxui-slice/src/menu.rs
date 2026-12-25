@@ -1,6 +1,6 @@
 //! Menus of the application. macOS shows them, and their shortcuts work everywhere.
 use crate::{
-    Cx, Handler,
+    Command, Cx, Handler,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     refs::in_window,
@@ -17,13 +17,15 @@ use std::{
 pub enum MenuRole {
     /// Takes back the last change in the text field with the focus.
     Undo,
+    /// Makes that change again.
+    Redo,
     /// Cuts the selected text of that field.
     Cut,
-    /// Copies the selected text of that field.
+    /// Copies the selected text of that field, or of labels.
     Copy,
     /// Pastes into that field.
     Paste,
-    /// Selects the whole text of that field.
+    /// Selects the whole text of that field, or of the labels around the last press.
     SelectAll,
     /// Closes the window with the focus, if its views agree.
     CloseWindow,
@@ -37,6 +39,7 @@ impl MenuRole {
     pub(crate) fn edit_key(self) -> Option<KeyEvent> {
         let key = match self {
             Self::Undo => 'z',
+            Self::Redo => return Some(Key::Char('z').with_command().with_shift()),
             Self::Cut => 'x',
             Self::Copy => 'c',
             Self::Paste => 'v',
@@ -52,7 +55,7 @@ impl MenuRole {
 #[must_use = "add it to a menu"]
 pub struct MenuItem {
     pub(crate) title: String,
-    pub(crate) shortcut: Option<KeyEvent>,
+    pub(crate) command: Option<Command>,
     pub(crate) is_enabled: bool,
     pub(crate) is_checked: bool,
     pub(crate) run: Option<Handler<()>>,
@@ -71,23 +74,38 @@ impl MenuItem {
             run_deferred();
         }
     }
-    /// An item with this text. It does nothing without [`Self::on_click`].
+    /// An item with this text and without a key. It does nothing without [`Self::on_click`].
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
-            shortcut: None,
+            command: None,
             is_enabled: true,
             is_checked: false,
             run: None,
         }
     }
-    /// A key that does the same as the item, such as `Key::Char('s').with_command()`.
+    /// An item for a command, with its name and its key. The element around the focus that
+    /// [handles](crate::Element::on_command) the command gets it, as it gets the key. Without one,
+    /// the item is disabled and the key does nothing.
     ///
-    /// It works in each window of the application if no element uses the key. So a text field still
-    /// gets its own keys.
-    pub fn shortcut(mut self, key: impl Into<KeyEvent>) -> Self {
-        self.shortcut = Some(key.into());
-        self
+    /// With [`Self::on_click`], that function runs if no element handles the command, also from the
+    /// key. This is for what the whole application does, such as "Open". Then the item is always
+    /// enabled.
+    pub fn command(command: &Command) -> Self {
+        Self {
+            command: Some(command.clone()),
+            ..Self::new(command.name())
+        }
+    }
+    /// The key that does the same.
+    pub(crate) fn shortcut(&self) -> Option<KeyEvent> {
+        self.command.as_ref()?.shortcut()
+    }
+    /// Whether the user can choose it now.
+    #[cfg(all(target_os = "macos", feature = "window"))]
+    pub(crate) fn is_on(&self) -> bool {
+        let is_handled = |command: &Command| self.run.is_some() || command.is_enabled();
+        self.is_enabled && self.command.as_ref().is_none_or(is_handled)
     }
     /// Whether the user can choose it. The default is `true`.
     pub fn enabled(mut self, is_enabled: bool) -> Self {
@@ -132,6 +150,7 @@ impl Menu {
     pub fn edit() -> Self {
         Self::new("Edit")
             .role(MenuRole::Undo)
+            .role(MenuRole::Redo)
             .separator()
             .role(MenuRole::Cut)
             .role(MenuRole::Copy)
@@ -211,6 +230,35 @@ impl MenuBar {
     }
 }
 
+/// Shows the menus again when a command has another key, or when something else handles it.
+#[cfg(all(target_os = "macos", feature = "window"))]
+fn follow(menus: &MenuBar) {
+    thread_local! {
+        static FOLLOWER: RefCell<Option<crate::Entity<()>>> = const { RefCell::new(None) };
+    }
+    let items = RefCell::new(Vec::new());
+    // It visits all items, because none fits.
+    menus.find(|item| {
+        items
+            .borrow_mut()
+            .extend(item.command.is_some().then(|| item.clone()));
+        false
+    });
+    let items = items.into_inner();
+    let follower = (!items.is_empty()).then(|| {
+        let state = move || {
+            items
+                .iter()
+                .map(|i| (i.shortcut(), i.is_on()))
+                .collect::<Vec<_>>()
+        };
+        let state = crate::derive(state);
+        crate::Entity::build(|cx| cx.on_change(&state, |(), _, _| IS_NEW.set(true)))
+    });
+    let old = FOLLOWER.replace(follower);
+    drop(old);
+}
+
 thread_local! {
     static MENUS: RefCell<Option<MenuBar>> = const { RefCell::new(None) };
     static IS_NEW: Cell<bool> = const { Cell::new(false) };
@@ -232,6 +280,18 @@ impl Window {
     /// Runs an item as the user chose it, with this window as that of the listener. Returns whether
     /// it could.
     pub(crate) fn choose(&mut self, item: &MenuItem) -> bool {
+        if !item.is_enabled {
+            return false;
+        }
+        let handled = item.command.as_ref();
+        if let Some(did_run) = handled.and_then(|command| self.call_command(command.id(), true)) {
+            self.run_requests();
+            return did_run;
+        }
+        self.run_item(item)
+    }
+    /// Runs the own function of an item.
+    pub(crate) fn run_item(&mut self, item: &MenuItem) -> bool {
         let Some(run) = item.run.as_ref().filter(|_| item.is_enabled) else {
             return false;
         };
@@ -257,20 +317,20 @@ impl<V: 'static> Cx<'_, V> {
     /// Replaces the menus of the application. To change a check mark or a title, set all menus
     /// again.
     ///
-    /// Only macOS shows them. The shortcuts of the items also work on Linux, so an application
-    /// needs no second list of keys.
+    /// Only macOS shows them. The keys of commands work everywhere, also those of items with an own
+    /// function.
     ///
     /// ```
-    /// use rxui_slice::{Cx, Key, Menu, MenuBar, MenuItem, TestUi, Ui, Value, View};
+    /// use rxui_slice::{Command, Cx, Key, Menu, MenuBar, MenuItem, TestUi, Ui, Value, View};
     ///
     /// struct Page {
     ///     has_grid: Value<bool>,
+    ///     grid: Command,
     /// }
     /// impl Page {
     ///     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
-    ///         let grid = MenuItem::new("Grid")
+    ///         let grid = MenuItem::command(&self.grid)
     ///             .checked(self.has_grid.get())
-    ///             .shortcut(Key::Char('g').with_command())
     ///             .on_click(cx.handler(|this: &mut Self, (), cx| {
     ///                 this.has_grid.update(|has| *has = !*has);
     ///                 this.set_menus(cx);
@@ -283,13 +343,16 @@ impl<V: 'static> Cx<'_, V> {
     ///         ui.on_mount(Self::set_menus);
     ///     }
     /// }
-    /// let mut t = TestUi::new(Page { has_grid: Value::new(false) }, [400., 300.]);
+    /// let grid = Command::new("Grid").with_shortcut(Key::Char('g').with_command());
+    /// let mut t = TestUi::new(Page { has_grid: Value::new(false), grid }, [400., 300.]);
     /// t.choose_menu("Grid");
     /// assert!(t.read(|page| page.has_grid.get()));
     /// t.key(Key::Char('g').with_command());
     /// assert!(!t.read(|page| page.has_grid.get()));
     /// ```
     pub fn set_menus(&mut self, menus: MenuBar) {
+        #[cfg(all(target_os = "macos", feature = "window"))]
+        follow(&menus);
         let old = MENUS.replace(Some(menus));
         IS_NEW.set(true);
         // Its listeners can hold values of the application.

@@ -11,8 +11,8 @@
 //! `--backend cpu|gpu` selects what draws. With `--listen`, each line of the standard input is a
 //! command, and the answer is the state of the application. A script can play the user that way.
 use rxui_slice::{
-    CloseRequest, ColorScheme, Cx, Entity, FileDialog, Handler, Key, Menu, MenuBar, MenuItem,
-    Movable, Ui, Value, View, WindowHandle, WindowOptions, scene::Paint,
+    CloseRequest, ColorScheme, Command, Cx, Entity, FileDialog, Handler, Key, Menu, MenuBar,
+    MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions, scene::Paint,
 };
 use std::fmt::Write;
 
@@ -157,6 +157,13 @@ impl Document {
             "close own" => self.own.iter().for_each(WindowHandle::request_close),
             "quit" => cx.request_quit(),
             "open" => self.open(cx),
+            // Quitting does not wait for it, and it opens nothing afterwards.
+            "late" => cx
+                .spawn_blocking(
+                    || std::thread::sleep(std::time::Duration::from_secs(3)),
+                    |this, _, cx| this.tear_off(cx),
+                )
+                .detach(),
             "discard" => {
                 self.is_given_up.set(true);
                 self.answer();
@@ -246,9 +253,8 @@ fn button<'u, 'a, V: 'static>(
 fn set_menus(cx: &mut Cx<'_, Document>) {
     let item = |title, key, run: fn(&mut Document, &mut Cx<'_, Document>)| {
         let run: Handler<()> = cx.handler(move |this, (), cx| run(this, cx));
-        MenuItem::new(title)
-            .shortcut(Key::Char(key).with_command())
-            .on_click(run)
+        let command = Command::new(title).with_shortcut(Key::Char(key).with_command());
+        MenuItem::command(&command).on_click(run)
     };
     let file = Menu::new("File")
         .item(item("Open…", 'o', Document::open))

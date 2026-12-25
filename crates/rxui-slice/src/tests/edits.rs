@@ -279,8 +279,8 @@ impl View for Port {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.text_input(&self.port)
             .reference(&self.input)
-            .on_change(|this, e, _| {
-                let digits = e.value.chars().filter(char::is_ascii_digit);
+            .on_propose(|this, text, _| {
+                let digits = text.chars().filter(char::is_ascii_digit);
                 this.port.set(digits.take(4).collect());
             });
         ui.on_mount(|this, cx| cx.focus(&this.input));

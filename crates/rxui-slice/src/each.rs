@@ -259,6 +259,7 @@ pub(crate) struct Part {
     /// Number of the part in the [`RowSet`].
     pub content: Option<(u16, Site)>,
     pub needs_extra: bool,
+    pub motion: Option<std::rc::Rc<crate::animation::Motion>>,
 }
 /// A binding of a template: the offset of its element.
 pub(crate) struct PartBind {

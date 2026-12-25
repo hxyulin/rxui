@@ -312,7 +312,7 @@ impl Tree {
         }
     }
     /// Where an element is without its own group space: the space, and its place there.
-    fn outer(&self, e: u32) -> (u32, [f32; 2]) {
+    pub(crate) fn outer(&self, e: u32) -> (u32, [f32; 2]) {
         let place = self.geometry[e as usize].place;
         let (space, at) = self.content_of(self.links[e as usize].parent);
         (space, [at[0] + place[0], at[1] + place[1]])
@@ -505,12 +505,12 @@ impl Tree {
     /// The space of an element with its content, and what is written of it.
     fn group_space(&self, e: u32, around: u32, at: [f32; 2]) -> (Space, Rect) {
         let base = self.scene.table.spaces[around as usize];
-        let look = &self.style(e).look;
-        let by = look.translate;
-        let window = match by == [0.; 2] {
-            true => moved(self.scene.table.window(around), [-at[0], -at[1]]),
+        let (base, at) = self.left_at(e).unwrap_or((base, at));
+        let (opacity, by, is_free) = self.shown_pose(e, &self.style(e).look);
+        let window = match is_free {
+            false => moved(self.scene.table.window(around), [-at[0], -at[1]]),
             // It can come from anywhere, and moving it must not write its content.
-            false => [
+            true => [
                 f32::NEG_INFINITY,
                 f32::NEG_INFINITY,
                 f32::INFINITY,
@@ -520,7 +520,7 @@ impl Tree {
         let offset = [0, 1].map(|a| base.offset[a] + (at[a] + by[a]) * base.scale);
         let new = Space {
             offset: self.snap(offset),
-            opacity: base.opacity * look.shown_opacity(),
+            opacity: base.opacity * opacity,
             ..base
         };
         (new, window)
@@ -583,7 +583,17 @@ impl Tree {
             Kind::Input => {
                 let layout = &self.style(e).layout;
                 let scroll = self.input(e).map_or(0., |i| i.scroll);
-                let top = (size[1] - layout.line()) / 2.;
+                let is_area = self.input(e).is_some_and(|i| i.spec.area.is_some());
+                let (scroll, top) = match is_area {
+                    true => (0., layout.padding[1] - scroll),
+                    false => (scroll, (size[1] - layout.line()) / 2.),
+                };
+                // Lines of an area scroll below its edges.
+                let [low, high] = match is_area {
+                    true => [layout.padding[1], size[1] - layout.padding[3]]
+                        .map(|y| base.offset[1] + (at[1] + y) * base.scale),
+                    false => [clip[1], clip[3]],
+                };
                 // The caret can be directly at the edge.
                 let left = (layout.padding[0] - 2.).max(0.);
                 let right = size[0] - (layout.padding[2] - 2.).max(0.);
@@ -593,9 +603,9 @@ impl Tree {
                     offset: self.snap(shift([layout.padding[0] - scroll, top])),
                     clip: [
                         clip[0].max(from),
-                        clip[1],
+                        clip[1].max(low),
                         clip[2].min(to).max(clip[0].max(from)),
-                        clip[3],
+                        clip[3].min(high).max(clip[1].max(low)),
                     ],
                     ..base
                 };

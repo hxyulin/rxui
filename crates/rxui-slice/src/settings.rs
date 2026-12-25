@@ -66,7 +66,8 @@ impl Store {
         Self { state, settings }
     }
 }
-type Start = Box<dyn FnOnce(&Value<SystemState>)>;
+/// Gets whether it can wait shortly for the answer of the system.
+type Start = Box<dyn FnOnce(&Value<SystemState>, bool)>;
 thread_local! {
     static STORE: OnceCell<Store> = const { OnceCell::new() };
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
@@ -77,7 +78,7 @@ thread_local! {
     not(any(feature = "window", all(target_arch = "wasm32", feature = "web"))),
     allow(dead_code, reason = "only hosts know the system")
 )]
-pub(crate) fn on_first_use(start: impl FnOnce(&Value<SystemState>) + 'static) {
+pub(crate) fn on_first_use(start: impl FnOnce(&Value<SystemState>, bool) + 'static) {
     START.set(Some(Box::new(start)));
 }
 /// Forgets what an earlier test or host set.
@@ -88,23 +89,30 @@ pub(crate) fn forget() {
         state.set(SystemState::default());
     }
 }
-fn store<R>(f: impl FnOnce(&Store) -> R) -> R {
+fn store<R>(can_wait: bool, f: impl FnOnce(&Store) -> R) -> R {
     STORE.with(|store| {
         let store = store.get_or_init(Store::new);
         if let Some(start) = START.take() {
-            start(&store.state);
+            start(&store.state, can_wait);
         }
         f(store)
     })
 }
-pub(crate) fn set(state: SystemState) {
-    let value = store(|store| store.state.clone());
+/// Tells the settings of the system, for a program that shows [`Embedded`](crate::embed::Embedded)
+/// views. All views of this thread get them. An [`App`](crate::App) reads them itself.
+pub fn set_system(state: SystemState) {
+    let value = store(true, |store| store.state.clone());
     value.set(state);
+}
+/// Whether movements should end at once. A movement does not wait for the system to answer. It ends
+/// when the answer comes.
+pub(crate) fn reduces_motion() -> bool {
+    store(false, |store| store.state.now().reduce_motion)
 }
 impl<V: 'static> Cx<'_, V> {
     /// What the user set in the system, such as less motion.
     pub fn system(&self) -> SystemSettings {
-        store(|store| store.settings.clone())
+        store(true, |store| store.settings.clone())
     }
 }
 impl<V: 'static> Ui<'_, V> {
@@ -132,6 +140,6 @@ impl<V: 'static> Ui<'_, V> {
     /// assert!(t.has("Dark"));
     /// ```
     pub fn system(&self) -> SystemSettings {
-        store(|store| store.settings.clone())
+        store(true, |store| store.settings.clone())
     }
 }

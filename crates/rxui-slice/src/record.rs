@@ -4,6 +4,7 @@
 //! in the middle of a run leaves everything as it was.
 use crate::{
     access::Access,
+    animation::Motion,
     each::RowSet,
     edit::InputSpec,
     entity::Entity,
@@ -92,6 +93,8 @@ pub(crate) fn found_mistake(site: Site, level: log::Level, message: &str) {
 /// The result of a binding.
 #[derive(Clone, Copy, Debug)]
 pub enum Setting {
+    /// Nothing of the element changes.
+    Nothing,
     /// The text is in the buffer.
     Text,
     Width(f32),
@@ -105,6 +108,7 @@ pub enum Setting {
     Translate([f32; 2]),
     Offset([f32; 2]),
     Disabled(bool),
+    Inert(bool),
     FontSize(f32),
     LineHeight(f32),
     Radius(f32),
@@ -113,9 +117,9 @@ pub enum Setting {
 impl Setting {
     /// Writes everything but the text.
     pub(crate) fn apply(self, style: &mut Style) {
-        use crate::style::Length;
+        use crate::style::{Length, Look};
         match self {
-            Self::Text => {}
+            Self::Text | Self::Nothing => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
             Self::WidthFraction(part) => {
@@ -131,6 +135,10 @@ impl Setting {
             Self::Translate(by) => style.look.translate = by,
             Self::Offset(offset) => style.layout.offset = offset,
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
+            Self::Inert(is_inert) => {
+                let look = &mut style.look;
+                look.focusable = (look.focusable & !Look::INERT) | (is_inert as u32 * Look::INERT);
+            }
             Self::FontSize(size) => style.layout.font_size = size,
             Self::LineHeight(factor) => style.layout.line_height = factor,
             Self::Radius(radius) => style.look.radius = radius,
@@ -142,6 +150,7 @@ impl Setting {
 /// the first one follows something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Nothing,
     Text,
     Width,
     Height,
@@ -152,6 +161,7 @@ pub enum Target {
     Translate,
     Offset,
     Disabled,
+    Inert,
     FontSize,
     LineHeight,
     Radius,
@@ -232,9 +242,13 @@ impl Node {
         }
     }
 }
-/// The names of one element. A control and the application can both have one.
-#[derive(Clone)]
-pub(crate) struct References(pub Vec<ElementRef>);
+/// What few elements have.
+#[derive(Clone, Default)]
+pub(crate) struct References {
+    /// The names of the element. A control and the application can both have one.
+    pub names: Vec<ElementRef>,
+    pub motion: Option<Rc<Motion>>,
+}
 
 /// Something that a place keeps.
 #[derive(Clone)]
@@ -368,6 +382,13 @@ impl Recorder {
         self.nodes
             .last_mut()
             .expect("a builder exists only after its element")
+    }
+    /// The last element with the same parent that shows something here, or else the parent.
+    pub(crate) fn node_before(&self) -> Option<usize> {
+        let is_before =
+            |n: &Node| n.parent == self.parent && !matches!(n.content, Some(Content::Popup(_)));
+        let before = self.nodes.iter().rposition(is_before);
+        before.or((self.parent != NO_PARENT).then_some(self.parent as usize))
     }
     /// Makes an element the parent. Returns the former one for [`Self::close`].
     pub(crate) fn open(&mut self, e: u32) -> u32 {
@@ -560,7 +581,7 @@ impl IntoText for fmt::Arguments<'_> {
         }
     }
 }
-/// The text of an input: a [`Value`] that it writes, or a text that only `on_change` changes.
+/// The text of an input: a [`Value`] that it writes, or a text that only `on_propose` changes.
 pub trait InputText {
     #[doc(hidden)]
     fn source(self) -> (TextSource, InputSpec);

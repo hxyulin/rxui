@@ -57,7 +57,7 @@ use crate::{
     timer,
     window::Window,
 };
-pub use crate::{clipboard::set_clipboard, value::set_waker};
+pub use crate::{clipboard::set_clipboard, settings::set_system, value::set_waker};
 use std::{fmt, time::Duration};
 
 /// Fonts and what draws, for all embedded views of a thread.

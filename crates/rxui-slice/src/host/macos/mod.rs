@@ -6,6 +6,7 @@
 //!
 //! The CPU draws into surfaces, which the window server shows without a copy. A video is then a
 //! layer of its own below the content, so a new picture draws nothing.
+mod drag;
 mod fullscreen;
 mod hardware;
 mod layer;
@@ -24,6 +25,7 @@ use super::{
     Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Refresh, Renderer,
     Report, Shell,
     capture::{Lock, Native},
+    drag::is_drop,
     guarded,
     life::{self, Screens},
     sleep, time,
@@ -600,6 +602,10 @@ impl State {
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());
         shown.access.event(&shown.native, event);
+        if is_drop(event, window) {
+            self.shell.contents.0.drop_drag();
+        }
+        let window = self.shell.contents.get(shown.content);
         match event {
             // `finish` serves it.
             WindowEvent::CloseRequested => window.handle().request_close(),
@@ -608,7 +614,7 @@ impl State {
                 shown.resize(shown.native.inner_size(), *scale_factor);
             }
             // The colors of the system change with it.
-            WindowEvent::ThemeChanged(_) => crate::settings::set(settings::read()),
+            WindowEvent::ThemeChanged(_) => crate::settings::set_system(settings::read()),
             // After `Occluded`, `about_to_wait` asks the system whether the window is visible.
             _ => (shown.input).event(
                 window,
@@ -619,6 +625,10 @@ impl State {
             ),
         }
         shown.fulfill(window);
+        let content = shown.content;
+        if let WindowEvent::CursorMoved { .. } = event {
+            self.follow_drag(content);
+        }
     }
     fn finish(&mut self, event_loop: &ActiveEventLoop) {
         for shown in self
@@ -627,6 +637,9 @@ impl State {
             .filter(|w| w.input.keyboard.is_active)
         {
             self.shell.contents.get(shown.content).set_time(time());
+        }
+        for shown in &mut self.windows {
+            shown.turn_files(self.shell.contents.get(shown.content));
         }
         self.serve_menus();
         self.fulfill();

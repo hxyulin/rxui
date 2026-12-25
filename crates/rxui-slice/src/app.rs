@@ -268,7 +268,7 @@ fn next_request() -> Option<Request> {
     REQUESTS.with_borrow_mut(VecDeque::pop_front)
 }
 /// Ends all requests. Dropping them can run code of the application, which can ask again.
-fn forget_requests() {
+pub(crate) fn forget_requests() {
     for _ in 0..MOST_REQUESTS {
         if next_request().is_none() {
             return;

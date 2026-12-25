@@ -19,14 +19,17 @@
 extern crate self as rxui_slice;
 
 mod access;
+mod animation;
 mod app;
 mod binding;
 mod canvas;
 mod check;
 mod clipboard;
 mod close;
+mod commands;
 pub mod cpu;
 mod dialog;
+mod drag;
 mod each;
 mod edit;
 pub mod embed;
@@ -35,10 +38,13 @@ mod entity;
 mod files;
 mod focus;
 mod follow;
+mod history;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub mod host;
+mod hover;
 mod input;
 mod layout;
+mod lines;
 mod list;
 #[cfg_attr(
     not(all(target_os = "macos", feature = "window")),
@@ -56,6 +62,7 @@ mod react;
 mod record;
 mod refs;
 pub mod scene;
+mod select;
 mod selection;
 mod send;
 mod series;
@@ -63,11 +70,13 @@ mod settings;
 mod source;
 mod spaces;
 mod style;
+mod tasks;
 mod test_ui;
 #[cfg(test)]
 mod tests;
 pub mod text;
 mod timer;
+mod tooltip;
 mod tree;
 mod valid;
 mod value;
@@ -82,11 +91,14 @@ mod windows;
 mod words;
 
 pub use access::{Checked, Item, Items, Live, Role};
+pub use animation::{Animate, Pose, Spring};
 pub use app::{Rendering, WindowOptions};
 pub use binding::Binding;
 pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
 pub use close::CloseRequest;
-pub use edit::{Clipboard, TextChange};
+pub use commands::Command;
+pub use drag::{DragEvent, Files};
+pub use edit::Clipboard;
 pub use entity::{Cx, Entity, Handler, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
@@ -106,6 +118,7 @@ pub use series::Series;
 pub use settings::{ColorScheme, SystemSettings, SystemState};
 pub use source::{DialogState, OpenState};
 pub use style::{Align, Justify};
+pub use tasks::{TaskError, TaskResult};
 pub use test_ui::{Find, FixedText, TestElement, TestPicture, TestUi, Wishes};
 pub use timer::Task;
 pub use value::{Derived, Source, Value, Values, Writer, derive};
