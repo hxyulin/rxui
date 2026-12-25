@@ -235,17 +235,19 @@ pub(super) fn changed_series(
     }
     let start = (at - 2) * Instance::DATA;
     let numbers = before.numbers().iter().zip(instances[index + at].numbers());
-    let mut changed = Area::NONE;
+    // The oldest and the newest samples can be in one entry, and the line between them stays.
+    let mut changed = [Area::NONE; 2];
     for (n, _) in numbers.enumerate().filter(|(_, (a, b))| a != b) {
         if start + n < ring.size {
             let sample = (start + n + ring.size - ring.first % ring.size) % ring.size;
             if sample < ring.count {
                 let place = ring.lead + sample as i64;
-                changed = changed.around(columns(place..place + 1));
+                let end = &mut changed[usize::from(sample * 2 >= ring.count)];
+                *end = end.around(columns(place..place + 1));
             }
         }
     }
-    [changed, Area::NONE]
+    changed
 }
 pub(super) struct SeriesLine {
     pub left: f32,

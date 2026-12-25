@@ -5,8 +5,10 @@ use crate::{
 };
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
-/// The most samples that a series can keep. The GPU looks at all samples in and next to a pixel,
-/// so many more would take it too long.
+mod thin;
+use thin::Thin;
+
+/// The most samples that a series can keep. The GPU can look at so many in one buffer.
 const MOST: usize = 1 << 20;
 
 struct Ring {
@@ -34,8 +36,9 @@ impl Followed for Inner {
 /// A clone is another handle to the same samples. [`Canvas::series`](crate::Canvas::series) draws
 /// them, and follows them without running the closure of the canvas again.
 ///
-/// Drawing takes time in proportion to the samples in a column of pixels. With far more samples
-/// than pixels, add the smallest and the largest of several samples instead of all.
+/// With eight or more samples in each column of pixels, the line gets four points per column, which
+/// keep the lowest and the highest sample. It then looks almost the same: a peak can be up to a
+/// quarter of a pixel beside its place. So drawing does not take longer with more samples.
 #[derive(Clone)]
 pub struct Series(Rc<Inner>);
 impl fmt::Debug for Series {
@@ -194,6 +197,43 @@ impl Series {
             // It went over the end of the ring.
             false if first <= last => [all, 0..0],
             false => [0..last + 1, first..all.end],
+        }
+    }
+    /// The same as [`Self::head`], with a point for each `every` samples.
+    pub(crate) fn thin_head(&self, every: u32, start: f64) -> Instance {
+        let ring = self.0.ring.borrow();
+        let thin = Thin::new(&ring, every);
+        let points = thin.points();
+        Instance::data(&[
+            thin.room() as f32,
+            (points.start % thin.room()) as f32,
+            (points.end - points.start) as f32,
+            (points.start as f64 - start) as f32,
+        ])
+    }
+    /// Appends all entries with a point for each `every` samples.
+    pub(crate) fn write_thin(&self, every: u32, out: &mut Vec<Instance>) {
+        let ring = self.0.ring.borrow();
+        let thin = Thin::new(&ring, every);
+        let entries = thin.room().div_ceil(Instance::DATA as u64) as usize;
+        out.reserve(entries);
+        (0..entries).for_each(|entry| thin.write(entry, out));
+    }
+    /// Gives the entries that [`Self::write_thin`] writes in another way than when the series had
+    /// the samples `old`.
+    pub(crate) fn thin_entries_since(
+        &self,
+        every: u32,
+        old: &Range<u64>,
+        mut write: impl FnMut(usize, &[Instance]),
+    ) {
+        let ring = self.0.ring.borrow();
+        let thin = Thin::new(&ring, every);
+        let mut entries = Vec::new();
+        for run in thin.changed(old).chunk_by(|a, b| a + 1 == *b) {
+            entries.clear();
+            run.iter().for_each(|e| thin.write(*e, &mut entries));
+            write(run[0], &entries);
         }
     }
 }

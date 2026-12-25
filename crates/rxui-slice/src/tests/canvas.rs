@@ -232,6 +232,11 @@ fn a_plot_finds_its_samples() {
 
 /// Draws with the CPU backend, and gives the areas that changed in each frame.
 fn damages<V: View>(view: &Entity<V>) -> impl FnMut() -> Vec<crate::cpu::Area> {
+    let mut frame = pictures(view);
+    move || frame().0
+}
+/// The same with all pixels.
+fn pictures<V: View>(view: &Entity<V>) -> impl FnMut() -> (Vec<crate::cpu::Area>, Vec<u8>) {
     use crate::{
         cpu::{Cpu, CpuScene, CpuTarget, Format},
         scene::Backend,
@@ -253,7 +258,7 @@ fn damages<V: View>(view: &Entity<V>) -> impl FnMut() -> Vec<crate::cpu::Area> {
         };
         cpu.draw(&mut scene, &window.scene(), target).unwrap();
         age = 1;
-        scene.damage().to_vec()
+        (scene.damage().to_vec(), pixels.clone())
     }
 }
 /// A dial over a large plate.
@@ -320,5 +325,80 @@ fn a_full_series_changes_all_columns_only_when_it_jumps() {
         let columns: i32 = frame().iter().map(|a| a.0[2] - a.0[0]).sum();
         // Each sample has three columns, and both ends of the line can change.
         assert_eq!(columns > 40, i % 10 == 0, "{i}: {columns}");
+    }
+}
+
+/// Charts with many more samples than pixels.
+struct Dense {
+    line: Series,
+    scale: Value<f32>,
+}
+impl View for Dense {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this: &Self, c| {
+            let scale = this.scale.get();
+            let plot = |y: f32| Plot::new([0., y, 300. * scale, 45.], 0. ..1.);
+            let plots = [
+                plot(0.),
+                plot(50.).jump(500),
+                plot(100.).samples(1000.5..9000.),
+            ];
+            for plot in plots {
+                c.series(&this.line, &plot, Stroke::new(2., RED));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_dense_series_has_the_pixels_of_a_new_window() {
+    let line = Series::new(6000);
+    let noise = |n: u64| (n * 7919 % 97) as f32 / 200. + (n as f32 / 300.).sin() / 4. + 0.25;
+    let view = Entity::new(Dense {
+        line: line.clone(),
+        scale: Value::new(1.),
+    });
+    let mut frame = pictures(&view);
+    for step in 0..60 {
+        let end = line.known().end;
+        let count = [1, 7, 40, 333, 0][step % 5];
+        line.extend((end..end + count).map(|n| match n % 1000 {
+            0..30 => f32::NAN,
+            _ => noise(n),
+        }));
+        match step {
+            10 | 45 => line.extend((0..7000).map(noise)),
+            20 => view.peek(|v| v.scale.set(0.4)),
+            30 => view.peek(|v| v.scale.set(1.)),
+            40 => line.clear(),
+            _ => {}
+        }
+        let (kept, new) = (frame().1, pictures(&view)().1);
+        let most = kept.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
+        // A part of a line can be rounded in another way than the whole one.
+        assert!(most <= Some(1), "{step}: {most:?}");
+    }
+}
+/// The oldest and the newest samples are next to each other in the ring.
+#[test]
+fn a_dense_series_changes_all_columns_only_when_it_jumps() {
+    struct Jumping(Series);
+    impl View for Jumping {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.canvas(|this: &Self, c| {
+                let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).jump(300);
+                c.series(&this.0, &plot, Stroke::new(2., RED));
+            });
+        }
+    }
+    let line = Series::new(3600);
+    line.extend((0..3600).map(|i| (i % 7) as f32 / 7.));
+    let view = Entity::new(Jumping(line.clone()));
+    let mut frame = damages(&view);
+    frame();
+    for i in 0..60 {
+        line.extend((0..10).map(|n| ((i + n) % 5) as f32 / 5.));
+        let columns: i32 = frame().iter().map(|a| a.0[2] - a.0[0]).sum();
+        assert_eq!(columns > 20, i % 30 == 0, "{i}: {columns}");
     }
 }
