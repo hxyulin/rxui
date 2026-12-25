@@ -48,6 +48,7 @@ Each report names its machine, revision and commands.
 | [Inspector](inspector.md) | A frame with the inspector absent, closed and open |
 | [Frames](frames.md) | Preparation, painting and accessibility per frame |
 | [Animation](animation.md) | Transitions and animated values |
+| [CPU or GPU](cpu-and-gpu-0.3.md) | Large, busy windows in the trial of 0.3, drawn by the CPU and by the GPU |
 
 These older reports explain single changes. Their numbers no longer describe RXUI:
 [state runtime](state-runtime.md), [elements](elements.md), [host and scrolling](host-scroll.md),
