@@ -11,7 +11,7 @@ mod system;
 #[path = "meter_macos.rs"]
 mod system;
 
-use rxui_slice::host::{Arrival, Host, Report, now};
+use rxui_slice::host::{Arrival, Host, Report, TestInput, now};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
@@ -20,7 +20,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub use system::{Mover, process, start, thread_usage};
@@ -382,6 +382,50 @@ pub fn meter() -> Rc<RefCell<Meter>> {
     Rc::default()
 }
 
+/// Calls the load of an example after each frame. With `--rate N`, it does so N times a second
+/// instead, for an output that has no refreshes of its own and takes each frame at once.
+pub struct Pace {
+    due: Option<Arc<AtomicBool>>,
+    /// The last frame of each window.
+    last: BTreeMap<usize, Report>,
+}
+impl Pace {
+    pub fn new(host: &Host) -> Self {
+        let rate = super::backend::value("--rate").map(|rate| rate.parse().expect("a number"));
+        let due = rate.map(|rate: f64| {
+            let (due, tester) = (Arc::new(AtomicBool::new(false)), host.tester());
+            let result = due.clone();
+            std::thread::spawn(move || {
+                let mut next = Instant::now();
+                loop {
+                    next += Duration::from_secs_f64(1. / rate);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                    due.store(true, Ordering::Relaxed);
+                    // This wakes the UI thread.
+                    tester.send(0, TestInput::Move([200., 200.]));
+                }
+            });
+            result
+        });
+        Self {
+            due,
+            last: BTreeMap::new(),
+        }
+    }
+    pub fn report(&mut self, report: &Report, mut each: impl FnMut(&Report)) {
+        let Some(due) = &self.due else {
+            return each(report);
+        };
+        match report {
+            Report::Frame { window, .. } => {
+                self.last.insert(*window, report.clone());
+            }
+            Report::Wake if due.swap(false, Ordering::Relaxed) => self.last.values().for_each(each),
+            _ => {}
+        }
+    }
+}
+
 /// Measures a host for some seconds, and stops it then.
 pub struct Run {
     meter: Rc<RefCell<Meter>>,
@@ -395,9 +439,10 @@ impl Run {
         let (stopper, is_over) = (host.stopper(), Arc::new(AtomicBool::new(false)));
         let own = meter.clone();
         let over = is_over.clone();
+        let mut pace = Pace::new(host);
         host.on_report(move |report| {
             if !over.load(Ordering::Relaxed) {
-                each(&report);
+                pace.report(&report, &mut each);
             }
             own.borrow_mut().report(report);
         });

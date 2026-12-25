@@ -6,7 +6,7 @@
 //!
 //! With `--seconds`, it stops the video after this time, waits five seconds to measure the idle
 //! window, and prints the results. `--still` leaves out the video and its values. `--every` changes
-//! a value for each frame. `--input` moves the pointer about ten times a second with events that
+//! a value for each frame, or N times a second with `--rate N`. `--input` moves the pointer about ten times a second with events that
 //! only this application gets. Nothing is drawn while the screen is off or locked. `--offscreen`
 //! measures the frames without a window. `--backend cpu` draws without the GPU, and the video is
 //! then a layer of its own, except on X11. `--fullscreen` covers the screen.
@@ -163,11 +163,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (meter, active, refresh) = (meter.clone(), active.clone(), refresh.clone());
         let every = has("--every").then(|| writers[0].clone());
         let mut opened = None;
+        let mut pace = meter::Pace::new(&host);
         host.on_report(move |report| {
-            if let Some(value) = every.as_ref().filter(|_| active.load(Ordering::Relaxed))
-                && let Report::Frame { frame, .. } = report
-            {
-                value.set(format!("HP {}", 100 + frame % 300));
+            if let Some(value) = every.as_ref().filter(|_| active.load(Ordering::Relaxed)) {
+                pace.report(&report, |report| {
+                    if let Report::Frame { frame, .. } = report {
+                        value.set(format!("HP {}", 100 + frame % 300));
+                    }
+                });
             }
             if let Some(seconds) = mover.as_ref().and_then(Mover::find_window) {
                 refresh.set(seconds * 1e3);
