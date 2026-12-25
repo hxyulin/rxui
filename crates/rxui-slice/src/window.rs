@@ -504,19 +504,20 @@ impl Window {
 
     /// Makes the content of `parent` equal to what was recorded. Elements stay if kind and key
     /// are the same.
-    fn apply(&mut self, parent: u32, nodes: Vec<Node>) {
+    fn apply(&mut self, parent: u32, mut nodes: Vec<Node>) {
         // The element of each node, and the next old child that has not been found again.
         let mut places: Vec<(u32, u32)> = Vec::with_capacity(nodes.len() + 1);
         places.push((parent, self.tree.links[parent as usize].first));
         let mut scopes = Vec::new();
-        for mut node in nodes {
+        // Nodes are large, so they stay where they are.
+        for node in &mut nodes {
             let at = match node.parent {
                 NO_PARENT => 0,
                 parent => parent as usize + 1,
             };
             let (parent, next) = places[at];
             let (content, node_site) = (node.content.take(), node.site);
-            let old = self.find(next, &node, content.as_ref());
+            let old = self.find(next, node, content.as_ref());
             let e = match old {
                 Some(e) => {
                     if e == next {
@@ -622,14 +623,19 @@ impl Window {
         }
         binds
     }
-    fn create(&mut self, mut node: Node, has_content: bool) -> u32 {
+    fn create(&mut self, node: &mut Node, has_content: bool) -> u32 {
         let e = self.tree.create_place();
         let binds = match node.binds.is_empty() {
             true => Vec::new(),
-            false => self.first_binds(e, &mut node),
+            false => self.first_binds(e, node),
         };
         let style = self.tree.styles.add(&node.style);
-        self.tree.fill(e, node.kind, style, node.text);
+        self.tree.fill(
+            e,
+            node.kind,
+            style,
+            std::mem::replace(&mut node.text, Words::EMPTY),
+        );
         let needs_extra = has_content
             || node.key.is_some()
             || !binds.is_empty()
@@ -640,13 +646,13 @@ impl Window {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
             extra.binds = binds;
-            extra.listeners = node.listeners;
+            extra.listeners = std::mem::take(&mut node.listeners);
         }
-        if let Some(access) = node.access {
+        if let Some(access) = node.access.take() {
             self.tree.access.written.insert(e, access);
         }
-        self.set_references(e, node.references);
-        if let Some(spec) = node.input {
+        self.set_references(e, node.references.take());
+        if let Some(spec) = node.input.take() {
             let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
             self.tree.need_extra(e).input = Some(Box::new(input));
             self.tree.touch_input(e, true);
@@ -669,8 +675,8 @@ impl Window {
             new.enter(self.id, named);
         }
     }
-    fn update(&mut self, e: u32, mut node: Node, has_content: bool) {
-        let binds = self.first_binds(e, &mut node);
+    fn update(&mut self, e: u32, node: &mut Node, has_content: bool) {
+        let binds = self.first_binds(e, node);
         self.tree.set_text(e, node.text.as_str());
         self.tree.set_style(e, &node.style);
         let needs_extra = has_content
@@ -680,9 +686,9 @@ impl Window {
         if needs_extra || self.tree.extra(e).is_some() {
             let extra = self.tree.need_extra(e);
             extra.binds = binds;
-            extra.listeners = node.listeners;
+            extra.listeners = std::mem::take(&mut node.listeners);
         }
-        match node.access {
+        match node.access.take() {
             Some(access) => drop(self.tree.access.written.insert(e, access)),
             None => drop(self.tree.access.written.remove(&e)),
         }
@@ -694,8 +700,8 @@ impl Window {
         {
             self.tree.note(popup);
         }
-        self.set_references(e, node.references);
-        if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
+        self.set_references(e, node.references.take());
+        if let (Some(spec), Some(input)) = (node.input.take(), self.tree.input_mut(e)) {
             input.spec = *spec;
         }
     }

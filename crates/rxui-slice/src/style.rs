@@ -224,7 +224,8 @@ impl LayoutStyle {
 }
 
 /// A style as a key. The bytes decide, so NaN is equal to itself.
-#[derive(Clone, Copy)]
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Key(Style);
 impl PartialEq for Key {
     fn eq(&self, other: &Self) -> bool {
@@ -262,12 +263,23 @@ pub(crate) struct Styles {
     list: Vec<Style>,
     uses: Vec<u32>,
     free: Vec<u32>,
+    /// What [`Self::add`] returned last.
+    last: u32,
     index: HashMap<Key, u32, BuildHasherDefault<WordHasher>>,
 }
 impl Styles {
     /// Returns the index of a style and counts one more use.
     pub fn add(&mut self, style: &Style) -> u32 {
-        if let Some(&at) = self.index.get(&Key(*style)) {
+        // Neighbours often look the same, and comparing is faster than hashing.
+        let key: &Key = bytemuck::cast_ref(style);
+        if self.uses.get(self.last as usize).is_some_and(|n| *n > 0)
+            && bytemuck::cast_ref::<Style, Key>(&self.list[self.last as usize]) == key
+        {
+            self.uses[self.last as usize] += 1;
+            return self.last;
+        }
+        if let Some(&at) = self.index.get(key) {
+            self.last = at;
             self.uses[at as usize] += 1;
             return at;
         }
@@ -283,7 +295,8 @@ impl Styles {
                 self.list.len() as u32 - 1
             }
         };
-        self.index.insert(Key(*style), at);
+        self.index.insert(*key, at);
+        self.last = at;
         at
     }
     pub fn retain(&mut self, at: u32, uses: u32) {
@@ -293,7 +306,8 @@ impl Styles {
         let uses = &mut self.uses[at as usize];
         *uses -= 1;
         if *uses == 0 {
-            self.index.remove(&Key(self.list[at as usize]));
+            self.index
+                .remove(bytemuck::cast_ref::<Style, Key>(&self.list[at as usize]));
             self.free.push(at);
         }
     }
