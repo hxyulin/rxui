@@ -26,8 +26,24 @@ Metal alone needs about 0.27 for a frame.
 | A video frame below a HUD that did not change, without the upload | 2.5 | 0.6 |
 | Heap per row of two labels and a button, not in view, without its data | 22 KB | 0.5 KB |
 
-The targets for changes are for the whole frame. The one for all 400 labels is the least certain,
-because shaping and writing the scene are not measured yet. The slice decides.
+The targets for changes are for the whole frame.
+
+The first half of the slice measured these frames without a window, from the changed value to the
+end of the GPU's work, with the example `whole_frame`:
+
+| Test | Target | Metal | wgpu |
+| --- | ---: | ---: | ---: |
+| One of 400 labels changes | 0.5 | 0.31 | 0.80 |
+| One of 25,600 labels changes | 0.6 | 0.31 | 0.79 |
+| All 400 labels change | 3 | 2.01 | 2.53 |
+| One of 400 labels changes its size | 0.6 | 0.37 | 0.86 |
+| A video frame below a HUD that did not change, without the upload | 0.6 | 0.31 | 0.49 |
+
+A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. The process needs about
+150 MB less with Metal than with wgpu. One of 25,600 labels that changes its size costs 0.82,
+because its column adds up all rows again.
+
+Windows, input, images and other systems are not measured yet.
 
 Other goals:
 
@@ -257,6 +273,9 @@ first, then those that shrink, then those that fill.
 One case needs more than a pass. In a menu, each item fills a width that comes from the widest
 item. A container that fits its content while all its children fill it first asks them for their
 natural width. The answer is kept until the content changes.
+
+If only some children fill, the others decide the size of such a container, and those that fill
+take it. So a separator in a menu is as wide as the widest item, and does not make the menu wider.
 
 ### Containers
 
@@ -549,8 +568,8 @@ Bevy does. Applications ship statically linked.
    dashboard example with its clips, images and overlapping content, and a HUD over live video.
    It also has the cases that test the model: a combobox, a filtered list, an input that rejects
    letters, and one view in two windows.
-2. **Decision.** Go on if the slice reaches the targets, or if it is clear what is missing. If raw
-   Metal gains little over wgpu there, use wgpu-hal on macOS too.
+2. **Decision.** Go on if the slice reaches the targets, or if it is clear what is missing. macOS
+   uses Metal without wgpu, because wgpu alone needs more than the targets for one label.
 3. **Core.** Queues, storage and layout replace those of `rxui`. The tests of 0.2 that do not
    depend on flexbox have to pass.
 4. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
