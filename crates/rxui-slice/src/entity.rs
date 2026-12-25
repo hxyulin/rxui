@@ -8,7 +8,6 @@ use crate::{
     list::RowId,
     native::WindowHandle,
     react::{self, Reaction},
-    record::Site,
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
     tasks::{self, TaskResult},
@@ -372,7 +371,11 @@ impl<V: 'static> Cx<'_, V> {
     ) -> Sender<M> {
         let sender = self.sender_with_limit(send::LIMIT, f);
         #[cfg(debug_assertions)]
-        crate::check::note_added(Site::here(), self.entity.id(), sender.liveness());
+        crate::check::note_added(
+            crate::record::Site::here(),
+            self.entity.id(),
+            sender.liveness(),
+        );
         sender
     }
     pub(crate) fn sender_with_limit<M: Send + 'static>(
@@ -407,7 +410,11 @@ impl<V: 'static> Cx<'_, V> {
     {
         let (reaction, end) = react::on_change(self.entity.downgrade(), source, f);
         #[cfg(debug_assertions)]
-        crate::check::note_added(Site::here(), self.entity.id(), reaction.liveness());
+        crate::check::note_added(
+            crate::record::Site::here(),
+            self.entity.id(),
+            reaction.liveness(),
+        );
         self.entity.attach(end);
         reaction
     }

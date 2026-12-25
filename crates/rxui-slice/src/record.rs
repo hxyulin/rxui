@@ -26,7 +26,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     any::{Any, TypeId, type_name},
     cell::RefCell,
-    fmt::{self, Write},
+    fmt,
     hash::Hash,
     panic::Location,
     rc::Rc,

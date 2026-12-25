@@ -4,7 +4,6 @@ use crate::{
     Cursor, Entity, Find, Key, ListValue, PointerButton, TestUi, Ui, Value, View, scene::Color,
     theme, tree::Kind,
 };
-use std::fmt::Write;
 
 const FOLDER: u32 = 7;
 const UNDO: u32 = 3;

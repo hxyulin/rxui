@@ -157,6 +157,15 @@ impl Out {
         }
         Ok(())
     }
+    /// What `write!(out, "{} files", n)` calls, so that it needs no import.
+    ///
+    /// # Errors
+    /// Fails if formatting an argument fails.
+    #[inline]
+    pub fn write_fmt(&mut self, text: fmt::Arguments<'_>) -> fmt::Result {
+        // That of the trait knows fixed texts while it compiles. `fmt::write` costs 45 instructions more.
+        fmt::Write::write_fmt(self, text)
+    }
     pub(crate) fn clear(&mut self) {
         self.text.clear();
         self.spans.clear();

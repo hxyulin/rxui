@@ -141,6 +141,13 @@ impl Styled<'_> {
     pub fn push(&mut self, text: &str) -> fmt::Result {
         self.write(|out| out.push(text))
     }
+    /// What `write!(out.bold(), "{}", n)` calls.
+    ///
+    /// # Errors
+    /// Fails if formatting an argument fails.
+    pub fn write_fmt(&mut self, text: fmt::Arguments<'_>) -> fmt::Result {
+        fmt::write(self, text)
+    }
     /// Appends a number, like [`Out::number`].
     ///
     /// # Errors

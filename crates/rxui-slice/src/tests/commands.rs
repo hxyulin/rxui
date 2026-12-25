@@ -1,7 +1,6 @@
 //! Commands, shortcuts, double clicks and context menus.
 use super::*;
 use crate::{Command, Key, KeyEvent, PointerButton, TestUi, Ui, Value};
-use std::fmt::Write as _;
 
 struct Page {
     save: Command,

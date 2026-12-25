@@ -2,8 +2,9 @@
 use crate::{Binding, Color, Control, ListValue, Listener, TestUi, Ui, Value, View};
 use std::rc::Rc;
 
+type Build = dyn Fn(&mut Ui<'_, Page>);
 /// Shows what a function writes.
-struct Page(Rc<dyn Fn(&mut Ui<'_, Page>)>, Value<bool>);
+struct Page(Rc<Build>, Value<bool>);
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         (self.0)(ui);

@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     Derived, ListValue, Listener, Sender, Sources as _, Ui, Value, WeakEntity, value::settle_values,
 };
-use std::{cell::Cell, collections::HashMap, fmt::Write as _, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 struct Link {
     speed: Value<u32>,

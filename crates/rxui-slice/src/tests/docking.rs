@@ -182,10 +182,7 @@ impl View for Editor {
                 });
                 ui.scroll().height(60.).show(|ui| {
                     ui.each(&self.lines, |ui| {
-                        ui.text(|_, line, out| {
-                            use std::fmt::Write;
-                            write!(out, "line{}", line.get())
-                        });
+                        ui.text(|_, line, out| write!(out, "line{}", line.get()));
                     });
                 });
                 ui.part(|_, ui| {

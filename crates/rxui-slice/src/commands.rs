@@ -15,7 +15,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    fmt::{self, Write as _},
+    fmt,
     rc::{Rc, Weak},
 };
 

@@ -19,7 +19,7 @@ const SHEET: [f32; 2] = [1500., 1300.];
 /// What the system tells about a step. [`rxui_slice::WheelEvent`] does not have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
-    not(any(target_os = "macos", test)),
+    not(all(target_os = "macos", feature = "window")),
     allow(dead_code, reason = "only macOS tells the phases")
 )]
 pub enum Phase {

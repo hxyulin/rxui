@@ -4,7 +4,7 @@ use crate::{
     Key, ListValue, Modifiers, PointerButton, Role, TestUi, Ui, Value, engine::Engine,
     scene::Kind as Shape, text::TextEngine,
 };
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 
 #[derive(Default)]
 struct Page {

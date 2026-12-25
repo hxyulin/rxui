@@ -5,7 +5,7 @@ use crate::{
     scene::{Color, Space},
     theme,
 };
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 
 const FRAME: Duration = Duration::from_millis(16);
 

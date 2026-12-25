@@ -1816,6 +1816,8 @@ converted_bindings! {
     [] kinds::Icon;
     /// The icon, instead of that of [`Ui::icon`].
     bind_icon Option<Icon>, Icon LeadingIcon;
+    /// See [`Self::size`].
+    bind_size Size, Size IconSize;
 }
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].

@@ -2,7 +2,7 @@
 use rxui_slice::{
     Align, Canvas, Color, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, theme,
 };
-use std::fmt::{self, Write};
+use std::fmt;
 
 pub struct Page {
     name: Value<String>,

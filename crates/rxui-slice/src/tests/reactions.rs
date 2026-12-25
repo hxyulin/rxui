@@ -4,7 +4,7 @@ use crate::{
     Align, DerivedList, Entity, ListValue, Selection, SendError, Sources as _, Ui, Value, View,
     derive, scene::Color, value::settle_values,
 };
-use std::{cell::Cell, fmt::Write, rc::Rc, sync::Arc, thread, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, thread, time::Duration};
 
 /// Shows whether a machine runs, and stops it if its link is lost.
 #[derive(Default)]

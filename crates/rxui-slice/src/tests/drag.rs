@@ -4,7 +4,7 @@ use crate::{
     Cursor, DragEvent, Entity, Files, Key, ListValue, Modifiers, Movable, PointerButton, TestUi,
     Ui, Value,
 };
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Item(u32);

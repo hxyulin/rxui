@@ -4,7 +4,7 @@ use rxui_slice::{
     RawKeyEvent, Role, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowId,
     render::engine::Engine, unlock_pointer,
 };
-use std::{fmt::Write, panic::catch_unwind, time::Duration};
+use std::{panic::catch_unwind, time::Duration};
 
 struct Names {
     names: ListValue<String>,

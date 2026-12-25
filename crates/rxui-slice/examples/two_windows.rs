@@ -18,7 +18,7 @@
 use rxui_slice::{
     Color, ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, video::VideoStream,
 };
-use std::{cell::Cell, fmt::Write, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 #[path = "shared/backend.rs"]
 mod backend;

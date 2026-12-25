@@ -7,7 +7,6 @@ use crate::{
 use std::{
     cell::RefCell,
     collections::HashMap,
-    fmt::Write,
     hash::{Hash, Hasher},
     rc::Rc,
     time::Duration,

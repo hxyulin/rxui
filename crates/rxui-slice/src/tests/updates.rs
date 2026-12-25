@@ -5,7 +5,6 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    fmt::Write,
     rc::Rc,
 };
 
