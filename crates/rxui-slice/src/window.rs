@@ -290,8 +290,10 @@ impl Window {
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
             let changed = self.tree.changed_areas.len();
-            self.tree.publish_areas(told);
-            let is_followed = changed > told && follow::is_queued(self.id);
+            let is_followed = changed > told && {
+                self.tree.publish_areas(told);
+                follow::is_queued(self.id)
+            };
             told = changed;
             if resized.is_empty() && !moved && !is_followed {
                 break;

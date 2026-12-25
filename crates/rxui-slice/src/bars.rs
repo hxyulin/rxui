@@ -187,10 +187,14 @@ impl Tree {
         ends.min()
     }
     /// Hides the bars whose time is over.
+    #[inline]
     pub fn end_bars(&mut self) {
-        if self.lit.is_empty() {
-            return;
+        if !self.lit.is_empty() {
+            self.end_bars_now();
         }
+    }
+    #[inline(never)]
+    fn end_bars_now(&mut self) {
         let now = timer::now();
         let mut lit = std::mem::take(&mut self.lit);
         lit.retain(|&(e, birth)| {
@@ -322,10 +326,14 @@ impl Window {
 }
 impl Tree {
     /// Brings the bars of all areas up to date that changed. Their elements are written already.
+    #[inline]
     pub fn paint_bars(&mut self) {
-        if self.scene.bars.is_empty() {
-            return;
+        if !self.scene.bars.is_empty() {
+            self.paint_bars_now();
         }
+    }
+    #[inline(never)]
+    fn paint_bars_now(&mut self) {
         let mut queue = std::mem::take(&mut self.scene.bars);
         queue.sort_unstable();
         queue.dedup();

@@ -350,10 +350,14 @@ impl Tree {
         }
     }
     /// The frame is finished, so jumps are too.
+    #[inline]
     pub fn settle_areas(&mut self) {
-        if self.changed_areas.is_empty() {
-            return;
+        if !self.changed_areas.is_empty() {
+            self.settle_areas_now();
         }
+    }
+    #[inline(never)]
+    fn settle_areas_now(&mut self) {
         let mut areas = std::mem::take(&mut self.changed_areas);
         for &e in &areas {
             if self.heads[e as usize].kind.scrolls() {
