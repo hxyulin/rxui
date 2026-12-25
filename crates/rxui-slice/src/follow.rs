@@ -206,8 +206,7 @@ pub(crate) fn run<R>(
             c.level.replace(0),
         );
         let result = f();
-        let is_missing =
-            matches!(mode, Mode::Membership) && matches!(c.mode.get(), Mode::Missing);
+        let is_missing = matches!(mode, Mode::Membership) && matches!(c.mode.get(), Mode::Missing);
         let reads = Reads {
             signature: match c.signature.get() {
                 _ if is_missing => 0,

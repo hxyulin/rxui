@@ -305,7 +305,11 @@ fn a_font_file_gives_the_same_as_its_bytes() {
     let of_bytes = glyphs(&mut engine(), text, &style(13.), Fit::Line);
     assert_eq!(of_file.0, of_bytes.0);
     assert_eq!(of_file.1.len(), of_bytes.1.len());
-    assert!(mapped.load_font_file(format!("{fonts}missing.otf")).is_err());
+    assert!(
+        mapped
+            .load_font_file(format!("{fonts}missing.otf"))
+            .is_err()
+    );
     let after = glyphs(&mut mapped, text, &style(13.), Fit::Line);
     assert_eq!(after.0, of_file.0, "the engine did not stay as it was");
 }
