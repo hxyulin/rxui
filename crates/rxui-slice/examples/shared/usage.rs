@@ -84,9 +84,10 @@ mod system {
     /// buffers. On an integrated GPU, a part of the second can be in the first too. Drivers
     /// outside of the kernel tree report nothing.
     pub fn memory() -> [u64; 2] {
-        let sum = |text: &str, name: &str| -> u64 {
+        let sum = |text: &str, is_counted: fn(&str) -> bool| -> u64 {
             (text.lines())
-                .filter_map(|line| line.strip_prefix(name)?.split_once(':'))
+                .filter_map(|line| line.split_once(':'))
+                .filter(|(name, _)| is_counted(name))
                 .filter_map(|(_, value)| {
                     let mut words = value.split_whitespace();
                     let number: u64 = words.next()?.parse().ok()?;
@@ -109,10 +110,14 @@ mod system {
             let client = text.lines().find(|line| line.starts_with("drm-client-id"));
             // Two files of one client report the same memory.
             if let Some(client) = client {
-                clients.insert(client.to_owned(), sum(&text, "drm-resident-"));
+                clients.insert(
+                    client.to_owned(),
+                    sum(&text, |name| name.starts_with("drm-resident-")),
+                );
             }
         }
-        [sum(&main, "Pss"), clients.values().sum()]
+        // `Pss_Anon` and others are parts of `Pss`.
+        [sum(&main, |name| name == "Pss"), clients.values().sum()]
     }
 }
 pub use system::{COUNTED, instructions, memory, start};

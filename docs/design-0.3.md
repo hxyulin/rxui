@@ -564,12 +564,30 @@ includes it.
 | --- | ---: | ---: | ---: | ---: |
 | Million instructions | 0.055 | 0.131 | 0.043 | 0.111 |
 | CPU time in µs | 15 | 31 | 9 | 17 |
-| Memory of the process in MB | 221 | 225 | 317 | 322 |
 
 RXUI 0.2 needs 1.31 and 1.38 million instructions there. wgpu-hal saves at most 16 µs per frame and
 2.4 MB in the program. It needs about 2,000 lines with 47 `unsafe` blocks, and old computers need
 wgpu for OpenGL anyway. So it is not worth a third backend. If this changes, a backend with upload
 buffers is enough.
+
+The CPU backend on the same computers, against wgpu. No window is part of this. A compositor has to
+copy the changed pixels of a window that the CPU drew, and that cost is not measured. CPU time is in
+µs per frame and counts all threads.
+
+| | Intel laptop chip, CPU | Intel, wgpu | AMD desktop chip, CPU | NVIDIA, wgpu |
+| --- | ---: | ---: | ---: | ---: |
+| Memory, 1100x520, MB | 10 | 94 and 36 on the GPU | 10 | 146 |
+| Memory, 3840x2160, MB | 73 | 93 and 69 on the GPU | 74 | 144 |
+| Start to the first frame, ms | 8 to 12 | 36 to 39 | 7 | 119 to 122 |
+| One of 400 labels | 6 | 30 | 2 | 15 |
+| All 400 labels | 394 | 132 | 276 | 96 |
+| List scrolls by 8 pixels, 2200x1040 | 614 | 33 | 268 | 14 |
+| New 1080p picture below a HUD | 3,948 | 244 | 2,124 | 130 |
+| Everything, 1920x1080 | 2,370 | 66 | 1,186 | 10 |
+| Everything, 3840x2160 | 10,882 | 121 | 4,344 | 10 |
+
+The NVIDIA driver does not tell how much memory is on the GPU. A frame of the CPU takes 2.8 ms for
+everything at 3840x2160 on the Intel chip, because four threads share the work.
 
 Shaders must not need optional GPU features, such as unpacking half floats, which software
 Vulkan drivers do not have. The wgpu backend runs on all platforms. Tests compare its pixels
