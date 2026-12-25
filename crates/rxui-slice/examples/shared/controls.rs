@@ -106,7 +106,6 @@ pub fn combobox<V: 'static>(
     ui.control(combo, |ui| {
         ui.stack().width(220.).show(|ui| {
             ui.text_input(text)
-                .fill_width()
                 .placeholder("Search")
                 .on_change(|this, e, _| this.typed(e.value))
                 .on_focus(|this, inside, _| {
@@ -152,7 +151,6 @@ pub fn combobox<V: 'static>(
                 ui.list(&this.shown, 24., |ui| {
                     ui.row()
                         .paddings([8., 2., 8., 2.])
-                        .fill_width()
                         .bind_background(|this, row| {
                             match this.typing.lit.get() == Some(Row::id(row)) {
                                 true => LIT,
@@ -201,10 +199,8 @@ impl Filtered {
 }
 impl View for Filtered {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.column().fill_width().padding(8.).gap(8.).show(|ui| {
-            ui.text_input(&self.filter)
-                .fill_width()
-                .placeholder("Filter");
+        ui.column().padding(8.).gap(8.).show(|ui| {
+            ui.text_input(&self.filter).placeholder("Filter");
             let shown = self.shown.clone();
             ui.text(move |_, out| {
                 out.number(shown.with(<[_]>::len) as f64, 0)?;
@@ -212,7 +208,6 @@ impl View for Filtered {
             });
             ui.list(&self.shown, 20., |ui| {
                 ui.row()
-                    .fill_width()
                     .bind_background(|this, row| match this.selection.is_selected(row) {
                         true => LIT,
                         false => Paint::NONE,

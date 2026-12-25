@@ -22,43 +22,36 @@ struct Controls {
 impl View for Controls {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let line = Paint::rgba(70, 76, 90, 255);
-        ui.row()
-            .fill_width()
-            .fill_height()
-            .padding(16.)
-            .gap(24.)
-            .show(|ui| {
-                ui.column().width(260.).gap(10.).show(|ui| {
-                    ui.label("Any text");
-                    ui.text_input(&self.name)
-                        .fill_width()
-                        .padding(6.)
-                        .border(1.)
-                        .border_color(line);
-                    ui.label("Up to four digits");
-                    ui.text_input(&self.port)
-                        .fill_width()
-                        .padding(6.)
-                        .border(1.)
-                        .border_color(line)
-                        .on_change(|this, e, _| {
-                            let digits = e.value.chars().filter(char::is_ascii_digit);
-                            this.port.set(digits.take(4).collect());
-                        });
-                    ui.label("Combobox");
-                    let choose = ui.handler(|this, city, _| this.city.set(city));
-                    controls::combobox(ui, "city", &self.cities, &self.city, choose);
-                    ui.label(self.city.map(|city| format!("Chosen: {city}")));
-                    ui.label("Stepper of the view, and one with its own number");
-                    let step = ui.handler(|this, n, _| this.count.set(n));
-                    controls::stepper(ui, "outside", Some(&self.count), step);
-                    let ignore = ui.handler(|_, _, _| ());
-                    controls::stepper(ui, "own", None, ignore);
-                });
-                ui.stack().width(320.).fill_height().show(|ui| {
-                    ui.view(&self.filtered);
-                });
+        ui.row().padding(16.).gap(24.).show(|ui| {
+            ui.column().width(260.).gap(10.).show(|ui| {
+                ui.label("Any text");
+                ui.text_input(&self.name)
+                    .padding(6.)
+                    .border(1.)
+                    .border_color(line);
+                ui.label("Up to four digits");
+                ui.text_input(&self.port)
+                    .padding(6.)
+                    .border(1.)
+                    .border_color(line)
+                    .on_change(|this, e, _| {
+                        let digits = e.value.chars().filter(char::is_ascii_digit);
+                        this.port.set(digits.take(4).collect());
+                    });
+                ui.label("Combobox");
+                let choose = ui.handler(|this, city, _| this.city.set(city));
+                controls::combobox(ui, "city", &self.cities, &self.city, choose);
+                ui.label(self.city.map(|city| format!("Chosen: {city}")));
+                ui.label("Stepper of the view, and one with its own number");
+                let step = ui.handler(|this, n, _| this.count.set(n));
+                controls::stepper(ui, "outside", Some(&self.count), step);
+                let ignore = ui.handler(|_, _, _| ());
+                controls::stepper(ui, "own", None, ignore);
             });
+            ui.stack().width(320.).show(|ui| {
+                ui.view(&self.filtered);
+            });
+        });
     }
 }
 

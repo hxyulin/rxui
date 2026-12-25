@@ -9,7 +9,7 @@
 //! about eight times a second with events that only this application gets. Nothing is drawn while
 //! the screen is off or locked. `--offscreen` measures the frames without a window.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-use rxui_slice::{Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
+use rxui_slice::{Align, Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
 
 #[cfg(target_os = "macos")]
 #[path = "shared/meter.rs"]
@@ -48,16 +48,20 @@ impl View for Hud {
                         });
                     }
                 });
-                ui.row().offset([850., 500.]).gap(12.).show(|ui| {
-                    ui.button("Reset")
-                        .padding(8.)
-                        .radius(6.)
-                        .background(Paint::rgba(34, 46, 60, 230))
-                        .hover_background(Paint::rgba(70, 90, 120, 255))
-                        .on_click(|this, _| this.clicks.update(|n| *n += 1));
-                    ui.label(&self.clicks).width(40.);
-                    ui.label(&self.pointer).width(120.).tabular();
-                });
+                ui.row()
+                    .align_self(Align::Start, Align::Start)
+                    .offset([850., 500.])
+                    .gap(12.)
+                    .show(|ui| {
+                        ui.button("Reset")
+                            .padding(8.)
+                            .radius(6.)
+                            .background(Paint::rgba(34, 46, 60, 230))
+                            .hover_background(Paint::rgba(70, 90, 120, 255))
+                            .on_click(|this, _| this.clicks.update(|n| *n += 1));
+                        ui.label(&self.clicks).width(40.);
+                        ui.label(&self.pointer).width(120.).tabular();
+                    });
             });
     }
 }
