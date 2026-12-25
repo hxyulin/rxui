@@ -2,12 +2,13 @@
 use crate::{
     entity::Cx,
     input::On,
-    popup::Place,
+    popup::{Place, Side},
     record::{Call, Listener, Site, Slot, report},
+    style::Align,
     timer::Task,
     tooltip::OPEN_DELAY,
     value::Value,
-    view::{Control, Surface, Ui},
+    view::{Control, Element, Surface, Ui, kinds},
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -43,26 +44,54 @@ impl<V: 'static> Ui<'_, V> {
     /// `f` runs only while it is open. For a text alone, use
     /// [`Element::tooltip`](crate::Element::tooltip).
     #[track_caller]
-    pub fn hover_card(&mut self, place: Place, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) {
-        let Some(around) = self.node_before() else {
-            return report(
+    pub fn hover_card(
+        &mut self,
+        f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
+    ) -> Element<'_, Self, kinds::Popup> {
+        let around = self.node_before();
+        if around.is_none() {
+            report(
                 Site::here(),
                 "`ui.hover_card` needs an element before it, or one around it, in the same part",
             );
-        };
+        }
         let content = self.content(f);
-        self.add(HoverCard {
-            place,
-            content,
-            around,
-        });
+        self.add(HoverCard { content, around });
+        // The last node is the popup of the card.
+        self.element()
+    }
+}
+/// Where a popup is. Without these, it is directly below the element and starts at the same edge.
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Popup> {
+    fn place(&mut self) -> &mut Place {
+        let place = self.popup_spec().place.as_mut();
+        place.expect("only a dialog has no place")
+    }
+    /// The side of the element. If there is no room, the popup takes the other one.
+    pub fn side(mut self, side: Side) -> Self {
+        self.place().side = side;
+        self
+    }
+    /// Where the popup is along its side.
+    pub fn align(mut self, align: Align) -> Self {
+        self.place().align = align;
+        self
+    }
+    /// Room between the element and the popup.
+    pub fn distance(mut self, distance: f32) -> Self {
+        self.place().gap = distance;
+        self
+    }
+    /// The popup is at least as wide as the element.
+    pub fn match_width(mut self) -> Self {
+        self.place().match_width = true;
+        self
     }
 }
 struct HoverCard {
-    place: Place,
     content: Slot,
     /// The number of the element in the recorder.
-    around: usize,
+    around: Option<usize>,
 }
 impl<V: 'static> Control<V> for HoverCard {
     fn show(self, ui: &mut Ui<'_, V>) {
@@ -70,10 +99,13 @@ impl<V: 'static> Control<V> for HoverCard {
             open: ui.keep("open", || Value::new(false)),
             wait: ui.keep("wait", Rc::default),
         };
-        let (place, content, around) = (self.place, self.content, self.around);
+        let (content, around) = (self.content, self.around);
         ui.control(card, |card, ui| {
             let (hover, press) = (ui.entity().clone(), ui.entity().clone());
             let mut listen = |on, call| {
+                let Some(around) = around else {
+                    return;
+                };
                 ui.recorder().nodes[around].listeners.push(Listener {
                     on,
                     capture: false,
@@ -97,8 +129,10 @@ impl<V: 'static> Control<V> for HoverCard {
                     });
                 }),
             );
-            ui.popup(&card.open, place, move |_, ui| ui.insert(&content))
-                .on_hover(|card, inside, cx| card.later(*inside, cx));
+            ui.popup(&card.open, Place::default(), move |_, ui| {
+                ui.insert(&content)
+            })
+            .on_hover(|card, inside, cx| card.later(*inside, cx));
         });
     }
 }

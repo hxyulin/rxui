@@ -68,7 +68,7 @@ impl<V: 'static> Ui<'_, V> {
     }
 }
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
-    fn popup_spec(&mut self) -> &mut PopupSpec {
+    pub(crate) fn popup_spec(&mut self) -> &mut PopupSpec {
         let Some(Content::Popup(spec)) = &mut self.node().content else {
             unreachable!("only popups and dialogs have this method");
         };

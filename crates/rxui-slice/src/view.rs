@@ -253,7 +253,7 @@ macro_rules! elements {
             self.element()
         }
         /// The builder of the last element.
-        fn element<K>(&mut self) -> Element<'_, Self, K> {
+        pub(crate) fn element<K>(&mut self) -> Element<'_, Self, K> {
             let at = self.rec.nodes.len() as u32 - 1;
             Element {
                 ui: self,

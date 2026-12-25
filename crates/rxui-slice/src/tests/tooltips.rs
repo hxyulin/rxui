@@ -1,6 +1,7 @@
 //! Tooltips, hover cards, and content that takes no input.
 use crate::{
-    Entity, Key, ListValue, Movable, PointerButton, Role, TestUi, Ui, Value, View, WindowChange,
+    Entity, Key, ListValue, Movable, PointerButton, Role, Side, TestUi, Ui, Value, View,
+    WindowChange,
 };
 use std::time::Duration;
 
@@ -233,11 +234,13 @@ impl View for Cards {
             for name in ["ann", "bob"] {
                 ui.label(name)
                     .width(if this.wide.get() { 80. } else { 40. });
-                ui.hover_card(crate::Place::default(), move |_, ui| {
+                ui.hover_card(move |_, ui| {
                     ui.label(format!("card of {name}"));
                     ui.button(format!("call {name}"))
                         .on_click(|this, _| this.pressed.update(|n| *n += 1));
-                });
+                })
+                .side(Side::Right)
+                .distance(9.);
             }
         });
         ui.label("far").translate([200., 100.]);
@@ -255,6 +258,7 @@ fn a_hover_card_stays_while_the_pointer_is_in_it() {
     assert!(!t.has("card of ann"));
     t.advance(ms(1));
     assert!(t.has("card of ann") && !t.has("card of bob"));
+    assert_eq!(t.find("card of ann").rect[0], 40. + 9.);
     // Across the gap and into the card.
     t.hover("far");
     t.advance(ms(200));
