@@ -224,3 +224,57 @@ fn hover_follows_content_that_moves_under_the_pointer() {
     t.window.frame(&mut t.engine);
     assert!(hovered.get());
 }
+
+/// A block in a canvas that is half as large as the window has room for, inside another one.
+struct Dragged {
+    at: Value<[f32; 2]>,
+    log: Log,
+}
+impl View for Dragged {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.fit([200., 150.]).show(|ui| {
+            ui.block()
+                .width(20.)
+                .height(20.)
+                .offset(&self.at)
+                .on_pointer_down(|this, e, cx| {
+                    cx.capture_pointer();
+                    let log = format!("down {:?} {:?}", e.local, e.drag);
+                    this.log.borrow_mut().push(log);
+                })
+                .on_pointer_move(|this, e, _| {
+                    if let Some([x, y]) = e.drag {
+                        this.at.set([10. + x, 20. + y]);
+                    }
+                })
+                .on_pointer_up(|this, e, _| {
+                    let log = format!("up {:?} {:?}", e.local, e.drag);
+                    this.log.borrow_mut().push(log);
+                });
+        });
+    }
+}
+#[test]
+fn a_drag_is_in_the_units_of_the_canvas() {
+    let (at, log) = (Value::new([10., 20.]), Log::default());
+    let mut t = Test::new(Dragged {
+        at: at.clone(),
+        log: log.clone(),
+    });
+    // The canvas has twice its size.
+    t.window.pointer_moved([30., 50.]);
+    t.window.pointer_pressed(PointerButton::Primary);
+    assert_eq!(take(&log), "down [5.0, 5.0] None");
+    // Two movements before the next layout do not count twice.
+    t.window.pointer_moved([40., 50.]);
+    t.window.pointer_moved([70., 90.]);
+    assert_eq!(at.get(), [30., 40.]);
+    t.frame();
+    t.window.pointer_moved([72., 90.]);
+    assert_eq!(at.get(), [31., 40.]);
+    t.frame();
+    t.window.pointer_released(PointerButton::Primary);
+    assert_eq!(take(&log), "up [5.0, 5.0] Some([21.0, 20.0])");
+    t.window.pointer_moved([90., 90.]);
+    assert_eq!(at.get(), [31., 40.], "without a button nothing moves");
+}

@@ -25,8 +25,25 @@ pub enum PointerButton {
 pub struct PointerEvent {
     /// Logical pixels from the top left of the window.
     pub position: [f32; 2],
+    /// From the top left of the element of the listener, in its own units. Inside of `ui.fit`,
+    /// these are the units of the canvas.
+    pub local: [f32; 2],
+    /// How far the pointer moved since the button was pressed, in the units of the element. Only
+    /// events after `cx.capture_pointer()` have it. It does not depend on where the element is
+    /// now, so an element that follows the pointer can use it.
+    pub drag: Option<[f32; 2]>,
     /// The button that changed.
     pub button: Option<PointerButton>,
+}
+impl PointerEvent {
+    fn new(position: [f32; 2], button: Option<PointerButton>) -> Self {
+        Self {
+            position,
+            local: position,
+            drag: None,
+            button,
+        }
+    }
 }
 /// The wheel or a touchpad moved.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,7 +70,8 @@ pub(crate) enum On {
 pub(crate) enum Data {
     /// A click by a key.
     None,
-    Pointer(PointerEvent),
+    /// Each element gets it with its own [`PointerEvent::local`].
+    Pointer(Cell<PointerEvent>),
     Wheel(WheelEvent),
     Key(KeyEvent),
     /// The pointer or the focus came, or left.
@@ -76,28 +94,28 @@ impl EventState {
             captured: Cell::new(false),
         }
     }
-    pub(crate) fn pointer(&self) -> &PointerEvent {
+    pub(crate) fn pointer(&self) -> PointerEvent {
         match &self.data {
-            Data::Pointer(event) => event,
+            Data::Pointer(event) => event.get(),
             other => unreachable!("a pointer listener got {other:?}"),
         }
     }
-    pub(crate) fn wheel(&self) -> &WheelEvent {
-        match &self.data {
+    pub(crate) fn wheel(&self) -> WheelEvent {
+        match self.data {
             Data::Wheel(event) => event,
-            other => unreachable!("a wheel listener got {other:?}"),
+            ref other => unreachable!("a wheel listener got {other:?}"),
         }
     }
-    pub(crate) fn key(&self) -> &KeyEvent {
-        match &self.data {
+    pub(crate) fn key(&self) -> KeyEvent {
+        match self.data {
             Data::Key(event) => event,
-            other => unreachable!("a key listener got {other:?}"),
+            ref other => unreachable!("a key listener got {other:?}"),
         }
     }
-    pub(crate) fn inside(&self) -> &bool {
-        match &self.data {
+    pub(crate) fn inside(&self) -> bool {
+        match self.data {
             Data::Inside(inside) => inside,
-            other => unreachable!("a listener for hover or focus got {other:?}"),
+            ref other => unreachable!("a listener for hover or focus got {other:?}"),
         }
     }
 }
@@ -112,6 +130,8 @@ pub(crate) struct Pointer {
     hovered: Vec<Named>,
     pressed: Vec<Named>,
     captured: Option<Named>,
+    /// Where the last button was pressed.
+    pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
     pub selecting: Option<Named>,
 }
@@ -226,6 +246,21 @@ impl Tree {
 }
 
 impl Window {
+    /// Gives an event the position in one element.
+    fn localize(&self, e: u32, event: &EventState) {
+        if let Data::Pointer(pointer) = &event.data {
+            let mut new = pointer.get();
+            let (at, scale) = self.tree.window_place(e);
+            // Nothing is visible in a canvas without room.
+            if scale > 0. {
+                new.local = [0, 1].map(|a| (new.position[a] - at[a]) / scale);
+                let from = self.pointer.pressed_at;
+                new.drag = (self.pointer.captured.is_some())
+                    .then(|| [0, 1].map(|a| (new.position[a] - from[a]) / scale));
+            }
+            pointer.set(new);
+        }
+    }
     /// Calls the listeners of an element.
     fn call(&self, (e, birth): Named, on: On, capture: bool, event: &EventState) {
         if !self.tree.is_live(e, birth) {
@@ -235,6 +270,7 @@ impl Window {
         if let Some(extra) = self.tree.extra(e) {
             for listener in extra.listeners.iter().filter(wanted) {
                 if let Call::View(f) = &listener.call {
+                    self.localize(e, event);
                     in_window(self.id, || {
                         f(event);
                         run_deferred();
@@ -249,6 +285,7 @@ impl Window {
                 if let Call::Row(n) = listener.call
                     && wanted(&listener)
                 {
+                    self.localize(e, event);
                     in_window(self.id, || {
                         each.rows.call(n, record, event);
                         run_deferred();
@@ -306,12 +343,9 @@ impl Window {
     pub fn pointer_moved(&mut self, position: [f32; 2]) {
         self.pointer.position = Some(position);
         self.update_hover();
-        let event = PointerEvent {
-            position,
-            button: None,
-        };
+        let event = PointerEvent::new(position, None);
         let path = self.target();
-        let state = EventState::new(Data::Pointer(event));
+        let state = EventState::new(Data::Pointer(Cell::new(event)));
         self.dispatch(&path, On::Move, &state);
         if !state.prevented.get() {
             self.drag_selection(position);
@@ -327,6 +361,9 @@ impl Window {
         let Some(position) = self.pointer.position else {
             return;
         };
+        if self.pointer.captured.is_none() {
+            self.pointer.pressed_at = position;
+        }
         let path = self.target();
         self.close_popups_outside(&path);
         if button == PointerButton::Primary {
@@ -335,11 +372,8 @@ impl Window {
             }
             self.pointer.pressed.clone_from(&path);
         }
-        let event = PointerEvent {
-            position,
-            button: Some(button),
-        };
-        let state = EventState::new(Data::Pointer(event));
+        let event = PointerEvent::new(position, Some(button));
+        let state = EventState::new(Data::Pointer(Cell::new(event)));
         self.dispatch(&path, On::Down, &state);
         if button == PointerButton::Primary && !state.prevented.get() {
             self.focus_by_pointer(&path);
@@ -354,11 +388,12 @@ impl Window {
             return;
         };
         let path = self.target();
-        let event = PointerEvent {
-            position,
-            button: Some(button),
-        };
-        self.dispatch(&path, On::Up, &EventState::new(Data::Pointer(event)));
+        let event = PointerEvent::new(position, Some(button));
+        self.dispatch(
+            &path,
+            On::Up,
+            &EventState::new(Data::Pointer(Cell::new(event))),
+        );
         self.pointer.captured = None;
         self.pointer.selecting = None;
         if button != PointerButton::Primary {
@@ -372,7 +407,7 @@ impl Window {
         let hovered = &self.pointer.hovered;
         let common = pressed.iter().position(|e| hovered.contains(e));
         if let Some(at) = common {
-            let event = EventState::new(Data::Pointer(event));
+            let event = EventState::new(Data::Pointer(Cell::new(event)));
             self.dispatch(&pressed[at..], On::Click, &event);
         }
     }

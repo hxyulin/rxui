@@ -766,7 +766,7 @@ macro_rules! listeners {
             ) -> Self {
                 let entity = self.ui.entity.clone();
                 self.listen(On::$on, $capture, Rc::new(move |event| {
-                    entity.update_for(Some(event), |view, cx| f(view, event.$get(), cx));
+                    entity.update_for(Some(event), |view, cx| f(view, &event.$get(), cx));
                 }))
             })*
         }
@@ -798,7 +798,7 @@ macro_rules! listeners {
                 f: impl Fn(&mut V, &Row<T>, &$event, &mut Cx<'_, V>) + 'static,
             ) -> Self {
                 self.ui.listen_row(On::$on, $capture, Box::new(move |view, row, event, cx| {
-                    f(view, row, event.$get(), cx);
+                    f(view, row, &event.$get(), cx);
                 }));
                 self
             })*
