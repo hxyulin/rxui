@@ -127,14 +127,14 @@ impl Desk {
         }
         #[cfg(feature = "accessibility")]
         for (id, reader) in &self.readers {
-            reader.compare(&mut self.windows.get(*id).unwrap(), what);
+            reader.compare(self.windows.get(*id).unwrap(), what);
         }
     }
     /// Assistive technology reads a window from now on. Without the feature, nothing does.
     fn read(&mut self, id: WindowId) {
         #[cfg(feature = "accessibility")]
         {
-            let reader = super::access::Reader::new(&mut self.on(id));
+            let reader = super::access::Reader::new(self.on(id));
             self.readers.push((id, reader));
         }
         #[cfg(not(feature = "accessibility"))]

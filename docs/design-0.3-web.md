@@ -146,7 +146,7 @@ canvas, and gives no clipboard events. 0.2 came to the same result.
   of a key while Command is held, so the release of Command releases the others too.
 - **Focus of the window** means that the canvas or its hidden field has the focus.
 - **Pointer lock and fullscreen** use the interfaces of the browser. It allows them only in answer
-  to a click or a key, so the host asks for them before the event ends. The lock is `Waiting`
+  to a click or a key, so the host asks for them before the event ends. `is_waiting_for_lock()` is true
   until the browser tells the result. The user can end both with Escape, and the application hears
   it.
   Motion is what the browser gives as `movementX` and `movementY`, whose unit depends on it.
@@ -227,5 +227,5 @@ The CPU page has 2656 KB before compression:
   Playwright.
 - No phone, no real touch screen and no real input method was used. The events came from the check.
 - The pointer keeps its shape, scrolling with a finger has no momentum, and there is no pinch.
-- One canvas with one font set for each host. Fonts have to be in the program or loaded by it.
+- One canvas with one font set for each host. A `Movable` cannot go to another canvas. Fonts have to be in the program or loaded by it.
 - The page sets the size of the canvas with CSS, without border and padding.

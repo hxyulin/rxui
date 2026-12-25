@@ -909,9 +909,9 @@ impl Pair {
             windows.open(&holder, [300., 200.], 1.)
         });
         let readers = ids.map(|id| {
-            let mut window = windows.get(id).unwrap();
+            let window = windows.get(id).unwrap();
             window.frame(&mut engine);
-            Reader::new(&mut window)
+            Reader::new(window)
         });
         let mut pair = Self {
             windows,
@@ -931,7 +931,7 @@ impl Pair {
             self.readers[at].update(window.accessibility_update());
         }
         for (id, reader) in self.ids.iter().zip(&self.readers) {
-            reader.compare(&mut self.windows.get(*id).unwrap(), "a pair");
+            reader.compare(self.windows.get(*id).unwrap(), "a pair");
         }
     }
     fn has(&self, at: usize, name: &str) -> bool {

@@ -28,6 +28,41 @@ writer.show(&buffer, frame);
 On macOS, import each picture anew. It is cheap there, and a `CVPixelBuffer` that the application keeps
 does not go back to its pool.
 
+## In a window
+
+```rust,ignore
+let (stream, writer) = host.video();   // an `Rc<VideoStream>` for a view
+ui.video(&self.stream).height(180.);   // an element as any other
+```
+
+An element shows the stream with its aspect. It can be clipped, scrolled and faded, and others can be
+above or below it. A new picture runs no code of the view. The view keeps the stream.
+
+| Backend | Where the picture is | A new picture | Videos in a window |
+| --- | --- | --- | --- |
+| Metal, wgpu | In the content | A frame of the GPU | Any number |
+| CPU on macOS and Wayland | In a layer below the content, which has a hole there | No drawing | One |
+| CPU on X11 | In the content, with a copy | The CPU draws its pixels | Any number |
+
+`WindowOptions::video` fills the window, below all elements. With the CPU on macOS and Wayland, it uses
+the same layer, so such a window has no room for an element with a video.
+
+**No black area.** Before the first picture, the element shows what is behind it. It does the same, and
+the log has one error, for
+
+- a stream that was dropped or belongs to another host,
+- a second video in a window that can show only one.
+
+**What several layers would need:** a list of layers for each window in the order of the elements, a
+picture size and a place for each, and a rule for videos that overlap. The holes work for any number.
+On Wayland, each layer is one more subsurface.
+
+**The hole.** The content and the place of the layer change together. If a picture has another size, it
+waits for the frame that changes the hole. On Wayland, a subsurface has whole logical pixels, so the
+picture is up to one pixel larger than the hole on each side, and the content covers that. The window
+system mixes sRGB values, so a faded video differs a bit from the GPU backends: by 27 of 255 at most in
+the test with half of the opacity.
+
 RXUI knows no decoder library. The application writes the few lines that turn a frame of its library
 into a `Dmabuf`. The example does this for libavcodec in a program of its own.
 
@@ -132,6 +167,7 @@ The steps `import` and `show` stay the same.
 
 ## Limits
 
+- A stream is made before the host runs.
 - A picture begins at the left top corner of its memory. Other crops need two more numbers.
 - A buffer belongs to the stream that imported it. Two windows need two imports.
 - AMD as decoder and drawing GPU was tested with memory in rows, not with a real decoder.

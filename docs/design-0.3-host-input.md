@@ -47,7 +47,8 @@ ui.column()
 ```
 
 - **`cx.window()`** gives a `WindowHandle` for the window of the listener. It can be kept. It has
-  `lock_pointer`, `unlock_pointer`, `set_fullscreen`, `set_cursor_hidden`, and reads the state.
+  `lock_pointer`, `unlock_pointer`, `set_fullscreen`, `set_cursor_hidden`, and reads the state. In a
+  panel that [moves between windows](design-0.3-docking.md), it means the window that shows the panel.
 - **`unlock_pointer()`** is also a free function. It works from any place on the UI thread, without a
   handle, because only one window can have the pointer. So a message about a lost link cannot miss.
 - Calls are wishes. The host fulfills them after the current event, and before it sleeps.
@@ -75,13 +76,18 @@ ui.column()
 | State | Meaning |
 | --- | --- |
 | `Off` | The pointer moves freely |
-| `Waiting` | The system has the request, but has not locked yet |
 | `Locked` | The pointer stays in its place |
 | `Confined` | The pointer stays in the window. Relative motion goes on at the edges |
 
+**Each request gets one answer:** `Lock(Locked)`, `Lock(Confined)` or `LockRefused`. `LockRefused` also
+comes if something took the request back. No event says that the host waits, because an application that
+calls `unlock_pointer()` at each other change would end its own request with it. A view that wants to
+show the wait reads `is_waiting_for_lock()`.
+
 Motion comes only in the last two states, and `on_pointer_move` pauses there. The pointer is hidden.
-A window without the focus gets no lock. A lost lock does not come back by itself. The host does not
-reserve a key for the way out, so the application has to offer one, usually Escape.
+A window without the focus gets no lock. A lock ends if the panel that asked for it leaves the window.
+A lost lock does not come back by itself. The host does not reserve a key for the way out, so the
+application has to offer one, usually Escape.
 
 | System | How | Time of the motion |
 | --- | --- | --- |
@@ -121,6 +127,19 @@ reserve a key for the way out, so the application has to offer one, usually Esca
 | Release events go to the element with the focus, as in browsers | An element that lost the focus would keep the key |
 | Lock again when the focus comes back | The user cannot reach other windows, and the application does not expect it |
 | Confine on Wayland if a lock fails | Both are in the same protocol. If it is missing, neither works |
+
+## Tests of an application
+
+`TestUi` has no system, so a test plays its part. `wishes()` shows what the application asked for, and
+`window_changed` answers:
+
+```rust,ignore
+t.click("Steer");
+assert!(t.wishes().pointer_lock);
+t.window_changed(WindowChange::Lock(PointerLock::Locked));
+```
+
+`Wishes` has `pointer_lock`, `fullscreen`, `cursor_hidden` and the shape of the pointer.
 
 ## What was tested
 
