@@ -591,6 +591,21 @@ fn start() -> Layout {
     )
 }
 #[test]
+fn a_panel_is_built_again_also_if_it_was_hidden_only_between_two_frames() {
+    let log = Log::default();
+    let (dock, _) = dock(&log);
+    dock.add_area(Layout::tabs(&["a", "f"]));
+    let mut desk = Desk::default();
+    desk.open(&Entity::new(DockArea::new(&dock, 0)), [600., 400.], 1.);
+    dock.select("f");
+    desk.frames(false);
+    take(&log);
+    dock.select("a");
+    dock.select("f");
+    desk.frames(false);
+    assert_eq!(take(&log), "build f mount f end f");
+}
+#[test]
 fn tabs_and_splits_keep_their_panels() {
     let log = Log::default();
     let (dock, _) = dock(&log);

@@ -10,10 +10,11 @@ use super::{
     unseen::Unseen,
 };
 use crate::{
-    Clipboard, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, View, Window as Content,
+    Clipboard, Cursor, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, View,
+    Window as Content,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
-    set_waker,
+    set_waker, timer,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -218,6 +219,8 @@ impl WebCanvas {
         let native = PageWindow {
             document,
             element: element.clone(),
+            cursor: Cursor::default(),
+            hides_cursor: false,
         };
         Host::start(
             page,
@@ -372,7 +375,7 @@ struct Host {
     before: RefCell<Before>,
     /// The animation frame that was asked for.
     frame: Cell<Option<i32>>,
-    /// The timer for the caret, and when it rings in seconds.
+    /// The timer for the caret and for `cx.after`, and when it rings in seconds.
     timer: Cell<Option<(i32, f64)>>,
     /// The canvas can have another size.
     is_resized: Cell<bool>,
@@ -403,6 +406,15 @@ fn look() {
     let mut unseen = UNSEEN.take();
     let next = unseen.turn(now());
     UNSEEN.set(unseen);
+    if let Some(at) = timer::next().map(|at| at.as_secs_f64()) {
+        // Without a frame, no window asks when the next one is due. One of them is enough.
+        let host = HOSTS.with_borrow(|hosts| hosts.iter().find_map(Weak::upgrade));
+        if let Some(host) = host
+            && host.timer.get().is_none_or(|timer| at < timer.1)
+        {
+            host.wake_at(Some(at));
+        }
+    }
     let Some((time, page)) = next.zip(web_sys::window()) else {
         return LOOKS.set(false);
     };
@@ -470,7 +482,12 @@ impl Host {
         });
         let timer = self.callback(|host| {
             host.timer.set(None);
+            timer::set_now(Duration::from_secs_f64(now()));
             host.request_frame();
+            // A hidden page has no frames.
+            if timer::is_due() && !LOOKS.get() {
+                look();
+            }
         });
         // This runs before the browser shows the page. A frame later, it would have shown the old
         // picture in the new size.
@@ -626,8 +643,8 @@ impl Host {
             }
         }
     }
-    /// Keeps one timer for the caret. A timer that rings only asks for a frame, so a hidden tab
-    /// ends the blinking.
+    /// Keeps one timer for the caret and for `cx.after`. It asks for a frame when it rings, so a
+    /// hidden tab ends the blinking.
     fn wake_at(&self, time: Option<f64>) {
         if self.timer.get().map(|timer| timer.1) == time {
             return;
@@ -652,8 +669,9 @@ impl Host {
             return None;
         };
         let is_active = self.field.holder.get() != Holder::Nothing;
+        let time = Duration::from_secs_f64(now());
+        timer::set_now(time);
         if is_active {
-            let time = Duration::from_secs_f64(now());
             state.canvas.window.set_time(time);
         }
         let result = f(&mut state);
@@ -665,12 +683,14 @@ impl Host {
         } = &mut *state;
         // Browsers allow fullscreen and a lock only while the event of a press runs, so now.
         input.fulfill(&mut canvas.window, native, now());
+        native.show_cursor(canvas.window.cursor());
         let window = &state.canvas.window;
         let is_visible = !state.css.contains(&0.);
         if is_visible && state.canvas.needs_frame() {
             self.request_frame();
         }
-        let wakes = window.wakes_at().filter(|_| is_active && is_visible);
+        let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
+        let wakes = [caret_wakes, timer::next()].into_iter().flatten().min();
         let (session, caret) = (window.focused_input(), window.caret_rect());
         // Moving the focus sends events.
         drop(state);

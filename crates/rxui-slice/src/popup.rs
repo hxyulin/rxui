@@ -14,6 +14,7 @@ use crate::{
     style::Align,
     text::TextEngine,
     tree::{Kind, NONE, Scope, Tree, What, flag, scope_follower},
+    value::settle_values,
     view::{Element, Ui, kinds},
     window::Window,
     words::Words,
@@ -52,6 +53,8 @@ pub(crate) struct PopupSpec {
     pub place: Option<Place>,
     /// Color of a dialog behind its content.
     pub backdrop: Paint,
+    /// A control wrote it.
+    pub of_control: bool,
     pub fill: Fill,
 }
 impl PopupSpec {
@@ -69,6 +72,13 @@ pub(crate) struct Popup {
     pub spec: Rc<PopupSpec>,
     /// The element that had the focus when it opened, and those around it.
     pub before: Vec<Named>,
+}
+/// A popup that is open but does not show.
+#[derive(Clone, Copy)]
+pub(crate) struct Blocked {
+    pub holder: Named,
+    /// It was asked to close, and is still open.
+    pub was_asked: bool,
 }
 /// Distance to the edge of the window.
 const EDGE: f32 = 4.;
@@ -89,6 +99,21 @@ impl Tree {
             }
             _ if self.holds_dialog(e) => NONE,
             parent => parent,
+        }
+    }
+    /// Whether a popup must not be open, because what contains it is disabled. A dialog belongs to
+    /// the window, unless a control wrote it. The popup of a control closes with the element that it
+    /// is next to, such as the trigger of a select. A view can have a hint beside a disabled button.
+    fn is_popup_disabled(&self, holder: u32, spec: &PopupSpec) -> bool {
+        (!spec.is_dialog() || spec.of_control)
+            && (self.style(holder).look.disabled != 0
+                || self.is_disabled(self.links[holder as usize].parent)
+                || (spec.of_control && !spec.is_dialog() && self.is_disabled(self.anchor(holder))))
+    }
+    fn popup_spec(&self, holder: u32) -> Option<&Rc<PopupSpec>> {
+        match &self.extra(holder)?.scope.as_ref()?.what {
+            What::Popup(spec) => Some(spec),
+            _ => None,
         }
     }
     /// The open popup of a group.
@@ -272,13 +297,14 @@ impl<V: 'static> Ui<'_, V> {
         place: Place,
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Popup> {
-        let entity = self.entity().clone();
+        let (fill, of_control) = (self.fill(f), self.is_control());
         self.group(Content::Popup(Rc::new(PopupSpec {
             open: open.openness(),
             request: None,
             place: Some(place),
             backdrop: Paint::NONE,
-            fill: Rc::new(move |rec| entity.read(|view| f(view, &mut Ui::new(rec, &entity)))),
+            of_control,
+            fill,
         })))
     }
 }
@@ -299,6 +325,9 @@ impl Window {
         let (open, _) = follow::run(me, Follower::NOBODY, Track::Fresh, || spec.is_open());
         if !open {
             return self.tree.remove_popup(holder);
+        }
+        if self.tree.is_popup_disabled(holder, &spec) {
+            return self.block(holder, false);
         }
         let what = What::Part(spec.fill.clone());
         let popup = self.tree.popups.iter().position(|p| p.holder == holder);
@@ -348,8 +377,75 @@ impl Window {
         };
         self.run_scope(element);
     }
-    /// Asks a popup to close. Returns whether it can be closed from outside.
-    fn ask_to_close(&self, spec: &PopupSpec) -> bool {
+    /// Hides a popup that is open.
+    fn block(&mut self, holder: u32, was_asked: bool) {
+        self.tree.remove_popup(holder);
+        let holder = (holder, self.tree.heads[holder as usize].birth);
+        self.tree.blocked.retain(|b| b.holder != holder);
+        self.tree.blocked.push(Blocked { holder, was_asked });
+    }
+    /// Closes popups whose control is disabled now. The application is asked, but cannot refuse. If
+    /// it follows something that nobody sets, the popup is hidden until the control is usable.
+    pub(crate) fn close_disabled(&mut self) {
+        for _ in 0..8 {
+            if self.tree.popups.is_empty() && self.tree.blocked.is_empty() {
+                return;
+            }
+            let tree = &self.tree;
+            // From front to back, as Escape does it.
+            let shown = tree.popups.iter().rev();
+            let shown: Vec<_> = shown
+                .filter(|p| tree.has_popup(p) && tree.is_popup_disabled(p.holder, &p.spec))
+                .map(|p| (p.holder, tree.heads[p.holder as usize].birth))
+                .collect();
+            let mut ask = shown.clone();
+            let mut again = Vec::new();
+            for blocked in std::mem::take(&mut self.tree.blocked) {
+                let (e, birth) = blocked.holder;
+                if !self.tree.is_live(e, birth) {
+                    continue;
+                }
+                if !self.tree.is_here(e) {
+                    self.tree.blocked.push(blocked);
+                    continue;
+                }
+                let spec = self.tree.popup_spec(e);
+                let Some(spec) = spec.filter(|s| s.is_open()) else {
+                    continue;
+                };
+                match self.tree.is_popup_disabled(e, spec) {
+                    false => again.push(e),
+                    true if blocked.was_asked => self.tree.blocked.push(blocked),
+                    true => ask.push(blocked.holder),
+                }
+            }
+            if ask.is_empty() && again.is_empty() {
+                return;
+            }
+            for e in again {
+                self.home = self.tree.queue_of(e);
+                self.run_popup(e);
+                self.home = self.id;
+            }
+            for &(e, _) in &ask {
+                if let Some(spec) = self.tree.popup_spec(e).cloned()
+                    && spec.is_open()
+                {
+                    self.ask_to_close(&spec, true);
+                }
+            }
+            settle_values();
+            self.flush();
+            for (e, birth) in ask {
+                let is_open = |s: &Rc<PopupSpec>| s.is_open();
+                if self.tree.is_live(e, birth) && self.tree.popup_spec(e).is_some_and(is_open) {
+                    self.block(e, true);
+                }
+            }
+        }
+    }
+    /// Asks a popup to close. With `must_close`, the answer does not matter. Returns whether it can be closed from outside.
+    fn ask_to_close(&self, spec: &PopupSpec, must_close: bool) -> bool {
         if spec.request.is_none() && spec.open.close.is_none() {
             return false;
         }
@@ -359,7 +455,9 @@ impl Window {
                 request(&event);
                 run_deferred();
             }
-            if let (Some(close), false) = (&spec.open.close, event.prevented.get()) {
+            if let Some(close) = &spec.open.close
+                && (must_close || !event.prevented.get())
+            {
                 close();
             }
         });
@@ -375,7 +473,7 @@ impl Window {
             .filter(|s| s.is_open())
             .collect();
         for spec in open {
-            let asked = self.ask_to_close(&spec);
+            let asked = self.ask_to_close(&spec, false);
             if asked || spec.is_dialog() {
                 self.run_requests();
                 return asked;
@@ -398,7 +496,7 @@ impl Window {
             }
         }
         for spec in &outside {
-            self.ask_to_close(spec);
+            self.ask_to_close(spec, false);
         }
         if !outside.is_empty() {
             self.run_requests();

@@ -46,9 +46,10 @@ fn clicks_go_down_and_up_again() {
     let log = Log::default();
     let mut t = Test::new(Nested(log.clone()));
     t.click("leaf");
-    assert_eq!(take(&log), "hover true capture leaf inner outer");
+    assert_eq!(take(&log), "hover true capture leaf");
     t.click("stop");
     assert_eq!(take(&log), "capture stop");
+    // A click that a button used ends there. Others go on.
     // Pressed on one child and released on another: only what contains both gets the click.
     let [x, y, ..] = t.rect(t.find("leaf"));
     t.window.pointer_pressed(PointerButton::Primary);

@@ -6,7 +6,7 @@ use crate::{
     access::Access,
     each::RowSet,
     edit::InputSpec,
-    entity::Place,
+    entity::Entity,
     input::{EventState, On},
     movable::Movable,
     popup::PopupSpec,
@@ -17,10 +17,13 @@ use crate::{
     value::{Derived, Value},
     words::{Out, Words},
 };
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::{
-    any::{Any, TypeId},
+    any::{Any, TypeId, type_name},
+    cell::RefCell,
     fmt::{self, Write},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
+    panic::Location,
     rc::Rc,
 };
 
@@ -42,6 +45,17 @@ impl fmt::Display for Site {
         return self.0.fmt(f);
         #[cfg(not(debug_assertions))]
         f.write_str("unknown place")
+    }
+}
+
+thread_local! {
+    static REPORTED: RefCell<FxHashSet<(Site, &'static str)>> = RefCell::default();
+}
+/// Logs a mistake of the application, once for each place.
+#[cold]
+pub(crate) fn report(site: Site, message: &'static str) {
+    if REPORTED.with_borrow_mut(|r| r.insert((site, message))) {
+        log::error!("{site}: {message}");
     }
 }
 
@@ -94,6 +108,30 @@ impl Setting {
         }
     }
 }
+/// What a [`Setting`] changes. If an element gets the same one twice, the last one counts, also if
+/// the first one follows something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Text,
+    Width,
+    Height,
+    Background,
+    Color,
+    BorderColor,
+    Opacity,
+    Translate,
+    Offset,
+    Disabled,
+    FontSize,
+    LineHeight,
+    Radius,
+    Border,
+}
+#[expect(non_upper_case_globals, reason = "they have the names of settings")]
+impl Target {
+    pub const WidthFraction: Self = Self::Width;
+    pub const HeightFraction: Self = Self::Height;
+}
 pub type Run = Rc<dyn Fn(&mut Out) -> Setting>;
 /// Writes the content of a part.
 pub(crate) type Fill = Rc<dyn Fn(&mut Recorder)>;
@@ -116,7 +154,10 @@ pub(crate) enum Call {
 pub(crate) struct Listener {
     pub on: On,
     pub capture: bool,
+    /// Written inside of a control, so a click that it gets ends there.
+    pub of_control: bool,
     pub call: Call,
+    pub site: Site,
 }
 #[derive(Clone)]
 pub(crate) enum Content {
@@ -143,25 +184,60 @@ pub(crate) struct Node {
     pub key: Option<u64>,
     pub style: Style,
     pub text: Words,
-    pub binds: Vec<(Bound, Site)>,
+    pub binds: Vec<(Bound, Site, Target)>,
     pub listeners: Vec<Listener>,
     pub content: Option<Content>,
-    pub reference: Option<ElementRef>,
+    pub references: Option<Box<References>>,
     pub input: Option<Box<InputSpec>>,
     pub access: Option<Rc<Access>>,
     pub site: Site,
 }
+impl Node {
+    /// Drops the functions for a property that gets another one, or a fixed value.
+    pub fn unbind(&mut self, target: Target) {
+        if !self.binds.is_empty() {
+            // Those of a row are numbered.
+            self.binds
+                .retain(|b| b.2 != target || matches!(b.0, Bound::Row));
+        }
+    }
+}
+/// The names of one element. A control and the application can both have one.
+#[derive(Clone)]
+pub(crate) struct References(pub Vec<ElementRef>);
 
+/// Something that a place keeps.
 #[derive(Clone)]
 pub(crate) struct State {
-    /// Scope, key and type.
-    key: (u32, u64, TypeId),
+    /// Contains the place, the key and the type.
+    id: u64,
     value: Rc<dyn Any>,
+}
+/// Puts the former values of controls back, unless the run counts.
+#[derive(Default)]
+pub(crate) struct Undo(Vec<Box<dyn FnOnce()>>);
+impl Undo {
+    /// The run counts. This drops the former values.
+    pub fn forget(&mut self) {
+        self.0.clear();
+    }
+}
+impl Drop for Undo {
+    fn drop(&mut self) {
+        while let Some(undo) = self.0.pop() {
+            undo();
+        }
+    }
+}
+fn mix(value: impl Hash) -> u64 {
+    let mut hasher = FxHasher::default();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 /// Runs when something appears in a window, or leaves it.
 #[derive(Clone)]
 pub(crate) struct Hook {
-    /// [`Place::owner`] of the view or the control.
+    /// The place of the view or the control.
     pub owner: u64,
     pub leaves: bool,
     pub call: Rc<dyn Fn()>,
@@ -172,10 +248,15 @@ pub struct Recorder {
     parent: u32,
     /// States of the last run.
     old: Vec<State>,
+    /// Where the next one of them probably is.
+    next_old: usize,
     pub(crate) states: Vec<State>,
     pub(crate) hooks: Vec<Hook>,
-    /// [`Place::owner`] of the controls so far.
-    controls: Vec<u64>,
+    /// How often each place and each key was used so far.
+    uses: FxHashMap<u64, u32>,
+    pub(crate) undo: Undo,
+    /// The element of the last control of `ui.add`, if only its order tells it apart from others.
+    pub(crate) repeated: Option<u32>,
     /// The last key of `keep` that no control has taken yet.
     key: Option<u64>,
     pub(crate) window_size: Value<[f32; 2]>,
@@ -190,9 +271,12 @@ impl Recorder {
             nodes: Vec::new(),
             parent: NO_PARENT,
             old: states,
+            next_old: 0,
             states: Vec::new(),
             hooks: Vec::new(),
-            controls: Vec::new(),
+            uses: FxHashMap::default(),
+            undo: Undo::default(),
+            repeated: None,
             key: None,
             window_size,
             variant: 0,
@@ -218,22 +302,22 @@ impl Recorder {
             binds: Vec::new(),
             listeners: Vec::new(),
             content: None,
-            reference: None,
+            references: None,
             input: None,
             access: None,
             site: Site::here(),
         });
         self.last()
     }
-    /// The element that a builder changes.
+    /// The last element.
     pub(crate) fn last(&mut self) -> &mut Node {
         self.nodes
             .last_mut()
             .expect("a builder exists only after its element")
     }
-    /// Makes the last element the parent. Returns the former one for [`Self::close`].
-    pub(crate) fn open(&mut self) -> u32 {
-        std::mem::replace(&mut self.parent, self.nodes.len() as u32 - 1)
+    /// Makes an element the parent. Returns the former one for [`Self::close`].
+    pub(crate) fn open(&mut self, e: u32) -> u32 {
+        std::mem::replace(&mut self.parent, e)
     }
     pub(crate) fn close(&mut self, parent: u32) {
         self.parent = parent;
@@ -242,43 +326,104 @@ impl Recorder {
     pub(crate) fn template(&self) -> Self {
         Self::new(Vec::new(), self.window_size.clone())
     }
+    /// Counts a use, and returns the number of earlier ones.
+    fn count(&mut self, id: u64) -> u32 {
+        let uses = self.uses.entry(id).or_default();
+        *uses += 1;
+        *uses - 1
+    }
+    fn old(&mut self, id: u64) -> Option<Rc<dyn Any>> {
+        // Most runs ask in the order of the last one.
+        let (before, after) = self.old.split_at(self.next_old.min(self.old.len()));
+        let found = after.iter().position(|s| s.id == id);
+        let at = match found {
+            Some(at) => before.len() + at,
+            None => before.iter().position(|s| s.id == id)?,
+        };
+        self.next_old = at + 1;
+        Some(self.old[at].value.clone())
+    }
+    #[track_caller]
     pub(crate) fn keep<S: Clone + 'static>(
         &mut self,
-        scope: u32,
+        owner: u64,
         key: impl Hash,
         init: impl FnOnce() -> S,
     ) -> S {
-        let mut hasher = DefaultHasher::new();
-        key.hash(&mut hasher);
-        let key = (scope, hasher.finish(), TypeId::of::<S>());
-        assert!(
-            !self.states.iter().any(|s| s.key == key),
-            "`ui.keep` got the same key and type twice in one part"
-        );
-        let old = self.old.iter().find(|s| s.key == key);
-        let value = old.map_or_else(|| Rc::new(init()) as Rc<dyn Any>, |s| s.value.clone());
+        let key = crate::source::hash(key);
+        let mut id = mix((owner, key, TypeId::of::<S>()));
+        let uses = self.count(id);
+        if uses > 0 {
+            report(
+                Site::here(),
+                "`ui.keep` got the same key and type twice in one part. The later one keeps \
+                 something of its own, which it finds by its order. Give it another key",
+            );
+            id = mix((id, uses));
+        }
+        let value = self.old(id).unwrap_or_else(|| Rc::new(init()));
         let kept = value
             .downcast_ref::<S>()
-            .expect("the key contains the type")
+            .expect("the ID contains the type")
             .clone();
-        self.key = Some(key.1);
-        self.states.push(State { key, value });
+        self.key = Some(key);
+        self.states.push(State { id, value });
         kept
     }
-    /// The place of the next control. A key of `keep` directly before it finds it again in the
-    /// next run. Without one, its type and its order do.
-    pub(crate) fn control(&mut self, around: Place, kind: TypeId) -> Place {
-        let mut hasher = DefaultHasher::new();
-        (around.owner, kind, self.key.take()).hash(&mut hasher);
-        let mut owner = hasher.finish();
-        while self.controls.contains(&owner) {
-            owner = owner.wrapping_add(1);
+    /// The place of something in `around`, which finds it again in the next run: by its key, or by
+    /// the line that writes it. Also returns how often this run had the same one before.
+    fn place(
+        &mut self,
+        around: u64,
+        key: Option<u64>,
+        kind: impl Hash,
+        line: &Location<'_>,
+    ) -> (u64, u32) {
+        let id = match key {
+            Some(key) => mix((around, kind, 1u8, key)),
+            None => mix((around, kind, 0u8, line.file(), line.line(), line.column())),
+        };
+        let uses = self.count(id);
+        (mix((id, uses)), uses)
+    }
+    /// The place of a control that `ui.add` shows, and whether only its order tells it apart from
+    /// others.
+    #[track_caller]
+    pub(crate) fn added<C>(&mut self, around: u64, key: Option<u64>) -> (u64, bool) {
+        // A key of the application is not one of the control.
+        self.key = None;
+        let line = Location::caller();
+        let (place, uses) = self.place(around, key, type_name::<C>(), line);
+        if key.is_some() && uses > 0 {
+            report(
+                Site::here(),
+                "`ui.add_keyed` got the same key twice in one part. The later control is found by \
+                 its order. Give it another key",
+            );
         }
-        self.controls.push(owner);
-        Place {
-            scope: around.scope,
-            owner,
-        }
+        (place, key.is_none() && uses > 0)
+    }
+    /// The state of a control, which stays the same entity with a new value in each run. So what
+    /// belongs to it goes on, and gets the new value.
+    ///
+    /// A key of `keep` directly before it finds it again. Without one, its line does.
+    #[track_caller]
+    pub(crate) fn control<S: 'static>(&mut self, around: u64, value: S) -> Entity<S> {
+        let key = self.key.take();
+        let (place, _) = self.place(around, key, TypeId::of::<S>(), Location::caller());
+        let known = self.old(place).and_then(Entity::from_state);
+        let entity = match known {
+            Some(entity) => {
+                let old = entity.replace(value);
+                let again = entity.clone();
+                self.undo.0.push(Box::new(move || drop(again.replace(old))));
+                entity
+            }
+            None => Entity::of_control(value, place),
+        };
+        let value = entity.state();
+        self.states.push(State { id: place, value });
+        entity
     }
 }
 

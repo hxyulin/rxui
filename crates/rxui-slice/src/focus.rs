@@ -172,11 +172,16 @@ impl Tree {
     }
     /// Whether an element can get the focus while it is not disabled.
     pub(crate) fn takes_focus(&self, e: u32) -> bool {
-        match self.style(e).look.focusable & !Look::DEFAULT_BUTTON {
+        match self.style(e).look.focusable & Look::TAKES_FOCUS {
             0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
             1 => true,
             _ => false,
         }
+    }
+    /// Whether Enter and Space click an element, and a click that it uses ends there.
+    pub(crate) fn is_pressable(&self, e: u32) -> bool {
+        self.heads[e as usize].kind == Kind::Button
+            || self.style(e).look.focusable & Look::PRESSABLE != 0
     }
     /// The next element that can get the focus, in the order of the tree. At the end of `root`, it
     /// starts again if `wraps` is set.
@@ -472,7 +477,7 @@ impl Window {
     fn control_key(&mut self, e: u32, path: &[Named], event: KeyEvent) -> bool {
         let is_plain = event.modifiers == Modifiers::default();
         let on = match (self.tree.heads[e as usize].kind, event.key) {
-            (Kind::Button, Key::Enter | Key::Char(' ')) if is_plain => On::Click,
+            (_, Key::Enter | Key::Char(' ')) if is_plain && self.tree.is_pressable(e) => On::Click,
             (Kind::Input, Key::Enter) if is_plain && self.submits(e) => On::Submit,
             (Kind::Input, _) => return self.input_key(event, false),
             _ => return false,

@@ -158,6 +158,7 @@ impl Shown {
     }
     /// Does what the application asked for. Returns whether it asked for anything.
     fn fulfill(&mut self) -> bool {
+        self.input.show_cursor(&self.canvas.window, &self.native);
         (self.input).fulfill(&mut self.canvas.window, &mut self.system, now())
     }
     /// Looks whether the window became fullscreen, or no longer is.
@@ -639,6 +640,7 @@ impl State {
 impl ApplicationHandler<Message> for State {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         guarded(self, Self::let_go, |state| {
+            crate::timer::set_now(time());
             state.shell.report(Report::Wake);
             state.take_presented();
             state.take_pointer();

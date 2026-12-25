@@ -583,7 +583,8 @@ impl View for Changing {
                     1 => size(ui.column(), r),
                     _ => size(ui.stack(), r),
                 }
-                let parent = ui.recorder().open();
+                let last = ui.recorder().nodes.len() as u32 - 1;
+                let parent = ui.recorder().open(last);
                 add(ui, &mut inside, texts, depth - 1);
                 ui.recorder().close(parent);
             }

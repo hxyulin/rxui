@@ -40,7 +40,7 @@ impl Unseen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Entity;
+    use crate::{Entity, timer};
 
     #[test]
     fn messages_wait_for_a_frame_and_then_run_without_one() {
@@ -58,5 +58,21 @@ mod tests {
         assert_eq!(unseen.turn(2.05), Some(2.05 + PATIENCE));
         assert_eq!((unseen.turn(2.11), count()), (None, 2));
         assert_eq!(unseen.turn(3.), None);
+    }
+    #[test]
+    fn a_timer_runs_without_a_frame() {
+        let seen = Entity::new(0);
+        timer::set_now(Duration::from_secs(1));
+        seen.update(|_, cx| {
+            cx.after(Duration::from_secs(1), |seen, _| *seen += 1)
+                .detach()
+        });
+        let mut unseen = Unseen::default();
+        assert_eq!(unseen.turn(1.), None);
+        assert_eq!(timer::next(), Some(Duration::from_secs(2)));
+        timer::set_now(Duration::from_secs(2));
+        assert_eq!(unseen.turn(2.), Some(2. + PATIENCE));
+        assert_eq!((unseen.turn(2.06), seen.peek(|n| *n)), (None, 1));
+        assert_eq!(timer::next(), None);
     }
 }

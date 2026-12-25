@@ -12,6 +12,7 @@
 extern crate self as rxui_slice;
 
 mod access;
+mod binding;
 mod canvas;
 mod check;
 pub mod cpu;
@@ -46,6 +47,7 @@ mod test_ui;
 #[cfg(test)]
 mod tests;
 pub mod text;
+mod timer;
 mod tree;
 mod valid;
 mod value;
@@ -60,11 +62,12 @@ mod windows;
 mod words;
 
 pub use access::{Checked, Item, Items, Live, Role};
+pub use binding::Binding;
 pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, WeakEntity};
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
-pub use input::{PointerButton, PointerEvent, WheelEvent};
+pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
 pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_pointer};
@@ -77,8 +80,9 @@ pub use series::Series;
 pub use source::{DialogState, OpenState};
 pub use style::{Align, Justify};
 pub use test_ui::{Find, FixedText, TestElement, TestUi};
+pub use timer::Task;
 pub use value::{Derived, Source, Value, Values, Writer, derive, set_waker};
-pub use view::{Element, RowUi, Surface, Ui, View, kinds};
+pub use view::{Control, Element, RowUi, Surface, Ui, View, kinds};
 pub use window::{FrameCounts, Window};
 pub use windows::{OpenWindow, WindowId, Windows};
 pub use words::Out;

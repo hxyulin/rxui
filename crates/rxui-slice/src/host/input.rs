@@ -3,8 +3,11 @@ use super::{
     capture::{Capture, Native},
     keyboard::Keyboard,
 };
-use crate::{PointerButton, Window};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use crate::{Cursor, PointerButton, Window};
+use winit::{
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    window::CursorIcon,
+};
 
 /// Logical pixels per step of a wheel, as in 0.2.
 const WHEEL_STEP: f32 = 40.;
@@ -31,6 +34,7 @@ pub(super) struct Input {
     /// The pointer is not above the window, or was never there.
     pub has_left: bool,
     pub capture: Capture,
+    cursor: Cursor,
 }
 impl Input {
     /// `is_animated` says whether the system animates a change of fullscreen.
@@ -71,6 +75,23 @@ impl Input {
                 self.pointer(window, event, scale);
             }
             _ => {}
+        }
+    }
+    /// Shows the shape of the pointer that the content wants.
+    pub fn show_cursor(&mut self, window: &Window, native: &winit::window::Window) {
+        let cursor = window.cursor();
+        if std::mem::replace(&mut self.cursor, cursor) != cursor {
+            native.set_cursor(match cursor {
+                Cursor::Arrow => CursorIcon::Default,
+                Cursor::Hand => CursorIcon::Pointer,
+                Cursor::Text => CursorIcon::Text,
+                Cursor::ColumnResize => CursorIcon::ColResize,
+                Cursor::RowResize => CursorIcon::RowResize,
+                Cursor::Grab => CursorIcon::Grab,
+                Cursor::Grabbing => CursorIcon::Grabbing,
+                Cursor::Crosshair => CursorIcon::Crosshair,
+                Cursor::Forbidden => CursorIcon::NotAllowed,
+            });
         }
     }
     /// Does the same with input of a test.

@@ -3,7 +3,7 @@ use super::{
     capture::{Capture, Native},
     translate::BUTTONS,
 };
-use crate::{KeyCode, PointerButton, PointerLock, RawKeyEvent, Window};
+use crate::{Cursor, KeyCode, PointerButton, PointerLock, RawKeyEvent, Window};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
     Document, HtmlCanvasElement,
@@ -105,10 +105,37 @@ impl Input {
 pub struct PageWindow {
     pub document: Document,
     pub element: HtmlCanvasElement,
+    pub cursor: Cursor,
+    pub hides_cursor: bool,
 }
 impl PageWindow {
     pub fn has_lock(&self) -> bool {
         self.document.pointer_lock_element().as_ref() == Some(self.element.as_ref())
+    }
+    /// Shows the shape of the pointer that the content wants.
+    pub fn show_cursor(&mut self, cursor: Cursor) {
+        if std::mem::replace(&mut self.cursor, cursor) != cursor {
+            self.apply_cursor();
+        }
+    }
+    fn apply_cursor(&self) {
+        let name = match self.cursor {
+            _ if self.hides_cursor => "none",
+            // The page decides.
+            Cursor::Arrow => "",
+            Cursor::Hand => "pointer",
+            Cursor::Text => "text",
+            Cursor::ColumnResize => "col-resize",
+            Cursor::RowResize => "row-resize",
+            Cursor::Grab => "grab",
+            Cursor::Grabbing => "grabbing",
+            Cursor::Crosshair => "crosshair",
+            Cursor::Forbidden => "not-allowed",
+        };
+        // An empty text removes it.
+        if (self.element.style()).set_property("cursor", name).is_err() {
+            log::warn!("the browser did not change the pointer");
+        }
     }
     pub fn is_fullscreen(&self) -> bool {
         self.document.fullscreen_element().as_ref() == Some(self.element.as_ref())
@@ -141,14 +168,8 @@ impl Native for PageWindow {
         self.document.exit_pointer_lock();
     }
     fn set_cursor_visible(&mut self, is_visible: bool) {
-        let style = self.element.style();
-        let result = match is_visible {
-            true => style.remove_property("cursor").map(drop),
-            false => style.set_property("cursor", "none"),
-        };
-        if result.is_err() {
-            log::warn!("the browser did not change the pointer");
-        }
+        self.hides_cursor = !is_visible;
+        self.apply_cursor();
     }
     fn set_fullscreen(&mut self, is_fullscreen: bool) {
         let result = match (is_fullscreen, self.is_fullscreen()) {

@@ -117,6 +117,7 @@ impl Shown {
     }
     /// Does what the application asked for. Returns whether it asked for anything.
     fn fulfill(&mut self) -> bool {
+        self.input.show_cursor(&self.canvas.window, &self.native);
         let system = &mut System(&self.native);
         self.input.fulfill(&mut self.canvas.window, system, now())
     }
@@ -429,6 +430,7 @@ impl State {
 }
 impl ApplicationHandler<Message> for State {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
+        crate::timer::set_now(time());
         self.shell.report(Report::Wake);
         self.take_presented();
     }

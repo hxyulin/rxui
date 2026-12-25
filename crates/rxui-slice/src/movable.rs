@@ -12,7 +12,7 @@ use crate::{
     follow,
     input::{Named, On},
     paint::Scene,
-    popup::Popup,
+    popup::{Blocked, Popup},
     record::Fill,
     style::Styles,
     tree::{Extra, Fitted, Geometry, Head, Kind, Link, NONE, Room, Scope, Tree, What, flag},
@@ -159,6 +159,7 @@ pub(crate) struct Store {
     styles: Styles,
     fitted: FxHashMap<u32, Fitted>,
     popups: Vec<Popup>,
+    blocked: Vec<Blocked>,
     homes: Homes,
     focused: Vec<Focused>,
     left: Vec<Left>,
@@ -182,6 +183,7 @@ impl Tree {
         swap(&mut self.styles, &mut store.styles);
         swap(&mut self.fitted, &mut store.fitted);
         swap(&mut self.popups, &mut store.popups);
+        swap(&mut self.blocked, &mut store.blocked);
         swap(&mut self.homes, &mut store.homes);
         swap(&mut self.focused, &mut store.focused);
         swap(&mut self.left, &mut store.left);
@@ -318,7 +320,7 @@ impl Tree {
                     left.spaces.push(space);
                 }
             }
-            if let Some(reference) = &extra.reference {
+            for reference in extra.references() {
                 reference.leave(left.window, (e, head.birth));
             }
         }
@@ -378,7 +380,7 @@ impl Tree {
         if head.kind.has_space() || look.grouped != 0 || look.clip != 0 {
             self.update_spaces_of(e);
         }
-        if let Some(reference) = self.extra(e).and_then(|x| x.reference.as_ref()) {
+        for reference in self.extra(e).iter().flat_map(|x| x.references()) {
             reference.enter(window, (e, head.birth));
         }
         if head.flags & flag::LAYOUT != 0 {

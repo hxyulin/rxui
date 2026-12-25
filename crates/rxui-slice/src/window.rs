@@ -10,8 +10,8 @@ use crate::{
     list::{RowId, Step},
     movable::Store,
     native::{self, Shared},
-    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
-    refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
+    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
+    refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
     send::FRAME_BUDGET,
@@ -212,9 +212,16 @@ impl Window {
         self.send_colors = true;
     }
     /// Whether the next frame can differ from the last one.
+    ///
+    /// Debug builds also want one after each listener that used its view, to look for a change
+    /// without `cx.notify()`. See [`Self::set_checks`].
     pub fn needs_frame(&self) -> bool {
         let scene = &self.tree.scene;
         let homes = &self.tree.homes;
+        #[cfg(debug_assertions)]
+        if self.checks.is_needed() {
+            return true;
+        }
         follow::is_queued(self.id)
             || homes.shown(self.id).any(follow::has_changes)
             || homes.has_ended()
@@ -241,6 +248,7 @@ impl Window {
         self.tree.end_movables();
         self.counts.values = follow::take_values_set();
         self.flush();
+        self.close_disabled();
         self.run_hooks();
         self.run_requests();
         self.check_focus();
@@ -266,6 +274,7 @@ impl Window {
             if !self.tree.arrived.is_empty() {
                 self.flush();
             }
+            self.close_disabled();
             self.run_hooks();
             self.run_requests();
             self.check_focus();
@@ -316,7 +325,7 @@ impl Window {
     }
 
     /// Runs parts and bindings whose values changed, each once.
-    fn flush(&mut self) {
+    pub(crate) fn flush(&mut self) {
         let mut queue = std::mem::take(&mut self.queue);
         follow::take_queue(self.id, &mut queue);
         let mut more = Vec::new();
@@ -575,7 +584,7 @@ impl Window {
     /// Runs the bindings of a node for the first time.
     fn first_binds(&mut self, e: u32, node: &mut Node) -> Vec<ViewBind> {
         let mut binds = Vec::with_capacity(node.binds.len());
-        for (n, (bound, site)) in std::mem::take(&mut node.binds).into_iter().enumerate() {
+        for (n, (bound, site, _)) in std::mem::take(&mut node.binds).into_iter().enumerate() {
             let Bound::View(run) = bound else {
                 unreachable!("rows have no bindings of this kind")
             };
@@ -613,7 +622,7 @@ impl Window {
             || node.key.is_some()
             || !binds.is_empty()
             || !node.listeners.is_empty()
-            || node.reference.is_some()
+            || node.references.is_some()
             || node.input.is_some();
         if needs_extra {
             let extra = self.tree.need_extra(e);
@@ -624,7 +633,7 @@ impl Window {
         if let Some(access) = node.access {
             self.tree.access.written.insert(e, access);
         }
-        self.set_reference(e, node.reference);
+        self.set_references(e, node.references);
         if let Some(spec) = node.input {
             let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
             self.tree.need_extra(e).input = Some(Box::new(input));
@@ -632,16 +641,19 @@ impl Window {
         }
         e
     }
-    fn set_reference(&mut self, e: u32, new: Option<ElementRef>) {
+    fn set_references(&mut self, e: u32, new: Option<Box<References>>) {
         let Some(extra) = self.tree.extra_mut(e) else {
             return;
         };
-        let old = std::mem::replace(&mut extra.reference, new.clone());
+        if extra.references.is_none() && new.is_none() {
+            return;
+        }
+        let old = std::mem::replace(&mut extra.references, new.clone());
         let named = (e, self.tree.heads[e as usize].birth);
-        if let Some(old) = old {
+        for old in old.iter().flat_map(|r| &r.0) {
             old.leave(self.id, named);
         }
-        if let Some(new) = new {
+        for new in new.iter().flat_map(|r| &r.0) {
             new.enter(self.id, named);
         }
     }
@@ -652,7 +664,7 @@ impl Window {
         let needs_extra = has_content
             || !binds.is_empty()
             || !node.listeners.is_empty()
-            || node.reference.is_some();
+            || node.references.is_some();
         if needs_extra || self.tree.extra(e).is_some() {
             let extra = self.tree.need_extra(e);
             extra.binds = binds;
@@ -670,7 +682,7 @@ impl Window {
         {
             self.tree.note(popup);
         }
-        self.set_reference(e, node.reference);
+        self.set_references(e, node.references);
         if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
             input.spec = *spec;
         }
@@ -693,7 +705,16 @@ impl Window {
                 }));
                 What::Part(fill)
             }
-            Content::Part(fill) => What::Part(fill),
+            Content::Part(fill) => {
+                if !self.rebuilding
+                    && let Some(old) = old.take_if(|s| s.shows(&fill))
+                {
+                    // Content that a control got from outside runs only for what it reads itself.
+                    extra.scope = Some(old);
+                    return;
+                }
+                What::Part(fill)
+            }
             Content::Sized(fill) => What::Sized(fill),
             Content::Popup(spec) => What::Popup(spec),
             Content::Movable(movable) => What::Movable(movable),
@@ -837,6 +858,7 @@ impl Window {
         // What is inside appears first.
         self.tree.queue_hooks(&old_hooks, &rec.hooks, true);
         self.tree.queue_hooks(&rec.hooks, &old_hooks, false);
+        rec.undo.forget();
         drop(old_states);
     }
     /// Draws a canvas. After a panic, the old shapes stay.
@@ -979,7 +1001,7 @@ impl Window {
                 needs_extra: content.is_some(),
                 content,
             });
-            for (_, site) in &node.binds {
+            for (_, site, _) in &node.binds {
                 template.binds.push(PartBind {
                     part: part as u32,
                     site: *site,

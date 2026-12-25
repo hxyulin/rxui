@@ -8,8 +8,8 @@ use crate::{
     input::Named,
     movable::{Focused, Homes, Left, Movable, Store},
     paint::Scene,
-    popup::{Popup, PopupSpec},
-    record::{Hook, Listener, Run, Site, State},
+    popup::{Blocked, Popup, PopupSpec},
+    record::{Fill, Hook, Listener, References, Run, Site, State},
     refs::ElementRef,
     scene::Paint,
     style::{Align, Justify, Length, Style, Styles},
@@ -183,8 +183,8 @@ pub(crate) struct ViewBind {
     pub site: Site,
 }
 pub(crate) enum What {
-    Build(crate::record::Fill),
-    Part(crate::record::Fill),
+    Build(Fill),
+    Part(Fill),
     Sized(crate::record::SizedFill),
     Popup(Rc<PopupSpec>),
     /// The function, and what it drew.
@@ -224,6 +224,11 @@ impl Scope {
             site,
         }
     }
+    /// Whether this is a part with the same function, and not only an equal one.
+    pub fn shows(&self, fill: &Fill) -> bool {
+        self.condition.is_none()
+            && matches!(&self.what, What::Part(old) if std::ptr::addr_eq(Rc::as_ptr(old), Rc::as_ptr(fill)))
+    }
 }
 /// What only some elements have.
 pub(crate) struct Extra {
@@ -231,7 +236,7 @@ pub(crate) struct Extra {
     pub binds: Vec<ViewBind>,
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
-    pub reference: Option<ElementRef>,
+    pub references: Option<Box<References>>,
     pub input: Option<Box<Input>>,
     /// The record, for the first level of elements of a row.
     pub record: u32,
@@ -250,7 +255,7 @@ impl Extra {
         binds: Vec::new(),
         listeners: Vec::new(),
         scope: None,
-        reference: None,
+        references: None,
         input: None,
         record: NONE,
         group_space: NONE,
@@ -259,6 +264,9 @@ impl Extra {
         content_size: [0.; 2],
         rows: [0; 2],
     };
+    pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
+        self.references.iter().flat_map(|r| &r.0)
+    }
 }
 
 /// The elements that a window works with.
@@ -297,6 +305,8 @@ pub(crate) struct Tree {
     pub hooks: Vec<Rc<dyn Fn()>>,
     /// From back to front.
     pub popups: Vec<Popup>,
+    /// What holds a popup that is open but does not show, because it is disabled.
+    pub blocked: Vec<Blocked>,
     /// What had the focus before a popup that closed, and the elements around it.
     pub focus_back: Option<Vec<Named>>,
     /// The movables that exist.
@@ -339,6 +349,7 @@ impl Tree {
             scene: Scene::default(),
             hooks: Vec::new(),
             popups: Vec::new(),
+            blocked: Vec::new(),
             focus_back: None,
             access: Changes::default(),
             homes: Homes::default(),
@@ -500,7 +511,7 @@ impl Tree {
             self.free_extras.push(head.extra);
             self.scene.free_space(extra.group_space);
             self.scene.free_space(extra.content_space);
-            if let Some(reference) = &extra.reference {
+            for reference in extra.references() {
                 reference.leave(self.window, (e, head.birth));
             }
             if let Some(scope) = &extra.scope {
@@ -525,7 +536,7 @@ impl Tree {
         let scopes = self.extras.iter().filter_map(|x| x.scope.as_ref());
         let hooks = scopes.flat_map(|s| &s.hooks).filter(|h| h.leaves);
         self.hooks.extend(hooks.map(|h| h.call.clone()));
-        for reference in self.extras.iter().filter_map(|x| x.reference.as_ref()) {
+        for reference in self.extras.iter().flat_map(Extra::references) {
             reference.leave_window(self.window);
         }
     }

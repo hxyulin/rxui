@@ -11,6 +11,7 @@ use crate::{
     words::Out,
 };
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
 };
@@ -29,7 +30,16 @@ pub(crate) struct Checks {
     idle_runs: HashMap<Site, u32>,
     /// The state of [`touched`] at the last check.
     at: u32,
+    /// Listeners that ran since then, up to two, and whether they changed anything.
+    listened: Cell<Listened>,
     reported: HashSet<Site>,
+}
+#[derive(Clone, Copy, Default)]
+enum Listened {
+    #[default]
+    None,
+    One(Site),
+    Several,
 }
 impl Default for Checks {
     fn default() -> Self {
@@ -38,6 +48,7 @@ impl Default for Checks {
             expects_change: false,
             idle_runs: HashMap::new(),
             at: 0,
+            listened: Cell::default(),
             reported: HashSet::new(),
         }
     }
@@ -45,6 +56,23 @@ impl Default for Checks {
 impl Checks {
     pub fn expect_change(&mut self) {
         self.expects_change = self.on;
+    }
+    /// Runs a listener of the application.
+    pub fn listen(&self, site: Site, f: impl FnOnce()) {
+        let before = touched();
+        f();
+        if touched() != before {
+            self.listened.set(match self.listened.get() {
+                Listened::None => Listened::One(site),
+                Listened::One(old) if old == site => Listened::One(site),
+                _ => Listened::Several,
+            });
+        }
+    }
+    /// Whether a listener of this window can have changed something that nothing follows. Without
+    /// a frame, nobody would look.
+    pub fn is_needed(&self) -> bool {
+        self.on && !matches!(self.listened.get(), Listened::None)
     }
     pub fn take_expected(&mut self) -> bool {
         std::mem::take(&mut self.expects_change)
@@ -90,10 +118,14 @@ impl Window {
     pub(crate) fn check(&mut self) {
         let now = touched();
         // What waits for the next frame differs for a good reason.
+        if self.checks.at == now {
+            self.checks.listened.take();
+        }
         if !self.checks.on || self.checks.at == now || follow::is_queued(self.id) {
             return;
         }
         self.checks.at = now;
+        let listened = self.checks.listened.take();
         let mut found = Vec::new();
         for e in 0..self.tree.heads.len() as u32 {
             if self.tree.heads[e as usize].birth == 0 || !self.tree.is_here(e) {
@@ -155,7 +187,12 @@ impl Window {
         self.home = self.id;
         for (site, message) in found {
             if self.checks.reported.insert(site) {
-                log::warn!("{site}: {message}");
+                match listened {
+                    Listened::One(at) => {
+                        log::warn!("{site}: {message}. Only the listener at {at} ran before this");
+                    }
+                    _ => log::warn!("{site}: {message}"),
+                }
             }
         }
     }
@@ -197,7 +234,7 @@ impl Window {
                 return Some(node.site);
             }
             let (mut style, mut text) = (node.style, node.text.as_str().to_owned());
-            for (bound, _) in &node.binds {
+            for (bound, ..) in &node.binds {
                 let mut out = Out::default();
                 if let Bound::View(run) = bound {
                     match quietly(|| run(&mut out))? {

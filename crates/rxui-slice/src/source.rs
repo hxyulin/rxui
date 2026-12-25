@@ -108,11 +108,11 @@ impl<V: 'static> Ui<'_, V> {
         key: impl Fn(&T) -> K + 'static,
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
-        let (entity, value) = (self.entity().clone(), value.clone());
+        let (entity, place, value) = (self.entity().clone(), self.place(), value.clone());
         self.group(Content::Part(Rc::new(move |rec| {
             value.read(|item| {
                 rec.start_variant(hash((discriminant(item), key(item))));
-                entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));
+                entity.read(|view| f(view, item, &mut Ui::at(rec, &entity, place)));
             });
         })))
     }

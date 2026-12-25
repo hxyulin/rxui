@@ -44,19 +44,19 @@ fn a_disabled_element_gets_no_clicks() {
     let mut t = form();
     let state = |t: &Test<Form>| t.view.peek(|v| (v.clicks.get(), v.around.get()));
     t.click("send");
-    assert_eq!((state(&t), focused(&t)), ((1, 1), Some("send")));
+    assert_eq!((state(&t), focused(&t)), ((1, 0), Some("send")));
     t.view.peek(|v| v.busy.set(true));
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.laid_out), (2, 0));
     // It keeps the focus, but does nothing. The click does not reach what is around it.
     assert_eq!(focused(&t), Some("send"));
     assert!(!t.window.key_pressed(Key::Enter));
-    assert_eq!(state(&t), (1, 1));
+    assert_eq!(state(&t), (1, 0));
     // Tab goes on from there, and leaves out the input.
     t.window.key_pressed(Key::Tab);
     assert_eq!(focused(&t), Some("last"));
     t.click("send");
-    assert_eq!((state(&t), focused(&t)), ((1, 1), None));
+    assert_eq!((state(&t), focused(&t)), ((1, 0), None));
     t.frame();
     t.window.pointer_left();
     t.frame();
@@ -64,7 +64,7 @@ fn a_disabled_element_gets_no_clicks() {
     t.view.peek(|v| v.busy.set(false));
     t.frame();
     t.click("send");
-    assert_eq!(state(&t), (2, 2));
+    assert_eq!(state(&t), (2, 0));
 }
 #[test]
 fn an_input_in_a_disabled_container_cannot_be_edited() {

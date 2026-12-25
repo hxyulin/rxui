@@ -355,6 +355,7 @@ impl Placed for kinds::Scroll {}
 impl Placed for kinds::Area {}
 impl Placed for kinds::Popup {}
 impl Placed for kinds::Dialog {}
+impl Placed for kinds::Control {}
 
 macro_rules! texts {
     ($($(#[$doc:meta])+ $name:ident $fact:ident;)*) => {$(

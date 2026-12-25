@@ -127,7 +127,7 @@ pub(crate) struct Look {
     /// Content outside of the element is cut.
     pub clip: u32,
     /// Whether it can have the keyboard focus: 0 if its kind can, 1 for yes and 2 for no. With
-    /// [`Self::DEFAULT_BUTTON`], if it is the one of its dialog.
+    /// [`Self::DEFAULT_BUTTON`], if it is the one of its dialog, and other flags.
     pub focusable: u32,
     /// The element and its content get no input.
     pub disabled: u32,
@@ -140,6 +140,14 @@ pub(crate) struct Look {
 impl Look {
     /// A flag in [`Self::focusable`], because each field makes every style longer.
     pub const DEFAULT_BUTTON: u32 = 4;
+    /// Another flag there: Enter and Space click it, and it ends clicks.
+    pub const PRESSABLE: u32 = 8;
+    /// Another flag there: the pointer goes through the element and its content.
+    pub const NO_POINTER: u32 = 16;
+    /// Where the number of a cursor starts there, with zero for none.
+    pub const CURSOR: u32 = 8;
+    /// The numbers in [`Self::focusable`] that are not a flag.
+    pub const TAKES_FOCUS: u32 = 3;
     /// What is disabled is paler.
     pub fn shown_opacity(&self) -> f32 {
         let part = if self.disabled != 0 { 0.4 } else { 1. };
