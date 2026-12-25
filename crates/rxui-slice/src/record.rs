@@ -116,6 +116,7 @@ pub(crate) enum Content {
     /// A part that shows only while the condition is true.
     When(Rc<dyn Fn() -> bool>, Fill),
     Sized(SizedFill),
+    Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
     /// The nodes of each template, and the functions of all.
     Each(Rc<Vec<Vec<Node>>>, Rc<dyn RowSet>),

@@ -20,6 +20,8 @@ use rxui_slice::{
     webgpu::{WebGpu, WebGpuError, WebGpuScene},
 };
 
+#[path = "metal_webgpu_canvas/mod.rs"]
+mod canvas;
 #[path = "metal_webgpu_window/mod.rs"]
 mod window;
 

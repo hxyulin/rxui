@@ -4,7 +4,10 @@
 //! the list of draws. Positions are in logical pixels with y down.
 use std::ops::Range;
 
-/// One box or glyph. All kinds share a format, a buffer and a shader.
+/// One box, glyph or shape. All kinds share a format, a buffer and a shader.
+///
+/// The fields are described for a box and a glyph. [`Kind`] tells what a shape of a canvas has
+/// in them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
@@ -27,6 +30,24 @@ impl Instance {
     pub const fn pack(space: u32, kind: Kind) -> u32 {
         space & 0x00ff_ffff | (kind as u32) << 24
     }
+    /// How many numbers [`Self::data`] holds.
+    pub const DATA: usize = 11;
+    /// An entry of the kind [`Kind::Empty`] with numbers for the shape before it. What is left
+    /// is zero.
+    ///
+    /// # Panics
+    /// If there are more than [`Self::DATA`] numbers.
+    pub fn data(numbers: &[f32]) -> Self {
+        let mut entry = Self::default();
+        let words: &mut [f32; 12] = bytemuck::cast_mut(&mut entry);
+        words[..Self::DATA][..numbers.len()].copy_from_slice(numbers);
+        entry
+    }
+    /// The numbers of [`Self::data`].
+    pub fn numbers(&self) -> &[f32; Self::DATA] {
+        let words: &[f32; 12] = bytemuck::cast_ref(self);
+        words.first_chunk().expect("there are more")
+    }
 }
 
 /// What an [`Instance`] draws.
@@ -43,7 +64,30 @@ pub enum Kind {
     Glyph = 3,
     /// Premultiplied color from the color glyph texture.
     ColorGlyph = 4,
+    /// A line in `color`. `shape` has both ends from the left top of `rect`, which is around the
+    /// whole line. `border` is the width. A negative width means flat ends instead of round ones.
+    Line = 5,
+    /// A part of a ring in `color`. `rect` is around the whole circle with half of the width.
+    /// `shape` has the angle of the middle and half of the sweep, in radians from the right,
+    /// clockwise. Half of the sweep is more than 0 and at most pi. `border` is as for a line.
+    Arc = 6,
+    /// Lines from point to point. `shape` has the number of points, and 1 if the last point
+    /// joins the first. Then `color` fills the shape. `border_color` and `border` are for the
+    /// line. Entries of [`Instance::data`] with x and y of each point from the left top of
+    /// `rect` follow in the buffer.
+    Path = 7,
+    /// A line in `color` through samples at equal steps, cut at `rect`. `shape` has the x of the
+    /// place 0, the step from one place to the next, the value at the top of `rect`, and the height of 1. `border` is
+    /// the width.
+    ///
+    /// One entry of [`Instance::data`] follows with the length of the ring, the place of the
+    /// oldest sample in it, the number of samples, and the place on the line of the oldest one.
+    /// Then the entries of the ring follow.
+    /// A sample of [`GAP`] or more is missing.
+    Series = 8,
 }
+/// The smallest value of a [`Kind::Series`] that means that there is no sample.
+pub const GAP: f32 = 1e30;
 
 /// A color, or a color of the theme.
 ///

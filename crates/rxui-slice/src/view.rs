@@ -1,5 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
+    canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
@@ -371,6 +372,24 @@ impl<'a, V: 'static> Ui<'a, V> {
         let entity = self.entity.clone();
         add(self.rec, Kind::Sized).content = Some(Content::Sized(Rc::new(move |rec, size| {
             entity.read(|view| f(view, size, &mut Ui::new(rec, &entity)));
+        })));
+        self.element()
+    }
+
+    /// An area for lines, arcs, polygons, texts and charts. `f` draws all of them again if the
+    /// size changes, or when something that it reads changes, as in [`Self::part`]. A
+    /// [`Series`](crate::Series) that it draws can grow without that.
+    ///
+    /// It never changes the layout, and nothing shows outside of the area. Without a size of its
+    /// own, it takes the room that is left.
+    #[track_caller]
+    pub fn canvas(
+        &mut self,
+        f: impl Fn(&V, &mut Canvas) + 'static,
+    ) -> Element<'_, Self, kinds::Area> {
+        let entity = self.entity.clone();
+        add(self.rec, Kind::Canvas).content = Some(Content::Canvas(Rc::new(move |canvas| {
+            entity.read(|view| f(view, canvas));
         })));
         self.element()
     }

@@ -108,6 +108,8 @@ pub(crate) struct Scene {
     videos: Vec<Video>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
     pub blinking: Option<u32>,
+    /// Canvases with new samples.
+    pub grown: Vec<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
     glyphs: Vec<Glyph>,
@@ -559,6 +561,10 @@ impl Tree {
             self.scene.data.push(caret);
             self.scene.finish_write(at + 1);
         }
+        // What was written completely has them already.
+        for e in std::mem::take(&mut self.scene.grown) {
+            self.write_samples(e);
+        }
         self.scene.writes.retain(|w| !w.data.is_empty());
         #[cfg(debug_assertions)]
         self.scene.check_writes();
@@ -919,6 +925,27 @@ impl Tree {
         (room.capacity > 0).then_some(room.at + room.capacity)
     }
 
+    fn write_samples(&mut self, e: u32) {
+        let room = self.rooms[e as usize];
+        // What is not in the scene is written when it enters.
+        if !self.has(e, flag::WRITTEN) {
+            return;
+        }
+        let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
+            return;
+        };
+        drawing.write_samples(|slot, entries| {
+            if !entries.is_empty() {
+                self.scene.start_write(room.at + slot);
+                self.scene.data.extend_from_slice(entries);
+                let end = room.at + slot + entries.len() as u32;
+                self.scene.finish_write(end);
+            }
+        });
+        if let Some(place) = self.drawing_mut(e) {
+            *place = drawing;
+        }
+    }
     /// Appends the instances of an element without its content.
     fn write_element(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
         let i = e as usize;
@@ -1014,6 +1041,19 @@ impl Tree {
                 slot,
                 draw,
             });
+            return;
+        }
+        if head.kind == Kind::Canvas {
+            let Some(mut drawing) = self.drawing_mut(e).map(std::mem::take) else {
+                return;
+            };
+            let Spot { space, raster, .. } = self.start_of(self.spaces_of(e)[1]);
+            let scene = &mut self.scene;
+            let (glyphs, data) = (&mut scene.glyphs, &mut scene.data);
+            self.shaped += drawing.write(text, space, raster, first, glyphs, data);
+            if let Some(place) = self.drawing_mut(e) {
+                *place = drawing;
+            }
             return;
         }
         let words = &self.texts[i];

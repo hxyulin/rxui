@@ -35,6 +35,9 @@ pub struct PointerEvent {
     pub drag: Option<[f32; 2]>,
     /// The button that changed.
     pub button: Option<PointerButton>,
+    /// The number of the shape at the pointer, if the element is a canvas; see
+    /// [`Canvas::target`](crate::Canvas::target).
+    pub target: Option<u32>,
 }
 impl PointerEvent {
     fn new(position: [f32; 2], button: Option<PointerButton>) -> Self {
@@ -43,6 +46,7 @@ impl PointerEvent {
             local: position,
             drag: None,
             button,
+            target: None,
         }
     }
 }
@@ -351,12 +355,15 @@ impl Window {
         if let Data::Pointer(pointer) = &event.data {
             let mut new = pointer.get();
             let (at, scale) = self.tree.window_place(e);
+            new.target = None;
             // Nothing is visible in a canvas without room.
             if scale > 0. {
                 new.local = [0, 1].map(|a| (new.position[a] - at[a]) / scale);
                 let from = self.pointer.pressed_at;
                 new.drag = (self.pointer.captured.is_some())
                     .then(|| [0, 1].map(|a| (new.position[a] - from[a]) / scale));
+                let drawing = self.tree.drawing(e);
+                new.target = drawing.and_then(|d| d.target_at(new.local));
             }
             pointer.set(new);
         }
