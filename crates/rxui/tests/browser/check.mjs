@@ -583,6 +583,16 @@ const cases = [
     // Content that the page adds moves both.
     await t.run(() => document.body.prepend(document.createElement("h1"), "Text above"));
     await t.aligned();
+    // A scroll container that is not the containing block of the mirror.
+    await t.run(() => {
+      const area = document.createElement("main");
+      area.style.cssText = "height: 200px; overflow: auto";
+      area.append(...document.body.children);
+      document.body.append(area);
+      area.scrollTop = 60;
+    });
+    await t.pause(100);
+    await t.aligned();
   }, CONTROLS],
   ["accessibility: a password stays in the view", async (t) => {
     await t.assist("textbox", "Secret", (e) => e.focus());

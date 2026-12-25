@@ -20,10 +20,12 @@ use web_sys::{Document, Element, HtmlCanvasElement, HtmlElement, HtmlInputElemen
 /// Shortest time between updates, except when the focus or its text changes. Scrolling and
 /// animation move many elements in each frame, which nobody can follow by ear.
 const PAUSE_MS: f64 = 100.;
-/// Undoes what the page's style sheet does to its own elements. The page still shows through
-/// `visibility` whether the canvas is hidden.
-const STYLE: &str = "all:initial;visibility:inherit;position:absolute;pointer-events:none;\
-    white-space:pre-wrap;font-size:12px;line-height:1;appearance:none;";
+/// Undoes what the style sheets of pages commonly do to all elements. `all: initial` would undo
+/// everything, but makes the style work of a scrolling list three times as long.
+const STYLE: &str = "display:block;position:absolute;box-sizing:border-box;margin:0;padding:0;\
+    border:0;min-width:0;min-height:0;max-width:none;max-height:none;transform:none;\
+    transition:none;animation:none;appearance:none;pointer-events:none;white-space:pre-wrap;\
+    font-size:12px;line-height:1;";
 const PLACE: &str = "left:0;top:0;width:0;height:0;";
 
 struct Entry {

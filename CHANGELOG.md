@@ -8,6 +8,11 @@ version may contain breaking changes. The independently versioned
 
 ### Added
 
+- Screen readers can use a view in the browser: invisible elements over the canvas have its
+  roles, names, values and states, follow its focus and take clicks. No real screen reader has
+  been tested yet. `WebCanvas::accessibility(false)` turns it off. The `web` feature now
+  includes `accessibility`, and the download grows by 0.08 MB with gzip. See
+  [docs/web.md](docs/web.md#screen-readers).
 - `webgl` feature: the browser host draws with WebGL2 where the browser has no WebGPU
   adapter or device. The download grows by 1.2 MB with gzip. See
   [docs/web.md](docs/web.md#browsers-without-webgpu).

@@ -47,7 +47,7 @@ The page owns the canvas box. Size it with CSS. The host reads its CSS size and
 `tabindex="0"` when the canvas has none and `touch-action: none`, and writes the
 `cursor` style. Unmounting removes that `tabindex` and puts back the earlier
 inline `touch-action` and `cursor`, unless the page changed them in the
-meantime. Add `outline: none` to the canvas rule, because RXUI draws its own
+meantime. The same holds for the attributes for [screen readers](#screen-readers). Add `outline: none` to the canvas rule, because RXUI draws its own
 focus ring.
 
 ## Tasks
@@ -178,7 +178,7 @@ example, build and convert `portable` instead and add `--out-name web_canvas` to
 `wasm-bindgen`, because the page loads that name.
 For deployment outside localhost, serve the page over HTTPS.
 
-The example is 5.5 MB, or 1.8 MB with gzip. For a smaller download, set `lto = "fat"`,
+The example is 6.0 MB, or 1.9 MB with gzip. For a smaller download, set `lto = "fat"`,
 `codegen-units = 1` and `opt-level = "s"` in the release profile and run `wasm-opt -Os`
 on the output of `wasm-bindgen`. That gave 3.1 MB, or 1.3 MB with gzip, when the example
 was 5.2 MB. Avoid `strip = true`, because `wasm-bindgen` then cannot see the enabled Wasm
@@ -202,8 +202,8 @@ In MB for `web_canvas` in the default release profile, after `wasm-bindgen`:
 
 | Features | Size | gzip |
 | --- | --- | --- |
-| `web` | 5.53 | 1.79 |
-| `webgl` | 9.56 | 2.95 |
+| `web` | 6.00 | 1.94 |
+| `webgl` | 10.06 | 3.09 |
 
 A page with text, boxes, shadows, scrolling under rounded clips, images, paths, gradients,
 a `Trace`, markers, a group with opacity and a framebuffer with MSAA looks the same both
@@ -239,6 +239,46 @@ These limits remain with WebGL2:
 | Focus | Canvas `focus` and `blur` activate and deactivate the view. |
 | Theme | The view follows the browser's preferences until the application chooses a theme. See [theme](#theme). |
 
+## Screen readers
+
+The host keeps an invisible copy of the view's [semantics](semantics.md) in the page, over the
+canvas: one element for each part of the view, with its role, name, value and states in ARIA
+attributes. Screen readers and other assistive technology read those elements. **No real screen
+reader has been tested with it.** The accessibility tree of Chromium, and the elements in Firefox
+and WebKit, are what was checked.
+
+It is on by default, because a browser does not tell whether a screen reader runs. Use
+`WebCanvas::accessibility(false)` to leave it out, for example when the page describes the canvas
+itself.
+
+- The canvas becomes a `group` that contains the view. Give it an `aria-label`, which names the
+  group. The host replaces the attributes `role`, `aria-owns` and `aria-activedescendant` of the
+  canvas, and unmounting puts them back.
+- The page's focus stays on the canvas or the [text field](#input-methods-and-software-keyboards),
+  and `aria-activedescendant` names the element of the control with the view's focus. While text
+  has the focus, the text field also has the name, role and states of that text.
+- The elements take no pointer input and are no Tab stops. They have `translate="no"`, because a
+  translated page would not match the canvas.
+- A click from assistive technology activates the control, as on the desktop. Focusing an element
+  focuses the control. A slider is an `<input type="range">`, so its value can be changed. Other
+  ranges, such as a splitter, take the arrow keys that a browser may send for that.
+- A password appears as one bullet for each character, never as text.
+
+An update comes at most ten times a second, with a last one after a movement ends. Changes of the
+focus and of the focused text do not wait. A frame that changes no semantics changes no element.
+
+A screen reader user will notice these limits:
+
+- Moving the caret in a text reads no character, word or line, and a selection is not announced.
+  The caret is in the view, and the browser knows only the whole text.
+- In a password field, a screen reader may say that it is empty. The browser's own password field
+  has the focus, so that typed characters are not spoken, and that field stays empty.
+- Commands to set a text, a selection or a scroll position do not reach the view, because browsers
+  send no event for them. Reading beyond the visible part of a list does not scroll the view, but
+  focusing a control there does.
+- A virtual list or table contains only its mounted rows. Their position and the total are known.
+- Support for `aria-activedescendant` varies between screen readers and browsers.
+
 ## Tab and the page
 
 The canvas is one part of the page's Tab order. Tab enters the view at its first control and
@@ -252,8 +292,8 @@ address bar, or from the page around a frame, the next Tab goes to the first con
 - **CPU renderer.** Without WebGPU, and WebGL2 if you enabled it, `mount` returns
   `WebError::WebGpuUnavailable` and the page must show its own message, as the
   `web_canvas` example does.
-- **Accessibility.** No DOM mirror or AccessKit web adapter exists, so screen
-  readers see an empty canvas.
+- **Reading text by character.** Screen readers get the value of a text, but not the caret or
+  the selection. See [screen readers](#screen-readers).
 - **Windows and native services.** `cx.open_window`, `cx.set_window_theme`, native menus,
   dialogs and window state belong to the `native` host. Overlays such as menus,
   dialogs and tooltips are untested on the web.
@@ -278,6 +318,23 @@ own work and the GPU.
 Headless Chromium runs at 60 Hz, and no animation frame came late. An idle page drew none in
 1.5 s.
 
+Elements for [screen readers](#screen-readers) cost time only in the frames that update them, at
+most ten a second. Measured once on 25 December 2026 in headless Chromium 161 on an M5 Max, at
+1000 × 700 and a pixel ratio of 1, for 240 steps that each changed the view. The 95th percentile
+shows the frames with an update. Main thread is the average for one step, with the browser's own
+style and layout work.
+
+| Case | Accessibility | Median | 95th percentile | Longest | Main thread |
+| --- | --- | ---: | ---: | ---: | ---: |
+| One changed label of 400 | off | 0.8 ms | 1.0 ms | 1.4 ms | 1.01 ms |
+| | on | 0.8 ms | 1.9 ms | 2.1 ms | 1.21 ms |
+| Scrolling 40 rows | off | 0.3 ms | 0.5 ms | 0.8 ms | 0.34 ms |
+| | on | 0.3 ms | 1.5 ms | 1.9 ms | 0.47 ms |
+| Scrolling 400 rows, all mounted | off | 0.4 ms | 0.5 ms | 1.2 ms | 0.66 ms |
+| | on | 0.4 ms | 5.6 ms | 6.0 ms | 1.53 ms |
+
+The first frame with 400 labels took 31 ms instead of 22 ms. Use a virtual list for long lists.
+
 ## Checking the host in a browser
 
 ```sh
@@ -287,7 +344,7 @@ npm test --prefix crates/rxui/tests/browser
 This builds a [page](../crates/rxui/tests/browser/page.rs) with the `webgl` feature, drives it
 in headless Chromium with a [script](../crates/rxui/tests/browser/check.mjs) and compares the
 state of the view. It covers tasks, the clipboard, composition, focus, keys that belong to the
-page, the theme, and lost devices with WebGPU and WebGL2. An unexpected error in the console
+page, the theme, what Chromium tells screen readers, and lost devices with WebGPU and WebGL2. An unexpected error in the console
 fails it too. CI runs the same command on Linux.
 
 It needs Node.js 20 or later and the `wasm32-unknown-unknown` target. The first run downloads
@@ -299,6 +356,7 @@ drivers stay untested.
 
 The example has been tried in headless Chromium 156 and in the WebKit 27.2 build of
 Playwright. WebGL2 has been tried on macOS in headless Chromium 159 and Firefox 157.
-Firefox logs hints about upload speed there. Composition was tested in Chromium with
+Firefox logs hints about upload speed there. The elements for screen readers were tried in
+Chromium 161, Firefox 157 and WebKit 27.2, without a screen reader. Composition was tested in Chromium with
 synthetic events only, and touch with emulated taps. Real input methods, Safari, phones, and
 browsers on Windows and Linux are untested.

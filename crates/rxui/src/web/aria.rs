@@ -217,7 +217,9 @@ pub(super) fn describe<'a>(
             with_links(value.take().unwrap_or_default(), children, nodes)
         }
         // The value is what the content shows.
-        R::ComboBox if value.is_some() => vec![Content::Text(value.take().unwrap_or_default())],
+        R::ComboBox if value.as_ref().is_some_and(|v| !v.is_empty()) => {
+            value.take().into_iter().map(Content::Text).collect()
+        }
         R::TextInput | R::MultilineTextInput | R::PasswordInput | R::SpinButton => {
             let text = value.take().filter(|v| !v.is_empty());
             let text = text.into_iter().map(Content::Text);
