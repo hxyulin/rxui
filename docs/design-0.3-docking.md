@@ -1,6 +1,6 @@
 # RXUI 0.3 docking
 
-Part of the [0.3 design](design-0.3.md). Status: proposed.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
 
 A panel of a dock is live: it has a focus, a caret, scroll offsets and tasks. In 0.2, a panel that
 moves to another group or window is built again and loses them. In 0.3 a view is built once, so a
@@ -64,3 +64,107 @@ The second form of c). The core gets one general piece, the **movable**: a subtr
 
 Hidden tabs, tearing off, going home when a window closes, and a full-screen button are then all the
 same operation. Docking is an ordinary control above it.
+
+```rust
+let editor = Movable::new(&editor_view);          // nothing is built yet
+ui.movable(&editor);                              // here, until another place asks
+
+let mut windows = Windows::new();                 // all windows with the same storage
+let main = windows.open(&main_view, size, scale);
+let second = windows.open(&other_view, size, 2.);
+windows.get(main).unwrap().frame(&mut text);
+windows.close(second);                            // its movables wait without a place
+```
+
+## How a dock uses it
+
+The dock is in `examples/shared/dock.rs`. It uses only public items of the crate.
+
+**Moving inside of a window.** The layout is a value. The splits and tabs are a part that follows
+the shape of the layout, without positions and visible tabs. Another tab, split or order runs this
+part, which asks for the same movables. No panel is built again. A panel that keeps its size is not
+laid out inside. Its text is written into the scene again.
+
+**Hidden tabs.** A panel is built when it is visible for the first time, and then stays built.
+
+- Its bindings and parts do not run while it is hidden. Its changes wait in its queue.
+- A change in it does not ask for a frame.
+- The queue drops duplicates when it is full, so it is bounded by the number of followers.
+- When the panel is shown, each binding with a change runs once.
+- Its tasks and subscriptions go on, because it still exists.
+- `keep_hidden: false` ends a panel when another tab is selected, and builds it again later. This is
+  a choice of the dock and not of the core.
+
+**Splitters.** The position of a split is a binding for the width of its first side. A step runs no
+part. It lays out what changed its size.
+
+**Several windows.** A panel can move to a window with another scale factor. The new window writes
+its scene and its text for its own scale. A part that reads `window_size` runs again. The order in
+which both windows draw does not matter. When a window closes, its movables have no place. The
+application then shows them elsewhere, as `Dock::send_home` does.
+
+**Stored layouts.** `Layout` is plain data with the names of panels. `Dock::set_layout` leaves out
+names that do not exist, ends splits with an empty side, and removes the panels from other areas.
+The prototype has no file format.
+
+**Other uses.** A full-screen button shows the same movable in another place. A row of an `each`
+can contain a movable, and then the content survives a move to another list. Reordering inside of
+one `each` needs no movable, because rows already keep their elements.
+
+## Results
+
+`cargo run --release -p rxui-slice --example docking_cost` prints these numbers. They are thousands
+of instructions with a stand-in for text, and contain 6.5 for the counter itself.
+
+| Step | Instructions |
+| --- | --- |
+| Switch between tabs, 40 labels each | 88 |
+| Switch between tabs, 400 labels each | 519 |
+| Move 40 labels to other tabs of the window | 254 |
+| Move 400 labels to other tabs of the window | 1098 |
+| Move 400 labels to another window, both frames | 1133 |
+| For comparison: open, draw and close a window with 400 labels | 2113 |
+| One splitter step with ten panels of 40 labels | 942 |
+| Change one label in a hidden tab | 10.0 |
+| Change one value that nothing follows | 10.1 |
+| Change one label that is visible | 14.4 |
+
+- In the moves, the panel gets another size, so its rows are laid out. With the same size, only
+  what is around it is laid out.
+- A splitter step at the first bar changes the size of all ten panels. That is the worst case.
+- A hidden panel needs about 350 bytes for each label.
+- The memory in use is the same after one round of moves and after 2000.
+
+The tests in `src/tests/docking.rs` move each kind of state inside of a window and between windows,
+with the old window or the new one drawing first. They also move it during a composition of an
+input method. Random moves compare each screen with a full write, and then count elements, spaces,
+ranges and movables.
+
+## What the core has to know
+
+- **The storage of elements belongs to the engine and not to a window.** In the prototype,
+  `Windows::get` lends it to one window at a time. The real core should have it in one place from
+  the start.
+- The roots of a window are `tree.root` and `tree.layer`. They are not the elements 0 and 1.
+- An element that is live can be in another window or in none. `is_here` asks for this window.
+- A follower names a queue and not a window. The queue belongs to a window or to a movable.
+- What a window keeps for each element has to be given back in `leave_window` and made in
+  `enter_window`. This holds for spaces and references, and later for nodes of accessibility.
+- Derived values run even if only hidden panels read them, and they ask for a frame.
+- It has to be decided whether a reaction to a change runs while its panel is hidden. The rule for
+  bindings would let it wait. Work that must not wait belongs to the entity.
+
+## Limits
+
+- The host for real windows does not use `Windows` yet.
+- An input method belongs to the native window. After a move, the host has to end the composition
+  or send its events to the new window.
+- A panel that is hidden while it has the focus hears `on_focus(false)` only when something else
+  gets the focus.
+- Moving to a window of another `Windows` starts the content anew.
+- Hot reload skips hidden movables.
+- A handle that is kept inside of its own view keeps the content alive for ever.
+- The slice has no transitions, tasks or subscriptions of its own. The tests use a changing opacity,
+  a thread that writes between `on_mount` and `on_unmount`, and followers of values and lists.
+- Undo in inputs is minimal: no redo, and each typed character is a step.
+- The dock cannot drag a tab by its header.
