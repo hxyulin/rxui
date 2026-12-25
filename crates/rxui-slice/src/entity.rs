@@ -197,6 +197,11 @@ impl<V: 'static> Cx<'_, V> {
             event.prevented.set(true);
         }
     }
+    /// Left, top, width and height in the window of the element of this listener, from the last
+    /// layout. None outside of listeners for events.
+    pub fn element_rect(&self) -> Option<[f32; 4]> {
+        self.event.map(|event| event.rect.get())
+    }
     /// The element of this listener gets all pointer events until the button is released.
     pub fn capture_pointer(&mut self) {
         if let Some(event) = self.event {

@@ -66,6 +66,8 @@ pub struct EventState {
     pub(crate) stopped: Cell<bool>,
     pub(crate) prevented: Cell<bool>,
     pub(crate) captured: Cell<bool>,
+    /// Where the element of the running listener is in the window.
+    pub(crate) rect: Cell<[f32; 4]>,
 }
 impl EventState {
     pub(crate) fn new(data: Data) -> Self {
@@ -74,6 +76,7 @@ impl EventState {
             stopped: Cell::new(false),
             prevented: Cell::new(false),
             captured: Cell::new(false),
+            rect: Cell::new([0.; 4]),
         }
     }
     pub(crate) fn pointer(&self) -> &PointerEvent {
@@ -242,6 +245,7 @@ impl Window {
                 }
             }
         }
+        event.rect.set(self.tree.window_rect(e));
         if let Some((list, record, part)) = self.tree.row_of(e)
             && let Some(each) = self.tree.each(list)
         {

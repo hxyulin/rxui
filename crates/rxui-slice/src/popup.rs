@@ -116,7 +116,7 @@ impl Tree {
         }
     }
     /// Left, top, width and height in the window, from the last layout.
-    fn window_rect(&self, mut e: u32) -> [f32; 4] {
+    pub(crate) fn window_rect(&self, mut e: u32) -> [f32; 4] {
         let size = self.geometry[e as usize].size;
         let (mut at, mut scale) = ([0.; 2], 1.);
         while e != NONE {
