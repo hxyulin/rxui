@@ -6,6 +6,7 @@ use super::{
     light::{Ink, Light, ONE, part, share},
     scene::{CpuScene, Found},
     shape::{CornerKey, Corners, Image, Shape, kind, space},
+    stroke::{Field, Shares},
     video::{VideoPlace, VideoRows},
 };
 use crate::scene::{Kind, VideoId};
@@ -25,6 +26,19 @@ impl Canvas<'_> {
     pub fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [u32] {
         let start = (y - self.top) as usize * self.stride;
         &mut self.pixels[start + left as usize..start + right as usize]
+    }
+    /// Puts one color with a share for each pixel above pixels that are below each other.
+    fn mix_column(&mut self, light: &Light, [x, y]: [i32; 2], ink: &Ink, shares: &[u32]) {
+        let start = (y - self.top) as usize * self.stride + x as usize;
+        let pixels = self.pixels[start..].iter_mut().step_by(self.stride);
+        let full = light.mix(0, &ink.light, ONE);
+        for (pixel, share) in pixels.zip(shares) {
+            if *share == ONE {
+                *pixel = full;
+            } else if *share > 0 {
+                *pixel = light.mix(*pixel, &ink.light, *share);
+            }
+        }
     }
     /// Brings red, green and blue into the order of the target.
     pub fn ordered<T: Copy>(&self, [r, g, b, a]: [T; 4]) -> [T; 4] {
@@ -73,6 +87,7 @@ pub(super) struct Painter {
     shares: Vec<u32>,
     pairs: Vec<[u32; 2]>,
     video: VideoRows,
+    field: Field,
 }
 #[derive(Clone, Copy, Debug)]
 enum Hit {
@@ -198,6 +213,40 @@ impl Painter {
                         *pixel = light.add(*pixel, &texel);
                     }
                 }
+            }
+            kind @ (Kind::Line | Kind::Arc | Kind::Path | Kind::Series) => {
+                let border = ink(instance.border_color);
+                let alphas = [fill.alpha, border.alpha];
+                let instances = &scene.instances;
+                (self.field).draw(
+                    instances,
+                    index,
+                    kind,
+                    place,
+                    area,
+                    alphas,
+                    |y, x, shares| {
+                        if let Shares::Column(shares) = shares {
+                            return canvas.mix_column(light, [x, y], &fill, shares);
+                        }
+                        let width = match shares {
+                            Shares::Column(_) => 0,
+                            Shares::Fill(shares) | Shares::Line(shares) => shares.len(),
+                            Shares::Both(pairs) => pairs.len(),
+                        };
+                        let row = canvas.row(y, x, x + width as i32);
+                        match shares {
+                            Shares::Column(_) => {}
+                            Shares::Fill(shares) => {
+                                kernel::mix_shares(light, row, &fill.light, shares);
+                            }
+                            Shares::Line(shares) => {
+                                kernel::mix_shares(light, row, &border.light, shares);
+                            }
+                            Shares::Both(pairs) => mix_pairs(light, row, [&fill, &border], pairs),
+                        }
+                    },
+                );
             }
             Kind::Box | Kind::Shadow => {
                 let Some(shape) = Shape::new(instance, place) else {

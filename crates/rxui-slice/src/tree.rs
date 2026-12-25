@@ -1,5 +1,6 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
+    canvas::Drawing,
     each::Each,
     edit::Input,
     follow::{Follower, new_birth},
@@ -35,6 +36,8 @@ pub(crate) enum Kind {
     Fit,
     /// Its size decides the content.
     Sized,
+    /// Its size decides the content, which are shapes.
+    Canvas,
     /// Rows in and near the visible area.
     List,
     /// What is above everything else, a tree of its own.
@@ -66,7 +69,7 @@ impl Kind {
                 style.look.background = Paint::rgba(28, 28, 32, 255);
             }
             // A spacer only takes room along its row or column.
-            Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List => {
+            Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List | Self::Canvas => {
                 style.layout.size = fill
             }
             Self::Dialog => {
@@ -81,7 +84,10 @@ impl Kind {
     }
     /// Whether the children are in a space of their own.
     pub fn has_space(self) -> bool {
-        matches!(self, Self::Scroll | Self::Fit | Self::List | Self::Input)
+        matches!(
+            self,
+            Self::Scroll | Self::Fit | Self::List | Self::Input | Self::Canvas
+        )
     }
     pub fn scrolls(self) -> bool {
         matches!(self, Self::Scroll | Self::List)
@@ -177,6 +183,8 @@ pub(crate) enum What {
     Part(crate::record::Fill),
     Sized(crate::record::SizedFill),
     Popup(Rc<PopupSpec>),
+    /// The function, and what it drew.
+    Canvas(crate::canvas::Draw, Box<Drawing>),
     Each(Box<Each>),
 }
 /// Content of an element that runs again.
@@ -524,6 +532,18 @@ impl Tree {
             _ => self.extras[at as usize].record,
         };
         (record != NONE).then_some(record)
+    }
+    pub fn drawing(&self, e: u32) -> Option<&Drawing> {
+        match &self.extra(e)?.scope.as_ref()?.what {
+            What::Canvas(_, drawing) => Some(drawing),
+            _ => None,
+        }
+    }
+    pub fn drawing_mut(&mut self, e: u32) -> Option<&mut Drawing> {
+        match &mut self.extra_mut(e)?.scope.as_mut()?.what {
+            What::Canvas(_, drawing) => Some(drawing),
+            _ => None,
+        }
     }
     pub fn each(&self, e: u32) -> Option<&Each> {
         match &self.extra(e)?.scope.as_ref()?.what {
