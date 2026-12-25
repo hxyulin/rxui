@@ -5,6 +5,7 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
+    animation::{BACKGROUND, BORDER, TEXT},
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::Align,
@@ -712,18 +713,18 @@ impl Tree {
         };
         let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
-            () if !reacts => look.background,
+            () if !reacts => self.shown_color(e, BACKGROUND, look.background),
             () if head.flags & flag::PRESSED != 0 && look.pressed_background != Paint::NONE => {
                 look.pressed_background
             }
             () if head.flags & flag::HOVER != 0 && look.hover_background != Paint::NONE => {
                 look.hover_background
             }
-            () => look.background,
+            () => self.shown_color(e, BACKGROUND, look.background),
         };
         let (border, border_color) = match head.flags & flag::FOCUS != 0 {
             true => (look.border.max(2.), look.focus_border),
-            false => (look.border, look.border_color),
+            false => (look.border, self.shown_color(e, BORDER, look.border_color)),
         };
         let has_border = border > 0. && border_color != Paint::NONE;
         let has_shadow = look.shadow_color != Paint::NONE;
@@ -839,7 +840,7 @@ impl Tree {
             at[1] += (height - got[1]) / 2.;
         }
         let [x, y] = at.map(snap);
-        let color = look.color;
+        let color = self.shown_color(e, TEXT, look.color);
         if !self.selected.is_empty() && head.kind == Kind::Label {
             // The places of the letters contain the alignment.
             let left = snap(spot.at[0] + layout.padding[0]);

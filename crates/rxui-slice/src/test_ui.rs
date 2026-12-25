@@ -965,7 +965,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let kind = tree.heads[e as usize].kind;
         let look = &tree.style(e).look;
         let opacity = opacity * look.shown_opacity();
-        if opacity <= 0. {
+        if opacity <= 0. || tree.has_left(e) {
             return;
         }
         let visible = overlap(tree.window_rect(e), clip);

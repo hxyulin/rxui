@@ -454,7 +454,7 @@ impl Window {
         let mut all = Vec::new();
         let mut child = self.tree.first_child(e);
         while child != NONE {
-            if self.is_shown(child) {
+            if self.is_shown(child) && !self.tree.has_left(child) {
                 all.push(self.element_id(child));
             }
             child = self.tree.next_child(child, e);

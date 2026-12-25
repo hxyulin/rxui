@@ -8,6 +8,7 @@
 //! wait in a queue of its own.
 use crate::{
     access::Access,
+    animation::Motion,
     entity::Entity,
     follow,
     input::{Named, On},
@@ -177,6 +178,7 @@ pub(crate) struct Store {
     left: Vec<Left>,
     /// See [`crate::access::Changes`].
     written: FxHashMap<u32, Rc<Access>>,
+    motions: FxHashMap<u32, Rc<Motion>>,
     signatures: FxHashMap<u32, (u32, u32)>,
 }
 
@@ -200,6 +202,7 @@ impl Tree {
         swap(&mut self.focused, &mut store.focused);
         swap(&mut self.left, &mut store.left);
         swap(&mut self.access.written, &mut store.written);
+        swap(&mut self.motions, &mut store.motions);
         swap(&mut self.access.signatures, &mut store.signatures);
     }
 

@@ -1,6 +1,7 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
     access::Changes,
+    animation::{Motion, Running},
     canvas::Drawing,
     each::Each,
     edit::Input,
@@ -267,7 +268,7 @@ impl Extra {
         rows: 0,
     };
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
-        self.references.iter().flat_map(|r| &r.0)
+        self.references.iter().flat_map(|r| &r.names)
     }
 }
 
@@ -310,6 +311,10 @@ pub(crate) struct Tree {
     pub popups: Vec<Popup>,
     /// The preview of a drag above this window, and the pointer.
     pub preview: Option<(u32, [f32; 2])>,
+    /// What elements want to move, see [`crate::animation`].
+    pub motions: FxHashMap<u32, Rc<Motion>>,
+    /// What moves now in this window.
+    pub running: FxHashMap<u32, Running>,
     /// The labels with selected text.
     pub selected: rustc_hash::FxHashMap<u32, std::ops::Range<usize>>,
     /// What holds a popup that is open but does not show, because it is disabled.
@@ -359,6 +364,8 @@ impl Tree {
             hooks: Vec::new(),
             popups: Vec::new(),
             preview: None,
+            motions: FxHashMap::default(),
+            running: FxHashMap::default(),
             selected: Default::default(),
             blocked: Vec::new(),
             focus_back: None,
@@ -519,6 +526,12 @@ impl Tree {
             self.fitted.remove(&e);
         }
         self.access.forget(e);
+        if !self.motions.is_empty() {
+            self.motions.remove(&e);
+        }
+        if !self.running.is_empty() {
+            self.running.remove(&e);
+        }
         if head.extra & ROW == 0 {
             let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
             self.free_extras.push(head.extra);
@@ -812,6 +825,9 @@ impl Tree {
             }
         }
         if before.look != style.look {
+            if !self.motions.is_empty() {
+                self.note_look(e, &before.look, &style.look);
+            }
             let (a, b) = (&before.look, &style.look);
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.loosen_spaces(e);

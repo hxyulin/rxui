@@ -1,5 +1,6 @@
 //! Values that elements follow.
 use crate::{
+    animation,
     follow::{
         self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep,
@@ -149,9 +150,34 @@ impl<T: 'static> Value<T> {
             inbox: INBOX.with(Arc::clone),
         }
     }
+    /// A copy, without following the value.
+    pub(crate) fn now(&self) -> T
+    where
+        T: Clone,
+    {
+        self.0.value.borrow().clone()
+    }
+    /// The same for all handles of a value.
+    pub(crate) fn address(&self) -> *const () {
+        Rc::as_ptr(&self.0).cast()
+    }
+    pub(crate) fn downgrade(&self) -> WeakValue<T> {
+        WeakValue(Rc::downgrade(&self.0))
+    }
     #[cfg(test)]
     pub(crate) fn followers(&self) -> usize {
         self.0.follow.len()
+    }
+}
+
+/// Does not keep the value.
+pub(crate) struct WeakValue<T>(Weak<Inner<T>>);
+impl<T> WeakValue<T> {
+    pub fn upgrade(&self) -> Option<Value<T>> {
+        self.0.upgrade().map(Value)
+    }
+    pub fn address(&self) -> *const () {
+        self.0.as_ptr().cast()
     }
 }
 
@@ -409,7 +435,10 @@ pub(crate) fn wake() {
 }
 /// Whether a writer, a sender or a timer waits for a frame.
 pub(crate) fn is_written() -> bool {
-    INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting() || timer::is_due()
+    INBOX.with(|i| i.woken.load(Ordering::SeqCst))
+        || send::is_waiting()
+        || timer::is_due()
+        || animation::is_due()
 }
 /// How often [`receive`] ran.
 #[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
@@ -446,6 +475,7 @@ pub(crate) fn receive(budget: Duration) {
     open_inbox();
     send::deliver(budget);
     timer::run_due();
+    animation::step_values();
     react::settle();
     // Changes that a handler made just now are done, so they need no other frame.
     #[cfg(target_arch = "wasm32")]

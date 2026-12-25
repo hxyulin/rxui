@@ -147,6 +147,20 @@ impl Input {
             caret_slot: 0,
         }
     }
+    /// An input that shows the same and does nothing.
+    pub fn picture(&self) -> Self {
+        let spec = InputSpec {
+            placeholder: self.spec.placeholder.clone(),
+            area: self.spec.area,
+            is_password: self.spec.is_password,
+            ..InputSpec::default()
+        };
+        Self {
+            scroll: self.scroll,
+            follows: false,
+            ..Self::new(spec, "")
+        }
+    }
     pub fn is_composing(&self) -> bool {
         self.composition.is_some()
     }

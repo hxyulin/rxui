@@ -9,6 +9,7 @@ use std::cell::RefCell;
 
 #[cfg(feature = "accessibility")]
 mod access;
+mod animation;
 mod areas;
 mod canvas;
 mod cases;

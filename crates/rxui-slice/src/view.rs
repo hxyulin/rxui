@@ -12,7 +12,7 @@ use crate::{
     native::{MotionEvent, WindowChange},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
-        Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
+        Recorder, Run, Setting, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
@@ -865,9 +865,9 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     }
     /// Lets `reference` name this element, beside others that name it already.
     pub fn reference(mut self, reference: &ElementRef) -> Self {
-        let new = || Box::new(References(Vec::with_capacity(1)));
-        let all = self.node().references.get_or_insert_with(new);
-        all.0.push(reference.clone());
+        let names = &mut self.node().references.get_or_insert_default().names;
+        names.reserve_exact(1);
+        names.push(reference.clone());
         self
     }
     /// Whether the element can have the keyboard focus. Buttons and inputs can by themselves.

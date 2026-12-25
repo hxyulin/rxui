@@ -696,7 +696,9 @@ impl Host {
             self.request_frame();
         }
         let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
-        let wakes = [caret_wakes, timer::next()].into_iter().flatten().min();
+        let motion = window.moves_at().filter(|_| is_visible);
+        let wakes = [caret_wakes, timer::next(), crate::animation::next(), motion];
+        let wakes = wakes.into_iter().flatten().min();
         let (session, caret) = (window.focused_input(), window.caret_rect());
         // Moving the focus sends events.
         drop(state);

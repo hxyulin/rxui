@@ -531,6 +531,8 @@ impl Window {
             source: 0,
             ends: Vec::new(),
         });
+        // The files can be other ones than before.
+        self.leave_drag();
         self.drag_above = current().map(|id| Above {
             id,
             position: None,

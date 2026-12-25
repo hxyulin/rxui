@@ -312,7 +312,7 @@ impl Tree {
         }
     }
     /// Where an element is without its own group space: the space, and its place there.
-    fn outer(&self, e: u32) -> (u32, [f32; 2]) {
+    pub(crate) fn outer(&self, e: u32) -> (u32, [f32; 2]) {
         let place = self.geometry[e as usize].place;
         let (space, at) = self.content_of(self.links[e as usize].parent);
         (space, [at[0] + place[0], at[1] + place[1]])
@@ -505,12 +505,12 @@ impl Tree {
     /// The space of an element with its content, and what is written of it.
     fn group_space(&self, e: u32, around: u32, at: [f32; 2]) -> (Space, Rect) {
         let base = self.scene.table.spaces[around as usize];
-        let look = &self.style(e).look;
-        let by = look.translate;
-        let window = match by == [0.; 2] {
-            true => moved(self.scene.table.window(around), [-at[0], -at[1]]),
+        let (base, at) = self.left_at(e).unwrap_or((base, at));
+        let (opacity, by, is_free) = self.shown_pose(e, &self.style(e).look);
+        let window = match is_free {
+            false => moved(self.scene.table.window(around), [-at[0], -at[1]]),
             // It can come from anywhere, and moving it must not write its content.
-            false => [
+            true => [
                 f32::NEG_INFINITY,
                 f32::NEG_INFINITY,
                 f32::INFINITY,
@@ -520,7 +520,7 @@ impl Tree {
         let offset = [0, 1].map(|a| base.offset[a] + (at[a] + by[a]) * base.scale);
         let new = Space {
             offset: self.snap(offset),
-            opacity: base.opacity * look.shown_opacity(),
+            opacity: base.opacity * opacity,
             ..base
         };
         (new, window)

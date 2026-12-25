@@ -358,7 +358,8 @@ fn sleep<'a>(
     // One that is due waits for a frame, or for `Unseen`. Waking for it again would only spin.
     let timer = crate::timer::next().filter(|_| !crate::timer::is_due());
     let start = start.map(Duration::from_secs_f64);
-    let mut next = [start, timer].into_iter().flatten().min();
+    let values = crate::animation::next();
+    let mut next = [start, timer, values].into_iter().flatten().min();
     for (input, id) in windows {
         let caret = contents
             .get(id)
@@ -366,7 +367,11 @@ fn sleep<'a>(
             .filter(|_| input.keyboard.is_active);
         let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);
         let files = input.files.wakes_at().map(Duration::from_secs_f64);
-        next = [next, caret, capture, files].into_iter().flatten().min();
+        let motion = contents.get(id).moves_at();
+        next = [next, caret, capture, files, motion]
+            .into_iter()
+            .flatten()
+            .min();
     }
     event_loop.set_control_flow(match next {
         Some(at) => ControlFlow::wait_duration(at.saturating_sub(time())),

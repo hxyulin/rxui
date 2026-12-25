@@ -19,6 +19,7 @@
 extern crate self as rxui_slice;
 
 mod access;
+mod animation;
 mod binding;
 mod canvas;
 mod check;
@@ -78,6 +79,7 @@ mod windows;
 mod words;
 
 pub use access::{Checked, Item, Items, Live, Role};
+pub use animation::{Animate, Pose, Spring, set_reduce_motion};
 pub use binding::Binding;
 pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
 pub use commands::Command;

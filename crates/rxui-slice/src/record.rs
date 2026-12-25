@@ -4,6 +4,7 @@
 //! in the middle of a run leaves everything as it was.
 use crate::{
     access::Access,
+    animation::Motion,
     each::RowSet,
     edit::InputSpec,
     entity::Entity,
@@ -241,9 +242,13 @@ impl Node {
         }
     }
 }
-/// The names of one element. A control and the application can both have one.
-#[derive(Clone)]
-pub(crate) struct References(pub Vec<ElementRef>);
+/// What few elements have.
+#[derive(Clone, Default)]
+pub(crate) struct References {
+    /// The names of the element. A control and the application can both have one.
+    pub names: Vec<ElementRef>,
+    pub motion: Option<Rc<Motion>>,
+}
 
 /// Something that a place keeps.
 #[derive(Clone)]
