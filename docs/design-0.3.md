@@ -96,6 +96,11 @@ visits nothing else. There is a queue for each kind of work:
 | Scene | A different place or look | Write the element's part of the scene |
 | Semantics | A different role, name, value or place | Update accessibility, if something uses it |
 
+Some work still grows with the window. At 10,000 rows of `ui.each`, finding the element under the
+pointer costs 0.8 million instructions after each change, because it asks all siblings. Inserting a
+row costs 6.8 million, because all rows after it get a new place. `ui.list` has neither problem, because
+it only has rows near the view. On the CPU, a change among 25,600 visible labels costs 0.4 million.
+
 A clean window costs a few checks of empty queues. Debug builds can compare the result with a
 full pass, as `cx.memo` does today.
 
@@ -393,6 +398,10 @@ The scene is what the GPU draws. It stays between frames.
   drawing order in one buffer. Each element owns a range with some spare room.
 - **Tables:** scroll offsets, clips, opacity and colors of the theme are entries that instances
   refer to by number. Scrolling writes one entry.
+- **Entries for places** form a tree. A change updates only the entries that depend on it, from the
+  outside to the inside, and a frame names the ranges that changed. An element knows if something
+  inside of it can have an entry, so moving a plain row searches nothing. One changed opacity costs
+  12 thousand instructions, with 100 entries and with 10,000.
 - **Draw list:** one draw covers all instances until something else has to be drawn, such as an
   image, a blur, a compositing group or a custom element.
 
