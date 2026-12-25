@@ -2,6 +2,7 @@
 
 RXUI 0.3 can draw a window with the CPU or with the GPU. This report measures both with a
 dashboard that has live charts, tables and logs. It describes the trial of 0.3 at `0d2a465`.
+Two causes of slow frames are gone since then, see [what changed](#what-changed-since-then).
 
 - Use the GPU for a window in which charts or other large areas change in every refresh.
 - Keep the CPU as the default. It needs 70 to 190 MB less memory, and most windows change little.
@@ -23,14 +24,13 @@ In a 1440x900 window at scale 2, 25 million is the whole window five times a sec
 100 million is a sixth of the window in every refresh at 120 Hz.
 
 The limits come from charts, which need 3 ms of CPU time per million pixels on the M5 Max and
-6 ms on the Intel chip, there with the compositor. They are rounded. Three things move them:
+6 ms on the Intel chip, there with the compositor. They are rounded. Two things move them:
 
 - Samples count too. At 120 frames per second, stay below about 100,000 visible samples in
   all charts together on the CPU. Above that a frame of the Intel chip takes too long even if
-  the charts are small. This limit is interpolated between 48,000 and 240,000 samples.
+  the charts are small. This limit is interpolated between 48,000 and 240,000 samples. Since
+  `Series` thins its samples, only up to four per column of pixels count.
 - Plain areas are cheaper. A new color for a whole window takes 0.5 ms on the M5 Max.
-- Many small changes in one frame can cost as much as one large change. See
-  [possible improvements](#possible-improvements).
 
 A chart does not have to move in every refresh. When the charts of the usual screen move four
 times a second, the CPU needs an eighth of the time per frame on the M5 Max.
@@ -110,9 +110,9 @@ The Intel chip at 120 Hz. CPU time is in ms per second, so 1,000 is one core. It
 
 - With all samples, neither way reaches 120 frames per second on this chip. The CPU needs 9 ms
   per frame, and the GPU does not keep up either. Thinned samples solve both at 1440x900.
-- wgpu lost frames that the UI thread did not cause. At scale 2 a gap of about 110 ms came every
-  1.3 s, while no frame took more than 2 ms of the UI thread. The cause is not known. It did not
-  happen with 2560x1440 at scale 1, or in KWin with the NVIDIA card.
+- wgpu lost frames that the UI thread did not cause: at scale 2 a gap of about 110 ms came every
+  1.3 s. The cause is [the desktop without a screen](#the-gaps-with-wgpu), so the rates of wgpu in
+  this table are too low.
 - While resizing, both ways were late in most frames: 12 ms at the median, and 17 ms with the CPU
   or 26 ms with wgpu at the 99th percentile. This was measured without a window.
 
@@ -138,16 +138,67 @@ Metal. 3840x2160 takes 81 and 257 MB. Most of the difference is memory of the Me
 - **Other Macs.** Smaller chips are slower and have fewer cores. None was measured.
 - **Quiet conditions.** Other work ran on the M5 Max, which mostly raises the 99th percentile.
 
-## Possible improvements
+## The gaps with wgpu
 
-Neither is built. A copy of the trial with a changed constant, and thinned data, gave these numbers
-on the M5 Max.
+GNOME caused them, and only because its desktop had no screen.
 
-1. **More separate areas.** The CPU redraws at most 24 areas per frame. With more changes it merges
-   neighbors, and the merged areas then cover the charts. With 96 areas, the heavy screen with jumping charts
-   takes 18 instead of 94 million instructions per frame, and 12 instead of 46 when thinned.
-   Scrolling a log takes 27 instead of 25.
-2. **Thin the samples of a series.** With the minimum and maximum of ten samples, the heavy
-   screen takes 80 instead of 194 million instructions with the CPU, and about half the GPU time
-   with Metal. An application can do this today. If `Series` did it per column of pixels, every
-   application would gain. That would save a little less, because it keeps more points.
+- A window of 100 lines that only clears itself with wgpu has the same gaps, with `Mailbox` and
+  `Fifo` and with one or two waiting images. At scale 1, or with a small window, it has none.
+- In a gap, the last frame of the application is with the compositor, which answers 110 ms later.
+  Its threads sleep, and the GPU runs a single piece of its work for 97 ms.
+- The log of the driver tells why. Without a screen, GNOME draws frames but does not send the
+  commands to the GPU. The driver sends them when its buffer is 99 % full, after about 150 frames.
+- With a recorder of the screen, which takes each frame, GNOME sends one small piece per frame. The
+  gaps are gone.
+
+A real screen takes each frame too, so an application does not have to do anything. No run on a
+real screen confirms this yet. A test without a screen needs such a recorder. With it, wgpu shows the usual, the thinned and the
+scrolling screen at 120 frames per second at 1440x900 and scale 2.
+
+## What changed since then
+
+Both changes came after the measurements above. The numbers are for 1440x900 at scale 2.
+
+**Areas join by a rising price.** The CPU redraws a limited number of areas per frame. With more, it
+joined the newest one with its nearest neighbor, and the result could cover the charts. Now each area
+has to be worth more until few enough are left. Millions of instructions per frame on the M5 Max,
+at most 24 areas before and 32 after:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Heavy, jump | 89 | 17 |
+| Heavy, thinned, jump | 43 | 11 |
+| Heavy, thinned | 76 | 68 |
+| Scroll | 24 | 22 |
+| Usual | 26 | 26 |
+
+**A series thins its samples.** From eight samples per column of pixels on, the scene gets four
+points per column. They keep the lowest and the highest sample of each half column. The backends do
+not know about this, so all of them gain. Compared with all samples and the areas above:
+
+| Heavy screen with all samples | Before | After |
+| --- | ---: | ---: |
+| CPU, million instructions, M5 Max | 177 | 116 |
+| CPU, jump | 17 | 14 |
+| CPU, resize | 203 | 136 |
+| Metal, million instructions | 1.6 | 2.0 |
+| Metal, resize | 13 | 24 |
+| wgpu, frames per second, Intel chip | 73 | 118 |
+| CPU, frames per second, Intel chip | 87 | 113 |
+
+These charts have about 12 samples per column, which become 6 points. More samples gain more. Charts
+with fewer than eight samples per column are drawn as before, and cost the same.
+
+The picture is not completely the same. A peak keeps its height, but can be a quarter of a pixel
+beside its place, and a line with noise gets a little lighter. Compared with all samples, for white
+lines on black, as the mean difference of the pixels of the line in levels of 255:
+
+| | Mean difference |
+| --- | ---: |
+| Smooth and steep waves | below 1 |
+| Gaps in a wave | 1 to 8 |
+| A wave with noise | 5 to 17 |
+| Steps and single peaks | 7 to 25 |
+| All samples, but moved by a quarter of a pixel | 19 to 49 for steps, 21 to 31 with noise |
+
+In the heavy screen, 2 % of all pixels differ, and 0.1 % by more than 32 levels.
