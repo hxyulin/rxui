@@ -140,7 +140,7 @@ impl VideoWriter {
     /// Makes a buffer of a decoder known to the window system or the GPU, so that
     /// [`Self::show`] can show it without a copy. Do this once for each buffer.
     ///
-    /// On Linux, the source is a [`Dmabuf`](super::Dmabuf). On macOS, it is a `CVPixelBuffer`.
+    /// On Linux, the source is a `Dmabuf`. On macOS, it is a `CVPixelBuffer`.
     /// Import that for each picture, because its pool gets it back only when nobody keeps it.
     ///
     /// This can wait for the window system for some milliseconds, so it belongs to the thread of

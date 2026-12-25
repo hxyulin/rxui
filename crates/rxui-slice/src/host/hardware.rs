@@ -15,7 +15,7 @@ pub enum Refusal {
     /// memory of others.
     NoPlace,
     /// The window system or the GPU does not know the format or the modifier. On Linux,
-    /// [`VideoWriter::formats`](super::VideoWriter::formats) says what it knows.
+    /// `VideoWriter::formats` says what it knows.
     Format,
     /// The window system or the GPU cannot be told the colors of the picture, and would show
     /// others.
