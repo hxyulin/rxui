@@ -310,9 +310,7 @@ fn follow(menus: &MenuBar) {
     let items = RefCell::new(Vec::new());
     // It visits all items, because none fits.
     menus.find(|item| {
-        items
-            .borrow_mut()
-            .push(item.clone());
+        items.borrow_mut().push(item.clone());
         false
     });
     let items = items.into_inner();
