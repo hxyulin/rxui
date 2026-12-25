@@ -1,14 +1,17 @@
-//! Text input in one line. The text belongs to the application; the caret, the selection and
-//! the composition of an input method belong to the element.
+//! Text input in one line or in several. The text belongs to the application; the caret, the
+//! selection and the composition of an input method belong to the element.
 use crate::{
     entity::run_deferred,
     focus::{Key, KeyEvent},
     follow::{self, Follower, Track},
     history::{EditKind, History},
+    lines::{
+        Lines, Place, Position, Shape as Shaped, paragraph_end, paragraph_start, paragraphs_away,
+    },
     refs::in_window,
     scene::{Instance, Kind as Shape, Paint},
-    style::Align,
-    text::{Fit, TextEngine},
+    style::{Align, LayoutStyle, Length},
+    text::TextEngine,
     timer,
     tree::{Tree, flag},
     window::Window,
@@ -28,8 +31,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 pub trait Clipboard {
     /// The text that was copied last.
     fn read(&mut self) -> Option<String>;
-    /// Copies a text.
-    fn write(&mut self, text: &str);
+    /// Copies a text. Returns whether the clipboard accepted it. Cut deletes the text only then.
+    fn write(&mut self, text: &str) -> bool;
 }
 /// A clipboard inside the application, until the window gets another one.
 #[derive(Default)]
@@ -38,17 +41,12 @@ impl Clipboard for OwnClipboard {
     fn read(&mut self) -> Option<String> {
         Some(self.0.clone())
     }
-    fn write(&mut self, text: &str) {
+    fn write(&mut self, text: &str) -> bool {
         text.clone_into(&mut self.0);
+        true
     }
 }
 
-/// An edit that an input proposes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextChange {
-    /// The whole new text.
-    pub value: String,
-}
 type Run<T> = Rc<dyn Fn(&T)>;
 /// The functions of an input.
 #[derive(Clone, Default)]
@@ -56,26 +54,51 @@ pub struct InputSpec {
     /// Writes the value that the input shows.
     pub(crate) write: Option<Run<str>>,
     /// Gets each edit instead.
-    pub(crate) change: Option<Rc<dyn Fn(TextChange)>>,
+    pub(crate) propose: Option<Rc<dyn Fn(String)>>,
     pub(crate) placeholder: String,
+    /// The text can have several lines.
+    pub(crate) area: Option<AreaSpec>,
+    /// The text shows as dots, and nobody can copy it.
+    pub(crate) is_password: bool,
 }
+/// What only a text with several lines has.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AreaSpec {
+    /// Least and most lines that decide its height.
+    pub lines: [u32; 2],
+    pub submits_with_enter: bool,
+}
+/// One for each character of a password.
+const DOT: char = '•';
 
 /// What one input keeps. Positions are bytes of the text.
 pub(crate) struct Input {
     pub spec: InputSpec,
     caret: usize,
+    /// The caret is at the end of a line that wraps, and not at the start of the next one.
+    is_end: bool,
+    /// Where the caret wants to be while it goes up and down, and the position that it has there.
+    goal: Option<(f32, usize)>,
     /// The other end of the selection.
     anchor: usize,
     /// Text of an input method, and the caret in it. It is shown at the caret, but does not
     /// belong to the text yet.
     composition: Option<(String, usize)>,
+    /// How many proposals the application refused, until it accepted one.
+    #[cfg(debug_assertions)]
+    refused: u8,
     /// None before the first edit.
     history: Option<Box<History>>,
-    /// Position and place of each caret in the shown text, which differs while composing.
-    carets: Vec<(usize, f32)>,
-    /// `carets` belong to an older text or style.
+    /// The places in the shown text, which differs while composing and for a password.
+    lines: Lines,
+    /// `lines` belong to an older text or style.
     stale: bool,
+    /// The caret moved, so it has to be visible.
+    follows: bool,
+    /// To the left in one line, and up in several.
     pub scroll: f32,
+    /// The lines that are in the scene.
+    written: Range<usize>,
     has_focus: bool,
     /// The blinking caret is visible now.
     lit: bool,
@@ -83,36 +106,38 @@ pub(crate) struct Input {
     caret_box: Instance,
     caret_slot: u32,
 }
-#[cfg(feature = "accessibility")]
 impl InputSpec {
     pub(crate) fn is_read_only(&self) -> bool {
-        self.write.is_none() && self.change.is_none()
+        self.write.is_none() && self.propose.is_none()
     }
 }
-/// The place of each caret: a byte of the text, and the distance from the start.
-#[cfg(feature = "accessibility")]
-type Carets<'a> = &'a [(usize, f32)];
 impl Input {
-    /// The shown text, both ends of the selection in it, and the places of its carets.
+    /// The shown text, both ends of the selection in it, and the places of its characters.
     #[cfg(feature = "accessibility")]
-    pub fn for_access<'a>(&self, text: &'a str) -> (Cow<'a, str>, [usize; 2], Carets<'_>) {
+    pub fn for_access<'a>(&self, text: &'a str) -> (Cow<'a, str>, [usize; 2], &Lines) {
         let (shown, caret, _) = self.shown(text);
         let anchor = match self.composition {
             Some(_) => caret,
-            None => self.anchor,
+            None => self.to_shown(text, self.anchor),
         };
-        (shown, [anchor, caret], &self.carets)
+        (shown, [anchor, caret], &self.lines)
     }
     pub fn new(spec: InputSpec, text: &str) -> Self {
         Self {
             spec,
             caret: text.len(),
+            is_end: false,
+            goal: None,
             anchor: text.len(),
             composition: None,
+            #[cfg(debug_assertions)]
+            refused: 0,
             history: None,
-            carets: Vec::new(),
+            lines: Lines::default(),
             stale: true,
+            follows: true,
             scroll: 0.,
+            written: 0..0,
             has_focus: false,
             lit: true,
             caret_box: Instance::default(),
@@ -126,23 +151,64 @@ impl Input {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }
     /// The shown text, the caret in it, and the part that an input method composes.
-    fn shown<'a>(&self, text: &'a str) -> (Cow<'a, str>, usize, Range<usize>) {
+    pub fn shown<'a>(&self, text: &'a str) -> (Cow<'a, str>, usize, Range<usize>) {
         let Some((new, caret)) = &self.composition else {
+            if self.spec.is_password {
+                let dots = text.graphemes(true).map(|_| DOT).collect::<String>();
+                return (dots.into(), self.to_shown(text, self.caret), 0..0);
+            }
             return (text.into(), self.caret, 0..0);
         };
         let Range { start, end } = self.selection();
         let shown = [&text[..start], new, &text[end..]].concat();
         (shown.into(), start + caret, start..start + new.len())
     }
-    fn place(&self, at: usize) -> f32 {
-        let next = self.carets.partition_point(|c| c.0 <= at);
-        next.checked_sub(1).map_or(0., |i| self.carets[i].1)
+    /// A position of the text in the shown one, without a composition.
+    pub fn to_shown(&self, text: &str, at: usize) -> usize {
+        match self.spec.is_password {
+            true => text[..at].graphemes(true).count() * DOT.len_utf8(),
+            false => at,
+        }
     }
-    /// The position that is closest to a place.
-    fn position(&self, x: f32) -> usize {
-        let far = |c: &&(usize, f32)| (c.1 - x).abs();
-        let closest = self.carets.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
-        closest.map_or(0, |c| c.0)
+    /// A position of the shown text in the own one, without a composition. The places can be those
+    /// of a longer text until the next frame.
+    pub fn to_own(&self, text: &str, at: usize) -> usize {
+        match self.spec.is_password {
+            true => {
+                let mut all = text.grapheme_indices(true);
+                all.nth(at / DOT.len_utf8()).map_or(text.len(), |c| c.0)
+            }
+            false => text.floor_char_boundary(at),
+        }
+    }
+    fn position(&self, text: &str) -> Position {
+        Position {
+            at: self.to_shown(text, self.caret),
+            is_end: self.is_end,
+        }
+    }
+    /// How the text is laid out in this width.
+    fn shape(&self, layout: &LayoutStyle, width: f32) -> Shaped {
+        let is_area = self.spec.area.is_some();
+        Shaped {
+            style: layout.text(),
+            width: is_area.then_some(width),
+            share: if is_area {
+                Align::share(layout.align)
+            } else {
+                0.
+            },
+        }
+    }
+    /// Text that this input can have.
+    fn clean(&self, text: &str) -> String {
+        match self.spec.area {
+            Some(_) => clean_lines(text),
+            None => clean(text),
+        }
+    }
+    fn is_read_only(&self) -> bool {
+        self.spec.is_read_only()
     }
 }
 
@@ -164,22 +230,50 @@ fn after(text: &str, at: usize) -> usize {
     let next = text[at..].graphemes(true).next();
     at + next.map_or(0, str::len)
 }
-fn word_before(text: &str, at: usize) -> usize {
-    let mut words = text.unicode_word_indices().rev();
-    words.find(|w| w.0 < at).map_or(0, |w| w.0)
+// Words end at line breaks, so only the paragraphs around a position are split.
+fn word_before(text: &str, mut at: usize) -> usize {
+    loop {
+        let start = paragraph_start(text, at);
+        let mut words = text[start..paragraph_end(text, at)]
+            .unicode_word_indices()
+            .rev();
+        if let Some(word) = words.find(|w| start + w.0 < at) {
+            return start + word.0;
+        }
+        if start == 0 {
+            return 0;
+        }
+        at = start - 1;
+    }
 }
-fn word_after(text: &str, at: usize) -> usize {
-    let mut ends = text
-        .unicode_word_indices()
-        .map(|(at, word)| at + word.len());
-    ends.find(|end| *end > at).unwrap_or(text.len())
+fn word_after(text: &str, mut at: usize) -> usize {
+    loop {
+        let (start, end) = (paragraph_start(text, at), paragraph_end(text, at));
+        let words = text[start..end].unicode_word_indices();
+        let mut ends = words.map(|(i, word)| start + i + word.len());
+        if let Some(found) = ends.find(|end| *end > at) {
+            return found;
+        }
+        if end == text.len() {
+            return end;
+        }
+        at = end + 1;
+    }
 }
 fn word_around(text: &str, at: usize) -> Range<usize> {
-    let mut parts = text.split_word_bound_indices();
-    let part = parts.find(|(start, part)| start + part.len() > at);
-    part.map_or(text.len()..text.len(), |(start, part)| {
-        start..start + part.len()
+    let (first, end) = (paragraph_start(text, at), paragraph_end(text, at));
+    let mut parts = text[first..end].split_word_bound_indices();
+    let part = parts.find(|(start, part)| first + start + part.len() > at);
+    part.map_or(end..end, |(start, part)| {
+        first + start..first + start + part.len()
     })
+}
+/// Text for several lines.
+fn clean_lines(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut text: String = text;
+    text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+    text
 }
 /// Text for one line.
 fn clean(text: &str) -> String {
@@ -201,12 +295,19 @@ impl Tree {
     }
     /// Shows an input again after its text, caret or size changed.
     pub(crate) fn touch_input(&mut self, e: u32, is_stale: bool) {
-        if let Some(input) = self.input_mut(e) {
-            input.stale |= is_stale;
-            input.lit = true;
-            self.inputs.push(e);
-            self.note(e);
-            self.mark_paint(e);
+        let Some(input) = self.input_mut(e) else {
+            return;
+        };
+        input.stale |= is_stale;
+        (input.lit, input.follows) = (true, true);
+        let is_area = input.spec.area.is_some();
+        self.inputs.push(e);
+        self.note(e);
+        self.mark_paint(e);
+        // Composed text can need another line.
+        let is_placed = !self.geometry[e as usize].limit[0].is_nan();
+        if is_stale && is_area && is_placed && !self.has(e, flag::STEADY) {
+            self.mark_layout(e);
         }
     }
     /// Keeps the caret at its place in a text that is about to be replaced.
@@ -216,95 +317,245 @@ impl Tree {
             for at in [&mut input.caret, &mut input.anchor] {
                 *at = moved(text.as_str(), new, *at);
             }
+            input.is_end = false;
             // Its steps belong to another text.
             input.history = None;
         }
         self.texts[e as usize] = text;
         self.touch_input(e, true);
     }
+    /// Brings the lines of an input up to date for a width, and counts them.
+    fn update_lines(&mut self, text: &mut dyn TextEngine, e: u32, width: f32) -> usize {
+        let layout = self.style(e).layout;
+        let words = std::mem::replace(&mut self.texts[e as usize], Words::EMPTY);
+        let mut count = 1;
+        if let Some(input) = self.input_mut(e) {
+            let shape = input.shape(&layout, width);
+            if input.stale || !input.lines.is_for(&shape) {
+                input.stale = false;
+                let mut lines = std::mem::take(&mut input.lines);
+                let (shown, ..) = input.shown(words.as_str());
+                lines.update(text, &shown, shape);
+                input.lines = lines;
+                // Everything has to be written again.
+                input.written = 0..0;
+            }
+            count = input.lines.count();
+        }
+        self.texts[e as usize] = words;
+        count
+    }
+    /// The size of an input with several lines.
+    pub(crate) fn area_size(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        area: AreaSpec,
+        layout: &LayoutStyle,
+        exact: [Option<f32>; 2],
+        natural_width: f32,
+    ) -> [f32; 2] {
+        let width = exact[0].unwrap_or_else(|| layout.clamp(0, natural_width));
+        let is_steady = layout.size[1].kind == Length::FIXED || !self.has(e, flag::NATURAL[1]);
+        if let Some(height) = exact[1]
+            && is_steady
+        {
+            self.heads[e as usize].flags |= flag::STEADY;
+            return [width, height];
+        }
+        self.shaped += 1;
+        let room = width - layout.padding[0] - layout.padding[2];
+        let count = self.update_lines(text, e, room) as f32;
+        let [least, most] = area.lines.map(|n| n as f32);
+        let height = count.min(most).max(least) * layout.line();
+        let height = height + layout.padding[1] + layout.padding[3];
+        [width, exact[1].unwrap_or_else(|| layout.clamp(1, height))]
+    }
+    /// The room for the text of an input.
+    fn room_of(&self, e: u32) -> [f32; 2] {
+        let (size, padding) = (self.geometry[e as usize].size, self.style(e).layout.padding);
+        [0, 1].map(|a| size[a] - padding[a] - padding[a + 2])
+    }
     /// Finds the places of the carets, and scrolls inputs to theirs.
     pub(crate) fn prepare_inputs(&mut self, text: &mut dyn TextEngine) {
         for e in std::mem::take(&mut self.inputs) {
+            // An element that is gone or reused has no state, or is prepared again anyway.
+            if self.input(e).is_none() {
+                continue;
+            }
             let i = e as usize;
             let layout = self.style(e).layout;
+            let room = self.room_of(e);
+            let count = self.update_lines(text, e, room[0]);
             let words = std::mem::replace(&mut self.texts[i], Words::EMPTY);
-            let room = self.geometry[i].size[0] - layout.padding[0] - layout.padding[2];
-            // An element that is gone or reused has no state, or is prepared again anyway.
-            if let Some(input) = self.input_mut(e) {
-                let (shown, caret, _) = input.shown(words.as_str());
-                if std::mem::take(&mut input.stale) {
-                    let mut carets = std::mem::take(&mut input.carets);
-                    carets.clear();
-                    text.carets(&shown, &layout.text(), &mut carets);
-                    input.carets = carets;
+            let input = self.input_mut(e).expect("it was there");
+            let mut lines = std::mem::take(&mut input.lines);
+            let (shown, caret, _) = input.shown(words.as_str());
+            let caret = Position {
+                at: caret,
+                is_end: input.is_end,
+            };
+            lines.need(text, &shown, &input.written, &[caret.at]);
+            let place = lines.place(caret).unwrap_or_default();
+            let mut repaint = false;
+            let scroll = match input.spec.area {
+                None => {
+                    input.written = 0..1;
+                    let end = lines.width(0);
+                    let (at, room) = (place.x, room[0]);
+                    match input.has_focus && end > room {
+                        true => input.scroll.min(at).max(at - room).min(end - room).max(0.),
+                        // What is not used is before the text.
+                        false => (end - room).min(0.) * Align::share(layout.align),
+                    }
                 }
-                let end = input.carets.iter().fold(0f32, |x, c| x.max(c.1));
-                let at = input.place(caret);
-                let scroll = match input.has_focus && end > room {
-                    true => input.scroll.min(at).max(at - room).min(end - room).max(0.),
-                    // What is not used is before the text.
-                    false => (end - room).min(0.) * Align::share(layout.align),
-                };
-                if std::mem::replace(&mut input.scroll, scroll) != scroll {
-                    self.queue_spaces(e);
+                Some(_) => {
+                    let (line, room) = (layout.line(), room[1].max(0.));
+                    let top = place.line as f32 * line;
+                    let mut scroll = input.scroll;
+                    if input.follows && input.has_focus {
+                        // The top wins in an area that is lower than a line.
+                        scroll = scroll.max(top + line - room).min(top);
+                    }
+                    let scroll = scroll.min(count as f32 * line - room).max(0.);
+                    let of = |top: f32, bottom: f32| {
+                        let bottom = (bottom / line).ceil().max(0.) as usize;
+                        (top / line).max(0.) as usize..bottom.min(count)
+                    };
+                    let view = of(scroll, scroll + room);
+                    if view.start < input.written.start || view.end > input.written.end {
+                        // Most steps of the wheel then write nothing.
+                        input.written = of(scroll - room, scroll + 2. * room);
+                        repaint = true;
+                    }
+                    scroll
                 }
-            }
+            };
+            lines.need(text, &shown, &input.written, &[caret.at]);
+            input.lines = lines;
+            input.follows = false;
+            let has_moved = std::mem::replace(&mut input.scroll, scroll) != scroll;
             self.texts[i] = words;
+            if has_moved {
+                self.queue_spaces(e);
+            }
+            if repaint {
+                self.mark_paint(e);
+            }
         }
+    }
+    /// Scrolls an input with several lines. Returns whether it moved.
+    pub(crate) fn scroll_input(&mut self, e: u32, by: f32) -> bool {
+        let room = self.room_of(e)[1].max(0.);
+        let line = self.style(e).layout.line();
+        let Some(input) = self.input_mut(e).filter(|i| i.spec.area.is_some()) else {
+            return false;
+        };
+        let most = (input.lines.count() as f32 * line - room).max(0.);
+        let new = (input.scroll + by).clamp(0., most);
+        if new == input.scroll {
+            return false;
+        }
+        input.scroll = new;
+        self.inputs.push(e);
+        self.queue_spaces(e);
+        true
     }
     /// Appends the content of an input, which is in a space of its own.
     pub(crate) fn write_input(&mut self, text: &mut dyn TextEngine, e: u32, first: usize) {
+        let room = self.room_of(e)[0];
         let extra = self.extra(e).expect("an input has a state");
         let space = extra.content_space;
         let input = extra.input.as_deref().expect("an input has a state");
         let style = self.style(e);
         let (layout, color) = (style.layout, style.look.color);
         let raster = self.scene.scale_factor * self.scene.table.spaces[space as usize].scale;
-        let (shown, caret, composed) = input.shown(self.texts[e as usize].as_str());
+        let own = self.texts[e as usize].as_str();
+        let (shown, caret, composed) = input.shown(own);
+        // Lines start at whole pixels, as the text of a label does.
+        let snap = |y: f32| match raster > 0. {
+            true => (y * raster).round() / raster,
+            false => y,
+        };
+        let top = |line: usize| snap(line as f32 * layout.line());
         let bar = |from: f32, to: f32, y: f32, height: f32, color| Instance {
-            rect: [from.min(to), y, (to - from).abs(), height],
+            rect: [from, y, to - from, height],
             color,
             space_kind: Instance::pack(space, Shape::Box),
             ..Instance::default()
         };
         let mut all = Vec::new();
+        let mut bars = Vec::new();
         let selection = input.selection();
+        let written = &input.written;
         if input.has_focus && !selection.is_empty() && input.composition.is_none() {
-            let [from, to] = [selection.start, selection.end].map(|at| input.place(at));
-            all.push(bar(from, to, 0., layout.line(), SELECTION));
+            let selection =
+                input.to_shown(own, selection.start)..input.to_shown(own, selection.end);
+            let line_break = layout.font_size / 4.;
+            (input.lines).bars(&selection, written.clone(), line_break, &mut bars);
+            for (line, from, to) in bars.drain(..) {
+                all.push(bar(from, to, top(line), layout.line(), SELECTION));
+            }
         }
-        let is_empty = shown.is_empty();
-        let (shown, color) = match is_empty {
-            true => (Cow::Borrowed(&*input.spec.placeholder), PLACEHOLDER),
-            false => (shown, color),
-        };
+        let shape = input.shape(&layout, room);
         let mut glyphs = Vec::new();
-        if !shown.is_empty() {
-            let size = text.glyphs(&shown, &layout.text(), Fit::Line, raster, &mut glyphs);
-            if is_empty {
-                // The space starts at the caret, which is where the text would be.
-                let room =
-                    self.geometry[e as usize].size[0] - layout.padding[0] - layout.padding[2];
-                let by = size[0].min(room.max(0.)) * Align::share(layout.align);
-                let by = (by * raster).round() / raster;
-                for glyph in &mut glyphs {
-                    glyph.rect[0] -= if by.is_finite() { by } else { 0. };
+        let mut write = |words: &str, y: f32, color, all: &mut Vec<Instance>| {
+            glyphs.clear();
+            let size = shape.glyphs(text, words, raster, &mut glyphs);
+            all.extend(glyphs.iter().map(|g| Instance {
+                rect: [g.rect[0], g.rect[1] + y, g.rect[2], g.rect[3]],
+                shape: g.texels,
+                color,
+                space_kind: Instance::pack(space, g.kind),
+                ..Instance::default()
+            }));
+            size
+        };
+        if shown.is_empty() {
+            let from = all.len();
+            let placeholder = &*input.spec.placeholder;
+            if !placeholder.is_empty() {
+                let size = write(placeholder, 0., PLACEHOLDER, &mut all);
+                if input.spec.area.is_none() {
+                    // The space starts at the caret, which is where the text would be.
+                    let by = size[0].min(room.max(0.)) * Align::share(layout.align);
+                    let by = (by * raster).round() / raster;
+                    for glyph in &mut all[from..] {
+                        glyph.rect[0] -= if by.is_finite() { by } else { 0. };
+                    }
                 }
             }
         }
-        all.extend(glyphs.iter().map(|g| Instance {
-            rect: g.rect,
-            shape: g.texels,
-            color,
-            space_kind: Instance::pack(space, g.kind),
-            ..Instance::default()
-        }));
-        if !composed.is_empty() {
-            let [from, to] = [composed.start, composed.end].map(|at| input.place(at));
-            all.push(bar(from, to, layout.line() - 2., 1., style.look.color));
+        for (range, line) in input.lines.paragraphs(written.clone()) {
+            let from = all.len();
+            if range.is_empty() {
+                continue;
+            }
+            write(&shown[range], top(line), color, &mut all);
+            if input.spec.area.is_some() {
+                // A paragraph can be much longer than the view.
+                let [low, high] = [
+                    top(written.start) - layout.line(),
+                    top(written.end) + layout.line(),
+                ];
+                let glyphs = all.split_off(from).into_iter();
+                all.extend(glyphs.filter(|g| g.rect[1] < high && g.rect[1] + g.rect[3] > low));
+            }
         }
-        let x = input.place(caret);
-        let caret_box = bar(x, x + 1.5, 1., layout.line() - 2., style.look.color);
+        if !composed.is_empty() {
+            input.lines.bars(&composed, written.clone(), 0., &mut bars);
+            for (line, from, to) in bars.drain(..) {
+                let y = top(line) + layout.line() - 2.;
+                all.push(bar(from, to, y, 1., style.look.color));
+            }
+        }
+        let caret = Position {
+            at: caret,
+            is_end: input.is_end,
+        };
+        let place = input.lines.place(caret).unwrap_or_default();
+        let (x, y) = (place.x, top(place.line) + 1.);
+        let caret_box = bar(x, x + 1.5, y, layout.line() - 2., style.look.color);
         self.scene.data.extend(all);
         self.shaped += 1;
         let slot = self.scene.data.len() - first;
@@ -336,6 +587,42 @@ pub(crate) struct Press {
     time: Duration,
     position: [f32; 2],
     count: u32,
+    /// What it selected. Dragging adds whole parts of the same kind.
+    range: Range<usize>,
+}
+impl Press {
+    /// Notes another press, and tells how many followed each other.
+    pub fn add(&mut self, position: [f32; 2], now: Duration) -> u32 {
+        let near = (0..2).all(|a| (self.position[a] - position[a]).abs() < 4.);
+        let since = now.saturating_sub(self.time);
+        // Without a clock, no two presses belong together.
+        let again = near && !since.is_zero() && since < DOUBLE_CLICK;
+        self.count = if again { self.count + 1 } else { 1 };
+        (self.time, self.position) = (now, position);
+        self.count
+    }
+}
+impl Press {
+    /// Both ends of a selection from the press to a position.
+    pub fn extend(&self, text: &str, at: usize) -> (usize, usize) {
+        let first = self.range.start.min(text.len())..self.range.end.min(text.len());
+        let unit = unit_around(text, at, self.count);
+        match unit.start < first.start {
+            true => (first.end, unit.start),
+            false => (first.start, unit.end.max(first.end)),
+        }
+    }
+}
+/// What a press selects: a place, a word, or everything between two line breaks.
+pub(crate) fn unit_around(text: &str, at: usize, count: u32) -> Range<usize> {
+    match count {
+        1 => at..at,
+        2 => word_around(text, at),
+        _ => {
+            let end = paragraph_end(text, at);
+            paragraph_start(text, at)..(end + 1).min(text.len())
+        }
+    }
 }
 
 impl Window {
@@ -396,10 +683,10 @@ impl Window {
         };
         let composed = input.composition.take().is_some();
         let selection = input.selection();
+        let text = input.clean(text);
         if composed {
             self.tree.touch_input(e, true);
         }
-        let text = clean(text);
         let is_letter = !composed
             && text.graphemes(true).count() == 1
             && !text.starts_with(char::is_whitespace);
@@ -419,11 +706,20 @@ impl Window {
         let Some(input) = self.tree.input_mut(e) else {
             return false;
         };
-        let text = clean(text);
+        if input.spec.is_password {
+            return false;
+        }
+        let text = input.clean(text);
         let caret = text.floor_char_boundary(caret);
         input.composition = (!text.is_empty()).then_some((text, caret));
         self.show_caret(e, true);
         true
+    }
+    /// Whether an input has the focus that takes unfinished text. The one for a password does not.
+    #[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
+    pub(crate) fn takes_composition(&self) -> bool {
+        let input = self.focused_input().and_then(|(e, _)| self.tree.input(e));
+        input.is_some_and(|input| !input.spec.is_password)
     }
     /// Whether the input with the focus shows unfinished text.
     #[cfg(feature = "window")]
@@ -457,7 +753,7 @@ impl Window {
     }
     pub(crate) fn select(&mut self, e: u32, anchor: usize, caret: usize) {
         if let Some(input) = self.tree.input_mut(e) {
-            (input.anchor, input.caret) = (anchor, caret);
+            (input.anchor, input.caret, input.is_end) = (anchor, caret, false);
             self.show_caret(e, false);
         }
     }
@@ -495,12 +791,14 @@ impl Window {
         if self.read_input(e) {
             self.tree.set_text(e, self.out.as_str());
         }
-        if let Some(input) = self.tree.input_mut(e) {
-            input.composition = None;
-        }
+        let Some(input) = self.tree.input_mut(e) else {
+            return false;
+        };
+        input.composition = None;
+        let text = &input.clean(text);
         self.tree.touch_input(e, true);
         let all = 0..self.tree.texts[e as usize].as_str().len();
-        self.edit(e, all, &clean(text), EditKind::Separate);
+        self.edit(e, all, text, EditKind::Separate);
         true
     }
     /// Proposes an edit, and shows what the application makes of it.
@@ -516,11 +814,10 @@ impl Window {
             return;
         };
         let spec = input.spec.clone();
-        let change = TextChange { value };
         in_window(self.id, self.tree.queue_of(e), || {
-            match (&spec.change, &spec.write) {
-                (Some(change_with), _) => change_with(change.clone()),
-                (None, Some(write)) => write(&change.value),
+            match (&spec.propose, &spec.write) {
+                (Some(propose), _) => propose(value.clone()),
+                (None, Some(write)) => write(&value),
                 (None, None) => {}
             }
             run_deferred();
@@ -530,12 +827,16 @@ impl Window {
             let new = Words::new(self.out.as_str());
             let old = std::mem::replace(&mut self.tree.texts[e as usize], new);
             let new = self.out.as_str();
-            let is_accepted = new == change.value;
+            let is_accepted = new == value;
             let caret = match is_accepted {
                 true => caret,
-                false => moved(&change.value, new, caret),
+                false => moved(&value, new, caret),
             };
             if let Some(input) = self.tree.input_mut(e) {
+                #[cfg(debug_assertions)]
+                {
+                    input.refused = u8::MAX;
+                }
                 if !is_accepted && matches!(kind, EditKind::Undo | EditKind::Redo) {
                     // The application made another text of it, so no other step fits.
                     input.history = None;
@@ -550,11 +851,32 @@ impl Window {
         } else {
             // Nothing was accepted, so the caret stays too.
             self.show_caret(e, false);
+            #[cfg(debug_assertions)]
+            self.check_refusal(e, spec.propose.is_some());
         }
         self.run_requests();
     }
-    /// Does what a key does in an input. Returns whether it does something. Up and Down only move
-    /// the caret after the elements around the input did not want them, which is `late`.
+    /// Warns about an `on_propose` that seems to wait for a change instead of making it.
+    #[cfg(debug_assertions)]
+    fn check_refusal(&mut self, e: u32, has_function: bool) {
+        let Some(extra) = self.tree.extra_mut(e).filter(|_| has_function) else {
+            return;
+        };
+        let site = extra.binds.first().map(|bind| bind.site);
+        if let (Some(input), Some(site)) = (extra.input.as_mut(), site) {
+            input.refused = input.refused.saturating_add(1);
+            if input.refused == 3 {
+                crate::record::report(
+                    site,
+                    "`on_propose` of this input got three texts and set none, so the input does not \
+                     accept letters. It runs instead of a change: set the value there. To react \
+                     after a change, use `cx.on_change`. If this is on purpose, ignore it",
+                );
+            }
+        }
+    }
+    /// Does what a key does in an input. Returns whether it does something. In one line, Up and Down
+    /// only move the caret after the elements around the input did not want them, which is `late`.
     pub(crate) fn input_key(&mut self, event: KeyEvent, late: bool) -> bool {
         let KeyEvent { key, modifiers, .. } = event;
         let Some(e) = self.current_input() else {
@@ -568,49 +890,121 @@ impl Window {
             return true;
         }
         let (caret, anchor, selection) = (input.caret, input.anchor, input.selection());
+        let (is_area, is_password) = (input.spec.area.is_some(), input.spec.is_password);
         let words = self.tree.texts[e as usize].clone();
         let text = words.as_str();
-        let to_end = crate::focus::has_mac_keys() && modifiers.command();
+        // Until the next frame, the places can be those of another text.
+        let lines = (!input.stale).then_some(&input.lines);
+        let own = |p: Position| Position {
+            at: input.to_own(text, p.at),
+            ..p
+        };
+        let of = |at| Position { at, is_end: false };
+        let here = input.position(text);
+        let mac = crate::focus::has_mac_keys();
+        let to_end = mac && modifiers.command();
+        let by_word = modifiers.word();
+        // The ends of the line, or of everything in one line.
+        let ends = match (is_area, lines.and_then(|lines| lines.line_ends(here))) {
+            (true, Some(ends)) => ends.map(own),
+            (true, None) => [paragraph_start(text, caret), paragraph_end(text, caret)].map(of),
+            (false, _) => [0, text.len()].map(of),
+        };
+        let beside = |to_left: bool, to: usize| {
+            let next = lines.and_then(|lines| lines.beside(here, to_left));
+            next.map_or(of(to), own)
+        };
+        let mut goal = None;
+        let (first, last) = (of(0), of(text.len()));
         let target = match key {
             Key::Char(c) if modifiers.command() => {
                 return self.shortcut(e, c, modifiers.shift, text, selection);
             }
-            Key::Left | Key::Backspace if to_end => 0,
-            Key::Right | Key::Delete if to_end => text.len(),
-            Key::Left | Key::Backspace if modifiers.word() => word_before(text, caret),
-            Key::Right | Key::Delete if modifiers.word() => word_after(text, caret),
-            Key::Left if caret != anchor && !modifiers.shift => selection.start,
-            Key::Right if caret != anchor && !modifiers.shift => selection.end,
-            Key::Left | Key::Backspace => before(text, caret),
-            Key::Right | Key::Delete => after(text, caret),
-            Key::Home => 0,
-            Key::End => text.len(),
-            Key::Up if late => 0,
-            Key::Down if late => text.len(),
+            Key::Enter if is_area && !input.is_read_only() => {
+                if modifiers.command() || modifiers.control || modifiers.meta {
+                    return false;
+                }
+                self.edit(e, selection, "\n", EditKind::Separate);
+                return true;
+            }
+            Key::Left | Key::Backspace if to_end => ends[0],
+            Key::Right | Key::Delete if to_end => ends[1],
+            // The ends of words would tell something about a password.
+            Key::Left | Key::Backspace if by_word && is_password => first,
+            Key::Right | Key::Delete if by_word && is_password => last,
+            Key::Left | Key::Backspace if by_word => of(word_before(text, caret)),
+            Key::Right | Key::Delete if by_word => of(word_after(text, caret)),
+            Key::Left | Key::Right if caret != anchor && !modifiers.shift => {
+                // The end that is at this side of the screen.
+                let x = |at| lines.and_then(|l| l.place(of(input.to_shown(text, at))));
+                let is_swapped = match (x(selection.start), x(selection.end)) {
+                    (Some(a), Some(b)) => a.line == b.line && a.x > b.x,
+                    _ => false,
+                };
+                match (key == Key::Left) != is_swapped {
+                    true => of(selection.start),
+                    false => of(selection.end),
+                }
+            }
+            Key::Left => beside(true, before(text, caret)),
+            Key::Right => beside(false, after(text, caret)),
+            Key::Backspace => of(before(text, caret)),
+            Key::Delete => of(after(text, caret)),
+            Key::Up | Key::Home if is_area && to_end => first,
+            Key::Down | Key::End if is_area && to_end => last,
+            Key::Home if is_area && !mac && !modifiers.control => ends[0],
+            Key::End if is_area && !mac && !modifiers.control => ends[1],
+            Key::Home => first,
+            Key::End => last,
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown if is_area => {
+                let height = self.tree.style(e).layout.line();
+                let page = (self.tree.room_of(e)[1] / height) as isize - 1;
+                let by = match key {
+                    Key::Up => -1,
+                    Key::Down => 1,
+                    Key::PageUp => -page.max(1),
+                    _ => page.max(1),
+                };
+                let place = lines.and_then(|lines| Some((lines, lines.place(here)?)));
+                let kept = input.goal.filter(|goal| goal.1 == caret);
+                let moved = place.and_then(|(lines, place)| {
+                    let x = kept.map_or(place.x, |goal| goal.0);
+                    goal = Some(x);
+                    let line = place.line as isize + by;
+                    if line < 0 {
+                        return Some(first);
+                    }
+                    if line >= lines.count() as isize {
+                        return Some(last);
+                    }
+                    let line = line as usize;
+                    lines.position(Place { line, x }).map(own)
+                });
+                moved.unwrap_or_else(|| of(paragraphs_away(text, caret, by)))
+            }
+            Key::Up if late => first,
+            Key::Down if late => last,
             _ => return false,
         };
         if matches!(key, Key::Backspace | Key::Delete) {
-            let selection_is_empty = selection.is_empty();
-            let range = match selection_is_empty {
-                true => target.min(caret)..target.max(caret),
-                false => selection,
+            let has_selection = !selection.is_empty();
+            let range = match has_selection {
+                false => target.at.min(caret)..target.at.max(caret),
+                true => selection,
             };
-            let is_step = selection_is_empty
-                && target
-                    == if key == Key::Delete {
-                        after(text, caret)
-                    } else {
-                        before(text, caret)
-                    };
             let kind = match key {
-                _ if !is_step => EditKind::Separate,
+                _ if has_selection || by_word || to_end => EditKind::Separate,
                 Key::Delete => EditKind::Delete,
                 _ => EditKind::Backspace,
             };
             self.edit(e, range, "", kind);
         } else {
-            let anchor = if modifiers.shift { anchor } else { target };
-            self.go_to(e, anchor, target);
+            let anchor = if modifiers.shift { anchor } else { target.at };
+            self.go_to(e, anchor, target.at);
+            if let Some(input) = self.tree.input_mut(e) {
+                input.is_end = target.is_end;
+                input.goal = goal.map(|x| (x, target.at));
+            }
         }
         true
     }
@@ -622,19 +1016,25 @@ impl Window {
         text: &str,
         selection: Range<usize>,
     ) -> bool {
+        let input = self.tree.input(e);
+        let is_password = input.is_some_and(|input| input.spec.is_password);
         match key {
             'a' => self.go_to(e, 0, text.len()),
+            // The key does not go on, or it would copy something else.
+            'c' | 'x' if is_password => {}
             'c' | 'x' => {
                 if !selection.is_empty() {
-                    self.clipboard.write(&text[selection.clone()]);
-                    if key == 'x' {
+                    let has_copy = self.clipboard.write(&text[selection.clone()]);
+                    if key == 'x' && has_copy {
                         self.edit(e, selection, "", EditKind::Separate);
                     }
                 }
             }
             'v' => {
-                if let Some(new) = self.clipboard.read() {
-                    self.edit(e, selection, &clean(&new), EditKind::Separate);
+                let new = self.clipboard.read();
+                if let (Some(new), Some(input)) = (new, self.tree.input(e)) {
+                    let new = input.clean(&new);
+                    self.edit(e, selection, &new, EditKind::Separate);
                 }
             }
             // Without a step, the key goes on to the application.
@@ -671,54 +1071,66 @@ impl Window {
     }
 
     /// The position in the text of an input below a place in the window.
-    fn input_position(&self, e: u32, at: [f32; 2]) -> Option<usize> {
+    fn input_position(&self, e: u32, at: [f32; 2]) -> Option<Position> {
         let extra = self.tree.extra(e)?;
         let input = extra.input.as_deref().filter(|i| i.composition.is_none())?;
-        let space = self
-            .tree
-            .scene
-            .table
-            .spaces
-            .get(extra.content_space as usize)?;
-        let position = input.position((at[0] - space.offset[0]) / space.scale);
+        let spaces = &self.tree.scene.table.spaces;
+        let space = spaces.get(extra.content_space as usize)?;
+        let [x, y] = [0, 1].map(|a| (at[a] - space.offset[a]) / space.scale);
+        let line = match input.spec.area {
+            Some(_) => (y / self.tree.style(e).layout.line()).max(0.) as usize,
+            None => 0,
+        };
+        let line = line.min(input.lines.count().max(1) - 1);
+        let position = input.lines.position(Place { line, x })?;
         let text = self.tree.texts[e as usize].as_str();
-        // The places can be those of a longer text until the next frame.
-        Some(text.floor_char_boundary(position))
+        Some(Position {
+            at: input.to_own(text, position.at),
+            ..position
+        })
     }
     pub(crate) fn press_input(&mut self, e: u32, position: [f32; 2]) {
         let Some(at) = self.input_position(e, position) else {
             return;
         };
-        let last = &self.press;
-        let near = (0..2).all(|a| (last.position[a] - position[a]).abs() < 4.);
-        let since = self.time.saturating_sub(last.time);
-        // Without a clock, no two presses belong together.
-        let again = near && !since.is_zero() && since < DOUBLE_CLICK;
-        let count = if again { last.count + 1 } else { 1 };
-        self.press = Press {
-            time: self.time,
-            position,
-            count,
-        };
+        let count = self.press.add(position, self.time);
         let text = self.tree.texts[e as usize].as_str();
-        let range = match count {
-            1 => at..at,
-            2 => word_around(text, at),
-            _ => 0..text.len(),
+        let input = self.tree.input(e).expect("it has a position");
+        let range = match input.spec.is_password && count > 1 {
+            true => 0..text.len(),
+            false => unit_around(text, at.at, count),
         };
+        self.press.range = range.clone();
+        let anchor = input.anchor;
+        self.pointer.selecting = Some((e, self.tree.heads[e as usize].birth));
         if count == 1 {
-            self.pointer.selecting = Some((e, self.tree.heads[e as usize].birth));
+            let anchor = if self.modifiers.shift { anchor } else { at.at };
+            self.press.range = anchor..anchor;
+            self.go_to(e, anchor, at.at);
+            if let Some(input) = self.tree.input_mut(e) {
+                input.is_end = at.is_end;
+            }
+        } else {
+            self.go_to(e, range.start, range.end);
         }
-        self.go_to(e, range.start, range.end);
     }
     pub(crate) fn drag_selection(&mut self, position: [f32; 2]) {
         if let Some((e, birth)) = self.pointer.selecting
             && self.tree.is_live(e, birth)
             && let Some(at) = self.input_position(e, position)
             && let Some(input) = self.tree.input(e)
-            && input.caret != at
         {
-            self.go_to(e, input.anchor, at);
+            let text = self.tree.texts[e as usize].as_str();
+            let (anchor, caret) = match input.spec.is_password && self.press.count > 1 {
+                true => (0, text.len()),
+                false => self.press.extend(text, at.at),
+            };
+            if (input.anchor, input.caret, input.is_end) != (anchor, caret, at.is_end) {
+                self.go_to(e, anchor, caret);
+                if let Some(input) = self.tree.input_mut(e) {
+                    input.is_end = at.is_end && caret == at.at;
+                }
+            }
         }
     }
     #[cfg(test)]

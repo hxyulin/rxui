@@ -287,7 +287,7 @@ impl Window {
         };
         let mut extra = Vec::new();
         if kind == Kind::Input {
-            extra.extend(self.text_run(e, &mut node, birth));
+            extra.extend(self.text_runs(e, &mut node, birth));
         }
         for item in &facts.items.all {
             let id = id(Mark::Item, birth, item.key);
@@ -706,10 +706,10 @@ impl Window {
     }
 }
 
-/// An ID that belongs to one text of one element.
-pub(super) fn text_id(birth: u32, text: &str) -> NodeId {
+/// An ID that belongs to one paragraph of one element and to its text.
+pub(super) fn text_id(birth: u32, index: usize, text: &str) -> NodeId {
     let mut hasher = DefaultHasher::new();
-    (birth, text).hash(&mut hasher);
+    (birth, index, text).hash(&mut hasher);
     NodeId((Mark::Text as u64) << 61 | hasher.finish() >> 3)
 }
 /// A node that nobody has seen yet.

@@ -52,7 +52,10 @@ impl Keyboard {
     }
     pub fn event(&mut self, window: &mut Window, event: &WindowEvent) {
         match event {
-            WindowEvent::ModifiersChanged(new) => self.held = modifiers(new.state()),
+            WindowEvent::ModifiersChanged(new) => {
+                self.held = modifiers(new.state());
+                window.set_modifiers(self.held);
+            }
             // X11 makes up events for keys that are down when the focus changes.
             WindowEvent::KeyboardInput {
                 event,
@@ -154,7 +157,7 @@ impl Keyboard {
             // It starts again below.
             native.set_ime_allowed(false);
         }
-        let caret = window.caret_rect();
+        let caret = (window.caret_rect()).filter(|_| window.takes_composition());
         if caret == self.caret {
             return is_over;
         }

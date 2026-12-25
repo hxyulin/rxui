@@ -3,7 +3,7 @@ use crate::{
     access::RowFact,
     canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
-    edit::{InputSpec, TextChange},
+    edit::{AreaSpec, InputSpec},
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
@@ -146,6 +146,8 @@ pub mod kinds {
         Button,
         /// A text that can be edited.
         Input,
+        /// A text with several lines that can be edited.
+        TextArea,
         /// A scroll area.
         Scroll,
         /// An area whose size decides the content, or a list.
@@ -319,7 +321,7 @@ impl<'a, V: 'static> Ui<'a, V> {
             Setting::Text
         })
     }
-    /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_change`] can change
+    /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_propose`] can change
     /// it.
     #[track_caller]
     pub fn text_input_with(
@@ -356,11 +358,26 @@ impl<'a, V: 'static> Ui<'a, V> {
         group.node().key = Some(key);
         group
     }
-    /// A text in one line that can be edited. Without [`Element::on_change`], it writes the
+    /// A text in one line that can be edited. Without [`Element::on_propose`], it writes the
     /// value that it shows.
     #[track_caller]
     pub fn text_input(&mut self, text: impl InputText) -> Element<'_, Self, kinds::Input> {
         let (text, spec) = text.source();
+        add_text(self, Kind::Input, text);
+        self.rec.last().input = Some(Box::new(spec));
+        self.element()
+    }
+    /// A text in several lines that can be edited, like [`Self::text_input`]. Long lines wrap.
+    ///
+    /// It grows with its text, see [`Element::max_lines`]. Enter breaks the line, and Tab goes to the
+    /// next element. The text is one `String` that each edit copies, which suits up to about 1 MB.
+    #[track_caller]
+    pub fn text_area(&mut self, text: impl InputText) -> Element<'_, Self, kinds::TextArea> {
+        let (text, mut spec) = text.source();
+        spec.area = Some(AreaSpec {
+            lines: [3, u32::MAX],
+            submits_with_enter: false,
+        });
         add_text(self, Kind::Input, text);
         self.rec.last().input = Some(Box::new(spec));
         self.element()
@@ -986,31 +1003,37 @@ macro_rules! text_methods {
         }
     )*};
 }
-text_methods!(Label Button Input);
+text_methods!(Label Button Input TextArea);
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
     /// The view or the control that listeners get.
     pub(crate) fn view(&self) -> &Entity<V> {
         self.ui.entity
     }
 }
-impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
+macro_rules! input_methods {
+    ($($kind:ident)*) => {$(
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {
     fn spec(&mut self) -> &mut InputSpec {
         let spec = self.node().input.as_mut();
         spec.expect("an input has its functions")
     }
-    /// Gets each edit instead of the value. Directly afterwards, the input shows its value, so
-    /// the listener decides what the edit becomes.
-    pub fn on_change(mut self, f: impl Fn(&mut V, TextChange, &mut Cx<'_, V>) + 'static) -> Self {
+    /// Gets the text that the user wants, instead of the value. The application decides what becomes
+    /// of it: directly afterwards, the input shows its value.
+    ///
+    /// Without setting the value there, the input accepts no letter. To react after a change, use
+    /// [`Cx::on_change`] with the value.
+    pub fn on_propose(mut self, f: impl Fn(&mut V, String, &mut Cx<'_, V>) + 'static) -> Self {
         let entity = self.ui.entity.clone();
-        self.spec().change = Some(Rc::new(move |change| {
-            entity.update_for(None, |view, cx| f(view, change, cx));
+        self.spec().propose = Some(Rc::new(move |text| {
+            entity.update_for(None, |view, cx| f(view, text, cx));
         }));
         self
     }
     /// Runs `f` for Enter. The key then goes nowhere else.
     ///
-    /// Without this, Enter goes to the elements around the input, and to the default button of a
-    /// dialog.
+    /// Without this, Enter goes to the elements around an input in one line, and to the default button
+    /// of a dialog. In a text area, Command (Control on other systems) and Enter submit, see
+    /// [`Element::submit_with_enter`].
     #[track_caller]
     pub fn on_submit(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
         let entity = self.ui.entity.clone();
@@ -1023,6 +1046,42 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
     /// A text that is visible while the input is empty.
     pub fn placeholder(mut self, text: &str) -> Self {
         text.clone_into(&mut self.spec().placeholder);
+        self
+    }
+}
+    )*};
+}
+input_methods!(Input TextArea);
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
+    /// Shows a dot for each character. Nobody can copy the text, input methods do not work, and
+    /// assistive technology gets the dots.
+    pub fn password(mut self) -> Self {
+        self.spec().is_password = true;
+        self
+    }
+}
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::TextArea> {
+    fn area(&mut self) -> &mut AreaSpec {
+        self.spec()
+            .area
+            .as_mut()
+            .expect("a text area has its lines")
+    }
+    /// It is at least this high. Without it, this is 3.
+    pub fn min_lines(mut self, lines: u32) -> Self {
+        self.area().lines[0] = lines;
+        self
+    }
+    /// With more lines, the text scrolls. Without this, the area is as high as its text, and writes
+    /// all of it into the scene. A long text should have it, or a height.
+    pub fn max_lines(mut self, lines: u32) -> Self {
+        self.area().lines[1] = lines;
+        self
+    }
+    /// Enter submits, as in a chat, and Shift with Enter breaks the line. It needs
+    /// [`Self::on_submit`].
+    pub fn submit_with_enter(mut self) -> Self {
+        self.area().submits_with_enter = true;
         self
     }
 }
@@ -1265,7 +1324,7 @@ macro_rules! text_bindings {
         bind_line_height f32, Number LineHeight;
     })*};
 }
-text_bindings!(Label Button Input);
+text_bindings!(Label Button Input TextArea);
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].
     #[track_caller]

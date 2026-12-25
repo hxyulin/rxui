@@ -62,6 +62,10 @@ pub enum Role {
     /// How far something is.
     Progress,
     TextInput,
+    /// An input with several lines.
+    TextArea,
+    /// An input that shows dots.
+    PasswordInput,
     /// A text input with a popup.
     ComboBox,
     ScrollArea,
@@ -363,6 +367,7 @@ impl Placed for kinds::Block {}
 impl Placed for kinds::Label {}
 impl Placed for kinds::Button {}
 impl Placed for kinds::Input {}
+impl Placed for kinds::TextArea {}
 impl Placed for kinds::Scroll {}
 impl Placed for kinds::Area {}
 impl Placed for kinds::Popup {}

@@ -26,8 +26,19 @@ thread_local! {
 ///
 /// After that, the function for the end does not run. A future is dropped before its next step.
 /// Blocking work that runs already goes on, and its result is dropped.
+///
+/// A task belongs to the thread of its entity:
+///
+/// ```compile_fail
+/// fn send(_: impl Send) {}
+/// fn cancel_elsewhere(task: rxui_slice::Task) {
+///     send(task);
+/// }
+/// ```
 #[must_use = "dropping it cancels it"]
-pub struct Task(Work);
+pub struct Task(Work, OfThread);
+/// The timer or the job is known only to the thread that started it.
+type OfThread = std::marker::PhantomData<Rc<()>>;
 enum Work {
     Timer(Key),
     /// See [`crate::tasks`].
@@ -40,7 +51,7 @@ impl fmt::Debug for Task {
 }
 impl Task {
     pub(crate) fn job(id: u32) -> Self {
-        Self(Work::Job(id))
+        Self(Work::Job(id), OfThread::default())
     }
     /// Lets it go on until its entity ends.
     pub fn detach(self) {
@@ -85,7 +96,7 @@ pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     // Any code of a page can call this, and no event loop looks afterwards.
     #[cfg(target_arch = "wasm32")]
     crate::value::wake();
-    (Task(Work::Timer(key)), End(key))
+    (Task(Work::Timer(key), OfThread::default()), End(key))
 }
 /// Moves the clock. It never goes back.
 pub(crate) fn set_now(now: Duration) {

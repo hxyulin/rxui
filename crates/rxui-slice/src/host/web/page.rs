@@ -292,10 +292,13 @@ impl Clipboard for PageClipboard {
             _ => None,
         }
     }
-    fn write(&mut self, text: &str) {
-        if let Transfer::Out(out) = &mut *self.0.borrow_mut() {
-            *out = Some(text.to_owned());
-        }
+    fn write(&mut self, text: &str) -> bool {
+        // A page can only write while the browser asks for it.
+        let Transfer::Out(out) = &mut *self.0.borrow_mut() else {
+            return false;
+        };
+        *out = Some(text.to_owned());
+        true
     }
 }
 

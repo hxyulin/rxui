@@ -1,7 +1,7 @@
 //! Undo and redo of inputs.
 use super::{keys::shift, layout::Random};
 use crate::{
-    Entity, Key, KeyEvent, Modifiers, TestUi, TextChange, Ui, Value, View, edit::OwnClipboard,
+    Entity, Key, KeyEvent, Modifiers, TestUi, Ui, Value, View, edit::OwnClipboard,
     history::EditKind,
 };
 
@@ -32,7 +32,7 @@ impl View for Field {
             .show(|ui| {
                 let input = ui.text_input(&self.text);
                 if self.is_strict {
-                    input.on_change(|this, TextChange { value, .. }, _| {
+                    input.on_propose(|this, value, _| {
                         if !value.contains(char::is_numeric) {
                             this.text.set(value.to_lowercase());
                         }
@@ -243,4 +243,52 @@ fn modifiers_of_other_commands_do_nothing() {
     };
     t.window().key_pressed(event);
     assert_eq!(text(&t), "a");
+}
+/// Two inputs with one value, and a program that writes it.
+#[test]
+fn undo_never_writes_over_the_work_of_another_input() {
+    struct Twins(Value<String>);
+    impl View for Twins {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text_input(&self.0).key(1);
+            ui.text_input(&self.0).key(2);
+        }
+    }
+    let value = Value::new(String::new());
+    let mut t = TestUi::new(Twins(value.clone()), [400., 300.]);
+    let mut other = TestUi::new(Twins(value.clone()), [400., 300.]);
+    t.click(crate::Find::key(1));
+    t.write("first");
+    t.click(crate::Find::key(2));
+    t.write(" second");
+    t.click(crate::Find::key(1));
+    assert!(!t.window().key_pressed(undo()));
+    assert_eq!(value.get(), "first second");
+    // The key comes before a frame has shown what the program or another window wrote.
+    t.write("!");
+    other.click(crate::Find::key(1));
+    other.window().text_committed("?");
+    let expected = value.get();
+    assert!(!t.window().key_pressed(undo()));
+    assert!(!t.window().key_pressed(redo()));
+    assert_eq!(value.get(), expected);
+}
+#[test]
+fn cut_deletes_only_what_the_clipboard_took() {
+    struct Full(bool);
+    impl crate::Clipboard for Full {
+        fn read(&mut self) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _: &str) -> bool {
+            self.0
+        }
+    }
+    let mut t = field(Field::new("important"));
+    for is_accepted in [false, true] {
+        t.window().set_clipboard(Full(is_accepted));
+        t.key(Key::Char('a').with_command());
+        t.key(Key::Char('x').with_command());
+        assert_eq!(text(&t), if is_accepted { "" } else { "important" });
+    }
 }

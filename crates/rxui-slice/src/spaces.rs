@@ -583,7 +583,17 @@ impl Tree {
             Kind::Input => {
                 let layout = &self.style(e).layout;
                 let scroll = self.input(e).map_or(0., |i| i.scroll);
-                let top = (size[1] - layout.line()) / 2.;
+                let is_area = self.input(e).is_some_and(|i| i.spec.area.is_some());
+                let (scroll, top) = match is_area {
+                    true => (0., layout.padding[1] - scroll),
+                    false => (scroll, (size[1] - layout.line()) / 2.),
+                };
+                // Lines of an area scroll below its edges.
+                let [low, high] = match is_area {
+                    true => [layout.padding[1], size[1] - layout.padding[3]]
+                        .map(|y| base.offset[1] + (at[1] + y) * base.scale),
+                    false => [clip[1], clip[3]],
+                };
                 // The caret can be directly at the edge.
                 let left = (layout.padding[0] - 2.).max(0.);
                 let right = size[0] - (layout.padding[2] - 2.).max(0.);
@@ -593,9 +603,9 @@ impl Tree {
                     offset: self.snap(shift([layout.padding[0] - scroll, top])),
                     clip: [
                         clip[0].max(from),
-                        clip[1],
+                        clip[1].max(low),
                         clip[2].min(to).max(clip[0].max(from)),
-                        clip[3],
+                        clip[3].min(high).max(clip[1].max(low)),
                     ],
                     ..base
                 };

@@ -249,7 +249,11 @@ impl Window {
             Kind::Label => Role::Label,
             Kind::Button => Role::Button,
             Kind::Input if self.has_open_popup(e).is_some() => Role::ComboBox,
-            Kind::Input => Role::TextInput,
+            Kind::Input => match self.tree.input(e).map(|input| &input.spec) {
+                Some(spec) if spec.is_password => Role::PasswordInput,
+                Some(spec) if spec.area.is_some() => Role::TextArea,
+                _ => Role::TextInput,
+            },
             Kind::Scroll => Role::ScrollArea,
             Kind::List if is_selectable(e) => Role::ListBox,
             Kind::List => Role::List,

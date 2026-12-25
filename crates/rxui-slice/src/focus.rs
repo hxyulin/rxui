@@ -444,6 +444,7 @@ impl Window {
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
         self.dismiss_tooltip();
+        self.modifiers = event.modifiers;
         let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         let focused = self.focused().filter(|e| !self.tree.is_disabled(*e));
@@ -496,7 +497,7 @@ impl Window {
             {
                 On::Click
             }
-            (Kind::Input, Key::Enter) if is_plain && self.submits(e) => On::Submit,
+            (Kind::Input, Key::Enter) if self.submits(e, event.modifiers) => On::Submit,
             (Kind::Input, _) => return self.input_key(event, false),
             _ => return false,
         };
@@ -507,8 +508,22 @@ impl Window {
         }
         true
     }
-    /// Whether an input wants Enter now.
-    fn submits(&self, e: u32) -> bool {
+    /// Tells which keys are held, without a key event. A press with Shift then selects.
+    pub fn set_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+    }
+    /// Whether Enter submits an input now.
+    fn submits(&self, e: u32, held: Modifiers) -> bool {
+        let area = self.tree.input(e).and_then(|input| input.spec.area);
+        let is_plain = held == Modifiers::default();
+        let is_command = held == Key::Enter.with_command().modifiers;
+        let fits = match area {
+            Some(area) => is_command || is_plain && area.submits_with_enter,
+            None => is_plain,
+        };
+        if !fits {
+            return false;
+        }
         let listens = |x: &crate::tree::Extra| x.listeners.iter().any(|l| l.on == On::Submit);
         self.tree.extra(e).is_some_and(listens)
             && self

@@ -234,6 +234,8 @@ pub(crate) struct Pointer {
     /// Buttons that are down, and the elements that got their press.
     pub held: Vec<(PointerButton, Vec<Named>)>,
     pub captured: Option<Named>,
+    /// The button whose release ends the capture. None if none was down, and then any does.
+    captured_by: Option<PointerButton>,
     /// Where the last button was pressed.
     pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
@@ -528,7 +530,13 @@ impl Window {
                 return;
             }
             if event.captured.take() {
+                let of_event = match &event.data {
+                    Data::Pointer(event) => event.get().button,
+                    _ => None,
+                };
+                let held = self.pointer.held.first().map(|held| held.0);
                 self.pointer.captured = Some(e);
+                self.pointer.captured_by = of_event.or(held);
             }
         }
     }
@@ -636,11 +644,11 @@ impl Window {
             None => EventState::new(data),
         };
         self.dispatch(&path, On::Up, &state);
-        self.pointer.captured = None;
-        self.pointer.selecting = None;
+        self.release_capture(button);
         if button != PointerButton::Primary {
             return;
         }
+        self.pointer.selecting = None;
         let pressed = std::mem::take(&mut self.pointer.pressed);
         for &e in &pressed {
             self.tree.set_flag(e, flag::PRESSED, false);
@@ -652,6 +660,14 @@ impl Window {
             let event = EventState::new(Data::Pointer(Cell::new(event)));
             self.dispatch(&pressed[at..], On::Click, &event);
         }
+    }
+    /// Ends a capture that belongs to a button, and returns its element.
+    fn release_capture(&mut self, button: PointerButton) -> Option<Named> {
+        if self.pointer.captured_by.is_some_and(|by| by != button) {
+            return None;
+        }
+        self.pointer.captured_by = None;
+        self.pointer.captured.take()
     }
     /// Whether an element captured the pointer. A finger then does not scroll.
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -666,8 +682,10 @@ impl Window {
                 self.tree.set_flag(e, flag::PRESSED, false);
             }
         }
-        self.pointer.selecting = None;
-        let captured = self.pointer.captured.take();
+        if button == PointerButton::Primary {
+            self.pointer.selecting = None;
+        }
+        let captured = self.release_capture(button);
         let held = &mut self.pointer.held;
         let Some(at) = held.iter().position(|held| held.0 == button) else {
             return;
@@ -703,8 +721,10 @@ impl Window {
         }
         path.iter().any(|&(e, birth)| {
             self.tree.is_live(e, birth)
-                && self.tree.heads[e as usize].kind.scrolls()
-                && self.tree.scroll_by(e, delta)
+                && match self.tree.heads[e as usize].kind {
+                    Kind::Input => self.tree.scroll_input(e, delta[1]),
+                    kind => kind.scrolls() && self.tree.scroll_by(e, delta),
+                }
         })
     }
 }

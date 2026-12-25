@@ -2,9 +2,9 @@
 use crate::{
     canvas::Canvas,
     each::{Each, Part, PartBind, Pulled, Record, Template},
-    edit::{Clipboard, Input, OwnClipboard, Press},
+    edit::{Clipboard, Input, InputSpec, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
-    focus::KeyCode,
+    focus::{KeyCode, Modifiers},
     follow::{self, ACCESS, CONDITION, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
@@ -85,6 +85,8 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    /// Keys that are held.
+    pub(crate) modifiers: Modifiers,
     pub(crate) tooltip: Tooltip,
     /// The list and the row that assistive technology used last. The row stays.
     pub(crate) kept_row: Option<(Named, RowId)>,
@@ -162,6 +164,7 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            modifiers: Modifiers::default(),
             tooltip: Tooltip::default(),
             kept_row: None,
             #[cfg(feature = "accessibility")]
@@ -701,7 +704,12 @@ impl Window {
         }
         self.set_references(e, node.references);
         if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
+            let shape = |spec: &InputSpec| (spec.area.map(|area| area.lines), spec.is_password);
+            let is_same = shape(&input.spec) == shape(&spec);
             input.spec = *spec;
+            if !is_same {
+                self.tree.touch_input(e, true);
+            }
         }
     }
 

@@ -573,7 +573,7 @@ impl IntoText for fmt::Arguments<'_> {
         }
     }
 }
-/// The text of an input: a [`Value`] that it writes, or a text that only `on_change` changes.
+/// The text of an input: a [`Value`] that it writes, or a text that only `on_propose` changes.
 pub trait InputText {
     #[doc(hidden)]
     fn source(self) -> (TextSource, InputSpec);
