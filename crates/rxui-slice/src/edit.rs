@@ -350,8 +350,7 @@ impl Window {
     /// An input method shows a text that is not final, with the caret at a byte of it. An
     /// empty text ends that. Returns whether an input shows it.
     pub fn composition_changed(&mut self, text: &str, caret: usize) -> bool {
-        self.check_focus();
-        let Some(e) = self.focused() else {
+        let Some(e) = self.current_input() else {
             return false;
         };
         let Some(input) = self.tree.input_mut(e) else {
@@ -395,11 +394,11 @@ impl Window {
         });
         read.is_some() && self.tree.texts[e as usize].as_str() != self.out.as_str()
     }
-    /// The input with the focus, with what the application or another window wrote since the
+    /// The input with the focus, unless it is disabled, with what the application or another window wrote since the
     /// last frame.
     fn current_input(&mut self) -> Option<u32> {
         self.check_focus();
-        let e = self.focused()?;
+        let e = self.focused().filter(|e| !self.tree.is_disabled(*e))?;
         self.tree.input(e)?;
         if self.read_input(e) {
             self.tree.set_text(e, self.out.as_str());

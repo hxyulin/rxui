@@ -684,10 +684,11 @@ impl Tree {
             let (a, b) = (&before.look, &style.look);
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.update_spaces_of(e);
-            } else if (a.opacity, a.translate) != (b.opacity, b.translate) {
+            } else if (a.shown_opacity(), a.translate) != (b.shown_opacity(), b.translate) {
                 self.scene.spaces_changed = true;
                 let same = crate::style::Look {
                     opacity: a.opacity,
+                    disabled: a.disabled,
                     translate: a.translate,
                     ..*b
                 };

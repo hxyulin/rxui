@@ -78,8 +78,12 @@ impl From<Key> for KeyEvent {
 }
 
 impl Tree {
-    /// Whether an element can get the focus.
+    /// Whether the user can give the focus to an element now.
     pub(crate) fn is_focusable(&self, e: u32) -> bool {
+        self.takes_focus(e) && !self.is_disabled(e)
+    }
+    /// Whether an element can get the focus while it is not disabled.
+    pub(crate) fn takes_focus(&self, e: u32) -> bool {
         match self.style(e).look.focusable {
             0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
             1 => true,
@@ -270,6 +274,7 @@ impl Window {
             && self.tree.heads[e as usize].kind == Kind::Button
             && matches!(key, Key::Enter | Key::Char(' '))
             && modifiers == Modifiers::default()
+            && !self.tree.is_disabled(e)
         {
             let path = self.focus.clone();
             self.dispatch(&path, On::Click, &EventState::new(Data::None));

@@ -586,6 +586,17 @@ impl<U: Surface, K> Element<'_, U, K> {
         set(self.ui, value.prop(), Setting::Translate);
         self
     }
+    /// Whether the element and its content get no input. They look paler, and a click on them does
+    /// not reach the elements around them either.
+    ///
+    /// The keyboard focus stays if it is there already, so an input that is disabled during a
+    /// request can go on afterwards. Until then, keys go to the elements around it.
+    #[track_caller]
+    pub fn disabled(mut self, value: impl Property<bool>) -> Self {
+        self.node().style.look.grouped = 1;
+        set(self.ui, value.prop(), Setting::Disabled);
+        self
+    }
     /// Lets `reference` name this element.
     pub fn reference(mut self, reference: &ElementRef) -> Self {
         self.node().reference = Some(reference.clone());
@@ -838,6 +849,14 @@ listeners! {
 }
 /// Bindings of a row.
 impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
+    /// Whether the element gets no input, for each row. See [`Self::disabled`].
+    #[track_caller]
+    pub fn bind_disabled(mut self, f: impl Fn(&V, &Row<T>) -> bool + 'static) -> Self {
+        self.node().style.look.grouped = 1;
+        self.ui
+            .bind_row(RowBind::Bool(Box::new(f), Setting::Disabled), Site::here());
+        self
+    }
     /// The width for each row.
     #[track_caller]
     pub fn bind_width(self, f: impl Fn(&V, &Row<T>) -> f32 + 'static) -> Self {
