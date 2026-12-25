@@ -1,9 +1,9 @@
 //! Shapes that an application draws itself.
 use crate::{
-    scene::{Instance, Kind, Paint},
+    scene::{Color, Instance, Kind},
     series::Series,
     style::Align,
-    text::{Fit, FontFamily, Glyph, TextEngine, TextStyle},
+    text::{Fit, FontFamily, FontStyle, Glyph, TextEngine},
     theme::Theme,
     value::Value,
 };
@@ -19,20 +19,16 @@ type Point = [f32; 2];
 /// Writes the shapes of a canvas.
 pub(crate) type Draw = Rc<dyn Fn(&mut Canvas)>;
 
-/// The most points of a [`Canvas::polygon`] or [`Canvas::polyline`]. Each pixel near the shape
-/// looks at all of them.
-pub const MOST_POINTS: usize = 256;
-
 /// How a line looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
     width: f32,
-    color: Paint,
+    color: Color,
     flat: bool,
 }
 impl Stroke {
     /// A line with round ends. One that is thinner than a pixel gets paler.
-    pub const fn new(width: f32, color: Paint) -> Self {
+    pub const fn new(width: f32, color: Color) -> Self {
         Self {
             width,
             color,
@@ -45,24 +41,24 @@ impl Stroke {
         Self { flat: true, ..self }
     }
     fn is_shown(&self) -> bool {
-        self.width > 0. && self.width.is_finite() && self.color != Paint::NONE
+        self.width > 0. && self.width.is_finite() && self.color != Color::NONE
     }
 }
 
 /// How a text on a canvas looks, and where it is next to its point.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lettering {
+pub struct TextStyle {
     size: f32,
-    color: Paint,
+    color: Color,
     weight: u16,
     tabular: bool,
     family: FontFamily,
     italic: bool,
     align: [Align; 2],
 }
-impl Lettering {
+impl TextStyle {
     /// A text on the right of its point and below it.
-    pub const fn new(size: f32, color: Paint) -> Self {
+    pub const fn new(size: f32, color: Color) -> Self {
         Self {
             size,
             color,
@@ -82,7 +78,7 @@ impl Lettering {
         }
     }
     /// Weight of the font, such as 400 or 700.
-    pub const fn weight(self, weight: u16) -> Self {
+    pub const fn font_weight(self, weight: u16) -> Self {
         Self { weight, ..self }
     }
     /// Another font.
@@ -121,9 +117,9 @@ impl Transform {
         offset: [0.; 2],
     };
     /// Moves to the right and down.
-    pub const fn offset(x: f32, y: f32) -> Self {
+    pub const fn offset(offset: [f32; 2]) -> Self {
         Self {
-            offset: [x, y],
+            offset,
             ..Self::NONE
         }
     }
@@ -210,7 +206,7 @@ impl Plot {
     ///
     /// With the CPU backend, a line that moves has to be drawn again as a whole, and a sample
     /// that is added changes only a few columns of pixels. So this saves most of the work.
-    pub fn jump(self, samples: u32) -> Self {
+    pub fn scroll_step(self, samples: u32) -> Self {
         let jump = samples.max(1);
         Self { jump, ..self }
     }
@@ -246,7 +242,7 @@ impl Plot {
         let (origin, known) = (series.origin(), series.known());
         let jump = u64::from(self.jump);
         // Places without a sample at the left.
-        let missing = series.size() as u64 - (known.end - known.start);
+        let missing = series.capacity() as u64 - (known.end - known.start);
         if self.from_right && missing > 0 {
             return origin as f64 - (missing / jump * jump) as f64;
         }
@@ -276,7 +272,7 @@ impl Plot {
                 let step = f64::from(w) / (samples.end - samples.start);
                 ((samples.start.floor() - samples.start) * step, step)
             }
-            None => (0., f64::from(w) / (series.size() - 1) as f64),
+            None => (0., f64::from(w) / (series.capacity() - 1) as f64),
         };
         [left as f32, step as f32, high, h / (high - low)]
     }
@@ -293,7 +289,7 @@ enum Shape {
     Text {
         at: Point,
         text: Range<u32>,
-        style: Lettering,
+        style: TextStyle,
     },
     Series {
         series: Series,
@@ -358,6 +354,9 @@ fn around(points: impl IntoIterator<Item = Point>, more: f32) -> [f32; 4] {
     ]
 }
 impl Canvas {
+    /// The most points of a [`Self::polyline`] or a polygon. Each pixel near the shape looks at all of
+    /// them.
+    pub const MAX_POINTS: usize = 256;
     pub(crate) fn new(size: [f32; 2], theme: Value<Theme>) -> Self {
         Self {
             size,
@@ -394,10 +393,10 @@ impl Canvas {
     ///
     /// Without a transform, it is as sharp as a block if its edges are on whole pixels. After a
     /// rotation, its corners are square.
-    pub fn rect(&mut self, [x, y, w, h]: [f32; 4], radius: f32, color: Paint) {
+    pub fn fill_rect(&mut self, [x, y, w, h]: [f32; 4], radius: f32, color: Color) {
         if self.transform.turn[1] != 0. {
             let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-            return self.polygon(&corners, color, None);
+            return self.fill_polygon(&corners, color);
         }
         let scale = self.transform.size();
         let [left, top] = self.transform.apply([x, y]);
@@ -411,17 +410,47 @@ impl Canvas {
             },
         );
     }
+    /// Draws the outline of a rectangle: left, top, width and height. Its line is half inside and half
+    /// outside. A radius makes round corners. After a rotation, they are round only by the line.
+    pub fn rect(&mut self, [x, y, w, h]: [f32; 4], radius: f32, stroke: Stroke) {
+        if !stroke.is_shown() {
+            return;
+        }
+        if self.transform.turn[1] != 0. {
+            let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+            return self.polygon(&corners, stroke);
+        }
+        let scale = self.transform.size();
+        let more = stroke.width / 2.;
+        let [left, top] = self.transform.apply([x - more, y - more]);
+        let radius = if radius > 0. { radius + more } else { 0. };
+        self.add(
+            Kind::Box,
+            Instance {
+                rect: [
+                    left,
+                    top,
+                    (w + stroke.width) * scale,
+                    (h + stroke.width) * scale,
+                ],
+                shape: [radius * scale; 4],
+                border_color: stroke.color,
+                border: stroke.width * scale,
+                ..Instance::default()
+            },
+        );
+    }
     /// Draws a filled circle.
-    pub fn disk(&mut self, center: Point, radius: f32, color: Paint) {
-        self.round(center, radius, color, Stroke::new(0., Paint::NONE));
+    pub fn fill_circle(&mut self, center: Point, radius: f32, color: Color) {
+        self.round(center, radius, color, Stroke::new(0., Color::NONE));
     }
     /// Draws a circle. Its line is half inside and half outside of the radius.
     pub fn circle(&mut self, center: Point, radius: f32, stroke: Stroke) {
         if stroke.is_shown() {
-            self.round(center, radius + stroke.width / 2., Paint::NONE, stroke);
+            self.round(center, radius + stroke.width / 2., Color::NONE, stroke);
         }
     }
-    fn round(&mut self, center: Point, radius: f32, color: Paint, stroke: Stroke) {
+    fn round(&mut self, center: Point, radius: f32, color: Color, stroke: Stroke) {
         let scale = self.transform.size();
         let ([x, y], radius) = (self.transform.apply(center), radius * scale);
         self.add(
@@ -488,28 +517,35 @@ impl Canvas {
     /// Draws a line through points, with round joins. It is even at the joins, also in a color
     /// with alpha.
     ///
-    /// Of more than [`MOST_POINTS`] points, it draws the first ones and logs a warning. Use a
+    /// Of more than [`Self::MAX_POINTS`] points, it draws the first ones and logs a warning. Use a
     /// [`Series`] for long lines.
     pub fn polyline(&mut self, points: &[Point], stroke: Stroke) {
         if points.len() > 1 && stroke.is_shown() {
-            self.path(points, Paint::NONE, stroke, false);
+            self.path(points, Color::NONE, stroke, false);
         }
     }
-    /// Fills the area inside of points, and can draw a line around it. The last point joins the
-    /// first. Where edges cross, a part that they go around twice is outside. It has the limit
+    /// Draws a line around an area, with round joins. The last point joins the first. It has the limit
     /// of [`Self::polyline`].
-    pub fn polygon(&mut self, points: &[Point], color: Paint, outline: Option<Stroke>) {
-        let outline = outline.filter(Stroke::is_shown);
-        if points.len() > 2 && (color != Paint::NONE || outline.is_some()) {
-            let outline = outline.unwrap_or(Stroke::new(0., Paint::NONE));
-            self.path(points, color, outline, true);
+    pub fn polygon(&mut self, points: &[Point], stroke: Stroke) {
+        if points.len() > 2 && stroke.is_shown() {
+            self.path(points, Color::NONE, stroke, true);
         }
     }
-    fn path(&mut self, points: &[Point], color: Paint, stroke: Stroke, closed: bool) {
-        if points.len() > MOST_POINTS {
-            log::warn!("a canvas draws {MOST_POINTS} points of a path with more");
+    /// Fills the area inside of points. The last point joins the first. Where edges cross, a part that
+    /// they go around twice is outside. It has the limit of [`Self::polyline`].
+    pub fn fill_polygon(&mut self, points: &[Point], color: Color) {
+        if points.len() > 2 && color != Color::NONE {
+            self.path(points, color, Stroke::new(0., Color::NONE), true);
         }
-        let points = &points[..points.len().min(MOST_POINTS)];
+    }
+    fn path(&mut self, points: &[Point], color: Color, stroke: Stroke, closed: bool) {
+        if points.len() > Self::MAX_POINTS {
+            log::warn!(
+                "a canvas draws {} points of a path with more",
+                Self::MAX_POINTS
+            );
+        }
+        let points = &points[..points.len().min(Self::MAX_POINTS)];
         let width = stroke.width * self.transform.size();
         let start = self.drawing.points.len();
         let all = &mut self.drawing.points;
@@ -538,7 +574,7 @@ impl Canvas {
     }
     /// Draws a text of one line next to a point. A transform moves the point and scales the
     /// text, but a rotation does not turn the letters.
-    pub fn text(&mut self, at: Point, text: impl fmt::Display, style: Lettering) {
+    pub fn text(&mut self, at: Point, text: impl fmt::Display, style: TextStyle) {
         use std::fmt::Write as _;
         let all = &mut self.drawing.text;
         let start = all.len();
@@ -552,7 +588,7 @@ impl Canvas {
             return;
         }
         let text = start as u32..all.len() as u32;
-        let style = Lettering { size, ..style };
+        let style = TextStyle { size, ..style };
         self.drawing.shapes.push(Shape::Text { at, text, style });
     }
     /// Draws a line through the samples of a series. New samples appear without running the
@@ -587,7 +623,7 @@ impl Canvas {
         }
     }
     /// Changes the places of all shapes that `f` draws. Transforms inside of others add up.
-    pub fn with(&mut self, transform: Transform, f: impl FnOnce(&mut Self)) {
+    pub fn transformed(&mut self, transform: Transform, f: impl FnOnce(&mut Self)) {
         let old = self.transform;
         self.transform = old * transform;
         f(self);
@@ -666,14 +702,14 @@ impl Drawing {
                         is_inside = !is_inside;
                     }
                 }
-                closed && instance.color != Paint::NONE && is_inside
+                closed && instance.color != Color::NONE && is_inside
             }
             _ => {
                 let radius = instance.shape[0].min(w / 2.).min(h / 2.);
                 let q = [(p[0] - w / 2.).abs(), (p[1] - h / 2.).abs()];
                 let q = [q[0] - w / 2. + radius, q[1] - h / 2. + radius];
                 let outside = q[0].max(0.).hypot(q[1].max(0.)) + q[0].max(q[1]).min(0.) - radius;
-                match instance.color == Paint::NONE {
+                match instance.color == Color::NONE {
                     true => (outside + instance.border / 2.).abs() <= reach,
                     false => outside <= 0.,
                 }
@@ -741,7 +777,7 @@ impl Drawing {
                     out.extend(numbers.map(Instance::data));
                 }
                 Shape::Text { at, text, style } => {
-                    let font = TextStyle {
+                    let font = FontStyle {
                         size: style.size,
                         line_height: (style.size * 1.25).ceil(),
                         weight: style.weight,

@@ -25,10 +25,10 @@ use crate::{
     entity::Cx,
     follow::Follower,
     list::Row,
-    record::{IntoText, Node, Prop, Property, Setting, Site, TextSource},
+    record::{Node, Prop, PropOf, Setting, Site, Text, TextSource},
     refs::{ElementRef, in_window},
     tree::{Kind, NONE, Tree},
-    view::{Element, RowUi, Surface, Ui, kinds},
+    view::{AnyUi, Element, RowUi, Ui, kinds},
     words::Out,
 };
 use rustc_hash::FxHashMap;
@@ -141,7 +141,7 @@ pub(crate) enum FactRun {
     /// Number of the function in the [`crate::each::RowSet`].
     Row(u16),
 }
-type ItemsRun = Rc<dyn Fn(&mut Items)>;
+type ItemsRun = Rc<dyn Fn(&mut AccessibilityItems)>;
 /// Everything that an application wrote for one element.
 #[derive(Clone, Default)]
 pub(crate) struct Access {
@@ -174,7 +174,7 @@ impl Access {
 
 /// A part of an element that draws itself. See [`Element::accessibility_items`].
 #[derive(Clone, Debug, PartialEq)]
-pub struct Item {
+pub struct AccessibilityItem {
     pub(crate) key: u32,
     pub(crate) role: Role,
     pub(crate) rect: [f32; 4],
@@ -183,7 +183,7 @@ pub struct Item {
     pub(crate) selected: Option<bool>,
     pub(crate) can_press: bool,
 }
-impl Item {
+impl AccessibilityItem {
     /// The name.
     pub fn label(&mut self, label: impl Into<String>) -> &mut Self {
         self.label = label.into();
@@ -194,7 +194,7 @@ impl Item {
         self.value = value.into();
         self
     }
-    /// Whether it is selected. Items without a call of this cannot be.
+    /// Whether it is selected. AccessibilityItems without a call of this cannot be.
     pub fn selected(&mut self, selected: bool) -> &mut Self {
         self.selected = Some(selected);
         self
@@ -207,12 +207,12 @@ impl Item {
 }
 /// Collects the parts of an element that draws itself.
 #[derive(Debug, Default)]
-pub struct Items {
+pub struct AccessibilityItems {
     pub(crate) size: [f32; 2],
-    pub(crate) all: Vec<Item>,
+    pub(crate) all: Vec<AccessibilityItem>,
     pub(crate) active: Option<u32>,
 }
-impl Items {
+impl AccessibilityItems {
     /// Width and height of the element.
     pub fn size(&self) -> [f32; 2] {
         self.size
@@ -222,9 +222,9 @@ impl Items {
     ///
     /// # Panics
     /// If `key` is 2^29 or larger. A key that is used twice is ignored the second time.
-    pub fn add(&mut self, key: u32, role: Role, rect: [f32; 4]) -> &mut Item {
+    pub fn add(&mut self, key: u32, role: Role, rect: [f32; 4]) -> &mut AccessibilityItem {
         assert!(key < 1 << 29, "the key {key} of an item is too large");
-        self.all.push(Item {
+        self.all.push(AccessibilityItem {
             key,
             role,
             rect,
@@ -341,8 +341,8 @@ impl Tree {
 fn access(node: &mut Node) -> &mut Access {
     Rc::make_mut(node.access.get_or_insert_default())
 }
-fn text_fact(text: impl IntoText, fact: Fact) -> FactRun {
-    FactRun::Shared(match text.text() {
+fn text_fact(text: Text, fact: Fact) -> FactRun {
+    FactRun::Shared(match text.0 {
         TextSource::Fixed(words) => Rc::new(move |out| {
             out.push(words.as_str()).expect("a buffer takes any text");
             fact
@@ -355,10 +355,10 @@ fn text_fact(text: impl IntoText, fact: Fact) -> FactRun {
         }),
     })
 }
-fn fact<T: Clone + 'static>(value: impl Property<T>, make: fn(T) -> Fact) -> FactRun {
-    FactRun::Shared(match value.prop() {
-        Prop::Fixed(value) => Rc::new(move |_| make(value.clone())),
-        Prop::Bound(f) => Rc::new(move |_| make(f())),
+fn fact<T: Clone + 'static>(value: Prop<T>, make: fn(T) -> Fact) -> FactRun {
+    FactRun::Shared(match value.0 {
+        PropOf::Fixed(value) => Rc::new(move |_| make(value.clone())),
+        PropOf::Bound(f) => Rc::new(move |_| make(f())),
     })
 }
 
@@ -397,9 +397,9 @@ macro_rules! texts {
     ($($(#[$doc:meta])+ $name:ident $fact:ident;)*) => {$(
         $(#[$doc])+
         #[track_caller]
-        pub fn $name(mut self, text: impl IntoText) -> Self {
+        pub fn $name(mut self, text: impl Into<Text>) -> Self {
             self.access().note(Fact::$fact);
-            self.fact(text_fact(text, Fact::$fact))
+            self.fact(text_fact(text.into(), Fact::$fact))
         }
     )*};
 }
@@ -407,13 +407,13 @@ macro_rules! states {
     ($($(#[$doc:meta])+ $name:ident $t:ty, $make:expr;)*) => {$(
         $(#[$doc])+
         #[track_caller]
-        pub fn $name(self, value: impl Property<$t>) -> Self {
-            self.fact(fact(value, $make))
+        pub fn $name(self, value: impl Into<Prop<$t>>) -> Self {
+            self.fact(fact(value.into(), $make))
         }
     )*};
 }
 /// What assistive technology gets. Functions and values here run only while it is active.
-impl<U: Surface, K: Placed> Element<'_, U, K> {
+impl<U: AnyUi, K: Placed> Element<'_, U, K> {
     fn access(&mut self) -> &mut Access {
         access(self.node())
     }
@@ -446,7 +446,7 @@ impl<U: Surface, K: Placed> Element<'_, U, K> {
     }
     states! {
         /// Whether a check box, a switch or a radio button is on.
-        accessibility_checked bool, |on| Fact::Checked(on.into());
+        accessibility_checked Checked, Fact::Checked;
         /// Whether it is chosen among others.
         accessibility_selected bool, Fact::Selected;
         /// Whether the keyboard is here, while another element has the focus: the lit entry of a
@@ -466,12 +466,12 @@ impl<U: Surface, K: Placed> Element<'_, U, K> {
     #[track_caller]
     pub fn accessibility_number(
         mut self,
-        value: impl Property<f32>,
+        value: impl Into<Prop<f32>>,
         [least, most]: [f32; 2],
         step: f32,
     ) -> Self {
         self.access().range = Some([least, most, step].map(f64::from));
-        self.fact(fact(value, |v| Fact::Number(f64::from(v))))
+        self.fact(fact(value.into(), |v| Fact::Number(f64::from(v))))
     }
     /// The depth of a heading or of an entry of a tree. The first one is 1.
     pub fn accessibility_level(mut self, level: u32) -> Self {
@@ -505,7 +505,10 @@ impl<U: Surface, K: Placed> Element<'_, U, K> {
 impl<V: 'static, K: Placed> Element<'_, Ui<'_, V>, K> {
     /// Describes the parts of an element that draws itself. `f` runs again when a value that it
     /// reads changes.
-    pub fn accessibility_items(mut self, f: impl Fn(&V, &mut Items) + 'static) -> Self {
+    pub fn accessibility_items(
+        mut self,
+        f: impl Fn(&V, &mut AccessibilityItems) + 'static,
+    ) -> Self {
         let entity = self.ui().entity().clone();
         self.access().items = Some(Rc::new(move |items| entity.read(|view| f(view, items))));
         self
@@ -539,6 +542,7 @@ impl<V: 'static, K: Placed> Element<'_, Ui<'_, V>, K> {
 pub(crate) enum RowFact<V, T> {
     Text(RowText<V, T>, Fact),
     Bool(RowGet<V, T, bool>, fn(bool) -> Fact),
+    Checked(RowGet<V, T, Checked>),
     Number(RowGet<V, T, f32>),
 }
 impl<V, T> RowFact<V, T> {
@@ -549,6 +553,7 @@ impl<V, T> RowFact<V, T> {
                 *fact
             }
             Self::Bool(f, make) => make(f(view, row)),
+            Self::Checked(f) => Fact::Checked(f(view, row)),
             Self::Number(f) => Fact::Number(f64::from(f(view, row))),
         }
     }
@@ -580,6 +585,17 @@ macro_rules! bindings {
                     Fact::$fact
                 })))
             })*
+            /// See [`Self::accessibility_checked`]. The function gives a `bool` or a [`Checked`].
+            #[track_caller]
+            pub fn bind_accessibility_checked<C: Into<Checked>>(
+                self,
+                f: impl Fn(&V) -> C + 'static,
+            ) -> Self {
+                let entity = self.view().clone();
+                self.fact(FactRun::Shared(Rc::new(move |_| {
+                    Fact::Checked(entity.peek(&f).into())
+                })))
+            }
             /// See [`Self::accessibility_number`].
             #[track_caller]
             pub fn bind_accessibility_number(
@@ -618,6 +634,14 @@ macro_rules! bindings {
                 self.access().note(Fact::$fact);
                 self.row_fact(RowFact::Text(Box::new(f), Fact::$fact))
             })*
+            /// See [`Self::accessibility_checked`]. The function gives a `bool` or a [`Checked`].
+            #[track_caller]
+            pub fn bind_accessibility_checked<C: Into<Checked>>(
+                self,
+                f: impl Fn(&V, &Row<T>) -> C + 'static,
+            ) -> Self {
+                self.row_fact(RowFact::Checked(Box::new(move |view, row| f(view, row).into())))
+            }
             /// See [`Self::accessibility_number`].
             #[track_caller]
             pub fn bind_accessibility_number(
@@ -634,7 +658,6 @@ macro_rules! bindings {
 }
 bindings! {
     /// See [`Self::accessibility_checked`].
-    bind_accessibility_checked |on| Fact::Checked(on.into());
     /// See [`Self::accessibility_selected`]. A list whose rows have this is a list box.
     bind_accessibility_selected Fact::Selected, is_selectable;
     /// See [`Self::accessibility_active`]. A list whose rows have this is a list box.

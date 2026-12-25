@@ -11,7 +11,10 @@ mod system;
 #[path = "meter_macos.rs"]
 mod system;
 
-use rxui_slice::host::{Arrival, Host, Report, TestInput, now};
+use rxui_slice::{
+    embed::{Host, Report, TestInput, now},
+    video::Arrival,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},

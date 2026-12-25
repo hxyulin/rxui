@@ -2,7 +2,7 @@
 use crate::{
     input::{Data, EventState, On},
     paint::Spot,
-    scene::{Instance, Kind as Shape, Paint},
+    scene::{Color, Instance, Kind as Shape},
     text::{Glyph, TextPart},
     theme,
     tree::{Tree, flag},
@@ -15,8 +15,8 @@ use std::fmt::{self, Write};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     end: u32,
-    /// `Paint::NONE` is the color of the text.
-    color: Paint,
+    /// `Color::NONE` is the color of the text.
+    color: Color,
     /// The lowest byte has the flags, and the others the number of a link.
     look: u32,
 }
@@ -83,7 +83,7 @@ macro_rules! styles {
                 Styled { out: self, span: Span::default() }.$name()
             })*
             /// Writes in a color. The styles can be combined, as in `out.bold().color(..)`.
-            pub fn color(&mut self, color: Paint) -> Styled<'_> {
+            pub fn color(&mut self, color: Color) -> Styled<'_> {
                 Styled { out: self, span: Span::default() }.color(color)
             }
             /// Writes a link with a number, for [`Element::on_link`](crate::Element::on_link). It
@@ -121,7 +121,7 @@ styles! {
 }
 impl Styled<'_> {
     /// Writes in a color.
-    pub fn color(mut self, color: Paint) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.span.color = color;
         self
     }
@@ -140,6 +140,13 @@ impl Styled<'_> {
     /// Never fails, like [`Out::push`].
     pub fn push(&mut self, text: &str) -> fmt::Result {
         self.write(|out| out.push(text))
+    }
+    /// What `write!(out.bold(), "{}", n)` calls.
+    ///
+    /// # Errors
+    /// Fails if formatting an argument fails.
+    pub fn write_fmt(&mut self, text: fmt::Arguments<'_>) -> fmt::Result {
+        fmt::write(self, text)
     }
     /// Appends a number, like [`Out::number`].
     ///
@@ -279,8 +286,8 @@ impl Tree {
             let [x, y, width, height] = part.rect;
             let link = span.link();
             let color = match (span.color, link) {
-                (Paint::NONE, Some(_)) => theme::FOCUS,
-                (Paint::NONE, None) => color,
+                (Color::NONE, Some(_)) => theme::FOCUS,
+                (Color::NONE, None) => color,
                 (own, _) => own,
             };
             if let Some(link) = link {

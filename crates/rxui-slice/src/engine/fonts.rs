@@ -19,7 +19,7 @@ use super::{
     families::{Families, Search},
     request,
 };
-use crate::text::{FontFamily, TextStyle};
+use crate::text::{FontFamily, FontStyle};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -198,7 +198,7 @@ impl Fonts {
     }
 
     /// Which fonts shape text of a style, if they have its characters, and the face that they use.
-    pub fn face(&mut self, style: &TextStyle) -> (Set, Option<ID>) {
+    pub fn face(&mut self, style: &FontStyle) -> (Set, Option<ID>) {
         let request = request(style);
         let known = self.faces.iter().find(|(known, _)| *known == request);
         let face = match known {
@@ -217,7 +217,7 @@ impl Fonts {
     }
     /// The face in `few` that has the family, the weight and the slope of a style. No other font
     /// can be better.
-    fn exact_face(&self, style: &TextStyle) -> Option<ID> {
+    fn exact_face(&self, style: &FontStyle) -> Option<ID> {
         let attrs = attrs(self.families.of(style.family), style);
         let db = self.few.db();
         let id = db.query(&Query {
@@ -241,7 +241,7 @@ impl Fonts {
         is_exact.then_some(id)
     }
     /// How cosmic-text finds the font of a style.
-    pub fn attrs(&mut self, style: &TextStyle) -> cosmic::Attrs<'_> {
+    pub fn attrs(&mut self, style: &FontStyle) -> cosmic::Attrs<'_> {
         self.face(style);
         attrs(self.families.of(style.family), style)
     }

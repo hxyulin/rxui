@@ -4,7 +4,7 @@ use crate::{
     Key, ListValue, Modifiers, PointerButton, Role, TestUi, Ui, Value, engine::Engine,
     scene::Kind as Shape, text::TextEngine,
 };
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 
 #[derive(Default)]
 struct Page {
@@ -46,7 +46,7 @@ impl View for Page {
 fn page() -> TestUi<Page> {
     let page = Page {
         address: Value::new("12 main road".into()),
-        lines: ListValue::new(["first line".to_owned(), "second line".to_owned()]),
+        lines: ListValue::from(["first line".to_owned(), "second line".to_owned()]),
         ..Page::default()
     };
     TestUi::new(page, [400., 300.])

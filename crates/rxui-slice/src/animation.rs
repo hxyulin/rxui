@@ -1,4 +1,4 @@
-//! Values and elements that move to a new state over some time.
+//! Sources and elements that move to a new state over some time.
 //!
 //! All movements are damped springs, computed from the time since their start, so the result does not
 //! depend on the frames. The clock is that of [`crate::timer`].
@@ -7,13 +7,13 @@
 //! nothing of the element is written. A color is written with the element, because the CPU draws
 //! everything again when an entry in the table of colors changes.
 use crate::{
-    scene::{Paint, Space},
+    scene::{Color, Space},
     settings,
     style::Look,
     timer,
     tree::{Kind, NONE, Own, Scope, Tree, What, flag},
     value::{Value, WeakValue},
-    view::{Element, Surface},
+    view::{AnyUi, Element},
     window::Window,
 };
 use std::{
@@ -47,7 +47,7 @@ impl Default for Spring {
 }
 impl Spring {
     /// `response` is about the time until it is there. A `damping` of 1 does not swing over the
-    /// target, 0.7 does a little. Values below 0.1 count as 0.1. Without a response, the target is
+    /// target, 0.7 does a little. Sources below 0.1 count as 0.1. Without a response, the target is
     /// reached at once.
     pub fn new(response: Duration, damping: f32) -> Self {
         Self {
@@ -304,14 +304,14 @@ impl Pose {
         translate: [0.; 2],
     };
     /// At another place, by a distance in logical pixels. Alone, this does not fade.
-    pub const fn moved(by: [f32; 2]) -> Self {
+    pub const fn offset(by: [f32; 2]) -> Self {
         Self {
             opacity: 1.,
             translate: by,
         }
     }
-    /// Also moves by a distance, as in `Pose::FADED.and_moved([0., 8.])`.
-    pub const fn and_moved(self, by: [f32; 2]) -> Self {
+    /// The same at another place, as in `Pose::FADED.with_offset([0., 8.])`.
+    pub const fn with_offset(self, by: [f32; 2]) -> Self {
         Self {
             translate: by,
             ..self
@@ -330,7 +330,7 @@ impl Motion {
         self.transition.unwrap_or_default()
     }
 }
-impl<U: Surface, K> Element<'_, U, K> {
+impl<U: AnyUi, K> Element<'_, U, K> {
     /// Moves the element to a new look instead of changing it at once: its opacity, its translation,
     /// its background, its border color, the color of its text, and how pale it is while it is
     /// disabled.
@@ -385,9 +385,9 @@ pub(crate) struct Running {
 #[derive(Clone, Copy, Debug)]
 struct Tint {
     /// Before the first step, which knows the colors of the theme.
-    from: Paint,
+    from: Color,
     movement: Option<Movement>,
-    shown: Paint,
+    shown: Color,
 }
 /// Where the element was: the space around it, and the place in that.
 #[derive(Clone, Copy, Debug)]
@@ -399,7 +399,7 @@ struct Left {
 pub(crate) const BACKGROUND: usize = 0;
 pub(crate) const BORDER: usize = 1;
 pub(crate) const TEXT: usize = 2;
-fn paints(look: &Look) -> [Paint; 3] {
+fn paints(look: &Look) -> [Color; 3] {
     [look.background, look.border_color, look.color]
 }
 fn pose_of(look: &Look) -> [f32; 4] {
@@ -411,18 +411,18 @@ fn pose_of(look: &Look) -> [f32; 4] {
     ]
 }
 /// Premultiplied, so that a color comes from nothing without passing through black.
-fn mixable(paint: Paint, theme: &[[f32; 4]]) -> [f32; 4] {
+fn mixable(paint: Color, theme: &[[f32; 4]]) -> [f32; 4] {
     let [r, g, b, a] = paint.straight(theme);
     [r * a, g * a, b * a, a]
 }
-fn paint_of([r, g, b, a]: [f32; 4]) -> Paint {
+fn paint_of([r, g, b, a]: [f32; 4]) -> Color {
     let a = a.clamp(0., 1.);
     let part = |v: f32| match a > 0. {
         true => (v / a).clamp(0., 1.) * 255.,
         false => 0.,
     };
     let [r, g, b] = [r, g, b].map(|v| part(v).round() as u8);
-    Paint::rgba(r, g, b, (a * 255.).round() as u8)
+    Color::rgba(r, g, b, (a * 255.).round() as u8)
 }
 
 impl Running {
@@ -472,7 +472,7 @@ impl Tree {
     pub(crate) fn has_colors_in_motion(&self) -> bool {
         !self.running.is_empty()
     }
-    pub(crate) fn shown_color(&self, e: u32, part: usize, paint: Paint) -> Paint {
+    pub(crate) fn shown_color(&self, e: u32, part: usize, paint: Color) -> Color {
         match self.running.is_empty() {
             true => paint,
             false => self.moving_color(e, part, paint),
@@ -480,7 +480,7 @@ impl Tree {
     }
     #[cold]
     #[inline(never)]
-    fn moving_color(&self, e: u32, part: usize, paint: Paint) -> Paint {
+    fn moving_color(&self, e: u32, part: usize, paint: Color) -> Color {
         let tint = self.running.get(&e).and_then(|r| r.colors[part]);
         tint.map_or(paint, |tint| tint.shown)
     }

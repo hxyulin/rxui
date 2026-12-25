@@ -2,7 +2,7 @@
 use super::{Test, logged};
 use crate::{
     DragEvent, Element, Find, ListValue, Modifiers, PointerButton, Pose, RowHeight, ScrollAxes,
-    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, scene::Paint, theme, timer,
+    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, scene::Color, theme, timer,
     tree::Kind, view::kinds,
 };
 use std::time::Duration;
@@ -19,7 +19,7 @@ struct Log {
 impl Log {
     fn new(count: u32, stays: bool) -> Self {
         Self {
-            lines: ListValue::new(0..count),
+            lines: ListValue::from_iter(0..count),
             scroll: ScrollHandle::new(),
             shows: Value::new(true),
             stays,
@@ -221,7 +221,7 @@ impl View for Pane {
                 ui.row()
                     .width(self.content[0])
                     .height(self.content[1])
-                    .background(Paint::theme(1))
+                    .background(Color::theme(1))
                     .on_click(|this, _| this.clicks.update(|c| *c += 1))
                     .show(|_| {});
             });
@@ -519,7 +519,7 @@ fn mix() -> (TestUi<Mix>, ScrollHandle) {
     let scroll = ScrollHandle::new();
     let mix = Mix {
         text: Value::new("line\n".repeat(20)),
-        rows: ListValue::new(0..100_000),
+        rows: ListValue::from_iter(0..100_000),
         scroll: scroll.clone(),
         shown: Value::new(true),
         dropped: Value::new(None),

@@ -99,7 +99,7 @@ impl View for Motion {
                             .border(1.)
                             .border_color(theme::RAISED_BORDER)
                             .transition(spring)
-                            .enter_from(Pose::FADED.and_moved([0., 24.]))
+                            .enter_from(Pose::FADED.with_offset([0., 24.]))
                             .exit_to(Pose::FADED);
                     },
                 );

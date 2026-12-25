@@ -4,7 +4,7 @@ use crate::{
     Cursor, DragEvent, Entity, Files, Key, ListValue, Modifiers, Movable, PointerButton, TestUi,
     Ui, Value,
 };
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Item(u32);
@@ -130,7 +130,7 @@ impl View for Page {
 }
 fn page() -> TestUi<Page> {
     let page = Page {
-        items: ListValue::new(0..30),
+        items: ListValue::from_iter(0..30),
         has_source: Value::new(true),
         ..Page::default()
     };
@@ -393,34 +393,34 @@ fn a_drag_goes_to_another_window_and_its_source_can_move_there() {
     let third = t.open(&second, [400., 300.]);
     let notes = |of: &Entity<Page>| of.read(|p| p.log.update(std::mem::take)).join(", ");
 
-    t.select(source);
+    t.switch_to(source);
     t.grab("source");
-    t.select(other);
+    t.switch_to(other);
     t.drag_over(key("inner"));
     assert!(t.has("preview"));
     // The movable with the source goes to another window during the drag.
     first.update(|h, _| h.1.set(false));
     second.update(|h, _| h.1.set(true));
     t.settle();
-    t.select(source);
+    t.switch_to(source);
     assert!(!t.has("preview") && !t.has("source"));
     assert!(t.release());
     assert_eq!(notes(&target), "leave, inner 7 alt false");
     assert_eq!(notes(&page), "start [40.0, 10.0], end true");
 
     // It works there too, and outside of all windows nothing takes it.
-    t.select(third);
+    t.switch_to(third);
     t.grab("source");
-    t.select(other);
+    t.switch_to(other);
     t.drag_over(key("inner"));
     t.drag_outside();
     assert!(!t.has("preview"));
     assert!(!t.release());
     assert_eq!(notes(&target), "leave");
     // The window with the button closes.
-    t.select(third);
+    t.switch_to(third);
     t.grab("source");
-    t.select(other);
+    t.switch_to(other);
     t.drag_over(key("inner"));
     t.close(third);
     t.settle();

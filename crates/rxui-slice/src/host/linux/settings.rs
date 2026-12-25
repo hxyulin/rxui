@@ -1,5 +1,5 @@
 //! The settings of the desktop, from the settings portal of the session.
-use crate::{ColorScheme, SystemState, Value, scene::Paint};
+use crate::{ColorScheme, SystemState, Value, scene::Color};
 use std::{sync::mpsc, thread, time::Duration};
 use zbus::{
     blocking::{Connection, Proxy},
@@ -105,7 +105,7 @@ fn apply(state: &mut SystemState, group: &str, key: &str, value: &Variant<'_>) -
             let is_color = channels.len() == 3 && channels.iter().all(|c| (0. ..=1.).contains(c));
             state.accent_color = is_color.then(|| {
                 let byte = |at: usize| (channels[at] * 255.).round() as u8;
-                Paint::rgba(byte(0), byte(1), byte(2), 255)
+                Color::rgba(byte(0), byte(1), byte(2), 255)
             });
         }
         _ => return false,
@@ -153,7 +153,7 @@ mod tests {
         let red = apply(APPEARANCE, "accent-color", Variant::from((1., 0., 0.)))
             .1
             .accent_color;
-        assert_eq!(red, Some(Paint::rgba(255, 0, 0, 255)));
+        assert_eq!(red, Some(Color::rgba(255, 0, 0, 255)));
         let none = apply(APPEARANCE, "accent-color", Variant::from((-1., 0., 0.)))
             .1
             .accent_color;

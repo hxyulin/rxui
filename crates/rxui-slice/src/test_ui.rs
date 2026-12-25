@@ -13,9 +13,9 @@ use crate::{
     key::KeyId,
     menu,
     native::Wish,
-    scene::{GlyphUpload, Kind as Shape, Paint},
+    scene::{Color, GlyphUpload, Kind as Shape},
     settings::{self, SystemState},
-    text::{Fit, Glyph, RichText, TextEngine, TextPart, TextStyle},
+    text::{Fit, FontStyle, Glyph, RichText, TextEngine, TextPart},
     timer,
     tree::{Kind, NONE},
 };
@@ -35,7 +35,7 @@ impl FixedText {
     /// Lays text out, with a part of the free room of each line at its left.
     fn lay_out(
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         share: f32,
         out: &mut Vec<Glyph>,
@@ -89,13 +89,13 @@ impl FixedText {
     }
 }
 impl TextEngine for FixedText {
-    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2] {
+    fn measure(&mut self, text: &str, style: &FontStyle, fit: Fit) -> [f32; 2] {
         Self::lay_out(text, style, fit, 0., &mut Vec::new())
     }
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         _: f32,
         out: &mut Vec<Glyph>,
@@ -105,7 +105,7 @@ impl TextEngine for FixedText {
     fn aligned_glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: f32,
         share: f32,
         _: f32,
@@ -338,11 +338,11 @@ pub struct TestElement {
     /// It has the keyboard focus.
     pub has_focus: bool,
     /// The color of its text.
-    pub color: Paint,
+    pub color: Color,
     /// The background while nothing points at it.
-    pub background: Paint,
+    pub background: Color,
     /// The color of its border.
-    pub border_color: Paint,
+    pub border_color: Color,
     /// Size of its text in logical pixels.
     pub font_size: f32,
 }
@@ -391,18 +391,18 @@ impl fmt::Debug for TestPicture {
 #[non_exhaustive]
 pub struct Wishes {
     /// It has the pointer, or asks for it.
-    pub pointer_lock: bool,
+    pub wants_pointer_lock: bool,
     /// The last call of [`WindowHandle::set_fullscreen`](crate::WindowHandle::set_fullscreen), or
     /// the state that the test told since then.
-    pub fullscreen: bool,
+    pub is_fullscreen: bool,
     /// The application hides the pointer without a lock.
-    pub cursor_hidden: bool,
+    pub is_cursor_hidden: bool,
     /// The shape of the pointer at its last position.
     pub cursor: Cursor,
     /// It wants to be in front with the keyboard, because of
     /// [`WindowHandle::focus`](crate::WindowHandle::focus) or because it refused to quit. The answer
     /// is [`WindowEvent::Focus`].
-    pub focus: bool,
+    pub wants_focus: bool,
     /// The text in the title bar. It is empty for a window that the test opened itself.
     pub title: String,
 }
@@ -430,7 +430,7 @@ pub struct Wishes {
 /// ```
 ///
 /// Tests can [open](Self::open) several windows, and the application can too. All methods mean the
-/// current one, which [`Self::select`] changes.
+/// current one, which [`Self::switch_to`] changes.
 #[derive(Debug)]
 pub struct TestUi<V: 'static, E = FixedText> {
     view: Entity<V>,
@@ -467,7 +467,7 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         let id = opening.open(&mut self.windows, size, 1.);
         self.prepare(id);
         let wishes = self.wishes_of(id);
-        (wishes.title, wishes.fullscreen) = (title, is_fullscreen);
+        (wishes.title, wishes.is_fullscreen) = (title, is_fullscreen);
     }
     fn close(&mut self, id: WindowId) {
         self.windows.close(id);
@@ -479,7 +479,7 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
         }
     }
     fn bring_to_front(&mut self, id: WindowId) {
-        self.wishes_of(id).focus = true;
+        self.wishes_of(id).wants_focus = true;
     }
     fn ask_for_files(&mut self, _: Option<WindowId>, request: FileRequest) {
         self.files.push(request);
@@ -547,11 +547,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// let second = t.open(&Entity::new(Desk(note, Value::new(false))), [400., 300.]);
     /// t.click("Note");
     /// t.write("half a sen");
-    /// t.select(second);
+    /// t.switch_to(second);
     /// t.click("Take");
     /// t.write("tence");
     /// assert!(t.find("half a sentence").has_focus);
-    /// t.select(first);
+    /// t.switch_to(first);
     /// assert!(!t.has("half a sentence"));
     /// ```
     pub fn open<W: View>(&mut self, view: &Entity<W>, size: [f32; 2]) -> WindowId {
@@ -676,7 +676,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// # Panics
     /// If it is closed.
     #[track_caller]
-    pub fn select(&mut self, id: WindowId) {
+    pub fn switch_to(&mut self, id: WindowId) {
         assert!(self.windows.ids().any(|w| w == id), "the window is closed");
         self.current = id;
         self.window();
@@ -715,7 +715,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     ///
     /// let mut t = TestUi::new(Game(Value::new(false)), [400., 300.]);
     /// t.click("Steer");
-    /// assert!(t.wishes().pointer_lock);
+    /// assert!(t.wishes().wants_pointer_lock);
     /// t.window_event(WindowEvent::Lock(PointerLock::Locked));
     /// assert!(t.read(|game| game.0.get()));
     /// ```
@@ -724,7 +724,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let window = self.shown();
         Wishes {
             cursor: window.cursor(),
-            cursor_hidden: window.hides_cursor(),
+            is_cursor_hidden: window.hides_cursor(),
             ..found.map_or_else(Wishes::default, |w| w.1.clone())
         }
     }
@@ -737,10 +737,10 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         }
         let wishes = self.wishes_of(id);
         match event {
-            WindowEvent::Lock(lock) => wishes.pointer_lock = lock.is_active(),
-            WindowEvent::LockRefused => wishes.pointer_lock = false,
-            WindowEvent::Fullscreen(is_on) => wishes.fullscreen = is_on,
-            WindowEvent::Focus(has_focus) => wishes.focus &= !has_focus,
+            WindowEvent::Lock(lock) => wishes.wants_pointer_lock = lock.is_active(),
+            WindowEvent::LockRefused => wishes.wants_pointer_lock = false,
+            WindowEvent::Fullscreen(is_on) => wishes.is_fullscreen = is_on,
+            WindowEvent::Focus(has_focus) => wishes.wants_focus &= !has_focus,
         }
         self.on(id).window_event(event);
         self.settle();
@@ -755,15 +755,15 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// Ends a lock, or a request for one.
     fn unlock(&mut self, id: WindowId) {
-        if !std::mem::take(&mut self.wishes_of(id).pointer_lock) {
+        if !std::mem::take(&mut self.wishes_of(id).wants_pointer_lock) {
             return;
         }
         let window = self.on(id);
         while let Some((code, _)) = window.raw_held.last() {
             window.raw_key(RawKeyEvent {
                 code: *code,
-                pressed: false,
-                repeat: false,
+                is_pressed: false,
+                is_repeat: false,
             });
         }
         window.cancel_buttons();
@@ -785,7 +785,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                 any = true;
                 match wish {
                     Wish::Lock => {
-                        self.wishes_of(id).pointer_lock = true;
+                        self.wishes_of(id).wants_pointer_lock = true;
                         let window = self.on(id);
                         let is_waiting = !window.known().lock.is_active();
                         window.native.is_waiting.set(is_waiting);
@@ -793,7 +793,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                     Wish::Unlock => self.unlock(id),
                     // The system has the pointer from now on.
                     Wish::Drag => self.on(id).cancel_buttons(),
-                    Wish::Fullscreen(is_on) => self.wishes_of(id).fullscreen = is_on,
+                    Wish::Fullscreen(is_on) => self.wishes_of(id).is_fullscreen = is_on,
                 }
             }
         }
@@ -1290,7 +1290,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             [] => {
                 let mut all = self.visible();
                 all.retain(|e| self.shown().role(*e) != Role::Container);
-                panic!("no {what:?} is visible. There are:{}", list(&all))
+                panic!(
+                    "no {what:?} is visible.{} There are:{}",
+                    self.advice(what, &all),
+                    list(&all)
+                )
             }
             ref several => panic!(
                 "{} elements fit {what:?}. `inside`, a role or `nth` choose one:{}",
@@ -1298,6 +1302,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                 list(several)
             ),
         }
+    }
+    /// Tells how to find an element that has a name but not the text.
+    fn advice(&self, what: &Find, all: &[u32]) -> String {
+        let (Some(text), None) = (&what.text, what.role) else {
+            return String::new();
+        };
+        let mut named = all.iter().map(|e| self.describe(*e));
+        named
+            .find(|e| e.name == *text)
+            .map_or_else(String::new, |e| {
+                let role = e.role;
+                format!(" But `(Role::{role:?}, {text:?})` finds one with this name.")
+            })
     }
     /// One line about an element, for a message.
     fn line(&self, e: u32) -> String {

@@ -7,7 +7,7 @@
 //!
 //! The arithmetic follows cosmic-text step by step, since layouts must not depend on the path.
 use super::{
-    Caret, Request, TextStyle, cosmic,
+    Caret, FontStyle, Request, cosmic,
     font_rules::{CHARS, FontRules, char_index},
     fonts::{Fonts, Set},
     images::{Face, Images, Pen},
@@ -115,7 +115,7 @@ impl Simple {
         &self.text
     }
     /// Shapes text if it is simple.
-    pub fn shape(&mut self, fonts: &mut Fonts, text: &str, style: &TextStyle) -> Option<Run<'_>> {
+    pub fn shape(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> Option<Run<'_>> {
         if text.is_empty() || text.len() > MAX_LEN {
             return None;
         }
@@ -158,7 +158,7 @@ impl Simple {
 }
 
 impl Learned {
-    fn new(fonts: &mut Fonts, style: &TextStyle) -> Option<Self> {
+    fn new(fonts: &mut Fonts, style: &FontStyle) -> Option<Self> {
         let (set, _) = fonts.face(style);
         let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
         let fonts = fonts.set(set);
@@ -375,7 +375,7 @@ impl Run<'_> {
     }
     pub fn draw(
         &self,
-        style: &TextStyle,
+        style: &FontStyle,
         images: &mut Images,
         fonts: &mut Fonts,
         pen: &mut Pen<'_>,

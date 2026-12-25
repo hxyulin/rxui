@@ -1,7 +1,7 @@
 use super::{Test, logged};
 use crate::{
-    Find, Key, ListValue, Place, PointerButton, Role, Row, Selection, TestUi, Ui, Value, View,
-    derive_list, scene::Paint, tree::Kind,
+    Find, Key, ListValue, PointerButton, Role, Row, Selection, TestUi, Ui, Value, View,
+    scene::Color, tree::Kind,
 };
 use std::fmt::Write;
 
@@ -24,7 +24,7 @@ struct Panel {
 impl Panel {
     fn new(names: &[&str]) -> Self {
         Self {
-            signals: ListValue::new(names.iter().map(|n| signal(n, 1.))),
+            signals: ListValue::from_iter(names.iter().map(|n| signal(n, 1.))),
             selection: Selection::new(),
             filter: Value::default(),
             clicked: Value::default(),
@@ -37,8 +37,8 @@ impl View for Panel {
             ui.row()
                 .gap(8.)
                 .bind_background(|this, signal| match this.selection.is_selected(signal) {
-                    true => Paint::theme(1),
-                    false => Paint::NONE,
+                    true => Color::theme(1),
+                    false => Color::NONE,
                 })
                 .show(|ui| {
                     ui.text(|_, signal, out| out.push(&signal.name)).width(80.);
@@ -130,7 +130,7 @@ fn a_reused_slot_starts_new() {
         selection.get().and_then(|id| list.find(id)).map(|_| ()),
         None
     );
-    assert!(t.screen.shown().iter().all(|s| s.color != Paint::theme(1)));
+    assert!(t.screen.shown().iter().all(|s| s.color != Color::theme(1)));
     old.voltage.set(8.);
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.instances), (0, 0));
@@ -152,7 +152,7 @@ fn a_selection_updates_two_rows() {
     t.compare_with_new("selection");
     // Its background is drawn before its text, and before the row after it.
     let shown = t.screen.shown();
-    let boxed = shown.iter().position(|s| s.color == Paint::theme(1));
+    let boxed = shown.iter().position(|s| s.color == Color::theme(1));
     assert_eq!(shown[boxed.unwrap() + 1].glyph, 'r');
     assert_eq!(shown[boxed.unwrap() + 2].glyph, '7');
 }
@@ -168,9 +168,9 @@ fn two_views_of_one_list_have_two_selections() {
                         .gap(gap)
                         .bind_background(|this, row| {
                             match (this.1.is_selected(row), this.2.is_selected(row)) {
-                                (true, _) => Paint::theme(1),
-                                (_, true) => Paint::theme(2),
-                                _ => Paint::NONE,
+                                (true, _) => Color::theme(1),
+                                (_, true) => Color::theme(2),
+                                _ => Color::NONE,
                             }
                         })
                         .show(|ui| {
@@ -180,7 +180,7 @@ fn two_views_of_one_list_have_two_selections() {
             });
         }
     }
-    let list = ListValue::new(0..50);
+    let list = ListValue::from_iter(0..50);
     let half = || {
         Half(
             list.clone(),
@@ -193,7 +193,7 @@ fn two_views_of_one_list_have_two_selections() {
     let id = |at: usize| Some(Row::id(&list.get(at).unwrap()));
     let colored = |t: &Test<Half>, n: u32| {
         let shown = t.screen.shown();
-        shown.iter().filter(|s| s.color == Paint::theme(n)).count()
+        shown.iter().filter(|s| s.color == Color::theme(n)).count()
     };
     let (first, second, gap) = a.view.peek(|v| (v.1.clone(), v.2.clone(), v.3.clone()));
     first.set(id(3));
@@ -238,7 +238,7 @@ fn a_filtered_list_keeps_rows() {
     impl View for Filtered {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let filter = self.0.filter.clone();
-            let found = derive_list(&self.0.signals, move |rows| {
+            let found = self.0.signals.derive_list(move |rows| {
                 filter.with(|f| rows.retain(|r| r.name.contains(f.as_str())));
                 rows.sort_by(|a, b| a.name.cmp(&b.name));
             });
@@ -277,7 +277,7 @@ fn replacing_all_rows_keeps_those_with_the_same_key() {
             });
         }
     }
-    let list = ListValue::new([(1, "one"), (2, "two"), (3, "three")]);
+    let list = ListValue::from([(1, "one"), (2, "two"), (3, "three")]);
     let mut t = Test::new(Names(list.clone()));
     let three = t.find("three");
     list.replace([(3, "three"), (4, "four"), (1, "uno")], |r| r.0);
@@ -313,7 +313,7 @@ fn parts_and_conditions_work_in_rows() {
             });
         }
     }
-    let list = ListValue::new([signal("a", 1.), signal("b", 6.)]);
+    let list = ListValue::from([signal("a", 1.), signal("b", 6.)]);
     let mut t = Test::new(Mixed(list.clone()));
     assert_eq!(t.screen.text().replace(' ', ""), "a|bhigh6||");
     list.get(0).unwrap().voltage.set(7.);
@@ -333,10 +333,10 @@ fn functions_of_rows_capture_and_hear_all_events() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.part(|this, ui| {
                 let lit = if this.1.get() { 2 } else { 1 };
-                let (color, unit) = (Paint::theme(lit), format!("u{lit}"));
+                let (color, unit) = (Color::theme(lit), format!("u{lit}"));
                 ui.each(&this.0, |ui| {
                     ui.row()
-                        .bind_background(move |_, n| if **n == 1 { color } else { Paint::NONE })
+                        .bind_background(move |_, n| if **n == 1 { color } else { Color::NONE })
                         .bind_width(move |_, _| 50. * lit as f32)
                         .on_hover(move |this, n, inside, _| {
                             this.2.update(|s| write!(s, "h{}{inside}", **n)).unwrap();
@@ -359,13 +359,13 @@ fn functions_of_rows_capture_and_hear_all_events() {
         }
     }
     let (second, log) = (Value::new(false), Value::<String>::default());
-    let list = ListValue::new([0, 1]);
+    let list = ListValue::from([0, 1]);
     let mut t = Test::new(Palette(list.clone(), second.clone(), log.clone()));
     let row = t.find("1u1");
     second.set(true);
     assert_eq!(t.text(), "0u2 1u2");
     assert_eq!(t.find("1u2"), row, "the rows stay");
-    assert_eq!(t.screen.shown()[3].color, Paint::theme(2));
+    assert_eq!(t.screen.shown()[3].color, Color::theme(2));
     t.window.pointer_moved([90., 25.]);
     t.window.pointer_moved([5., 25.]);
     t.window.pointer_pressed(crate::PointerButton::Primary);
@@ -395,7 +395,7 @@ fn a_new_template_keeps_rows_of_the_same_structure() {
             });
         }
     }
-    let list = ListValue::new([signal("a", 1.), signal("b", 2.)]);
+    let list = ListValue::from([signal("a", 1.), signal("b", 2.)]);
     let version = Value::new(1);
     let mut t = Test::new(Changing(list.clone(), version.clone()));
     let second = t.find("2");
@@ -427,7 +427,7 @@ impl View for Long {
 }
 #[test]
 fn a_virtual_list_creates_only_rows_near_the_view() {
-    let list = ListValue::new(0..100_000);
+    let list = ListValue::from_iter(0..100_000);
     let mut t = Test::new(Long(list.clone()));
     t.window.set_checks(false);
     let count = t.elements().len();
@@ -469,7 +469,7 @@ fn scrolling_writes_rows_that_come_near() {
             ui.label("after");
         }
     }
-    let mut t = Test::new(Rows(ListValue::new(0..1000)));
+    let mut t = Test::new(Rows(ListValue::from_iter(0..1000)));
     t.window.pointer_moved([5., 5.]);
     let first = t.window.scene().instances;
     assert!(
@@ -496,8 +496,8 @@ fn scrolling_writes_rows_that_come_near() {
 #[test]
 fn a_list_with_a_row_twice_is_an_error() {
     logged();
-    let list = ListValue::new([1, 2]);
-    let twice = derive_list(&list, |rows| rows.push(rows[0].clone()));
+    let list = ListValue::from([1, 2]);
+    let twice = list.derive_list(|rows| rows.push(rows[0].clone()));
     struct Twice(crate::DerivedList<i32>);
     impl View for Twice {
         fn build(&self, ui: &mut Ui<'_, Self>) {
@@ -531,7 +531,7 @@ impl View for Notice {
 }
 #[test]
 fn a_list_keeps_its_offset_when_something_appears_beside_it() {
-    let mut t = Test::new(Notice(ListValue::new(0..60), Value::new(false)));
+    let mut t = Test::new(Notice(ListValue::from_iter(0..60), Value::new(false)));
     let list = t.kind(Kind::List);
     t.window.tree.scroll_by(list, [0., 264.]);
     t.frame();
@@ -577,7 +577,7 @@ impl View for Editors {
                                 this.dragged.set(by[1]);
                             }
                         });
-                    ui.popup(&open, Place::default(), |this, ui| {
+                    ui.popup(&open, |this, ui| {
                         ui.text_input(&this.text).key("editor").width(80.);
                     });
                 });
@@ -590,7 +590,7 @@ impl View for Editors {
     }
 }
 fn editors() -> (TestUi<Editors>, ListValue<u32>) {
-    let rows = ListValue::new(0..1000);
+    let rows = ListValue::from_iter(0..1000);
     let view = Editors {
         rows: rows.clone(),
         text: Value::default(),

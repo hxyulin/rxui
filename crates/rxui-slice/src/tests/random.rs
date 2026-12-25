@@ -5,8 +5,8 @@ use super::{
     lists::{Signal, signal},
 };
 use crate::{
-    Key, ListValue, Place, Selection, Ui, Value, View, derive_list,
-    scene::{Paint, VideoId},
+    Key, ListValue, Selection, Ui, Value, View,
+    scene::{Color, VideoId},
 };
 use std::fmt::Write;
 
@@ -24,16 +24,16 @@ struct Everything {
 impl View for Everything {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column().padding(4.).gap(2.).show(|ui| {
-            ui.row().background(Paint::theme(0)).show(|ui| {
+            ui.row().background(Color::theme(0)).show(|ui| {
                 ui.label(&self.title);
                 ui.button("button");
             });
             ui.when(
                 |this| this.open.get(),
                 |this, ui| {
-                    ui.label(&this.title).background(Paint::theme(3));
+                    ui.label(&this.title).background(Color::theme(3));
                     ui.row()
-                        .shadow(crate::Shadow::new(Paint::theme(4)).blur(4.))
+                        .shadow(crate::Shadow::new(Color::theme(4)).blur(4.))
                         .show(|ui| {
                             ui.label("inside");
                             ui.label(&this.width);
@@ -44,7 +44,7 @@ impl View for Everything {
                 ui.block()
                     .width(&self.width)
                     .height(12.)
-                    .background(Paint::theme(5));
+                    .background(Color::theme(5));
                 ui.label("over").opacity(&self.fade);
             });
             ui.part(|this, ui| {
@@ -54,7 +54,7 @@ impl View for Everything {
                 }
             });
             let filter = self.filter.clone();
-            let some = derive_list(&self.signals, move |rows| {
+            let some = self.signals.derive_list(move |rows| {
                 let n = filter.get();
                 rows.retain(|r| r.name.len() != n);
                 if n == 1 {
@@ -66,8 +66,8 @@ impl View for Everything {
                     ui.each(&self.signals, |ui| {
                         ui.row()
                             .bind_background(|this, s| match this.selection.is_selected(s) {
-                                true => Paint::theme(1),
-                                false => Paint::NONE,
+                                true => Color::theme(1),
+                                false => Color::NONE,
                             })
                             .show(|ui| {
                                 ui.text(|_, s, out| out.push(&s.name));
@@ -97,19 +97,16 @@ impl View for Everything {
                         ui.video(&VideoId(2)).width(9.).height(9.);
                     },
                 );
-                let place = Place {
-                    gap: 1.,
-                    match_width: true,
-                    ..Place::default()
-                };
-                ui.popup(&self.popup, place, |this, ui| {
+                ui.popup(&self.popup, |this, ui| {
                     ui.each(&this.signals, |ui| {
                         ui.text(|_, s, out| out.push(&s.name));
                     });
-                    ui.label(&this.width).background(Paint::theme(6));
+                    ui.label(&this.width).background(Color::theme(6));
                     ui.text_input(&this.title);
                     ui.video(&VideoId(3)).height(5.);
-                });
+                })
+                .distance(1.)
+                .match_width();
             });
             ui.label("last");
         });
@@ -119,7 +116,7 @@ impl View for Everything {
 fn everything(r: &mut Random) -> Test<Everything> {
     #[cfg_attr(not(feature = "accessibility"), expect(unused_mut))]
     let mut t = Test::new(Everything {
-        signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
+        signals: ListValue::from_iter((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
         selection: Selection::new(),
         filter: Value::new(0),
         open: Value::new(false),

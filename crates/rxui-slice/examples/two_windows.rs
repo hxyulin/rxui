@@ -16,10 +16,9 @@
 //! and fails if anything stayed behind. On Linux, `--decoder "PROGRAM FILE"` shows the pictures of
 //! a hardware decoder without a copy, see `shared/decoder.c`.
 use rxui_slice::{
-    ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, host::VideoStream,
-    scene::Paint,
+    Color, ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, video::VideoStream,
 };
-use std::{cell::Cell, fmt::Write, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 #[path = "shared/backend.rs"]
 mod backend;
@@ -33,7 +32,7 @@ mod samples;
 #[path = "shared/usage.rs"]
 mod usage;
 
-const BLUE: Paint = Paint::rgba(50, 90, 170, 255);
+const BLUE: Color = Color::rgba(50, 90, 170, 255);
 
 /// What moves.
 struct Panel {
@@ -70,7 +69,7 @@ impl View for Panel {
             .width(320.)
             .height(300.)
             .radius(8.)
-            .background(Paint::rgba(34, 38, 48, 255))
+            .background(Color::rgba(34, 38, 48, 255))
             .on_window(|this, change, cx| {
                 let Some(window) = cx.window() else { return };
                 this.state.set(format!(
@@ -87,13 +86,13 @@ impl View for Panel {
                     ui.video(&self.video);
                     ui.column().padding(8.).show(|ui| {
                         ui.label("Above the video")
-                            .color(Paint::rgba(255, 255, 255, 255));
+                            .color(Color::rgba(255, 255, 255, 255));
                     });
                 });
                 ui.text_input(&self.note)
                     .placeholder("Note")
                     .reference(&self.input)
-                    .on_focus(|this, has_focus, _| this.has_focus.set(*has_focus));
+                    .on_focus(|this, has_focus, _| this.has_focus.set(has_focus));
                 ui.row().gap(8.).show(|ui| {
                     button(ui, "Move").on_click(|this, _| this.go());
                     button(ui, "Ask").on_click(|this, _| this.is_asked.set(true));
@@ -110,7 +109,7 @@ impl View for Panel {
                         .padding(20.)
                         .gap(12.)
                         .radius(8.)
-                        .background(Paint::rgba(60, 66, 80, 255))
+                        .background(Color::rgba(60, 66, 80, 255))
                         .show(|ui| {
                             ui.label("This dialog moves along.");
                             ui.row().gap(8.).show(|ui| {
@@ -144,7 +143,7 @@ fn button<'u, 'a, V: 'static>(
         .padding(8.)
         .radius(6.)
         .background(BLUE)
-        .hover_background(Paint::rgba(70, 115, 205, 255))
+        .hover_background(Color::rgba(70, 115, 205, 255))
 }
 
 /// The content of one window.
@@ -189,8 +188,8 @@ impl View for Counter {
                 ui.button("Increase")
                     .padding(8.)
                     .radius(6.)
-                    .background(Paint::rgba(50, 90, 170, 255))
-                    .hover_background(Paint::rgba(70, 115, 205, 255))
+                    .background(Color::rgba(50, 90, 170, 255))
+                    .hover_background(Color::rgba(70, 115, 205, 255))
                     .on_click(|this, _| this.count.update(|n| *n += 1));
                 ui.label(&self.count).font_size(24.).width(80.);
             });
@@ -205,10 +204,7 @@ impl View for Counter {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{
-        WindowOptions,
-        host::{Report, video},
-    };
+    use rxui_slice::{WindowOptions, embed::Report, video::stream};
     use std::cell::RefCell;
 
     meter::start();
@@ -221,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let writer = counter.seconds.writer();
     let every = has("--every").then(|| counter.seconds.clone());
     let counter = Entity::new(counter);
-    let (video, pictures) = video();
+    let (video, pictures) = stream();
     let moves = Rc::new(Cell::new((0, 0)));
     let rate = value("--moves").map(|n| n.parse::<f64>()).transpose()?;
     let place = Value::new(0);
@@ -275,7 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let options = WindowOptions::new(title)
                 .size(size)
-                .background([0.09, 0.1, 0.13, 1.]);
+                .background(Color::rgb(23, 26, 33));
             if !has_panel {
                 cx.open_window(options, &counter);
                 continue;
@@ -307,8 +303,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 /// Sends 60 pictures a second with a moving wave.
-fn play(video: &rxui_slice::host::VideoWriter) {
-    use rxui_slice::host::Picture;
+fn play(video: &rxui_slice::video::VideoWriter) {
+    use rxui_slice::video::Picture;
     #[cfg(target_os = "linux")]
     if let Some(command) = backend::value("--decoder") {
         if let Err(error) = decoder::play(video, &command, true, |_| true) {

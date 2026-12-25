@@ -1,6 +1,6 @@
 use crate::{
-    Align, ElementRef, Find, Key, KeyEvent, ListValue, Place, Role, TestUi, Ui, Value, View,
-    derive, scene::Paint,
+    Align, ElementRef, Find, Key, KeyEvent, ListValue, Role, TestUi, Ui, Value, View, derive,
+    scene::Color,
 };
 
 /// A page with a menu that opens a dialog, which opens another one and has a popup.
@@ -28,7 +28,7 @@ impl View for Page {
             .gap(4.)
             .fill_width()
             .fill_height()
-            .background(Paint::theme(1))
+            .background(Color::theme(1))
             .on_key(|this, e, _| this.note(&format!("{:?}", e.key)))
             .on_wheel(|this, _, _| this.note("wheel"))
             .on_click(|this, _| this.note("click"))
@@ -44,7 +44,7 @@ impl View for Page {
                     .placeholder("behind")
                     .reference(&self.behind);
                 ui.button("menu").on_click(|this, _| this.menu.set(true));
-                ui.popup(&self.menu, Place::default(), |_, ui| {
+                ui.popup(&self.menu, |_, ui| {
                     let first = focus_first(ui);
                     ui.button("open").reference(&first).on_click(|this, _| {
                         this.menu.set(false);
@@ -55,12 +55,12 @@ impl View for Page {
                     ui.column()
                         .width(200.)
                         .padding(8.)
-                        .background(Paint::theme(2))
+                        .background(Color::theme(2))
                         .show(|ui| {
                             ui.label(format!("Edit {name}"));
                             ui.button("choose")
                                 .on_click(|this, _| this.choices.set(true));
-                            ui.popup(&this.choices, Place::default(), |_, ui| {
+                            ui.popup(&this.choices, |_, ui| {
                                 let first = focus_first(ui);
                                 ui.button("choice")
                                     .reference(&first)
@@ -285,7 +285,7 @@ fn enter_presses_the_default_button() {
     t.key(Key::Backspace);
     // A held key does not press it.
     t.key(KeyEvent {
-        repeat: true,
+        is_repeat: true,
         ..Key::Enter.into()
     });
     assert_eq!(log(&t), "");
@@ -417,7 +417,7 @@ impl View for Aligned {
             .line_height(self.1.derive(|s| s / 10.))
             .radius(&self.1)
             .border(&self.1)
-            .border_color(Paint::theme(1));
+            .border_color(Color::theme(1));
     }
 }
 #[test]
@@ -474,7 +474,7 @@ impl View for Options {
             ] {
                 ui.row()
                     .pressable()
-                    .on_click(|this, _| this.on.modify(|on| *on = !*on))
+                    .on_click(|this, _| this.on.update(|on| *on = !*on))
                     .accessibility_role(role)
                     .show(|ui| {
                         ui.label(name);
@@ -484,7 +484,7 @@ impl View for Options {
                 row.row()
                     .pressable()
                     .accessibility_role(Role::CheckBox)
-                    .on_click(|this, _, _| this.on.modify(|on| *on = !*on))
+                    .on_click(|this, _, _| this.on.update(|on| *on = !*on))
                     .show(|row| {
                         row.label("in a list");
                     });
@@ -500,7 +500,7 @@ fn enter_on_a_checkbox_presses_the_default_button() {
     let view = Options {
         open: Value::new(Some(())),
         on: Value::new(false),
-        rows: ListValue::new([1]),
+        rows: ListValue::from([1]),
         saved: Value::new(0),
     };
     let mut t = TestUi::new(view, [300., 300.]);

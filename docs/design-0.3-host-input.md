@@ -33,9 +33,9 @@ ui.column()
             unlock_pointer();
             cx.prevent_default();
         }
-        this.keys.set(e.code, e.pressed);
+        this.keys.set(e.code, e.is_pressed);
     })
-    .on_motion(|this, e, _| this.aim(e.delta, e.time))
+    .on_raw_motion(|this, e, _| this.aim(e.delta, e.time))
     .on_window(|this, change, _| match change {
         WindowEvent::Focus(has_focus) => this.has_focus.set(*has_focus),
         WindowEvent::Lock(lock) => this.lock.set(*lock),
@@ -54,7 +54,7 @@ ui.column()
 - Calls are wishes. The host fulfills them after the current event, and before it sleeps.
 - **`cx.window()` is `None`** if no window caused the call, for example for a message from another
   thread. A view keeps the handle from `on_mount` for that.
-- **`on_window`** reaches all elements that listen, wherever the focus is. **`on_motion`** goes the way
+- **`on_window`** reaches all elements that listen, wherever the focus is. **`on_raw_motion`** goes the way
   of raw keys: from the element with the focus outwards, or to the outermost element.
 - Neither makes an element stop the pointer, so a layer above others can listen.
 
@@ -135,11 +135,12 @@ application has to offer one, usually Escape.
 
 ```rust,ignore
 t.click("Steer");
-assert!(t.wishes().pointer_lock);
+assert!(t.wishes().wants_pointer_lock);
 t.window_event(WindowEvent::Lock(PointerLock::Locked));
 ```
 
-`Wishes` has `pointer_lock`, `fullscreen`, `cursor_hidden` and the shape of the pointer.
+`Wishes` has `wants_pointer_lock`, `wants_focus`, `is_fullscreen`, `is_cursor_hidden`, the title and the shape of
+the pointer.
 
 ## What was tested
 

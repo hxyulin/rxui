@@ -1,5 +1,5 @@
 use super::{Test, layout::Random};
-use crate::{ListValue, RowUi, Selection, Ui, Value, View, scene::Paint};
+use crate::{ListValue, RowUi, Selection, Ui, Value, View, scene::Color};
 
 enum Item {
     Group(String),
@@ -40,8 +40,8 @@ impl Panel {
             |ui| {
                 ui.row()
                     .bind_background(|this, item| match this.selection.is_selected(item) {
-                        true => Paint::theme(1),
-                        false => Paint::NONE,
+                        true => Color::theme(1),
+                        false => Color::NONE,
                     })
                     .show(|ui| {
                         ui.label(prefix);
@@ -74,7 +74,7 @@ impl View for Panel {
     }
 }
 fn panel(items: impl IntoIterator<Item = Item>, is_list: bool) -> (Test<Panel>, ListValue<Item>) {
-    let items = ListValue::new(items);
+    let items = ListValue::from_iter(items);
     let t = Test::new(Panel {
         items: items.clone(),
         selection: Selection::new(),

@@ -14,15 +14,15 @@
 //! They can also not call what is only for RXUI. A derived list stays as it is:
 //!
 //! ```compile_fail
-//! use rxui_slice::{ListSource, ListValue, derive_list};
-//! let numbers = ListValue::new([1, 2, 3]);
-//! let even = derive_list(&numbers, |rows| rows.retain(|n| **n % 2 == 0));
+//! use rxui_slice::{ListValue, StoredList};
+//! let numbers = ListValue::from([1, 2, 3]);
+//! let even = numbers.derive_list(|rows| rows.retain(|n| **n % 2 == 0));
 //! (&even).list().push(4);
 //! ```
 //!
 //! ```compile_fail
 //! fn page(ui: &mut rxui_slice::Ui<'_, Page>) {
-//!     use rxui_slice::Surface;
+//!     use rxui_slice::AnyUi;
 //!     ui.recorder();
 //! }
 //! # struct Page;
@@ -32,19 +32,16 @@
 //! A control accepts them as before:
 //!
 //! ```
-//! use rxui_slice::{Binding, IntoText, ListSource, Property, Source, Surface, Ui, Value};
-//! fn slider(value: impl Into<Binding<f32>>, width: impl Property<f32>) {}
-//! fn table<T>(rows: impl ListSource<T>) {}
-//! fn title(ui: &mut impl Surface, text: impl IntoText) {}
+//! use rxui_slice::{AnyList, AnyUi, Source, StoredList, Value};
+//! fn table<T>(rows: impl AnyList<T>) {}
+//! fn tree<T>(rows: impl StoredList<T>) {}
+//! fn title(ui: &mut impl AnyUi) {}
 //! fn shown(value: &impl Source<Item = f32>) -> f32 { value.read(|n| *n) }
 //! let value = Value::new(1.);
-//! slider(&value, &value);
-//! slider(&value, 20.);
 //! assert_eq!(shown(&value), 1.);
 //! ```
 use crate::{
-    DerivedList, Gradient, Icon, ListValue, MultiSelection, RowUi, Rows, Selection, Size, Ui,
-    scene::Paint,
+    DerivedList, LazyList, ListValue, MultiSelection, RowUi, Selection, Ui,
     value::{Derived, Value},
 };
 
@@ -55,22 +52,31 @@ impl<T> Sealed for Value<T> {}
 impl<T> Sealed for Derived<T> {}
 impl<T> Sealed for ListValue<T> {}
 impl<T> Sealed for DerivedList<T> {}
-impl<S> Sealed for Rows<S> {}
+impl<S> Sealed for LazyList<S> {}
 impl Sealed for Selection {}
 impl Sealed for MultiSelection {}
 impl<V> Sealed for Ui<'_, V> {}
 impl<V, T> Sealed for RowUi<'_, V, T> {}
-impl Sealed for str {}
-impl Sealed for String {}
-impl Sealed for std::fmt::Arguments<'_> {}
-impl Sealed for f32 {}
-impl Sealed for [f32; 2] {}
-impl Sealed for Paint {}
-impl Sealed for bool {}
-impl Sealed for Size {}
-impl Sealed for Gradient {}
-impl Sealed for Icon {}
-impl Sealed for Option<Icon> {}
+
+/// Compares handles by what they name, and not by its content.
+macro_rules! identity {
+    ($(<$($t:ident),*> $name:ty: $id:expr;)*) => {$(
+        /// Whether both handles name the same thing. The content does not matter.
+        impl<$($t),*> PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                $id(self) == $id(other)
+            }
+        }
+        impl<$($t),*> Eq for $name {}
+        /// By identity, as in `==`. The content can change while the handle is a key of a map.
+        impl<$($t),*> std::hash::Hash for $name {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                std::hash::Hash::hash(&$id(self), state);
+            }
+        }
+    )*};
+}
+pub(crate) use identity;
 
 /// An argument that only this crate has. A method with it is not for applications.
 #[derive(Clone, Copy, Debug)]

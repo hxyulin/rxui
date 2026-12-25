@@ -1,13 +1,15 @@
 //! Frames of the host without a window.
 #![cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 #[cfg(target_os = "macos")]
-use rxui_slice::metal::{MetalError, OffscreenTexture};
+use rxui_slice::render::metal::{MetalError, OffscreenTexture};
 use rxui_slice::{
-    Entity, FrameCounts, Rendering, Ui, Value, View, Window,
-    cpu::{CpuError, CpuTarget, Format},
-    engine::Engine,
-    host::{Canvas, GraphicsError, Picture, Renderer, VideoStream, VideoWriter},
-    scene::{Paint, VideoId},
+    Color, Entity, Rendering, Ui, Value, View,
+    embed::{FrameCounts, GraphicsError, Renderer, Window, WindowCanvas},
+    render::{
+        cpu::{CpuError, CpuTarget, Format},
+        engine::Engine,
+    },
+    video::{Picture, VideoId, VideoStream, VideoWriter},
 };
 use std::rc::Rc;
 
@@ -24,7 +26,7 @@ impl View for Hud {
             ui.block()
                 .width(30.)
                 .height(10.)
-                .background(Paint::rgba(200, 40, 40, 255));
+                .background(Color::rgba(200, 40, 40, 255));
         });
     }
 }
@@ -45,7 +47,7 @@ impl Memory {
     fn draw(
         &mut self,
         renderer: &mut Renderer,
-        (canvas, window): (&mut Canvas, &mut Window),
+        (canvas, window): (&mut WindowCanvas, &mut Window),
         size: [u32; 2],
     ) -> Result<Option<FrameCounts>, GraphicsError> {
         let pixels = match self {
@@ -68,7 +70,7 @@ impl Memory {
 }
 struct Test {
     renderer: Renderer,
-    canvases: [Canvas; 2],
+    canvases: [WindowCanvas; 2],
     windows: [Window; 2],
     targets: [Memory; 2],
     text: Value<String>,
@@ -84,7 +86,7 @@ impl Test {
         let view = Entity::new(Hud { text: text.clone() });
         let (stream, video) = VideoStream::new(VideoId(1), || ());
         let mut streams = [Some(Rc::new(stream)), None].into_iter();
-        let canvases = [(); 2].map(|()| Canvas::new(streams.next().flatten()));
+        let canvases = [(); 2].map(|()| WindowCanvas::new(streams.next().flatten()));
         let windows = [(); 2].map(|()| Window::new(&view, SIZE.map(|v| v as f32), 1.));
         let targets = [(); 2].map(|()| Memory::new(&mut renderer));
         Self {
@@ -244,10 +246,10 @@ fn elements_show_streams(rendering: Rendering) {
         streams: [first, second],
         unknown: VideoId(3),
     });
-    let (mut canvas, mut target) = (Canvas::new(None), Memory::new(&mut renderer));
+    let (mut canvas, mut target) = (WindowCanvas::new(None), Memory::new(&mut renderer));
     let mut window = Window::new(&view, SIZE.map(|v| v as f32), 1.);
-    window.set_colors([0., 0., 0., 1.], &[]);
-    let mut look = |canvas: &mut Canvas, window: &mut Window, renderer: &mut Renderer| {
+    window.set_background(Color::rgb(0, 0, 0));
+    let mut look = |canvas: &mut WindowCanvas, window: &mut Window, renderer: &mut Renderer| {
         // One that `recover` replaced has no memory for the old target.
         if canvas.size() == [0; 2] {
             target = Memory::new(renderer);

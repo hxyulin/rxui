@@ -25,7 +25,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, instructions},
     };
-    use rxui_slice::{Entity, Spring, Ui, Value, View, Window, scene::Paint};
+    use rxui_slice::{Color, Entity, Spring, Ui, Value, View, embed::Window};
     use std::time::Duration;
 
     const SIZE: [u32; 2] = [900, 520];
@@ -59,14 +59,14 @@ mod measure {
                         .height(20.)
                         .transition(spring())
                         .bind_background(|this| match this.color.get() {
-                            true => Paint::rgba(255, 255, 255, 255),
-                            false => Paint::rgba(0, 0, 0, 255),
+                            true => Color::rgba(255, 255, 255, 255),
+                            false => Color::rgba(0, 0, 0, 255),
                         });
                     ui.label("value").opacity(&self.fade);
                     ui.block()
                         .width(&self.width)
                         .height(10.)
-                        .background(Paint::rgba(9, 99, 9, 255));
+                        .background(Color::rgba(9, 99, 9, 255));
                 });
                 ui.column().fill_width().show(|ui| {
                     for n in 0..self.around {

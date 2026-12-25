@@ -1,7 +1,7 @@
 //! Connects a window with the assistive technology of the system.
 #[cfg(target_os = "macos")]
 use super::system::notices::first_tree;
-use super::{Canvas, Message, Renderer};
+use super::{Message, Renderer, WindowCanvas};
 use crate::Window as Content;
 use accesskit_winit::{Adapter, Event, WindowEvent};
 use winit::{
@@ -60,7 +60,7 @@ impl Accessibility {
     /// reader can still read it, so it gets one here that is not drawn.
     pub fn update(
         &mut self,
-        canvas: &mut Canvas,
+        canvas: &mut WindowCanvas,
         window: &mut Content,
         renderer: &mut Renderer,
         is_visible: bool,

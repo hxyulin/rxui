@@ -15,7 +15,7 @@ mod style_page;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use rxui_slice::{Density, Theme, engine::Engine};
+    use rxui_slice::{Density, Theme, render::engine::Engine};
     use std::path::PathBuf;
 
     let folder = PathBuf::from(
@@ -46,12 +46,15 @@ fn main() {
 mod draw {
     use super::{states_page::States, style_page::Page};
     use rxui_slice::{
-        Density, Entity, Key, PointerButton, Theme, View, Window,
-        cpu::{Cpu, CpuScene, CpuTarget, Format},
-        engine::Engine,
-        metal::{Metal, MetalScene, OffscreenTexture},
-        scene::{Backend, Frame, GlyphUpload},
-        text::TextEngine,
+        Density, Entity, Key, PointerButton, Theme, View,
+        embed::Window,
+        render::{
+            cpu::{Cpu, CpuScene, CpuTarget, Format},
+            engine::Engine,
+            metal::{Metal, MetalScene, OffscreenTexture},
+            scene::{Backend, Frame, GlyphUpload},
+            text::TextEngine,
+        },
     };
     use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 
@@ -178,7 +181,7 @@ mod draw {
 #[cfg(target_os = "macos")]
 mod contrast {
     use super::{draw, style_page::picture};
-    use rxui_slice::{Canvas, Shadow, Ui, View, engine::Engine, scene::Paint, theme};
+    use rxui_slice::{Canvas, Color, Shadow, Ui, View, render::engine::Engine, theme};
 
     const SIZE: [f32; 2] = [340., 60.];
     #[derive(Clone, Copy)]
@@ -202,7 +205,7 @@ mod contrast {
             ui.stack().fill_width().fill_height().show(|ui| {
                 ui.canvas(move |_, c: &mut Canvas| match below {
                     Below::Black => {
-                        c.rect([0., 0., SIZE[0], SIZE[1]], 0., Paint::rgba(0, 0, 0, 255))
+                        c.fill_rect([0., 0., SIZE[0], SIZE[1]], 0., Color::rgba(0, 0, 0, 255))
                     }
                     _ => picture(c, SIZE, is_busy),
                 })
@@ -211,15 +214,15 @@ mod contrast {
                 let text = ui
                     .label("12 : 7 Channel 4")
                     .font_size(self.size)
-                    .color(Paint::rgba(255, 255, 255, 255))
+                    .color(Color::rgba(255, 255, 255, 255))
                     .margin(8.);
                 match below {
                     Below::Black | Below::Nothing => text,
                     Below::Sharp => {
-                        text.text_shadow(Shadow::new(Paint::rgba(0, 0, 0, 200)).offset(0., 2.))
+                        text.text_shadow(Shadow::new(Color::rgba(0, 0, 0, 200)).offset([0., 2.]))
                     }
                     Below::Shadow => text.text_shadow(theme::TEXT_SHADOW),
-                    Below::Box => text.background(Paint::rgba(0, 0, 0, 204)),
+                    Below::Box => text.background(Color::rgba(0, 0, 0, 204)),
                 };
             });
         }

@@ -13,15 +13,15 @@ pub(crate) fn engine() -> Engine {
     engine.set_family("Source Sans 3");
     engine
 }
-fn style(size: f32) -> TextStyle {
-    TextStyle {
+fn style(size: f32) -> FontStyle {
+    FontStyle {
         size,
         line_height: 20.,
         weight: 400,
-        ..TextStyle::default()
+        ..FontStyle::default()
     }
 }
-fn glyphs(engine: &mut Engine, text: &str, style: &TextStyle, fit: Fit) -> ([f32; 2], Vec<Glyph>) {
+fn glyphs(engine: &mut Engine, text: &str, style: &FontStyle, fit: Fit) -> ([f32; 2], Vec<Glyph>) {
     let mut out = Vec::new();
     let size = engine.glyphs(text, style, fit, 2., &mut out);
     (size, out)
@@ -39,7 +39,7 @@ fn the_table_gives_the_glyphs_of_the_shaper() {
         "50% / 3",
     ] {
         for (size, tabular) in [(11., false), (13., true), (17.3, false)] {
-            let style = TextStyle {
+            let style = FontStyle {
                 tabular,
                 ..style(size)
             };
@@ -324,7 +324,7 @@ fn an_ellipsis_shows_as_much_as_fits() {
 fn tabular_digits_have_one_width() {
     let mut engine = engine();
     let mut width = |text, tabular| {
-        let style = TextStyle {
+        let style = FontStyle {
             tabular,
             ..style(14.)
         };
@@ -445,7 +445,7 @@ fn families_and_italics_have_tables_of_their_own() {
     engine.font_family(brand, ["Not there", "Noto Sans Arabic"]);
     engine.font_family(waits, ["Test Mono"]);
     let text = "12.5 AV To";
-    let of = |family, italic| TextStyle {
+    let of = |family, italic| FontStyle {
         family,
         italic,
         ..style(14.)
@@ -479,7 +479,7 @@ fn families_and_italics_have_tables_of_their_own() {
 fn the_fonts_of_the_system_are_found_and_use_tables() {
     let mut engine = Engine::new();
     engine.load_system_fonts();
-    let mono = TextStyle {
+    let mono = FontStyle {
         family: FontFamily::MONOSPACE,
         ..style(14.)
     };
@@ -504,7 +504,7 @@ fn with_system(font: Option<&'static [u8]>) -> Engine {
 }
 /// The fonts and glyphs of a text, from the engine and from cosmic-text with all fonts.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &TextStyle) {
+fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &FontStyle) {
     let glyphs = |line: cosmic::ShapeLine| -> Vec<_> {
         let words = line.spans.into_iter().flat_map(|span| span.words);
         let glyphs = words.flat_map(|word| word.glyphs);
@@ -527,7 +527,7 @@ fn usual_text_does_not_read_all_fonts() {
     let mut engine = with_system(None);
     for family in [FontFamily::SANS_SERIF, FontFamily::MONOSPACE] {
         for (weight, italic) in [(400, false), (700, false), (400, true)] {
-            let style = TextStyle {
+            let style = FontStyle {
                 family,
                 weight,
                 italic,
@@ -543,7 +543,7 @@ fn usual_text_does_not_read_all_fonts() {
     let words = rich(&[("one ", false), ("two", true)]);
     rich_glyphs(&mut engine, &words, style(14.), Fit::Line);
     engine.font_family(FontFamily::own(0), ["Avenir Next"]);
-    let named = TextStyle {
+    let named = FontStyle {
         family: FontFamily::own(0),
         ..style(13.)
     };
@@ -589,7 +589,7 @@ fn text_looks_as_if_all_fonts_had_been_there() {
                 n => FontFamily::own(n - 1),
             };
             for (text, weight) in texts.iter().flat_map(|t| [400, 600, 700].map(|w| (t, w))) {
-                let style = TextStyle {
+                let style = FontStyle {
                     family,
                     weight,
                     italic,
@@ -619,7 +619,7 @@ fn a_missing_character_changes_no_other_text() {
     // Families that come after all fonts were read, from the system and from the application.
     let brand = FontFamily::own(0);
     engine.font_family(brand, ["Helvetica Neue"]);
-    let named = TextStyle {
+    let named = FontStyle {
         family: brand,
         ..style(13.)
     };
@@ -716,7 +716,7 @@ fn rich(parts: &[(&str, bool)]) -> crate::words::Words {
 fn rich_glyphs(
     engine: &mut Engine,
     words: &crate::words::Words,
-    style: TextStyle,
+    style: FontStyle,
     fit: Fit,
 ) -> ([f32; 2], Vec<Glyph>, Vec<TextPart>) {
     let (mut glyphs, mut parts) = (Vec::new(), Vec::new());

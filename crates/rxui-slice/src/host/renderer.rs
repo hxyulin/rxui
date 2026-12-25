@@ -25,7 +25,7 @@ const MOST_ERRORS: u32 = 5;
 
 /// What the backend and the host keep of the frames of one window.
 #[derive(Debug, Default)]
-pub struct Canvas {
+pub struct WindowCanvas {
     scene: AnyScene,
     /// Something shows through where no element is.
     is_above: bool,
@@ -47,7 +47,7 @@ pub struct Canvas {
     /// The window had a frame that was not drawn, so its scene lacks changes.
     is_ahead: bool,
 }
-impl Canvas {
+impl WindowCanvas {
     /// For a window above a video that fills it, if there is one.
     pub fn new(video: Option<Rc<VideoStream>>) -> Self {
         Self {
@@ -219,13 +219,13 @@ impl Renderer {
     }
     /// Goes on with a new device after the last one was lost.
     #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
-    pub(super) fn set_gpu(&mut self, gpu: Gpu, canvas: &mut Canvas) {
+    pub(super) fn set_gpu(&mut self, gpu: Gpu, canvas: &mut WindowCanvas) {
         self.backend = AnyBackend::Wgpu(Box::new(gpu));
         self.engine.upload_again();
         canvas.start_again();
     }
     /// Whether [`Self::draw`] can start now without waiting for the GPU.
-    pub fn ready(&mut self, canvas: &mut Canvas) -> bool {
+    pub fn ready(&mut self, canvas: &mut WindowCanvas) -> bool {
         self.backend.ready(&mut canvas.scene)
     }
     /// Draws all changes of a window into a target of a size in pixels. Returns `None` if the
@@ -236,7 +236,7 @@ impl Renderer {
     /// Fails if this frame or an earlier one failed. Call [`Self::recover`] then.
     pub fn draw<'a>(
         &mut self,
-        canvas: &mut Canvas,
+        canvas: &mut WindowCanvas,
         window: &mut Window,
         size: [u32; 2],
         scale: f32,
@@ -299,7 +299,7 @@ impl Renderer {
     /// whether one is new for this window.
     fn take_videos(
         &mut self,
-        canvas: &mut Canvas,
+        canvas: &mut WindowCanvas,
         draws: &[Draw],
         [width, height]: [f32; 2],
     ) -> Result<bool, GraphicsError> {
@@ -379,7 +379,7 @@ impl Renderer {
         video
     }
     /// Brings the elements of a window up to date without drawing them.
-    pub(super) fn frame_without_drawing(&mut self, canvas: &mut Canvas, window: &mut Window) {
+    pub(super) fn frame_without_drawing(&mut self, canvas: &mut WindowCanvas, window: &mut Window) {
         window.frame(&mut self.engine);
         canvas.is_ahead = true;
     }
@@ -400,7 +400,7 @@ impl Renderer {
     pub fn recover<'a>(
         &mut self,
         error: GraphicsError,
-        canvases: impl IntoIterator<Item = &'a mut Canvas>,
+        canvases: impl IntoIterator<Item = &'a mut WindowCanvas>,
     ) -> Result<bool, GraphicsError> {
         self.good = 0;
         self.errors += 1;

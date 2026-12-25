@@ -44,9 +44,13 @@ mod measure {
         usage::{self, COUNTED, cpu_time, engine, instructions},
     };
     use rxui_slice::{
-        Entity, FrameCounts, Key, ListValue, Ui, Value, View, Window,
-        engine::Engine,
-        scene::{Draw, Frame, Nv12, Paint, VideoId},
+        Color, Entity, Key, ListValue, Ui, Value, View,
+        embed::{FrameCounts, Window},
+        render::{
+            engine::Engine,
+            scene::{Draw, Frame, Nv12},
+        },
+        video::VideoId,
     };
     use std::time::Instant;
 
@@ -113,11 +117,11 @@ mod measure {
             .gap(8.)
             .radius(8.)
             .border(0.75)
-            .border_color(Paint::rgba(128, 153, 182, 90))
-            .background(Paint::rgba(14, 22, 34, 231))
-            .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 120)).blur(8.))
+            .border_color(Color::rgba(128, 153, 182, 90))
+            .background(Color::rgba(14, 22, 34, 231))
+            .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
             .show(|ui| {
-                ui.label(health).font_size(22.).weight(600).tabular();
+                ui.label(health).font_size(22.).font_weight(600).tabular();
                 ui.row().gap(3.).show(|ui| {
                     for i in 0..13 {
                         let alpha = if i < 8 { 255 } else { 60 };
@@ -125,7 +129,7 @@ mod measure {
                             .width(26.)
                             .height(12.)
                             .radius(1.)
-                            .background(Paint::rgba(91, 160, 255, alpha));
+                            .background(Color::rgba(91, 160, 255, alpha));
                     }
                 });
                 ui.row().gap(6.).show(|ui| {
@@ -134,7 +138,7 @@ mod measure {
                             .width(66.)
                             .height(30.)
                             .radius(4.)
-                            .background(Paint::rgba(34, 46, 60, 255))
+                            .background(Color::rgba(34, 46, 60, 255))
                             .show(|ui| {
                                 ui.label(format!("{}", 400 + i)).font_size(19.);
                             });
@@ -299,7 +303,7 @@ mod measure {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.column().padding(20.).gap(10.).show(|ui| {
                 ui.text_input(&self.text).width(300.);
-                let choose = ui.handler(|this, item: String, _| this.chosen.set(item));
+                let choose = ui.listener(|this, item: String, _| this.chosen.set(item));
                 combobox(ui, "items", &self.items, &self.chosen, choose);
             });
         }
@@ -308,7 +312,7 @@ mod measure {
     fn form(backend: &str, tabs: usize, change: impl FnMut(usize) -> Change) -> Result {
         let view = Entity::new(Form {
             text: Value::new("some text".into()),
-            items: ListValue::new((0..1000).map(|i| format!("item {i}"))),
+            items: ListValue::from_iter((0..1000).map(|i| format!("item {i}"))),
             chosen: Value::default(),
         });
         let mut window = Window::new(&view, [600., 500.], 1.);
@@ -378,7 +382,7 @@ mod measure {
         }
     }
     fn insert(backend: &str) -> Result {
-        let rows = ListValue::new((0..10_000).map(|i| format!("row {i}")));
+        let rows = ListValue::from_iter((0..10_000).map(|i| format!("row {i}")));
         let mut window = Window::new(&Entity::new(Rows(rows.clone())), [600., 800.], 1.);
         let mut gpu = Gpu::new(backend, [600, 800]);
         run(&mut gpu, &mut window, &mut engine(), 100, None, |t| {
@@ -485,7 +489,7 @@ mod measure {
             Box::new(move |window| match change {
                 Whole::Number => number.set(100. + t as f64 * 1.7),
                 Whole::Everything => {
-                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                    window.set_background(Color::rgb(0, 0, (t % 50) as u8));
                 }
                 Whole::Opacity => opacity.set(0.3 + (t % 60) as f32 / 100.),
             })
@@ -510,13 +514,13 @@ mod measure {
     }
     /// A step of zero draws everything instead.
     fn scroll(backend: &str, step: f32) -> Result {
-        let view = Entity::new(Log(ListValue::new(0..10_000)));
+        let view = Entity::new(Log(ListValue::from_iter(0..10_000)));
         let mut window = Window::new(&view, [1100., 520.], 2.);
         let mut gpu = Gpu::new(backend, [2200, 1040]);
         run(&mut gpu, &mut window, &mut engine(), 400, None, |t| {
             Box::new(move |window| {
                 if step == 0. {
-                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                    window.set_background(Color::rgb(0, 0, (t % 50) as u8));
                 }
                 window.pointer_moved([500., 200.]);
                 window.wheel([0., step]);

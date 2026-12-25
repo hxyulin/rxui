@@ -11,8 +11,8 @@
 //! `--backend cpu|gpu` selects what draws. With `--listen`, each line of the standard input is a
 //! command, and the answer is the state of the application. A script can play the user that way.
 use rxui_slice::{
-    CloseRequest, ColorScheme, Command, Cx, Entity, FileDialog, Handler, Key, Menu, MenuBar,
-    MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions, scene::Paint,
+    CloseRequest, Color, ColorScheme, Command, Cx, Entity, FileDialog, Key, Listener, Menu,
+    MenuBar, MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions,
 };
 use std::fmt::Write;
 
@@ -21,8 +21,8 @@ mod backend;
 #[path = "shared/usage.rs"]
 mod usage;
 
-const BLUE: Paint = Paint::rgba(50, 90, 170, 255);
-const DARK: Paint = Paint::rgba(34, 38, 48, 255);
+const BLUE: Color = Color::rgba(50, 90, 170, 255);
+const DARK: Color = Color::rgba(34, 38, 48, 255);
 
 /// What can be in the main window or in one of its own. It stands for a device that has to stop.
 struct Counter {
@@ -220,7 +220,7 @@ impl View for Document {
                 .padding(20.)
                 .gap(12.)
                 .radius(8.)
-                .background(Paint::rgba(60, 66, 80, 255))
+                .background(Color::rgba(60, 66, 80, 255))
                 .show(|ui| {
                     ui.label(title);
                     ui.row().gap(8.).show(|ui| {
@@ -247,12 +247,12 @@ fn button<'u, 'a, V: 'static>(
         .padding(8.)
         .radius(6.)
         .background(BLUE)
-        .hover_background(Paint::rgba(70, 115, 205, 255))
+        .hover_background(Color::rgba(70, 115, 205, 255))
 }
 /// The menus of macOS. Their shortcuts work everywhere.
 fn set_menus(cx: &mut Cx<'_, Document>) {
     let item = |title, key, run: fn(&mut Document, &mut Cx<'_, Document>)| {
-        let run: Handler<()> = cx.handler(move |this, (), cx| run(this, cx));
+        let run: Listener<()> = cx.listener(move |this, (), cx| run(this, cx));
         let command = Command::new(title).with_shortcut(Key::Char(key).with_command());
         MenuItem::command(&command).on_click(run)
     };
@@ -260,7 +260,7 @@ fn set_menus(cx: &mut Cx<'_, Document>) {
         .item(item("Open…", 'o', Document::open))
         .item(item("Save", 's', Document::save))
         .item(item("Tear off", 't', Document::tear_off));
-    let bar = MenuBar::usual().menu(file);
+    let bar = MenuBar::standard().menu(file);
     cx.set_menus(bar);
 }
 
@@ -270,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if backend::has("--listen") {
         let mut first = [true; 8];
         host.on_report(move |report| {
-            if let rxui_slice::host::Report::Frame { window, .. } = report
+            if let rxui_slice::embed::Report::Frame { window, .. } = report
                 && let Some(is_first) = first.get_mut(window)
                 && std::mem::take(is_first)
             {
@@ -279,7 +279,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     host.run(|cx| {
-        let document = Entity::build(|cx| {
+        let document = Entity::new_with(|cx| {
             let document = Document::new();
             cx.on_close_request(|this: &mut Document, request, cx| {
                 if this.is_changed() && !this.is_given_up.get() {

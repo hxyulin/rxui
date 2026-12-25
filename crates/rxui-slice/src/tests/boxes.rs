@@ -2,7 +2,7 @@
 use super::{Test, logged};
 use crate::{
     Entity, Gradient, Shadow, Ui, Value, View,
-    scene::{Instance, Paint},
+    scene::{Color, Instance},
     theme,
 };
 
@@ -82,7 +82,7 @@ fn a_gradient_has_its_border_above_and_ends_under_the_pointer() {
     );
     assert_eq!(
         (all[0].border, all[1].color, all[1].border),
-        (0., Paint::NONE, 1.)
+        (0., Color::NONE, 1.)
     );
     t.window.pointer_moved([50., 10.]);
     let all = shapes(&mut t, "gradient");
@@ -174,7 +174,7 @@ fn a_shadow_needs_no_letter() {
     impl View for Empty {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.label("")
-                .text_shadow(Shadow::new(Paint::rgba(0, 0, 0, 255)));
+                .text_shadow(Shadow::new(Color::rgba(0, 0, 0, 255)));
         }
     }
     assert_eq!(Test::new(Empty).screen.shown(), []);

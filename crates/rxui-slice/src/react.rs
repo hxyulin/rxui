@@ -115,6 +115,12 @@ impl Reaction {
     pub fn into_task(self) -> Task {
         Task::of_reaction(self.key)
     }
+    /// Tells later whether the handler still exists.
+    #[cfg(debug_assertions)]
+    pub(crate) fn liveness(&self) -> impl Fn() -> bool + 'static {
+        let key = self.key;
+        move || is_live(key)
+    }
 }
 impl fmt::Debug for Reaction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

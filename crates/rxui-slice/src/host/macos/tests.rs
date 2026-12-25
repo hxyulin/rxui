@@ -10,12 +10,12 @@ use crate::{
     cpu::CpuError,
     engine::Engine,
     host::{
-        Canvas, Contents, GraphicsError, Picture, Refusal, Renderer, VideoStream, VideoWriter,
+        Contents, GraphicsError, Renderer, VideoError, WindowCanvas,
         surfaces::Surfaces,
-        video::{Follower, Spot},
+        video::{Follower, Picture, Spot, VideoStream, VideoWriter},
     },
     metal::{Metal, OffscreenTexture},
-    scene::{Paint, VideoId},
+    scene::{Color, VideoId},
 };
 use objc2::{
     rc::{Retained, autoreleasepool},
@@ -184,16 +184,16 @@ impl View for Hud {
                     .gap(6.)
                     .radius(8.)
                     .border(0.75)
-                    .border_color(Paint::rgba(128, 153, 182, 90))
-                    .background(Paint::rgba(14, 22, 34, alpha))
-                    .shadow(crate::Shadow::new(Paint::rgba(0, 0, 0, 120)).blur(8.))
+                    .border_color(Color::rgba(128, 153, 182, 90))
+                    .background(Color::rgba(14, 22, 34, alpha))
+                    .shadow(crate::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
                     .show(|ui| {
-                        ui.label(&self.text).color(Paint::rgba(255, 255, 255, 255));
+                        ui.label(&self.text).color(Color::rgba(255, 255, 255, 255));
                         ui.block()
                             .width(&self.width)
                             .height(12.)
                             .radius(1.)
-                            .background(Paint::rgba(91, 160, 255, 255));
+                            .background(Color::rgba(91, 160, 255, 255));
                     });
             }
         });
@@ -224,7 +224,7 @@ fn picture(size: [u32; 2]) -> Picture {
 struct Cpu {
     renderer: Renderer,
     window: Window,
-    canvas: Canvas,
+    canvas: WindowCanvas,
     surfaces: Surfaces,
     stage: Stage,
 }
@@ -233,7 +233,7 @@ impl Cpu {
         Self {
             renderer: Renderer::new(engine(), Rendering::Cpu).unwrap(),
             window: window(view),
-            canvas: Canvas::with_video(stream.map(Rc::new)),
+            canvas: WindowCanvas::with_video(stream.map(Rc::new)),
             surfaces: Surfaces::default(),
             stage: stage_of(SIZE),
         }
@@ -263,7 +263,7 @@ impl Cpu {
 }
 fn window<V: View>(view: &Entity<V>) -> Window {
     let mut window = Window::new(view, SIZE.map(|v| v as f32 / SCALE), SCALE);
-    window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    window.set_background(Color::rgb(26, 51, 77));
     window
 }
 /// The same on the Metal backend, as blue, green, red and alpha.
@@ -272,7 +272,7 @@ fn metal(view: &Entity<Hud>, video: Option<Picture>) -> Vec<[u8; 4]> {
     let (stream, writer) = VideoStream::new(VideoId(1), || ());
     let has_video = video.is_some();
     video.map(|picture| writer.send(picture));
-    let mut canvas = Canvas::new(has_video.then(|| Rc::new(stream)));
+    let mut canvas = WindowCanvas::new(has_video.then(|| Rc::new(stream)));
     let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
     renderer
         .draw(
@@ -429,7 +429,7 @@ fn each_surface_shows_the_newest_frame() {
             2 => width.set(width.get() + 0.0001),
             3 => cpu
                 .window
-                .set_colors([0.1, 0.2, (index % 7) as f32 / 7., 1.], &[]),
+                .set_background(Color::rgb(26, 51, (index % 7 * 36) as u8)),
             _ => {}
         }
         // The window server can keep one or two frames.
@@ -449,8 +449,8 @@ fn each_surface_shows_the_newest_frame() {
             continue;
         };
         let mut other = Cpu::new(&view, None);
-        let background = cpu.canvas.background();
-        other.window.set_colors(background, &[]);
+        let [r, g, b, _] = cpu.canvas.background().map(|v| (v * 255.).round() as u8);
+        other.window.set_background(Color::rgb(r, g, b));
         let right = other.draw(size).unwrap().unwrap();
         assert!(surface.pixels() == right.pixels(), "frame {index}");
         shown.insert(0, surface);
@@ -598,14 +598,17 @@ fn a_picture_that_cannot_be_shown_is_refused() {
     let good = buffer([64, 32], b"420v");
     assert_eq!((layer(&good), metal(&good)), (Ok(()), Ok(())));
     let full = buffer([64, 32], b"420f");
-    assert_eq!((layer(&full), metal(&full)), (Ok(()), Err(Refusal::Colors)));
+    assert_eq!(
+        (layer(&full), metal(&full)),
+        (Ok(()), Err(VideoError::Colors))
+    );
     let ten_bits = buffer([64, 32], b"x420");
-    assert_eq!(layer(&ten_bits), Err(Refusal::Format));
+    assert_eq!(layer(&ten_bits), Err(VideoError::Format));
     let odd = buffer([63, 32], b"420v");
-    assert_eq!(layer(&odd), Err(Refusal::Invalid));
+    assert_eq!(layer(&odd), Err(VideoError::Invalid));
     // A stream without a host has no place for it.
     let (_stream, writer) = VideoStream::new(VideoId(1), || ());
-    assert_eq!(writer.import(&good).unwrap_err(), Refusal::NoPlace);
+    assert_eq!(writer.import(&good).unwrap_err(), VideoError::NoPlace);
 }
 
 #[test]
@@ -658,7 +661,7 @@ fn metal_draws_the_memory_of_a_decoder() {
     let right = metal(&view, Some(shot.clone()));
     let mut renderer = Renderer::new(engine(), Rendering::Gpu).unwrap();
     let (stream, writer) = VideoStream::for_content(VideoId(1), Importer::Metal, || ());
-    let mut canvas = Canvas::new(Some(Rc::new(stream)));
+    let mut canvas = WindowCanvas::new(Some(Rc::new(stream)));
     let mut window = window(&view);
     let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
     let returned = Arc::new(AtomicU32::new(0));
@@ -728,7 +731,7 @@ impl Inside {
 }
 impl View for Inside {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        let panel = Paint::rgba(40, 90, 70, 255);
+        let panel = Color::rgba(40, 90, 70, 255);
         ui.stack().padding(21.5).background(panel).show(|ui| {
             ui.column().width(171.).height(113.).show(|ui| {
                 ui.scroll().height(100.).show(|ui| {
@@ -747,7 +750,7 @@ impl View for Inside {
                 ui.video(other).width(30.).height(20.);
             }
             // Over the video.
-            ui.label("REC 00:12").color(Paint::rgba(255, 255, 255, 255));
+            ui.label("REC 00:12").color(Color::rgba(255, 255, 255, 255));
         });
     }
 }
@@ -769,7 +772,7 @@ fn a_video_in_the_content_looks_as_with_metal() {
     let (planes, planes_writer) = VideoStream::new(VideoId(1), || ());
     let planes = Rc::new(planes);
     renderer.add_video(&planes);
-    let (mut canvas, mut window) = (Canvas::new(None), window(&view));
+    let (mut canvas, mut window) = (WindowCanvas::new(None), window(&view));
     let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
     let mut compare = |cpu: &mut Cpu, what: &str, limits: (u8, f64, usize)| {
         let (most_allowed, mean_allowed, far_allowed) = limits;
@@ -922,7 +925,12 @@ fn a_video_moves_with_its_panel_to_another_window() {
         let id = contents
             .0
             .open(&desk, SIZE.map(|v| v as f32 / SCALE), SCALE);
-        (id, Canvas::new(None), Surfaces::default(), stage_of(SIZE))
+        (
+            id,
+            WindowCanvas::new(None),
+            Surfaces::default(),
+            stage_of(SIZE),
+        )
     });
     // What the host does in one turn. Returns which windows had a frame.
     let mut turn = |contents: &mut Contents, renderer: &mut Renderer| {

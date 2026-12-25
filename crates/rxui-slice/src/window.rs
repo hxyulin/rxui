@@ -14,11 +14,11 @@ use crate::{
     movable::Store,
     native::{self, Place, Shared},
     record::{
-        Around, Bound, Content, Fill, NO_PARENT, Node, OwnSpec, Recorder, References, Setting,
+        Around, Bound, Fill, NO_PARENT, Node, NodeContent, OwnSpec, Recorder, References, Setting,
         Shows, Site, Target, is_same_variant,
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
-    scene::{Draw, Frame},
+    scene::{Color, Draw, Frame},
     scroll::Area,
     select::TextSelection,
     selection::take_found,
@@ -83,9 +83,7 @@ pub struct FrameCounts {
 #[derive(Default)]
 struct WindowLook {
     theme: Option<Theme>,
-    background: Option<[f32; 4]>,
-    /// Replaces the first colors of the table.
-    colors: Vec<[f32; 4]>,
+    background: Option<Color>,
     /// The version of [`theme::look`] that the window shows. Zero if that has to be looked up.
     version: u32,
 }
@@ -265,7 +263,7 @@ impl Window {
             checks: Default::default(),
         };
         let mut rec = window.recorder(Vec::new());
-        rec.add(Kind::Group, Words::EMPTY).content = Some(Content::Build(content));
+        rec.add(Kind::Group, Words::EMPTY).content = Some(NodeContent::Build(content));
         let nodes = rec.nodes;
         window.apply(window.tree.root, nodes);
         window
@@ -293,11 +291,9 @@ impl Window {
             }
         }
     }
-    /// Replaces the background and the first colors of the theme, as straight sRGB. Without a
-    /// background, it is that of the theme.
-    pub fn set_colors(&mut self, background: impl Into<Option<[f32; 4]>>, colors: &[[f32; 4]]) {
-        self.look.background = background.into();
-        self.look.colors = colors.to_vec();
+    /// Sets the color behind everything, or that of the theme again.
+    pub fn set_background(&mut self, color: impl Into<Option<Color>>) {
+        self.look.background = color.into();
         self.look.version = 0;
     }
     /// Gives this window a theme of its own, or that of the application again. Only its colors
@@ -328,12 +324,8 @@ impl Window {
         if self.look.version != version {
             self.look.version = version;
             let theme = self.theme();
-            let mut colors = theme.table().to_vec();
-            let own = &self.look.colors;
-            colors.resize(colors.len().max(own.len()), [0.; 4]);
-            colors[..own.len()].copy_from_slice(own);
-            if self.colors != colors {
-                self.colors = colors;
+            if self.colors != theme.table() {
+                self.colors = theme.table().to_vec();
                 self.send_colors = true;
             }
             self.tree.theme = theme.clone();
@@ -545,7 +537,11 @@ impl Window {
                 .size
                 .map(|v| (v * scene.scale_factor).round().max(0.) as u32),
             scale_factor: scene.scale_factor,
-            background: self.look.background.unwrap_or(self.colors[0]),
+            background: self
+                .look
+                .background
+                .unwrap_or(theme::BACKGROUND)
+                .straight(&self.colors),
             instances: scene.end,
             writes: &scene.writes,
             data: &scene.data,
@@ -671,6 +667,8 @@ impl Window {
             }
             let hooks = std::mem::take(&mut self.tree.hooks);
             for (place, hook) in hooks {
+                #[cfg(debug_assertions)]
+                let hook: Rc<dyn Fn()> = Rc::new(move || crate::check::mount(&*hook));
                 in_window(self.id, place, || defer(vec![hook]));
             }
             settle_values();
@@ -853,8 +851,6 @@ impl Window {
             true => Vec::new(),
             false => self.first_binds(e, node),
         };
-        #[cfg(debug_assertions)]
-        node.check_look();
         let style = self.tree.styles.add(&node.style);
         self.tree.fill(
             e,
@@ -963,14 +959,14 @@ impl Window {
     }
 
     /// Gives an element its content, or replaces the functions of the content that it has.
-    fn set_content(&mut self, e: u32, content: Content, site: Site) {
+    fn set_content(&mut self, e: u32, content: NodeContent, site: Site) {
         let extra = self.tree.need_extra(e);
         let mut old = extra.scope.take();
         let known = old.is_some();
         let mut condition = None;
         let what = match content {
-            Content::Build(fill) => What::Build(fill),
-            Content::When(Shows { run, owner }, fill) => {
+            NodeContent::Build(fill) => What::Build(fill),
+            NodeContent::When(Shows { run, owner }, fill) => {
                 condition = Some(Box::new(Condition {
                     run,
                     owner,
@@ -980,7 +976,7 @@ impl Window {
                 }));
                 What::Part(fill)
             }
-            Content::Part(fill) => {
+            NodeContent::Part(fill) => {
                 if !self.rebuilding
                     && let Some(old) = old.take_if(|s| s.shows(&fill))
                 {
@@ -990,22 +986,22 @@ impl Window {
                 }
                 What::Part(fill)
             }
-            Content::Sized(fill) => What::Sized(fill),
-            Content::Popup(spec) => What::Popup(spec),
-            Content::Movable(movable) => What::Movable(movable),
-            Content::Canvas(draw) => {
+            NodeContent::Sized(fill) => What::Sized(fill),
+            NodeContent::Popup(spec) => What::Popup(spec),
+            NodeContent::Movable(movable) => What::Movable(movable),
+            NodeContent::Canvas(draw) => {
                 let drawing = match old.as_mut().map(|s| &mut s.what) {
                     Some(What::Canvas(_, drawing)) => std::mem::take(drawing),
                     _ => Box::default(),
                 };
                 What::Canvas(draw, drawing)
             }
-            Content::Each(nodes, rows) => {
+            NodeContent::Each(nodes, rows) => {
                 // The rows go through the scope, because their removal needs it.
                 extra.scope = old;
                 return self.set_rows(e, nodes, rows);
             }
-            Content::Row(_) => unreachable!("only templates have this content"),
+            NodeContent::Row(_) => unreachable!("only templates have this content"),
         };
         let keep = known && matches!(what, What::Build(_)) && !self.rebuilding;
         let is_sized = matches!(what, What::Sized(_) | What::Canvas(..));
@@ -1145,6 +1141,8 @@ impl Window {
         } else {
             old_hooks
         };
+        #[cfg(debug_assertions)]
+        crate::check::check_nodes(&rec.nodes);
         self.apply(e, rec.nodes);
         // What is inside appears first.
         self.tree
@@ -1312,13 +1310,13 @@ impl Window {
             listeners: Vec::new(),
             free: Vec::new(),
         };
+        #[cfg(debug_assertions)]
+        crate::check::check_nodes(nodes);
         for (part, node) in nodes.iter().enumerate() {
             let content = match node.content {
-                Some(Content::Row(n)) => Some((n, node.site)),
+                Some(NodeContent::Row(n)) => Some((n, node.site)),
                 _ => None,
             };
-            #[cfg(debug_assertions)]
-            node.check_look();
             let mut style = node.style;
             style.look.changes |= (is_chosen && node.parent == NO_PARENT) as u32;
             template.parts.push(Part {

@@ -1,7 +1,8 @@
 //! Plays the person, without a window. `RXUI_HANDS_PICTURES=folder` also draws each step.
 use super::*;
 use rxui_slice::{
-    ColorScheme, Find, Key, Role, SystemState, TestUi, engine::Engine, text::TextEngine,
+    ColorScheme, Find, Key, Role, SystemState, TestUi,
+    render::{engine::Engine, text::TextEngine},
 };
 use scrolling::Phase;
 use std::{path::PathBuf, time::Duration};
@@ -130,12 +131,12 @@ fn a_panel_goes_to_the_second_window_and_back() {
     assert!(t.release());
     has_seen(&t, "dock inside");
     t.grab((Role::Button, "Note"));
-    t.select(second);
+    t.switch_to(second);
     t.drag_over("No parts");
     assert!(t.release());
     assert!(t.has("kept"));
     has_seen(&t, "dock outside");
-    t.select(first);
+    t.switch_to(first);
     assert!(t.drop_files(&["/private/plan.pdf"], "Right"));
     assert!(t.has("plan.pdf"));
     has_seen(&t, "dock file");
@@ -291,10 +292,10 @@ fn pictures() {
                 }
                 Step::Docking => {
                     let second = t.windows()[1];
-                    t.select(second);
+                    t.switch_to(second);
                     save(&mut t, "2-dock-second");
                     let first = t.windows()[0];
-                    t.select(first);
+                    t.switch_to(first);
                     t.grab((Role::Button, "Note"));
                     t.drag_over("Nothing happened");
                     save(&mut t, "2-dock-drag");
@@ -307,10 +308,10 @@ fn pictures() {
                     t.click("Cancel");
                     t.click("Open a panel");
                     let panel = t.windows()[1];
-                    t.select(panel);
+                    t.switch_to(panel);
                     save(&mut t, "4-quit-panel");
                     let first = t.windows()[0];
-                    t.select(first);
+                    t.switch_to(first);
                 }
                 Step::Looks => {
                     t.click((Role::Button, "High contrast"));

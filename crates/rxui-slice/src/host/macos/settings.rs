@@ -1,6 +1,6 @@
 //! The settings of the system, which AppKit knows.
 #![allow(unsafe_code)]
-use crate::{ColorScheme, SystemState, Value, scene::Paint, value::Writer};
+use crate::{ColorScheme, SystemState, Value, scene::Color, value::Writer};
 use block2::RcBlock;
 use objc2::{MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
@@ -22,7 +22,7 @@ pub(super) fn read() -> SystemState {
         reduce_transparency: workspace.accessibilityDisplayShouldReduceTransparency(),
         accent_color: accent.map(|c| {
             let [r, g, b] = [c.redComponent(), c.greenComponent(), c.blueComponent()].map(byte);
-            Paint::rgba(r, g, b, 255)
+            Color::rgba(r, g, b, 255)
         }),
     }
 }

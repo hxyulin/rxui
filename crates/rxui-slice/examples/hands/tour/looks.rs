@@ -148,13 +148,14 @@ fn samples(ui: &mut Ui<'_, Looks>, name: &Value<String>) {
             ui.icon(icon).size(20.);
         }
     });
-    ui.row().gap(32.).margins([8., 4., 0., 0.]).show(|ui| {
+    ui.row().gap(32.).margin_left(8.).margin_top(4.).show(|ui| {
         for (text, shadow) in [
             ("Popup", theme::POPOVER_SHADOW),
             ("Dialog", theme::MODAL_SHADOW),
         ] {
             ui.label(text)
-                .paddings([28., 18., 28., 18.])
+                .padding_x(28.)
+                .padding_y(18.)
                 .radius(theme::RADIUS_LARGE)
                 .background(theme::RAISED)
                 .border(1.)
@@ -203,7 +204,7 @@ impl View for Looks {
         });
     }
 }
-fn chosen(is_chosen: bool) -> rxui_slice::scene::Paint {
+fn chosen(is_chosen: bool) -> rxui_slice::Color {
     match is_chosen {
         true => theme::ACCENT,
         false => theme::BORDER,

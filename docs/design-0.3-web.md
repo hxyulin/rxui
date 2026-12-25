@@ -1,6 +1,6 @@
 # RXUI 0.3 in a browser
 
-Status: tried in the slice. `src/host/web` shows a view in a canvas, `examples/web_dashboard` and
+Status: built in `crates/rxui-slice`. `src/host/web` shows a view in a canvas, `examples/web_dashboard` and
 `examples/web_hud` are pages with it, and `tests/browser` checks and measures it. The measurements
 are from before the canvas, the dialogs, senders and reactions were merged.
 
@@ -119,10 +119,10 @@ after it. So the host is a set of listeners, and a frame is one `requestAnimatio
 
 | Part | Shared | Reason |
 | --- | --- | --- |
-| `Renderer`, `Canvas`, `AnyBackend` | Yes | They know no window system |
+| `Renderer`, `WindowCanvas`, `AnyBackend` | Yes | They know no window system |
 | `Capture`: release of held input, pointer lock, fullscreen | Yes | It asks a trait for the system |
 | `Unseen`: messages without frames | Yes | It only needs a clock |
-| `Host`, `Shell`, `HostError`, `Report` | No | They contain winit |
+| `Host`, `Shell`, `Report` | No | They contain winit |
 | Pointer and keys | No | They translate events of winit |
 | Pacing, surfaces | No | The browser paces, and one bitmap is enough |
 
@@ -173,7 +173,8 @@ The core needed two changes: the wake described above, and a clock for senders.
 - `Value::writer` compiles and works. Without other threads, its lock is always free.
 - The CPU backend asks how many threads there are. A browser gives no answer, so it takes one.
 - Nothing in the core blocks. An application must not block either, because the page would stop.
-- Tasks have to use the promises of the page. The slice has no tasks yet, so this is untried.
+- [Tasks](design-0.3-interaction.md#tasks) run on the thread of the page. `cx.spawn_local` takes a
+  future that waits for a promise of the page, and the page stands still during `cx.spawn_blocking`.
 
 ## Video
 
@@ -226,6 +227,6 @@ The CPU page has 2656 KB before compression:
   a short trial. Firefox is untested: the installed one did not run even an empty page with this
   Playwright.
 - No phone, no real touch screen and no real input method was used. The events came from the check.
-- The pointer keeps its shape, scrolling with a finger has no momentum, and there is no pinch.
+- Scrolling with a finger has no momentum, and there is no pinch.
 - One canvas with one font set for each host. A `Movable` cannot go to another canvas. Fonts have to be in the program or loaded by it.
 - The page sets the size of the canvas with CSS, without border and padding.

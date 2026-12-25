@@ -1,5 +1,5 @@
 //! Regression tests for stale.
-use rxui_slice::*;
+use rxui_slice::{embed::Windows, *};
 struct Text(Value<String>);
 impl View for Text {
     fn build(&self, ui: &mut Ui<'_, Self>) {
@@ -41,10 +41,10 @@ fn old_handle_cannot_send_wishes_to_a_reused_queue() {
     let handle = e.read(|v| v.0.take().unwrap());
     t.close(old);
     let new = t.open(&e, [300., 100.]);
-    t.select(new);
+    t.switch_to(new);
     handle.set_fullscreen(true);
     t.settle();
-    assert!(!t.wishes().fullscreen);
+    assert!(!t.wishes().is_fullscreen);
 }
 
 #[test]

@@ -1,16 +1,16 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Justify, ListValue, Role, Selection, Ui, Value, View, scene::Paint};
+use rxui_slice::{Align, Color, Justify, ListValue, Role, Selection, Ui, Value, View};
 
-const BACK: Paint = Paint::rgba(16, 18, 23, 255);
-const CARD: Paint = Paint::rgba(27, 30, 38, 255);
-const LINE: Paint = Paint::rgba(52, 57, 70, 255);
-const WEAK: Paint = Paint::rgba(140, 148, 165, 255);
-const BLUE: Paint = Paint::rgba(74, 134, 232, 255);
-const STATES: [(&str, Paint); 3] = [
-    ("Healthy", Paint::rgba(62, 166, 104, 255)),
-    ("Slow", Paint::rgba(214, 158, 46, 255)),
-    ("Down", Paint::rgba(209, 72, 72, 255)),
+const BACK: Color = Color::rgba(16, 18, 23, 255);
+const CARD: Color = Color::rgba(27, 30, 38, 255);
+const LINE: Color = Color::rgba(52, 57, 70, 255);
+const WEAK: Color = Color::rgba(140, 148, 165, 255);
+const BLUE: Color = Color::rgba(74, 134, 232, 255);
+const STATES: [(&str, Color); 3] = [
+    ("Healthy", Color::rgba(62, 166, 104, 255)),
+    ("Slow", Color::rgba(214, 158, 46, 255)),
+    ("Down", Color::rgba(209, 72, 72, 255)),
 ];
 const TABS: [&str; 4] = ["Services", "Hosts", "Alerts", "Costs"];
 const POINTS: usize = 96;
@@ -58,7 +58,7 @@ impl Dashboard {
                     bars: Value::new(wave(24, i * 9)),
                 })
                 .collect(),
-            services: ListValue::new((0..services).map(|i| Service {
+            services: ListValue::from_iter((0..services).map(|i| Service {
                 name: format!("service-{i:03}"),
                 state: Value::new(if i % 7 == 3 { 1 + i % 2 } else { 0 }),
                 load: Value::new((i * 37 % 100) as f64),
@@ -109,14 +109,15 @@ impl Dashboard {
                     .accessibility_hidden(true)
                     .align_self(Align::End, Align::Start)
                     .margin(8.)
-                    .paddings([6., 2., 6., 2.])
+                    .padding_x(6.)
+                    .padding_y(2.)
                     .radius(4.)
-                    .background(Paint::rgba(16, 18, 23, 200))
+                    .background(Color::rgba(16, 18, 23, 200))
                     .color(WEAK);
             });
     }
     fn table(&self, ui: &mut Ui<'_, Self>) {
-        ui.row().gap(12.).paddings([12., 4., 12., 4.]).show(|ui| {
+        ui.row().gap(12.).padding_x(12.).padding_y(4.).show(|ui| {
             for (name, width) in [
                 ("Service", 160.),
                 ("State", 90.),
@@ -129,12 +130,13 @@ impl Dashboard {
         ui.list(&self.services, 28., |ui| {
             ui.row()
                 .gap(12.)
-                .paddings([12., 4., 12., 4.])
+                .padding_x(12.)
+                .padding_y(4.)
                 .align(Align::Center)
                 .hover_background(LINE)
                 .bind_background(|this, row| match this.selection.is_selected(row) {
                     true => BLUE,
-                    false => Paint::NONE,
+                    false => Color::NONE,
                 })
                 .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
                 .on_click(|this, row, _| this.selection.select(row))
@@ -143,7 +145,7 @@ impl Dashboard {
                     ui.row()
                         .width(90.)
                         .radius(9.)
-                        .paddings([8., 0., 8., 0.])
+                        .padding_x(8.)
                         .bind_background(|_, row| STATES[row.state.get()].1)
                         .show(|ui| {
                             ui.text(|_, row, out| out.push(STATES[row.state.get()].0));
@@ -172,7 +174,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                 .padding(12.)
                 .gap(6.)
                 .radius(8.)
-                .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, color)).blur(shadow * 2.))
+                .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, color)).blur(shadow * 2.))
                 .clip()
                 .border(1.)
                 .border_color(LINE)
@@ -184,7 +186,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                         .fill_width()
                         .font_size(24.)
                         .line_height(1.25)
-                        .weight(600)
+                        .font_weight(600)
                         .tabular();
                     let bars = ui.row().gap(2.).height(32.).align(Align::End);
                     let bars = bars.accessibility_role(Role::Image);
@@ -202,7 +204,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
             ui.label("live")
                 .align_self(Align::End, Align::Start)
                 .offset([6., -6.])
-                .paddings([6., 0., 6., 0.])
+                .padding_x(6.)
                 .radius(8.)
                 .font_size(11.)
                 .background(STATES[0].1);
@@ -228,7 +230,7 @@ impl View for Dashboard {
                                 ui.block()
                                     .width(12.)
                                     .height(12.)
-                                    .margins([0., 4., 0., 0.])
+                                    .margin_top(4.)
                                     .radius(3.)
                                     .background(BLUE);
                                 ui.label(format!("Section {i}")).fill_width();
@@ -240,7 +242,7 @@ impl View for Dashboard {
                     ui.label("Overview")
                         .font_size(20.)
                         .line_height(1.4)
-                        .weight(700)
+                        .font_weight(700)
                         .accessibility_role(Role::Heading);
                     ui.spacer();
                     for name in ["Refresh", "Share", "Export", "Range", "Filter", "Settings"] {
@@ -265,7 +267,8 @@ impl View for Dashboard {
                 tabs.accessibility_label("Tables").show(|ui| {
                     for (i, name) in TABS.into_iter().enumerate() {
                         ui.stack()
-                            .paddings([12., 4., 12., 4.])
+                            .padding_x(12.)
+                            .padding_y(4.)
                             .radius(6.)
                             .bind_background(move |this| match this.tab.get() == i {
                                 true => BLUE,

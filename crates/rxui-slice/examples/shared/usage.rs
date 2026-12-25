@@ -5,7 +5,7 @@
     unused_imports,
     reason = "not every example needs all of it"
 )]
-use rxui_slice::engine::Engine;
+use rxui_slice::render::engine::Engine;
 
 #[cfg(target_os = "macos")]
 mod system {

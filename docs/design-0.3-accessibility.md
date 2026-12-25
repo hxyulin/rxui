@@ -249,7 +249,7 @@ places are those of the canvas without the transforms that it draws with.
 
 An input has one text run with its graphemes and, for text from left to right, the place and width of
 each. The core knows these places already for the caret. Assistive technology can set the text and the
-selection. An edit takes the same way as one from the keyboard, so `on_change` decides about it.
+selection. An edit takes the same way as one from the keyboard, so `on_propose` decides about it.
 
 ## Live regions
 

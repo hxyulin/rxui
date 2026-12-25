@@ -31,7 +31,7 @@ pub enum PointerLock {
     Confined,
 }
 impl PointerLock {
-    /// Whether [`crate::Element::on_motion`] gets events.
+    /// Whether [`crate::Element::on_raw_motion`] gets events.
     pub fn is_active(self) -> bool {
         self != Self::Off
     }
@@ -43,7 +43,7 @@ pub struct MotionEvent {
     /// To the right and down. On Linux, these are steps of the mouse without acceleration. On
     /// macOS, these are points with the acceleration of the system.
     pub delta: [f64; 2],
-    /// When the mouse moved, in seconds on the clock of `host::now`. X11 gives whole milliseconds.
+    /// When the mouse moved, in seconds on the clock of `embed::now`. X11 gives whole milliseconds.
     pub time: f64,
 }
 impl MotionEvent {
@@ -255,7 +255,7 @@ impl WindowHandle {
         crate::value::wake();
     }
     /// Hides the pointer and keeps it in its place, or in the window where the system has no lock.
-    /// [`crate::Element::on_window`] tells the result, and [`crate::Element::on_motion`] gets how
+    /// [`crate::Element::on_window`] tells the result, and [`crate::Element::on_raw_motion`] gets how
     /// the mouse moves.
     ///
     /// The lock ends with the focus of the window, and does not come back by itself. It also ends

@@ -1,10 +1,11 @@
 //! Views inside of another program, without a window.
 use rxui_slice::{
-    Entity, PointerButton, TestUi, Theme, Ui, Value, View,
-    cpu::{CpuTarget, Format},
+    Color, Entity, PointerButton, TestUi, Ui, Value, View,
     embed::{Embedded, Painter},
-    engine::Engine,
-    scene::Paint,
+    render::{
+        cpu::{CpuTarget, Format},
+        engine::Engine,
+    },
     theme,
 };
 use std::time::Duration;
@@ -17,7 +18,7 @@ impl View for Panel {
             ui.button("More")
                 .width(80.)
                 .height(30.)
-                .background(Paint::rgba(0, 0, 255, 255))
+                .background(Color::rgba(0, 0, 255, 255))
                 .on_click(|this, _| this.0.update(|n| *n += 1));
         });
     }
@@ -39,7 +40,7 @@ fn target(pixels: &mut [u8], width: usize) -> CpuTarget<'_> {
 #[test]
 fn a_test_sees_the_picture_that_a_program_gets() {
     let count = Value::new(0);
-    let entity = Entity::build(|_| Panel(count.clone()));
+    let entity = Entity::new_with(|_| Panel(count.clone()));
     let mut painter = Painter::cpu(engine());
     let mut panel = Embedded::new(&entity, [100., 50.], 2.);
     assert!(panel.needs_frame());
@@ -50,7 +51,7 @@ fn a_test_sees_the_picture_that_a_program_gets() {
     assert_eq!(pixels[..4], [0; 4], "nothing is behind the elements");
 
     // A window has a color of the theme behind everything.
-    panel.set_background(Theme::dark().color(theme::BACKGROUND), &[]);
+    panel.set_background(theme::BACKGROUND);
     assert!(panel.needs_frame());
     panel.draw(&mut painter, target(&mut pixels, 200)).unwrap();
     let mut ui = TestUi::with_engine(&entity, [100., 50.], engine());
@@ -62,7 +63,7 @@ fn a_test_sees_the_picture_that_a_program_gets() {
 
 #[test]
 fn a_target_of_another_size_fails_until_the_next_right_one() {
-    let entity = Entity::build(|_| Panel(Value::new(0)));
+    let entity = Entity::new_with(|_| Panel(Value::new(0)));
     let mut painter = Painter::cpu(engine());
     let mut panel = Embedded::new(&entity, [100., 50.], 1.);
     let mut small = vec![0; 40];
@@ -85,7 +86,7 @@ fn a_program_gives_the_time() {
         }
     }
     let done = Value::new(false);
-    let entity = Entity::build(|_| Later(done.clone()));
+    let entity = Entity::new_with(|_| Later(done.clone()));
     let mut painter = Painter::cpu(engine());
     let mut panel = Embedded::new(&entity, [10., 10.], 1.);
     let mut pixels = vec![0; 400];
@@ -276,8 +277,8 @@ mod wgpu_program {
                     .width(size[0] - 16.)
                     .height(size[1] - 16.)
                     .background(self.0.derive(|on| match *on {
-                        true => Paint::rgba(0, 255, 0, 255),
-                        false => Paint::rgba(0, 0, 255, 255),
+                        true => Color::rgba(0, 255, 0, 255),
+                        false => Color::rgba(0, 0, 255, 255),
                     }))
                     .on_click(|this, _| this.0.update(|on| *on = !*on))
                     .show(|_| {});
@@ -288,7 +289,7 @@ mod wgpu_program {
     #[test]
     fn a_program_shows_a_panel_above_its_picture() {
         let program = Program::new();
-        let entity = Entity::build(|_| Lamp(Value::new(false)));
+        let entity = Entity::new_with(|_| Lamp(Value::new(false)));
         let mut painter = Painter::wgpu(engine(), &program.device, &program.queue);
         let mut panel = Embedded::new(&entity, PANEL.map(|side| side as f32 / 2.), 2.);
         assert_eq!(panel.physical_size(), PANEL);
@@ -322,7 +323,7 @@ mod wgpu_program {
     #[test]
     fn errors_go_to_the_one_who_made_them() {
         let program = Program::new();
-        let entity = Entity::build(|_| Lamp(Value::new(false)));
+        let entity = Entity::new_with(|_| Lamp(Value::new(false)));
         let mut painter = Painter::wgpu(engine(), &program.device, &program.queue);
         let mut panel = Embedded::new(&entity, PANEL.map(|side| side as f32), 1.);
         // Nobody can draw into this one.
@@ -343,7 +344,7 @@ mod wgpu_program {
     #[test]
     fn a_panel_goes_on_with_another_device() {
         let [old, new] = [Program::new(), Program::new()];
-        let entity = Entity::build(|_| Lamp(Value::new(false)));
+        let entity = Entity::new_with(|_| Lamp(Value::new(false)));
         let mut painter = Painter::wgpu(engine(), &old.device, &old.queue);
         let mut panel = Embedded::new(&entity, PANEL.map(|side| side as f32), 1.);
         let view = |program: &Program| program.panel.create_view(&Default::default());

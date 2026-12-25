@@ -17,6 +17,7 @@ use crate::{
     places::Places,
     popup::{Blocked, Popup},
     record::{Around, Fill},
+    seal::identity,
     style::Styles,
     tree::{Extra, Fitted, Geometry, Head, Kind, Link, NONE, Room, Scope, Tree, What, flag},
     value::Value,
@@ -53,13 +54,9 @@ thread_local! {
 /// windows of the same [`Windows`](crate::Windows). In any other window, it starts anew.
 #[derive(Clone)]
 pub struct Movable(Rc<Inner>);
-/// Two handles are equal if they show the same content.
-impl PartialEq for Movable {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
+identity! {
+    <> Movable: |m: &Self| Rc::as_ptr(&m.0);
 }
-impl Eq for Movable {}
 struct Inner {
     fill: Fill,
     id: u32,

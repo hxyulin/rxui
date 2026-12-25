@@ -46,8 +46,8 @@ fn long_chains_are_not_feedback() {
 
 #[test]
 fn nested_list_reads_hold_the_published_rows() {
-    let input = ListValue::new([1]);
-    let rows = derive_list(&input, |_| {});
+    let input = ListValue::from([1]);
+    let rows = input.derive_list(|_| {});
     rows.with(|_| {
         input.push(2);
         assert_eq!(rows.with(|r| r.len()), 1);

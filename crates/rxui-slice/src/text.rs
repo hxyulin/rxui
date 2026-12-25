@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// How a text looks, as far as it changes glyphs and sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TextStyle {
+pub struct FontStyle {
     /// Size in logical pixels.
     pub size: f32,
     /// Distance between lines in logical pixels.
@@ -24,7 +24,7 @@ pub struct TextStyle {
     pub tabular: bool,
 }
 
-impl Default for TextStyle {
+impl Default for FontStyle {
     /// The usual text of a window, 13 pixels high.
     fn default() -> Self {
         Self {
@@ -89,7 +89,7 @@ pub struct RichText<'a> {
     /// Its parts from the start. What follows the last one has only `style`.
     pub spans: &'a [Span],
     /// The style of the text, which the spans change.
-    pub style: TextStyle,
+    pub style: FontStyle,
     /// How it fits.
     pub fit: Fit,
     /// With [`Fit::Wrap`], the part of the free room of each line that is at its left. `None` is
@@ -158,13 +158,13 @@ impl CaretLine {
 /// Shapes text and keeps the glyph textures. One engine serves all windows of a thread.
 pub trait TextEngine {
     /// Size of a text in logical pixels. It needs no glyph images.
-    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2];
+    fn measure(&mut self, text: &str, style: &FontStyle, fit: Fit) -> [f32; 2];
     /// Appends the glyphs of a text, for drawing at `raster_scale` physical per logical pixel,
     /// and returns its size. Spaces give no glyph.
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         raster_scale: f32,
         out: &mut Vec<Glyph>,
@@ -177,7 +177,7 @@ pub trait TextEngine {
     fn aligned_glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: f32,
         share: f32,
         raster_scale: f32,
@@ -229,7 +229,7 @@ pub trait TextEngine {
     fn caret_lines(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         fit: Fit,
         share: f32,
         out: &mut Vec<CaretLine>,

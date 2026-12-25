@@ -2,7 +2,7 @@
 pub(crate) use crate::test_ui::FixedText as FakeText;
 use crate::{
     Entity, FrameCounts, View, Window,
-    scene::{Draw, Frame, Instance, Kind as Shape, Paint, Space},
+    scene::{Color, Draw, Frame, Instance, Kind as Shape, Space},
     tree::{Kind, NONE},
 };
 use std::cell::RefCell;
@@ -41,6 +41,7 @@ mod layout;
 mod library;
 mod lists;
 mod look;
+mod names;
 mod page;
 mod places;
 mod popups;
@@ -59,6 +60,8 @@ mod traps;
 mod undo;
 mod updates;
 mod variants;
+#[cfg(debug_assertions)]
+mod warnings;
 
 /// Keeps what a backend keeps, and checks each frame.
 #[derive(Default)]
@@ -83,7 +86,7 @@ pub(crate) struct Shown {
     pub kind: u32,
     pub rect: [f32; 4],
     pub glyph: char,
-    pub color: Paint,
+    pub color: Color,
     pub opacity: f32,
 }
 impl Screen {
@@ -140,7 +143,7 @@ impl Screen {
                             kind: VIDEO + video.0,
                             rect: [x, y, w, h].map(|v| (v * 64.).round() / 64.),
                             glyph: '▷',
-                            color: Paint::NONE,
+                            color: Color::NONE,
                             opacity: space.opacity,
                         });
                     }

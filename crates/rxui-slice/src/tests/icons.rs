@@ -32,7 +32,7 @@ impl View for Page {
 fn page() -> Entity<Page> {
     Entity::new(Page {
         icon: Value::new(None),
-        rows: ListValue::new([true, false]),
+        rows: ListValue::from([true, false]),
     })
 }
 /// Left, top, width and height of an icon on the screen.

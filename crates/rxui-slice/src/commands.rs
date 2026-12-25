@@ -3,8 +3,9 @@ use crate::{
     entity::{Cx, Entity},
     focus::KeyEvent,
     input::{Data, EventState, Named, On},
-    record::{Bound, IntoText, OfView, Run, Setting, Site, Target, TextSource},
+    record::{Bound, OfView, Run, Setting, Site, Target, Text, TextSource},
     refs::request_command,
+    seal::identity,
     style::Look,
     tree::NONE,
     value::{Value, settle_values},
@@ -14,7 +15,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    fmt::{self, Write as _},
+    fmt,
     rc::{Rc, Weak},
 };
 
@@ -65,12 +66,9 @@ impl fmt::Debug for Command {
         f.debug_tuple("Command").field(&self.0.name).finish()
     }
 }
-impl PartialEq for Command {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.id == other.0.id
-    }
+identity! {
+    <> Command: |c: &Self| c.0.id;
 }
-impl Eq for Command {}
 
 thread_local! {
     static NEXT: Cell<u32> = const { Cell::new(1) };
@@ -132,8 +130,16 @@ impl Command {
         self.0.is_enabled.get()
     }
     /// The name with the key, such as "Save ⌘S", for a tooltip.
-    pub fn hint(&self) -> impl IntoText + use<> {
-        Hint(self.clone())
+    pub fn hint(&self) -> Text {
+        let command = self.clone();
+        Text(TextSource::Bound(Rc::new(move |out: &mut Out| {
+            let text = match command.shortcut() {
+                Some(shortcut) => write!(out, "{} {shortcut}", command.name()),
+                None => write!(out, "{}", command.name()),
+            };
+            text.expect("formatting a key works");
+            Setting::Text
+        })))
     }
     pub(crate) fn id(&self) -> u32 {
         self.0.id
@@ -143,20 +149,6 @@ impl Command {
         self.0
             .shortcut
             .with(|s| s.is_some_and(|s| s.is_same(event)))
-    }
-}
-struct Hint(Command);
-impl crate::seal::Sealed for Hint {}
-impl IntoText for Hint {
-    fn text(self) -> TextSource {
-        TextSource::Bound(Rc::new(move |out: &mut Out| {
-            let text = match self.0.shortcut() {
-                Some(shortcut) => write!(out, "{} {shortcut}", self.0.name()),
-                None => write!(out, "{}", self.0.name()),
-            };
-            text.expect("formatting a key works");
-            Setting::Text
-        }))
     }
 }
 
@@ -234,7 +226,7 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
             false,
             Rc::new(move |event| {
                 if known.is_key(event.key()) {
-                    by_key(event, !event.key().repeat);
+                    by_key(event, !event.key().is_repeat);
                 }
             }),
         )

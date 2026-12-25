@@ -38,7 +38,7 @@ impl<V: 'static> Control<V> for Checkbox {
                                 .align_self(Align::Center, Align::Center)
                                 .bind_color(|this| match this.on.get() {
                                     true => theme::ACCENT_TEXT,
-                                    false => rxui_slice::scene::Paint::NONE,
+                                    false => rxui_slice::Color::NONE,
                                 });
                         });
                     ui.label(this.label);
@@ -67,7 +67,7 @@ impl Voice {
             message: Value::default(),
             wraps: Value::new(false),
             name: Value::default(),
-            cities: ListValue::new(["Bergen", "Lisbon", "Osaka", "Quito"]),
+            cities: ListValue::from(["Bergen", "Lisbon", "Osaka", "Quito"]),
             city: Selection::new(),
             saves: 0,
             on: checks.judged(
@@ -164,9 +164,13 @@ impl View for Voice {
             });
             line(ui, "“Cities”, and then the name of each row", |ui| {
                 ui.list(&self.cities, theme::ROW_HEIGHT, |ui| {
-                    ui.row().fill_width().paddings([8., 3., 8., 3.]).show(|ui| {
-                        ui.text(|_, city, out| out.push(city));
-                    });
+                    ui.row()
+                        .fill_width()
+                        .padding_x(8.)
+                        .padding_y(3.)
+                        .show(|ui| {
+                            ui.text(|_, city, out| out.push(city));
+                        });
                 })
                 .selection(&self.city)
                 .accessibility_label("Cities")

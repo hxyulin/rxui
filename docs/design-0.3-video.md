@@ -1,6 +1,6 @@
 # Hardware video without copies
 
-Status: prototype on macOS and Linux.
+Status: built in `crates/rxui-slice` for macOS and Linux.
 
 This page belongs to "Live video and overlays" in the [design of 0.3](design-0.3.md). A picture from a
 hardware decoder reaches the screen without a copy through the CPU, also when RXUI draws the
@@ -20,7 +20,7 @@ writer.show(&buffer, frame)?;
 - On Linux the source is a `Dmabuf`: borrowed file descriptors, offsets, strides, the DRM format and
   modifier, and the colors. On macOS it is a `CVPixelBuffer`, which has all of this in it.
 - `import` answers whether the picture can be shown. Its error says why not.
-- `show` returns `Result<(), Refusal>`. `frame` is a value of the application, such as the frame of the decoder. RXUI
+- `show` returns `Result<(), VideoError>`. `frame` is a value of the application, such as the frame of the decoder. RXUI
   drops it when it does not need the buffer any more.
 - `send(picture)` stays. It copies, and works everywhere. Both can be mixed in one stream.
 - `formats()` lists what the window takes, on Linux.
@@ -31,7 +31,7 @@ does not go back to its pool.
 ## In a window
 
 ```rust,ignore
-let (stream, writer) = host.video();   // an `Rc<VideoStream>` for a view
+let (stream, writer) = video::stream();   // an `Rc<VideoStream>` for a view
 ui.video(&self.stream).height(180.);   // an element as any other
 ```
 
@@ -95,17 +95,17 @@ When a buffer returns depends on the system:
 - The compositor waits for the fence that the kernel keeps in a dmabuf.
 - Vulkan does not. With a GPU backend, `show` waits for the fence, for at most one second. This is on
   the thread of the writer. Both planes share that deadline. On timeout or a fence error,
-  `show` returns `Refusal::Timeout` or `Refusal::Fence`. It drops the rejected frame and leaves
+  `show` returns `VideoError::Timeout` or `VideoError::Fence`. It drops the rejected frame and leaves
   the previous picture in place.
 - NVIDIA's driver has no such fences. The picture has to be finished before `show`.
 - An application with a fence in a file of its own waits for it before `show`. Explicit sync
   (`wp_linux_drm_syncobj_v1`) can later be a field next to the picture. It is not built.
 
-## Refusal
+## Refusals
 
 The application learns about format and memory refusals from `import`:
 
-| `Refusal` | Meaning | What the application can do |
+| `VideoError` | Meaning | What the application can do |
 | --- | --- | --- |
 | `NoPlace` | The window system has no place for it, as X11 with the CPU | Copy, or use a GPU backend |
 | `Format` | The format or the modifier is not known | Let the decoder write one of `formats()`, or copy |
@@ -164,7 +164,7 @@ They are refused with `Format` today. The API needs this for them:
 
 - the formats P010 on Linux and `x420` on macOS, which `DmabufFormat` and `CVPixelBuffer` can name;
 - a matrix for BT.2020, a transfer function and the brightness of the mastering display in `Colors`;
-- a refusal when the compositor or the GPU backend cannot show them, which `Refusal::Colors` covers.
+- a refusal when the compositor or the GPU backend cannot show them, which `VideoError::Colors` covers.
 
 The steps `import` and `show` stay the same.
 

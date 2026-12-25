@@ -3,7 +3,7 @@
 //! An event for `copy`, `cut` or `paste` carries the text and needs no permission. Everything else
 //! goes through `navigator.clipboard`, which only works in a secure page, answers later, and can ask
 //! the user.
-use crate::Clipboard;
+use crate::edit::Clipboard;
 use std::cell::RefCell;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::{JsFuture, spawn_local};

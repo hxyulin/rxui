@@ -27,7 +27,7 @@ fn main() {
             "../../rxui/tests/fonts/SourceSans3-Regular.otf"
         ))
         .theme_mode(ThemeMode::Dark)
-        .background([0.09, 0.1, 0.13, 1.])
+        .background(rxui_slice::Color::rgb(23, 26, 33))
         .rendering(match has("gpu") {
             true => Rendering::Gpu,
             false => Rendering::Auto,

@@ -1,5 +1,5 @@
 //! References to elements, and what listeners ask their window to do.
-use crate::{input::Named, list::RowId};
+use crate::{input::Named, list::RowId, seal::identity};
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -12,6 +12,9 @@ use std::{
 /// event came from.
 #[derive(Clone, Default)]
 pub struct ElementRef(Rc<RefCell<Vec<(u16, Named)>>>);
+identity! {
+    <> ElementRef: |r: &Self| Rc::as_ptr(&r.0);
+}
 impl fmt::Debug for ElementRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ElementRef")

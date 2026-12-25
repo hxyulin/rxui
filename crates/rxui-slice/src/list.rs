@@ -4,12 +4,12 @@ use crate::{
         Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep, run_derives,
     },
-    seal::{CORE, Core, Sealed},
+    seal::{Core, Sealed, identity},
     value::{Derived, Source, derive},
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt,
     hash::Hash,
     ops::Deref,
@@ -116,6 +116,9 @@ impl<T> WeakRow<T> {
 struct Rows<T> {
     rows: Vec<Row<T>>,
     free: Vec<u32>,
+    /// Slots of rows that were removed one by one. Someone can still have such a row, to insert it
+    /// again with its ID. The slot is free when nobody has.
+    removed: Vec<(u32, Weak<T>)>,
     slots: u32,
     changes: Vec<Step>,
     /// The new row of each change, if it has one.
@@ -144,6 +147,7 @@ impl<T> Rows<T> {
             rows: self.rows.clone(),
             slots: self.slots,
             free: self.free.clone(),
+            removed: self.removed.clone(),
             first: self.first + self.changes.len() as u64,
             changes: Vec::new(),
             changed: Vec::new(),
@@ -189,6 +193,25 @@ impl<T> Rows<T> {
         self.free.extend(old.into_values().map(|row| row.id.slot));
         self.forget();
     }
+    /// Notes the slot of a removed row.
+    fn note_removed(&mut self, row: &Row<T>) {
+        if self.removed.len() == self.removed.capacity() {
+            let gone = self
+                .removed
+                .extract_if(.., |(_, data)| data.strong_count() == 0);
+            self.free.extend(gone.map(|(slot, _)| slot));
+        }
+        self.removed.push((row.id.slot, Rc::downgrade(&row.data)));
+    }
+    /// Takes the slot of a row that comes back. Returns false if another row has it.
+    fn take_slot(&mut self, slot: u32) -> bool {
+        if let Some(at) = self.removed.iter().rposition(|(s, _)| *s == slot) {
+            self.removed.swap_remove(at);
+            return true;
+        }
+        let at = self.free.iter().rposition(|s| *s == slot);
+        at.map(|at| self.free.swap_remove(at)).is_some()
+    }
     fn new_id(&mut self) -> RowId {
         let slot = self.free.pop().unwrap_or_else(|| {
             self.slots += 1;
@@ -212,7 +235,19 @@ impl<T> Followed for Inner<T> {
 
 /// A list that records inserted, removed, moved and changed rows.
 ///
-/// A clone is another handle to the same list.
+/// A clone is another handle to the same list, and `==` compares the handles, as for a
+/// [`Value`](crate::Value).
+///
+/// ```
+/// use rxui_slice::ListValue;
+/// let names = ListValue::from(["Ada", "Grace"]);
+/// let id = names.push("Edsger");
+/// names.update(id, |name| *name = "Barbara");
+/// // `take` and `insert_row` are enough for an undo. The row keeps its ID.
+/// let row = names.take(id).unwrap();
+/// names.insert_row(0, row);
+/// assert_eq!(names.position(id), Some(0));
+/// ```
 pub struct ListValue<T>(Rc<Inner<T>>);
 impl<T> Clone for ListValue<T> {
     fn clone(&self) -> Self {
@@ -225,17 +260,36 @@ impl<T> fmt::Debug for ListValue<T> {
         f.debug_struct("ListValue").field("len", &rows).finish()
     }
 }
+identity! {
+    <T> ListValue<T>: |l: &Self| Rc::as_ptr(&l.0);
+    <T> DerivedList<T>: |l: &Self| Rc::as_ptr(&l.0.0);
+}
 impl<T: 'static> Default for ListValue<T> {
     fn default() -> Self {
-        Self::new([])
+        Self::new()
     }
 }
-impl<T: 'static> ListValue<T> {
-    /// Makes a list.
-    pub fn new(rows: impl IntoIterator<Item = T>) -> Self {
+impl<T: 'static> From<Vec<T>> for ListValue<T> {
+    fn from(rows: Vec<T>) -> Self {
+        rows.into_iter().collect()
+    }
+}
+impl<T: 'static, const N: usize> From<[T; N]> for ListValue<T> {
+    fn from(rows: [T; N]) -> Self {
+        rows.into_iter().collect()
+    }
+}
+impl<T: 'static> Extend<T> for &ListValue<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, rows: I) {
+        ListValue::extend(self, rows);
+    }
+}
+impl<T: 'static> FromIterator<T> for ListValue<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
         let mut all = Rows {
             rows: Vec::new(),
             free: Vec::new(),
+            removed: Vec::new(),
             slots: 0,
             changes: Vec::new(),
             changed: Vec::new(),
@@ -252,6 +306,12 @@ impl<T: 'static> ListValue<T> {
             follow: Follow::new(),
             rows: RefCell::new(all),
         }))
+    }
+}
+impl<T: 'static> ListValue<T> {
+    /// Makes an empty list. `ListValue::from(vec)` and `collect` make one with rows.
+    pub fn new() -> Self {
+        Self::from_iter([])
     }
     fn follow(&self) {
         if self.0.follow.read() {
@@ -292,6 +352,29 @@ impl<T: 'static> ListValue<T> {
         let list = self.clone();
         derive(move || list.with(&f))
     }
+    /// Makes a filtered, sorted or shortened list. Its rows are rows of this one and keep their IDs, so
+    /// a selection works for both. `f` changes a vector with the rows, and runs again when this list or
+    /// a value that it reads changes.
+    ///
+    /// ```
+    /// use rxui_slice::{ListValue, Value};
+    /// let names = ListValue::from(["Ada", "Grace", "Alan"]);
+    /// let search = Value::new("A");
+    /// let shown = names.derive_list({
+    ///     let search = search.clone();
+    ///     move |rows| rows.retain(|name| name.starts_with(search.get()))
+    /// });
+    /// assert_eq!(shown.len(), 2);
+    /// search.set("G");
+    /// assert_eq!(shown.len(), 1);
+    /// ```
+    ///
+    /// # Panics
+    /// Showing the list panics if `f` repeats a row.
+    #[track_caller]
+    pub fn derive_list(&self, f: impl Fn(&mut Vec<Row<T>>) + 'static) -> DerivedList<T> {
+        derive_list(self.clone(), f)
+    }
     /// Finds a row, if it still is in the list. This looks at all rows.
     pub fn find(&self, row: RowId) -> Option<Row<T>> {
         self.with(|rows| rows.iter().find(|r| r.id == row).cloned())
@@ -322,17 +405,81 @@ impl<T: 'static> ListValue<T> {
         let end = self.0.rows.borrow().rows.len();
         self.insert(end, data)
     }
-    /// Removes a row and returns it.
+    /// Appends rows.
+    pub fn extend(&self, rows: impl IntoIterator<Item = T>) {
+        for data in rows {
+            self.push(data);
+        }
+    }
+    /// Inserts a row that [`Self::take`] or [`Self::remove`] gave, for example to undo that. It keeps
+    /// its ID, which this returns. Only a row that is in the list already, or that comes from another
+    /// one, can get a new ID.
+    ///
+    /// # Panics
+    /// If `index` is larger than the length.
+    pub fn insert_row(&self, index: usize, row: Row<T>) -> RowId {
+        assert!(index <= self.0.rows.borrow().rows.len());
+        self.change(|all| {
+            let id = match all.take_slot(row.id.slot) {
+                true => row.id,
+                false => all.new_id(),
+            };
+            let row = Row { id, ..row };
+            all.record(Step::Insert(index, id), Some(WeakRow::new(&row)));
+            all.rows.insert(index, row);
+            id
+        })
+    }
+    /// Removes the row at an index and returns it. See also [`Self::take`].
     ///
     /// # Panics
     /// If there is no such row.
     pub fn remove(&self, index: usize) -> Row<T> {
         self.change(|all| {
             let row = all.rows.remove(index);
-            all.free.push(row.id.slot);
+            all.note_removed(&row);
             all.record(Step::Remove(index, row.id), None);
             row
         })
+    }
+    /// Removes the row with an ID, and returns it if it was in the list. This looks at all rows.
+    pub fn take(&self, row: RowId) -> Option<Row<T>> {
+        let index = self.place(row)?;
+        Some(self.remove(index))
+    }
+    /// Removes the rows for which `f` returns `false`.
+    pub fn retain(&self, mut f: impl FnMut(&T) -> bool) {
+        // `f` may read the list.
+        let mut rows = self.0.rows.borrow().rows.clone();
+        rows.retain(|row| !f(row));
+        if rows.is_empty() {
+            return;
+        }
+        let gone: HashSet<RowId> = rows.into_iter().map(|row| row.id).collect();
+        let old: Vec<Row<T>> = self.change(|all| {
+            for at in (0..all.rows.len()).rev() {
+                let id = all.rows[at].id;
+                if gone.contains(&id) {
+                    all.record(Step::Remove(at, id), None);
+                    all.free.push(id.slot);
+                }
+            }
+            let gone = all.rows.extract_if(.., |row| gone.contains(&row.id));
+            gone.collect()
+        });
+        // This may run code of the application.
+        drop(old);
+    }
+    /// Removes all rows.
+    pub fn clear(&self) {
+        let old = self.change(|all| {
+            all.forget();
+            let old = std::mem::take(&mut all.rows);
+            all.free.extend(old.iter().map(|row| row.id.slot));
+            old
+        });
+        // This may run code of the application.
+        drop(old);
     }
     /// Moves a row, so that it is at `to` afterwards.
     ///
@@ -348,6 +495,34 @@ impl<T: 'static> ListValue<T> {
                 all.record(Step::Move(from, to), None);
             });
         }
+    }
+    /// Changes the row with an ID in place, and returns what `f` returns, or `None` if the row is gone.
+    /// It stays the same row, and all its bindings run again. This looks at all rows, and `f` gets a
+    /// clone, because others can still show the old data.
+    ///
+    /// ```
+    /// # use rxui_slice::ListValue;
+    /// let counts = ListValue::from([1, 2]);
+    /// let id = counts.push(3);
+    /// counts.update(id, |n| *n += 1);
+    /// assert_eq!(**counts.find(id).as_ref().unwrap(), 4);
+    /// ```
+    pub fn update<R>(&self, row: RowId, f: impl FnOnce(&mut T) -> R) -> Option<R>
+    where
+        T: Clone,
+    {
+        let index = self.place(row)?;
+        let mut data = T::clone(&self.0.rows.borrow().rows[index]);
+        let result = f(&mut data);
+        // `f` may have changed the list.
+        if let Some(index) = self.place(row) {
+            self.set(index, data);
+        }
+        Some(result)
+    }
+    /// The index of a row, without following the list.
+    fn place(&self, row: RowId) -> Option<usize> {
+        self.0.rows.borrow().rows.iter().position(|r| r.id == row)
     }
     /// Replaces the data of a row, which stays the same row. All its bindings run again.
     ///
@@ -397,24 +572,25 @@ impl<T: 'static> ListValue<T> {
     }
 }
 
-/// A [`ListValue`] or a [`DerivedList`].
-/// Only RXUI implements it.
-pub trait ListSource<T>: Sealed {
+/// A list whose rows are all in memory: a [`ListValue`] or a [`DerivedList`]. [`Ui::each`](crate::Ui::each)
+/// takes it. Only RXUI implements it.
+pub trait StoredList<T>: Sealed {
     #[doc(hidden)]
     fn list(&self, _: Core) -> ListValue<T>;
 }
-impl<T> ListSource<T> for &ListValue<T> {
+impl<T> StoredList<T> for &ListValue<T> {
     fn list(&self, _: Core) -> ListValue<T> {
         (*self).clone()
     }
 }
-impl<T> ListSource<T> for &DerivedList<T> {
+impl<T> StoredList<T> for &DerivedList<T> {
     fn list(&self, _: Core) -> ListValue<T> {
         self.0.clone()
     }
 }
 
-/// A list that is computed from another one. See [`derive_list`].
+/// A list that is computed from another one, by [`ListValue::derive_list`] or
+/// [`Value::derive_list_by`](crate::Value::derive_list_by). `==` compares the handles.
 pub struct DerivedList<T>(ListValue<T>);
 impl<T> Clone for DerivedList<T> {
     fn clone(&self) -> Self {
@@ -431,6 +607,31 @@ impl<T: 'static> DerivedList<T> {
     pub fn with<R>(&self, f: impl FnOnce(&[Row<T>]) -> R) -> R {
         run_derives();
         self.0.with(f)
+    }
+    /// Number of rows.
+    pub fn len(&self) -> usize {
+        self.with(<[_]>::len)
+    }
+    /// Whether there is no row.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Returns a row.
+    pub fn get(&self, index: usize) -> Option<Row<T>> {
+        self.with(|rows| rows.get(index).cloned())
+    }
+    /// Finds a row, if it is in the list. This looks at all rows.
+    pub fn find(&self, row: RowId) -> Option<Row<T>> {
+        self.with(|rows| rows.iter().find(|r| r.id == row).cloned())
+    }
+    /// The place of a row. This looks at all rows.
+    pub fn position(&self, row: RowId) -> Option<usize> {
+        self.with(|rows| rows.iter().position(|r| r.id == row))
+    }
+    /// Makes another list from this one, see [`ListValue::derive_list`].
+    #[track_caller]
+    pub fn derive_list(&self, f: impl Fn(&mut Vec<Row<T>>) + 'static) -> Self {
+        derive_list(self.0.clone(), f)
     }
     /// Computes a value from all rows, see [`derive()`](crate::derive()).
     #[track_caller]
@@ -479,21 +680,15 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
         }
     }
 }
-/// Makes a filtered, sorted or shortened list from a [`ListValue`] or another derived one. Its rows
-/// are rows of the source and keep their IDs, so a selection works for both. `f` changes the rows of
-/// the source, and runs again when the source or a value that it reads changes.
-///
-/// # Panics
-/// Showing the list panics if `f` repeats a row.
 #[track_caller]
-pub fn derive_list<T: 'static>(
-    source: impl ListSource<T>,
+fn derive_list<T: 'static>(
+    source: ListValue<T>,
     f: impl Fn(&mut Vec<Row<T>>) + 'static,
 ) -> DerivedList<T> {
     prepare_queues();
-    let list = ListValue::new([]);
+    let list = ListValue::new();
     let node = Rc::new(ListNode {
-        source: source.list(CORE),
+        source,
         list: Rc::downgrade(&list.0),
         slot: DeriveSlot::new(),
         f,
@@ -557,19 +752,18 @@ where
         }
     }
 }
-/// Makes a list from a [`Value`](crate::Value) or a [`Derived`] with a vector. `key` names each
-/// item: a row stays the same row as long as the vector has an item with its key, and only a row
-/// whose item differs runs its bindings again. Of items with equal keys, only the first can stay.
-///
-/// Each change compares and may clone all items. So a [`ListValue`] suits a list that changes
-/// often or has many rows. Call this for a field or in `build`. In a part, each run makes new rows.
+/// See [`Value::derive_list_by`](crate::Value::derive_list_by).
 #[track_caller]
-pub fn derive_rows<S: Source<Item = Vec<T>>, T: Clone + PartialEq + 'static, K: Hash + Eq>(
+pub(crate) fn derive_rows<
+    S: Source<Item = Vec<T>>,
+    T: Clone + PartialEq + 'static,
+    K: Hash + Eq,
+>(
     source: &S,
     key: impl Fn(&T) -> K + 'static,
 ) -> DerivedList<T> {
     prepare_queues();
-    let list = ListValue::new([]);
+    let list = ListValue::new();
     let node = Rc::new(RowsNode {
         source: source.clone(),
         list: Rc::downgrade(&list.0),

@@ -110,7 +110,7 @@ impl View for Rows {
 }
 fn rows(how: How, count: u32, stays: bool, height: impl Fn(u32) -> f32) -> Test<Rows> {
     Test::new(Rows {
-        list: ListValue::new((0..count).map(|n| Item(n, height(n)))),
+        list: ListValue::from_iter((0..count).map(|n| Item(n, height(n)))),
         scroll: ScrollHandle::new(),
         how,
         stays,
@@ -228,7 +228,7 @@ fn another_width_keeps_the_first_visible_row() {
         }
     }
     let scroll = ScrollHandle::new();
-    let mut t = Test::new(Texts(ListValue::new(0..10_000), scroll.clone()));
+    let mut t = Test::new(Texts(ListValue::from_iter(0..10_000), scroll.clone()));
     scroll.set_offset([0., 100_000.]);
     t.frame();
     let first = |t: &Test<Texts>| {

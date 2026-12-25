@@ -1,7 +1,7 @@
 //! Pictures from VideoToolbox, or from any other owner of a `CVPixelBuffer`.
 #![allow(unsafe_code)]
 use super::surface::complete_colors;
-use crate::host::hardware::{Image, Refusal};
+use crate::host::hardware::{Image, VideoError};
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFRetained, CFString, Type as _};
 use objc2_core_video::{
@@ -12,7 +12,7 @@ use objc2_core_video::{
 };
 use objc2_io_surface::IOSurfaceRef;
 
-/// What [`VideoWriter::import`](crate::host::VideoWriter::import) takes: a picture with an
+/// What [`VideoWriter::import`](crate::video::VideoWriter::import) takes: a picture with an
 /// `IOSurface` and two planes with 8 bits, in limited or full range. VideoToolbox gives such
 /// pictures if the pixel format is asked for.
 ///
@@ -22,12 +22,12 @@ use objc2_io_surface::IOSurfaceRef;
 ///
 /// RXUI keeps the buffer as long as a [`VideoBuffer`](crate::host::VideoBuffer) of it exists, so a
 /// pool does not give it out again. Import each picture anew, which is cheap here, and let go of the
-/// result. The `keep` of [`VideoWriter::show`](crate::host::VideoWriter::show) can then be `()`.
+/// result. The `keep` of [`VideoWriter::show`](crate::video::VideoWriter::show) can then be `()`.
 ///
 /// `keep` is dropped when the layer has its next picture. The window server can read the old one for
 /// some milliseconds more. A `CVPixelBufferPool` and VideoToolbox wait for that. An application with
 /// surfaces of its own has to ask `IOSurfaceIsInUse` before it writes to one again.
-pub type Source<'a> = &'a CVPixelBuffer;
+pub type HardwarePicture<'a> = &'a CVPixelBuffer;
 
 /// The largest side of a texture on every Mac, and more than any decoder has.
 const LIMIT: usize = 16384;
@@ -41,8 +41,8 @@ pub(in crate::host) enum Importer {
     Metal,
 }
 impl Importer {
-    pub fn import(&self, source: Source<'_>) -> Result<Buffer, Refusal> {
-        let surface = CVPixelBufferGetIOSurface(Some(source)).ok_or(Refusal::Memory)?;
+    pub fn import(&self, source: HardwarePicture<'_>) -> Result<Buffer, VideoError> {
+        let surface = CVPixelBufferGetIOSurface(Some(source)).ok_or(VideoError::Memory)?;
         let size = [
             CVPixelBufferGetWidth(source),
             CVPixelBufferGetHeight(source),
@@ -50,14 +50,14 @@ impl Importer {
         let is_limited = match CVPixelBufferGetPixelFormatType(source) {
             f if f == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange => true,
             f if f == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange => false,
-            _ => return Err(Refusal::Format),
+            _ => return Err(VideoError::Format),
         };
         if (size.iter()).any(|v| *v == 0 || !v.is_multiple_of(2) || *v > LIMIT) {
-            return Err(Refusal::Invalid);
+            return Err(VideoError::Invalid);
         }
         complete_colors(source);
         if matches!(self, Self::Metal) && !(is_limited && is_bt709(source)) {
-            return Err(Refusal::Colors);
+            return Err(VideoError::Colors);
         }
         Ok(Buffer {
             surface,

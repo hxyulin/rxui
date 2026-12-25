@@ -1,5 +1,5 @@
 //! A HUD for the examples.
-use rxui_slice::{Align, Ui, Value, View, scene::Paint};
+use rxui_slice::{Align, Color, Ui, Value, View};
 
 /// Eight panels with a shadow, a bar of 13 cells and six numbers.
 pub struct Hud {
@@ -19,7 +19,7 @@ impl Hud {
 impl View for Hud {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         // One entry in the scene scales the whole HUD to the window.
-        ui.fit([1920., 1080.])
+        ui.scaled([1920., 1080.])
             .on_pointer_move(|this, event, _| {
                 let [x, y] = event.position;
                 this.pointer.set(format!("{x:.0}, {y:.0}"));
@@ -42,8 +42,8 @@ impl View for Hud {
                         ui.button("Reset")
                             .padding(8.)
                             .radius(6.)
-                            .background(Paint::rgba(34, 46, 60, 230))
-                            .hover_background(Paint::rgba(70, 90, 120, 255))
+                            .background(Color::rgba(34, 46, 60, 230))
+                            .hover_background(Color::rgba(70, 90, 120, 255))
                             .on_click(|this, _| this.clicks.update(|n| *n += 1));
                         ui.label(&self.clicks).width(40.);
                         ui.label(&self.pointer).width(120.).tabular();
@@ -59,11 +59,11 @@ fn panel(ui: &mut Ui<'_, Hud>, health: &Value<String>) {
         .gap(8.)
         .radius(8.)
         .border(0.75)
-        .border_color(Paint::rgba(128, 153, 182, 90))
-        .background(Paint::rgba(14, 22, 34, 231))
-        .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 120)).blur(8.))
+        .border_color(Color::rgba(128, 153, 182, 90))
+        .background(Color::rgba(14, 22, 34, 231))
+        .shadow(rxui_slice::Shadow::new(Color::rgba(0, 0, 0, 120)).blur(8.))
         .show(|ui| {
-            let label = ui.label(health).font_size(22.).weight(600).tabular();
+            let label = ui.label(health).font_size(22.).font_weight(600).tabular();
             label.width(200.).height(28.);
             ui.row().gap(3.).show(|ui| {
                 for i in 0..13 {
@@ -72,7 +72,7 @@ fn panel(ui: &mut Ui<'_, Hud>, health: &Value<String>) {
                         .width(26.)
                         .height(12.)
                         .radius(1.)
-                        .background(Paint::rgba(91, 160, 255, alpha));
+                        .background(Color::rgba(91, 160, 255, alpha));
                 }
             });
             ui.row().gap(6.).show(|ui| {
@@ -81,7 +81,7 @@ fn panel(ui: &mut Ui<'_, Hud>, health: &Value<String>) {
                         .width(66.)
                         .height(30.)
                         .radius(4.)
-                        .background(Paint::rgba(34, 46, 60, 255))
+                        .background(Color::rgba(34, 46, 60, 255))
                         .show(|ui| {
                             ui.label(format!("{}", 400 + i)).font_size(19.);
                         });

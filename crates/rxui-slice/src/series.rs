@@ -2,6 +2,7 @@
 use crate::{
     follow::{Follow, Followed, count_set, request_sweep},
     scene::{GAP, Instance},
+    seal::identity,
 };
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
@@ -46,27 +47,24 @@ impl fmt::Debug for Series {
         f.debug_tuple("Series").field(&self.samples()).finish()
     }
 }
-impl PartialEq for Series {
-    /// Whether both are handles to the same samples.
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
+identity! {
+    <> Series: |s: &Self| Rc::as_ptr(&s.0);
 }
 impl Series {
-    /// Makes an empty series that keeps the last `size` samples.
+    /// Makes an empty series that keeps the last `capacity` samples.
     ///
     /// # Panics
-    /// If `size` is less than 2 or more than 1,048,576.
-    pub fn new(size: usize) -> Self {
+    /// If `capacity` is less than 2 or more than 1,048,576.
+    pub fn new(capacity: usize) -> Self {
         assert!(
-            (2..=MOST).contains(&size),
-            "a series keeps from 2 to {MOST} samples, not {size}"
+            (2..=MOST).contains(&capacity),
+            "a series keeps from 2 to {MOST} samples, not {capacity}"
         );
         Self(Rc::new(Inner {
             follow: Follow::new(),
             ring: RefCell::new(Ring {
                 values: Vec::new(),
-                size,
+                size: capacity,
                 end: 0,
                 start: 0,
                 origin: 0,
@@ -125,7 +123,7 @@ impl Series {
         self.0.follow.changed();
     }
     /// How many samples it keeps at most.
-    pub fn size(&self) -> usize {
+    pub fn capacity(&self) -> usize {
         self.0.ring.borrow().size
     }
     /// The numbers of the samples that it has. The first sample ever has the number 0. A binding
@@ -186,7 +184,7 @@ impl Series {
     }
     /// How many entries the ring has.
     pub(crate) fn entries(&self) -> usize {
-        self.size().div_ceil(Instance::DATA)
+        self.capacity().div_ceil(Instance::DATA)
     }
     /// Appends some entries of the ring.
     pub(crate) fn write(&self, entries: Range<usize>, out: &mut Vec<Instance>) {

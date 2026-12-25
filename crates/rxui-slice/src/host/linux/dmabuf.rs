@@ -2,7 +2,7 @@
 use super::display::Display;
 #[cfg(feature = "wgpu")]
 use super::gpu_import::{GpuBuffer, GpuImporter};
-use crate::host::hardware::{Image, Refusal};
+use crate::host::hardware::{Image, VideoError};
 use std::{
     os::fd::BorrowedFd,
     sync::{
@@ -16,7 +16,7 @@ use wayland_client::{
 };
 
 /// What [`VideoWriter::import`](crate::host::VideoWriter::import) takes.
-pub type Source<'a> = &'a Dmabuf<'a>;
+pub type HardwarePicture<'a> = &'a Dmabuf<'a>;
 
 /// How the pixels of a dmabuf lie in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -106,13 +106,13 @@ pub struct Dmabuf<'a> {
     pub colors: Option<Colors>,
 }
 impl Dmabuf<'_> {
-    pub(super) fn check(&self) -> Result<(), Refusal> {
+    pub(super) fn check(&self) -> Result<(), VideoError> {
         const LIMIT: u32 = 16384;
         let is_valid = |side: u32| side > 0 && side.is_multiple_of(2) && side <= LIMIT;
         let planes = self.format.planes()..=4;
         match self.size.into_iter().all(is_valid) && planes.contains(&self.planes.len()) {
             true => Ok(()),
-            false => Err(Refusal::Invalid),
+            false => Err(VideoError::Invalid),
         }
     }
 }
@@ -128,20 +128,20 @@ pub(in crate::host) enum Importer {
 }
 impl Importer {
     /// Can wait for the compositor.
-    pub fn import(&self, source: Source<'_>) -> Result<Buffer, Refusal> {
+    pub fn import(&self, source: HardwarePicture<'_>) -> Result<Buffer, VideoError> {
         source.check()?;
         if !self.formats().contains(&source.format) {
             return Err(match self.formats() {
-                [] => Refusal::NoPlace,
-                _ => Refusal::Format,
+                [] => VideoError::NoPlace,
+                _ => VideoError::Format,
             });
         }
         match self {
             Self::Wayland(display) => {
                 if source.colors.is_some_and(|colors| !display.takes(colors)) {
-                    return Err(Refusal::Colors);
+                    return Err(VideoError::Colors);
                 }
-                let buffer = display.import(source).ok_or(Refusal::Memory)?;
+                let buffer = display.import(source).ok_or(VideoError::Memory)?;
                 let is_busy = buffer.data::<Arc<AtomicBool>>();
                 Ok(Buffer::Wayland(LayerBuffer {
                     is_busy: is_busy.expect("each buffer has one").clone(),
@@ -195,7 +195,7 @@ impl Buffer {
     }
     /// Waits until the decoder has finished, if nobody else does that. The decoder has to have
     /// started.
-    pub fn wait_until_written(&self) -> Result<(), Refusal> {
+    pub fn wait_until_written(&self) -> Result<(), VideoError> {
         match self {
             Self::Wayland(_) => Ok(()),
             #[cfg(feature = "wgpu")]

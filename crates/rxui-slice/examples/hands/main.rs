@@ -19,7 +19,7 @@ mod tour;
 
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use rxui_slice::{App, Rendering, WindowOptions, host::Report};
+    use rxui_slice::{App, Rendering, WindowOptions, embed::Report};
     use std::rc::Rc;
     use tour::{Record, Step, Tour};
 

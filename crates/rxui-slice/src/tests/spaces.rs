@@ -2,8 +2,8 @@
 //! after each frame of each test. The tests here change what it depends on.
 use super::{Test, docking::Desk, layout::Random};
 use crate::{
-    Entity, Key, ListValue, Movable, Place, Ui, Value, View,
-    scene::{Paint, VideoId},
+    Entity, Key, ListValue, Movable, Ui, Value, View,
+    scene::{Color, VideoId},
 };
 use std::{fmt::Write, rc::Rc};
 
@@ -36,7 +36,7 @@ impl Panel {
             fade: Value::new(0.5),
             by: Value::new([0.; 2]),
             text: Value::new("text".into()),
-            lines: ListValue::new((0..r.below(9)).map(line)),
+            lines: ListValue::from_iter((0..r.below(9)).map(line)),
             cuts: Value::new(false),
             fades: Value::new(false),
             popup: Value::new(false),
@@ -98,7 +98,7 @@ fn line(i: u32) -> Line {
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.part(|this, ui| {
-            let mut around = ui.column().padding(1.5).background(Paint::theme(1));
+            let mut around = ui.column().padding(1.5).background(Color::theme(1));
             if this.cuts.get() {
                 around = around.clip();
             }
@@ -147,18 +147,18 @@ impl View for Panel {
                         });
                 })
                 .height(50.);
-                ui.fit([100., 50.])
+                ui.scaled([100., 50.])
                     .width(&this.width)
                     .height(30.)
                     .show(|ui| {
                         ui.canvas(|this, canvas| {
-                            canvas.rect([1., 1., this.gap.get(), 9.], 0., Paint::theme(2));
+                            canvas.fill_rect([1., 1., this.gap.get(), 9.], 0., Color::theme(2));
                         });
                         ui.label(&this.text).opacity(&this.fade);
                         ui.video(&VideoId(1)).width(9.).height(9.);
                         this.show_inner(ui, 3);
                     });
-                ui.popup(&this.popup, Place::default(), |this, ui| {
+                ui.popup(&this.popup, |this, ui| {
                     ui.text_input(&this.text).width(50.);
                     ui.label("in front").opacity(&this.fade);
                 });
@@ -278,7 +278,7 @@ fn a_style_can_move_the_content_without_another_size() {
                 .bind_line_height(|this| this.0.get());
             ui.part(|this, ui| {
                 let canvas = [this.0.get() * 5., 100.];
-                ui.fit(canvas).width(100.).height(100.).show(|ui| {
+                ui.scaled(canvas).width(100.).height(100.).show(|ui| {
                     ui.label("cd");
                 });
             });

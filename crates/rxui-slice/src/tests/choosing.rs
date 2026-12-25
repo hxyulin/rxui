@@ -4,9 +4,9 @@ use super::{
     layout::Random,
 };
 use crate::{
-    DerivedList, Find, Key, KeyEvent, ListValue, Modifiers, MultiSelection, Role, Row, RowHeight,
-    RowId, RowSelection, RowUi, ScrollHandle, Selection, TestUi, Ui, Value, View, derive_list,
-    focus::has_mac_keys, scene::Paint,
+    AnySelection, DerivedList, Find, Key, KeyEvent, ListValue, Modifiers, MultiSelection, Role,
+    Row, RowHeight, RowId, RowUi, ScrollHandle, Selection, TestUi, Ui, Value, View,
+    focus::has_mac_keys, scene::Color,
 };
 
 const SHIFT: Modifiers = Modifiers {
@@ -35,10 +35,10 @@ struct Files<S> {
 }
 impl<S> Files<S> {
     fn new(count: u32, selection: S) -> Self {
-        let (all, least) = (ListValue::new(0..count), Value::new(0));
+        let (all, least) = (ListValue::from_iter(0..count), Value::new(0));
         let shown = {
             let least = least.clone();
-            derive_list(&all, move |rows| rows.retain(|n| **n >= least.get()))
+            all.derive_list(move |rows| rows.retain(|n| **n >= least.get()))
         };
         Self {
             all,
@@ -54,7 +54,7 @@ impl<S> Files<S> {
         Row::id(&self.all.get(at).unwrap())
     }
 }
-impl<S: RowSelection + 'static> View for Files<S> {
+impl<S: AnySelection + 'static> View for Files<S> {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.button("before").on_click(|_, _| {});
         let height = match self.is_measured {
@@ -64,7 +64,7 @@ impl<S: RowSelection + 'static> View for Files<S> {
         let rows = |ui: &mut RowUi<'_, Self, u32>| {
             ui.row()
                 .height(20.)
-                .hover_background(Paint::rgba(255, 255, 255, 255))
+                .hover_background(Color::rgba(255, 255, 255, 255))
                 .show(|ui| {
                     ui.text(|_, n, out| out.push(&format!("file{}", **n)))
                         .width(100.);
@@ -91,19 +91,19 @@ fn many(count: u32) -> TestUi<Files<MultiSelection>> {
     TestUi::new(Files::new(count, MultiSelection::new()), [400., 300.])
 }
 /// The numbers of the rows that look chosen. They have to say it as well.
-fn chosen<S: RowSelection + 'static>(t: &TestUi<Files<S>>) -> Vec<u32> {
+fn chosen<S: AnySelection + 'static>(t: &TestUi<Files<S>>) -> Vec<u32> {
     let mut all = Vec::new();
     for option in t.find_all(Role::Option) {
         let is_chosen = option.selected == Some(true);
         assert!(option.selected.is_some());
-        assert_eq!(is_chosen, option.background != Paint::NONE, "{option:?}");
+        assert_eq!(is_chosen, option.background != Color::NONE, "{option:?}");
         if is_chosen {
             all.push(option.name.split(' ').next().unwrap()[4..].parse().unwrap());
         }
     }
     all
 }
-fn is_visible<S: RowSelection + 'static>(t: &TestUi<Files<S>>, n: u32) -> bool {
+fn is_visible<S: AnySelection + 'static>(t: &TestUi<Files<S>>, n: u32) -> bool {
     let found = t.find_all(&format!("file{n}"));
     found.first().is_some_and(|e| e.visible[3] == e.rect[3])
 }
@@ -113,7 +113,7 @@ fn with(key: Key, modifiers: Modifiers) -> KeyEvent {
         ..key.into()
     }
 }
-fn click_with<S: RowSelection + 'static>(t: &mut TestUi<Files<S>>, n: u32, held: Modifiers) {
+fn click_with<S: AnySelection + 'static>(t: &mut TestUi<Files<S>>, n: u32, held: Modifiers) {
     t.window().set_modifiers(held);
     t.click(&format!("file{n}"));
     t.window().set_modifiers(Modifiers::default());
@@ -488,7 +488,7 @@ fn a_row_can_have_controls() {
         is_done: Value::new(false),
         size: Value::new(1),
     };
-    let rows = ListValue::new(["a", "b", "c"].map(task));
+    let rows = ListValue::from(["a", "b", "c"].map(task));
     let selection = Selection::new();
     let mut t = TestUi::new(
         Tasks {

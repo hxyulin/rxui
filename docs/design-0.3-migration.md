@@ -1,27 +1,24 @@
 # From RXUI 0.2 to 0.3
 
-Part of the [0.3 design](design-0.3.md). Status: proposal. It is based on counts, a program with both
-versions, and one example that was translated.
+Part of the [0.3 design](design-0.3.md). Status: the parts of the core are built, and the way to move
+is a proposal. It is based on counts, a program with both versions, and one example that was translated.
 
-This page says what of 0.2 has an answer in 0.3, how an application can move, and in which order the
-parts are needed. [Without an answer](#without-an-answer), [Ways to migrate](#ways-to-migrate) and
-[Order](#order) are enough for a decision. The other sections are for looking up.
+This page says what of 0.2 has an answer in 0.3, how an application can move, and what is still needed.
+[What is missing](#what-is-missing) and [Ways to migrate](#ways-to-migrate) are enough for a decision. The other
+sections are for looking up.
 
 ## Summary
 
-- **The core and most uses have an answer.** About 1,500 of the 20,000 places where a dashboard uses
-  RXUI need a part that no page of the design describes. Another 1,500 need only names for the colors of the
-  theme. These parts are [listed below](#without-an-answer).
+- **All parts of the core that the two applications use are built.** The ready-made controls are
+  [missing](#what-is-missing).
 - **About 12,000 of the 57,600 lines of `rxui` can move almost unchanged.** These files hardly mention
   elements, views or layout. The rest changes with the core.
 - **Each application should move all at once, on a branch, in two passes.** The first pass translates
   and keeps plain fields. The second pass turns fields that change often into values.
 - **One window at a time works, but helps neither application.** Both have one window.
-- **The HUD can start first.** It needs seven parts, and four of them are being built now. The dashboard
-  needs almost everything.
+- **The HUD can start now.** The dashboard needs the controls.
 - **One difference is silent.** In 0.2, each listener and each `update` marks its view as changed. In 0.3,
-  code that changes a plain field has to call `cx.notify()`. Debug builds must warn about this before the
-  dashboard starts.
+  code that changes a plain field has to call `cx.notify()`. Debug builds warn if the call is missing.
 
 ## How it was counted
 
@@ -53,49 +50,42 @@ on macOS. The dashboard also runs in a browser.
 
 ## Inventory
 
-The state of a part is one of these:
-
-- **Built:** `rxui-slice` has it on `develop`.
-- **Designed:** a page describes its API. Several of these are being built on other branches.
-- **Named:** the design says in a sentence that it stays or how it works. Nobody has designed the API.
-- **Open:** no page has an answer.
-
-"Moves" is how much of the 0.2 code can move almost unchanged. Uses are rounded, first the dashboard and
-then the HUD.
+"Built" means that `crates/rxui-slice` has it. "Moves" is how much of the 0.2 code can move almost unchanged. Uses
+are rounded, first the dashboard and then the HUD.
 
 | Part | Lines | Uses | State | Moves |
 | --- | ---: | ---: | --- | --- |
-| State and views | 2,160 | 1,150 / 120 | Built; reactions designed | Nothing |
-| Elements, layout, style | 9,920 | 7,700 / 490 | Built. `wrap` and `grid` named. Borders of one side, several radii and gradients open | Nothing |
-| Text and fonts | 1,470 | 850 / 130 | Built for one style. Families, italics, spans, links, selection and shadows open | Type definitions |
-| Text editing | 1,250 | 380 / 0 | Built for one line. Undo named. Several lines, passwords and custom text clients open | Editing and undo |
-| Pointer, keys, focus | 2,220 | 1,550 / 410 | Built; raw keys and pointer lock designed; focus scopes named. Cursor shape, pinch and elements that let the pointer through open | Nothing |
-| Drag and drop | 630 | 40 / 0 | Open, also for files | Nothing |
-| Scrolling and lists | 1,770 | 240 / 0 | Built for rows of one height. Measured rows named. Scroll bars, horizontal scrolling and access to the offset open | Table of row heights |
-| Tree | 630 | 240 / 0 | Named, as a `RowSource` | Expansion and keys, about half |
-| List view | 560 | 10 / 0 | Built as `ui.list` with `Selection` | Nothing |
-| Splits and scroll areas | 510 | 80 / 0 | Open | Nothing |
-| Tabs, table, toolbar | 1,890 | 90 / 0 | Open. Only the overflow of a toolbar is named | Nothing |
-| Select, combobox, slider, checkbox, switch, radio, segmented, number field | 2,820 | 280 / 0 | No page. The slice has the pieces, and its examples build some | Matching of search text |
-| Small controls, callouts, toasts | 860 | 10 / 0 | No page | Nothing |
-| Tooltip and hover card | 440 | 90 / 0 | Open | Nothing |
-| Popups and dialogs | 990 | 250 / 0 | Popups built, dialogs designed. Place at the pointer named | Order of dialog buttons |
-| Menus | 1,690 | 70 / 0 | Named | Model and native menus |
-| Commands and keymaps | 1,170 | 120 / 0 | Named | Registry and matching of keys |
-| Docking | 2,820 | 290 / 0 | Moving a live panel designed. The control above it is named | Tree, workspace and native drag |
-| Theme | 1,720 | 1,540 / 70 | Colors built as numbers in a table. Names, sizes, text roles, contrast and following the system open | Almost all data and rules |
-| Icons | 1,110 | 340 / 0 | Open. The scene can hold them | Data and SVG paths |
-| Images | 290 | 0 / 20 | Named; video built | Nothing |
-| Animation | 1,160 | 10 / 0 | Named | Springs and curves |
-| Custom drawing | 290 and `rxui-draw` | 640 / 180 | Canvas designed | Nothing |
-| Tasks | 1,080 | 150 / 0 | Messages from threads designed. `spawn` named | Almost all |
-| Windows and application | 4,680 | 90 / 60 | Windows built, input of the host designed. See the list below for what is open | Geometry, window buttons, pointer |
-| File dialogs, opening files | 740 | 120 / 0 | Open, but independent of the core | Almost all |
-| Accessibility | 1,530 | 630 / 10 | Designed | Mapping of roles, in part |
-| Web | 3,540 | not counted | Designed | Text field, roles, services |
-| Tests | 250 | 2,660 / 40 | Designed | Nothing |
+| State and views | 2,160 | 1,150 / 120 | Built | Nothing |
+| Elements, layout, style | 9,920 | 7,700 / 490 | Built, without `wrap` and `grid` | Nothing |
+| Text and fonts | 1,470 | 850 / 130 | Built | Type definitions |
+| Text editing | 1,250 | 380 / 0 | Built, without editors of an application that take an input method | Editing and undo |
+| Pointer, keys, focus | 2,220 | 1,550 / 410 | Built, without pinch | Nothing |
+| Drag and drop | 630 | 40 / 0 | Built. Files not on Wayland | Nothing |
+| Scrolling and lists | 1,770 | 240 / 0 | Built | Table of row heights |
+| Tree | 630 | 240 / 0 | `RowSource` built, the control not | Expansion and keys, about half |
+| List view | 560 | 10 / 0 | Built as `ui.list` with `.selection(..)` | Nothing |
+| Splits and scroll areas | 510 | 80 / 0 | Scroll areas built. The split is an example | Nothing |
+| Tabs, table, toolbar | 1,890 | 90 / 0 | Designed | Nothing |
+| Select, combobox, slider, checkbox, switch, radio, segmented, number field | 2,820 | 280 / 0 | Designed. Checkbox and select are examples | Matching of search text |
+| Small controls, callouts, toasts | 860 | 10 / 0 | Designed | Nothing |
+| Tooltip and hover card | 440 | 90 / 0 | Built | Nothing |
+| Popups and dialogs | 990 | 250 / 0 | Built. A place at the pointer is missing | Order of dialog buttons |
+| Menus | 1,690 | 70 / 0 | Built for the system, designed for windows | Model and native menus |
+| Commands and keymaps | 1,170 | 120 / 0 | Commands built. Files with keymaps are left out | Registry and matching of keys |
+| Docking | 2,820 | 290 / 0 | Moving a live panel built. The dock above it is an example | Tree, workspace and native drag |
+| Theme | 1,720 | 1,540 / 70 | Built | Almost all data and rules |
+| Icons | 1,110 | 340 / 0 | Built | Data and SVG paths |
+| Images | 290 | 0 / 20 | Video built, images missing | Nothing |
+| Animation | 1,160 | 10 / 0 | Built with springs | Springs |
+| Custom drawing | 290 and `rxui-draw` | 640 / 180 | Built as `ui.canvas` | Nothing |
+| Tasks | 1,080 | 150 / 0 | Built | Almost all |
+| Windows and application | 4,680 | 90 / 60 | Built for macOS, Linux and browsers. Windows is missing | Geometry, window buttons, pointer |
+| File dialogs, opening files | 740 | 120 / 0 | Dialogs built. Opening and showing files is missing | Almost all |
+| Accessibility | 1,530 | 630 / 10 | Built for macOS and Linux, missing in browsers | Mapping of roles, in part |
+| Web | 3,540 | not counted | Built, except for accessibility | Text field, roles, services |
+| Tests | 250 | 2,660 / 40 | Built | Nothing |
 | Inspector and tools | 5,400 | 0 / 0 | Designed in [tools](design-0.3-tools.md) | Protocol, sessions, hot reload |
-| Embedding in an own wgpu program | 2,010 | 70 / 10 | Open | Nothing |
+| Embedding in an own wgpu program | 2,010 | 70 / 10 | Built | Nothing |
 
 `draglet` with 2,400 lines moves unchanged. `rxui-draw` does not move: the scene and the backends of
 the slice replace it.
@@ -103,43 +93,24 @@ the slice replace it.
 The 962 tests of `rxui` describe the behavior that has to stay. About 790 are in files that build elements
 of 0.2. So most of them have to be translated like an application, with the same rules.
 
-## Without an answer
+## What is missing
 
-Someone has to decide each of these. The first group stops one of the two applications.
-
-| Part | Needed by | Proposal |
+| Part | Needed by | State |
 | --- | --- | --- |
-| Names for the 37 colors of the theme, its sizes, text roles, light and dark | Dashboard, 1,500 uses | Constants such as `theme::SURFACE`, and the theme of 0.2 as the data behind them |
-| Icons | Dashboard, 340 uses | `ui.icon(Icon::X)`. The glyph texture holds them. `ui.button` gets a leading icon |
-| Tooltip | Dashboard, 85 uses | `.tooltip("text")` on each element. The core needs a timer for it |
-| Text that the user can select | Dashboard, 75 uses | `.selectable()` on labels, with the editor of inputs in read-only mode |
-| File dialogs, opening and showing files | Dashboard, 120 uses | Move the modules. Results come through a sender |
-| The ready-made controls | Dashboard, 320 uses | Move them one by one in the [order](#order) below |
-| Splits | Dashboard, 75 uses | A control on two panes and a value |
-| Table | Dashboard, 50 uses | `ui.list` with shared column widths |
-| Scroll offset, scroll bars, horizontal scrolling | Dashboard, 160 uses | A `Value` for the offset, and an axis for `ui.scroll` |
-| Drag with data, and files dropped on a window | Dashboard, 60 uses | Keep the behavior of 0.2. Docking needs the same pointer path |
-| Borders of one side | Dashboard, 35 uses | `border_sides`, or a line as an element |
-| Elements that let the pointer through | Dashboard, 40 uses | `.pointer_events(false)` |
-| Shape of the cursor | Dashboard, 15 uses | `.cursor(Cursor::X)`. Inputs and splits set it themselves |
-| Fonts of the application, families, monospace, italics | Both, 30 uses | A list of font files in `App`, and `.font(...)` on text |
-| Shadow of a text, box shadow with an offset, gradients | HUD, 15 uses | Try a dark box behind the text first. If this is not enough, a glyph with a blur |
-| `App`: icon, minimum size, application ID, the request to close or quit, opening windows while it runs | Both, 100 uses | A page of its own. The slice opens windows only before `run` |
-| Clipboard for code of the application | Dashboard, 5 uses | `cx.write_clipboard(text)` |
-| Text with several styles, and links in it | Dashboard, 10 uses | Spans in `ui.text` |
-| Reduced motion, contrast and color scheme of the system | Dashboard, 15 uses | Values that the host sets |
+| The ready-made controls, with splits, tabs, tables and trees | Dashboard, about 650 uses | [Designed](design-0.3-controls.md#the-ready-made-controls) |
+| Menus in a window, and a popup at the pointer | Dashboard | [Designed](design-0.3-controls.md#the-ready-made-controls) |
+| Opening and showing files with other programs | Dashboard | Move the module |
+| `ui.wrap()` and `ui.grid()` | Dashboard, 15 uses | Named |
+| Inspector and hot reload | Development | [Designed](design-0.3-tools.md) |
+| Images | HUD, 20 uses | Named |
 
-Neither application needs these. They can wait, but the owner should know that they would be missing:
-several lines of text input, password fields, number fields, toasts and callouts, hover cards, pinch,
-custom text clients with an input method, several radii on one box, and embedding RXUI in another wgpu
-program. The last one is a promise in the description of the crate. So 0.3 needs an answer or a new
-description.
+Neither application needs pinch, an own editor that takes an input method, or a host for Windows.
 
 ## Ways to migrate
 
 | Way | Works | Cost | For these applications |
 | --- | --- | --- | --- |
-| **A. All at once, in two passes** | Yes, tried with one example | A branch that lives until all needed parts exist | Recommended |
+| **A. All at once, in two passes** | Yes, tried with one example | A branch that lives until the controls exist | Recommended |
 | B. One window at a time, both versions in one process | Yes, tried on macOS | 0.4 to 0.9 MB, 14 MB of memory, and a new hook in 0.2 | No use, because both have one window |
 | C. One panel at a time, as a picture in a window of 0.2 | Estimated only | 500 to 800 lines of a bridge that is thrown away | Rejected |
 | D. The builders of 0.2 as a layer above the core of 0.3 | Not tried | 186 methods of `Element`, and the layout rules of CSS | Rejected |
@@ -217,51 +188,18 @@ the same speed, and its result does not have to be thrown away.
 
 ## Order
 
-A step needs the steps in the second column. "Lines" are those of 0.2 and only show the size.
-
-| | Part | Needs | Lines | State |
-| ---: | --- | --- | ---: | --- |
-| 1 | Core, text and backends of the slice become `rxui` | | | Decision of the owner |
-| 2 | Messages and reactions, `TestUi`, dialogs, input of the host, canvas | 1 | | Branches of this round |
-| 3 | `App`: fonts, close request, icon, windows while it runs | 1 | 4,700 | Open |
-| 4 | Font families, monospace, italics | 1 | | Open |
-| 5 | Theme names and sizes, warning for a missing `cx.notify()` | 1 | 1,700 | Open |
-| | **The HUD can run fully** after 1 to 4, with video | | | |
-| 6 | Icons, cursor, tooltip, borders of one side | 5 | 1,600 | Open |
-| 7 | Button, checkbox, switch, radio, segmented, slider, select | 5, 6 | 1,600 | Open |
-| 8 | Tasks, file dialogs, clipboard | 2, 3 | 1,800 | Move |
-| | **The dashboard can start** with its simple pages | | | |
-| 9 | Scroll offset, scroll bars, horizontal scrolling, measured rows | 1 | 1,800 | Partly open |
-| 10 | Tree, table, splits, tabs, combobox | 7, 9 | 3,400 | Open |
-| 11 | Selectable text, undo | 1 | 1,200 | Open |
-| 12 | Commands, keymaps, menus, native menus, toolbar | 2, 7 | 3,300 | Move, in part |
-| 13 | Drag with data, dropped files, docking | 2, 10 | 3,500 | Partly designed |
-| 14 | Accessibility | 7 | 1,500 | Branch of this round |
-| 15 | Browser host | 2 | 3,500 | Branch of this round |
-| | **The dashboard can run fully** | | | |
-| 16 | Inspector, `rxui dev` | 1 | 5,400 | Designed |
-| 17 | What neither application uses | | | Can come after 0.3.0 |
-
-Steps 3 to 8 do not depend on the results of the open branches, except where the table says so. The core can
-get pages for them now. Accessibility should be tested with the first controls, although only step 14
-finishes it.
-
-The HUD needs exactly this:
-
-1. Canvas, for arcs, ticks and its vector shapes.
-2. Raw keys, relative motion, pointer lock, focus and fullscreen of the host.
-3. `cx.sender`, for messages of the connection.
-4. Video from the decoder. It replaces the application's own wgpu pipeline.
-5. Its own fonts, and a monospace family.
-6. `App` with a close request, an application ID and a switch for the built-in shortcuts.
-7. A readable text above video: a shadow, or something in its place.
-
-Its tests also draw pictures without a window. The renderer of the slice can do this with the CPU, and
-`TestUi` should offer it in one call.
+1. The slice becomes `rxui`. This is a decision of the owner.
+2. **The HUD can move.** It uses the canvas, the input of the host, `cx.sender`, video, own fonts and `App`. A text
+   above video has `theme::TEXT_SHADOW`, which somebody has to judge with a real video.
+3. Checkbox, switch, radio, segmented, slider and select. **The dashboard can start** with its simple pages.
+4. Tabs, splits, tables, trees, the combobox, the toolbar and menus. **The dashboard can run fully.**
+5. Inspector and `rxui dev`.
+6. What neither application uses. It can come after 0.3.0.
 
 ## Translation rules
 
-The rules were tried with `dashboard_window.rs`, an example with a filter, a list, four charts, a table, a
+The rules were tried on an early state of 0.3 with `dashboard_window.rs`, an example with a filter, a list, four
+charts, a table, a
 popup, a split and a slider. The result had the same content and numbers. 321 lines became 454. About 90 of
 the new lines are a slider and a split, which 0.3 has to bring.
 
@@ -271,19 +209,16 @@ the dashboard, where the first five rows cover about 4,000 places.
 | | 0.2 | 0.3 | Who |
 | --- | --- | --- | --- |
 | Tree | `.child(x)`, returned elements | Statements in `.show(\|ui\| ...)` | Tool |
-| Names | `font_weight(BOLD)`, `padding_x` | `weight(700)`, `paddings([..])` | Tool |
+| Names | `font_weight(BOLD)`, `row()` | `font_weight(700)`, `ui.row()` | Tool |
 | Listeners | `cx.listener(\|this, e, cx\| ...)` | `\|this, cx\| { ...; cx.notify(); }` | Tool |
-| Theme | `ThemeColor::Surface` | A constant | Tool |
+| Theme | `ThemeColor::Surface` | `theme::SURFACE` | Tool |
 | `flex_shrink(0.)`, `min_width(0.)` | Needed | Delete them | Tool |
 | `fill_width`, `flex_grow` | 100% of the parent, or a share | See [layout](#layout) | Person |
 | Fields that change often | `f32` | `Value<f32>` | Person |
-| Inputs with rules | `on_change` stores the text | The value stores it; `on_change` only checks | Person |
+| Inputs with rules | `on_change` stores the text | `on_propose` checks the text and sets the value | Person |
 | Popups | A condition in `view` | `ui.popup` or `ui.dialog` with a value | Person |
 | Custom elements | `CustomElement::paint` | `ui.canvas` | Person |
-| Results of tasks | A completion for each call | A sender | Person |
-
-The samples were compiled, those of 0.3 with the branch for reactions. Exceptions are the samples for
-tests, the proposed names of the theme, and lines with `...`.
+| Results of tasks | A completion for each call | The same with `cx.spawn` and `cx.spawn_blocking` | Tool |
 
 ### State and views
 
@@ -368,7 +303,7 @@ if self.open {
 
 // 0.3, `open` is a Value<bool>.
 ui.button("Menu").on_click(|this, _| this.open.set(true));
-ui.popup(&self.open, Place::default(), |this, ui| ...);
+ui.popup(&self.open, |this, ui| ...);
 ```
 
 The popup has to follow its anchor directly. `modal` becomes `ui.dialog(&option, ...)`.
@@ -382,27 +317,23 @@ self.task = Some(cx.spawn_blocking(read_file, |this, result, _| match result {
     _ => this.error = Some("failed".into()),
 }));
 
-// 0.3 without the module for tasks
-let sender = cx.sender(|this: &mut Self, result, _| match result {
-    Ok(text) => this.name.set(text),
-    Err(error) => this.error.set(Some(error)),
-});
-std::thread::spawn(move || sender.send(read_file()));
+// 0.3
+self.task = Some(cx.spawn_blocking(read_file, |this, result, _| match result {
+    Ok(Ok(text)) => this.name.set(text),
+    _ => this.error.set(Some("failed".into())),
+}));
 ```
 
-A dropped `Task` cancels in 0.2, and a dropped sender does not stop a thread. The dashboard has about 150 uses
-of tasks, so `spawn` and `spawn_blocking` should move with their behavior. Then this rule is not needed.
+A dropped `Task` cancels, as in 0.2.
 
 ### Theme
 
 ```rust,ignore
 row().background(ThemeColor::Surface)        // 0.2
-ui.row().background(theme::SURFACE)          // 0.3, proposed
-const SURFACE: Paint = Paint::theme(1);      // 0.3, today
+ui.row().background(theme::SURFACE)          // 0.3
 ```
 
-0.2 gives buttons, inputs and rows their height, padding and colors from the theme. The slice does not. Until
-this exists, each control needs three to five more calls.
+Buttons, inputs and chosen rows have the height, padding and colors of the theme, as in 0.2.
 
 ### Tests
 
@@ -411,7 +342,7 @@ this exists, each control needs three to five more calls.
 assert!(t.click("save")?);
 assert!(t.element("status")?.is_some());
 
-// 0.3, designed
+// 0.3
 t.click(Find::key("save"));
 t.find(Find::key("status"));
 ```
@@ -435,7 +366,7 @@ The first draft of these rules deleted every `fill_height`. The charts then had 
 `ui.sized` run again and again in the first frame: 26 parts and 3,700 bindings in place of 12 and 930.
 
 The layout of a page needs a look at a picture of both versions. In 0.2 such a picture comes from
-`TestUi::render`. 0.3 needs the same function for this.
+`TestUi::render`, and in 0.3 from `TestUi::picture`.
 
 ## Names, features and the Rust version
 

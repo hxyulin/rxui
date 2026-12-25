@@ -1,5 +1,5 @@
 use super::Test;
-use crate::{Align, Justify, Surface, Ui, Value, View, tree::Kind};
+use crate::{Align, AnyUi, Justify, Ui, Value, View, tree::Kind};
 
 /// A view made of a function, for layouts without state.
 struct Plain(fn(&mut Ui<'_, Plain>));
@@ -70,12 +70,12 @@ fn children_that_shrink_get_what_is_left() {
             ui.row().width(100.).show(|ui| {
                 ui.label("fixed").width(30.);
                 // 140, 14 and 140 wide by themselves: the short one keeps its size.
-                ui.label("aaaaaaaaaaaaaaaaaaaa").shrink();
-                ui.label("bb").shrink();
-                ui.label("cccccccccccccccccccc").shrink();
+                ui.label("aaaaaaaaaaaaaaaaaaaa").shrink_width();
+                ui.label("bb").shrink_width();
+                ui.label("cccccccccccccccccccc").shrink_width();
             });
             ui.row().width(100.).show(|ui| {
-                ui.label("dd").shrink();
+                ui.label("dd").shrink_width();
                 ui.label("ee");
             });
         },
@@ -161,7 +161,7 @@ fn a_menu_is_as_wide_as_its_widest_item() {
                     ui.row().fill_width().show(|ui| {
                         ui.label("Save as");
                         ui.spacer();
-                        ui.label("S").margins([20., 0., 0., 0.]);
+                        ui.label("S").margin_left(20.);
                     });
                     ui.label("Quit").fill_width();
                 });
@@ -374,7 +374,7 @@ fn layout_stops_where_nothing_changes() {
 #[test]
 fn a_canvas_scales_without_layout() {
     let mut t = Test::new(Plain(|ui| {
-        ui.fit([200., 100.]).show(|ui| {
+        ui.scaled([200., 100.]).show(|ui| {
             ui.label("ab").offset([100., 50.]);
         });
     }));
@@ -510,7 +510,7 @@ fn containers_in_a_parent_that_fits_are_as_wide_as_the_widest() {
                     ui.row().show(|ui| {
                         ui.label("Save as");
                         ui.spacer();
-                        ui.label("S").margins([20., 0., 0., 0.]);
+                        ui.label("S").margin_left(20.);
                     });
                 });
         },
@@ -560,7 +560,7 @@ impl View for Changing {
             let e = match r.below(5) {
                 0 | 1 => e.fill_width(),
                 2 => e.width(60.),
-                3 => e.shrink(),
+                3 => e.shrink_width(),
                 _ => e,
             };
             let e = match r.below(8) {

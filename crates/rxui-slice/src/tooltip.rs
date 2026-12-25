@@ -23,7 +23,7 @@ const AGAIN: Duration = Duration::from_millis(300);
 pub(crate) const PLACE: Place = Place {
     side: Side::Below,
     align: crate::Align::Center,
-    gap: 6.,
+    distance: 6.,
     match_width: false,
 };
 const MAX_WIDTH: f32 = 320.;

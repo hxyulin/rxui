@@ -1,13 +1,13 @@
 //! Canvases and series in a window.
 use super::*;
-use crate::{Align, Canvas, Lettering, Plot, PointerButton, Series, Stroke, Transform, Ui, Value};
+use crate::{Align, Canvas, Plot, PointerButton, Series, Stroke, TextStyle, Transform, Ui, Value};
 use std::{cell::Cell, rc::Rc};
 
-const RED: Paint = Paint::rgba(255, 0, 0, 255);
+const RED: Color = Color::rgba(255, 0, 0, 255);
 
 struct Chart {
     lines: Vec<Series>,
-    color: Value<Paint>,
+    color: Value<Color>,
     shown: Value<bool>,
     draws: Rc<Cell<u32>>,
     pressed: Value<Option<u32>>,
@@ -25,7 +25,7 @@ impl Chart {
     fn draw(&self, c: &mut Canvas) {
         self.draws.set(self.draws.get() + 1);
         let [w, h] = c.size();
-        c.rect([0., h - 1., w, 1.], 0., self.color.get());
+        c.fill_rect([0., h - 1., w, 1.], 0., self.color.get());
         for line in &self.lines {
             let plot = Plot::new([0., 0., w, h - 1.], 0. ..1.);
             c.series(line, &plot, Stroke::new(2., RED));
@@ -33,14 +33,14 @@ impl Chart {
         c.text(
             [w, 0.],
             "ab",
-            Lettering::new(10., RED).align(Align::End, Align::Start),
+            TextStyle::new(10., RED).align(Align::End, Align::Start),
         );
         c.target(1, |c| {
-            c.disk([50., 50.], 10., RED);
+            c.fill_circle([50., 50.], 10., RED);
             c.target(2, |c| {
-                c.with(Transform::offset(100., 50.), |c| {
+                c.transformed(Transform::offset([100., 50.]), |c| {
                     let corners = [[-10., -10.], [10., -10.], [0., 10.]];
-                    c.polygon(&corners, RED, None);
+                    c.fill_polygon(&corners, RED);
                 });
             });
         });
@@ -121,7 +121,7 @@ fn a_value_draws_the_canvas_again() {
     let before = draws.get();
     let counts = test.frame();
     assert_eq!((counts.instances, draws.get()), (0, before));
-    color.set(Paint::rgba(0, 9, 0, 255));
+    color.set(Color::rgba(0, 9, 0, 255));
     let counts = test.frame();
     assert_eq!((counts.canvases, counts.parts, counts.laid_out), (1, 0, 0));
     assert_eq!(draws.get(), before + 1);
@@ -150,7 +150,7 @@ fn samples_and_other_changes_mix() {
         for _ in 0..1 + below(3) {
             let line = &lines[below(3) as usize];
             match below(12) {
-                0 => color.set(Paint(below(1 << 30))),
+                0 => color.set(Color(below(1 << 30))),
                 1 => shown.set(below(3) > 0),
                 2 => line.clear(),
                 3 => line.extend((0..below(90)).map(|v| v as f32 / 90.)),
@@ -200,7 +200,7 @@ fn a_text_has_its_point_at_a_side() {
 #[test]
 fn transforms_add_up() {
     let quarter = Transform::rotation(std::f32::consts::FRAC_PI_2);
-    let all = Transform::offset(10., 20.) * quarter * Transform::scale(2.);
+    let all = Transform::offset([10., 20.]) * quarter * Transform::scale(2.);
     let [x, y] = all.apply([3., 0.]);
     assert!((x - 10.).abs() < 1e-5 && (y - 26.).abs() < 1e-5, "{x} {y}");
 }
@@ -208,7 +208,7 @@ fn transforms_add_up() {
 #[test]
 fn a_line_can_jump() {
     let series = Series::new(10);
-    let plot = Plot::new([0., 0., 90., 10.], 0. ..1.).jump(4);
+    let plot = Plot::new([0., 0., 90., 10.], 0. ..1.).scroll_step(4);
     let mut starts = Vec::new();
     for n in 0..20 {
         series.push(0.5);
@@ -271,7 +271,7 @@ struct Dial {
 impl View for Dial {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.canvas(|this: &Self, c| {
-            c.rect([0., 0., 300., 200.], 0., RED);
+            c.fill_rect([0., 0., 300., 200.], 0., RED);
             c.line([0., 0.], [300., 200.], Stroke::new(3., RED));
             c.arc(
                 [200., 100.],
@@ -310,7 +310,7 @@ struct Jumping {
 impl View for Jumping {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.canvas(|this: &Self, c| {
-            let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).jump(10);
+            let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).scroll_step(10);
             c.series(&this.line, &plot, Stroke::new(2., RED));
         });
     }
@@ -347,7 +347,7 @@ impl View for Readout {
             c.text(
                 [0., 0.],
                 format!("{number:?}"),
-                Lettering::new(10., RED).align(Align::Start, Align::Start),
+                TextStyle::new(10., RED).align(Align::Start, Align::Start),
             );
         });
     }
@@ -406,7 +406,7 @@ fn a_line_can_start_at_the_right() {
     assert_eq!(right.sample_at(&line, 101.), Some(1));
     assert_eq!(right.sample_at(&line, 50.), None);
     // With jumps, there is room at the right for some new ones.
-    let jumping = right.clone().jump(5);
+    let jumping = right.clone().scroll_step(5);
     assert_eq!(x(&jumping, 2), 80.);
     // Nothing moves when it becomes full, and both are the same then.
     line.extend([0.; 8]);
@@ -432,7 +432,7 @@ impl View for Dense {
             let plot = |y: f32| Plot::new([0., y, 300. * scale, 45.], 0. ..1.);
             let plots = [
                 plot(0.),
-                plot(50.).jump(500),
+                plot(50.).scroll_step(500),
                 plot(100.).samples(1000.5..9000.),
             ];
             for plot in plots {
@@ -478,7 +478,7 @@ fn a_dense_series_changes_all_columns_only_when_it_jumps() {
     impl View for Jumping {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.canvas(|this: &Self, c| {
-                let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).jump(300);
+                let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).scroll_step(300);
                 c.series(&this.0, &plot, Stroke::new(2., RED));
             });
         }

@@ -162,7 +162,7 @@ impl<V: 'static> Cx<'_, V> {
     ///   one closes.
     /// - For quitting, each view is asked once.
     /// - It ends with the entity. A second call for the same entity replaces `f`. The best place
-    ///   for the call is [`Entity::build`](crate::Entity::build).
+    ///   for the call is [`Entity::new_with`](crate::Entity::new_with).
     ///
     /// Do not throw changes away in `f`, because a later view can still refuse. Note that the user
     /// does not want them, and let them end with the view:
@@ -178,7 +178,7 @@ impl<V: 'static> Cx<'_, V> {
     /// }
     /// impl Note {
     ///     fn new() -> Entity<Self> {
-    ///         Entity::build(|cx| {
+    ///         Entity::new_with(|cx| {
     ///             cx.on_close_request(|this: &mut Self, request, cx| {
     ///                 if this.text.get() != this.given_up {
     ///                     cx.prevent_default();

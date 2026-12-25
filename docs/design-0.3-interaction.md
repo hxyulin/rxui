@@ -62,7 +62,7 @@ ui.scroll().axes(ScrollAxes::Both).bars(ScrollBars::Always).show(|ui| ...);
 - The core draws the bars. They are boxes in the scene and no elements, and exist only while they show.
 - Shift and the wheel scroll sideways.
 
-**Limits.** The colors are fixed until the style has names for them. Bars do not fade.
+**Limit.** Bars do not fade.
 
 ### Keys
 
@@ -134,7 +134,7 @@ impl RowSource for LogFile {
     fn key(&self, at: usize) -> u64 { self.index[at].offset }
     fn row(&self, at: usize) -> Option<Line> { self.cache.get(at) }
 }
-let lines = Rows::new(LogFile::open(path)?);        // a handle, like a ListValue
+let lines = LazyList::new(LogFile::open(path)?);        // a handle, like a ListValue
 lines.update(|file| file.add(block));               // looks at the visible rows again
 ui.list(&lines, 19., |ui| ...);
 ```
@@ -184,8 +184,8 @@ It uses a popup, `on_hover` and `cx.after`, so the core has nothing for it.
 only if it has listeners or bindings already or gets a tooltip. Rows share the text function in their
 template.
 
-**Limits.** The colors of a tooltip are fixed until themes have names for them. A hover card opens only
-by the pointer, so it must not hold something that a user of the keyboard cannot reach elsewhere.
+**Limit.** A hover card opens only by the pointer, so it must not hold something that a user of the keyboard cannot
+reach elsewhere.
 
 **Left out:** a delay for each element, and tooltips with styles. Use a hover card.
 
@@ -415,7 +415,7 @@ ui.button("Save").command(&self.save).tooltip(self.save.hint());
 ui.column().on_shortcut(Key::F(5), |this, cx| this.reload(cx));
 ```
 
-A `Command` is a handle that the application makes once. It has a name, a key and the state "enabled". Menus,
+A `Command` is a handle that the application makes once. It has a name and a key, and is enabled or not. Menus,
 buttons and keys only name it. Elements say what it does.
 
 - The closest element around the focus that handles the command gets it. Without a focus, it is the closest
@@ -430,9 +430,9 @@ buttons and keys only name it. Elements say what it does.
 - `cx.modifiers()` tells which keys are held, for example during a click.
 
 **Cost.** Nothing in a frame if nothing shows whether a command is enabled. Otherwise the window looks for the
-handler of each shown command when the focus or a condition changes.
+listener of each shown command when the focus or a condition changes.
 
-**Left out:** handlers for the whole application without a window, sequences of keys, and files with keymaps. An
+**Left out:** listeners for the whole application without a window, sequences of keys, and files with keymaps. An
 application can read such a file and call `Command::set_shortcut`. Rows have no `on_command`, so the container
 handles it with its selection.
 
@@ -447,7 +447,7 @@ ui.row()
 ui.when(|this| this.note.get().is_some(), |this, ui| {
     ui.label(&this.text)
         .transition(Spring::default())
-        .enter_from(Pose::FADED.and_moved([0., 8.]))
+        .enter_from(Pose::FADED.with_offset([0., 8.]))
         .exit_to(Pose::FADED);
 });
 ```
@@ -468,8 +468,8 @@ swing. A new target in the middle turns the movement and keeps its speed.
   stays until the movement ends. If it comes back meanwhile, it is a new element and enters.
 - Only the outermost elements of `when`, a part or a row enter and leave, and only if what is around them
   was there before. So a page that opens does not move all its parts.
-- `set_reduce_motion(true)` puts everything at its target at once. A host calls it for users who ask their
-  system for less motion.
+- If the user asked the system for less motion, everything is at its target at once.
+  `TestUi::set_system` sets this in a test.
 - `t.advance(time)` moves the clock in tests. The result does not depend on the number of frames.
 
 **Cost.** A frame while something moves, in thousands of CPU instructions, as medians. "Nothing" is a frame in
@@ -520,4 +520,4 @@ All are built as recommended.
 | 7 | Are drags between windows part of 0.3.0? | Yes, docking uses them |
 | 8 | Does a task report a panic as `Err`, so that a file needs `Ok(Ok(..))`? | Yes |
 | 9 | Only springs, or also curves with a fixed time? | Only springs |
-| 10 | Does a disabled handler of a command hide the ones around it? | Yes, else a key does something elsewhere |
+| 10 | Does a disabled listener of a command hide the ones around it? | Yes, else a key does something elsewhere |

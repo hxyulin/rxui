@@ -57,7 +57,7 @@ them.
   and references add up.
 - **Inserted content is a part of its own.** `ui.content(...)` makes it and `ui.insert(&slot)` shows it. It runs
   only for what it reads itself, and not when the control runs again with the same content.
-- **`ui.keep`, `ui.handler` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
+- **`ui.keep`, `ui.listener` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
 
 The place contains the line in the source. If hot reload moves a line, the controls of `ui.add` in it start with
 new state.
@@ -68,7 +68,7 @@ new state.
 | Each control is a typed element: `ui.slider(...)` | An application cannot add a method to `Ui` without a trait of its own. Then there are two ways |
 | A view for each control | It needs an entity, and the application has to keep it |
 
-**The close alternative** is `ui.slider(...)` for the ready-made controls, through a trait in the prelude. It is
+**The close alternative** is `ui.slider(...)` for the ready-made controls, through a trait. It is
 shorter and easier to find in an editor. But own controls would look different from the ready-made ones,
 so this page recommends `ui.add` for all.
 
@@ -79,18 +79,18 @@ A control takes `impl Into<Binding<T>>`. This is a `&Value<T>` or a `&Derived<T>
 ```rust,ignore
 ui.add(checkbox(&self.wrap, "Wrap lines"));                        // writes the value
 ui.add(checkbox(&self.shared, "Share")
-    .on_change(ui.handler(|this, on, cx| this.ask_to_share(on, cx)))); // only asks
+    .on_propose(ui.listener(|this, on, cx| this.ask_to_share(on, cx)))); // only asks
 ```
 
-The rule is the one of text inputs. Without `on_change`, the control writes its value. With it, the
-control only proposes, and shows its value again. A `Derived` cannot be written, so it needs `on_change`.
+The rule is the one of text inputs. Without `on_propose`, the control writes its value. With it, the
+control only proposes, and shows its value again. A `Derived` cannot be written, so it needs `on_propose`.
 Without it, a proposal is reported as an error.
 
 `Binding` is public. `binding.get()` and `binding.propose(new)` contain the rule, so each own control follows
-it. An `on_change` runs directly after the current listener. So `get` can still have the old value after
-`propose`, and **`binding.commit(&handler)`** calls a handler with the value after all answers.
+it. An `on_propose` runs directly after the current listener. So `get` can still have the old value after
+`propose`, and **`binding.commit(&listener)`** calls a listener with the value after all answers.
 
-Drags have two moments. `on_change` runs for each step, and **`on_commit`** runs once at the end or after a
+Drags have two moments. `on_propose` runs for each step, and **`on_commit`** runs once at the end or after a
 key. Escape during a drag proposes the value from its start and commits nothing. These two replace the
 phases of 0.2, of which there were six for a slider and six for a split. A document adds one step to its
 undo in `on_commit`.
@@ -99,10 +99,11 @@ To only react to a value, use `cx.on_change` of [reactions](design-0.3-reactions
 
 ## Look
 
-1. **The theme** gives colors, height, padding and radius. The page about the theme describes the names.
-   The controls below use constants in their place.
+1. **The theme** gives colors, height, padding and radius. The [page about style](design-0.3-style.md) describes the
+   names.
+
 2. **The outermost element** takes layout and style through `ui.add(...)`.
-3. **A setting,** if many applications want the difference, such as `button.quiet()`.
+3. **A setting,** if many applications want the difference, such as `ui.button(..).quiet()`.
 4. **A copy** of the control for all else. It has 40 to 200 lines.
 
 There are no selectors, no names for parts and no style structs for each control. With those, each
@@ -186,7 +187,7 @@ impl<V: 'static> Control<V> for Checkbox {
                             ui.label("✓")
                                 .font_size(11.)
                                 .align_self(Align::Center, Align::Center)
-                                .bind_color(|this| if this.on.get() { TEXT } else { Paint::NONE });
+                                .bind_color(|this| if this.on.get() { TEXT } else { Color::NONE });
                         });
                     ui.label(&this.label).color(TEXT);
                 });
@@ -210,25 +211,25 @@ ui.add(
         ui.content(|this, ui| this.show_editor(ui)),
     )
     .min(120., 240.)
-    .on_commit(ui.handler(|this, at, _| this.store(at))),
+    .on_commit(ui.listener(|this, at, _| this.store(at))),
 );
 ```
 
 ### Cost
 
 Heap in the core for each one, from 2,000 in one window with a stand-in for text. The example `control_cost`
-measures it. "Before" is the first version of these controls, without roles and with the workarounds that this
-page listed. The last column was measured with marks that change their opacity.
+measures it.
 
-| | Bytes before | Bytes now | Without roles and names |
-| --- | ---: | ---: | ---: |
-| Label | 104 | 104 | |
-| Button with a listener | 364 | 355 | |
-| Checkbox | 1,633 | 1,975 | 1,605 |
-| Select, closed, three options | 2,799 | 2,946 | 2,429 |
-| Split with two labels | 3,208 | 4,433 | 4,062 |
+| | Bytes | Thousands of instructions to create |
+| --- | ---: | ---: |
+| Label | 101 | 3.0 |
+| Button with a listener | 338 | 3.6 |
+| Checkbox | 1,932 | 15.4 |
+| Select, closed, three options | 2,929 | 22 |
+| Split with two labels | 4,432 | 44 |
 
-The split probably grew because each pane is a part of its own now.
+Roles and names are about a fifth of a checkbox and less than a tenth of a split. A pane of a split is a part of its
+own.
 
 **A mark should change its color and not its opacity.** Each element with a changing opacity has an entry in a
 table, and one change goes through the whole table. With 10,000 checkboxes in one window, a click cost 4,800
@@ -255,9 +256,9 @@ popup. So what has to stay belongs to the item. For properties of the control, s
 
 | `ui.list` with | Memory | Create | A click | Scroll by 3 pixels | Scroll by a page |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Only a text | 40 KB | 270 | | 15.5 | 225 |
-| A checkbox in a part | 185 KB | 1,136 | 12.4 | 14.3 | 910 |
-| The same elements in the template | 85 KB | 657 | 12.7 | 14.2 | 515 |
+| Only a text | 42 KB | 292 | | 14.9 | 233 |
+| A checkbox in a part | 184 KB | 1,225 | 12.5 | 14.6 | 972 |
+| The same elements in the template | 86 KB | 711 | 12.9 | 14.5 | 545 |
 
 So a checkbox in each row of `ui.list` is fine today. With `ui.each`, all 10,000 rows exist. The checkbox then
 takes 3.0 KB per row, and its elements in the template take 0.4 KB.
@@ -298,7 +299,7 @@ ui.list(&self.rows, 28., |ui| ...).selection(&self.chosen);
 - The list is one Tab stop. The row that a key selects scrolls into view.
 - If a selected row goes away, also because a filter hides it, the next one is selected, or the last one. With
   several rows, this happens only when none is left.
-- A selected row has a fixed background, unless the template binds a background. The style will name the color.
+- A selected row has a fixed background, unless the template binds a background. The color is `theme::ROW_SELECTED`.
 - Assistive technology learns of a list box with options, and can select a row.
 - Two lists that show different rows of one source need a selection each, because each takes out rows that it
   does not have.
@@ -308,7 +309,6 @@ ui.list(&self.rows, 28., |ui| ...).selection(&self.chosen);
 
 | Missing | Until then |
 | --- | --- |
-| Names for colors and sizes, and icons | Constants, "✓" and "▾". See the pages about style |
 | A select that is as wide as its longest option | A fixed width |
 | Holding a button down repeats it | `cx.after` in the control |
 
@@ -331,7 +331,7 @@ All take a binding for their value. "Keeps" is what `ui.keep` holds.
 
 | Control | Call | Notes |
 | --- | --- | --- |
-| Button | `ui.button("Save").primary().icon(Icon::SAVE)` | Part of the core. Kinds: usual, `primary`, `quiet`, `danger` |
+| Button | `ui.button("Save").primary().leading_icon(Icon::SAVE)` | Part of the core. Kinds: usual, `primary`, `quiet`, `danger` |
 | Checkbox, switch | `checkbox(&on, "Wrap")`, `switch(&on, "Wi-Fi")` | `checkbox(&some_checked, ..)` also takes `Checked`, for "mixed" |
 | Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")` | One Tab stop. Arrow keys choose |
 | Slider | `slider(&gain).range(0., 1.).step(0.1)` | `on_commit`. Without a step it is continuous |
@@ -365,7 +365,7 @@ ui.add(
 );
 ```
 
-- It is a `ui.list` below a row of headers. It takes a `ListValue`, a derived list or `Rows`.
+- It is a `ui.list` below a row of headers. It takes a `ListValue`, a derived list or `LazyList`.
 - **A column width is a value.** Cells follow it, so moving an edge runs one binding for each visible cell and no
   template. The application can store the widths.
 - `sort` is a `Value<Option<Sort>>`. A click on a header changes it, and the application sorts with
@@ -377,7 +377,7 @@ ui.add(
 
 The struct of a table has the type of the view, because its functions get the view. A small test compiled this.
 Rust finds the type for a function that ignores the view, as above. A function that uses it has to name it:
-`|this: &Self, row, out|`. For the same reason, `on_change` of a control takes `ui.handler(...)` and not a
+`|this: &Self, row, out|`. For the same reason, `on_propose` of a control takes `ui.listener(...)` and not a
 closure.
 
 ## Left out
@@ -385,7 +385,7 @@ closure.
 - Slots for each part of a control, and styles by name.
 - Controls that keep the value of the application by themselves. `ui.keep` in the application does this.
 - Date and color pickers, trees with several columns, and tables with groups of columns.
-- Validation. An input has `on_change`, and `field(..).error(&value)` shows the text.
+- Validation. An input has `on_propose`, and `field(..).error(&value)` shows the text.
 
 ## Decisions
 
@@ -395,7 +395,7 @@ The first seven are built as recommended.
 | ---: | --- | --- |
 | 1 | `ui.add(slider(..))` for all, or `ui.slider(..)` for ready-made controls? | `ui.add` for all |
 | 2 | Is a control a struct with a trait, and a function only for simple pieces? | Yes |
-| 3 | Does a control write its value without `on_change`? | Yes, as inputs do |
+| 3 | Does a control write its value without `on_propose`? | Yes, as inputs do |
 | 4 | `on_commit` in place of the phases of 0.2? | Yes |
 | 5 | Is a copy the answer to "I need another look inside"? | Yes, no names for parts |
 | 6 | Does a click end at the control that used it, also for `ui.button`? | Yes. It changes a rule of 0.2 |

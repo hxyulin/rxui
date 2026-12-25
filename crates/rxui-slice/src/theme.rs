@@ -8,7 +8,7 @@ mod look;
 mod presets;
 
 use crate::{
-    scene::Paint,
+    scene::Color,
     style::{Shadow, Size},
 };
 pub use generate::ThemeSeed;
@@ -31,9 +31,9 @@ macro_rules! colors {
         #[expect(non_camel_case_types, clippy::upper_case_acronyms, reason = "gives the numbers")]
         enum Numbers { $($name),+ }
         $($(#[$doc])+
-        pub const $name: Paint = Paint::theme(Numbers::$name as u32);)+
+        pub const $name: Color = Color::theme(Numbers::$name as u32);)+
         /// The names of all colors of a theme, for example to load one from a file.
-        pub const COLORS: &[(&str, Paint)] = &[$((stringify!($name), $name)),+];
+        pub const COLORS: &[(&str, Color)] = &[$((stringify!($name), $name)),+];
     };
 }
 colors! {
@@ -121,12 +121,12 @@ colors! {
     TEXT_SHADOW_COLOR;
 }
 /// A color of the application, which gives the numbers from 0 itself. Each theme gets their values
-/// from [`Theme::own_colors`].
+/// from [`Theme::with_own_colors`].
 ///
 /// A color without a value is magenta, and debug builds log its number. A library of controls
-/// should take a [`Paint`] instead, because another one could use the same number.
-pub const fn own_color(number: u32) -> Paint {
-    Paint::theme(RESERVED + number)
+/// should take a [`Color`] instead, because another one could use the same number.
+pub const fn own_color(number: u32) -> Color {
+    Color::theme(RESERVED + number)
 }
 
 macro_rules! sizes {
@@ -227,7 +227,7 @@ fn encode(v: f32) -> f32 {
     }
 }
 /// A color that is not one of a theme.
-fn linear(color: Paint) -> Linear {
+fn linear(color: Color) -> Linear {
     let [r, g, b, a] = color.srgb();
     [decode(r), decode(g), decode(b), a]
 }
@@ -284,14 +284,14 @@ struct Data {
     /// Sizes that differ from those of the density.
     own_sizes: Vec<(u32, f32)>,
 }
-/// Values for the names of colors and sizes. A clone is cheap, and changes make a new theme.
+/// Sources for the names of colors and sizes. A clone is cheap, and changes make a new theme.
 ///
 /// ```
-/// use rxui_slice::{Theme, scene::Paint, theme};
-/// const TRACE: Paint = theme::own_color(0);
+/// use rxui_slice::{Color, Theme, theme};
+/// const TRACE: Color = theme::own_color(0);
 /// let dark = Theme::dark()
-///     .with_color(theme::ACCENT, Paint::rgb(0x10a37f))
-///     .own_colors([Paint::rgb(0x58a6ff)]);
+///     .with_color(theme::ACCENT, Color::hex(0x10a37f))
+///     .with_own_colors([Color::hex(0x58a6ff)]);
 /// assert_eq!(dark.color(TRACE)[2], 1.);
 /// assert!(dark.is_dark());
 /// ```
@@ -334,7 +334,7 @@ impl Theme {
         static THEME: OnceLock<Theme> = OnceLock::new();
         THEME.get_or_init(presets::high_contrast).clone()
     }
-    fn from_linear(colors: &[(Paint, Linear)]) -> Self {
+    fn from_linear(colors: &[(Color, Linear)]) -> Self {
         let mut all = vec![MAGENTA; RESERVED as usize];
         for (name, [r, g, b, a]) in colors {
             let at = name.theme_index().expect("the name of a color");
@@ -354,7 +354,7 @@ impl Theme {
     /// # Panics
     /// If `name` is not a color of [`theme`](self).
     #[must_use]
-    pub fn with_color(mut self, name: Paint, color: Paint) -> Self {
+    pub fn with_color(mut self, name: Color, color: Color) -> Self {
         let at = name.theme_index().expect("the name of a color of a theme") as usize;
         let color = self.color(color);
         let colors = &mut Arc::make_mut(&mut self.0).colors;
@@ -364,7 +364,7 @@ impl Theme {
     }
     /// Gives values to the colors of the application, from [`own_color(0)`](own_color) on.
     #[must_use]
-    pub fn own_colors(mut self, colors: impl IntoIterator<Item = Paint>) -> Self {
+    pub fn with_own_colors(mut self, colors: impl IntoIterator<Item = Color>) -> Self {
         let new: Vec<_> = colors.into_iter().map(|c| self.color(c)).collect();
         let all = &mut Arc::make_mut(&mut self.0).colors;
         all.truncate(RESERVED as usize);
@@ -400,9 +400,9 @@ impl Theme {
         let new = sizes.fold(self, |theme, (name, size)| theme.with_size(name, size));
         new.with_color(name.color, shadow.color)
     }
-    /// A color as straight sRGB with alpha, all from 0 to 1. A [`Paint`] that is not a name stays
+    /// A color as straight sRGB with alpha, all from 0 to 1. A [`Color`] that is not a name stays
     /// what it is.
-    pub fn color(&self, color: Paint) -> [f32; 4] {
+    pub fn color(&self, color: Color) -> [f32; 4] {
         match color.theme_index() {
             Some(at) => *self.0.colors.get(at as usize).unwrap_or(&MAGENTA),
             None => color.srgb(),

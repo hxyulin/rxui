@@ -16,10 +16,10 @@ pub struct Instance {
     /// For a box, the radii from the top left, clockwise. For a glyph, left, top, width and
     /// height in texels of the glyph texture.
     pub shape: [f32; 4],
-    /// Fill, or the color of a glyph; see [`Paint`].
-    pub color: Paint,
+    /// Fill, or the color of a glyph; see [`Color`].
+    pub color: Color,
     /// Color of the border of a box. A shadow does not use it.
-    pub border_color: Paint,
+    pub border_color: Color,
     /// Width of the border inside `rect`, or the standard deviation of a shadow.
     pub border: f32,
     /// Index of the [`Space`] in the low 24 bits, and the [`Kind`] in the high 8 bits.
@@ -92,22 +92,46 @@ pub enum Kind {
 /// The smallest value of a [`Kind::Series`] that means that there is no sample.
 pub const GAP: f32 = 1e30;
 
-/// A color, or a color of the theme.
+/// A color of your own, or one of the [`theme`](crate::theme) by its name.
 ///
-/// With the highest bit set, the other bits are an index into [`Frame::colors`]. Otherwise it
-/// is red, green, blue in 8 bits each from the lowest, as sRGB, and alpha in 7 bits.
+/// ```
+/// use rxui_slice::{Color, theme};
+/// const ORANGE: Color = Color::hex(0xff8800);
+/// assert_eq!(ORANGE, Color::rgb(255, 136, 0));
+/// let pale = ORANGE.with_alpha(0.5);
+/// let text = theme::TEXT_MUTED;
+/// ```
+// With the highest bit set, the other bits are an index into [`Frame::colors`]. Otherwise it
+// is red, green, blue in 8 bits each from the lowest, as sRGB, and alpha in 7 bits.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Paint(pub u32);
-impl Paint {
-    /// No color.
+pub struct Color(pub(crate) u32);
+impl Color {
+    /// No color. Nothing is drawn.
     pub const NONE: Self = Self(0);
-    /// A straight sRGB color. The lowest bit of `a` is lost.
+    /// A color with an alpha, each from 0 to 255 as sRGB. The lowest bit of `a` is lost.
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self(r as u32 | (g as u32) << 8 | (b as u32) << 16 | ((a >> 1) as u32) << 24)
     }
+    /// An opaque color, each part from 0 to 255 as sRGB.
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self::rgba(r, g, b, 255)
+    }
+    /// The same color with another alpha, from 0 to 1.
+    ///
+    /// # Panics
+    /// For a color of the theme, which has its alpha there. Use
+    /// [`Element::opacity`](crate::Element::opacity), or a color of your own in the theme.
+    #[must_use]
+    pub const fn with_alpha(self, alpha: f32) -> Self {
+        assert!(
+            self.0 >> 31 == 0,
+            "a color of the theme has its alpha there"
+        );
+        Self(self.0 & 0xff_ffff | ((alpha.clamp(0., 1.) * 127. + 0.5) as u32) << 24)
+    }
     /// An opaque color from its sRGB bytes, such as `0xff8800`.
-    pub const fn rgb(color: u32) -> Self {
+    pub const fn hex(color: u32) -> Self {
         Self::rgba((color >> 16) as u8, (color >> 8) as u8, color as u8, 255)
     }
     /// The straight sRGB color, for a theme.
@@ -119,7 +143,8 @@ impl Paint {
         let part = |shift: u32, most: u32| (self.0 >> shift & most) as f32 / most as f32;
         [part(0, 255), part(8, 255), part(16, 255), part(24, 127)]
     }
-    /// A color of the theme. [`theme`](crate::theme) has names for them.
+    /// The color of the theme with an index into [`Frame::colors`].
+    #[doc(hidden)]
     pub const fn theme(index: u32) -> Self {
         Self(1 << 31 | index)
     }
@@ -332,7 +357,7 @@ mod tests {
     }
     #[test]
     fn colors_and_theme_entries_differ() {
-        assert_eq!(Paint::rgba(1, 2, 3, 255).0 >> 31, 0);
-        assert_eq!(Paint::theme(7).0, 0x8000_0007);
+        assert_eq!(Color::rgba(1, 2, 3, 255).0 >> 31, 0);
+        assert_eq!(Color::theme(7).0, 0x8000_0007);
     }
 }

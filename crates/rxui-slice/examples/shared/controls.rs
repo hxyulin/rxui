@@ -1,13 +1,13 @@
 //! Controls and views that test the model. They use only the public interface.
 #![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
-    Align, DerivedList, ElementRef, Handler, Key, ListValue, Place, Row, RowId, Selection, Ui,
-    Value, View, derive, derive_list, scene::Paint,
+    Align, Color, DerivedList, ElementRef, Key, ListValue, Listener, Row, RowId, Selection, Ui,
+    Value, View, derive,
 };
 
-const PANEL: Paint = Paint::rgba(30, 33, 40, 255);
-const LINE: Paint = Paint::rgba(70, 76, 90, 255);
-const LIT: Paint = Paint::rgba(52, 78, 128, 255);
+const PANEL: Color = Color::rgba(30, 33, 40, 255);
+const LINE: Color = Color::rgba(70, 76, 90, 255);
+const LIT: Color = Color::rgba(52, 78, 128, 255);
 
 /// Shows a number with two buttons.
 ///
@@ -17,7 +17,7 @@ pub fn stepper<V: 'static>(
     ui: &mut Ui<'_, V>,
     key: &str,
     value: Option<&Value<i32>>,
-    changed: Handler<i32>,
+    changed: Listener<i32>,
 ) {
     let own = value.is_none();
     let value = match value {
@@ -54,7 +54,7 @@ struct Typing {
 struct Combo {
     typing: Typing,
     shown: DerivedList<String>,
-    choose: Handler<String>,
+    choose: Listener<String>,
 }
 impl Combo {
     fn typed(&self, text: String) {
@@ -84,11 +84,11 @@ pub fn combobox<V: 'static>(
     key: &str,
     items: &ListValue<String>,
     value: &Value<String>,
-    choose: Handler<String>,
+    choose: Listener<String>,
 ) {
     let typing = ui.keep(key, Typing::default);
     let query = typing.query.clone();
-    let shown = derive_list(items, move |rows| {
+    let shown = items.derive_list(move |rows| {
         if let Some(query) = query.get() {
             let query = query.to_lowercase();
             rows.retain(|row| row.to_lowercase().contains(&query));
@@ -145,19 +145,15 @@ pub fn combobox<V: 'static>(
                 }
                 cx.prevent_default();
             });
-        let place = Place {
-            gap: 4.,
-            match_width: true,
-            ..Place::default()
-        };
-        ui.popup(&open, place, |this, ui| {
+        ui.popup(&open, |this, ui| {
             ui.list(&this.shown, 24., |ui| {
                 ui.row()
-                    .paddings([8., 2., 8., 2.])
+                    .padding_x(8.)
+                    .padding_y(2.)
                     .bind_background(|this, row| {
                         match this.typing.lit.get() == Some(Row::id(row)) {
                             true => LIT,
-                            false => Paint::NONE,
+                            false => Color::NONE,
                         }
                     })
                     .bind_accessibility_active(|this, row| {
@@ -174,7 +170,9 @@ pub fn combobox<V: 'static>(
             .border(1.)
             .border_color(LINE)
             .radius(4.);
-        });
+        })
+        .distance(4.)
+        .match_width();
     });
 }
 
@@ -187,10 +185,10 @@ pub struct Filtered {
 }
 impl Filtered {
     pub fn new(count: usize) -> Self {
-        let rows = ListValue::new((0..count).map(|i| format!("channel {i:05}")));
+        let rows = ListValue::from_iter((0..count).map(|i| format!("channel {i:05}")));
         let filter = Value::<String>::default();
         let needle = filter.clone();
-        let shown = derive_list(&rows, move |rows| {
+        let shown = rows.derive_list(move |rows| {
             needle.with(|needle| rows.retain(|row| row.contains(needle)));
         });
         Self {
@@ -214,7 +212,7 @@ impl View for Filtered {
                 ui.row()
                     .bind_background(|this, row| match this.selection.is_selected(row) {
                         true => LIT,
-                        false => Paint::NONE,
+                        false => Color::NONE,
                     })
                     .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
                     .on_click(|this, row, _| this.selection.select(row))

@@ -943,7 +943,7 @@ fn backend_drop_finishes_outstanding_decoder_reads() {
     // Keep the submission busy long enough to observe premature teardown.
     let instance = Instance {
         rect: [0., 0., 1024., 1024.],
-        color: crate::scene::Paint::rgba(255, 255, 255, 128),
+        color: crate::scene::Color::rgba(255, 255, 255, 128),
         space_kind: Instance::pack(0, crate::scene::Kind::Box),
         ..Instance::default()
     };

@@ -7,7 +7,7 @@
 use crate::{
     animation::{BACKGROUND, BORDER, TEXT},
     icon::Icon,
-    scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
+    scene::{Color, Draw, Instance, Kind as Shape, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Look},
     text::{Glyph, RichText, TextEngine},
@@ -529,7 +529,7 @@ impl Tree {
         // A shadow ends after three standard deviations, each half of its blur.
         let look = &self.style(e).look;
         let mut more = 0.;
-        if look.shadow_color != Paint::NONE {
+        if look.shadow_color != Color::NONE {
             let [x, y] = look.shadow_offset;
             more = (look.shadow * 1.5 + look.shadow_spread).max(0.) + x.abs().max(y.abs());
         }
@@ -813,10 +813,10 @@ impl Tree {
         let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
             () if !reacts => self.shown_color(e, BACKGROUND, look.background),
-            () if head.flags & flag::PRESSED != 0 && look.pressed_background != Paint::NONE => {
+            () if head.flags & flag::PRESSED != 0 && look.pressed_background != Color::NONE => {
                 look.pressed_background
             }
-            () if head.flags & flag::HOVER != 0 && look.hover_background != Paint::NONE => {
+            () if head.flags & flag::HOVER != 0 && look.hover_background != Color::NONE => {
                 look.hover_background
             }
             () => self.shown_color(e, BACKGROUND, look.background),
@@ -825,9 +825,9 @@ impl Tree {
             && !self.has_links(e)
             && !(head.kind.scrolls() && self.has_ring_above(e));
         let border_color = self.shown_color(e, BORDER, look.border_color);
-        let has_box = background != Paint::NONE
+        let has_box = background != Color::NONE
             || look.borders[0] > 0.
-            || look.shadow_color != Paint::NONE
+            || look.shadow_color != Color::NONE
             || has_focus
             || look.changes & Look::SIDES != 0;
         if has_box
@@ -842,8 +842,8 @@ impl Tree {
             )
         {
         } else if look.changes & !Look::BARE != 0
-            || look.hover_background != Paint::NONE
-            || look.pressed_background != Paint::NONE
+            || look.hover_background != Color::NONE
+            || look.pressed_background != Color::NONE
             || self.gets_focus_border(e)
         {
             // An element that gets its box later would need a new room, which cuts the draw list.
@@ -1052,7 +1052,7 @@ impl Tree {
         text: &mut dyn TextEngine,
         first: usize,
         spot: Spot,
-        color: Paint,
+        color: Color,
         [x, y]: [f32; 2],
         [blur, spread]: [f32; 2],
     ) {
@@ -1060,7 +1060,7 @@ impl Tree {
         for letter in &self.scene.data[first..] {
             let kind = letter.space_kind >> 24;
             let [left, top, width, height] = letter.rect;
-            if kind == Shape::Box as u32 && letter.color != Paint::NONE {
+            if kind == Shape::Box as u32 && letter.color != Color::NONE {
                 shadows.push(Instance {
                     rect: [
                         left + x - spread,
@@ -1105,8 +1105,8 @@ fn push_box(
     look: &Look,
     spot: Spot,
     size: [f32; 2],
-    background: Paint,
-    border_color: Paint,
+    background: Color,
+    border_color: Color,
     has_focus: bool,
 ) -> bool {
     let snap = snap_to(spot.raster);
@@ -1119,10 +1119,10 @@ fn push_box(
         false if look.changes & Look::SIDES != 0 => (0., border_color),
         false => (look.borders[0], border_color),
     };
-    let has_border = border > 0. && border_color != Paint::NONE;
+    let has_border = border > 0. && border_color != Color::NONE;
     let has_sides = look.changes & Look::SIDES != 0 && !has_border;
-    let has_shadow = look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
-    if !(has_shadow || has_sides || has_border || background != Paint::NONE) {
+    let has_shadow = look.shadow_color != Color::NONE && look.changes & Look::TEXT_SHADOW == 0;
+    if !(has_shadow || has_sides || has_border || background != Color::NONE) {
         return false;
     }
     let [x, y] = spot.at.map(snap);
@@ -1164,11 +1164,11 @@ fn push_box(
         });
     }
     let background = if gradient != 0 {
-        Paint::NONE
+        Color::NONE
     } else {
         background
     };
-    if has_border || background != Paint::NONE {
+    if has_border || background != Color::NONE {
         data.push(Instance {
             color: background,
             border_color,

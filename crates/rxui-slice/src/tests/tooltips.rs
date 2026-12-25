@@ -171,7 +171,7 @@ impl View for Rows {
 }
 #[test]
 fn rows_and_dialogs_have_tooltips() {
-    let rows = ListValue::new([1, 2, 3]);
+    let rows = ListValue::from([1, 2, 3]);
     let mut t = TestUi::new(Rows(rows, Value::new(None)), [400., 300.]);
     t.hover("row 2");
     t.advance(ms(600));
@@ -214,7 +214,7 @@ fn a_tooltip_works_in_content_that_moves() {
     second.set(true);
     t.settle();
     assert!(!t.has("/tmp/a"));
-    t.select(other);
+    t.switch_to(other);
     assert!(!t.has("/tmp/a"));
     t.hover("Open");
     t.advance(ms(600));

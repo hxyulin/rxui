@@ -45,7 +45,7 @@ mod macos {
     use accesskit_winit::Adapter;
     use objc2::{msg_send, rc::Retained, runtime::AnyObject};
     use objc2_foundation::{NSArray, NSPoint, NSRect, NSString};
-    use rxui_slice::{Entity, Key, Role, TestElement, TestUi, Ui, View, engine::Engine};
+    use rxui_slice::{Entity, Key, Role, TestElement, TestUi, Ui, View, render::engine::Engine};
     use winit::{
         application::ApplicationHandler,
         dpi::LogicalSize,

@@ -2,7 +2,7 @@
 //!
 //! Linear light has 16 bits and coverage has 17, so all of it is whole numbers and gives the
 //! same pixels on each processor.
-use crate::scene::Paint;
+use crate::scene::Color;
 
 /// Full coverage or alpha.
 pub(super) const ONE: u32 = 1 << 16;
@@ -76,7 +76,7 @@ impl Light {
         }
     }
     /// The color of a paint, in the order red, green, blue.
-    pub fn ink(&self, paint: Paint, theme: &[Ink]) -> Ink {
+    pub fn ink(&self, paint: Color, theme: &[Ink]) -> Ink {
         if paint.0 >> 31 != 0 {
             // Easy to see.
             let none = Ink {
@@ -236,7 +236,7 @@ mod tests {
         let alpha = light.mix(0, &[65535; 4], ONE / 2);
         assert_eq!(alpha.to_ne_bytes(), [188, 188, 188, 128]);
     }
-    /// Values that a window system shows for a gray with an alpha above other grays, without
+    /// Sources that a window system shows for a gray with an alpha above other grays, without
     /// and with the changed alpha: the most that they differ from linear light, in steps of 255.
     fn differences(gray: u8, alpha: f32) -> [f32; 2] {
         let light = Light::new();

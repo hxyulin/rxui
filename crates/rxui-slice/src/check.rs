@@ -5,9 +5,11 @@ use crate::{
     canvas::Canvas,
     each::Each,
     follow::{self, Follower, Track, touched},
-    record::{Bound, Content, NO_PARENT, Node, Setting, Site, found_mistake},
-    scene::Paint,
-    tree::{NONE, What},
+    input::On,
+    record::{Bound, NO_PARENT, Node, NodeContent, Setting, Site, Target, found_mistake, report},
+    scene::Color,
+    style::Look,
+    tree::{Kind, NONE, What},
     window::Window,
     words::Out,
 };
@@ -15,7 +17,7 @@ use log::Level;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
 };
 
 /// A part with fewer elements costs too little for a warning.
@@ -109,6 +111,113 @@ fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
     catch_unwind(AssertUnwindSafe(run)).ok()
 }
 
+/// Reports what was written but does nothing.
+pub(crate) fn check_nodes(nodes: &[Node]) {
+    for node in nodes {
+        let (look, layout) = (&node.style.look, &node.style.layout);
+        let usual = node.kind.style();
+        let is_bound = |target| node.binds.iter().any(|b| b.2 == target);
+        let listens = |on| node.listeners.iter().any(|l| l.on == on);
+        if look.cuts_corner() {
+            report(
+                node.site,
+                "a border on some sides does not follow round corners. It ends where they start",
+            );
+        }
+        let parent = nodes.get(node.parent as usize).map(|n| n.kind);
+        if matches!(parent, Some(Kind::Row | Kind::Column | Kind::Scroll))
+            && (layout.offset != [0.; 2] || is_bound(Target::Offset))
+        {
+            report(
+                node.site,
+                "`offset` only works for a child of a `stack`. Use `translate` to move the \
+                 picture of an element, or a margin to move its place",
+            );
+        }
+        let has_color = !matches!(look.border_color, Color::NONE)
+            && look.border_color != usual.look.border_color
+            || is_bound(Target::BorderColor);
+        // The kinds of buttons set all colors.
+        if has_color
+            && !matches!(node.kind, Kind::Button | Kind::Input)
+            && look.borders == [0.; 4]
+            && !is_bound(Target::Border)
+        {
+            report(node.site, "`border_color` shows nothing without a `border`");
+        }
+        let takes_focus = look.focusable & (Look::TAKES_FOCUS | Look::PRESSABLE) == 1;
+        if takes_focus
+            && !matches!(node.kind, Kind::Button | Kind::Input)
+            && listens(On::Click)
+            && !listens(On::Key)
+            && !listens(On::RawKey)
+        {
+            report(
+                node.site,
+                "this can have the keyboard focus, but no key clicks it. Use `pressable()` \
+                 instead of `focusable(true)`",
+            );
+        }
+        if node.needs_show
+            && layout.size == usual.layout.size
+            && layout.min == usual.layout.min
+            && look.background == Color::NONE
+            && look.borders == [0.; 4]
+            && node.binds.is_empty()
+        {
+            report(
+                node.site,
+                "this container has no content and nothing to see. Its children belong into \
+                 `.show(|ui| ..)`",
+            );
+        }
+    }
+}
+
+/// Something that a function of `on_mount` added to its entity, where it was, and whether it still
+/// lives.
+struct Added(Site, u32, Box<dyn Fn() -> bool>);
+thread_local! {
+    static IS_MOUNTING: Cell<bool> = const { Cell::new(false) };
+    static ADDED: RefCell<Vec<Added>> = const { RefCell::new(Vec::new()) };
+}
+/// So many live ones from one line are a mistake. A view in two windows has two, and one that ends
+/// soon can still be there.
+const MOST_ADDED: usize = 3;
+
+/// Runs a function of `on_mount` or `on_unmount`.
+pub(crate) fn mount(f: &dyn Fn()) {
+    let known = ADDED.with_borrow(Vec::len);
+    let before = IS_MOUNTING.replace(true);
+    let done = catch_unwind(AssertUnwindSafe(f));
+    IS_MOUNTING.set(before);
+    if let Err(panic) = done {
+        resume_unwind(panic);
+    }
+    ADDED.with_borrow_mut(|all| {
+        if all.len() == known {
+            return;
+        }
+        all.retain(|a| (a.2)());
+        for a in &*all {
+            if all.iter().filter(|b| (a.0, a.1) == (b.0, b.1)).count() == MOST_ADDED {
+                report(
+                    a.0,
+                    "each `on_mount` adds this again, and the earlier ones still run. Keep the \
+                     task of `Reaction::into_task` or the sender in a field, or add it once in \
+                     `Entity::new_with`",
+                );
+            }
+        }
+    });
+}
+/// Notes a handler or a sender that an entity got.
+pub(crate) fn note_added(site: Site, entity: u32, is_live: impl Fn() -> bool + 'static) {
+    if IS_MOUNTING.get() {
+        ADDED.with_borrow_mut(|all| all.push(Added(site, entity, Box::new(is_live))));
+    }
+}
+
 thread_local! {
     /// Numbers of colors without a value that were reported already.
     static MISSING: RefCell<HashSet<u32>> = RefCell::default();
@@ -121,7 +230,7 @@ impl Window {
         let shown = self.tree.scene.data.iter();
         let shown = shown.filter(|i| i.space_kind >> 24 != Kind::Empty as u32);
         let used = shown.flat_map(|i| [i.color, i.border_color]);
-        for at in used.filter_map(Paint::theme_index) {
+        for at in used.filter_map(Color::theme_index) {
             if at as usize >= count && MISSING.with_borrow_mut(|m| m.insert(at)) {
                 let name = match theme::COLORS.len() <= at as usize && at >= theme::RESERVED {
                     true => format!("`theme::own_color({})`", at - theme::RESERVED),
@@ -278,7 +387,8 @@ impl Window {
     /// Compares the functions of new templates with the rows, which still have the old ones.
     fn check_captured(&self, parent: u32, nodes: &[Node], found: &mut Vec<(Site, &'static str)>) {
         for (e, node) in self.pairs(parent, nodes) {
-            let (Some(Content::Each(new, rows)), Some(each)) = (&node.content, self.tree.each(e))
+            let (Some(NodeContent::Each(new, rows)), Some(each)) =
+                (&node.content, self.tree.each(e))
             else {
                 continue;
             };
@@ -364,7 +474,7 @@ impl Window {
             }
             let extra = self.tree.extra(e);
             let same_rows = match (&node.content, self.tree.each(e)) {
-                (Some(Content::Each(new, _)), Some(each)) => {
+                (Some(NodeContent::Each(new, _)), Some(each)) => {
                     new.len() == each.nodes.len()
                         && new
                             .iter()

@@ -1,5 +1,5 @@
 //! What an element is, from its kind, its state and what the application wrote.
-use super::{Access, Checked, Item, Live, Role, meaning::Facts, tree::text_id};
+use super::{Access, AccessibilityItem, Checked, Live, Role, meaning::Facts, tree::text_id};
 use crate::{
     tree::{Kind, NONE},
     window::Window,
@@ -386,7 +386,7 @@ impl Window {
         }
         runs
     }
-    pub(super) fn item_node(&self, e: u32, item: &Item) -> Node {
+    pub(super) fn item_node(&self, e: u32, item: &AccessibilityItem) -> Node {
         let mut node = Node::new(native(item.role));
         let [x, y, width, height] = item.rect;
         node.set_bounds(rect([x, y], [width, height]));

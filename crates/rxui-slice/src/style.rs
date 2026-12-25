@@ -1,8 +1,8 @@
 //! How elements look and how they take part in layout. Equal styles are stored once.
 use crate::{
     icon,
-    scene::Paint,
-    text::{FontFamily, TextStyle},
+    scene::Color,
+    text::{FontFamily, FontStyle},
     theme,
 };
 use std::{
@@ -58,7 +58,7 @@ pub enum Justify {
 /// A name cannot be used for calculations. [`Theme::size`](crate::Theme::size) gives its number.
 ///
 /// It is stored as a number. A name is a NaN with a mark in its bits. What an application gives goes
-/// through [`clean`], so it is never a name.
+/// through `clean`, so it is never a name.
 #[derive(Clone, Copy)]
 pub struct Size(pub(crate) f32);
 /// The high bits of a name. The highest one is set, so a color that is not a name never has them.
@@ -115,19 +115,19 @@ impl fmt::Debug for Size {
 /// The shadow of a box or of a text.
 ///
 /// ```
-/// use rxui_slice::{Shadow, scene::Paint};
-/// const LIFTED: Shadow = Shadow::new(Paint::rgba(0, 0, 0, 120)).offset(0., 3.).blur(8.);
+/// use rxui_slice::{Color, Shadow};
+/// const LIFTED: Shadow = Shadow::new(Color::rgba(0, 0, 0, 120)).offset([0., 3.]).blur(8.);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
-    pub(crate) color: Paint,
+    pub(crate) color: Color,
     pub(crate) offset: [Size; 2],
     pub(crate) blur: Size,
     pub(crate) spread: Size,
 }
 impl Shadow {
     /// A sharp shadow directly below. Without an offset, a blur or a spread, nothing of it shows.
-    pub const fn new(color: Paint) -> Self {
+    pub const fn new(color: Color) -> Self {
         const ZERO: Size = Size(0.);
         Self {
             color,
@@ -137,7 +137,7 @@ impl Shadow {
         }
     }
     /// Moves it to the right and down.
-    pub const fn offset(self, x: f32, y: f32) -> Self {
+    pub const fn offset(self, [x, y]: [f32; 2]) -> Self {
         Self {
             offset: [Size::new(x), Size::new(y)],
             ..self
@@ -167,20 +167,20 @@ impl Shadow {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gradient {
-    pub(crate) colors: [Paint; 2],
+    pub(crate) colors: [Color; 2],
     /// A flag in [`Look::changes`].
     pub(crate) direction: u32,
 }
 impl Gradient {
     /// From the top to the bottom.
-    pub const fn down(top: Paint, bottom: Paint) -> Self {
+    pub const fn down(top: Color, bottom: Color) -> Self {
         Self {
             colors: [top, bottom],
             direction: Look::DOWN,
         }
     }
     /// From the left to the right.
-    pub const fn right(left: Paint, right: Paint) -> Self {
+    pub const fn right(left: Color, right: Color) -> Self {
         Self {
             colors: [left, right],
             direction: Look::RIGHT,
@@ -285,14 +285,14 @@ pub(crate) struct LayoutStyle {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Look {
-    pub background: Paint,
-    pub color: Paint,
-    pub border_color: Paint,
-    pub hover_background: Paint,
-    pub pressed_background: Paint,
-    pub shadow_color: Paint,
+    pub background: Color,
+    pub color: Color,
+    pub border_color: Color,
+    pub hover_background: Color,
+    pub pressed_background: Color,
+    pub shadow_color: Color,
     /// Color of the border with the keyboard focus.
-    pub focus_border: Paint,
+    pub focus_border: Color,
     /// Left, top, right, bottom.
     pub borders: [f32; 4],
     /// From the top left, clockwise.
@@ -302,7 +302,7 @@ pub(crate) struct Look {
     pub shadow_offset: [f32; 2],
     pub shadow_spread: f32,
     /// The second color of a gradient.
-    pub background_end: Paint,
+    pub background_end: Color,
     pub opacity: f32,
     pub translate: [f32; 2],
     /// The element has a space of its own, so that opacity and translation change only that.
@@ -418,19 +418,19 @@ impl Style {
             icon_size: theme::ICON_SIZE.0,
         },
         look: Look {
-            background: Paint::NONE,
+            background: Color::NONE,
             color: theme::TEXT,
-            border_color: Paint::NONE,
-            hover_background: Paint::NONE,
-            pressed_background: Paint::NONE,
-            shadow_color: Paint::NONE,
+            border_color: Color::NONE,
+            hover_background: Color::NONE,
+            pressed_background: Color::NONE,
+            shadow_color: Color::NONE,
             focus_border: theme::FOCUS,
             borders: [0.; 4],
             radii: [0.; 4],
             shadow: 0.,
             shadow_offset: [0.; 2],
             shadow_spread: 0.,
-            background_end: Paint::NONE,
+            background_end: Color::NONE,
             opacity: 1.,
             translate: [0.; 2],
             grouped: 0,
@@ -469,8 +469,8 @@ impl LayoutStyle {
             },
         ]
     }
-    pub fn text(&self) -> TextStyle {
-        TextStyle {
+    pub fn text(&self) -> FontStyle {
+        FontStyle {
             size: self.font_size,
             line_height: self.line(),
             weight: self.weight as u16,
@@ -647,7 +647,7 @@ fn resolve(style: &Style, sizes: &[f32]) -> Style {
         look.pressed_background,
         look.shadow_color,
     ];
-    if colors == [Paint::NONE; 4]
+    if colors == [Color::NONE; 4]
         && look.borders[0] <= 0.
         && look.changes == 0
         && look.focusable & Look::TAKES_FOCUS != 1
@@ -668,7 +668,7 @@ mod tests {
             let word = size.0.to_bits();
             assert_eq!(size.number(), Some(n as u32));
             // It would be a color of a theme with two billion colors.
-            assert!(Paint(word).theme_index().unwrap() > 1 << 30);
+            assert!(Color(word).theme_index().unwrap() > 1 << 30);
         }
         let zero = std::hint::black_box(0f32);
         for nan in [

@@ -6,9 +6,9 @@ use crate::{
     entity::run_deferred,
     focus::{KeyEvent, Modifiers, RawKeyEvent, has_mac_keys},
     native::{MotionEvent, WindowEvent},
-    record::{Call, Listener, Site},
+    record::{Call, NodeListener, Site},
     refs::in_window,
-    scene::Paint,
+    scene::Color,
     style::Look,
     theme,
     tree::{Kind, NONE, Tree, flag},
@@ -235,7 +235,7 @@ impl EventState {
             self.stopped.set(true);
             self.prevented.set(true);
         }
-        is_it && !self.key().repeat
+        is_it && !self.key().is_repeat
     }
     pub(crate) fn raw_key(&self) -> RawKeyEvent {
         match self.data {
@@ -415,8 +415,8 @@ impl Tree {
             Kind::Label | Kind::Button | Kind::Input | Kind::Dialog
         ) || head.kind.scrolls()
             || look.focusable & Look::SELECTABLE != 0
-            || look.background != Paint::NONE
-            || look.hover_background != Paint::NONE
+            || look.background != Color::NONE
+            || look.hover_background != Color::NONE
             || (self.extra(e)).is_some_and(|x| x.listeners.iter().any(|l| !l.on.ignores_pointer()))
             || self.row_of(e).is_some_and(|(list, record, part)| {
                 self.each(list).is_some_and(|each| {
@@ -502,7 +502,7 @@ impl Tree {
             flag::FOCUS => look.focus_border,
             _ => look.pressed_background,
         };
-        if shown != Paint::NONE {
+        if shown != Color::NONE {
             self.mark_paint(e);
         }
     }
@@ -546,7 +546,7 @@ impl Window {
         }
         let is_pressable = self.tree.is_pressable(e);
         let mut of_control = false;
-        let wanted = |l: &&Listener| l.on == on && l.capture == capture;
+        let wanted = |l: &&NodeListener| l.on == on && l.capture == capture;
         event.rect.set(self.tree.window_rect(e));
         if let Some(extra) = self.tree.extra(e) {
             for listener in extra.listeners.iter().filter(wanted) {

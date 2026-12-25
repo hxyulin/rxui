@@ -6,10 +6,10 @@ use super::{
 };
 use crate::{
     ElementRef, Entity, Find, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable,
-    Place, Plot, PointerButton, RawKeyEvent, Role, Series, Stroke, TestUi, Ui, Value, View, Window,
+    Plot, PointerButton, RawKeyEvent, Role, Series, Stroke, TestUi, Ui, Value, View, Window,
     WindowEvent, WindowId, Windows,
     follow::queue_len,
-    scene::{Paint, VideoId},
+    scene::{Color, VideoId},
     tree::{Kind, NONE},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -176,17 +176,13 @@ impl View for Editor {
                     own.update(|n| *n += 0);
                     ui.label(&this.news);
                 });
-                let place = Place::default();
-                ui.popup(&self.menu, place, |this, ui| {
+                ui.popup(&self.menu, |this, ui| {
                     ui.label("menu");
                     ui.label(&this.news);
                 });
                 ui.scroll().height(60.).show(|ui| {
                     ui.each(&self.lines, |ui| {
-                        ui.text(|_, line, out| {
-                            use std::fmt::Write;
-                            write!(out, "line{}", line.get())
-                        });
+                        ui.text(|_, line, out| write!(out, "line{}", line.get()));
                     });
                 });
                 ui.part(|_, ui| {
@@ -200,7 +196,7 @@ fn editor(name: &'static str, log: &Log) -> Entity<Editor> {
         name,
         text: Value::new("abc".into()),
         fade: Value::new(1.),
-        lines: ListValue::new((0..20).map(Value::new)),
+        lines: ListValue::from_iter((0..20).map(Value::new)),
         menu: Value::new(false),
         news: Value::new(0),
         input: ElementRef::new(),
@@ -660,7 +656,7 @@ fn the_user_drags_tabs_to_other_places_and_windows() {
     let mut t = TestUi::of(&areas[0], [600., 400.]);
     let first = t.current();
     let second = t.open(&areas[1], [300., 200.]);
-    t.select(first);
+    t.switch_to(first);
     take(&log);
     let tab = |name: &str| Find::from((Role::Button, name));
     let show = |area: usize| dock.layout(area).panels().join(" ");
@@ -713,11 +709,11 @@ fn the_user_drags_tabs_to_other_places_and_windows() {
     assert!(drop(&mut t, "D", (second, [150., 100.])));
     assert_eq!((show(0), show(1)), ("c b a e f".into(), "d".into()));
     // And back, onto the bottom of a panel.
-    t.select(second);
+    t.switch_to(second);
     let bottom = (first, [80., 390.]);
     assert!(drop(&mut t, "D", bottom));
     assert_eq!((show(0), show(1)), ("c d b a e f".into(), String::new()));
-    t.select(first);
+    t.switch_to(first);
     assert!(!t.window().needs_frame());
     let all = take(&log);
     assert!(!all.contains("end d"), "the panel kept its state: {all}");
@@ -853,7 +849,7 @@ fn a_row_moves_to_another_list_and_to_full_screen() {
     let input = a.peek(|e| e.input.clone());
     let panels = [Movable::new(&a), Movable::new(&b)];
     let board = Board {
-        lists: [ListValue::new(panels.clone()), ListValue::new([])],
+        lists: [ListValue::from_iter(panels.clone()), ListValue::new()],
         large: Value::new(None),
     };
     let (lists, large) = (board.lists.clone(), board.large.clone());
@@ -900,7 +896,7 @@ impl View for Page {
         self.log.borrow_mut().push("build".into());
         ui.column().show(|ui| {
             ui.text_input(&self.name).width(80.).reference(&self.input);
-            ui.popup(&self.menu, Place::default(), |_, ui| {
+            ui.popup(&self.menu, |_, ui| {
                 ui.label("menu");
             });
             ui.dialog(&self.dialog, |this, _, ui| {
@@ -909,7 +905,7 @@ impl View for Page {
                     .show(|ui| {
                         ui.text_input(&this.note).width(80.);
                         ui.button("ok");
-                        ui.popup(&this.inner, Place::default(), |_, ui| {
+                        ui.popup(&this.inner, |_, ui| {
                             ui.label("inner");
                         });
                     });
@@ -1252,7 +1248,7 @@ impl View for Kinds {
 }
 #[test]
 fn rows_of_several_kinds_move_and_change_while_hidden() {
-    let rows = ListValue::new([1, 2, 3]);
+    let rows = ListValue::from([1, 2, 3]);
     let kinds = Movable::new(&Entity::new(Kinds(rows.clone())));
     let places = [1, 0].map(Value::new);
     let mut desk = Desk::default();
@@ -1292,7 +1288,7 @@ fn rows_of_several_kinds_move_and_change_while_hidden() {
 /// A canvas with samples, which also notes what is held.
 struct Jog {
     line: Series,
-    color: Value<Paint>,
+    color: Value<Color>,
     draws: Value<u32>,
     captures: Value<bool>,
     log: Log,
@@ -1301,9 +1297,9 @@ impl View for Jog {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.canvas(|this, c| {
             this.draws.update(|d| *d += 1);
-            c.rect([0., 0., 5., 5.], 0., this.color.get());
+            c.fill_rect([0., 0., 5., 5.], 0., this.color.get());
             let plot = Plot::new([0., 0., 60., 40.], 0. ..100.);
-            c.series(&this.line, &plot, Stroke::new(2., Paint::theme(1)));
+            c.series(&this.line, &plot, Stroke::new(2., Color::theme(1)));
         })
         .width(60.)
         .height(40.);
@@ -1316,14 +1312,14 @@ impl View for Jog {
                 this.log.borrow_mut().push("down".into());
             })
             .on_pointer_up(|this, _, _| this.log.borrow_mut().push("up".into()))
-            .on_raw_key(|this, e, _| this.log.borrow_mut().push(format!("key {}", e.pressed)));
+            .on_raw_key(|this, e, _| this.log.borrow_mut().push(format!("key {}", e.is_pressed)));
     }
 }
 /// Two windows, of which the first one shows the canvas.
 fn jog() -> (Desk, [WindowId; 2], [Value<u32>; 2], Entity<Jog>) {
     let view = Entity::new(Jog {
         line: Series::new(40),
-        color: Value::new(Paint::theme(1)),
+        color: Value::new(Color::theme(1)),
         draws: Value::new(0),
         captures: Value::new(true),
         log: Log::default(),
@@ -1370,7 +1366,7 @@ fn a_canvas_moves_and_gets_samples_while_hidden() {
         line.push(i as f32);
         assert!(!ids.iter().any(|id| desk.on(*id).needs_frame()));
     }
-    color.set(Paint::theme(0));
+    color.set(Color::theme(0));
     places[0].set(1);
     desk.frames(false);
     desk.check_screens("shown again");
@@ -1420,8 +1416,8 @@ fn what_is_held_is_released_after_a_move() {
         let e = desk.find(ids[0], |_, text| text == "jog");
         let raw = |pressed| RawKeyEvent {
             code: KeyCode::Char('A'),
-            pressed,
-            repeat: false,
+            is_pressed: pressed,
+            is_repeat: false,
         };
         let window = desk.on(ids[0]);
         let [x, y, w, h] = window.tree.window_rect(e);
@@ -1488,17 +1484,17 @@ fn random_moves_leave_nothing_behind() {
                 ui.when(
                     |this| this.2.get(),
                     |this, ui| {
-                        ui.label(&this.0).background(Paint::theme(1));
+                        ui.label(&this.0).background(Color::theme(1));
                     },
                 );
-                ui.popup(&self.2, Place::default(), |this, ui| {
+                ui.popup(&self.2, |this, ui| {
                     ui.label(&this.0);
                     ui.video(&VideoId(2)).height(4.);
                 });
                 ui.dialog(&self.3, |this, _, ui| {
                     ui.text_input_with(|this, out| out.push(&this.0.get().to_string()))
                         .width(40.);
-                    ui.popup(&this.2, Place::default(), |this, ui| {
+                    ui.popup(&this.2, |this, ui| {
                         ui.label(&this.0);
                     });
                 });
@@ -1523,7 +1519,7 @@ fn random_moves_leave_nothing_behind() {
         let r = &mut Random(seed * 41 + 3);
         let dock = Rc::new(Dock::default());
         let panels = names.map(|name| {
-            let lines = ListValue::new((0..30).map(Value::new));
+            let lines = ListValue::from_iter((0..30).map(Value::new));
             let small = Small(Value::new(1), lines, Value::new(false), Value::new(None));
             let values = (
                 small.0.clone(),

@@ -60,7 +60,7 @@ open. An application that opens no window waits for one.
 | `always_on_top(true)` | Above other windows. Wayland does not allow it |
 | `saved_as(name)` | Opens the window where the last one with this name closed |
 | `theme` | A window with colors of its own |
-| `background`, `colors` | Replace the background and the first colors of the theme |
+| `background` | Replaces the background of the theme |
 
 **Saved places.** A small text file has a line for each window. It is in `Application Support` on macOS and
 in `$XDG_STATE_HOME` on Linux. RXUI writes it when a window closes, so a crash saves nothing. A window comes
@@ -115,7 +115,6 @@ ui.dialog(&self.question, |_, _, ui| {
 });
 ```
 
-The slice still has the name `Entity::build` for `Entity::new_with`.
 `request.is_quit()` and `request.window()` tell what should close. `request.repeat()` asks all again after
 the decision.
 
@@ -159,14 +158,14 @@ way is better than two.
 let save = Command::new("Save").with_shortcut(Key::Char('s').with_command());
 let file = Menu::new("File")
     .item(MenuItem::command(&save))
-    .item(MenuItem::new("Import…").on_click(cx.handler(|this, (), cx| this.import(cx))));
-cx.set_menus(MenuBar::usual().menu(file));
+    .item(MenuItem::new("Import…").on_click(cx.listener(|this, (), cx| this.import(cx))));
+cx.set_menus(MenuBar::standard().menu(file));
 ```
 
 - RXUI turns the menu of winit off, whose "Quit" ends the process without a question. Its own has the usual
   items of the application, "Edit" and "Window".
 - An item of a [command](design-0.3-interaction.md) has its name and its key. The element around the focus
-  that handles the command runs it, as with the key. So the item is enabled only while one can.
+  that handles the command runs it, as with the key. So the item is disabled while none can.
 - With `on_click`, such an item also works without an element. The function runs if no element handles the
   command.
 - "Copy" and "Select All" belong to the text field with the focus, or else to the selected text of labels.
@@ -175,7 +174,6 @@ cx.set_menus(MenuBar::usual().menu(file));
   `MenuBar::app_item` adds to it.
 - Only macOS shows menus. Their shortcuts work on all systems, after the listeners of elements.
 - `TestUi::choose_menu` chooses an item by its title.
-
 - An item that is disabled does not take its key from the elements.
 
 The Dock and the end of a session call `applicationShouldTerminate:`. winit 0.30 has no such method, so the

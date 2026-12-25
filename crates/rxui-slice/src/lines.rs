@@ -3,7 +3,7 @@
 //!
 //! Every paragraph has its number of lines, and only those near the view and the caret have places.
 //! After an edit, the paragraphs before and after it keep both.
-use crate::text::{Caret, CaretLine, Fit, TextEngine, TextStyle};
+use crate::text::{Caret, CaretLine, Fit, FontStyle, TextEngine};
 use std::{hash::BuildHasher, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -19,7 +19,7 @@ struct Paragraph {
 /// How a text is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Shape {
-    pub style: TextStyle,
+    pub style: FontStyle,
     /// Where lines break. Without it, everything is one line.
     pub width: Option<f32>,
     /// The part of the free room that is at the left.

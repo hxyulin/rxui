@@ -3,7 +3,7 @@
 //! cosmic-text shapes words but does not let others keep them. So the cache holds whole
 //! paragraphs, and a changed paragraph is shaped again.
 use super::{
-    Caret, CaretLine, Request, TextStyle, cosmic,
+    Caret, CaretLine, FontStyle, Request, cosmic,
     fonts::Fonts,
     images::{Face, Images, Pen},
     request,
@@ -66,7 +66,7 @@ fn has_rtl(text: &str) -> bool {
 }
 
 impl ShapedLines {
-    fn line(&mut self, fonts: &mut Fonts, text: &str, style: &TextStyle) -> u64 {
+    fn line(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> u64 {
         self.clock += 1;
         let request = request(style);
         let key = FxBuildHasher.hash_one((text, request));
@@ -96,7 +96,7 @@ impl ShapedLines {
         key
     }
     /// Width of one line that is not kept.
-    pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &TextStyle) -> f32 {
+    pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> f32 {
         let line = shape(fonts, text, style);
         lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
         self.laid.iter().fold(0., |width, line| width.max(line.w))
@@ -108,7 +108,7 @@ impl ShapedLines {
         &mut self,
         fonts: &mut Fonts,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: Option<f32>,
         out: &mut Vec<CaretLine>,
     ) {
@@ -121,7 +121,7 @@ impl ShapedLines {
         &mut self,
         fonts: &mut Fonts,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         width: Option<f32>,
         images: &mut Images,
         mut pen: Option<&mut Pen<'_>>,
@@ -230,7 +230,7 @@ fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Ve
         last = edge(1.);
     }
 }
-fn shape(fonts: &mut Fonts, text: &str, style: &TextStyle) -> cosmic::ShapeLine {
+fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> cosmic::ShapeLine {
     let faces = [fonts.face(style)];
     let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
     fonts.shape(text, &attrs, &faces)
@@ -240,7 +240,7 @@ pub(super) fn lay_out(
     scratch: &mut cosmic::ShapeBuffer,
     laid: &mut Vec<cosmic::LayoutLine>,
     text: &str,
-    style: &TextStyle,
+    style: &FontStyle,
     width: Option<f32>,
 ) {
     // Without wrapping, cosmic-text can lose the first word of a line that starts against the

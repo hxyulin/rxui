@@ -4,14 +4,17 @@
 //! of the backends to measure, with commas between them.
 #![allow(dead_code, reason = "not every example needs all of it")]
 #[cfg(target_os = "macos")]
-use rxui_slice::metal::{Metal, MetalScene, OffscreenTexture};
+use rxui_slice::render::metal::{Metal, MetalScene, OffscreenTexture};
 #[cfg(feature = "wgpu")]
-use rxui_slice::webgpu::{WebGpu, WebGpuScene};
+use rxui_slice::render::webgpu::{WebGpu, WebGpuScene};
 use rxui_slice::{
-    cpu::{Cpu, CpuScene, CpuTarget, Format},
-    engine::Engine,
-    scene::{Backend, Frame, Nv12, VideoId},
-    text::TextEngine,
+    render::{
+        cpu::{Cpu, CpuScene, CpuTarget, Format},
+        engine::Engine,
+        scene::{Backend, Frame, Nv12},
+        text::TextEngine,
+    },
+    video::VideoId,
 };
 
 /// The pictures of the CPU backend.

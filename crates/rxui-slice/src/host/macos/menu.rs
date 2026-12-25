@@ -394,14 +394,14 @@ mod tests {
         let view = Menu::new("View")
             .item(
                 MenuItem::command(&command("Grid", 'g'))
-                    .on_click(crate::Entity::new(()).update(|(), cx| cx.handler(|_, (), _| {})))
+                    .on_click(crate::Entity::new(()).update(|(), cx| cx.listener(|_, (), _| {})))
                     .checked(true),
             )
             .item(
                 // Nothing handles it.
                 MenuItem::command(&command("Off", 'o')),
             );
-        let model = MenuBar::usual()
+        let model = MenuBar::standard()
             .app_item(MenuItem::new("Settings…"))
             .menu(view);
         let [bar, _, window] = menus.build(&model, true);

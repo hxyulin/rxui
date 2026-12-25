@@ -109,8 +109,8 @@ impl Keyboard {
     pub fn key(&mut self, window: &mut Window, press: Press) {
         let raw = RawKeyEvent {
             code: code(press.place),
-            pressed: press.is_down,
-            repeat: press.repeat,
+            is_pressed: press.is_down,
+            is_repeat: press.repeat,
         };
         let known = self
             .down
@@ -122,7 +122,7 @@ impl Keyboard {
             // The system lost the release.
             (true, Some(_)) if !press.repeat => {
                 window.raw_key(RawKeyEvent {
-                    pressed: false,
+                    is_pressed: false,
                     ..raw
                 });
             }
@@ -138,7 +138,7 @@ impl Keyboard {
         let used = window.key_pressed(KeyEvent {
             key: press.key,
             modifiers: self.held,
-            repeat: press.repeat,
+            is_repeat: press.repeat,
         });
         if used || self.held.control || self.held.meta {
             return;

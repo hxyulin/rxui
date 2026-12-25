@@ -1,10 +1,11 @@
 //! Movements of values and elements.
 use super::{docking::Desk, *};
 use crate::{
-    ListValue, Movable, Pose, Role, Spring, SystemState, TestUi, Ui, Value,
-    scene::{Paint, Space},
+    ListValue, Movable, Pose, Role, Spring, SystemState, TestUi, Theme, Ui, Value,
+    scene::{Color, Space},
+    theme,
 };
-use std::{fmt::Write as _, time::Duration};
+use std::time::Duration;
 
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -28,15 +29,15 @@ impl View for Page {
                 .key("wide")
                 .width(&self.width)
                 .height(10.)
-                .background(Paint::rgba(1, 2, 3, 255));
+                .background(Color::rgba(1, 2, 3, 255));
             ui.row()
                 .key("box")
                 .width(50.)
                 .height(10.)
                 .transition(Spring::default())
                 .bind_background(|this| match this.is_on.get() {
-                    true => Paint::rgba(255, 255, 255, 255),
-                    false => Paint::theme(0),
+                    true => Color::rgba(255, 255, 255, 255),
+                    false => Color::theme(0),
                 })
                 .bind_opacity(|this| if this.is_on.get() { 1. } else { 0.5 })
                 .bind_translate(|this| [if this.is_on.get() { 40. } else { 0. }, 0.])
@@ -50,7 +51,7 @@ impl View for Page {
                     ui.on_unmount(|this, _| this.log.update(|log| log.push("gone")));
                     ui.row()
                         .transition(Spring::default())
-                        .enter_from(Pose::FADED.and_moved([0., 8.]))
+                        .enter_from(Pose::FADED.with_offset([0., 8.]))
                         .exit_to(Pose::FADED)
                         .show(|ui| {
                             ui.button("note")
@@ -63,7 +64,7 @@ impl View for Page {
                 ui.each(&self.rows, |ui| {
                     ui.row()
                         .height(20.)
-                        .enter_from(Pose::moved([-30., 0.]))
+                        .enter_from(Pose::offset([-30., 0.]))
                         .exit_to(Pose::FADED)
                         .show(|ui| {
                             ui.text(|_, row, out| write!(out, "row {}", **row));
@@ -78,7 +79,7 @@ fn page() -> TestUi<Page> {
     let page = Page {
         fade: Value::new(1.),
         width: Value::new(10.),
-        rows: ListValue::new(0..2),
+        rows: ListValue::from_iter(0..2),
         text: Value::new("typed".into()),
         ..Page::default()
     };
@@ -186,7 +187,8 @@ fn springs_reach_their_target_in_each_kind() {
 #[test]
 fn a_transition_moves_the_picture_and_not_the_state() {
     let mut t = page();
-    t.window().set_colors([0.; 4], &[[0., 0., 0., 1.]]);
+    t.window()
+        .set_theme(Theme::dark().with_color(theme::BACKGROUND, Color::rgb(0, 0, 0)));
     t.settle();
     let e = boxed(&mut t);
     let color = |t: &mut TestUi<Page>| {
@@ -201,7 +203,7 @@ fn a_transition_moves_the_picture_and_not_the_state() {
     let now = space(&mut t, e);
     assert!(now.opacity > 0.5 && now.opacity < 1., "{now:?}");
     assert!(now.offset[0] > x && now.offset[0] < x + 40., "{now:?}");
-    let Paint(gray) = color(&mut t);
+    let Color(gray) = color(&mut t);
     assert!((20..240).contains(&(gray & 255)), "{gray:x}");
     // The element is at its new place for the pointer.
     let place = t.find("in").rect;
@@ -209,7 +211,7 @@ fn a_transition_moves_the_picture_and_not_the_state() {
     run(&mut t, 60);
     let now = space(&mut t, e);
     assert_eq!((now.opacity, now.offset[0]), (1., x + 40.));
-    assert_eq!(color(&mut t), Paint::rgba(255, 255, 255, 255));
+    assert_eq!(color(&mut t), Color::rgba(255, 255, 255, 255));
     assert!(is_idle(&mut t));
     // A disabled element becomes paler with the same transition.
     t.update(|p, _| p.is_off.set(true));

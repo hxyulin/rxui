@@ -35,7 +35,7 @@ fn form() -> Test<Form> {
         text: Value::default(),
         clicks: Value::new(0),
         around: Value::new(0),
-        rows: ListValue::new([Value::new(false)]),
+        rows: ListValue::from([Value::new(false)]),
     })
 }
 

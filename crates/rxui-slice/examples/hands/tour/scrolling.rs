@@ -19,7 +19,7 @@ const SHEET: [f32; 2] = [1500., 1300.];
 /// What the system tells about a step. [`rxui_slice::WheelEvent`] does not have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
-    not(any(target_os = "macos", test)),
+    not(all(target_os = "macos", feature = "window")),
     allow(dead_code, reason = "only macOS tells the phases")
 )]
 pub enum Phase {
@@ -100,8 +100,8 @@ pub struct Scrolling {
 impl Scrolling {
     pub fn new(checks: &Checks) -> Entity<Self> {
         let page = Self {
-            rows: ListValue::new(1..=100_000),
-            few: ListValue::new(1..=30),
+            rows: ListValue::from_iter(1..=100_000),
+            few: ListValue::from_iter(1..=30),
             list: ScrollHandle::new(),
             sheet: ScrollHandle::new(),
             small: ScrollHandle::new(),
@@ -218,7 +218,7 @@ fn grid(c: &mut Canvas) {
         for row in 0..(SHEET[1] / size[1]) as u32 {
             let at = [column as f32 * size[0], row as f32 * size[1]];
             if (column + row) % 2 == 0 {
-                c.rect([at[0], at[1], size[0], size[1]], 0., theme::ROW_HOVER);
+                c.fill_rect([at[0], at[1], size[0], size[1]], 0., theme::ROW_HOVER);
             }
         }
     }
@@ -228,9 +228,13 @@ impl View for Scrolling {
         ui.column().fill_width().fill_height().gap(10.).show(|ui| {
             ui.row().fill_width().fill_height().gap(16.).show(|ui| {
                 ui.list(&self.rows, theme::ROW_HEIGHT, |ui| {
-                    ui.row().fill_width().paddings([8., 3., 8., 3.]).show(|ui| {
-                        ui.text(|_, row, out| write!(out, "Row {}", **row));
-                    });
+                    ui.row()
+                        .fill_width()
+                        .padding_x(8.)
+                        .padding_y(3.)
+                        .show(|ui| {
+                            ui.text(|_, row, out| write!(out, "Row {}", **row));
+                        });
                 })
                 .scroll_handle(&self.list)
                 .key("list")
@@ -251,9 +255,13 @@ impl View for Scrolling {
                         ui.stack().width(SHEET[0]).height(SHEET[1]).show(|ui| {
                             ui.canvas(|_, c| grid(c)).fill_width().fill_height();
                             ui.list(&self.few, theme::ROW_HEIGHT, |ui| {
-                                ui.row().fill_width().paddings([8., 3., 8., 3.]).show(|ui| {
-                                    ui.text(|_, row, out| write!(out, "Small {}", **row));
-                                });
+                                ui.row()
+                                    .fill_width()
+                                    .padding_x(8.)
+                                    .padding_y(3.)
+                                    .show(|ui| {
+                                        ui.text(|_, row, out| write!(out, "Small {}", **row));
+                                    });
                             })
                             .scroll_handle(&self.small)
                             .key("small")

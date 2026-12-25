@@ -1,11 +1,10 @@
 use super::{Test, VIDEO, logged};
 use crate::{
-    Cx, Entity, Handler, ListValue, Ui, Value, Values, View, derive,
-    scene::{Paint, VideoId},
+    Cx, Entity, ListValue, Listener, Sources, Ui, Value, View, derive,
+    scene::{Color, VideoId},
 };
 use std::{
     cell::{Cell, RefCell},
-    fmt::Write,
     rc::Rc,
 };
 
@@ -211,8 +210,8 @@ fn properties_follow_values_and_derived_values() {
                     .height(20.)
                     .width(self.part.derive(|p| p * 200.))
                     .background(level.derive(|high| match high {
-                        true => Paint::theme(1),
-                        false => Paint::theme(2),
+                        true => Color::theme(1),
+                        false => Color::theme(2),
                     }));
             });
             ui.label((&self.part, &self.high).derive(|p, h| format!("{p} {h}")));
@@ -224,11 +223,11 @@ fn properties_follow_values_and_derived_values() {
         high: high.clone(),
     });
     let bar = |t: &Test<Bar>| (t.screen.shown()[0].rect[2], t.screen.shown()[0].color);
-    assert_eq!(bar(&t), (50., Paint::theme(2)));
+    assert_eq!(bar(&t), (50., Color::theme(2)));
     part.set(0.75);
     // The width, the color and the label.
     assert_eq!(t.frame().bindings, 3);
-    assert_eq!(bar(&t), (150., Paint::theme(1)));
+    assert_eq!(bar(&t), (150., Color::theme(1)));
     // The derived value stays the same, so only the label runs.
     high.set(true);
     assert_eq!(t.frame().bindings, 1);
@@ -434,7 +433,7 @@ fn debug_builds_find_a_value_that_only_build_reads() {
         unused: unused.clone(),
         first: first.clone(),
         bound: bound.clone(),
-        rows: ListValue::new([1]),
+        rows: ListValue::from([1]),
     });
     logged();
     for value in [&unused, &first, &bound] {
@@ -466,12 +465,12 @@ fn a_control_calls_the_application() {
     /// A combobox: its open state and highlight are its own.
     struct Combo {
         open: Value<bool>,
-        choose: Handler<usize>,
+        choose: Listener<usize>,
     }
     fn combobox<V: 'static>(
         ui: &mut Ui<'_, V>,
         items: &'static [&'static str],
-        choose: Handler<usize>,
+        choose: Listener<usize>,
     ) {
         let open = ui.keep("combo", Value::<bool>::default);
         let combo = Combo {
@@ -499,7 +498,7 @@ fn a_control_calls_the_application() {
     struct Form(Value<usize>);
     impl View for Form {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            let choose = ui.handler(|this: &mut Self, i, _| this.0.set(i));
+            let choose = ui.listener(|this: &mut Self, i, _| this.0.set(i));
             combobox(ui, &["zero", "one", "two"], choose);
             ui.label(&self.0);
         }
@@ -672,7 +671,7 @@ fn a_control_gets_new_arguments_and_keeps_its_state() {
 fn a_handler_waits_for_the_outermost_update() {
     struct Plain;
     let outer = Entity::new((0, None));
-    let handler = Handler::new(
+    let handler = Listener::new(
         outer.downgrade(),
         |this: &mut (i32, Option<Entity<Plain>>), n, _| {
             this.0 = n;
@@ -743,11 +742,11 @@ fn a_video_is_between_what_is_below_and_above() {
     struct Player(Value<f32>, Value<String>, Value<bool>);
     impl View for Player {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.fit([200., 100.]).height(200.).show(|ui| {
+            ui.scaled([200., 100.]).height(200.).show(|ui| {
                 ui.label("below");
                 ui.video(&VideoId(3))
                     .margin(10.)
-                    .background(Paint::theme(1));
+                    .background(Color::theme(1));
                 ui.label(&self.1).offset(self.0.derive(|x| [*x, 0.]));
             });
             ui.scroll().fill_width().height(100.).show(|ui| {
@@ -883,7 +882,7 @@ fn conditional_content_follows_notify() {
         }
     }
     logged();
-    let list = ListValue::new([2]);
+    let list = ListValue::from([2]);
     let mut t = Test::new(Plain(Value::new(Some(true)), 1, list));
     assert_eq!(t.text(), "when1 switch1");
     t.view.update(|v, cx| {

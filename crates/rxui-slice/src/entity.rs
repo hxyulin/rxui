@@ -78,7 +78,8 @@ impl<V: 'static> Entity<V> {
         Self::with_place(value, follow, place)
     }
     /// Makes an entity whose fields need something that belongs to it, such as a
-    /// [`Sender`](crate::Sender).
+    /// [`Sender`](crate::Sender). With `fn new(cx: &mut Setup<Self>) -> Self`, write
+    /// `Entity::new_with(Link::new)`.
     ///
     /// ```
     /// # use rxui_slice::{Entity, Sender, Value};
@@ -86,7 +87,7 @@ impl<V: 'static> Entity<V> {
     ///     speed: Value<f32>,
     ///     sender: Sender<f32>,
     /// }
-    /// let link = Entity::build(|cx| {
+    /// let link = Entity::new_with(|cx| {
     ///     let speed = Value::new(0.);
     ///     cx.on_change(&speed, |_, speed, _| println!("{speed}"));
     ///     Link {
@@ -95,7 +96,7 @@ impl<V: 'static> Entity<V> {
     ///     }
     /// });
     /// ```
-    pub fn build(f: impl FnOnce(&mut Setup<V>) -> V) -> Self {
+    pub fn new_with(f: impl FnOnce(&mut Setup<V>) -> V) -> Self {
         Self(Rc::new_cyclic(|entity| {
             let follow = Follow::new();
             let mut setup = Setup {
@@ -239,7 +240,7 @@ impl<V> WeakEntity<V> {
     }
 }
 
-/// What a view can use before it exists, see [`Entity::build`].
+/// What a view can use before it exists, see [`Entity::new_with`].
 pub struct Setup<V> {
     /// Of the entity.
     id: u32,
@@ -252,7 +253,7 @@ impl<V> fmt::Debug for Setup<V> {
     }
 }
 impl<V: 'static> Setup<V> {
-    /// A handle to the view. It gives nothing until [`Entity::build`] returns.
+    /// A handle to the view. It gives nothing until [`Entity::new_with`] returns.
     pub fn entity(&self) -> &WeakEntity<V> {
         &self.entity
     }
@@ -285,12 +286,12 @@ impl<V: 'static> Setup<V> {
         self.attached.push(Box::new(end));
         reaction
     }
-    /// See [`Cx::handler`].
-    pub fn handler<E: 'static>(
+    /// See [`Cx::listener`].
+    pub fn listener<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
-    ) -> Handler<E> {
-        Handler::new(self.entity.clone(), f)
+    ) -> Listener<E> {
+        Listener::new(self.entity.clone(), f)
     }
 }
 
@@ -344,19 +345,15 @@ impl<V: 'static> Cx<'_, V> {
     pub fn set_density(&mut self, density: Density) {
         theme::set_density(density);
     }
-    /// Makes an entity.
-    pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
-        Entity::new(value)
-    }
     /// Makes a listener of this view for another one, such as a dialog that this listener opens.
     ///
     /// It does not keep this view, and does nothing after its end. So this view can hold the
-    /// other one. [`Ui::handler`](crate::Ui::handler) makes one for a control.
-    pub fn handler<E: 'static>(
+    /// other one. [`Ui::listener`](crate::Ui::listener) makes one for a control.
+    pub fn listener<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
-    ) -> Handler<E> {
-        Handler::new(self.entity.downgrade(), f)
+    ) -> Listener<E> {
+        Listener::new(self.entity.downgrade(), f)
     }
     /// Runs `f` for each message that another thread sends. This happens before the bindings of a
     /// frame, or without a frame if the window is hidden.
@@ -367,14 +364,21 @@ impl<V: 'static> Cx<'_, V> {
     /// turns, so an important message needs a sender of its own to overtake a flood.
     ///
     /// If only the newest value counts, use [`Value::writer`](crate::Value::writer).
+    #[track_caller]
     pub fn sender<M: Send + 'static>(
         &mut self,
         f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
     ) -> Sender<M> {
-        self.sender_with_limit(send::LIMIT, f)
+        let sender = self.sender_with_limit(send::LIMIT, f);
+        #[cfg(debug_assertions)]
+        crate::check::note_added(
+            crate::record::Site::here(),
+            self.entity.id(),
+            sender.liveness(),
+        );
+        sender
     }
-    /// Like [`Self::sender`], with another number of messages that can wait, at least one.
-    pub fn sender_with_limit<M: Send + 'static>(
+    pub(crate) fn sender_with_limit<M: Send + 'static>(
         &mut self,
         limit: usize,
         f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
@@ -405,6 +409,12 @@ impl<V: 'static> Cx<'_, V> {
         S::Item: ToOwned,
     {
         let (reaction, end) = react::on_change(self.entity.downgrade(), source, f);
+        #[cfg(debug_assertions)]
+        crate::check::note_added(
+            crate::record::Site::here(),
+            self.entity.id(),
+            reaction.liveness(),
+        );
         self.entity.attach(end);
         reaction
     }
@@ -575,19 +585,20 @@ pub(crate) fn defer(calls: Vec<Rc<dyn Fn()>>) {
     DEFERRED.with_borrow_mut(|d| d.extend(calls));
     run_deferred();
 }
-/// A listener of one view that another view or a control can call.
-pub struct Handler<E>(Rc<dyn Fn(E)>);
-impl<E> Clone for Handler<E> {
+/// A function of one view that another view or a control can call, from
+/// [`Ui::listener`](crate::Ui::listener) or [`Cx::listener`]. It does not keep the view.
+pub struct Listener<E>(Rc<dyn Fn(E)>);
+impl<E> Clone for Listener<E> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
-impl<E> fmt::Debug for Handler<E> {
+impl<E> fmt::Debug for Listener<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Handler")
+        f.write_str("Listener")
     }
 }
-impl<E: 'static> Handler<E> {
+impl<E: 'static> Listener<E> {
     /// It does not keep the entity, as nothing does that calls back into one.
     pub(crate) fn new<V: 'static>(
         entity: WeakEntity<V>,

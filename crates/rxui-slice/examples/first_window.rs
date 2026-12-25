@@ -8,7 +8,7 @@
 //! `--font` is the path of the only font. Without it, text uses the installed ones.
 use rxui_slice::{
     App, AppError, Entity, Ui, View, WindowOptions,
-    host::{Report, now},
+    embed::{Report, now},
 };
 
 #[path = "shared/backend.rs"]
@@ -20,7 +20,7 @@ struct Labels(String);
 impl View for Labels {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column().padding(12.).gap(6.).show(|ui| {
-            ui.label("First window").font_size(20.).weight(600);
+            ui.label("First window").font_size(20.).font_weight(600);
             for n in 0..12 {
                 ui.label(format!("Line {n} of the text"));
             }

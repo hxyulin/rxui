@@ -48,7 +48,7 @@ impl<T> RowHeight<T> {
     /// Computes the height of a row from its data, for example a header among normal rows.
     ///
     /// `f` runs once for each row of the list, and again when [`ListValue::set`] or
-    /// [`ListValue::replace`] gives a row other data. Values that it reads are not followed. The
+    /// [`ListValue::replace`] gives a row other data. Sources that it reads are not followed. The
     /// compiler needs the type of the row: `RowHeight::by(|hit: &Hit| hit.height())`.
     ///
     /// The list panics if a height is not a positive number.

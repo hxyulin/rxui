@@ -286,6 +286,9 @@ pub(crate) struct Follow {
     /// Something read it that does not follow it.
     #[cfg(debug_assertions)]
     is_loose: Cell<bool>,
+    /// How often it changed.
+    #[cfg(debug_assertions)]
+    changes: Cell<u32>,
 }
 impl Follow {
     pub fn new() -> Self {
@@ -296,7 +299,13 @@ impl Follow {
             rest: Cell::new(None),
             #[cfg(debug_assertions)]
             is_loose: Cell::new(false),
+            #[cfg(debug_assertions)]
+            changes: Cell::new(0),
         }
+    }
+    #[cfg(debug_assertions)]
+    pub fn changes(&self) -> u32 {
+        self.changes.get()
     }
     /// Notes a read by something that does not follow it, unless that is a listener.
     #[cfg(debug_assertions)]
@@ -420,6 +429,8 @@ impl Follow {
     /// Queues all followers, once per epoch.
     pub fn changed(&self) {
         touch();
+        #[cfg(debug_assertions)]
+        self.changes.set(self.changes.get().wrapping_add(1));
         #[cfg(debug_assertions)]
         if self.is_loose.take() {
             LOOSE.set(LOOSE.get().wrapping_add(1));

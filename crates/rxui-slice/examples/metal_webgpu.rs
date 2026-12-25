@@ -41,9 +41,13 @@ mod measure {
         usage::{self, COUNTED, engine, instructions},
     };
     use rxui_slice::{
-        engine::Engine,
-        scene::{Draw, Frame, Instance, Kind, Nv12, Paint, Space, VideoId, Write},
-        text::{Fit, Glyph, TextEngine, TextStyle},
+        Color,
+        render::{
+            engine::Engine,
+            scene::{Draw, Frame, Instance, Kind, Nv12, Space, Write},
+            text::{Fit, FontStyle, Glyph, TextEngine},
+        },
+        video::VideoId,
     };
     use std::time::Instant;
 
@@ -103,12 +107,12 @@ mod measure {
         }
     }
 
-    fn style(size: f32, weight: u16) -> TextStyle {
-        TextStyle {
+    fn style(size: f32, weight: u16) -> FontStyle {
+        FontStyle {
             size,
             line_height: (size * 1.3).round(),
             weight,
-            ..TextStyle::default()
+            ..FontStyle::default()
         }
     }
     fn glyph(glyph: &Glyph, [x, y]: [f32; 2]) -> Instance {
@@ -116,7 +120,7 @@ mod measure {
         Instance {
             rect: [x + left, y + top, w, h],
             shape: glyph.texels,
-            color: Paint::theme(0),
+            color: Color::theme(0),
             space_kind: Instance::pack(0, glyph.kind),
             ..Instance::default()
         }
@@ -212,14 +216,14 @@ mod measure {
                 rect: [x + left, y + top, w, h],
                 shape: [radius; 4],
                 color,
-                border_color: Paint::rgba(128, 153, 182, 90),
+                border_color: Color::rgba(128, 153, 182, 90),
                 border,
                 space_kind: Instance::pack(0, kind),
             };
             let instances = &mut content.instances;
-            let shadow = Paint::rgba(0, 0, 0, 120);
+            let shadow = Color::rgba(0, 0, 0, 120);
             instances.push(boxed([0., 3., 400., 120.], 8., shadow, Kind::Shadow, 4.));
-            let panel_color = Paint::rgba(14, 22, 34, 231);
+            let panel_color = Color::rgba(14, 22, 34, 231);
             instances.push(boxed(
                 [0., 0., 400., 120.],
                 8.,
@@ -228,13 +232,13 @@ mod measure {
                 0.75,
             ));
             for i in 0..13 {
-                let color = Paint::rgba(91, 160, 255, if i < 8 { 255 } else { 60 });
+                let color = Color::rgba(91, 160, 255, if i < 8 { 255 } else { 60 });
                 let rect = [10. + i as f32 * 29., 42., 26., 12.];
                 instances.push(boxed(rect, 1., color, Kind::Box, 0.));
             }
             for i in 0..5 {
                 let rect = [10. + i as f32 * 72., 66., 66., 30.];
-                instances.push(boxed(rect, 4., Paint::rgba(34, 46, 60, 255), Kind::Box, 0.));
+                instances.push(boxed(rect, 4., Color::rgba(34, 46, 60, 255), Kind::Box, 0.));
             }
             let mut text = |text: &str, size, at: [f32; 2]| {
                 out.clear();

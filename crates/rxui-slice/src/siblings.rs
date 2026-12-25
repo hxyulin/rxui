@@ -1,26 +1,26 @@
 //! Finds the old element of a recorded one among its siblings.
 use crate::{
     key::KeyId,
-    record::{Content, Node},
+    record::{Node, NodeContent},
     tree::{Kind, NONE, Tree, What},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What an old element and a recorded one have in common: key, kind and kind of content.
 type Want = (Option<KeyId>, Kind, u8);
-pub(crate) fn want(node: &Node, content: Option<&Content>) -> Want {
+pub(crate) fn want(node: &Node, content: Option<&NodeContent>) -> Want {
     let content = match content {
         None => 0,
-        Some(Content::Build(_)) => 1,
-        Some(Content::Part(_)) => 2,
-        Some(Content::When(..)) => 3,
-        Some(Content::Sized(_)) => 4,
-        Some(Content::Canvas(_)) => 5,
-        Some(Content::Each(..)) => 6,
-        Some(Content::Movable(_)) => 7,
-        Some(Content::Popup(spec)) => 8 + u8::from(spec.is_dialog()),
+        Some(NodeContent::Build(_)) => 1,
+        Some(NodeContent::Part(_)) => 2,
+        Some(NodeContent::When(..)) => 3,
+        Some(NodeContent::Sized(_)) => 4,
+        Some(NodeContent::Canvas(_)) => 5,
+        Some(NodeContent::Each(..)) => 6,
+        Some(NodeContent::Movable(_)) => 7,
+        Some(NodeContent::Popup(spec)) => 8 + u8::from(spec.is_dialog()),
         // Only templates have it.
-        Some(Content::Row(_)) => u8::MAX,
+        Some(NodeContent::Row(_)) => u8::MAX,
     };
     (node.key, node.kind, content)
 }

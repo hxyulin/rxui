@@ -8,13 +8,13 @@ use super::{
     SUBTLE_DARK, SUBTLE_LIGHT, Theme, contrast, css_alpha, linear, luminance, over,
 };
 use crate::ColorScheme;
-use crate::scene::Paint;
+use crate::scene::Color;
 
 /// What [`Theme::generate`] starts with.
 ///
 /// ```
-/// use rxui_slice::{ColorScheme, Theme, ThemeSeed, scene::Paint, theme};
-/// let seed = ThemeSeed::new(ColorScheme::Dark, Paint::rgb(0x10a37f)).neutral(250., 0.012);
+/// use rxui_slice::{Color, ColorScheme, Theme, ThemeSeed, theme};
+/// let seed = ThemeSeed::new(ColorScheme::Dark, Color::hex(0x10a37f)).neutral(250., 0.012);
 /// assert!(Theme::generate(seed).is_dark());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,7 +23,7 @@ pub struct ThemeSeed {
     pub scheme: ColorScheme,
     /// The accent, which is not a color of the theme. Its alpha does not count, and its
     /// lightness can change so that text on it stays readable.
-    pub accent: Paint,
+    pub accent: Color,
     /// Hue in OKLCH, in degrees, that tints surfaces, borders and text.
     pub neutral_hue: f32,
     /// Chroma in OKLCH of that tint: 0 for pure grays, and about 0.02 for a clear tint.
@@ -31,7 +31,7 @@ pub struct ThemeSeed {
 }
 impl ThemeSeed {
     /// A seed whose neutral colors have a faint tint of the accent.
-    pub fn new(scheme: ColorScheme, accent: Paint) -> Self {
+    pub fn new(scheme: ColorScheme, accent: Color) -> Self {
         Self {
             scheme,
             accent,
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn oklch_round_trips_and_maps_colors_outside_of_srgb() {
-        for color in [0x3a6fe5, 0xffffff, 0x111214].map(|c| linear(Paint::rgb(c))) {
+        for color in [0x3a6fe5, 0xffffff, 0x111214].map(|c| linear(Color::hex(c))) {
             let [l, c, h] = oklch(color);
             let back = from_oklch(l, c, h);
             for i in 0..3 {

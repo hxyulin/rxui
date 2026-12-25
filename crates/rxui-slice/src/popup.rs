@@ -7,9 +7,9 @@ use crate::{
     entity::run_deferred,
     follow::{self, Follower, Track, new_birth},
     input::{Data, EventState, Named},
-    record::{Content, Fill},
+    record::{Fill, NodeContent},
     refs::in_window,
-    scene::Paint,
+    scene::Color,
     seal::CORE,
     source::{OpenState, Openness},
     style::Align,
@@ -35,13 +35,13 @@ pub enum Side {
 }
 /// Where a popup is. Its anchor is the element before it, or the one around it if it is the first.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Place {
+pub(crate) struct Place {
     /// The preferred side. The opposite one is used if there is more room.
     pub side: Side,
     /// Where the popup is along that side.
     pub align: Align,
     /// Distance to the anchor.
-    pub gap: f32,
+    pub distance: f32,
     /// The popup is at least as wide as its anchor.
     pub match_width: bool,
 }
@@ -54,7 +54,7 @@ pub(crate) struct PopupSpec {
     /// None for a dialog, which covers the window.
     pub place: Option<Place>,
     /// Color of a dialog behind its content.
-    pub backdrop: Paint,
+    pub backdrop: Color,
     /// A control wrote it.
     pub of_control: bool,
     pub fill: Fill,
@@ -263,8 +263,8 @@ impl Tree {
         let main = matches!(place.side, Side::Below | Side::Above) as usize;
         let cross = 1 - main;
         let (start, end) = (anchor[main], anchor[main] + anchor[main + 2]);
-        let before = (start - place.gap - EDGE).max(0.);
-        let after = (window[main] - end - place.gap - EDGE).max(0.);
+        let before = (start - place.distance - EDGE).max(0.);
+        let after = (window[main] - end - place.distance - EDGE).max(0.);
         let mut limit = [0.; 2];
         limit[main] = before.max(after);
         limit[cross] = (window[cross] - EDGE * 2.).max(0.);
@@ -291,8 +291,8 @@ impl Tree {
         let is_after = wants_after == (size[main] <= room || other <= room);
         let mut at = [0.; 2];
         at[main] = match is_after {
-            true => end + place.gap,
-            false => start - place.gap - size[main],
+            true => end + place.distance,
+            false => start - place.distance - size[main],
         };
         let rest = anchor[cross + 2] - size[cross];
         let aligned = anchor[cross] + rest * Align::share(place.align.code());
@@ -306,21 +306,24 @@ impl<V: 'static> Ui<'_, V> {
     /// Without an element before it, the one around it counts. A press outside or Escape sets
     /// `open` to false, unless [`Element::on_close_request`] refuses.
     ///
+    /// It is directly below the element and starts at the same edge, unless [`Element::side`],
+    /// [`Element::align`], [`Element::distance`] or [`Element::match_width`] say something else:
+    /// `ui.popup(&self.is_open, |this, ui| ..).side(Side::Right)`.
+    ///
     /// The content is a column. Keys and other events in it also reach the elements around this
     /// place.
     #[track_caller]
     pub fn popup(
         &mut self,
         open: &impl OpenState,
-        place: Place,
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Popup> {
         let (fill, of_control) = (self.fill(f), self.is_control());
-        self.group(Content::Popup(Rc::new(PopupSpec {
+        self.group(NodeContent::Popup(Rc::new(PopupSpec {
             open: open.openness(CORE),
             request: None,
-            place: Some(place),
-            backdrop: Paint::NONE,
+            place: Some(Place::default()),
+            backdrop: Color::NONE,
             of_control,
             fill,
         })))

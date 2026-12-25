@@ -5,8 +5,9 @@ use rustix::net::{
     AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, SocketFlags,
     SocketType, recvmsg, send, socketpair,
 };
-use rxui_slice::host::{
-    Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, Refusal, VideoBuffer, VideoWriter,
+use rxui_slice::video::{
+    Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, VideoBuffer, VideoError,
+    VideoWriter,
 };
 use std::{
     collections::HashMap,
@@ -125,7 +126,7 @@ fn import(
     message: &Message,
     files: &[OwnedFd],
     accepts_colors: bool,
-) -> Result<VideoBuffer, Refusal> {
+) -> Result<VideoBuffer, VideoError> {
     let planes: Vec<_> = (files.iter().zip(message.offsets).zip(message.strides))
         .take(message.planes)
         .map(|((file, offset), stride)| DmabufPlane {
@@ -170,8 +171,8 @@ pub fn play(
                     }
                     Err(refusal) => {
                         let next = match refusal {
-                            Refusal::Colors if !options.contains("--bt601") => " --bt601",
-                            Refusal::Format if !options.contains("--linear") => " --linear",
+                            VideoError::Colors if !options.contains("--bt601") => " --bt601",
+                            VideoError::Format if !options.contains("--linear") => " --linear",
                             _ => " --copy",
                         };
                         println!("refused, because {refusal}. Trying{next}");

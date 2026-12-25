@@ -12,7 +12,7 @@ use crate::{
     paint::Scene,
     places::Places,
     popup::{Blocked, Popup, PopupSpec},
-    record::{Fill, Hook, Listener, References, Run, Site, State, Variant},
+    record::{Fill, Hook, NodeListener, References, Run, Site, State, Variant},
     refs::ElementRef,
     rich::Span,
     scroll::Area,
@@ -251,7 +251,7 @@ pub(crate) enum Own {
 pub(crate) struct Extra {
     pub key: Option<KeyId>,
     pub binds: Vec<ViewBind>,
-    pub listeners: Vec<Listener>,
+    pub listeners: Vec<NodeListener>,
     pub scope: Option<Box<Scope>>,
     pub references: Option<Box<References>>,
     pub own: Option<Box<Own>>,

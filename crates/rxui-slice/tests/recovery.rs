@@ -23,7 +23,7 @@ impl View for Rows {
 }
 #[test]
 fn rows() {
-    let rows = ListValue::new([1]);
+    let rows = ListValue::from([1]);
     let f = Value::new(false);
     let mut t = TestUi::new(Rows(rows.clone(), f.clone()), [300., 200.]);
     f.set(true);
@@ -42,7 +42,7 @@ fn caught(f: impl FnOnce()) {
 
 #[test]
 fn replacement_and_indices_are_atomic() {
-    let rows = ListValue::new([1, 2]);
+    let rows = ListValue::from([1, 2]);
     let old = Row::id(&rows.get(0).unwrap());
     caught(|| {
         rows.replace([1, 2, 3], |n| {
@@ -63,11 +63,11 @@ fn replacement_and_indices_are_atomic() {
 #[test]
 fn derived_rows_retry_after_a_panic() {
     let input = Value::new(vec![1]);
-    let rows = derive_rows(&input, |n| {
+    let rows = input.derive_list_by(|n| {
         assert_ne!(*n, 3);
         *n
     });
-    let filtered = derive_list(&rows, |rows| assert_ne!(*rows[0], 5));
+    let filtered = rows.derive_list(|rows| assert_ne!(*rows[0], 5));
     for n in 2..=20 {
         input.set(vec![n]);
         rows.with(|r| assert_eq!(*r[0], if n == 3 { 2 } else { n }));
@@ -86,7 +86,7 @@ fn edits_and_remaining_handlers_survive_unwind() {
     });
     assert_eq!(b.get(), 6);
     caught(|| {
-        a.modify(|x| {
+        a.update(|x| {
             *x = 4;
             panic!()
         })
@@ -128,7 +128,7 @@ fn virtual_rows_recover_after_variant_panics() {
             });
         }
     }
-    let rows = ListValue::new([1, 2]);
+    let rows = ListValue::from([1, 2]);
     let mut ui = TestUi::new(Virtual(rows.clone()), [300., 200.]);
     for n in 4..64 {
         rows.set(0, 3);

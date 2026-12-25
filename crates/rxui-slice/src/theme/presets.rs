@@ -3,7 +3,7 @@ use super::{self as theme, *};
 
 /// A color from its sRGB bytes.
 fn hex(color: u32) -> Linear {
-    linear(Paint::rgb(color))
+    linear(Color::hex(color))
 }
 /// A color that looks like this one with a CSS alpha above a surface.
 fn tint(color: u32, surface: u32, alpha: f32) -> Linear {

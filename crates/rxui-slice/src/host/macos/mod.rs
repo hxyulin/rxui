@@ -23,8 +23,8 @@ mod tests;
 mod wheel;
 
 use super::{
-    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Refresh, Renderer,
-    Report, Shell,
+    Accessibility, AppError, ContentId, GraphicsError, Input, Message, Refresh, Renderer, Report,
+    Shell, WindowCanvas,
     capture::{Lock, Native},
     drag::is_drop,
     guarded,
@@ -39,7 +39,7 @@ use crate::{
     clipboard,
 };
 use fullscreen::{Step, Watch};
-pub use hardware::Source;
+pub use hardware::HardwarePicture;
 pub(super) use hardware::{Buffer, Importer};
 pub use layer::now;
 use layer::{Image, Layer};
@@ -108,7 +108,7 @@ impl Native for System<'_> {
 
 struct Shown {
     content: ContentId,
-    canvas: Canvas,
+    canvas: WindowCanvas,
     /// Dropped before the window that it belongs to.
     access: Accessibility,
     /// Dropped before the window that it belongs to.
@@ -255,7 +255,7 @@ impl State {
         let mut shown = Shown {
             fullscreen: Watch::new(layer.window(), waker(self.shell.proxy.clone())),
             content,
-            canvas: Canvas::with_video(options.video),
+            canvas: WindowCanvas::with_video(options.video),
             access,
             layer,
             native,
@@ -570,7 +570,8 @@ impl State {
     }
     fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
-        self.menus.show(&MenuBar::usual(), self.shell.has_shortcuts);
+        self.menus
+            .show(&MenuBar::standard(), self.shell.has_shortcuts);
         life::start(self, event_loop);
     }
     fn message(&mut self, event_loop: &ActiveEventLoop, message: Message) {

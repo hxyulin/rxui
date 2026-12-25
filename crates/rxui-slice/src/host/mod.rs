@@ -30,7 +30,7 @@ mod system;
 #[path = "macos/mod.rs"]
 mod system;
 mod unseen;
-mod video;
+pub mod video;
 
 use crate::{
     Cx, Entity, FrameCounts, Rendering, Window, WindowId as ContentId, Windows, app::Life,
@@ -39,10 +39,10 @@ use crate::{
 use access::Accessibility;
 pub use app::{App, AppIcon};
 pub use graphics::{GraphicsError, Target};
-pub use hardware::{Refusal, VideoBuffer};
+pub use hardware::{VideoBuffer, VideoError};
 use input::Input;
 pub use input::TestInput;
-pub use renderer::{Canvas, Renderer};
+pub use renderer::{Renderer, WindowCanvas};
 use std::{
     fmt,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
@@ -51,9 +51,9 @@ use std::{
 use system::State;
 #[cfg(target_os = "linux")]
 pub use system::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix};
-pub use system::{Source, now};
+pub use system::{HardwarePicture, now};
 use unseen::Unseen;
-pub use video::{Arrival, Picture, VideoStream, VideoWriter, video};
+use video::Arrival;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 
 /// One call of the display, on the clock of [`now`].

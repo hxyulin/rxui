@@ -11,9 +11,12 @@ mod usage;
 
 use dock::{Axis, Dock, DockArea, Layout as Places, Target};
 use rxui_slice::{
-    Entity, FrameCounts, Key, PointerButton, Ui, Value, View, WindowId, Windows,
-    scene::{GlyphUpload, Kind},
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    Entity, Key, PointerButton, Ui, Value, View, WindowId,
+    embed::{FrameCounts, Windows},
+    render::{
+        scene::{GlyphUpload, Kind},
+        text::{Fit, FontStyle, Glyph, TextEngine},
+    },
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -42,13 +45,13 @@ static ALLOCATOR: Counting = Counting;
 /// Glyphs of a fixed width without a font.
 struct Fixed;
 impl TextEngine for Fixed {
-    fn measure(&mut self, text: &str, style: &TextStyle, _: Fit) -> [f32; 2] {
+    fn measure(&mut self, text: &str, style: &FontStyle, _: Fit) -> [f32; 2] {
         [text.len() as f32 * style.size * 0.5, style.line_height]
     }
     fn glyphs(
         &mut self,
         text: &str,
-        style: &TextStyle,
+        style: &FontStyle,
         _: Fit,
         _: f32,
         out: &mut Vec<Glyph>,

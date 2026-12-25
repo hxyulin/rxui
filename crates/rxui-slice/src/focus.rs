@@ -106,7 +106,7 @@ pub struct KeyEvent {
     /// Keys that are held with it.
     pub modifiers: Modifiers,
     /// The key is held, and this is not the first event.
-    pub repeat: bool,
+    pub is_repeat: bool,
 }
 /// The place of a key, with the name that it has on a US keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -142,17 +142,17 @@ pub struct RawKeyEvent {
     /// The place of the key.
     pub code: KeyCode,
     /// It went down.
-    pub pressed: bool,
+    pub is_pressed: bool,
     /// The key is held, and this is not the first event.
-    pub repeat: bool,
+    pub is_repeat: bool,
 }
 impl RawKeyEvent {
     /// A key that is not held, for a host or a test. Its fields can be changed.
-    pub fn new(code: KeyCode, pressed: bool) -> Self {
+    pub fn new(code: KeyCode, is_pressed: bool) -> Self {
         Self {
             code,
-            pressed,
-            repeat: false,
+            is_pressed,
+            is_repeat: false,
         }
     }
 }
@@ -244,7 +244,7 @@ impl From<Key> for KeyEvent {
         Self {
             key,
             modifiers: Modifiers::default(),
-            repeat: false,
+            is_repeat: false,
         }
     }
 }
@@ -571,17 +571,17 @@ impl Window {
     pub fn raw_key(&mut self, event: RawKeyEvent) -> bool {
         let held = self.raw_held.iter().rposition(|held| held.0 == event.code);
         let path = match held {
-            Some(at) if !event.pressed => self.raw_held.remove(at).1,
-            Some(at) if event.repeat => self.raw_held[at].1.clone(),
+            Some(at) if !event.is_pressed => self.raw_held.remove(at).1,
+            Some(at) if event.is_repeat => self.raw_held[at].1.clone(),
             _ => {
                 let path = self.key_path();
                 self.enabled(&path).to_vec()
             }
         };
-        if event.pressed && !event.repeat {
+        if event.is_pressed && !event.is_repeat {
             self.raw_held.push((event.code, path.clone()));
         }
-        let state = match event.pressed {
+        let state = match event.is_pressed {
             true => EventState::new(Data::RawKey(event)),
             false => EventState::ending(Data::RawKey(event)),
         };
@@ -644,7 +644,7 @@ impl Window {
             Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
             Key::Enter if modifiers == Modifiers::default() => {
-                self.press_default_button(event.repeat)
+                self.press_default_button(event.is_repeat)
             }
             Key::Char('c') if modifiers == key.with_command().modifiers => {
                 self.copy_text() || self.shortcut_pressed(event)
@@ -663,12 +663,12 @@ impl Window {
     fn shortcut_pressed(&mut self, event: KeyEvent) -> bool {
         // A held key does it once, and nothing else gets it.
         let first = KeyEvent {
-            repeat: false,
+            is_repeat: false,
             ..event
         };
         let is = |key: char| self.has_shortcuts && first == Key::Char(key).with_command();
         if is('w') || is('q') {
-            if !event.repeat {
+            if !event.is_repeat {
                 match is('w') {
                     true => self.handle().request_close(),
                     false => app::request(app::Request::AskToQuit),
@@ -681,7 +681,7 @@ impl Window {
             item.is_enabled && item.shortcut().is_some_and(is_same)
         });
         // An element that handles the command already had the key.
-        item.is_some_and(|item| event.repeat || self.run_item(&item))
+        item.is_some_and(|item| event.is_repeat || self.run_item(&item))
     }
     /// Whether Enter clicks a pressable element too. It does not change what a form contains, so
     /// that it can press the default button from there.
@@ -703,7 +703,7 @@ impl Window {
             && event.key == Key::Enter
             && let Some(link) = self.tree.link_in(e)
         {
-            if !event.repeat {
+            if !event.is_repeat {
                 self.open_link(e, link);
             }
             return true;
@@ -722,7 +722,7 @@ impl Window {
             _ => return false,
         };
         // A held key must not accept what its first press opened.
-        if !event.repeat {
+        if !event.is_repeat {
             let path = if on == On::Submit { &path[..1] } else { path };
             self.dispatch(path, on, &EventState::new(Data::None));
         }

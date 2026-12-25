@@ -71,7 +71,7 @@ impl Document {
         if document.record.find(DISCARDED).is_some() {
             document.again.see("the program started again");
         }
-        Entity::build(move |cx| {
+        Entity::new_with(move |cx| {
             cx.on_close_request(|this: &mut Self, request, cx| {
                 if !this.is_given_up {
                     cx.prevent_default();
@@ -137,16 +137,16 @@ impl Document {
         }
     }
     fn set_menus(&mut self, cx: &mut Cx<'_, Self>) {
-        let choose = cx.handler(|this: &mut Self, (), cx| this.choose_file(cx));
+        let choose = cx.listener(|this: &mut Self, (), cx| this.choose_file(cx));
         let open = MenuItem::command(&self.open).on_click(choose);
-        cx.set_menus(MenuBar::usual().menu(Menu::new("File").item(open)));
+        cx.set_menus(MenuBar::standard().menu(Menu::new("File").item(open)));
     }
 }
 impl View for Document {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_mount(Self::set_menus);
         ui.on_unmount(|this, cx| {
-            cx.set_menus(MenuBar::usual());
+            cx.set_menus(MenuBar::standard());
             if let Some(panel) = this.panel.take() {
                 panel.close();
             }

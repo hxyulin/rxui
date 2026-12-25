@@ -24,7 +24,7 @@ mod stage;
 mod x11;
 
 use super::{
-    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Report, Shell,
+    Accessibility, AppError, ContentId, GraphicsError, Input, Message, Report, Shell, WindowCanvas,
     capture::{Lock, Native},
     drag::is_drop,
     guarded,
@@ -39,7 +39,7 @@ use clipboard::{Seats, SystemClipboard};
 use desktop::{Desktop, X11Window};
 use display::Display;
 pub(super) use dmabuf::{Buffer, Importer};
-pub use dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Source};
+pub use dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, HardwarePicture, Matrix};
 use drag::Router;
 use pacing::{Pace, Start};
 use pointer::{News, WaylandWindow};
@@ -120,7 +120,7 @@ impl Native for System {
 
 struct Shown {
     content: ContentId,
-    canvas: Canvas,
+    canvas: WindowCanvas,
     /// Dropped before the window that it belongs to.
     access: Accessibility,
     /// The compositor mixes the content with what is below.
@@ -363,7 +363,7 @@ impl State {
         let interval = 1e3 / f64::from(rate.filter(|rate| *rate > 0).unwrap_or(60_000));
         let mut shown = Shown {
             content,
-            canvas: Canvas::with_video(options.video),
+            canvas: WindowCanvas::with_video(options.video),
             access,
             is_transparent,
             output,

@@ -6,10 +6,11 @@ use crate::{
     bars::Drawn,
     follow::{self, Follow, Followed, Follower, SCROLL, Track, request_sweep},
     record::{OwnSpec, Site, found_mistake},
+    seal::identity,
     selection::Choice,
     tree::{Kind, Own, Tree},
     value::Value,
-    view::{Element, Surface, Ui, kinds},
+    view::{AnyUi, Element, Ui, kinds},
     window::Window,
 };
 use std::{cell::Cell, fmt, rc::Rc};
@@ -72,6 +73,9 @@ impl Followed for Inner {
 /// own, and debug builds warn. A view that is shown twice takes its handle from [`Ui::keep`].
 #[derive(Clone)]
 pub struct ScrollHandle(Rc<Inner>);
+identity! {
+    <> ScrollHandle: |h: &Self| Rc::as_ptr(&h.0);
+}
 impl Default for ScrollHandle {
     fn default() -> Self {
         Self::new()
@@ -506,7 +510,7 @@ impl Window {
     }
 }
 
-impl<U: Surface> Element<'_, U, kinds::Scroll> {
+impl<U: AnyUi> Element<'_, U, kinds::Scroll> {
     /// The axes in which it scrolls, by default only up and down.
     ///
     /// The children have no limit along these axes. So text does not wrap in an area that scrolls
@@ -518,7 +522,7 @@ impl<U: Surface> Element<'_, U, kinds::Scroll> {
 }
 macro_rules! area_methods {
     ($($kind:ident)*) => {$(
-        impl<U: Surface> Element<'_, U, kinds::$kind> {
+        impl<U: AnyUi> Element<'_, U, kinds::$kind> {
             /// How it shows its scroll bars, by default above the content.
             ///
             /// A thumb can be dragged, and a press beside it moves by a page. A bar that does not

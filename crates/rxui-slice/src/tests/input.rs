@@ -120,7 +120,7 @@ impl View for Layers {
                     .offset([200., 0.])
                     .on_click(move |this, _| above(this));
             });
-            ui.fit([100., 100.])
+            ui.scaled([100., 100.])
                 .width(200.)
                 .height(100.)
                 .align_self(Align::End, Align::End)
@@ -214,7 +214,7 @@ fn hover_follows_content_that_moves_under_the_pointer() {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.block().height(&self.0);
             ui.button("target")
-                .on_hover(|this, inside, _| this.1.set(*inside));
+                .on_hover(|this, inside, _| this.1.set(inside));
         }
     }
     let (height, hovered) = (Value::new(100.), Value::new(false));
@@ -239,7 +239,7 @@ fn a_listener_knows_where_its_element_is() {
                         this.0.set((e.position[0] - x) / width);
                     });
             });
-            ui.each(&ListValue::new([1]), |ui| {
+            ui.each(&ListValue::from([1]), |ui| {
                 ui.button("in a row").on_click(|this, row: &Row<i32>, cx| {
                     assert_eq!(**row, 1);
                     this.0.set(cx.element_rect().unwrap()[1]);
@@ -263,7 +263,7 @@ struct Dragged {
 }
 impl View for Dragged {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.fit([200., 150.]).show(|ui| {
+        ui.scaled([200., 150.]).show(|ui| {
             ui.block()
                 .width(20.)
                 .height(20.)

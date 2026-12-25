@@ -5,7 +5,7 @@
 //! to try one, so this asks Vulkan.
 #![allow(unsafe_code)]
 use super::dmabuf::{Colors, Dmabuf, DmabufFormat};
-use crate::host::hardware::Refusal;
+use crate::host::hardware::VideoError;
 use ash::vk;
 use rustix::event::{PollFd, PollFlags, poll};
 use std::{
@@ -108,13 +108,13 @@ impl GpuImporter {
         &self.formats
     }
     /// Makes textures for a source whose format is one of [`Self::formats`].
-    pub fn import(&self, source: &Dmabuf<'_>) -> Result<GpuBuffer, Refusal> {
+    pub fn import(&self, source: &Dmabuf<'_>) -> Result<GpuBuffer, VideoError> {
         // The shader knows only this.
         if source.colors.is_some_and(|colors| colors != Colors::BT709) {
-            return Err(Refusal::Colors);
+            return Err(VideoError::Colors);
         }
         let [luma, chroma] = source.planes else {
-            return Err(Refusal::Invalid);
+            return Err(VideoError::Invalid);
         };
         let keep = |plane: &super::dmabuf::DmabufPlane<'_>| {
             let file = plane.file.try_clone_to_owned().ok()?;
@@ -125,7 +125,7 @@ impl GpuImporter {
             })
         };
         let (Some(luma), Some(chroma)) = (keep(luma), keep(chroma)) else {
-            return Err(Refusal::Memory);
+            return Err(VideoError::Memory);
         };
         let layout = Layout {
             size: source.size,
@@ -133,7 +133,7 @@ impl GpuImporter {
             planes: [luma, chroma],
         };
         let device = self.device.lock().expect("lock poisoned").clone();
-        let textures = layout.textures(&device).ok_or(Refusal::Memory)?;
+        let textures = layout.textures(&device).ok_or(VideoError::Memory)?;
         Ok(GpuBuffer {
             layout,
             textures: Mutex::new((device, textures)),
@@ -230,17 +230,18 @@ impl GpuBuffer {
         Some(textures.1.clone())
     }
     /// Waits for the last writer that the kernel knows. Vulkan does not do that.
-    pub fn wait_until_written(&self) -> Result<(), Refusal> {
+    pub fn wait_until_written(&self) -> Result<(), VideoError> {
         let start = std::time::Instant::now();
         crate::host::hardware::wait_planes(
             || start.elapsed(),
             |i, left| {
                 let mut files = [PollFd::new(&self.layout.planes[i].file, PollFlags::IN)];
-                let limit = rustix::time::Timespec::try_from(left).map_err(|_| Refusal::Fence)?;
+                let limit =
+                    rustix::time::Timespec::try_from(left).map_err(|_| VideoError::Fence)?;
                 match poll(&mut files, Some(&limit)) {
                     Ok(0) => Ok(false),
                     Ok(1) if files[0].revents() == PollFlags::IN => Ok(true),
-                    _ => Err(Refusal::Fence),
+                    _ => Err(VideoError::Fence),
                 }
             },
         )

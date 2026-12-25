@@ -56,7 +56,7 @@ fn replaced_objects_can_read_and_write_their_slot() {
         v.set(Callback(None));
     }))));
     value.set(Callback(None));
-    let rows = ListValue::new([]);
+    let rows = ListValue::new();
     let r = rows.clone();
     rows.push(Callback(Some(Box::new(move || {
         r.push(Callback(None));

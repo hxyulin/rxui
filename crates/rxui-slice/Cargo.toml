@@ -283,6 +283,36 @@ required-features = ["window"]
 name = "first_window"
 required-features = ["window"]
 
+# These programs have tests, which run with those of the crate.
+[[example]]
+name = "hands"
+test = true
+
+[[example]]
+name = "tasks"
+required-features = ["window"]
+test = true
+
+[[example]]
+name = "sign_up"
+required-features = ["window"]
+test = true
+
+[[example]]
+name = "contacts"
+required-features = ["window"]
+test = true
+
+[[example]]
+name = "settings"
+required-features = ["window"]
+test = true
+
+[[example]]
+name = "monitor"
+required-features = ["window"]
+test = true
+
 [[example]]
 name = "web_dashboard"
 required-features = ["web"]

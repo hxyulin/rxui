@@ -1,13 +1,13 @@
 //! Scroll bars and chosen rows look the same on each backend.
 use super::{assert_close, engine, save, screens, show};
 use rxui_slice::{
-    Entity, Key, KeyEvent, ListValue, MultiSelection, PointerButton, RowHeight, ScrollAxes,
-    ScrollBars, Ui, View, Window, scene::Paint,
+    Color, Entity, Key, KeyEvent, ListValue, MultiSelection, PointerButton, RowHeight, ScrollAxes,
+    ScrollBars, Ui, View, embed::Window,
 };
 
 const SIZE: [f32; 2] = [420., 260.];
-const TEXT: Paint = Paint::rgba(226, 228, 235, 255);
-const PANEL: Paint = Paint::rgba(36, 39, 47, 255);
+const TEXT: Color = Color::rgba(226, 228, 235, 255);
+const PANEL: Color = Color::rgba(36, 39, 47, 255);
 
 struct Areas {
     lines: ListValue<String>,
@@ -55,7 +55,7 @@ fn bars_and_chosen_rows_look_the_same() {
     for scale in [1., 2.] {
         let words = ["one line", "a line that needs more than one line", "short"];
         let view = Entity::new(Areas {
-            lines: ListValue::new((0..40).map(|i| format!("{i} {}", words[i % 3]))),
+            lines: ListValue::from_iter((0..40).map(|i| format!("{i} {}", words[i % 3]))),
             chosen: MultiSelection::new(),
         });
         let size = SIZE.map(|v| (v * scale) as u32);

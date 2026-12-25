@@ -36,14 +36,14 @@ impl View for Game {
         ui.column()
             .disabled(&self.disabled)
             .on_raw_key(|this, e, cx| {
-                let repeat = if e.repeat { " again" } else { "" };
-                let way = if e.pressed { "down" } else { "up" };
+                let repeat = if e.is_repeat { " again" } else { "" };
+                let way = if e.is_pressed { "down" } else { "up" };
                 this.note(format!("{:?} {way}{repeat}", e.code));
                 if e.code == KeyCode::Escape {
                     cx.window().unwrap().unlock_pointer();
                 }
             })
-            .on_motion(|this, e, _| {
+            .on_raw_motion(|this, e, _| {
                 this.note(format!("motion {}", e.delta[0]));
                 if e.delta[0] < 0. {
                     unlock_pointer();

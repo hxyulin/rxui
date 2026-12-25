@@ -1,8 +1,8 @@
 //! Lists whose rows are not in memory.
 use super::{Test, layout::Random, logged};
 use crate::{
-    Derived, Key, MultiSelection, Role, RowHeight, RowId, RowSource, Rows, ScrollHandle, Selection,
-    TestUi, Ui, View, tree::Kind,
+    Derived, Key, LazyList, MultiSelection, Role, RowHeight, RowId, RowSource, ScrollHandle,
+    Selection, TestUi, Ui, View, tree::Kind,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -28,7 +28,7 @@ impl RowSource for Lines {
     }
 }
 struct Log {
-    lines: Rows<Lines>,
+    lines: LazyList<Lines>,
     scroll: ScrollHandle,
     one: Selection,
     many: MultiSelection,
@@ -46,7 +46,7 @@ fn key(n: u32) -> u64 {
 }
 fn log(count: u32, how: How) -> (Log, Rc<RefCell<Vec<usize>>>) {
     let asked = Rc::default();
-    let lines = Rows::new(Lines {
+    let lines = LazyList::new(Lines {
         all: (0..count).map(|n| (key(n), Some(n))).collect(),
         asked: Rc::clone(&asked),
     });
@@ -147,7 +147,7 @@ fn a_row_can_load_later() {
 }
 #[test]
 fn a_source_has_no_heights_from_a_function() {
-    struct Wrong(Rows<Lines>);
+    struct Wrong(LazyList<Lines>);
     impl View for Wrong {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             let height = RowHeight::by(|_: &Option<String>| 20.);

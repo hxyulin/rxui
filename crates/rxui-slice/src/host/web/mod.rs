@@ -68,7 +68,7 @@ mod system {
     pub use Nothing as Surface;
     pub(super) use Nothing as Buffer;
     pub(super) use Nothing as Importer;
-    pub(super) type Source<'a> = &'a Nothing;
+    pub(super) type HardwarePicture<'a> = &'a Nothing;
     impl Nothing {
         pub fn size(&self) -> [u32; 2] {
             match *self {}
@@ -79,7 +79,10 @@ mod system {
         pub fn set_planes(&mut self, _: &crate::scene::Nv12<'_>) -> bool {
             match *self {}
         }
-        pub fn import(&self, _: Source<'_>) -> Result<Buffer, super::hardware::Refusal> {
+        pub fn import(
+            &self,
+            _: HardwarePicture<'_>,
+        ) -> Result<Buffer, super::hardware::VideoError> {
             match *self {}
         }
     }
