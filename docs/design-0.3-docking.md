@@ -103,6 +103,28 @@ its scene and its text for its own scale. A part that reads `window_size` runs a
 which both windows draw does not matter. When a window closes, its movables have no place. The
 application then shows them elsewhere, as `Dock::send_home` does.
 
+**Dialogs and popups.** What is open in a panel moves with it. It is arranged as if it opened in
+the new place, in the same order as before:
+
+- A dialog goes to the front, with what is open in it. It is modal in the window that shows the
+  panel, and the old window can be used again at once.
+- A popup is above the dialog that contains it, and below each dialog that does not.
+- The focus stays in the dialog, and Tab stays inside.
+- When the dialog closes, the focus returns to what had it in the panel. If that stayed in the old
+  window, it returns to what had the focus in the new window when the panel came.
+- While a panel is hidden, its dialog blocks nothing, and Escape does not close it. It is modal
+  again when the panel is shown.
+- If the dialog closed while it was hidden, the focus returns when the panel is shown, unless
+  something else got the focus in between.
+- A panel with the focus can come into a window behind an open dialog. The dialog has the focus
+  first, and gives it to the panel when it closes.
+
+| Not chosen | Why |
+| --- | --- |
+| The dialog stays in the old window | Its content belongs to the panel, whose place would be empty |
+| A panel with an open dialog cannot move | Closing a window has to work, and code can move panels |
+| The order of opening decides over all windows | A dialog could be below the one that contains its panel |
+
 **Stored layouts.** `Layout` is plain data with the names of panels. `Dock::set_layout` leaves out
 names that do not exist, ends splits with an empty side, and removes the panels from other areas.
 The prototype has no file format.
@@ -118,16 +140,16 @@ of instructions with a stand-in for text, and contain 6.5 for the counter itself
 
 | Step | Instructions |
 | --- | --- |
-| Switch between tabs, 40 labels each | 88 |
-| Switch between tabs, 400 labels each | 519 |
-| Move 40 labels to other tabs of the window | 254 |
-| Move 400 labels to other tabs of the window | 1098 |
-| Move 400 labels to another window, both frames | 1133 |
-| For comparison: open, draw and close a window with 400 labels | 2113 |
-| One splitter step with ten panels of 40 labels | 942 |
+| Switch between tabs, 40 labels each | 89 |
+| Switch between tabs, 400 labels each | 527 |
+| Move 40 labels to other tabs of the window | 256 |
+| Move 400 labels to other tabs of the window | 1113 |
+| Move 400 labels to another window, both frames | 1146 |
+| For comparison: open, draw and close a window with 400 labels | 1943 |
+| One splitter step with ten panels of 40 labels | 951 |
 | Change one label in a hidden tab | 10.0 |
-| Change one value that nothing follows | 10.1 |
-| Change one label that is visible | 14.4 |
+| Change one value that nothing follows | 10.0 |
+| Change one label that is visible | 14.3 |
 
 - In the moves, the panel gets another size, so its rows are laid out. With the same size, only
   what is around it is laid out.
@@ -150,7 +172,10 @@ ranges and movables.
 - A follower names a queue and not a window. The queue belongs to a window or to a movable.
 - What a window keeps for each element has to be given back in `leave_window` and made in
   `enter_window`. This holds for spaces and references, and later for nodes of accessibility.
-- Derived values run even if only hidden panels read them, and they ask for a frame.
+- Derived values run even if only hidden panels read them, and they ask for a frame. That a popup
+  or a dialog is open is such a value.
+- `Popup::before` and the list of popups can name elements of other windows. `has_popup` and
+  `is_here` ask for this one. A new kind of element in the layer has to be in `Tree::around`.
 - It has to be decided whether a reaction to a change runs while its panel is hidden. The rule for
   bindings would let it wait. Work that must not wait belongs to the entity.
 
