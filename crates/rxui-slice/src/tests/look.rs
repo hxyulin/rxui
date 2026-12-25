@@ -1,9 +1,9 @@
 //! Themes and densities.
 use super::{Test, layout::Random, logged};
 use crate::{
-    ColorScheme, Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, PointerButton,
+    Color, ColorScheme, Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, PointerButton,
     ScrollBars, Selection, Shadow, Size, SystemState, TestUi, TextRole, Theme, ThemeMode, Themes,
-    Ui, Value, View, WindowOptions, scene::Color, settings, theme, tree::Kind,
+    Ui, Value, View, WindowOptions, settings, theme, tree::Kind,
 };
 use std::cell::Cell;
 
@@ -12,10 +12,10 @@ fn themes() -> Themes {
     let light = Theme::light()
         .with_size(theme::BODY, 15.)
         .with_size(theme::ROW_HEIGHT, 31.)
-        .own_colors([Color::hex(0x112233)]);
+        .with_own_colors([Color::hex(0x112233)]);
     Themes {
         light,
-        dark: Theme::dark().own_colors([theme::ACCENT]),
+        dark: Theme::dark().with_own_colors([theme::ACCENT]),
         ..Themes::default()
     }
 }
@@ -228,10 +228,9 @@ fn a_window_can_have_colors_of_its_own() {
         Theme::light().color(theme::BACKGROUND)
     );
     assert!(t.screen.text().contains("light"));
-    t.window.set_colors([1., 0., 0., 1.], &[[0., 1., 0., 1.]]);
+    t.window.set_background(Color::rgb(255, 0, 0));
     t.frame();
     assert_eq!(t.window.scene().background, [1., 0., 0., 1.]);
-    assert_eq!(t.screen.colors[0], [0., 1., 0., 1.]);
     t.window.set_theme(None);
     t.frame();
     assert!(t.screen.text().contains("dark"));
@@ -518,6 +517,6 @@ fn a_window_follows_the_system_until_the_application_chooses() {
         cx.open_window(options, &other);
     });
     let id = *t.windows().last().unwrap();
-    t.select(id);
+    t.switch_to(id);
     assert_eq!(background(&mut t), of(Theme::dark()));
 }

@@ -19,9 +19,8 @@ fn main() {
 mod linux {
     use rxui_slice::{
         App, Entity, Ui, View, WindowOptions,
-        host::{
-            Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, Refusal, Report, video,
-        },
+        embed::Report,
+        video::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Picture, VideoError, stream},
     };
     use std::{cell::Cell, os::fd::AsFd as _, rc::Rc, time::Duration};
 
@@ -34,7 +33,7 @@ mod linux {
 
     pub fn a_refusal_says_why_and_a_copy_still_works() {
         let mut host = App::new("org.example.test").host().unwrap();
-        let (stream, writer) = video();
+        let (stream, writer) = stream();
         let formats = writer.formats().to_vec();
         let known = *(formats.iter())
             .find(|f| f.format == DmabufFormat::NV12)
@@ -63,20 +62,20 @@ mod linux {
             ..known
         };
         assert!(!formats.contains(&unknown));
-        assert_eq!(import(unknown, [64, 64], None), Err(Refusal::Format));
-        assert_eq!(import(known, [63, 64], None), Err(Refusal::Invalid));
+        assert_eq!(import(unknown, [64, 64], None), Err(VideoError::Format));
+        assert_eq!(import(known, [63, 64], None), Err(VideoError::Invalid));
         let strange = Colors {
             matrix: Matrix::Bt2020,
             is_full_range: true,
         };
         let colors = import(known, [64, 64], Some(strange));
         assert!(
-            matches!(colors, Err(Refusal::Colors | Refusal::Memory)),
+            matches!(colors, Err(VideoError::Colors | VideoError::Memory)),
             "{colors:?}"
         );
         // The compositor answers, and the connection goes on.
         for _ in 0..3 {
-            assert_eq!(import(known, [64, 64], None), Err(Refusal::Memory));
+            assert_eq!(import(known, [64, 64], None), Err(VideoError::Memory));
         }
         // A stream of a window without layers would say `NoPlace`.
         let options = WindowOptions::new("Video").video(stream);

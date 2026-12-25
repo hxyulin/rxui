@@ -5,9 +5,12 @@
 //! those that the window needs for each row, without the data of the application.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
 use rxui_slice::{
-    Entity, LazyList, ListValue, RowHeight, RowSource, RowUi, Ui, View, Window,
-    scene::{GlyphUpload, Kind},
-    text::{Fit, FontStyle, Glyph, TextEngine},
+    Entity, LazyList, ListValue, RowHeight, RowSource, RowUi, Ui, View,
+    embed::Window,
+    render::{
+        scene::{GlyphUpload, Kind},
+        text::{Fit, FontStyle, Glyph, TextEngine},
+    },
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},

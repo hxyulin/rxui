@@ -3,19 +3,23 @@ mod bars;
 
 use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
 use rxui_slice::{
-    Align, Entity, Key, ListValue, Selection, Ui, Value, View, Window,
-    cpu::{Cpu, CpuScene, CpuTarget, Format},
-    engine::Engine,
-    scene::{Backend, Color, Frame, VideoId},
-    text::TextEngine,
+    Align, Color, Entity, Key, ListValue, Selection, Theme, Ui, Value, View,
+    embed::Window,
+    render::{
+        cpu::{Cpu, CpuScene, CpuTarget, Format},
+        engine::Engine,
+        scene::{Backend, Frame},
+        text::TextEngine,
+    },
+    video::VideoId,
 };
 use std::time::Duration;
 
 const SIZE: [f32; 2] = [360., 300.];
-const COLORS: [[f32; 4]; 3] = [
-    [0.92, 0.94, 0.96, 1.],
-    [0.16, 0.2, 0.26, 1.],
-    [0.25, 0.55, 0.95, 1.],
+const COLORS: [Color; 3] = [
+    Color::rgb(235, 240, 245),
+    Color::rgb(41, 51, 66),
+    Color::rgb(64, 140, 242),
 ];
 
 struct Panel {
@@ -121,7 +125,12 @@ fn engine() -> Engine {
 }
 fn window(view: &Entity<Panel>, scale: f32) -> Window {
     let mut window = Window::new(view, SIZE, scale);
-    window.set_colors([0.07, 0.09, 0.12, 1.], &COLORS);
+    let colors = COLORS.into_iter().enumerate();
+    let theme = colors.fold(Theme::dark(), |theme, (i, color)| {
+        theme.with_color(Color::theme(i as u32), color)
+    });
+    window.set_theme(theme);
+    window.set_background(Color::rgb(18, 23, 31));
     window
 }
 fn below(state: &mut u32, n: u32) -> u32 {
@@ -339,8 +348,8 @@ mod shared {
     use super::*;
     use crate::{CpuPicture, Offscreen};
     #[cfg(target_os = "macos")]
-    use rxui_slice::metal::OffscreenTexture;
-    use rxui_slice::text::{Fit, FontStyle};
+    use rxui_slice::render::metal::OffscreenTexture;
+    use rxui_slice::render::text::{Fit, FontStyle};
 
     struct Shown<T: Offscreen> {
         window: Window,

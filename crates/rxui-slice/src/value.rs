@@ -279,6 +279,18 @@ pub struct Derived<T> {
     value: Value<T>,
     slot: Rc<DeriveSlot>,
 }
+#[cfg(debug_assertions)]
+impl<T> Value<T> {
+    pub(crate) fn changes(&self) -> u32 {
+        self.0.follow.changes()
+    }
+}
+#[cfg(debug_assertions)]
+impl<T> Derived<T> {
+    pub(crate) fn changes(&self) -> u32 {
+        self.value.changes()
+    }
+}
 impl<T> Clone for Derived<T> {
     fn clone(&self) -> Self {
         Self {

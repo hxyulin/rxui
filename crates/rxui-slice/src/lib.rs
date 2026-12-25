@@ -1,12 +1,14 @@
 //! A trial of the 0.3 design, from state to pixels. See `docs/design-0.3.md`.
 //!
-//! The core (state, elements, layout) writes a [`scene::Frame`] and asks a [`text::TextEngine`]
-//! for glyphs. A [`scene::Backend`] draws the frame and knows nothing about elements. These two
-//! modules are the only connection between both sides.
+//! The content of a window is a [`View`], which creates its elements once in [`View::build`].
+//! After that, a [`Value`] updates the properties that follow it.
 //!
-//! A [`Window`] holds the elements of one window. Its content is a [`View`], which creates its
-//! elements once in [`View::build`]. After that, a [`Value`] updates the properties that follow
-//! it.
+//! `use rxui_slice::*` brings all names that an application needs. The other modules are for
+//! special programs:
+//!
+//! - [`theme`] has the names of colors and sizes, and [`video`] has streams of pictures.
+//! - [`embed`] shows a view in a program with windows of its own.
+//! - [`render`] has the fonts and the backends, for `embed` and for backends of your own.
 #![cfg_attr(
     test,
     allow(
@@ -29,13 +31,13 @@ mod choose;
 mod clipboard;
 mod close;
 mod commands;
-pub mod cpu;
+mod cpu;
 mod dialog;
 mod drag;
 mod each;
 mod edit;
 pub mod embed;
-pub mod engine;
+mod engine;
 mod entity;
 mod files;
 mod focus;
@@ -43,7 +45,7 @@ mod follow;
 mod heights;
 mod history;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
-pub mod host;
+mod host;
 mod hover;
 mod icon;
 mod input;
@@ -57,7 +59,7 @@ mod list;
 )]
 mod menu;
 #[cfg(target_os = "macos")]
-pub mod metal;
+mod metal;
 mod movable;
 mod native;
 mod notify;
@@ -67,9 +69,10 @@ mod popup;
 mod react;
 mod record;
 mod refs;
+pub mod render;
 mod rich;
 mod rows;
-pub mod scene;
+mod scene;
 mod scroll;
 mod seal;
 mod select;
@@ -85,19 +88,20 @@ mod tasks;
 mod test_ui;
 #[cfg(test)]
 mod tests;
-pub mod text;
+mod text;
 pub mod theme;
 mod timer;
 mod tooltip;
 mod tree;
 mod valid;
 mod value;
+pub mod video;
 mod view;
 #[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
 #[path = "host/web/mod.rs"]
 pub mod web;
 #[cfg(feature = "wgpu")]
-pub mod webgpu;
+mod webgpu;
 mod wheel;
 mod window;
 mod windows;
@@ -111,7 +115,6 @@ pub use canvas::{Canvas, Plot, Stroke, TextStyle, Transform};
 pub use close::CloseRequest;
 pub use commands::Command;
 pub use drag::{DragEvent, Files};
-pub use edit::Clipboard;
 pub use entity::{Cx, Entity, Listener, Setup, WeakEntity};
 pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
@@ -128,9 +131,9 @@ pub use popup::Side;
 pub use react::Reaction;
 pub use record::{Background, Content, Prop, Text, Warning};
 pub use refs::ElementRef;
-pub use rich::{Span, Styled};
-pub use scene::Color;
+pub use rich::Styled;
 pub use rows::{AnyList, LazyList, RowSource};
+pub use scene::Color;
 pub use scroll::{ScrollAxes, ScrollBars, ScrollHandle};
 pub use selection::{AnySelection, MultiSelection, Selection};
 pub use send::{SendError, Sender};
@@ -139,12 +142,15 @@ pub use settings::{ColorScheme, SystemSettings, SystemState};
 pub use source::{DialogState, OpenState};
 pub use style::{Align, Gradient, Justify, Shadow, Size, TextRole};
 pub use tasks::{TaskError, TaskResult};
-pub use test_ui::{Find, FixedText, TestElement, TestPicture, TestUi, Wishes};
+pub use test_ui::{Find, TestElement, TestPicture, TestUi, Wishes};
 pub use text::FontFamily;
 pub use theme::{Density, Theme, ThemeMode, ThemeSeed, Themes};
 pub use timer::Task;
 pub use value::{Derived, Source, Sources, Value, Writer, derive};
 pub use view::{AnyUi, Control, Element, RowUi, Ui, View, kinds};
-pub use window::{FrameCounts, Window};
-pub use windows::{WindowId, Windows};
+pub use windows::WindowId;
 pub use words::Out;
+
+// What only hosts and tests of RXUI name is in `embed` for others.
+pub(crate) use window::{FrameCounts, Window};
+pub(crate) use windows::Windows;

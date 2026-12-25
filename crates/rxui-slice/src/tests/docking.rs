@@ -659,7 +659,7 @@ fn the_user_drags_tabs_to_other_places_and_windows() {
     let mut t = TestUi::of(&areas[0], [600., 400.]);
     let first = t.current();
     let second = t.open(&areas[1], [300., 200.]);
-    t.select(first);
+    t.switch_to(first);
     take(&log);
     let tab = |name: &str| Find::from((Role::Button, name));
     let show = |area: usize| dock.layout(area).panels().join(" ");
@@ -712,11 +712,11 @@ fn the_user_drags_tabs_to_other_places_and_windows() {
     assert!(drop(&mut t, "D", (second, [150., 100.])));
     assert_eq!((show(0), show(1)), ("c b a e f".into(), "d".into()));
     // And back, onto the bottom of a panel.
-    t.select(second);
+    t.switch_to(second);
     let bottom = (first, [80., 390.]);
     assert!(drop(&mut t, "D", bottom));
     assert_eq!((show(0), show(1)), ("c d b a e f".into(), String::new()));
-    t.select(first);
+    t.switch_to(first);
     assert!(!t.window().needs_frame());
     let all = take(&log);
     assert!(!all.contains("end d"), "the panel kept its state: {all}");

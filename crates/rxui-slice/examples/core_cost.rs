@@ -6,9 +6,12 @@
 //! not included.
 #![allow(unsafe_code, reason = "counts instructions and memory of this program")]
 use rxui_slice::{
-    Entity, FrameCounts, ListValue, Ui, Value, View, Window,
-    scene::{GlyphUpload, Kind},
-    text::{Fit, FontStyle, Glyph, TextEngine},
+    Entity, ListValue, Ui, Value, View,
+    embed::{FrameCounts, Window},
+    render::{
+        scene::{GlyphUpload, Kind},
+        text::{Fit, FontStyle, Glyph, TextEngine},
+    },
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},

@@ -6,7 +6,10 @@ use super::super::{
 use crate::{
     Entity, Rendering, Ui, View, Window,
     engine::Engine,
-    host::{Canvas, Picture, Refusal, Renderer, VideoStream, VideoWriter},
+    host::{
+        Renderer, VideoError, WindowCanvas,
+        video::{Picture, VideoStream, VideoWriter},
+    },
     scene::VideoId,
 };
 use std::{
@@ -63,7 +66,7 @@ fn import(
     memory: &card::Memory,
     modifier: u64,
     colors: Colors,
-) -> Result<crate::host::VideoBuffer, Refusal> {
+) -> Result<crate::host::VideoBuffer, VideoError> {
     writer.import(&Dmabuf {
         size: SIZE,
         format: DmabufFormat {
@@ -79,7 +82,7 @@ fn import(
     })
 }
 /// Draws a frame and returns its pixels, or `None` if nothing changed.
-fn draw(renderer: &mut Renderer, (canvas, window): &mut (Canvas, Window)) -> Option<Vec<u8>> {
+fn draw(renderer: &mut Renderer, (canvas, window): &mut (WindowCanvas, Window)) -> Option<Vec<u8>> {
     let gpu = renderer.gpu().unwrap();
     let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
     let size = wgpu::Extent3d {
@@ -134,7 +137,7 @@ fn wgpu_draws_the_memory_of_a_card() {
     println!("{:?}", importer.formats());
     let (stream, writer) = VideoStream::for_content(VideoId(1), Importer::Gpu(importer), || ());
     let window = Window::new(&Entity::new(Empty), SIZE.map(|v| v as f32), 1.);
-    let mut shown = (Canvas::new(Some(Rc::new(stream))), window);
+    let mut shown = (WindowCanvas::new(Some(Rc::new(stream))), window);
     writer.send(picture());
     let right = draw(&mut renderer, &mut shown).unwrap();
     let returned = Arc::new(AtomicU32::new(0));
@@ -147,7 +150,10 @@ fn wgpu_draws_the_memory_of_a_card() {
         }
         let Ok(memory) = memory(&path) else { continue };
         let refused = import(&writer, &memory, 0x7f00_0000_0000_0001, Colors::BT709);
-        assert!(matches!(refused, Err(Refusal::Format | Refusal::NoPlace)));
+        assert!(matches!(
+            refused,
+            Err(VideoError::Format | VideoError::NoPlace)
+        ));
         let buffer = match import(&writer, &memory, 0, Colors::BT709) {
             Ok(buffer) => buffer,
             Err(refusal) => {
@@ -160,7 +166,7 @@ fn wgpu_draws_the_memory_of_a_card() {
             is_full_range: false,
         };
         let refused = import(&writer, &memory, 0, strange);
-        assert_eq!(refused.unwrap_err(), Refusal::Colors);
+        assert_eq!(refused.unwrap_err(), VideoError::Colors);
         let before = count();
         for index in 0..5 {
             writer.show(&buffer, Counted(returned.clone())).unwrap();

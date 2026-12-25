@@ -26,7 +26,7 @@ fn main() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use canvas::{Chart, Charts, Hud};
-    use rxui_slice::{Entity, View, Window};
+    use rxui_slice::{Entity, View, embed::Window};
 
     const WARM: usize = 40;
     const SAMPLES: usize = 2000;

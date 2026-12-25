@@ -304,14 +304,14 @@ impl Pose {
         translate: [0.; 2],
     };
     /// At another place, by a distance in logical pixels. Alone, this does not fade.
-    pub const fn moved(by: [f32; 2]) -> Self {
+    pub const fn offset(by: [f32; 2]) -> Self {
         Self {
             opacity: 1.,
             translate: by,
         }
     }
-    /// Also moves by a distance, as in `Pose::FADED.and_moved([0., 8.])`.
-    pub const fn and_moved(self, by: [f32; 2]) -> Self {
+    /// The same at another place, as in `Pose::FADED.with_offset([0., 8.])`.
+    pub const fn with_offset(self, by: [f32; 2]) -> Self {
         Self {
             translate: by,
             ..self

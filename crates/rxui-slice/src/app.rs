@@ -4,7 +4,7 @@
 //! the current listener: a host, or [`TestUi`](crate::TestUi). So a request cannot meet a window
 //! that is in use.
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
-use crate::host::VideoStream;
+use crate::video::VideoStream;
 use crate::{
     close,
     entity::{Cx, Entity},
@@ -12,6 +12,7 @@ use crate::{
     follow,
     native::{self, Place, Shared, WindowHandle},
     record::{Fill, Text, TextSource},
+    scene::Color,
     theme::Theme,
     value::{Derived, derive},
     view::{View, build},
@@ -83,9 +84,8 @@ pub struct WindowOptions {
         allow(dead_code, reason = "only windows of a system have a place")
     )]
     pub(crate) saved_as: Option<String>,
-    pub(crate) background: Option<[f32; 4]>,
+    pub(crate) background: Option<Color>,
     pub(crate) theme: Option<Theme>,
-    pub(crate) colors: Vec<[f32; 4]>,
     #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
     pub(crate) video: Option<Rc<VideoStream>>,
 }
@@ -105,7 +105,6 @@ impl WindowOptions {
             saved_as: None,
             background: None,
             theme: None,
-            colors: Vec::new(),
             #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
             video: None,
         }
@@ -165,15 +164,10 @@ impl WindowOptions {
         self.theme = Some(theme);
         self
     }
-    /// The straight sRGB color behind everything. By default, it is
+    /// The color behind everything. By default, it is
     /// [`theme::BACKGROUND`](crate::theme::BACKGROUND).
-    pub fn background(mut self, color: [f32; 4]) -> Self {
+    pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
-        self
-    }
-    /// Replaces the first colors of the theme, as straight sRGB.
-    pub fn colors(mut self, colors: impl Into<Vec<[f32; 4]>>) -> Self {
-        self.colors = colors.into();
         self
     }
     /// A video that fills the window below the elements.
@@ -215,7 +209,7 @@ impl Opening {
         let opened = windows.open_with(parts, self.content.clone(), size, scale);
         let window = windows.get(opened).expect("it opened now");
         window.set_theme(self.options.theme.clone());
-        window.set_colors(self.options.background, &self.options.colors);
+        window.set_background(self.options.background);
         if let Title::Live(title) = &self.options.title {
             window.title = Some(follow_title(title, &self.shared));
         }
@@ -440,7 +434,7 @@ impl<V: 'static> Cx<'_, V> {
     /// }
     /// let mut t = TestUi::new(Main, [400., 300.]);
     /// t.click("Log");
-    /// t.select(t.windows()[1]);
+    /// t.switch_to(t.windows()[1]);
     /// assert!(t.has("Nothing happened"));
     /// assert_eq!(t.wishes().title, "Log");
     /// ```

@@ -1,6 +1,6 @@
 //! A screen like that of one large dashboard application: navigation, tools, cards, charts, a
 //! table with states, tabs, and content above other content.
-use rxui_slice::{Align, Justify, ListValue, Role, Selection, Ui, Value, View, scene::Color};
+use rxui_slice::{Align, Color, Justify, ListValue, Role, Selection, Ui, Value, View};
 
 const BACK: Color = Color::rgba(16, 18, 23, 255);
 const CARD: Color = Color::rgba(27, 30, 38, 255);

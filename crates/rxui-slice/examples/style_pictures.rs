@@ -15,7 +15,7 @@ mod style_page;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use rxui_slice::{Density, Theme, engine::Engine};
+    use rxui_slice::{Density, Theme, render::engine::Engine};
     use std::path::PathBuf;
 
     let folder = PathBuf::from(
@@ -46,12 +46,15 @@ fn main() {
 mod draw {
     use super::{states_page::States, style_page::Page};
     use rxui_slice::{
-        Density, Entity, Key, PointerButton, Theme, View, Window,
-        cpu::{Cpu, CpuScene, CpuTarget, Format},
-        engine::Engine,
-        metal::{Metal, MetalScene, OffscreenTexture},
-        scene::{Backend, Frame, GlyphUpload},
-        text::TextEngine,
+        Density, Entity, Key, PointerButton, Theme, View,
+        embed::Window,
+        render::{
+            cpu::{Cpu, CpuScene, CpuTarget, Format},
+            engine::Engine,
+            metal::{Metal, MetalScene, OffscreenTexture},
+            scene::{Backend, Frame, GlyphUpload},
+            text::TextEngine,
+        },
     };
     use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 
@@ -178,7 +181,7 @@ mod draw {
 #[cfg(target_os = "macos")]
 mod contrast {
     use super::{draw, style_page::picture};
-    use rxui_slice::{Canvas, Shadow, Ui, View, engine::Engine, scene::Color, theme};
+    use rxui_slice::{Canvas, Color, Shadow, Ui, View, render::engine::Engine, theme};
 
     const SIZE: [f32; 2] = [340., 60.];
     #[derive(Clone, Copy)]

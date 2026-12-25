@@ -12,16 +12,17 @@ use rxui_draw::{
     TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
 };
 #[cfg(target_os = "macos")]
-use rxui_slice::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
+use rxui_slice::render::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
 use rxui_slice::{
-    cpu::{Cpu, CpuError, CpuScene, CpuTarget, Format},
-    engine::Engine,
-    scene::{
-        Backend, Color, Counts, Draw, Frame, GlyphUpload, Instance, Kind, Nv12, Space, VideoId,
-        Write,
+    Color,
+    render::{
+        cpu::{Cpu, CpuError, CpuScene, CpuTarget, Format},
+        engine::Engine,
+        scene::{Backend, Counts, Draw, Frame, GlyphUpload, Instance, Kind, Nv12, Space, Write},
+        text::{Fit, FontStyle, Glyph, TextEngine},
+        webgpu::{WebGpu, WebGpuError, WebGpuScene},
     },
-    text::{Fit, FontStyle, Glyph, TextEngine},
-    webgpu::{WebGpu, WebGpuError, WebGpuScene},
+    video::VideoId,
 };
 
 #[path = "metal_webgpu_canvas/mod.rs"]
@@ -882,7 +883,7 @@ fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
     // Each picture belongs to another window of the same backend.
     for (step, (texture, window)) in textures.iter().zip(&mut scenes).enumerate() {
         let glyphs = [GlyphUpload {
-            texture: rxui_slice::scene::GlyphTexture::Mask,
+            texture: rxui_slice::render::scene::GlyphTexture::Mask,
             rect: [0, 0, 16, 16],
             pixels: vec![[0, 2, 3][step]; 256],
         }];

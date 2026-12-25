@@ -174,7 +174,7 @@ fn all_parts_work_in_a_dialog_and_in_content_that_moves() {
             });
         }
         t.settle();
-        t.select([one, two][at]);
+        t.switch_to([one, two][at]);
         // An entrance can run.
         t.advance(Duration::from_secs(3));
         use_all(t, &parts);

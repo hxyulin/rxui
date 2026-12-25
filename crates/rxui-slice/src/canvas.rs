@@ -206,7 +206,7 @@ impl Plot {
     ///
     /// With the CPU backend, a line that moves has to be drawn again as a whole, and a sample
     /// that is added changes only a few columns of pixels. So this saves most of the work.
-    pub fn jump(self, samples: u32) -> Self {
+    pub fn scroll_step(self, samples: u32) -> Self {
         let jump = samples.max(1);
         Self { jump, ..self }
     }
@@ -242,7 +242,7 @@ impl Plot {
         let (origin, known) = (series.origin(), series.known());
         let jump = u64::from(self.jump);
         // Places without a sample at the left.
-        let missing = series.size() as u64 - (known.end - known.start);
+        let missing = series.capacity() as u64 - (known.end - known.start);
         if self.from_right && missing > 0 {
             return origin as f64 - (missing / jump * jump) as f64;
         }
@@ -272,7 +272,7 @@ impl Plot {
                 let step = f64::from(w) / (samples.end - samples.start);
                 ((samples.start.floor() - samples.start) * step, step)
             }
-            None => (0., f64::from(w) / (series.size() - 1) as f64),
+            None => (0., f64::from(w) / (series.capacity() - 1) as f64),
         };
         [left as f32, step as f32, high, h / (high - low)]
     }

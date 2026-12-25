@@ -11,8 +11,8 @@
 //! `--backend cpu|gpu` selects what draws. With `--listen`, each line of the standard input is a
 //! command, and the answer is the state of the application. A script can play the user that way.
 use rxui_slice::{
-    CloseRequest, ColorScheme, Command, Cx, Entity, FileDialog, Key, Listener, Menu, MenuBar,
-    MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions, scene::Color,
+    CloseRequest, Color, ColorScheme, Command, Cx, Entity, FileDialog, Key, Listener, Menu,
+    MenuBar, MenuItem, Movable, Ui, Value, View, WindowHandle, WindowOptions,
 };
 use std::fmt::Write;
 
@@ -260,7 +260,7 @@ fn set_menus(cx: &mut Cx<'_, Document>) {
         .item(item("Open…", 'o', Document::open))
         .item(item("Save", 's', Document::save))
         .item(item("Tear off", 't', Document::tear_off));
-    let bar = MenuBar::usual().menu(file);
+    let bar = MenuBar::standard().menu(file);
     cx.set_menus(bar);
 }
 
@@ -270,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if backend::has("--listen") {
         let mut first = [true; 8];
         host.on_report(move |report| {
-            if let rxui_slice::host::Report::Frame { window, .. } = report
+            if let rxui_slice::embed::Report::Frame { window, .. } = report
                 && let Some(is_first) = first.get_mut(window)
                 && std::mem::take(is_first)
             {

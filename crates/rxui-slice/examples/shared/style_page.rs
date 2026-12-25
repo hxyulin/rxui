@@ -1,7 +1,6 @@
 //! One page with everything that `docs/design-0.3-style.md` describes.
 use rxui_slice::{
-    Align, Canvas, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, scene::Color,
-    theme,
+    Align, Canvas, Color, Entity, Gradient, Icon, Out, Shadow, TextRole, Ui, Value, View, theme,
 };
 use std::fmt::{self, Write};
 

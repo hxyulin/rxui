@@ -5,7 +5,7 @@ use crate::metal::OffscreenTexture;
 use crate::{
     Entity, Ui, Value, View,
     cpu::{CpuTarget, Format},
-    host::Picture,
+    host::video::Picture,
 };
 
 /// Shows one stream, or none.
@@ -33,7 +33,7 @@ fn a_video_ends_with_its_stream(graphics: Rendering) {
     let shown = [(); 2].map(|()| Value::new(None));
     let mut windows = shown.each_ref().map(|shown| {
         let view = Entity::new(Camera(shown.clone()));
-        (Window::new(&view, [64., 32.], 1.), Canvas::default())
+        (Window::new(&view, [64., 32.], 1.), WindowCanvas::default())
     });
     let mut draw = |renderer: &mut Renderer, at: usize| {
         let (window, canvas) = &mut windows[at];

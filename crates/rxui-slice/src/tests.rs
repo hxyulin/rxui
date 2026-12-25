@@ -41,6 +41,7 @@ mod layout;
 mod library;
 mod lists;
 mod look;
+mod names;
 mod page;
 mod places;
 mod popups;
@@ -59,6 +60,8 @@ mod traps;
 mod undo;
 mod updates;
 mod variants;
+#[cfg(debug_assertions)]
+mod warnings;
 
 /// Keeps what a backend keeps, and checks each frame.
 #[derive(Default)]

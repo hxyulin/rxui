@@ -1,7 +1,7 @@
 //! A line chart and a HUD that are drawn with `ui.canvas`.
 #![allow(dead_code, reason = "not every user needs all of it")]
 use rxui_slice::{
-    Align, Canvas, Plot, Series, Stroke, TextStyle, Transform, Ui, Value, View, scene::Color,
+    Align, Canvas, Color, Plot, Series, Stroke, TextStyle, Transform, Ui, Value, View,
 };
 use std::f32::consts::PI;
 
@@ -60,7 +60,7 @@ impl Chart {
             let style = TextStyle::new(11., TEXT).align(Align::Center, Align::Start);
             c.text([x, from[1] + 6.], i * 250, style);
         }
-        let plot = Plot::new(area, 0. ..high).jump(self.jump);
+        let plot = Plot::new(area, 0. ..high).scroll_step(self.jump);
         for (line, color) in self.lines.iter().zip(LINES) {
             c.series(line, &plot, Stroke::new(1.5, color));
         }

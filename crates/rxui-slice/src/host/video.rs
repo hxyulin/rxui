@@ -4,9 +4,9 @@
 //! a layer, the thread of the writer copies it into a surface, and the UI thread only shows that. A
 //! picture in the memory of a decoder needs no copy, see `hardware.rs`.
 use super::{
-    hardware::{Image, Lent, Refusal, VideoBuffer},
+    hardware::{Image, Lent, VideoBuffer, VideoError},
     now,
-    system::{Importer, Source, Surface},
+    system::{HardwarePicture, Importer, Surface},
 };
 use crate::{
     cpu::Area,
@@ -149,10 +149,10 @@ impl VideoWriter {
     ///
     /// # Errors
     ///
-    /// Fails if the picture cannot be shown as it is. The [`Refusal`] says why. It is the same
+    /// Fails if the picture cannot be shown as it is. The [`VideoError`] says why. It is the same
     /// for all buffers with the same description from the same decoder.
-    pub fn import(&self, source: Source<'_>) -> Result<VideoBuffer, Refusal> {
-        let importer = self.0.importer.as_ref().ok_or(Refusal::NoPlace)?;
+    pub fn import(&self, source: HardwarePicture<'_>) -> Result<VideoBuffer, VideoError> {
+        let importer = self.0.importer.as_ref().ok_or(VideoError::NoPlace)?;
         let buffer = importer.import(source)?;
         Ok(VideoBuffer(Arc::new(buffer)))
     }
@@ -176,7 +176,7 @@ impl VideoWriter {
     /// # Errors
     ///
     /// If a decoder fence fails or times out, drops `keep` and leaves the previous picture queued.
-    pub fn show(&self, buffer: &VideoBuffer, keep: impl Send + 'static) -> Result<(), Refusal> {
+    pub fn show(&self, buffer: &VideoBuffer, keep: impl Send + 'static) -> Result<(), VideoError> {
         #[cfg(target_os = "linux")]
         buffer.0.wait_until_written()?;
         let lent = Arc::new(Lent::new(buffer, keep));
@@ -448,7 +448,7 @@ thread_local! {
         RefCell::new(Studio { maker: None, count: 0, new: Vec::new() })
     };
 }
-/// Lets [`video`] make streams for a host, until the next call.
+/// Lets [`stream`] make streams for a host, until the next call.
 pub(super) fn set_maker(maker: Maker, wake: impl Fn() -> Wake + 'static) {
     STUDIO.with_borrow_mut(|studio| studio.maker = Some((maker, Box::new(wake))));
 }
@@ -466,7 +466,7 @@ pub(super) fn take_new(all: &mut Vec<Weak<VideoStream>>) {
 ///
 /// This works at any time on the UI thread, once [`App::run`](super::App::run) or
 /// [`App::host`](super::App::host) has started. In a test without a host, the stream shows nothing.
-pub fn video() -> (Rc<VideoStream>, VideoWriter) {
+pub fn stream() -> (Rc<VideoStream>, VideoWriter) {
     STUDIO.with_borrow_mut(|studio| {
         studio.count += 1;
         let id = VideoId(studio.count);

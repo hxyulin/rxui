@@ -2,8 +2,8 @@
 //! the public interface, and the page about controls explains them.
 #![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
-    Align, Binding, Content, Control, Cursor, ElementRef, Key, KeyEvent, Listener, Role, Task, Ui,
-    Value, scene::Color,
+    Align, Binding, Color, Content, Control, Cursor, ElementRef, Key, KeyEvent, Listener, Role,
+    Task, Ui, Value,
 };
 use std::time::Duration;
 

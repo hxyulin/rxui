@@ -542,6 +542,7 @@ impl<V: 'static, K: Placed> Element<'_, Ui<'_, V>, K> {
 pub(crate) enum RowFact<V, T> {
     Text(RowText<V, T>, Fact),
     Bool(RowGet<V, T, bool>, fn(bool) -> Fact),
+    Checked(RowGet<V, T, Checked>),
     Number(RowGet<V, T, f32>),
 }
 impl<V, T> RowFact<V, T> {
@@ -552,6 +553,7 @@ impl<V, T> RowFact<V, T> {
                 *fact
             }
             Self::Bool(f, make) => make(f(view, row)),
+            Self::Checked(f) => Fact::Checked(f(view, row)),
             Self::Number(f) => Fact::Number(f64::from(f(view, row))),
         }
     }
@@ -583,6 +585,17 @@ macro_rules! bindings {
                     Fact::$fact
                 })))
             })*
+            /// See [`Self::accessibility_checked`]. The function gives a `bool` or a [`Checked`].
+            #[track_caller]
+            pub fn bind_accessibility_checked<C: Into<Checked>>(
+                self,
+                f: impl Fn(&V) -> C + 'static,
+            ) -> Self {
+                let entity = self.view().clone();
+                self.fact(FactRun::Shared(Rc::new(move |_| {
+                    Fact::Checked(entity.peek(&f).into())
+                })))
+            }
             /// See [`Self::accessibility_number`].
             #[track_caller]
             pub fn bind_accessibility_number(
@@ -621,6 +634,14 @@ macro_rules! bindings {
                 self.access().note(Fact::$fact);
                 self.row_fact(RowFact::Text(Box::new(f), Fact::$fact))
             })*
+            /// See [`Self::accessibility_checked`]. The function gives a `bool` or a [`Checked`].
+            #[track_caller]
+            pub fn bind_accessibility_checked<C: Into<Checked>>(
+                self,
+                f: impl Fn(&V, &Row<T>) -> C + 'static,
+            ) -> Self {
+                self.row_fact(RowFact::Checked(Box::new(move |view, row| f(view, row).into())))
+            }
             /// See [`Self::accessibility_number`].
             #[track_caller]
             pub fn bind_accessibility_number(
@@ -637,7 +658,6 @@ macro_rules! bindings {
 }
 bindings! {
     /// See [`Self::accessibility_checked`].
-    bind_accessibility_checked |on| Fact::Checked(on.into());
     /// See [`Self::accessibility_selected`]. A list whose rows have this is a list box.
     bind_accessibility_selected Fact::Selected, is_selectable;
     /// See [`Self::accessibility_active`]. A list whose rows have this is a list box.

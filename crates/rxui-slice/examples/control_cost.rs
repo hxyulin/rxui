@@ -10,8 +10,8 @@ mod usage;
 
 use forms::{SplitPosition, checkbox, select, split_row};
 use rxui_slice::{
-    Align, Entity, FixedText, ListValue, PointerButton, RowUi, Ui, Value, View, Window,
-    scene::Color,
+    Align, Color, Entity, ListValue, PointerButton, RowUi, Ui, Value, View, embed::Window,
+    render::text::FixedText,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},

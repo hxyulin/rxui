@@ -4,7 +4,7 @@ use super::{
     layout::Random,
 };
 use crate::{
-    Clipboard, ElementRef, Entity, Key, KeyEvent, Modifiers, PointerButton, Ui, Value, View,
+    ElementRef, Entity, Key, KeyEvent, Modifiers, PointerButton, Ui, Value, View, edit::Clipboard,
     scene::Color, tree::Kind,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};

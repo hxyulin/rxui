@@ -41,9 +41,13 @@ mod measure {
         usage::{self, COUNTED, engine, instructions},
     };
     use rxui_slice::{
-        engine::Engine,
-        scene::{Color, Draw, Frame, Instance, Kind, Nv12, Space, VideoId, Write},
-        text::{Fit, FontStyle, Glyph, TextEngine},
+        Color,
+        render::{
+            engine::Engine,
+            scene::{Draw, Frame, Instance, Kind, Nv12, Space, Write},
+            text::{Fit, FontStyle, Glyph, TextEngine},
+        },
+        video::VideoId,
     };
     use std::time::Instant;
 

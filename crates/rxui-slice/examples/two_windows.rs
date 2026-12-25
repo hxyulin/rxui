@@ -16,8 +16,7 @@
 //! and fails if anything stayed behind. On Linux, `--decoder "PROGRAM FILE"` shows the pictures of
 //! a hardware decoder without a copy, see `shared/decoder.c`.
 use rxui_slice::{
-    ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, host::VideoStream,
-    scene::Color,
+    Color, ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, video::VideoStream,
 };
 use std::{cell::Cell, fmt::Write, rc::Rc, time::Duration};
 
@@ -205,10 +204,7 @@ impl View for Counter {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{
-        WindowOptions,
-        host::{Report, video},
-    };
+    use rxui_slice::{WindowOptions, embed::Report, video::stream};
     use std::cell::RefCell;
 
     meter::start();
@@ -221,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let writer = counter.seconds.writer();
     let every = has("--every").then(|| counter.seconds.clone());
     let counter = Entity::new(counter);
-    let (video, pictures) = video();
+    let (video, pictures) = stream();
     let moves = Rc::new(Cell::new((0, 0)));
     let rate = value("--moves").map(|n| n.parse::<f64>()).transpose()?;
     let place = Value::new(0);
@@ -275,7 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let options = WindowOptions::new(title)
                 .size(size)
-                .background([0.09, 0.1, 0.13, 1.]);
+                .background(Color::rgb(23, 26, 33));
             if !has_panel {
                 cx.open_window(options, &counter);
                 continue;
@@ -307,8 +303,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 /// Sends 60 pictures a second with a moving wave.
-fn play(video: &rxui_slice::host::VideoWriter) {
-    use rxui_slice::host::Picture;
+fn play(video: &rxui_slice::video::VideoWriter) {
+    use rxui_slice::video::Picture;
     #[cfg(target_os = "linux")]
     if let Some(command) = backend::value("--decoder") {
         if let Err(error) = decoder::play(video, &command, true, |_| true) {

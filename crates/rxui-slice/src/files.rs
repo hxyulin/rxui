@@ -25,7 +25,7 @@ impl FileDialog {
         self
     }
     /// Starts in this directory. By default, the system starts in the last one.
-    pub fn directory(mut self, path: impl Into<PathBuf>) -> Self {
+    pub fn folder(mut self, path: impl Into<PathBuf>) -> Self {
         self.directory = Some(path.into());
         self
     }

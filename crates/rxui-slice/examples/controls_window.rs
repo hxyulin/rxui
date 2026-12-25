@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
     use rxui_slice::{
         WindowOptions,
-        host::{Report, TestInput, now},
+        embed::{Report, TestInput, now},
     };
 
     meter::start();
@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = |title: &str, size| {
         WindowOptions::new(title)
             .size(size)
-            .background([0.09, 0.1, 0.13, 1.])
+            .background(rxui_slice::Color::rgb(23, 26, 33))
             .fullscreen(has("--fullscreen"))
     };
     if has("--list") {

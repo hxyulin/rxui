@@ -4,7 +4,7 @@
 //! for clipboard managers. arboard needs that protocol or X11, and GNOME may have neither. So
 //! smithay-clipboard follows the keys on the connection of winit, from a thread of its own.
 use super::display::Display;
-use crate::Clipboard;
+use crate::edit::Clipboard;
 use std::{rc::Rc, sync::Arc};
 
 /// Shared by all windows. Its thread ends before the display.

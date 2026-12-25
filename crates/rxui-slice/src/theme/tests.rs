@@ -71,7 +71,7 @@ fn the_names_have_the_numbers_of_the_table() {
     }
     assert_eq!(own_color(0).theme_index(), Some(64));
     assert_eq!(Theme::dark().color(own_color(3)), MAGENTA);
-    let theme = Theme::dark().own_colors([Color::hex(0xff0000), DANGER]);
+    let theme = Theme::dark().with_own_colors([Color::hex(0xff0000), DANGER]);
     assert_eq!(theme.color(own_color(0)), [1., 0., 0., 1.]);
     assert_eq!(theme.color(own_color(1)), theme.color(DANGER));
     assert_eq!(theme.table().len(), 66);

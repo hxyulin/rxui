@@ -107,9 +107,9 @@ impl MenuItem {
         let is_handled = |command: &Command| self.run.is_some() || command.is_enabled();
         self.is_enabled && self.command.as_ref().is_none_or(is_handled)
     }
-    /// Whether the user can choose it. The default is `true`.
-    pub fn enabled(mut self, is_enabled: bool) -> Self {
-        self.is_enabled = is_enabled;
+    /// The user sees it but cannot choose it.
+    pub fn disabled(mut self, is_disabled: bool) -> Self {
+        self.is_enabled = !is_disabled;
         self
     }
     /// Shows a check mark.
@@ -210,7 +210,7 @@ impl MenuBar {
         Self::default()
     }
     /// "Edit" and "Window", which an application has until it sets its own menus.
-    pub fn usual() -> Self {
+    pub fn standard() -> Self {
         Self::new().menu(Menu::edit()).menu(Menu::window())
     }
     /// Adds an item to the menu with the name of the application, usually "Settings…".
@@ -337,7 +337,7 @@ impl<V: 'static> Cx<'_, V> {
     ///                 this.has_grid.update(|has| *has = !*has);
     ///                 this.set_menus(cx);
     ///             }));
-    ///         cx.set_menus(MenuBar::usual().menu(Menu::new("View").item(grid)));
+    ///         cx.set_menus(MenuBar::standard().menu(Menu::new("View").item(grid)));
     ///     }
     /// }
     /// impl View for Page {

@@ -1,8 +1,8 @@
 //! Windows that open and close while an application runs, and quitting.
 use crate::{
-    Clipboard, CloseRequest, Command, Cx, Entity, FileDialog, Key, KeyEvent, Menu, MenuBar,
-    MenuItem, MenuRole, Movable, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowOptions,
-    Windows, clipboard,
+    CloseRequest, Command, Cx, Entity, FileDialog, Key, KeyEvent, Menu, MenuBar, MenuItem,
+    MenuRole, Movable, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowOptions, Windows,
+    clipboard, edit::Clipboard,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -86,7 +86,7 @@ fn a_listener_opens_a_window_with_a_title_that_follows() {
         panic!("one more window")
     };
     assert_eq!(t.current(), first);
-    t.select(second);
+    t.switch_to(second);
     assert_eq!(t.wishes().title, "Changed: false");
     assert_eq!(t.window().around.size.get(), [300., 200.]);
     t.update(|page, _| page.is_changed.set(true));
@@ -115,21 +115,21 @@ fn quitting_asks_one_window_after_the_other_and_closes_all_or_none() {
     t.update(|page, _| page.is_changed.set(true));
     // The window with the focus comes first, and its refusal is the only question.
     t.window_event(WindowEvent::Focus(false));
-    t.select(second);
+    t.switch_to(second);
     t.window_event(WindowEvent::Focus(true));
     assert!(!t.request_quit());
     assert_eq!(take(&log), "second quit?");
-    assert!(t.wishes().focus);
+    assert!(t.wishes().wants_focus);
     t.window_event(WindowEvent::Focus(true));
-    assert!(!t.wishes().focus);
+    assert!(!t.wishes().wants_focus);
     // Its answer goes on with the other window.
     t.click("Discard");
     assert_eq!(take(&log), "second quit?, first quit?");
     assert_eq!(t.windows(), [first, second]);
     let changed = "Changed: true";
     assert_eq!(t.wishes().title, changed);
-    t.select(first);
-    assert!(t.wishes().focus);
+    t.switch_to(first);
+    assert!(t.wishes().wants_focus);
     t.click("Discard");
     assert_eq!(
         take(&log),
@@ -217,7 +217,7 @@ fn a_panel_goes_to_a_window_that_opens_later() {
     t.click("Tear off");
     assert!(!t.has("half "));
     let (first, second) = (t.current(), t.windows()[1]);
-    t.select(second);
+    t.switch_to(second);
     t.click("half ");
     t.key(Key::End);
     t.write("done");
@@ -228,7 +228,7 @@ fn a_panel_goes_to_a_window_that_opens_later() {
     assert_eq!(t.wishes().title, "Panel");
     handle.focus();
     t.settle();
-    assert!(t.wishes().focus);
+    assert!(t.wishes().wants_focus);
     handle.close();
     t.settle();
     assert!(!handle.is_open());
@@ -322,7 +322,7 @@ fn a_closed_window_never_means_a_later_one() {
     t.settle();
     assert_eq!(take(&log), "first ended");
     let second = t.windows()[0];
-    t.select(second);
+    t.switch_to(second);
     t.click("New");
     old.close();
     old.request_close();
@@ -386,14 +386,14 @@ fn a_hidden_tab_is_asked_too() {
     assert_eq!(take(&log), "shown close?, hidden close?");
     assert!(!t.request_quit());
     assert_eq!(take(&log), "shown quit?, hidden quit?");
-    assert!(t.wishes().focus, "the window that showed it last");
+    assert!(t.wishes().wants_focus, "the window that showed it last");
     // It can also be a tab of this window.
     let other = t.open(&Page::asked("other", &log), [300., 200.]);
-    t.select(other);
+    t.switch_to(other);
     assert!(!t.request_close());
     assert_eq!(take(&log), "other close?, hidden close?");
     // The user looks at it, and decides.
-    t.select(t.windows()[0]);
+    t.switch_to(t.windows()[0]);
     t.update(|tabs, _| tabs.front.set(1));
     take(&log);
     t.click("Discard");
@@ -408,7 +408,7 @@ fn a_view_in_two_windows_is_asked_once_and_only_by_the_last_one() {
     let second = t.open(&page, [300., 200.]);
     assert!(t.request_close());
     assert_eq!(take(&log), "page ended");
-    t.select(second);
+    t.switch_to(second);
     page.read(|page| page.is_changed.set(true));
     assert!(!t.request_close());
     assert_eq!(take(&log), "page close?");
@@ -471,7 +471,7 @@ fn a_dialog_for_files_ends_with_the_view_that_wanted_it() {
     let chosen = Value::new(Vec::new());
     let mut t = TestUi::new(Picker(Value::default()), [400., 300.]);
     let second = t.open(&Entity::new(Picker(chosen.clone())), [400., 300.]);
-    t.select(second);
+    t.switch_to(second);
     t.click("Many");
     t.click("Close and pick");
     assert_eq!(t.windows().len(), 1);
@@ -523,7 +523,7 @@ impl View for Tools {
             let file = Menu::new("File")
                 .item(MenuItem::command(&this.open).on_click(open))
                 .item(MenuItem::command(&this.save));
-            cx.set_menus(MenuBar::usual().menu(file));
+            cx.set_menus(MenuBar::standard().menu(file));
         });
         ui.column()
             .on_command_when(

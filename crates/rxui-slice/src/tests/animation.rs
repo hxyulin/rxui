@@ -1,8 +1,9 @@
 //! Movements of values and elements.
 use super::{docking::Desk, *};
 use crate::{
-    ListValue, Movable, Pose, Role, Spring, SystemState, TestUi, Ui, Value,
+    ListValue, Movable, Pose, Role, Spring, SystemState, TestUi, Theme, Ui, Value,
     scene::{Color, Space},
+    theme,
 };
 use std::{fmt::Write as _, time::Duration};
 
@@ -50,7 +51,7 @@ impl View for Page {
                     ui.on_unmount(|this, _| this.log.update(|log| log.push("gone")));
                     ui.row()
                         .transition(Spring::default())
-                        .enter_from(Pose::FADED.and_moved([0., 8.]))
+                        .enter_from(Pose::FADED.with_offset([0., 8.]))
                         .exit_to(Pose::FADED)
                         .show(|ui| {
                             ui.button("note")
@@ -63,7 +64,7 @@ impl View for Page {
                 ui.each(&self.rows, |ui| {
                     ui.row()
                         .height(20.)
-                        .enter_from(Pose::moved([-30., 0.]))
+                        .enter_from(Pose::offset([-30., 0.]))
                         .exit_to(Pose::FADED)
                         .show(|ui| {
                             ui.text(|_, row, out| write!(out, "row {}", **row));
@@ -186,7 +187,8 @@ fn springs_reach_their_target_in_each_kind() {
 #[test]
 fn a_transition_moves_the_picture_and_not_the_state() {
     let mut t = page();
-    t.window().set_colors([0.; 4], &[[0., 0., 0., 1.]]);
+    t.window()
+        .set_theme(Theme::dark().with_color(theme::BACKGROUND, Color::rgb(0, 0, 0)));
     t.settle();
     let e = boxed(&mut t);
     let color = |t: &mut TestUi<Page>| {

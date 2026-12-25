@@ -68,7 +68,7 @@ impl<S> Followed for Inner<S> {
 ///   reads the keys of all rows after each update and keeps nine bytes for each.
 /// - A [`MultiSelection`](crate::MultiSelection) reads the keys of all rows after each update while
 ///   something is selected.
-/// - [`derive_list`](crate::derive_list) and [`Ui::each`](crate::Ui::each) do not take it, because
+/// - [`ListValue::derive_list`] and [`Ui::each`](crate::Ui::each) do not take it, because
 ///   they need all rows.
 ///
 /// A clone is another handle to the same rows.

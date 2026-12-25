@@ -58,7 +58,7 @@ pub enum Justify {
 /// A name cannot be used for calculations. [`Theme::size`](crate::Theme::size) gives its number.
 ///
 /// It is stored as a number. A name is a NaN with a mark in its bits. What an application gives goes
-/// through [`clean`], so it is never a name.
+/// through `clean`, so it is never a name.
 #[derive(Clone, Copy)]
 pub struct Size(pub(crate) f32);
 /// The high bits of a name. The highest one is set, so a color that is not a name never has them.

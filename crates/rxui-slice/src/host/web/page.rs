@@ -6,7 +6,7 @@ use super::{
     graphics::GraphicsError,
     input::{Input, PageWindow},
     now,
-    renderer::{Canvas, Renderer},
+    renderer::{Renderer, WindowCanvas},
     settings,
     translate::{is_composing, key, key_code, picture_size, text, wheel_distance},
     unseen::Unseen,
@@ -18,6 +18,7 @@ use crate::{
     close,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
+    scene::Color,
     theme, timer,
     value::set_waker,
 };
@@ -125,8 +126,7 @@ pub struct WebCanvas {
     fonts: Vec<Vec<u8>>,
     family: Option<String>,
     rendering: Rendering,
-    background: Option<[f32; 4]>,
-    colors: Vec<[f32; 4]>,
+    background: Option<Color>,
     is_above: bool,
 }
 impl WebCanvas {
@@ -138,7 +138,6 @@ impl WebCanvas {
             family: None,
             rendering: Rendering::Auto,
             background: None,
-            colors: Vec::new(),
             is_above: false,
         }
     }
@@ -174,14 +173,9 @@ impl WebCanvas {
         theme::set_density(density);
         self
     }
-    /// Sets the straight sRGB color behind everything. By default, it is that of the theme.
-    pub fn background(mut self, color: [f32; 4]) -> Self {
+    /// The color behind everything. By default, it is that of the theme.
+    pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
-        self
-    }
-    /// Replaces the first colors of the theme, as straight sRGB.
-    pub fn colors(mut self, colors: impl Into<Vec<[f32; 4]>>) -> Self {
-        self.colors = colors.into();
         self
     }
     /// Lets the page show through where no element is, for example a `<video>` that CSS puts
@@ -223,7 +217,7 @@ impl WebCanvas {
         // Before the first window, which asks for the theme.
         settings::prepare();
         let mut content = Content::new(&root(), [0.; 2], 1.);
-        content.set_colors(self.background, &self.colors);
+        content.set_background(self.background);
         content.set_tab_leaves(true);
         set_clipboard(PageClipboard);
         let native = PageWindow {
@@ -238,8 +232,8 @@ impl WebCanvas {
             State {
                 content,
                 canvas: match self.is_above {
-                    true => Canvas::above(),
-                    false => Canvas::new(None),
+                    true => WindowCanvas::above(),
+                    false => WindowCanvas::new(None),
                 },
                 renderer,
                 output,
@@ -324,7 +318,7 @@ struct Finger {
 struct State {
     /// The elements. Each canvas has its own, so a movable stays in it.
     content: Content,
-    canvas: Canvas,
+    canvas: WindowCanvas,
     renderer: Renderer,
     output: Output,
     /// The size of the canvas. Zero before the first frame.

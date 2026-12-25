@@ -11,9 +11,12 @@ mod usage;
 
 use dock::{Axis, Dock, DockArea, Layout as Places, Target};
 use rxui_slice::{
-    Entity, FrameCounts, Key, PointerButton, Ui, Value, View, WindowId, Windows,
-    scene::{GlyphUpload, Kind},
-    text::{Fit, FontStyle, Glyph, TextEngine},
+    Entity, Key, PointerButton, Ui, Value, View, WindowId,
+    embed::{FrameCounts, Windows},
+    render::{
+        scene::{GlyphUpload, Kind},
+        text::{Fit, FontStyle, Glyph, TextEngine},
+    },
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},

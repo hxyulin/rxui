@@ -1,9 +1,12 @@
 //! Positions and sizes far outside of the window, on the CPU backend.
 use rxui_slice::{
-    Entity, FixedText, Plot, Series, Shadow, Stroke, Transform, Ui, Value, View, Window,
-    cpu::{Cpu, CpuTarget, Format},
-    scene::{Backend, Color},
-    text::TextEngine,
+    Color, Entity, Plot, Series, Shadow, Stroke, Transform, Ui, Value, View,
+    embed::Window,
+    render::{
+        cpu::{Cpu, CpuTarget, Format},
+        scene::Backend,
+        text::{FixedText, TextEngine},
+    },
 };
 
 const SIZE: [usize; 2] = [120, 90];

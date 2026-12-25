@@ -37,10 +37,7 @@ mod usage;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
     use meter::{Load, Mover, meter, process};
-    use rxui_slice::{
-        WindowOptions,
-        host::{Report, video},
-    };
+    use rxui_slice::{WindowOptions, embed::Report, video::stream};
     use std::{
         sync::{
             Arc,
@@ -62,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut host = backend::app("org.example.hud")?.host()?;
     let hud = Hud::new();
     let writers: Vec<_> = hud.health.iter().map(Value::writer).collect();
-    let (stream, video) = video();
+    let (stream, video) = stream();
     let has_video = !has("--still");
     let mut options = WindowOptions::new("HUD over video")
         .size([1280., 720.])
@@ -99,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             meter.report(report);
             // The window opens with an animation of the system.
             if is_table && opened != Some(f64::INFINITY) && meter.is_open() {
-                let now = rxui_slice::host::now();
+                let now = rxui_slice::embed::now();
                 if now - *opened.get_or_insert(now) > 0.4 {
                     opened = Some(f64::INFINITY);
                     meter.restart();
@@ -163,11 +160,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn offscreen(rendering: rxui_slice::Rendering) -> Result<(), Box<dyn std::error::Error>> {
     use meter::{percentile, thread_usage};
     use rxui_slice::{
-        Window,
-        cpu::{CpuTarget, Format},
-        host::{Canvas, Picture, Renderer, VideoStream, now},
-        metal::OffscreenTexture,
-        scene::VideoId,
+        embed::{Renderer, Window, WindowCanvas, now},
+        render::{
+            cpu::{CpuTarget, Format},
+            metal::OffscreenTexture,
+        },
+        video::{Picture, VideoId, VideoStream},
     };
     const FRAMES: usize = 240;
     println!(
@@ -190,10 +188,10 @@ fn offscreen(rendering: rxui_slice::Rendering) -> Result<(), Box<dyn std::error:
         let mut window = Window::new(&Entity::new(hud), [1280., 720.], 2.);
         let (mut canvas, texture) = match renderer.metal() {
             Some(metal) => (
-                Canvas::new(Some(std::rc::Rc::new(stream))),
+                WindowCanvas::new(Some(std::rc::Rc::new(stream))),
                 Some(OffscreenTexture::new(metal, [2560, 1440])?),
             ),
-            None => (Canvas::above(), None),
+            None => (WindowCanvas::above(), None),
         };
         // A window uses two surfaces in turn.
         let bytes = if texture.is_some() {
@@ -262,11 +260,11 @@ fn offscreen(_: rxui_slice::Rendering) -> Result<(), Box<dyn std::error::Error>>
 
 /// Sends 60 moving pictures a second, and changes a value for every sixth.
 fn play(
-    video: &rxui_slice::host::VideoWriter,
+    video: &rxui_slice::video::VideoWriter,
     values: &[Writer<String>],
     seconds: Option<f64>,
 ) -> u32 {
-    use rxui_slice::host::Picture;
+    use rxui_slice::video::Picture;
     use std::time::{Duration, Instant};
     const WIDTH: usize = 1920;
     const HEIGHT: usize = 1080;

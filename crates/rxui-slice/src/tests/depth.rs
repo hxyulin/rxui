@@ -1,5 +1,5 @@
 //! How deep elements can be inside of each other.
-use crate::{Entity, FixedText, ListValue, RowUi, Ui, Value, View, Window};
+use crate::{Entity, ListValue, RowUi, Ui, Value, View, Window, test_ui::FixedText};
 
 use std::{
     cell::RefCell,

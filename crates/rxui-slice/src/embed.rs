@@ -7,9 +7,8 @@
 //! ```
 //! use rxui_slice::{
 //!     Entity, PointerButton, Ui, Value, View,
-//!     cpu::{CpuTarget, Format},
 //!     embed::{Embedded, Painter},
-//!     engine::Engine,
+//!     render::{cpu::{CpuTarget, Format}, engine::Engine},
 //! };
 //!
 //! struct Counter(Value<u32>);
@@ -46,18 +45,30 @@
 //! panel.pointer_released(PointerButton::Primary);
 //! assert_eq!(count.get(), 1);
 //! ```
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+pub use crate::host::{
+    GraphicsError, Host, Refresh, Renderer, Report, Stopper, Target, TestInput, Tester,
+    WindowCanvas, now,
+};
 #[cfg(feature = "wgpu")]
 use crate::webgpu::WebGpu;
 use crate::{
-    Cursor, Entity, FrameCounts, KeyEvent, PointerButton, RawKeyEvent, View, WindowEvent, app,
+    Cursor, Entity, KeyEvent, PointerButton, RawKeyEvent, View, WindowEvent, app,
     cpu::{Cpu, CpuScene, CpuTarget, Format},
     engine::Engine,
-    scene::Backend,
+    scene::{Backend, Color},
     text::TextEngine,
+    theme::Theme,
     timer,
-    window::Window,
 };
-pub use crate::{clipboard::set_clipboard, settings::set_system, value::set_waker};
+pub use crate::{
+    clipboard::set_clipboard,
+    edit::Clipboard,
+    settings::set_system,
+    value::set_waker,
+    window::{FrameCounts, Window},
+    windows::Windows,
+};
 use std::{fmt, time::Duration};
 
 /// Fonts and what draws, for all embedded views of a thread.
@@ -172,17 +183,21 @@ impl<B: Backend> Embedded<B> {
     /// Shows a view in a size. Nothing is behind its elements, see [`Self::set_background`].
     pub fn new<V: View>(view: &Entity<V>, size: [f32; 2], scale_factor: f32) -> Self {
         let mut window = Window::new(view, size, scale_factor);
-        window.set_colors([0.; 4], &[]);
+        window.set_background(Color::NONE);
         Self {
             window,
             scene: B::Scene::default(),
             drawn_by: None,
         }
     }
-    /// Sets the straight sRGB color behind everything, and replaces the first colors of the theme.
-    pub fn set_background(&mut self, color: [f32; 4], colors: &[[f32; 4]]) {
-        self.window.set_colors(color, colors);
-        self.drawn_by = None;
+    /// Sets the color behind everything.
+    pub fn set_background(&mut self, color: Color) {
+        self.window.set_background(color);
+    }
+    /// Gives the view a theme of its own, or that of all windows again. Only its colors count.
+    /// [`Cx::set_themes`](crate::Cx::set_themes) changes that of all windows.
+    pub fn set_theme(&mut self, theme: impl Into<Option<Theme>>) {
+        self.window.set_theme(theme);
     }
     /// Changes the size. The next target has to fit.
     pub fn resize(&mut self, size: [f32; 2], scale_factor: f32) {

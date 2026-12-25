@@ -1,5 +1,5 @@
 //! A HUD for the examples.
-use rxui_slice::{Align, Ui, Value, View, scene::Color};
+use rxui_slice::{Align, Color, Ui, Value, View};
 
 /// Eight panels with a shadow, a bar of 13 cells and six numbers.
 pub struct Hud {

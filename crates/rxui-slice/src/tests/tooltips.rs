@@ -214,7 +214,7 @@ fn a_tooltip_works_in_content_that_moves() {
     second.set(true);
     t.settle();
     assert!(!t.has("/tmp/a"));
-    t.select(other);
+    t.switch_to(other);
     assert!(!t.has("/tmp/a"));
     t.hover("Open");
     t.advance(ms(600));

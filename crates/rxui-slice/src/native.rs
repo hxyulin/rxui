@@ -43,7 +43,7 @@ pub struct MotionEvent {
     /// To the right and down. On Linux, these are steps of the mouse without acceleration. On
     /// macOS, these are points with the acceleration of the system.
     pub delta: [f64; 2],
-    /// When the mouse moved, in seconds on the clock of `host::now`. X11 gives whole milliseconds.
+    /// When the mouse moved, in seconds on the clock of `embed::now`. X11 gives whole milliseconds.
     pub time: f64,
 }
 impl MotionEvent {

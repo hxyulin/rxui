@@ -1,8 +1,8 @@
 //! Scroll bars and chosen rows look the same on each backend.
 use super::{assert_close, engine, save, screens, show};
 use rxui_slice::{
-    Entity, Key, KeyEvent, ListValue, MultiSelection, PointerButton, RowHeight, ScrollAxes,
-    ScrollBars, Ui, View, Window, scene::Color,
+    Color, Entity, Key, KeyEvent, ListValue, MultiSelection, PointerButton, RowHeight, ScrollAxes,
+    ScrollBars, Ui, View, embed::Window,
 };
 
 const SIZE: [f32; 2] = [420., 260.];

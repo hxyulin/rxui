@@ -1,8 +1,9 @@
 //! The shapes of a canvas look the same on each backend, at the start and after changes.
 use super::{Screen, assert_close, difference, engine, new_screen, pixel, save, screens};
 use rxui_slice::{
-    Canvas, Entity, Plot, Series, Stroke, Transform, Ui, View, Window, engine::Engine,
-    scene::Color, text::TextEngine,
+    Canvas, Color, Entity, Plot, Series, Stroke, Transform, Ui, View,
+    embed::Window,
+    render::{engine::Engine, text::TextEngine},
 };
 
 #[path = "../../examples/shared/canvas.rs"]
@@ -30,7 +31,7 @@ impl Shown {
         }
     }
     fn draw(&mut self) {
-        self.window.set_colors([0.2, 0.25, 0.3, 1.], &[]);
+        self.window.set_background(Color::rgb(51, 64, 77));
         self.window.frame(&mut self.engine);
         let (size, glyphs) = (self.engine.texture_size(), self.engine.take_uploads());
         let frame = self.window.scene();

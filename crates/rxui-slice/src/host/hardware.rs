@@ -6,10 +6,10 @@ use std::{
 };
 
 /// Why a picture of a decoder cannot be shown as it is. Copying it with
-/// [`VideoWriter::send`](super::VideoWriter::send) always works.
+/// [`VideoWriter::send`](crate::video::VideoWriter::send) always works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Refusal {
+pub enum VideoError {
     /// There is no place for such pictures. This is so on X11 with
     /// [`Rendering::Cpu`](crate::Rendering::Cpu), and if the compositor or the GPU cannot take
     /// memory of others.
@@ -30,7 +30,7 @@ pub enum Refusal {
     /// The system could not confirm that the decoder finished writing.
     Fence,
 }
-impl fmt::Display for Refusal {
+impl fmt::Display for VideoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NoPlace => "this window system or GPU takes no memory of a decoder",
@@ -43,10 +43,10 @@ impl fmt::Display for Refusal {
         })
     }
 }
-impl std::error::Error for Refusal {}
+impl std::error::Error for VideoError {}
 
 /// A buffer of a decoder that the window system or the GPU knows, from
-/// [`VideoWriter::import`](super::VideoWriter::import).
+/// [`VideoWriter::import`](crate::video::VideoWriter::import).
 ///
 /// It is cheap to clone. It keeps the memory, but not its content.
 #[derive(Clone, Debug)]
@@ -106,12 +106,12 @@ impl Image {
 #[cfg(any(test, all(target_os = "linux", feature = "wgpu")))]
 pub(super) fn wait_planes(
     elapsed: impl Fn() -> std::time::Duration,
-    mut poll: impl FnMut(usize, std::time::Duration) -> Result<bool, Refusal>,
-) -> Result<(), Refusal> {
+    mut poll: impl FnMut(usize, std::time::Duration) -> Result<bool, VideoError>,
+) -> Result<(), VideoError> {
     for plane in 0..2 {
         let left = std::time::Duration::from_secs(1).saturating_sub(elapsed());
         if left.is_zero() || !poll(plane, left)? {
-            return Err(Refusal::Timeout);
+            return Err(VideoError::Timeout);
         }
     }
     Ok(())
@@ -120,8 +120,8 @@ pub(super) fn wait_planes(
 #[test]
 fn both_fences_must_be_ready_before_one_deadline() {
     use std::{cell::Cell, time::Duration};
-    for first in [Ok(true), Ok(false), Err(Refusal::Fence)] {
-        for second in [Ok(true), Ok(false), Err(Refusal::Fence)] {
+    for first in [Ok(true), Ok(false), Err(VideoError::Fence)] {
+        for second in [Ok(true), Ok(false), Err(VideoError::Fence)] {
             let time = Cell::new(Duration::ZERO);
             let result = wait_planes(
                 || time.get(),
@@ -133,14 +133,14 @@ fn both_fences_must_be_ready_before_one_deadline() {
             );
             let expected = match (first, second) {
                 (Ok(true), Ok(true)) => Ok(()),
-                (Ok(false), _) | (Ok(true), Ok(false)) => Err(Refusal::Timeout),
-                _ => Err(Refusal::Fence),
+                (Ok(false), _) | (Ok(true), Ok(false)) => Err(VideoError::Timeout),
+                _ => Err(VideoError::Fence),
             };
             assert_eq!(result, expected);
         }
     }
     assert_eq!(
         wait_planes(|| Duration::from_secs(1), |_, _| unreachable!()),
-        Err(Refusal::Timeout)
+        Err(VideoError::Timeout)
     );
 }

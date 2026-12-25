@@ -134,6 +134,15 @@ impl<M: Send> Sender<M> {
         // This may run code of the application.
         drop(messages);
     }
+    /// Tells later whether the sender or a clone still exists.
+    #[cfg(debug_assertions)]
+    pub(crate) fn liveness(&self) -> impl Fn() -> bool + 'static
+    where
+        M: 'static,
+    {
+        let queue = Arc::downgrade(&self.0.queue);
+        move || queue.upgrade().is_some_and(|q| !q.is_over())
+    }
 }
 
 /// Why [`Sender::send`] returns a message.

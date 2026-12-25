@@ -44,9 +44,13 @@ mod measure {
         usage::{self, COUNTED, cpu_time, engine, instructions},
     };
     use rxui_slice::{
-        Entity, FrameCounts, Key, ListValue, Ui, Value, View, Window,
-        engine::Engine,
-        scene::{Color, Draw, Frame, Nv12, VideoId},
+        Color, Entity, Key, ListValue, Ui, Value, View,
+        embed::{FrameCounts, Window},
+        render::{
+            engine::Engine,
+            scene::{Draw, Frame, Nv12},
+        },
+        video::VideoId,
     };
     use std::time::Instant;
 
@@ -485,7 +489,7 @@ mod measure {
             Box::new(move |window| match change {
                 Whole::Number => number.set(100. + t as f64 * 1.7),
                 Whole::Everything => {
-                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                    window.set_background(Color::rgb(0, 0, (t % 50) as u8));
                 }
                 Whole::Opacity => opacity.set(0.3 + (t % 60) as f32 / 100.),
             })
@@ -516,7 +520,7 @@ mod measure {
         run(&mut gpu, &mut window, &mut engine(), 400, None, |t| {
             Box::new(move |window| {
                 if step == 0. {
-                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                    window.set_background(Color::rgb(0, 0, (t % 50) as u8));
                 }
                 window.pointer_moved([500., 200.]);
                 window.wheel([0., step]);

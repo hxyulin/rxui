@@ -1,8 +1,8 @@
 //! `TestUi` as an application uses it.
 use rxui_slice::{
-    Cursor, ElementRef, Entity, Find, Key, KeyCode, ListValue, Movable, PointerLock, RawKeyEvent,
-    Role, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowId, engine::Engine,
-    scene::Color, unlock_pointer,
+    Color, Cursor, ElementRef, Entity, Find, Key, KeyCode, ListValue, Movable, PointerLock,
+    RawKeyEvent, Role, TestUi, Ui, Value, View, WindowEvent, WindowHandle, WindowId,
+    render::engine::Engine, unlock_pointer,
 };
 use std::{fmt::Write, panic::catch_unwind, time::Duration};
 
@@ -290,7 +290,7 @@ fn a_panel_moves_with_its_focus_text_and_dialog() {
     assert!(m.t.has("Agree"));
     m.move_to(Some(1));
     assert_eq!(m.t.texts(), ["window 0"]);
-    m.t.select(second);
+    m.t.switch_to(second);
     assert!(m.t.has("window 1") && m.t.has("Agree"));
     m.t.click("Agree");
     assert!(m.t.find("ab").has_focus);
@@ -307,7 +307,7 @@ fn a_kept_handle_means_the_window_that_shows_the_panel() {
     let [first, second] = m.ids;
     m.t.window_event(WindowEvent::Focus(true));
     assert_eq!(m.heard(), "Focus(true)");
-    m.t.select(second);
+    m.t.switch_to(second);
     m.t.window_event(WindowEvent::Fullscreen(true));
     assert!(m.handle().has_focus() && !m.handle().is_fullscreen());
     m.move_to(Some(1));
@@ -318,20 +318,20 @@ fn a_kept_handle_means_the_window_that_shows_the_panel() {
     m.handle().set_fullscreen(false);
     m.t.settle();
     let wishes = m.t.wishes();
-    assert!(wishes.cursor_hidden && !wishes.fullscreen);
+    assert!(wishes.is_cursor_hidden && !wishes.is_fullscreen);
     // Without a place, calls do nothing.
     m.move_to(None);
-    assert!(!m.t.wishes().cursor_hidden);
+    assert!(!m.t.wishes().is_cursor_hidden);
     m.handle().lock_pointer();
     m.t.settle();
     for id in m.ids {
-        m.t.select(id);
-        assert!(!m.t.wishes().pointer_lock);
+        m.t.switch_to(id);
+        assert!(!m.t.wishes().wants_pointer_lock);
     }
     assert!(!m.handle().is_fullscreen());
     m.move_to(Some(0));
-    m.t.select(first);
-    assert!(m.t.wishes().cursor_hidden);
+    m.t.switch_to(first);
+    assert!(m.t.wishes().is_cursor_hidden);
     assert_eq!(m.heard(), "Focus(true), Fullscreen(false)");
 }
 #[test]
@@ -340,7 +340,7 @@ fn a_lock_ends_when_its_panel_leaves() {
     let [first, second] = m.ids;
     m.t.click("Steer");
     assert_eq!(m.t.wishes().cursor, Cursor::Crosshair);
-    assert!(m.t.wishes().pointer_lock && m.handle().is_waiting_for_lock());
+    assert!(m.t.wishes().wants_pointer_lock && m.handle().is_waiting_for_lock());
     assert_eq!(m.heard(), "");
     m.t.window_event(WindowEvent::Lock(PointerLock::Locked));
     assert!(!m.handle().is_waiting_for_lock());
@@ -354,13 +354,13 @@ fn a_lock_ends_when_its_panel_leaves() {
         heard.contains("Lock(Off)") && heard.ends_with("up"),
         "{heard}"
     );
-    assert!(!m.t.wishes().pointer_lock);
+    assert!(!m.t.wishes().wants_pointer_lock);
     // A lock of the window itself does not depend on the panel.
-    m.t.select(second);
+    m.t.switch_to(second);
     m.t.click("Steer");
     m.t.window_event(WindowEvent::LockRefused);
-    assert!(!m.t.wishes().pointer_lock);
-    m.t.select(first);
+    assert!(!m.t.wishes().wants_pointer_lock);
+    m.t.switch_to(first);
     assert_eq!(m.t.warnings(), []);
 }
 #[test]
@@ -383,11 +383,11 @@ fn unlocking_at_each_change_does_not_end_the_request() {
     }
     let mut t = TestUi::new(Hasty(Value::new(false)), [100., 100.]);
     t.click("Steer");
-    assert!(t.wishes().pointer_lock);
+    assert!(t.wishes().wants_pointer_lock);
     t.window_event(WindowEvent::Lock(PointerLock::Locked));
-    assert!(t.wishes().pointer_lock && t.read(|h| h.0.get()));
+    assert!(t.wishes().wants_pointer_lock && t.read(|h| h.0.get()));
     t.window_event(WindowEvent::Focus(false));
-    assert!(!t.wishes().pointer_lock);
+    assert!(!t.wishes().wants_pointer_lock);
 }
 #[test]
 #[cfg(debug_assertions)]

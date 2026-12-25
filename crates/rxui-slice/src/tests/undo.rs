@@ -276,7 +276,7 @@ fn undo_never_writes_over_the_work_of_another_input() {
 #[test]
 fn cut_deletes_only_what_the_clipboard_took() {
     struct Full(bool);
-    impl crate::Clipboard for Full {
+    impl crate::edit::Clipboard for Full {
         fn read(&mut self) -> Option<String> {
             None
         }

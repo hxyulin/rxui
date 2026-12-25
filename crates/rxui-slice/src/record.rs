@@ -291,18 +291,11 @@ pub(crate) struct Node {
     pub own: Option<Box<OwnSpec>>,
     pub access: Option<Rc<Access>>,
     pub site: Site,
+    /// A container that waits for its children.
+    #[cfg(debug_assertions)]
+    pub needs_show: bool,
 }
 impl Node {
-    /// Reports a look that cannot be drawn as it was written.
-    #[cfg(debug_assertions)]
-    pub fn check_look(&self) {
-        if self.style.look.cuts_corner() {
-            report(
-                self.site,
-                "a border on some sides does not follow round corners. It ends where they start",
-            );
-        }
-    }
     /// Drops the functions for a property that gets another one, or a fixed value.
     pub fn unbind(&mut self, target: Target) {
         if !self.binds.is_empty() {
@@ -488,6 +481,8 @@ impl Recorder {
                 .then(|| Box::new(OwnSpec::Area(AreaSpec::default()))),
             access: None,
             site: Site::here(),
+            #[cfg(debug_assertions)]
+            needs_show: false,
         });
         self.last()
     }

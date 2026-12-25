@@ -212,7 +212,11 @@ macro_rules! constructors {
         $(#[$doc])+
         #[track_caller]
         pub fn $name(&mut self) -> Element<'_, Self, kinds::$kind> {
-            add(self.rec, Kind::$tree);
+            let _node = add(self.rec, Kind::$tree);
+            #[cfg(debug_assertions)]
+            {
+                _node.needs_show = matches!(stringify!($kind), "Line" | "Stack" | "Scroll");
+            }
             self.element()
         }
     )*};
@@ -1403,7 +1407,12 @@ macro_rules! parents {
     ($($kind:ident)*) => {$(
         impl<U: AnyUi> Element<'_, U, kinds::$kind> {
             /// Creates the children.
-            pub fn show(self, f: impl FnOnce(&mut U)) {
+            #[cfg_attr(not(debug_assertions), expect(unused_mut))]
+            pub fn show(mut self, f: impl FnOnce(&mut U)) {
+                #[cfg(debug_assertions)]
+                {
+                    self.node().needs_show = false;
+                }
                 let parent = self.ui.recorder(CORE).open(self.at);
                 f(self.ui);
                 self.ui.recorder(CORE).close(parent);
@@ -1773,6 +1782,8 @@ macro_rules! icons {
             bind_leading_icon Option<Icon>, Icon LeadingIcon;
             /// See [`Self::trailing_icon`].
             bind_trailing_icon Option<Icon>, Icon TrailingIcon;
+            /// See [`Self::icon_size`].
+            bind_icon_size Size, Size IconSize;
         }
     )*};
 }

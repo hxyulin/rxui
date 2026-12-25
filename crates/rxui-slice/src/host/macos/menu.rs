@@ -401,7 +401,7 @@ mod tests {
                 // Nothing handles it.
                 MenuItem::command(&command("Off", 'o')),
             );
-        let model = MenuBar::usual()
+        let model = MenuBar::standard()
             .app_item(MenuItem::new("Settings…"))
             .menu(view);
         let [bar, _, window] = menus.build(&model, true);

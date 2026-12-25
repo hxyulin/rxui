@@ -8,6 +8,7 @@ use crate::{
     list::RowId,
     native::WindowHandle,
     react::{self, Reaction},
+    record::Site,
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
     tasks::{self, TaskResult},
@@ -364,11 +365,15 @@ impl<V: 'static> Cx<'_, V> {
     /// turns, so an important message needs a sender of its own to overtake a flood.
     ///
     /// If only the newest value counts, use [`Value::writer`](crate::Value::writer).
+    #[track_caller]
     pub fn sender<M: Send + 'static>(
         &mut self,
         f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
     ) -> Sender<M> {
-        self.sender_with_limit(send::LIMIT, f)
+        let sender = self.sender_with_limit(send::LIMIT, f);
+        #[cfg(debug_assertions)]
+        crate::check::note_added(Site::here(), self.entity.id(), sender.liveness());
+        sender
     }
     pub(crate) fn sender_with_limit<M: Send + 'static>(
         &mut self,
@@ -401,6 +406,8 @@ impl<V: 'static> Cx<'_, V> {
         S::Item: ToOwned,
     {
         let (reaction, end) = react::on_change(self.entity.downgrade(), source, f);
+        #[cfg(debug_assertions)]
+        crate::check::note_added(Site::here(), self.entity.id(), reaction.liveness());
         self.entity.attach(end);
         reaction
     }

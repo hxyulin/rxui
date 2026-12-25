@@ -25,7 +25,7 @@ mod measure {
         gpu::Gpu,
         usage::{self, instructions},
     };
-    use rxui_slice::{Entity, Spring, Ui, Value, View, Window, scene::Color};
+    use rxui_slice::{Color, Entity, Spring, Ui, Value, View, embed::Window};
     use std::time::Duration;
 
     const SIZE: [u32; 2] = [900, 520];

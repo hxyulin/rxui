@@ -2,8 +2,7 @@
 //! tell the scripts their state. `check.mjs` builds, serves and drives it.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use rxui_slice::{
-    Canvas, ElementRef, Gradient, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View,
-    scene::Color,
+    Canvas, Color, ElementRef, Gradient, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -195,7 +194,7 @@ mod page {
                 "../../../rxui/tests/fonts/SourceSans3-Regular.otf"
             ))
             .theme_mode(rxui_slice::ThemeMode::Dark)
-            .background([0.09, 0.1, 0.13, 1.])
+            .background(Color::rgb(23, 26, 33))
             .rendering(rendering);
         if above {
             canvas = canvas.above_page();

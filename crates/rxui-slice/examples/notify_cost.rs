@@ -5,7 +5,7 @@
 #[path = "shared/usage.rs"]
 mod usage;
 
-use rxui_slice::{Entity, FixedText, ListValue, Ui, Value, View, Window};
+use rxui_slice::{Entity, ListValue, Ui, Value, View, embed::Window, render::text::FixedText};
 use std::fmt::Write;
 use usage::instructions;
 

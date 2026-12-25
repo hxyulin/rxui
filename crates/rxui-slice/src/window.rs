@@ -18,7 +18,7 @@ use crate::{
         Shows, Site, Target, is_same_variant,
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
-    scene::{Draw, Frame},
+    scene::{Color, Draw, Frame},
     scroll::Area,
     select::TextSelection,
     selection::take_found,
@@ -83,9 +83,7 @@ pub struct FrameCounts {
 #[derive(Default)]
 struct WindowLook {
     theme: Option<Theme>,
-    background: Option<[f32; 4]>,
-    /// Replaces the first colors of the table.
-    colors: Vec<[f32; 4]>,
+    background: Option<Color>,
     /// The version of [`theme::look`] that the window shows. Zero if that has to be looked up.
     version: u32,
 }
@@ -293,11 +291,9 @@ impl Window {
             }
         }
     }
-    /// Replaces the background and the first colors of the theme, as straight sRGB. Without a
-    /// background, it is that of the theme.
-    pub fn set_colors(&mut self, background: impl Into<Option<[f32; 4]>>, colors: &[[f32; 4]]) {
-        self.look.background = background.into();
-        self.look.colors = colors.to_vec();
+    /// Sets the color behind everything, or that of the theme again.
+    pub fn set_background(&mut self, color: impl Into<Option<Color>>) {
+        self.look.background = color.into();
         self.look.version = 0;
     }
     /// Gives this window a theme of its own, or that of the application again. Only its colors
@@ -328,12 +324,8 @@ impl Window {
         if self.look.version != version {
             self.look.version = version;
             let theme = self.theme();
-            let mut colors = theme.table().to_vec();
-            let own = &self.look.colors;
-            colors.resize(colors.len().max(own.len()), [0.; 4]);
-            colors[..own.len()].copy_from_slice(own);
-            if self.colors != colors {
-                self.colors = colors;
+            if self.colors != theme.table() {
+                self.colors = theme.table().to_vec();
                 self.send_colors = true;
             }
             self.tree.theme = theme.clone();
@@ -545,7 +537,11 @@ impl Window {
                 .size
                 .map(|v| (v * scene.scale_factor).round().max(0.) as u32),
             scale_factor: scene.scale_factor,
-            background: self.look.background.unwrap_or(self.colors[0]),
+            background: self
+                .look
+                .background
+                .unwrap_or(theme::BACKGROUND)
+                .straight(&self.colors),
             instances: scene.end,
             writes: &scene.writes,
             data: &scene.data,
@@ -671,6 +667,8 @@ impl Window {
             }
             let hooks = std::mem::take(&mut self.tree.hooks);
             for (place, hook) in hooks {
+                #[cfg(debug_assertions)]
+                let hook: Rc<dyn Fn()> = Rc::new(move || crate::check::mount(&*hook));
                 in_window(self.id, place, || defer(vec![hook]));
             }
             settle_values();
@@ -853,8 +851,6 @@ impl Window {
             true => Vec::new(),
             false => self.first_binds(e, node),
         };
-        #[cfg(debug_assertions)]
-        node.check_look();
         let style = self.tree.styles.add(&node.style);
         self.tree.fill(
             e,
@@ -1145,6 +1141,8 @@ impl Window {
         } else {
             old_hooks
         };
+        #[cfg(debug_assertions)]
+        crate::check::check_nodes(&rec.nodes);
         self.apply(e, rec.nodes);
         // What is inside appears first.
         self.tree
@@ -1312,13 +1310,13 @@ impl Window {
             listeners: Vec::new(),
             free: Vec::new(),
         };
+        #[cfg(debug_assertions)]
+        crate::check::check_nodes(nodes);
         for (part, node) in nodes.iter().enumerate() {
             let content = match node.content {
                 Some(NodeContent::Row(n)) => Some((n, node.site)),
                 _ => None,
             };
-            #[cfg(debug_assertions)]
-            node.check_look();
             let mut style = node.style;
             style.look.changes |= (is_chosen && node.parent == NO_PARENT) as u32;
             template.parts.push(Part {

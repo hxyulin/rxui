@@ -13,8 +13,7 @@
 //! lost. `--load` changes 1,200 labels with each frame. `--seconds N` stops after this time, and
 //! prints how long relative motion took from the mouse to the listener.
 use rxui_slice::{
-    Entity, KeyCode, PointerLock, Ui, Value, View, WindowEvent, host::now, scene::Color,
-    unlock_pointer,
+    Color, Entity, KeyCode, PointerLock, Ui, Value, View, WindowEvent, embed::now, unlock_pointer,
 };
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
@@ -191,7 +190,7 @@ impl View for Capture {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{WindowOptions, host::Report};
+    use rxui_slice::{WindowOptions, embed::Report};
     use std::{
         sync::{
             Arc,
@@ -225,7 +224,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = WindowOptions::new("Capture")
         .size([1200., 860.])
         .fullscreen(has("--fullscreen"))
-        .background([0.09, 0.1, 0.13, 1.]);
+        .background(Color::rgb(23, 26, 33));
 
     let is_lost = Arc::new(AtomicBool::new(false));
     let work = Rc::new(RefCell::new(Vec::new()));

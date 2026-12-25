@@ -2,7 +2,7 @@
 //! move, also to another window. It only uses what every application can use.
 #![allow(dead_code, reason = "each user of this file needs another part")]
 use rxui_slice::{
-    Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, scene::Color, theme,
+    Color, Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, theme,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 

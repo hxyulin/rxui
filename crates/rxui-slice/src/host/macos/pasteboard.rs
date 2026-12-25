@@ -1,6 +1,6 @@
 //! The clipboard of the system.
 #![allow(unsafe_code)]
-use crate::Clipboard;
+use crate::edit::Clipboard;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::NSString;

@@ -20,6 +20,9 @@ use std::{fmt, rc::Rc};
 pub struct Binding<T> {
     source: Source<T>,
     propose: Option<Listener<T>>,
+    /// The changes of the source at the last proposal, and how many in a row changed nothing.
+    #[cfg(debug_assertions)]
+    refused: Rc<std::cell::Cell<(u32, u32)>>,
 }
 enum Source<T> {
     Value(Value<T>),
@@ -33,6 +36,8 @@ impl<T> Clone for Binding<T> {
                 Source::Derived(value) => Source::Derived(value.clone()),
             },
             propose: self.propose.clone(),
+            #[cfg(debug_assertions)]
+            refused: self.refused.clone(),
         }
     }
 }
@@ -80,12 +85,43 @@ impl<T: 'static> Binding<T> {
         T: PartialEq,
     {
         match (&self.propose, &self.source) {
-            (Some(f), _) => f.call(new),
+            (Some(f), _) => {
+                #[cfg(debug_assertions)]
+                self.check_refusal(&new);
+                f.call(new);
+            }
             (None, Source::Value(value)) => value.set(new),
             (None, Source::Derived(_)) => report(
                 Site::here(),
                 "a control cannot change a derived value. Give the control an `on_propose`",
             ),
+        }
+    }
+    /// Warns about an `on_propose` that seems to wait for a change instead of making it.
+    #[cfg(debug_assertions)]
+    #[track_caller]
+    fn check_refusal(&self, new: &T)
+    where
+        T: PartialEq,
+    {
+        // The user asks for nothing new, for example at the end of a slider.
+        if self.with(|now| now == new) {
+            return;
+        }
+        let changes = match &self.source {
+            Source::Value(value) => value.changes(),
+            Source::Derived(value) => value.changes(),
+        };
+        let (before, refused) = self.refused.get();
+        let refused = if changes == before { refused + 1 } else { 1 };
+        self.refused.set((changes, refused));
+        if refused == 4 {
+            report(
+                Site::here(),
+                "`on_propose` of this control got three values and set none, so the control does \
+                 not move. It runs instead of a change: set the value there. To react after a \
+                 change, use `cx.on_change`. If this is on purpose, ignore it",
+            );
         }
     }
     /// Gives `f` the value that is there after the application has answered all proposals. For the
@@ -134,6 +170,8 @@ impl<T> From<Value<T>> for Binding<T> {
         Self {
             source: Source::Value(value),
             propose: None,
+            #[cfg(debug_assertions)]
+            refused: Rc::default(),
         }
     }
 }
@@ -147,6 +185,8 @@ impl<T> From<Derived<T>> for Binding<T> {
         Self {
             source: Source::Derived(value),
             propose: None,
+            #[cfg(debug_assertions)]
+            refused: Rc::default(),
         }
     }
 }

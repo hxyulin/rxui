@@ -1,5 +1,5 @@
 //! A canvas that the CPU draws.
-use super::{WebError, renderer::Canvas, translate::write_straight};
+use super::{WebError, renderer::WindowCanvas, translate::write_straight};
 use crate::cpu::{Area, CpuTarget, Format};
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData, js_sys::Reflect};
@@ -43,8 +43,8 @@ impl Bitmap {
     pub fn draw<R, E: Into<WebError>>(
         &mut self,
         size: [u32; 2],
-        canvas: &mut Canvas,
-        draw: impl FnOnce(&mut Canvas, CpuTarget<'_>) -> Result<Option<R>, E>,
+        canvas: &mut WindowCanvas,
+        draw: impl FnOnce(&mut WindowCanvas, CpuTarget<'_>) -> Result<Option<R>, E>,
     ) -> Result<Option<R>, WebError> {
         if size != self.size {
             self.size = size;

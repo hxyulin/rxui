@@ -121,7 +121,7 @@ colors! {
     TEXT_SHADOW_COLOR;
 }
 /// A color of the application, which gives the numbers from 0 itself. Each theme gets their values
-/// from [`Theme::own_colors`].
+/// from [`Theme::with_own_colors`].
 ///
 /// A color without a value is magenta, and debug builds log its number. A library of controls
 /// should take a [`Color`] instead, because another one could use the same number.
@@ -287,11 +287,11 @@ struct Data {
 /// Sources for the names of colors and sizes. A clone is cheap, and changes make a new theme.
 ///
 /// ```
-/// use rxui_slice::{Theme, scene::Color, theme};
+/// use rxui_slice::{Color, Theme, theme};
 /// const TRACE: Color = theme::own_color(0);
 /// let dark = Theme::dark()
 ///     .with_color(theme::ACCENT, Color::hex(0x10a37f))
-///     .own_colors([Color::hex(0x58a6ff)]);
+///     .with_own_colors([Color::hex(0x58a6ff)]);
 /// assert_eq!(dark.color(TRACE)[2], 1.);
 /// assert!(dark.is_dark());
 /// ```
@@ -364,7 +364,7 @@ impl Theme {
     }
     /// Gives values to the colors of the application, from [`own_color(0)`](own_color) on.
     #[must_use]
-    pub fn own_colors(mut self, colors: impl IntoIterator<Item = Color>) -> Self {
+    pub fn with_own_colors(mut self, colors: impl IntoIterator<Item = Color>) -> Self {
         let new: Vec<_> = colors.into_iter().map(|c| self.color(c)).collect();
         let all = &mut Arc::make_mut(&mut self.0).colors;
         all.truncate(RESERVED as usize);
