@@ -412,7 +412,14 @@ mouse and keyboard with little delay. It needs these things from the core:
 - **Short delay.** A new video frame is drawn at once, with all other changes that wait. On macOS,
   the display link of the view paces the frames, and not `CAMetalDisplayLink`, which plans each frame
   of a window 41.5 ms ahead. From an input to the screen it takes 28 to 29 ms at 120 Hz, against 47
-  ms with `CAMetalDisplayLink` and 25 to 28 ms in 0.2.
+  ms with `CAMetalDisplayLink` and 25 to 28 ms in 0.2. A frame starts as late in a refresh as is
+  safe. The layer waits for the display. Without that, a change is visible 5 to 8 ms earlier, but
+  2 to 4% of the changes were never seen in a recording of the screen, and Metal reports wrong
+  times. This can become an option later.
+- **Layers without Metal.** Core Animation can show an `IOSurface` that the CPU filled, in BGRA or
+  as the two planes of a video. In a recording of the screen, planes appear as soon as an image
+  from Metal, after 13 to 17 ms. BGRA is as fast when each refresh has a change. For single changes
+  this is not measured yet, because the test filled its surface slowly.
 - **A UI thread that never waits.** The UI thread reads input, lays out and writes the scene. It
   starts a frame only when a scene buffer and a window image are free, and otherwise does it at the
   next signal. So it never blocks for the GPU or the screen. A thread of its own for drawing is not

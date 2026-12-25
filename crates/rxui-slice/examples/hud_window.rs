@@ -10,9 +10,8 @@
 //! only this application gets. Nothing is drawn while the screen is off or locked. `--offscreen`
 //! measures the frames without a window.
 //!
-//! `--pacing` chooses when frames start: `metal`, `metal-fixed`, `view`, `view-two`, `view-late`
-//! or `view-unsynced`. `--samples FILE` writes all times to a file in place of the results, and
-//! `--table DIRECTORY` prints a table from such files with names as `video.view.1`.
+//! To compare versions, `--samples FILE` writes all times to a file in place of the results, and
+//! `--table DIRECTORY` prints a table from such files with names as `video.metal.1`.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Align, Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
 
@@ -123,7 +122,7 @@ fn engine() -> Engine {
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use meter::{Mover, meter, process};
-    use rxui_slice::host::{Host, Pacing, Report, WindowOptions};
+    use rxui_slice::host::{Host, Report, WindowOptions};
     use std::{
         sync::{
             Arc,
@@ -148,10 +147,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let mut host = Host::new(engine())?;
-    if let Some(name) = value("--pacing") {
-        let found = Pacing::ALL.iter().find(|(n, _)| n == name);
-        host.set_pacing(found.ok_or("no pacing has this name")?.1);
-    }
     let hud = Hud::new();
     let writers: Vec<_> = hud.health.iter().map(Value::writer).collect();
     let (stream, video) = host.video();

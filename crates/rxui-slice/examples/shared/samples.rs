@@ -1,7 +1,7 @@
 //! Files with the times of several runs, and one table of them.
 use super::meter::percentile;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write,
     io,
     path::{Path, PathBuf},
@@ -45,23 +45,27 @@ fn ms(value: f64) -> String {
     }
 }
 
-/// Reads files with names as `video.view.1`: the load, the pacing and the round.
+/// Reads files with names as `video.metal.1`: the load, the version and the round.
 pub fn table(directory: &Path) -> io::Result<String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(directory)?
         .map(|entry| entry.map(|e| e.path()))
         .collect::<io::Result<_>>()?;
     files.sort();
+    let name = |file: &Path| {
+        let name = file.file_name()?.to_str()?;
+        name.split('.').nth(1).map(str::to_owned)
+    };
+    let versions: BTreeSet<String> = files.iter().filter_map(|f| name(f)).collect();
     let mut text = String::new();
     for (load, title) in LOADS {
         let heads = [
-            "pacing", "input", "rounds", "95%", "most", "refr.", "video", "95%", "commit", "plan",
-            "gap", "95%", "uneven", "fps", "lost", "pics", "left", "work", "wait95", "most",
-            "idle",
+            "version", "input", "rounds", "95%", "most", "refr.", "video", "95%", "commit", "gap",
+            "95%", "uneven", "fps", "lost", "pics", "left", "work", "wait95", "most", "idle",
         ];
         writeln!(text, "== {title}").expect("a string has room");
         line(&mut text, &heads.map(String::from));
-        for (pacing, _) in rxui_slice::host::Pacing::ALL {
-            let start = format!("{load}.{pacing}.");
+        for version in &versions {
+            let start = format!("{load}.{version}.");
             let named = files.iter().filter(|file| {
                 let name = file.file_name().and_then(|n| n.to_str());
                 name.is_some_and(|n| n.starts_with(&start))
@@ -71,16 +75,16 @@ pub fn table(directory: &Path) -> io::Result<String> {
                 .iter()
                 .all(|run| run.get("gap").is_none_or(Vec::is_empty))
             {
-                writeln!(text, "{pacing:<14} no frame was on the screen").expect("as above");
+                writeln!(text, "{version:<14} no frame was on the screen").expect("as above");
                 continue;
             }
-            line(&mut text, &row(pacing, &runs));
+            line(&mut text, &row(version, &runs));
         }
         text.push('\n');
     }
     Ok(text)
 }
-fn row(pacing: &str, runs: &[Samples]) -> [String; 21] {
+fn row(version: &str, runs: &[Samples]) -> [String; 20] {
     let all = |name: &str| -> Vec<f64> {
         let values = runs.iter().filter_map(|run| run.get(name));
         values.flatten().copied().collect()
@@ -98,7 +102,7 @@ fn row(pacing: &str, runs: &[Samples]) -> [String; 21] {
     let uneven = uneven.count() as f64 / gaps.len() as f64 * 100.;
     let fps = gaps.len() as f64 / gaps.iter().sum::<f64>() * 1e3;
     [
-        pacing.to_owned(),
+        version.to_owned(),
         ms(part("input", 0.5)),
         rounds.collect::<Vec<_>>().join("/"),
         ms(part("input", 0.95)),
@@ -107,7 +111,6 @@ fn row(pacing: &str, runs: &[Samples]) -> [String; 21] {
         ms(part("picture", 0.5)),
         ms(part("picture", 0.95)),
         ms(part("commit", 0.5)),
-        ms(part("plan", 0.5)),
         ms(middle),
         ms(part("gap", 0.95)),
         format!("{uneven:.0}%"),
@@ -121,7 +124,7 @@ fn row(pacing: &str, runs: &[Samples]) -> [String; 21] {
         sum("idle-wakes"),
     ]
 }
-fn line(text: &mut String, cells: &[String; 21]) {
+fn line(text: &mut String, cells: &[String; 20]) {
     let [name, input, rounds, rest @ ..] = cells;
     write!(text, "{name:<14}{input:>6}{rounds:>12}").expect("a string has room");
     for cell in rest {

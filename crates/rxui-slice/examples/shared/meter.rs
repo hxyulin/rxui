@@ -179,11 +179,10 @@ pub struct Meter {
     delays: Vec<f64>,
     /// Milliseconds from the arrival of a picture to the screen.
     video: Vec<f64>,
-    /// Milliseconds from the call of the display: to the start of the frame, to the time until
-    /// which the system wants it, and to the time at which it plans to show it.
+    /// Milliseconds from the call of the display: to the start of the frame, and to the
+    /// time until which the system wants it.
     waits: Vec<f64>,
     targets: Vec<f64>,
-    plans: Vec<f64>,
     /// Milliseconds from the commit to the screen.
     commits: Vec<f64>,
     presented: Vec<f64>,
@@ -264,7 +263,6 @@ impl Meter {
                     let after = |to: f64| (to - refresh.call) * 1e3;
                     self.waits.push(after(shot.start));
                     self.targets.push(after(refresh.target));
-                    self.plans.extend(refresh.presentation.map(after));
                 }
             }
             Report::LeftOut => self.left_out += 1,
@@ -296,7 +294,6 @@ impl Meter {
             ("picture", std::mem::take(&mut self.video)),
             ("wait", std::mem::take(&mut self.waits)),
             ("target", std::mem::take(&mut self.targets)),
-            ("plan", std::mem::take(&mut self.plans)),
             ("commit", std::mem::take(&mut self.commits)),
             ("work", std::mem::take(&mut self.times)),
             ("blocked", std::mem::take(&mut self.blocked)),
@@ -340,7 +337,6 @@ impl Meter {
             &mut self.waits,
         );
         line("  to the end of the refresh, ms", &mut self.targets);
-        line("  to the planned time on the screen, ms", &mut self.plans);
         line("from the commit to the screen, ms", &mut self.commits);
         let [pictures, parts, layouts] = self.pictures;
         println!(

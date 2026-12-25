@@ -2,8 +2,8 @@
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
-//! the changes wait for the next refresh. A window draws at most once per refresh. When exactly
-//! a frame starts is still a trial, see `pacing.rs`.
+//! the changes wait for the next refresh. A window draws at most once per refresh, as late as is
+//! safe, see `pacing.rs`.
 //!
 //! After a window has nothing to draw for some refreshes, the display stops asking. Then the
 //! thread sleeps until an event, a [`Writer`](crate::Writer) or a [`VideoWriter`] wakes it. The
@@ -20,8 +20,6 @@ use crate::{
 use keyboard::{Keyboard, Pasteboard};
 pub use layer::now;
 use layer::{Image, Layer};
-#[doc(hidden)]
-pub use pacing::Pacing;
 pub use pacing::Refresh;
 use pacing::{Pace, Start};
 pub use renderer::{Canvas, Renderer};
@@ -201,7 +199,6 @@ impl Host {
                 presented: Arc::default(),
                 failure: None,
                 proxy: event_loop.create_proxy(),
-                pacing: Pacing::ViewLinkLate,
                 next_start: None,
             },
             event_loop,
@@ -222,11 +219,6 @@ impl Host {
             proxy.send_event(Message::Wake).ok();
         });
         (Rc::new(stream), writer)
-    }
-    /// Sets when frames start, for windows that open later.
-    #[doc(hidden)]
-    pub fn set_pacing(&mut self, pacing: Pacing) {
-        self.state.pacing = pacing;
     }
     /// Sets what gets reports about each frame.
     pub fn on_report(&mut self, f: impl FnMut(Report) + 'static) {
@@ -266,8 +258,7 @@ struct Shown {
     number: usize,
     size: [u32; 2],
     scale: f32,
-    /// Only without a `CAMetalDisplayLink`.
-    pace: Option<Pace>,
+    pace: Pace,
     /// The last call of the display, while it calls.
     refresh: Option<Refresh>,
     /// Refreshes without a change.
@@ -348,7 +339,6 @@ struct State {
     presented: Arc<Mutex<Vec<(u64, f64)>>>,
     failure: Option<HostError>,
     proxy: EventLoopProxy<Message>,
-    pacing: Pacing,
     /// When a waiting change can be drawn, if the display does not call before.
     next_start: Option<f64>,
 }
@@ -362,7 +352,7 @@ impl State {
         let presented = std::mem::take(&mut *self.presented.lock().expect("lock poisoned"));
         for (frame, time) in presented {
             // Each window only knows its own frames.
-            for pace in self.windows.iter_mut().filter_map(|w| w.pace.as_mut()) {
+            for pace in self.windows.iter_mut().map(|w| &mut w.pace) {
                 pace.presented(frame, time);
             }
             self.report(Report::Presented { frame, time });
@@ -384,7 +374,7 @@ impl State {
             proxy.send_event(Message::Wake).ok();
         };
         let device = self.renderer.metal().device();
-        let layer = Layer::new(&native, device, self.pacing, wake)?;
+        let layer = Layer::new(&native, device, wake)?;
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
@@ -397,7 +387,7 @@ impl State {
             number: self.opened,
             size: [0; 2],
             scale: 1.,
-            pace: (!self.pacing.has_metal_link()).then(|| Pace::new(self.pacing)),
+            pace: Pace::new(),
             refresh: None,
             idle: 0,
             buttons: 0,
@@ -413,9 +403,7 @@ impl State {
         if let Some(image) = self.windows[at].layer.first_image() {
             self.draw(at, &image)?;
         }
-        if self.windows[at].pace.is_some() {
-            self.windows[at].layer.prepare_image();
-        }
+        self.windows[at].layer.prepare_image();
         self.windows[at].native.set_visible(true);
         Ok(())
     }
@@ -424,13 +412,11 @@ impl State {
         let start = now();
         self.frames += 1;
         let frame = self.frames;
-        if self.report.is_some() || self.windows[at].pace.is_some() {
-            let presented = self.presented.clone();
-            image.on_presented(move |time| {
-                let mut presented = presented.lock().expect("lock poisoned");
-                presented.push((frame, time));
-            });
-        }
+        let presented = self.presented.clone();
+        image.on_presented(move |time| {
+            let mut presented = presented.lock().expect("lock poisoned");
+            presented.push((frame, time));
+        });
         let shown = &mut self.windows[at];
         let (size, target) = (image.size(), image.target());
         let result = (self.renderer).draw(&mut shown.canvas, size, shown.scale, target);
@@ -446,9 +432,8 @@ impl State {
             }
         };
         let commit = now();
-        if let Some(pace) = &mut shown.pace {
-            pace.drew(frame, start, commit, self.renderer.metal().gpu_seconds());
-        }
+        let gpu_seconds = self.renderer.metal().gpu_seconds();
+        shown.pace.drew(frame, start, commit, gpu_seconds);
         shown.layer.set_background(shown.canvas.background());
         shown.idle = 0;
         let (window, input) = (shown.number, shown.input.take());
@@ -478,30 +463,13 @@ impl State {
         self.report(Report::Failed);
         Ok(())
     }
-    /// Draws the image that a `CAMetalDisplayLink` brought.
-    fn turn_offered(&mut self, at: usize) -> Result<(), HostError> {
+    /// Draws a window if it has changes and its refresh has room for a frame.
+    fn turn_window(&mut self, at: usize) -> Result<(), HostError> {
         let shown = &mut self.windows[at];
-        let Some(image) = shown.layer.take_offered() else {
-            return Ok(());
-        };
+        let called = shown.layer.take_refresh();
+        shown.refresh = called.or(shown.refresh);
+        let left_out = called.is_some_and(|refresh| shown.pace.called(refresh));
         if !shown.needs_frame() {
-            shown.idle += 1;
-        } else if self.renderer.ready(&mut shown.canvas) {
-            self.draw(at, &image)?;
-        } else {
-            self.report(Report::Busy);
-        }
-        Ok(())
-    }
-    /// Draws a window without a `CAMetalDisplayLink`, if its refresh has room for a frame.
-    fn turn_paced(&mut self, at: usize, called: Option<Refresh>) -> Result<(), HostError> {
-        let shown = &mut self.windows[at];
-        let Some(pace) = &mut shown.pace else {
-            return Ok(());
-        };
-        let left_out = called.is_some_and(|refresh| pace.called(refresh));
-        let needs_frame = shown.canvas.needs_frame() || shown.canvas.size() != shown.size;
-        if !needs_frame {
             shown.idle += u32::from(called.is_some());
             return Ok(());
         }
@@ -509,10 +477,10 @@ impl State {
             self.report(Report::LeftOut);
             return Ok(());
         }
-        if !(shown.layer.is_visible() && !shown.size.contains(&0)) {
+        if !shown.is_visible() {
             return Ok(());
         }
-        if let Start::At(time) = pace.start(now()) {
+        if let Start::At(time) = shown.pace.start(now()) {
             self.next_start = Some(self.next_start.map_or(time, |t| t.min(time)));
             return Ok(());
         }
@@ -522,7 +490,7 @@ impl State {
             return Ok(());
         }
         let Some(image) = shown.layer.take_image(shown.size) else {
-            if pace.no_image(now()) {
+            if shown.pace.no_image(now()) {
                 self.report(Report::LeftOut);
             }
             return Ok(());
@@ -540,14 +508,7 @@ impl State {
     fn turn(&mut self) -> Result<(), HostError> {
         self.next_start = None;
         for at in 0..self.windows.len() {
-            let shown = &mut self.windows[at];
-            let called = shown.layer.take_refresh();
-            shown.refresh = called.or(shown.refresh);
-            if shown.pace.is_some() {
-                self.turn_paced(at, called)?;
-            } else {
-                self.turn_offered(at)?;
-            }
+            self.turn_window(at)?;
         }
         // A frame of one window can change values that another one follows.
         for shown in &mut self.windows {
@@ -564,9 +525,7 @@ impl State {
             shown.layer.set_running(running);
             if !running {
                 shown.refresh = None;
-                if let Some(pace) = &mut shown.pace {
-                    pace.stop();
-                }
+                shown.pace.stop();
             }
         }
         Ok(())

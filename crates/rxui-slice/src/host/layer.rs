@@ -1,28 +1,23 @@
 //! The `CAMetalLayer` of a window, and the images that the system offers for it.
 //!
 //! `nextDrawable` waits up to a second while all images are in use. The UI thread never does
-//! that. A `CAMetalDisplayLink` calls it once per refresh, and brings an image that is free.
-//! With the display link of the view, another thread gets the next image in advance.
+//! that. Another thread gets the next image in advance.
 #![allow(unsafe_code)]
-use super::{
-    HostError,
-    pacing::{Pacing, Refresh},
-};
+use super::{HostError, pacing::Refresh};
 use crate::metal::MetalTarget;
 use block2::RcBlock;
 use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::{Retained, autoreleasepool},
-    runtime::{AnyClass, NSObject, ProtocolObject},
+    runtime::{NSObject, NSObjectProtocol, ProtocolObject},
     sel,
 };
 use objc2_app_kit::{NSApplication, NSColor, NSView, NSWindow, NSWindowOcclusionState};
-use objc2_foundation::{NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSSize};
+use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSSize};
 use objc2_metal::{MTLDevice, MTLDrawable, MTLPixelFormat, MTLTexture};
 use objc2_quartz_core::{
-    CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalDisplayLink,
-    CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate, CAMetalDrawable, CAMetalLayer,
-    kCAGravityBottomLeft, kCAGravityTopLeft,
+    CACurrentMediaTime, CADisplayLink, CAMetalDrawable, CAMetalLayer, kCAGravityBottomLeft,
+    kCAGravityTopLeft,
 };
 use std::{
     cell::Cell,
@@ -71,18 +66,12 @@ impl Image {
     }
 }
 
-/// What the last call of a display link brought.
-#[derive(Default)]
-struct Called {
-    refresh: Cell<Option<Refresh>>,
-    image: Cell<Option<Image>>,
-}
-
 define_class!(
     // SAFETY: NSObject has no rules for subclasses, and Delegate does not implement Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Called]
+    #[ivars = Cell<Option<Refresh>>]
+    /// Keeps the last call of the display link.
     struct Delegate;
 
     // SAFETY: NSObjectProtocol has no rules for a subclass of NSObject.
@@ -92,82 +81,32 @@ define_class!(
         // SAFETY: The selector of a display link takes the link and returns nothing.
         #[unsafe(method(called:))]
         fn called(&self, link: &CADisplayLink) {
-            self.ivars().refresh.set(Some(Refresh {
+            self.ivars().set(Some(Refresh {
                 call: now(),
                 target: link.targetTimestamp(),
-                presentation: None,
-            }));
-        }
-    }
-
-    // SAFETY: The method has the signature of the protocol.
-    unsafe impl CAMetalDisplayLinkDelegate for Delegate {
-        #[unsafe(method(metalDisplayLink:needsUpdate:))]
-        fn update(&self, _: &CAMetalDisplayLink, update: &CAMetalDisplayLinkUpdate) {
-            // The event loop takes the image in the same turn.
-            self.ivars().image.set(Some(Image::new(update.drawable())));
-            self.ivars().refresh.set(Some(Refresh {
-                call: now(),
-                target: update.targetTimestamp(),
-                presentation: Some(update.targetPresentationTimestamp()),
             }));
         }
     }
 );
 
-enum Link {
-    Metal(Retained<CAMetalDisplayLink>),
-    View(Retained<CADisplayLink>),
-}
+/// Calls the delegate on each refresh of the display.
+struct Link(Retained<CADisplayLink>);
 impl Link {
-    /// Creates a paused link that calls the delegate. The caller keeps the delegate.
-    fn new(layer: &Layer) -> Self {
-        let delegate = &*layer.delegate;
-        // Common modes keep the link running while the user resizes the window.
-        let run_loop = NSRunLoop::currentRunLoop();
-        if !layer.pacing.has_metal_link() {
-            // SAFETY: The delegate has this method with the signature that a link calls.
-            let link =
-                unsafe { (layer.view).displayLinkWithTarget_selector(delegate, sel!(called:)) };
-            link.setPaused(true);
-            // SAFETY: This is the run loop of the main thread, on which the delegate lives.
-            unsafe { link.addToRunLoop_forMode(&run_loop, NSRunLoopCommonModes) };
-            return Self::View(link);
-        }
-        let link =
-            CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), &layer.layer);
-        // A frame takes much less than a refresh, so the shortest delay is enough.
-        link.setPreferredFrameLatency(1.);
-        if layer.pacing == Pacing::MetalLinkFixed
-            && let Some(screen) = layer.native.screen()
-        {
-            let rate = screen.maximumFramesPerSecond() as f32;
-            link.setPreferredFrameRateRange(CAFrameRateRange {
-                minimum: rate,
-                maximum: rate,
-                preferred: rate,
-            });
-        }
-        link.setDelegate(Some(ProtocolObject::from_ref(delegate)));
+    /// Creates a paused link. The caller keeps the delegate.
+    fn new(view: &NSView, delegate: &Delegate) -> Self {
+        // SAFETY: The delegate has this method with the signature that a link calls.
+        let link = unsafe { view.displayLinkWithTarget_selector(delegate, sel!(called:)) };
         link.setPaused(true);
+        // Common modes keep the link running while the user resizes the window.
         // SAFETY: This is the run loop of the main thread, on which the delegate lives.
-        unsafe { link.addToRunLoop_forMode(&run_loop, NSRunLoopCommonModes) };
-        Self::Metal(link)
-    }
-    fn set_paused(&self, paused: bool) {
-        match self {
-            Self::Metal(link) => link.setPaused(paused),
-            Self::View(link) => link.setPaused(paused),
-        }
+        unsafe { link.addToRunLoop_forMode(&NSRunLoop::currentRunLoop(), NSRunLoopCommonModes) };
+        Self(link)
     }
 }
 impl Drop for Link {
     fn drop(&mut self) {
         // The run loop keeps the link until this call.
-        match self {
-            Self::Metal(link) => link.invalidate(),
-            Self::View(link) => link.invalidate(),
-        }
+        self.0.invalidate();
     }
 }
 
@@ -284,9 +223,7 @@ pub(super) struct Layer {
     layer: Retained<CAMetalLayer>,
     view: Retained<NSView>,
     native: Retained<NSWindow>,
-    pacing: Pacing,
     link: Option<Link>,
-    /// The links do not all retain it.
     delegate: Retained<Delegate>,
     supply: Option<Supply>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -299,37 +236,34 @@ impl Layer {
     pub fn new(
         window: &Window,
         device: &ProtocolObject<dyn MTLDevice>,
-        pacing: Pacing,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, HostError> {
         let main = MainThreadMarker::new().ok_or(HostError::Unsupported)?;
-        if AnyClass::get(c"CAMetalDisplayLink").is_none() {
-            return Err(HostError::Unsupported);
-        }
         let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
             return Err(HostError::Unsupported);
         };
         // SAFETY: The handle points to the NSView of the window, which lives as long as
         // `window` is borrowed. This is the main thread.
         let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        // Since macOS 14.
+        if !view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+            return Err(HostError::Unsupported);
+        }
         let native = view.window().ok_or(HostError::Unsupported)?;
         let layer = CAMetalLayer::new();
         layer.setDevice(Some(device));
         layer.setPixelFormat(FORMAT);
-        layer.setMaximumDrawableCount(pacing.images());
-        layer.setDisplaySyncEnabled(pacing.is_synced());
         // The layer is set first, so the view does not create one. AppKit keeps the frame of
         // the layer equal to the view.
         view.setLayer(Some(&layer));
         view.setWantsLayer(true);
-        let delegate = Delegate::alloc(main).set_ivars(Called::default());
+        let delegate = Delegate::alloc(main).set_ivars(Cell::default());
         // SAFETY: The `init` of NSObject has this signature.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
         Ok(Self {
             layer,
             view: view.retain(),
             native,
-            pacing,
             link: None,
             delegate,
             supply: None,
@@ -371,20 +305,18 @@ impl Layer {
         }
     }
     /// An image for the first frame, before the window is visible. It does not wait, because no
-    /// image is in use. Returns `None` later, because further images come from
-    /// the link or the other thread.
+    /// image is in use. Returns `None` later, because further images come from the other thread.
     pub fn first_image(&self) -> Option<Image> {
-        match (&self.link, &self.supply) {
-            (None, None) => self.layer.nextDrawable().map(Image::new),
-            _ => None,
+        if self.supply.is_some() {
+            return None;
         }
+        self.layer.nextDrawable().map(Image::new)
     }
     /// Uses a new device. All images of the old one are gone.
     pub fn set_device(&mut self, device: &ProtocolObject<dyn MTLDevice>) {
         self.link = None;
         self.supply = None;
-        self.delegate.ivars().image.set(None);
-        self.delegate.ivars().refresh.set(None);
+        self.delegate.ivars().set(None);
         self.running = false;
         self.layer.setDevice(Some(device));
     }
@@ -394,31 +326,22 @@ impl Layer {
             return;
         }
         self.running = running;
-        if self.link.is_none() {
-            self.link = Some(Link::new(self));
-        }
-        if let Some(link) = &self.link {
-            link.set_paused(!running);
-        }
+        let (view, delegate) = (&self.view, &self.delegate);
+        let link = self.link.get_or_insert_with(|| Link::new(view, delegate));
+        link.0.setPaused(!running);
         if !running {
-            self.delegate.ivars().image.set(None);
-            self.delegate.ivars().refresh.set(None);
+            self.delegate.ivars().set(None);
         }
     }
     /// The call of the display since the last time, if there was one.
     pub fn take_refresh(&self) -> Option<Refresh> {
-        self.delegate.ivars().refresh.take()
-    }
-    /// The image that came with the last call of a `CAMetalDisplayLink`.
-    pub fn take_offered(&self) -> Option<Image> {
-        self.delegate.ivars().image.take()
+        self.delegate.ivars().take()
     }
     fn supply(&mut self) -> &Supply {
         self.supply
             .get_or_insert_with(|| Supply::new(&self.layer, self.wake.clone()))
     }
-    /// An image of a size, if one is free. Otherwise `wake` runs when there is one. Only
-    /// without a `CAMetalDisplayLink`, which does not allow `nextDrawable`.
+    /// An image of a size, if one is free. Otherwise `wake` runs when there is one.
     pub fn take_image(&mut self, size: [u32; 2]) -> Option<Image> {
         self.supply().take(size)
     }
