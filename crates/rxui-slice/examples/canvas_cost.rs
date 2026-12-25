@@ -5,7 +5,8 @@
 //! ```
 //!
 //! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
-//! the GPU. An argument chooses the lines that contain it, and `RXUI_SLICE_FRAMES` the number of
+//! the GPU. For Metal, the last number is the time of the GPU per frame in microseconds. An argument
+//! chooses the lines that contain it, and `RXUI_SLICE_FRAMES` the number of
 //! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -38,7 +39,10 @@ fn main() {
         mut change: impl FnMut(&V, usize),
     ) {
         let frames = std::env::var("RXUI_SLICE_FRAMES").map_or(200, |n| n.parse().unwrap());
-        if std::env::args().nth(1).is_some_and(|part| !name.contains(&part)) {
+        if std::env::args()
+            .nth(1)
+            .is_some_and(|part| !name.contains(&part))
+        {
             return;
         }
         let size = [1100., 520.];
@@ -48,7 +52,11 @@ fn main() {
         let mut gpu = gpu::Gpu::new(backend, size.map(|v| (v * scale) as u32));
         let (mut core, mut all) = (0, 0);
         let mut counts = Default::default();
+        let mut gpu_before = 0.;
         for t in 0..WARM + frames {
+            if t == WARM {
+                gpu_before = gpu.gpu_seconds();
+            }
             let start = usage::instructions();
             view.read(|v| change(v, t));
             counts = window.frame(&mut engine);
@@ -63,34 +71,74 @@ fn main() {
         }
         let each = |sum: u64| sum as f64 / frames as f64 / 1000.;
         let (core, all) = (each(core), each(all));
-        println!("{name:26} {scale} {backend:6} {core:8.1} {all:9.1}   {counts:?}");
+        let time = (gpu.gpu_seconds() - gpu_before) * 1e6 / frames as f64;
+        println!("{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {time:7.0}   {counts:?}");
     }
 
     usage::start();
-    println!("{:26} scale and backend, core and whole frame", "");
+    println!(
+        "{:26} scale and backend, core and whole frame, time of the GPU",
+        ""
+    );
     for backend in gpu::Gpu::names() {
         for scale in [1., 2.] {
             // Half of the samples, so that the line does not scroll.
-            measure("chart, nothing", backend, scale, Chart::new(SAMPLES, 1000), |_, _| {});
-            measure("chart, a sample", backend, scale, Chart::new(SAMPLES, 1000), |v, t| {
-                v.lines[0].push(50. + (t % 9) as f32);
-            });
-            measure("chart, a sample per line", backend, scale, Chart::new(SAMPLES, 1000), |v, t| {
-                v.push(1000 + t);
-            });
-            measure("chart, it scrolls", backend, scale, Chart::new(SAMPLES, SAMPLES), |v, t| {
-                v.push(SAMPLES + t);
-            });
+            measure(
+                "chart, nothing",
+                backend,
+                scale,
+                Chart::new(SAMPLES, 1000),
+                |_, _| {},
+            );
+            measure(
+                "chart, a sample",
+                backend,
+                scale,
+                Chart::new(SAMPLES, 1000),
+                |v, t| {
+                    v.lines[0].push(50. + (t % 9) as f32);
+                },
+            );
+            measure(
+                "chart, a sample per line",
+                backend,
+                scale,
+                Chart::new(SAMPLES, 1000),
+                |v, t| {
+                    v.push(1000 + t);
+                },
+            );
+            measure(
+                "chart, it scrolls",
+                backend,
+                scale,
+                Chart::new(SAMPLES, SAMPLES),
+                |v, t| {
+                    v.push(SAMPLES + t);
+                },
+            );
             let jumping = Chart {
                 jump: 100,
                 ..Chart::new(SAMPLES, SAMPLES)
             };
-            measure("chart, it scrolls by 100", backend, scale, jumping, |v, t| {
-                v.push(SAMPLES + t);
-            });
-            measure("chart, another scale", backend, scale, Chart::new(SAMPLES, SAMPLES), |v, t| {
-                v.high.set(100. + (t % 7) as f32);
-            });
+            measure(
+                "chart, it scrolls by 100",
+                backend,
+                scale,
+                jumping,
+                |v, t| {
+                    v.push(SAMPLES + t);
+                },
+            );
+            measure(
+                "chart, another scale",
+                backend,
+                scale,
+                Chart::new(SAMPLES, SAMPLES),
+                |v, t| {
+                    v.high.set(100. + (t % 7) as f32);
+                },
+            );
             measure("hud, one arc", backend, scale, Hud::new(), |v, t| {
                 v.heat.set(0.3 + (t % 20) as f32 * 0.02);
             });

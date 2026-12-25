@@ -413,7 +413,12 @@ impl Canvas {
             Kind::Line,
             Instance {
                 rect,
-                shape: [a[0] - rect[0], a[1] - rect[1], b[0] - rect[0], b[1] - rect[1]],
+                shape: [
+                    a[0] - rect[0],
+                    a[1] - rect[1],
+                    b[0] - rect[0],
+                    b[1] - rect[1],
+                ],
                 color: stroke.color,
                 border: width,
                 ..Instance::default()
@@ -545,9 +550,10 @@ impl Drawing {
     pub fn target_at(&self, at: Point) -> Option<u32> {
         for (i, shape) in self.shapes.iter().enumerate().rev() {
             // An inner target ends first, so it comes first.
-            let target = self.targets.iter().find(|(start, end, _)| {
-                (*start..*end).contains(&(i as u32))
-            });
+            let target = self
+                .targets
+                .iter()
+                .find(|(start, end, _)| (*start..*end).contains(&(i as u32)));
             if let Some((.., number)) = target
                 && self.is_hit(shape, at)
             {
@@ -628,8 +634,18 @@ impl Drawing {
             && self.targets == other.targets
             && shapes.into_iter().all(|(a, b)| match (a, b) {
                 (
-                    Shape::Series { series: a, plot: b, stroke: c, .. },
-                    Shape::Series { series: x, plot: y, stroke: z, .. },
+                    Shape::Series {
+                        series: a,
+                        plot: b,
+                        stroke: c,
+                        ..
+                    },
+                    Shape::Series {
+                        series: x,
+                        plot: y,
+                        stroke: z,
+                        ..
+                    },
                 ) => (a, b, c) == (x, y, z),
                 (a, b) => a == b,
             })

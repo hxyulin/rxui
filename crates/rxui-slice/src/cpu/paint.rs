@@ -218,27 +218,35 @@ impl Painter {
                 let border = ink(instance.border_color);
                 let alphas = [fill.alpha, border.alpha];
                 let instances = &scene.instances;
-                (self.field).draw(instances, index, kind, place, area, alphas, |y, x, shares| {
-                    if let Shares::Column(shares) = shares {
-                        return canvas.mix_column(light, [x, y], &fill, shares);
-                    }
-                    let width = match shares {
-                        Shares::Column(_) => 0,
-                        Shares::Fill(shares) | Shares::Line(shares) => shares.len(),
-                        Shares::Both(pairs) => pairs.len(),
-                    };
-                    let row = canvas.row(y, x, x + width as i32);
-                    match shares {
-                        Shares::Column(_) => {}
-                        Shares::Fill(shares) => {
-                            kernel::mix_shares(light, row, &fill.light, shares);
+                (self.field).draw(
+                    instances,
+                    index,
+                    kind,
+                    place,
+                    area,
+                    alphas,
+                    |y, x, shares| {
+                        if let Shares::Column(shares) = shares {
+                            return canvas.mix_column(light, [x, y], &fill, shares);
                         }
-                        Shares::Line(shares) => {
-                            kernel::mix_shares(light, row, &border.light, shares);
+                        let width = match shares {
+                            Shares::Column(_) => 0,
+                            Shares::Fill(shares) | Shares::Line(shares) => shares.len(),
+                            Shares::Both(pairs) => pairs.len(),
+                        };
+                        let row = canvas.row(y, x, x + width as i32);
+                        match shares {
+                            Shares::Column(_) => {}
+                            Shares::Fill(shares) => {
+                                kernel::mix_shares(light, row, &fill.light, shares);
+                            }
+                            Shares::Line(shares) => {
+                                kernel::mix_shares(light, row, &border.light, shares);
+                            }
+                            Shares::Both(pairs) => mix_pairs(light, row, [&fill, &border], pairs),
                         }
-                        Shares::Both(pairs) => mix_pairs(light, row, [&fill, &border], pairs),
-                    }
-                });
+                    },
+                );
             }
             Kind::Box | Kind::Shadow => {
                 let Some(shape) = Shape::new(instance, place) else {

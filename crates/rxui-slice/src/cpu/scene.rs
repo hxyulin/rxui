@@ -363,19 +363,21 @@ impl CpuScene {
                 (self.instances[..*i].iter()).rposition(|other| kind(other) != Kind::Empty)
             });
             let Some(at) = owner else { continue };
-            let area = match kind(&self.instances[at]) {
-                Kind::Path => self.areas[at],
+            let areas = match kind(&self.instances[at]) {
+                Kind::Path => [self.areas[at], Area::NONE],
                 Kind::Series => {
                     let place = &self.places[space(&self.instances[at])];
-                    let area = stroke::changed_series(&self.instances, at, i - at, before, place);
-                    area.and(self.areas[at])
+                    stroke::changed_series(&self.instances, at, i - at, before, place)
+                        .map(|area| area.and(self.areas[at]))
                 }
                 _ => continue,
             };
-            if !is_near(changed, area) {
-                damage.add(std::mem::take(&mut changed));
+            for area in areas {
+                if !is_near(changed, area) {
+                    damage.add(std::mem::take(&mut changed));
+                }
+                changed = changed.around(area);
             }
-            changed = changed.around(area);
         }
         damage.add(changed);
     }

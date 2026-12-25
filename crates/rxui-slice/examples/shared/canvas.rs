@@ -146,26 +146,36 @@ impl Hud {
     }
     fn map(&self, c: &mut Canvas) {
         let [_, h] = c.size();
-        c.with(Transform::offset(20., h - 180.) * Transform::scale(1.6), |c| {
-            let edge = Stroke::new(1.5, Paint::rgba(200, 210, 220, 180));
-            let field = [[0., 10.], [10., 0.], [90., 0.], [100., 10.], [100., 90.], [0., 90.]];
-            c.polygon(&field, Paint::rgba(30, 40, 52, 170), Some(edge));
-            let wall = [[20., 70.], [40., 45.], [55., 60.], [80., 30.]];
-            c.polyline(&wall, Stroke::new(5., Paint::rgba(255, 255, 255, 90)));
-            for (i, at) in [[25., 25.], [62., 48.], [80., 72.]].into_iter().enumerate() {
-                let color = [LINES[0], LINES[1], LINES[2]][i];
-                c.target(i as u32, |c| {
-                    c.disk(at, 8., Paint::rgba(20, 24, 30, 255));
-                    c.circle(at, 8., Stroke::new(1.5, color));
-                });
-                let style = Lettering::new(9., color).align(Align::Center, Align::Center);
-                c.text(at, i + 1, style.weight(700));
-                let turn = Transform::rotation(i as f32 * 0.9 + self.yaw.get());
-                c.with(Transform::offset(at[0], at[1]) * turn, |c| {
-                    c.rect([9., -3., 5., 6.], 0., color);
-                });
-            }
-        });
+        c.with(
+            Transform::offset(20., h - 180.) * Transform::scale(1.6),
+            |c| {
+                let edge = Stroke::new(1.5, Paint::rgba(200, 210, 220, 180));
+                let field = [
+                    [0., 10.],
+                    [10., 0.],
+                    [90., 0.],
+                    [100., 10.],
+                    [100., 90.],
+                    [0., 90.],
+                ];
+                c.polygon(&field, Paint::rgba(30, 40, 52, 170), Some(edge));
+                let wall = [[20., 70.], [40., 45.], [55., 60.], [80., 30.]];
+                c.polyline(&wall, Stroke::new(5., Paint::rgba(255, 255, 255, 90)));
+                for (i, at) in [[25., 25.], [62., 48.], [80., 72.]].into_iter().enumerate() {
+                    let color = [LINES[0], LINES[1], LINES[2]][i];
+                    c.target(i as u32, |c| {
+                        c.disk(at, 8., Paint::rgba(20, 24, 30, 255));
+                        c.circle(at, 8., Stroke::new(1.5, color));
+                    });
+                    let style = Lettering::new(9., color).align(Align::Center, Align::Center);
+                    c.text(at, i + 1, style.weight(700));
+                    let turn = Transform::rotation(i as f32 * 0.9 + self.yaw.get());
+                    c.with(Transform::offset(at[0], at[1]) * turn, |c| {
+                        c.rect([9., -3., 5., 6.], 0., color);
+                    });
+                }
+            },
+        );
     }
 }
 impl View for Hud {

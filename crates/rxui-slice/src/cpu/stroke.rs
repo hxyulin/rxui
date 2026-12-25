@@ -84,7 +84,10 @@ impl Arc {
         for angle in [middle - half, middle + half] {
             add([angle.cos(), angle.sin()]);
         }
-        for (quarter, side) in [[1., 0.], [0., 1.], [-1., 0.], [0., -1.]].iter().enumerate() {
+        for (quarter, side) in [[1., 0.], [0., 1.], [-1., 0.], [0., -1.]]
+            .iter()
+            .enumerate()
+        {
             let away = (quarter as f32 * FRAC_PI_2 - middle + PI).rem_euclid(2. * PI) - PI;
             if away.abs() <= half + 1e-3 {
                 add(*side);
@@ -175,7 +178,9 @@ impl Ring {
     }
     /// Where the place 0 of the line is in the ring.
     fn shift(&self) -> i64 {
-        (self.first as i64).saturating_sub(self.lead).rem_euclid(self.size as i64)
+        (self.first as i64)
+            .saturating_sub(self.lead)
+            .rem_euclid(self.size as i64)
     }
 }
 /// The part of a series that differs after its entry `at`, which counts from 1, was changed.
@@ -185,11 +190,11 @@ pub(super) fn changed_series(
     at: usize,
     before: &Instance,
     place: &Place,
-) -> Area {
+) -> [Area; 2] {
     let instance = &instances[index];
     let whole = area(instance, Kind::Series, place);
     let Some(ring) = Numbers::new(instances, index).ring() else {
-        return whole;
+        return [whole, Area::NONE];
     };
     let line = SeriesLine::new(instance, place);
     // From the sample before some places to the one after them.
@@ -201,17 +206,25 @@ pub(super) fn changed_series(
         let [from, to] = [x(places.start - 1), x(places.end)];
         let reach = line.width * 0.5 + 0.5;
         let [left, right] = [pixel(from - reach), pixel(to + reach)].map(|v| v.clamp(-1e6, 1e6));
-        whole.and(Area([left as i32, i32::MIN / 2, right as i32, i32::MAX / 2]))
+        whole.and(Area([
+            left as i32,
+            i32::MIN / 2,
+            right as i32,
+            i32::MAX / 2,
+        ]))
     };
     if at == 1 {
         return match Ring::of(before, ring.size.div_ceil(Instance::DATA)) {
             // The samples that are in both have the same place.
             Some(old) if old.size == ring.size && old.shift() == ring.shift() => {
                 let [a, b] = [old, ring].map(|r| r.lead..r.lead + r.count as i64);
-                let start = columns(a.start.min(b.start)..a.start.max(b.start));
-                start.around(columns(a.end.min(b.end)..a.end.max(b.end)))
+                // Both ends can change in one frame, and the line between them does not.
+                [
+                    columns(a.start.min(b.start)..a.start.max(b.start)),
+                    columns(a.end.min(b.end)..a.end.max(b.end)),
+                ]
             }
-            _ => whole,
+            _ => [whole, Area::NONE],
         };
     }
     let start = (at - 2) * Instance::DATA;
@@ -226,7 +239,7 @@ pub(super) fn changed_series(
             }
         }
     }
-    changed
+    [changed, Area::NONE]
 }
 struct SeriesLine {
     left: f32,
@@ -316,6 +329,7 @@ impl Field {
             *span = [span[0].min(from), span[1].max(to)];
             let start = row * self.stride + (from - left) as usize;
             let along = qy * dy;
+            #[expect(clippy::manual_clamp, reason = "`max` makes 0 of what is no number")]
             let square = |x: i32| {
                 let qx = x as f32 + 0.5 - a[0];
                 let t = ((qx * dx + along) * share).max(0.).min(1.);
@@ -340,13 +354,15 @@ impl Field {
         let row = (y - self.area.0[1]) as usize;
         let [from, to] = self.spans[row];
         (from < to).then(|| {
-            let [start, end] = [from, to].map(|x| (x - self.area.0[0]) as usize + row * self.stride);
+            let [start, end] =
+                [from, to].map(|x| (x - self.area.0[0]) as usize + row * self.stride);
             let near = &mut self.near[start..end + Self::MORE];
             ([from, to], near)
         })
     }
 
     /// Finds the shares of an instance in an area, and gives each row with some to `draw`.
+    #[expect(clippy::too_many_arguments, reason = "the locals of one caller")]
     pub fn draw(
         &mut self,
         instances: &[Instance],
@@ -416,7 +432,8 @@ impl Field {
             };
             shares.clear();
             shares.extend(
-                (near[..(to - from) as usize].iter()).map(|d| (line_coverage(d.sqrt(), width) * alpha + 0.5) as u32),
+                (near[..(to - from) as usize].iter())
+                    .map(|d| (line_coverage(d.sqrt(), width) * alpha + 0.5) as u32),
             );
             near.fill(FAR);
             draw(y, from, &shares);
@@ -427,7 +444,7 @@ impl Field {
         let Some(ring) = numbers.ring() else {
             return;
         };
-        if ring.count < 2 || !(line.step > 0.) {
+        if ring.count < 2 || line.step.is_nan() || line.step <= 0. {
             return;
         }
         let Area([top, left, bottom, right]) = self.area;
@@ -457,7 +474,11 @@ impl Field {
                 }
                 i += 1;
             }
-            at = if at + count == ring.size { 0 } else { at + count };
+            at = if at + count == ring.size {
+                0
+            } else {
+                at + count
+            };
         }
     }
     /// A closed path with its fill and its line.
@@ -471,7 +492,8 @@ impl Field {
     ) {
         let Area([left, top, right, bottom]) = self.area;
         self.turns.clear();
-        self.turns.resize((self.width + 1) * self.spans.len(), false);
+        self.turns
+            .resize((self.width + 1) * self.spans.len(), false);
         let mut a = point(count - 1);
         for i in 0..count {
             let b = point(i);
@@ -485,7 +507,9 @@ impl Field {
                 }
                 let x = a[0] + (cy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
                 // The first pixel whose center is on the right of the edge.
-                let from = ((x - 0.5).floor() as i32).saturating_add(1).clamp(left, right);
+                let from = ((x - 0.5).floor() as i32)
+                    .saturating_add(1)
+                    .clamp(left, right);
                 let row = (y - top) as usize * (self.width + 1);
                 self.turns[row + (from - left) as usize] ^= true;
             }

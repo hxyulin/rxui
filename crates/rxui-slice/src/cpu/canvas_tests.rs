@@ -38,7 +38,12 @@ fn random_shape(r: &mut Random) -> Vec<Instance> {
             let numbers: Vec<f32> = (0..count * 2).map(|_| 6. + r.place(70)).collect();
             let rect = [r.place(220), r.place(130), 84., 84.];
             let closed = r.below(2) as f32;
-            let mut all = vec![shape(rect, [count as f32, closed, 0., 0.], width, Kind::Path)];
+            let mut all = vec![shape(
+                rect,
+                [count as f32, closed, 0., 0.],
+                width,
+                Kind::Path,
+            )];
             all.extend(numbers.chunks(Instance::DATA).map(Instance::data));
             all
         }

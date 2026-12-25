@@ -149,6 +149,14 @@ impl Gpu {
             gpu.ready(scene)
         })
     }
+    /// The time of the GPU for all frames so far, which only Metal knows.
+    pub fn gpu_seconds(&mut self) -> f64 {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Metal(gpu, _) => gpu.0.gpu_seconds(),
+            _ => 0.,
+        }
+    }
     pub fn wait(&mut self) {
         match self {
             Self::Cpu(..) => {}

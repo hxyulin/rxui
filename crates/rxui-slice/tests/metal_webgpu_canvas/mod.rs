@@ -139,9 +139,12 @@ impl Shapes {
             .map(|i| [240. + i as f32, if i % 2 == 0 { 120. } else { 200. }])
             .collect();
         c.polyline(&zigzag, Stroke::new(2., half));
-        c.with(Transform::offset(40., 260.) * Transform::rotation(0.4), |c| {
-            c.rect([-20., -10., 40., 20.], 4., WHITE);
-        });
+        c.with(
+            Transform::offset(40., 260.) * Transform::rotation(0.4),
+            |c| {
+                c.rect([-20., -10., 40., 20.], 4., WHITE);
+            },
+        );
         c.rect([100.5, 250.25, 40., 20.], 4., half);
         let plot = Plot::new([160., 220., 330., 90.], -1. ..1.);
         c.series(&self.0, &plot, Stroke::new(3., half));
@@ -159,9 +162,8 @@ fn shapes_at_the_limits_look_the_same() {
         shown.draw();
         let picture = shown.compare(&format!("shapes-{scale}"));
         // The edges go twice around the middle of a star.
-        let at = |x: f32, y: f32| {
-            pixel(&picture, shown.size[0], [x, y].map(|v| (v * scale) as u32))
-        };
+        let at =
+            |x: f32, y: f32| pixel(&picture, shown.size[0], [x, y].map(|v| (v * scale) as u32));
         assert_eq!(at(70., 160.), at(5., 310.));
         assert_ne!(at(70., 132.), at(5., 310.));
     }
@@ -185,6 +187,10 @@ fn a_scene_that_grows_keeps_its_points() {
         let mut new = Shown::new(&view, 1.);
         new.screens = vec![(name, new_screen(name, new.size))];
         new.draw();
-        assert_eq!(difference(&old, &new.compare("grown-new")), (0, 0), "{name}");
+        assert_eq!(
+            difference(&old, &new.compare("grown-new")),
+            (0, 0),
+            "{name}"
+        );
     }
 }

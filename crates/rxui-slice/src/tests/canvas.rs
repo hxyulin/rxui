@@ -1,8 +1,6 @@
 //! Canvases and series in a window.
 use super::*;
-use crate::{
-    Align, Canvas, Lettering, Plot, PointerButton, Series, Stroke, Transform, Ui, Value,
-};
+use crate::{Align, Canvas, Lettering, Plot, PointerButton, Series, Stroke, Transform, Ui, Value};
 use std::{cell::Cell, rc::Rc};
 
 const RED: Paint = Paint::rgba(255, 0, 0, 255);
@@ -78,9 +76,8 @@ fn check(test: &Test<Chart>) {
             assert_eq!(shown[0].numbers()[..3], wanted[0].numbers()[..3]);
             for n in 0..count as usize {
                 let at = (first as usize + n) % size as usize;
-                let number = |all: &[Instance]| {
-                    all[1 + at / Instance::DATA].numbers()[at % Instance::DATA]
-                };
+                let number =
+                    |all: &[Instance]| all[1 + at / Instance::DATA].numbers()[at % Instance::DATA];
                 assert_eq!(number(shown), number(&wanted), "sample {n}");
             }
             found += 1;
@@ -133,8 +130,9 @@ fn a_value_draws_the_canvas_again() {
 #[test]
 fn samples_and_other_changes_mix() {
     let mut test = Test::new(Chart::new());
-    let (lines, color, shown) =
-        test.view.peek(|v| (v.lines.clone(), v.color.clone(), v.shown.clone()));
+    let (lines, color, shown) = test
+        .view
+        .peek(|v| (v.lines.clone(), v.color.clone(), v.shown.clone()));
     let mut state = 12345u32;
     let mut below = |n: u32| {
         state ^= state << 13;
@@ -227,4 +225,97 @@ fn a_plot_finds_its_samples() {
     let plot = plot.samples(0. ..20.);
     assert_eq!(plot.point(&series, 5, 10.), [35., 25.]);
     assert_eq!(plot.sample_at(&series, 11.), None);
+}
+
+/// Draws with the CPU backend, and gives the areas that changed in each frame.
+fn damages<V: View>(view: &Entity<V>) -> impl FnMut() -> Vec<crate::cpu::Area> {
+    use crate::{
+        cpu::{Cpu, CpuScene, CpuTarget, Format},
+        scene::Backend,
+    };
+    let mut engine = FakeText::default();
+    let mut window = Window::new(view, [300., 200.], 1.);
+    let (mut cpu, mut scene) = (Cpu::new(), CpuScene::default());
+    let mut pixels = vec![0; 300 * 200 * 4];
+    let mut age = 0;
+    move || {
+        window.frame(&mut engine);
+        let target = CpuTarget {
+            pixels: &mut pixels,
+            stride: 300 * 4,
+            format: Format::Rgba,
+            age,
+            newest: None,
+            is_layer: false,
+        };
+        cpu.draw(&mut scene, &window.scene(), target).unwrap();
+        age = 1;
+        scene.damage().to_vec()
+    }
+}
+/// A dial over a large plate.
+struct Dial {
+    angle: Value<f32>,
+}
+impl View for Dial {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this: &Self, c| {
+            c.rect([0., 0., 300., 200.], 0., RED);
+            c.line([0., 0.], [300., 200.], Stroke::new(3., RED));
+            c.arc(
+                [200., 100.],
+                20.,
+                0. ..this.angle.get(),
+                Stroke::new(4., RED),
+            );
+        });
+    }
+}
+
+#[test]
+fn a_changed_arc_damages_only_its_place() {
+    let view = Entity::new(Dial {
+        angle: Value::new(1.),
+    });
+    let mut frame = damages(&view);
+    frame();
+    assert!(frame().is_empty());
+    view.peek(|v| v.angle.set(2.));
+    let damage = frame();
+    assert!(!damage.is_empty());
+    for area in damage {
+        let [left, top, right, bottom] = area.0;
+        assert!(
+            left >= 175 && top >= 75 && right <= 225 && bottom <= 125,
+            "{area:?}"
+        );
+    }
+}
+
+/// A chart of a series that is full, and scrolls by 10 samples at once.
+struct Jumping {
+    line: Series,
+}
+impl View for Jumping {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this: &Self, c| {
+            let plot = Plot::new([0., 0., 300., 200.], 0. ..1.).jump(10);
+            c.series(&this.line, &plot, Stroke::new(2., RED));
+        });
+    }
+}
+
+#[test]
+fn a_full_series_changes_all_columns_only_when_it_jumps() {
+    let line = Series::new(100);
+    line.extend((0..100).map(|i| (i % 7) as f32 / 7.));
+    let view = Entity::new(Jumping { line: line.clone() });
+    let mut frame = damages(&view);
+    frame();
+    for i in 0..40 {
+        line.push((i % 5) as f32 / 5.);
+        let columns: i32 = frame().iter().map(|a| a.0[2] - a.0[0]).sum();
+        // Each sample has three columns, and both ends of the line can change.
+        assert_eq!(columns > 40, i % 10 == 0, "{i}: {columns}");
+    }
 }
