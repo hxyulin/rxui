@@ -772,7 +772,8 @@ impl Window {
             if !self.has_captured() {
                 self.press_text(&path, position);
             }
-            if let Some(e) = self.focused() {
+            // The focus can stay where it was, as for a press on the background of a dialog.
+            if let Some(e) = self.focused().filter(|e| path.iter().any(|p| p.0 == *e)) {
                 self.press_input(e, position);
             }
         }

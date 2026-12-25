@@ -33,6 +33,7 @@ mod layout;
 mod library;
 mod lists;
 mod page;
+mod places;
 mod popups;
 mod random;
 mod reactions;
