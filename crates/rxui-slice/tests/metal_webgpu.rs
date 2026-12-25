@@ -865,7 +865,7 @@ fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
         let glyphs = [GlyphUpload {
             texture: rxui_slice::scene::GlyphTexture::Mask,
             rect: [0, 0, 16, 16],
-            pixels: vec![[1, 2, 3][step]; 256],
+            pixels: vec![[0, 2, 3][step]; 256],
         }];
         gpu.set_glyphs(64, &glyphs).unwrap();
         scene.with_frame(|frame| texture.draw(&mut gpu, window, frame));
@@ -878,7 +878,7 @@ fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
         );
         picture[0]
     });
-    // One layer of 200 covers 1, 2 or 3 of 255, in linear light.
+    // One layer of 200 covers 0, 2 or 3 of 255, in linear light.
     assert!(light[0] < light[1] && light[1] < light[2], "{light:?}");
 }
 
@@ -1456,4 +1456,18 @@ fn the_font_of_macos_looks_as_in_0_2() {
         Line("Volume 80%", 40., 900, false),
     ];
     compare_text("system", &[&font], "System Font", &lines, 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a native GPU"]
+fn metal_scene_rejects_another_queue() {
+    let mut a = MetalScreen::new([32, 32]);
+    let mut b = Metal::with_device(a.metal.device().clone()).unwrap();
+    let scene = Scene::new([32, 32], 1.);
+    scene.with_frame(|frame| {
+        a.draw(frame);
+        assert!(b.draw(&mut a.scene, frame, a.texture.target()).is_err());
+        a.draw(frame);
+    });
 }
