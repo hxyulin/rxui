@@ -163,7 +163,7 @@ impl Window {
         self.hears_click(e) || self.tree.heads[e as usize].kind == Kind::Button
     }
     /// Whether an element is more than decoration.
-    pub(super) fn is_shown(&self, e: u32) -> bool {
+    pub(crate) fn is_shown(&self, e: u32) -> bool {
         match self.tree.heads[e as usize].kind {
             Kind::Row
             | Kind::Column
@@ -177,8 +177,13 @@ impl Window {
                     || self.hears_click(e)
                     || self.tree.takes_focus(e)
             }
+            Kind::Label if self.is_icon(e) => self.access_of(e).is_some() || self.hears_click(e),
             _ => true,
         }
+    }
+    /// Whether an element is only an icon.
+    fn is_icon(&self, e: u32) -> bool {
+        self.tree.style(e).layout.icons != [0; 2] && self.tree.texts[e as usize].is_empty()
     }
     /// The group that holds the popup next to an element, open or not. This is the other
     /// direction of [`crate::tree::Tree::anchor`].
@@ -239,6 +244,7 @@ impl Window {
         match self.tree.heads[e as usize].kind {
             _ if list.is_some_and(is_selectable) => Role::Option,
             _ if list.is_some() => Role::ListItem,
+            Kind::Label if self.is_icon(e) => Role::Image,
             Kind::Label => Role::Label,
             Kind::Button => Role::Button,
             Kind::Input if self.has_open_popup(e).is_some() => Role::ComboBox,

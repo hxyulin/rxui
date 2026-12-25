@@ -278,8 +278,13 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let padding = sides(&style.padding);
+        let mut padding = sides(&style.padding);
         let exact = Self::exact(style, limit);
+        let words = self.texts[e as usize].as_str();
+        let has_icons = style.icons != [0; 2];
+        if has_icons {
+            padding[0] += style.icon_room(!words.is_empty()).iter().sum::<f32>();
+        }
         let most = match style.size[0].kind {
             Length::SHRINK => limit[0].min(style.max[0]),
             _ => style.max[0],
@@ -295,8 +300,13 @@ impl Tree {
                 false => Fit::Line,
             };
             self.shaped += 1;
-            content = text.measure(self.texts[e as usize].as_str(), &text_style, fit);
+            content = text.measure(words, &text_style, fit);
             content[0] = content[0].min(room);
+        }
+        if has_icons {
+            let text = if words.is_empty() { 0. } else { content[1] };
+            // An icon is in the middle of the first line.
+            content[1] = text + (style.icon_size - line.min(text)).max(0.);
         }
         let fixed = style.size[0].kind == Length::FIXED || !self.has(e, flag::NATURAL[0]);
         if exact[0].is_some() && !wraps && fixed {

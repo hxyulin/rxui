@@ -1,6 +1,7 @@
 //! Glyph images: draws them, keeps them in the textures, and places them on the pixel grid.
-use super::{atlas::Atlas, cosmic};
+use super::{atlas::Atlas, cosmic, drawn};
 use crate::{
+    icon::Icon,
     scene::{GlyphTexture, GlyphUpload, Kind},
     text::Glyph,
 };
@@ -66,6 +67,8 @@ pub(super) struct Images {
     last: Option<(Face, u32)>,
     /// By face, glyph and phase. `None` for a glyph without an image.
     images: FxHashMap<u64, Option<Image>>,
+    /// By icon and size in physical pixels.
+    icons: FxHashMap<(Icon, u32), Option<Image>>,
     raster: Raster,
 }
 impl Default for Images {
@@ -96,6 +99,7 @@ impl Images {
             faces: FxHashMap::default(),
             last: None,
             images: FxHashMap::default(),
+            icons: FxHashMap::default(),
             raster: Raster::default(),
         }
     }
@@ -197,6 +201,32 @@ impl Images {
         self.images.insert(key(index, glyph, px | py << 2), image);
         image
     }
+    pub fn icon(&mut self, icon: Icon, size: f32, scale: f32) -> Option<Glyph> {
+        let pixels = (size * scale).round().max(1.);
+        let drawn = pixels.min(MAX_RASTER);
+        let key = (icon, drawn as u32);
+        let image = match self.icons.get(&key) {
+            Some(image) => *image,
+            None => {
+                let image = drawn::icon(icon, drawn);
+                let image = self.store(&image, None);
+                self.icons.insert(key, image);
+                image
+            }
+        }?;
+        let texel = pixels / drawn / scale;
+        let texels = image.texels.map(f32::from);
+        Some(Glyph {
+            rect: [
+                f32::from(image.left) * texel,
+                f32::from(image.top) * texel,
+                texels[2] * texel,
+                texels[3] * texel,
+            ],
+            texels,
+            kind: image.kind,
+        })
+    }
     fn store(&mut self, image: &swash::scale::image::Image, free: Option<f32>) -> Option<Image> {
         let place = image.placement;
         let size = [place.width, place.height];
@@ -224,6 +254,7 @@ impl Images {
                 self.mask.clear();
                 self.color.clear();
                 self.images.clear();
+                self.icons.clear();
                 self.faces.clear();
                 self.last = None;
             } else {

@@ -4,6 +4,7 @@
 //! `simple`. Other text is shaped by cosmic-text, and the result is kept without its size and
 //! width. Glyph images are drawn for quarter pixels and kept in two textures.
 mod atlas;
+mod drawn;
 mod images;
 mod shaped;
 mod simple;
@@ -13,6 +14,7 @@ mod simple;
 mod font_rules;
 
 use crate::{
+    icon::Icon,
     scene::GlyphUpload,
     text::{Fit, Glyph, TextEngine, TextStyle},
 };
@@ -338,6 +340,10 @@ impl TextEngine for Engine {
                 caret.0 = both.find(|b| b.0 == caret.0).map_or(text.len(), |b| b.1);
             }
         }
+    }
+    fn icon(&mut self, icon: Icon, size: f32, raster_scale: f32) -> Option<Glyph> {
+        let pixels = size * raster_scale;
+        (pixels.is_finite() && pixels > 0.).then(|| self.images.icon(icon, size, raster_scale))?
     }
     fn texture_size(&self) -> u32 {
         self.images.texture_size()

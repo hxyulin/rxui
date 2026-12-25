@@ -1,5 +1,8 @@
 //! What the core needs from text layout.
-use crate::scene::{GlyphUpload, Kind};
+use crate::{
+    icon::Icon,
+    scene::{GlyphUpload, Kind},
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// How a text looks, as far as it changes glyphs and sizes.
@@ -116,6 +119,11 @@ pub trait TextEngine {
         for at in ends.chain([text.len()]) {
             out.push((at, self.measure(&text[..at], style, Fit::Line)[0]));
         }
+    }
+    /// The image of an icon in a square of this size, whose top left is a whole physical pixel.
+    /// Nothing for an engine without icons.
+    fn icon(&mut self, _icon: Icon, _size: f32, _raster_scale: f32) -> Option<Glyph> {
+        None
     }
     /// Side length of the glyph textures.
     fn texture_size(&self) -> u32;

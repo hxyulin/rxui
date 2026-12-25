@@ -6,6 +6,7 @@ use crate::{
     edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
+    icon::Icon,
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row, derive_rows},
     movable::Movable,
@@ -143,6 +144,8 @@ pub mod kinds {
         Block,
         /// A text.
         Label,
+        /// A picture in one color.
+        Icon,
         /// A text that can be pressed.
         Button,
         /// A text that can be edited.
@@ -229,6 +232,30 @@ macro_rules! elements {
         pub fn button(&mut self, text: impl IntoText) -> Element<'_, Self, kinds::Button> {
             add_text(self, Kind::Button, text.text());
             self.element()
+        }
+        /// A picture in one color, which is [`theme::TEXT`] by default. Without
+        /// [`accessibility_label`](Element::accessibility_label), it is a decoration that a screen
+        /// reader leaves out.
+        #[track_caller]
+        pub fn icon(&mut self, icon: impl Property<Option<Icon>>) -> Element<'_, Self, kinds::Icon> {
+            add(self.rec, Kind::Label);
+            let element = self.element();
+            set(element.ui, element.at, icon.prop(), Setting::LeadingIcon, Target::LeadingIcon);
+            element
+        }
+        /// A [quiet](Element::quiet) square button with an icon. The name is for screen readers.
+        #[track_caller]
+        pub fn icon_button(
+            &mut self,
+            icon: impl Property<Option<Icon>>,
+            name: impl IntoText,
+        ) -> Element<'_, Self, kinds::Button> {
+            add(self.rec, Kind::Button);
+            let mut button: Element<'_, Self, kinds::Button> = self.element();
+            let layout = &mut button.node().style.layout;
+            layout.padding = [0.; 4];
+            layout.min[0] = theme::CONTROL_HEIGHT.0;
+            button.quiet().leading_icon(icon).accessibility_label(name)
         }
         /// Children above each other on a canvas of a fixed size, which is scaled to the room
         /// there is. A new scale lays out nothing.
@@ -1038,6 +1065,51 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
     }
 }
 impl<U: Surface> Element<'_, U, kinds::Button> {
+    fn kind_of_button(mut self, colors: [Paint; 5], weight: u32) -> Self {
+        let style = &mut self.node().style;
+        [
+            style.look.background,
+            style.look.border_color,
+            style.look.color,
+            style.look.hover_background,
+            style.look.pressed_background,
+        ] = colors;
+        style.layout.weight = weight;
+        self
+    }
+    /// The most important action of a window or a dialog, filled with [`theme::ACCENT`].
+    pub fn primary(self) -> Self {
+        let colors = [
+            theme::ACCENT,
+            Paint::NONE,
+            theme::ACCENT_TEXT,
+            theme::ACCENT_HOVER,
+            theme::ACCENT_PRESSED,
+        ];
+        self.kind_of_button(colors, 500)
+    }
+    /// A button without a box until the pointer is there, for example in a toolbar.
+    pub fn quiet(self) -> Self {
+        let colors = [
+            Paint::NONE,
+            Paint::NONE,
+            theme::TEXT_MUTED,
+            theme::ROW_HOVER,
+            theme::CONTROL_PRESSED,
+        ];
+        self.kind_of_button(colors, 400)
+    }
+    /// An action that destroys something, in the color [`theme::DANGER`].
+    pub fn danger(self) -> Self {
+        let colors = [
+            theme::CONTROL,
+            theme::DANGER,
+            theme::DANGER,
+            theme::DANGER_SUBTLE,
+            theme::DANGER_SUBTLE,
+        ];
+        self.kind_of_button(colors, 500)
+    }
     /// Enter presses this button if nothing else in the dialog around it uses the key.
     pub fn default_button(mut self) -> Self {
         self.node().style.look.focusable |= Look::DEFAULT_BUTTON;
@@ -1208,15 +1280,15 @@ listeners! {
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
-/// Bindings of sizes, whose functions give a number or a name.
-macro_rules! size_bindings {
-    ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $setting:ident $($mark:ident)?;)*) => {
-        /// Sizes that a function of the view computes. It runs again when a value that it reads
-        /// changes.
+/// Bindings whose functions can give another type, such as a number for a size.
+macro_rules! converted_bindings {
+    ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
+        /// Properties that a function of the view computes. It runs again when a value that it
+        /// reads changes.
         impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
             $($(#[$doc])+
             #[track_caller]
-            pub fn $name<S: Into<Size>>(self, f: impl Fn(&V) -> S + 'static) -> Self {
+            pub fn $name<S: Into<$t>>(self, f: impl Fn(&V) -> S + 'static) -> Self {
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let entity = self.ui.entity.clone();
                 let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f).into()));
@@ -1224,14 +1296,14 @@ macro_rules! size_bindings {
                 self
             })*
         }
-        /// Sizes that a function computes for each row.
+        /// Properties that a function computes for each row.
         impl<V: 'static, T: 'static $(, $k)?> Element<'_, RowUi<'_, V, T>, $kind> {
             $($(#[$doc])+
             #[track_caller]
-            pub fn $name<S: Into<Size>>(self, f: impl Fn(&V, &Row<T>) -> S + 'static) -> Self {
+            pub fn $name<S: Into<$t>>(self, f: impl Fn(&V, &Row<T>) -> S + 'static) -> Self {
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let f = Box::new(move |view: &V, row: &Row<T>| f(view, row).into());
-                let bind = RowBind::Size(f, Setting::$setting);
+                let bind = RowBind::$row(f, Setting::$setting);
                 self.ui.bind_row(self.at, bind, Site::here(), Target::$setting);
                 self
             })*
@@ -1287,22 +1359,22 @@ bindings! {
     /// See [`Self::disabled`].
     bind_disabled bool, Bool Disabled grouped;
 }
-size_bindings! {
+converted_bindings! {
     [K] K;
     /// See [`Self::width`].
-    bind_width Width;
+    bind_width Size, Size Width;
     /// See [`Self::height`].
-    bind_height Height;
+    bind_height Size, Size Height;
     /// See [`Self::radius`].
-    bind_radius Radius;
+    bind_radius Size, Size Radius;
     /// See [`Self::border`].
-    bind_border Border changes;
+    bind_border Size, Size Border changes;
 }
 macro_rules! text_bindings {
-    ($($kind:ident)*) => {$(size_bindings! {
+    ($($kind:ident)*) => {$(converted_bindings! {
         [] kinds::$kind;
         /// See [`Self::font_size`].
-        bind_font_size FontSize;
+        bind_font_size Size, Size FontSize;
     }
     bindings! {
         [] kinds::$kind;
@@ -1311,6 +1383,39 @@ macro_rules! text_bindings {
     })*};
 }
 text_bindings!(Label Button Input);
+macro_rules! icons {
+    ($($kind:ident)*) => {$(
+        impl<U: Surface> Element<'_, U, kinds::$kind> {
+            properties! {
+                /// An icon before the text, in its color. `None` takes no room.
+                leading_icon Option<Icon>, LeadingIcon;
+                /// An icon after the text, in its color. `None` takes no room.
+                trailing_icon Option<Icon>, TrailingIcon;
+                /// Width and height of the icons, [`theme::ICON_SIZE`] by default.
+                icon_size Size, IconSize;
+            }
+        }
+        converted_bindings! {
+            [] kinds::$kind;
+            /// See [`Self::leading_icon`].
+            bind_leading_icon Option<Icon>, Icon LeadingIcon;
+            /// See [`Self::trailing_icon`].
+            bind_trailing_icon Option<Icon>, Icon TrailingIcon;
+        }
+    )*};
+}
+icons!(Label Button);
+impl<U: Surface> Element<'_, U, kinds::Icon> {
+    properties! {
+        /// Width and height, [`theme::ICON_SIZE`] by default.
+        size Size, IconSize;
+    }
+}
+converted_bindings! {
+    [] kinds::Icon;
+    /// The icon, instead of that of [`Ui::icon`].
+    bind_icon Option<Icon>, Icon LeadingIcon;
+}
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].
     #[track_caller]

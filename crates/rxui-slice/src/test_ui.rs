@@ -2,7 +2,7 @@
 #[cfg(debug_assertions)]
 use crate::record::WARNINGS;
 use crate::{
-    Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, PointerLock,
+    Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent, PointerButton, PointerLock,
     RawKeyEvent, Role, View, Warning, Window, WindowChange, WindowId, Windows,
     edit::Press,
     focus::Key,
@@ -105,6 +105,14 @@ impl TextEngine for FixedText {
         out: &mut Vec<Glyph>,
     ) -> [f32; 2] {
         Self::lay_out(text, style, Fit::Wrap(width), share, out)
+    }
+    fn icon(&mut self, icon: Icon, size: f32, _: f32) -> Option<Glyph> {
+        Some(Glyph {
+            rect: [0., 0., size, size],
+            // The tests of this crate see a character of the private area.
+            texels: [(0xe000 + Icon::code(Some(icon))) as f32, 0., 1., 1.],
+            kind: Shape::Glyph,
+        })
     }
     fn texture_size(&self) -> u32 {
         1
@@ -727,6 +735,9 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         };
         let mut all = self.visible();
         all.retain(|e| {
+            if !self.shown().is_shown(*e) {
+                return false;
+            }
             let role = self.shown().role(*e);
             let is_named_kind = matches!(
                 role,

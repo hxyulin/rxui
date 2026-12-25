@@ -351,6 +351,7 @@ impl Placed for kinds::Line {}
 impl Placed for kinds::Stack {}
 impl Placed for kinds::Block {}
 impl Placed for kinds::Label {}
+impl Placed for kinds::Icon {}
 impl Placed for kinds::Button {}
 impl Placed for kinds::Input {}
 impl Placed for kinds::Scroll {}

@@ -5,6 +5,7 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
+    icon::Icon,
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
     style::{Align, Length},
@@ -816,11 +817,16 @@ impl Tree {
             return;
         }
         let words = &self.texts[i];
-        if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {
+        let layout = &style.layout;
+        let has_icons = layout.icons != [0; 2];
+        if !matches!(head.kind, Kind::Label | Kind::Button)
+            || Words::is_empty(words) && !has_icons
+        {
             return;
         }
-        let layout = &style.layout;
-        let room = (size[0] - layout.padding[0] - layout.padding[2]).max(0.);
+        let icons = layout.icon_room(!Words::is_empty(words));
+        let room = size[0] - layout.padding[0] - layout.padding[2] - icons[0] - icons[1];
+        let room = room.max(0.);
         // Room for rounding in the sum of the text and its padding.
         const SLACK: f32 = 0.01;
         let limited = layout.size[0].kind != Length::FIT || layout.max[0].is_finite();
@@ -835,7 +841,8 @@ impl Tree {
         let (words, font) = (words.as_str(), layout.text());
         // A button without an alignment moves all lines of its text together.
         let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
-        let got = match aligned {
+        let mut got = match aligned {
+            _ if words.is_empty() => [0.; 2],
             true => {
                 let share = Align::share(layout.align);
                 text.aligned_glyphs(words, &font, room, share, raster, &mut glyphs)
@@ -854,12 +861,38 @@ impl Tree {
             };
             at[0] += ((room - got[0]) * share).max(0.);
         }
+        // How much higher than the first line an icon is.
+        let mut higher = 0.;
+        if has_icons {
+            higher = layout.icon_size - got[1].min(font.line_height);
+            got[1] += higher.max(0.);
+        }
         if head.kind == Kind::Button {
             let height = size[1] - layout.padding[1] - layout.padding[3];
             at[1] += (height - got[1]) / 2.;
         }
-        let [x, y] = at.map(snap);
         let color = look.color;
+        if has_icons {
+            if aligned {
+                got[0] = room;
+            }
+            let lefts = [at[0], at[0] + icons[0] + got[0] + icons[1] - layout.icon_size];
+            let y = snap(at[1] + (-higher).max(0.) / 2.);
+            for (code, left) in layout.icons.into_iter().zip(lefts) {
+                let icon = Icon::from_code(code);
+                if let Some(g) = icon.and_then(|icon| text.icon(icon, layout.icon_size, raster)) {
+                    self.scene.data.push(Instance {
+                        rect: [snap(left) + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
+                        shape: g.texels,
+                        color,
+                        space_kind: Instance::pack(spot.space, g.kind),
+                        ..Instance::default()
+                    });
+                }
+            }
+            at = [at[0] + icons[0], at[1] + higher.max(0.) / 2.];
+        }
+        let [x, y] = at.map(snap);
         self.scene.data.extend(glyphs.iter().map(|g| Instance {
             rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
             shape: g.texels,

@@ -1,5 +1,6 @@
 //! How elements look and how they take part in layout. Equal styles are stored once.
 use crate::{
+    icon,
     scene::Paint,
     text::{FontFamily, TextStyle},
     theme,
@@ -344,7 +345,7 @@ impl Style {
             weight: 400,
             font: 0,
             icons: [0; 2],
-            icon_size: 0.,
+            icon_size: theme::ICON_SIZE.0,
         },
         look: Look {
             background: Paint::NONE,
@@ -380,6 +381,15 @@ impl LayoutStyle {
     pub const WRAP: u32 = 1 << 18;
     pub fn wraps(&self) -> bool {
         self.font & Self::WRAP != 0
+    }
+    /// Room for the icons at the left and right of a text, with the gap to it.
+    pub fn icon_room(&self, has_text: bool) -> [f32; 2] {
+        let gap = |is_beside: bool| if is_beside { icon::GAP } else { 0. };
+        let [before, after] = self.icons.map(|i| i != 0);
+        [
+            if before { self.icon_size + gap(has_text || after) } else { 0. },
+            if after { self.icon_size + gap(has_text) } else { 0. },
+        ]
     }
     pub fn text(&self) -> TextStyle {
         TextStyle {

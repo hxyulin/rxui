@@ -291,3 +291,32 @@ fn odd_input_gives_no_glyphs() {
     );
     assert_eq!(empty.load_font(vec![1, 2, 3]), Err(InvalidFontError));
 }
+
+#[test]
+fn an_icon_is_drawn_once_for_each_size_and_lies_in_its_square() {
+    let mut engine = Engine::new();
+    for icon in Icon::built_in().flat_map(|icon| [icon, icon.fill()]) {
+        for (size, scale) in [(16., 2.), (14., 1.25), (700., 1.)] {
+            let Some(glyph) = engine.icon(icon, size, scale) else {
+                // Lines without an area have nothing to fill.
+                assert!(icon != icon.stroke(), "{icon:?} is invisible");
+                continue;
+            };
+            let [x, y, w, h] = glyph.rect;
+            assert!(
+                x >= 0. && y >= 0. && x + w <= size + 0.5 && y + h <= size + 0.5,
+                "{icon:?} {:?}",
+                glyph.rect
+            );
+            assert!(icon != icon.stroke() || w.max(h) > size / 8., "{icon:?}");
+        }
+    }
+    // The large ones filled the texture, which may have been emptied.
+    engine.icon(Icon::X, 16., 2.);
+    engine.take_uploads();
+    let again = engine.icon(Icon::X, 16., 2.);
+    assert!(again.is_some() && engine.take_uploads().is_empty());
+    for (size, scale) in [(0., 1.), (f32::NAN, 1.), (9., 0.), (9., f32::INFINITY)] {
+        assert_eq!(engine.icon(Icon::X, size, scale), None);
+    }
+}

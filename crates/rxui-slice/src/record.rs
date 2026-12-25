@@ -7,6 +7,7 @@ use crate::{
     each::RowSet,
     edit::InputSpec,
     entity::Entity,
+    icon::Icon,
     input::{EventState, On},
     movable::Movable,
     popup::PopupSpec,
@@ -110,6 +111,9 @@ pub enum Setting {
     LineHeight(f32),
     Radius(Size),
     Border(Size),
+    LeadingIcon(Option<Icon>),
+    TrailingIcon(Option<Icon>),
+    IconSize(Size),
 }
 impl Setting {
     /// Writes everything but the text.
@@ -139,6 +143,9 @@ impl Setting {
             Self::LineHeight(factor) => style.layout.line_height = factor,
             Self::Radius(radius) => style.look.radii = [radius.0; 4],
             Self::Border(width) => style.look.borders = [width.0; 4],
+            Self::LeadingIcon(icon) => style.layout.icons[0] = Icon::code(icon),
+            Self::TrailingIcon(icon) => style.layout.icons[1] = Icon::code(icon),
+            Self::IconSize(size) => style.layout.icon_size = size.0,
         }
     }
 }
@@ -160,6 +167,9 @@ pub enum Target {
     LineHeight,
     Radius,
     Border,
+    LeadingIcon,
+    TrailingIcon,
+    IconSize,
 }
 #[expect(non_upper_case_globals, reason = "they have the names of settings")]
 impl Target {
@@ -512,24 +522,25 @@ macro_rules! fixed {
         fn prop(self) -> Prop<$t> { Prop::Fixed(self) }
     })*};
 }
-fixed!(f32, [f32; 2], Paint, bool, Size);
-/// A number is a size too.
-macro_rules! sizes {
-    ($($source:ty)*) => {
-        impl Property<Size> for f32 {
-            fn prop(self) -> Prop<Size> {
+fixed!(f32, [f32; 2], Paint, bool, Size, Option<Icon>);
+/// Some properties also take another type that converts, such as a number for a size.
+macro_rules! converted {
+    ($from:ty, $to:ty: $($source:ty)*) => {
+        impl Property<$to> for $from {
+            fn prop(self) -> Prop<$to> {
                 Prop::Fixed(self.into())
             }
         }
-        $(impl Property<Size> for $source {
-            fn prop(self) -> Prop<Size> {
+        $(impl Property<$to> for $source {
+            fn prop(self) -> Prop<$to> {
                 let value = self.clone();
                 Prop::Bound(Rc::new(move || value.get().into()))
             }
         })*
     };
 }
-sizes!(&Value<f32> Value<f32> &Derived<f32> Derived<f32>);
+converted!(f32, Size: &Value<f32> Value<f32> &Derived<f32> Derived<f32>);
+converted!(Icon, Option<Icon>: &Value<Icon> Value<Icon> &Derived<Icon> Derived<Icon>);
 impl<T: Clone + 'static> Property<T> for &Value<T> {
     fn prop(self) -> Prop<T> {
         let value = self.clone();

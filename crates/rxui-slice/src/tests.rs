@@ -23,6 +23,7 @@ mod docking;
 mod edits;
 #[path = "../examples/shared/forms.rs"]
 mod forms;
+mod icons;
 mod input;
 mod keys;
 mod layout;
