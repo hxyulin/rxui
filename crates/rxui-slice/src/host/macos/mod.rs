@@ -21,8 +21,8 @@ mod surface;
 mod tests;
 
 use super::{
-    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message,
-    Refresh, Renderer, Report, Shell,
+    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Refresh, Renderer,
+    Report, Shell,
     capture::{Lock, Native},
     guarded,
     life::{self, Screens},
@@ -213,9 +213,7 @@ impl State {
         let rendering = self.shell.renderer.rendering();
         Box::new(move |id, wake| match rendering {
             Rendering::Gpu => VideoStream::for_content(id, Importer::Metal, wake),
-            _ => {
-                VideoStream::for_layers(id, Box::new(Surface::nv12), Importer::Layer, wake)
-            }
+            _ => VideoStream::for_layers(id, Box::new(Surface::nv12), Importer::Layer, wake),
         })
     }
     pub fn take_presented(&mut self) {

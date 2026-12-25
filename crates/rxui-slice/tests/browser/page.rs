@@ -4,7 +4,10 @@
 use rxui_slice::{
     Canvas, ElementRef, KeyCode, ListValue, Plot, Series, Stroke, Ui, Value, View, scene::Paint,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// Two inputs, a button and a list.
 struct Form {
@@ -87,9 +90,10 @@ impl View for Shapes {
     }
 }
 
-/// Writes down what the window tells. The keys L, U and F lock and unlock the pointer and change
-/// fullscreen.
-struct Native(Rc<RefCell<Vec<String>>>);
+/// Writes down what the window and the system tell. The keys L, U and F lock and unlock the pointer
+/// and change fullscreen, and C and V use the clipboard. S follows the settings.
+/// After D, it does not want to close.
+struct Native(Rc<RefCell<Vec<String>>>, Cell<bool>);
 impl Native {
     fn log(&self, text: String) {
         self.0.borrow_mut().push(text);
@@ -97,6 +101,14 @@ impl Native {
 }
 impl View for Native {
     fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.on_mount(|_, cx| {
+            cx.on_close_request(|this, request, cx| {
+                this.log(format!("close {}", request.is_quit()));
+                if this.1.get() {
+                    cx.prevent_default();
+                }
+            });
+        });
         ui.stack()
             .width(400.)
             .height(300.)
@@ -107,13 +119,28 @@ impl View for Native {
                     return;
                 };
                 match e.code {
+                    KeyCode::Char('C') => this.log(format!("copy {}", cx.write_clipboard("mine"))),
+                    KeyCode::Char('V') => {
+                        cx.read_clipboard(|this, text, _| this.log(format!("paste {text:?}")));
+                    }
+                    KeyCode::Char('S') => {
+                        let system = cx.system();
+                        this.log(format!("scheme {:?}", system.color_scheme.get()));
+                        cx.on_change(&system.color_scheme, |this, scheme, _| {
+                            this.log(format!("scheme {scheme:?}"));
+                        });
+                        cx.on_change(&system.reduce_motion, |this, less, _| {
+                            this.log(format!("less motion {less}"));
+                        });
+                    }
+                    KeyCode::Char('D') => this.1.set(true),
                     KeyCode::Char('L') => window.lock_pointer(),
                     KeyCode::Char('U') => window.unlock_pointer(),
                     KeyCode::Char('F') => window.set_fullscreen(!window.is_fullscreen()),
                     _ => {}
                 }
             })
-            .on_window(|this, change, _| this.log(format!("{change:?}")))
+            .on_window(|this, event, _| this.log(format!("{event:?}")))
             .on_motion(|this, e, _| this.log(format!("motion {:?}", e.delta)))
             .on_pointer_down(|this, e, _| {
                 this.log(format!("down {:?}", e.button.expect("a press has one")))
@@ -129,8 +156,7 @@ impl View for Native {
 mod page {
     use super::{Form, Grid, Native, Rows, Shapes};
     use rxui_slice::{
-        ElementRef, Entity, ListValue, Sender, Series, Value,
-        Rendering,
+        ElementRef, Entity, ListValue, Rendering, Sender, Series, Value,
         web::{WebApp, WebCanvas, WebError, log_panics},
     };
     use std::{cell::RefCell, rc::Rc};
@@ -179,7 +205,7 @@ mod page {
             }
             "native" => {
                 canvas
-                    .mount(|| Entity::new(Native(LOG.with(Rc::clone))))
+                    .mount(|| Entity::new(Native(LOG.with(Rc::clone), Default::default())))
                     .await
             }
             _ => {

@@ -1327,7 +1327,7 @@ fn only_the_window_that_shows_a_panel_tells_it_about_changes() {
     let log = view.peek(|v| v.log.clone());
     let tell = |desk: &mut Desk| {
         ids.map(|id| {
-            desk.on(id).window_changed(WindowEvent::Focus(true));
+            desk.on(id).window_event(WindowEvent::Focus(true));
             take(&log)
         })
     };

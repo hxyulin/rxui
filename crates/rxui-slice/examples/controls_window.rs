@@ -28,7 +28,10 @@ mod usage;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{WindowOptions, host::{Report, TestInput, now}};
+    use rxui_slice::{
+        WindowOptions,
+        host::{Report, TestInput, now},
+    };
 
     meter::start();
     let seconds = value("--seconds").map(|s| s.parse()).transpose()?;
@@ -77,10 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     host.run(move |cx| {
         let controls = Entity::new(page::Controls::new());
         cx.open_window(options("Controls", [680., 460.]), &controls);
-        cx.open_window(
-            options("Dashboard", [1280., 800.]),
-            &Entity::new(dashboard),
-        );
+        cx.open_window(options("Dashboard", [1280., 800.]), &Entity::new(dashboard));
     })?;
     Ok(run.map_or(Ok(()), |run| run.finish(value("--samples")))?)
 }

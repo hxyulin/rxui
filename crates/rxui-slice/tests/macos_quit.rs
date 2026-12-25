@@ -21,12 +21,7 @@ mod macos {
     use objc2::{MainThreadMarker, class, msg_send, rc::Retained, runtime::AnyObject};
     use objc2_app_kit::NSApplication;
     use objc2_foundation::NSAppleEventDescriptor;
-    use std::{
-        cell::Cell,
-        process::Command,
-        rc::Rc,
-        time::Duration,
-    };
+    use std::{cell::Cell, process::Command, rc::Rc, time::Duration};
     use winit::{
         application::ApplicationHandler,
         event::WindowEvent,
@@ -67,8 +62,7 @@ mod macos {
         // SAFETY: These are the types of the methods. An event can go to its own process.
         unsafe {
             let class = class!(NSAppleEventDescriptor);
-            let this: Retained<NSAppleEventDescriptor> =
-                msg_send![class, currentProcessDescriptor];
+            let this: Retained<NSAppleEventDescriptor> = msg_send![class, currentProcessDescriptor];
             let event: Retained<NSAppleEventDescriptor> = msg_send![
                 class,
                 appleEventWithEventClass: code(b"aevt"),

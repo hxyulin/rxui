@@ -4,8 +4,7 @@ use super::super::{
     dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix},
 };
 use crate::{
-    Rendering,
-    Entity, Ui, View, Window,
+    Entity, Rendering, Ui, View, Window,
     engine::Engine,
     host::{Canvas, Picture, Refusal, Renderer, VideoStream, VideoWriter},
     scene::VideoId,

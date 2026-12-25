@@ -6,6 +6,7 @@
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 use crate::host::VideoStream;
 use crate::{
+    close,
     entity::{Cx, Entity},
     follow,
     native::{self, Place, Shared, WindowHandle},
@@ -326,7 +327,8 @@ impl Life {
             }
             Request::AskToClose(window) => {
                 if let Some(id) = find(window)
-                    && Self::agrees(stage, id, false)
+                    // A listener cannot close another window at once, but that is no refusal.
+                    && (stage.contents().get(id)).is_none_or(|w| close::can_close(&w.handle()))
                 {
                     stage.close(id);
                 }
@@ -344,23 +346,23 @@ impl Life {
             Request::Quit => self.quit(stage),
         }
     }
-    fn agrees(stage: &mut dyn Stage, id: WindowId, is_quit: bool) -> bool {
-        // A listener cannot close another window at once, but it is no reason to refuse.
-        (stage.contents().get(id)).is_none_or(|window| window.request_close(is_quit))
-    }
-    /// Asks the window with the focus, and then the others. The first one that refuses comes to the
-    /// front, and no other one is asked.
+    /// Asks the views, the ones of the window with the focus first. The first one that refuses ends
+    /// it, and its window comes to the front.
     fn all_agree(&mut self, stage: &mut dyn Stage) -> bool {
         let windows = stage.contents();
         let mut ids: Vec<_> = windows.ids().collect();
         ids.sort_by_key(|id| !windows.get(*id).is_some_and(|w| w.known().has_focus));
+        let mut handles = Vec::new();
         for id in ids {
-            if !Self::agrees(stage, id, true) {
-                stage.bring_to_front(id);
-                return false;
-            }
+            handles.extend(windows.get(id).map(|w| w.handle()));
         }
-        true
+        let Err(window) = close::can_quit(&handles) else {
+            return true;
+        };
+        if let Some(window) = window {
+            window.focus();
+        }
+        false
     }
     fn quit(&mut self, stage: &mut dyn Stage) {
         self.is_over = true;
@@ -414,10 +416,10 @@ impl<V: 'static> Cx<'_, V> {
         request(Request::Open(Box::new(opening)));
         handle
     }
-    /// Ends the application if no view refuses it. RXUI first asks the window with the focus, and
-    /// then the others, with [`WindowEvent::CloseRequest`](crate::WindowEvent::CloseRequest). The
-    /// first refusal ends the attempt. Then no window has closed, and the one that refused comes to
-    /// the front.
+    /// Ends the application if no view refuses it, see [`Self::on_close_request`]. RXUI first asks
+    /// the views in the window with the focus, then those in the others, and then those that no
+    /// window shows. The first refusal ends the attempt. Then no window has closed, and the one with
+    /// the view that refused comes to the front.
     pub fn request_quit(&mut self) {
         request(Request::AskToQuit);
     }

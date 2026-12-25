@@ -2737,6 +2737,7 @@ dependencies = [
  "wgpu",
  "winit",
  "x11rb 0.14.0",
+ "zbus 5.19.0",
 ]
 
 [[package]]

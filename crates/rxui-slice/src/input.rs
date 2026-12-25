@@ -136,6 +136,8 @@ pub(crate) enum Data {
     RawKey(RawKeyEvent),
     Motion(MotionEvent),
     Window(WindowEvent),
+    /// An entity gets it, and no element.
+    Close,
     /// The pointer or the focus came, or left.
     Inside(bool),
 }

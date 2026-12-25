@@ -23,8 +23,7 @@ mod stage;
 mod x11;
 
 use super::{
-    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message,
-    Report, Shell,
+    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Report, Shell,
     capture::{Lock, Native},
     guarded,
     life::{self, Screens},
@@ -33,8 +32,7 @@ use super::{
     time, video,
     video::{Maker, VideoStream},
 };
-use crate::{
-    Rendering,PointerLock, Window as Content, app::Opening, clipboard as board};
+use crate::{PointerLock, Rendering, Window as Content, app::Opening, clipboard as board};
 use clipboard::{Seats, SystemClipboard};
 use desktop::{Desktop, X11Window};
 use display::Display;

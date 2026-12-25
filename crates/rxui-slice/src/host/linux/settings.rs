@@ -93,10 +93,13 @@ fn apply(state: &mut SystemState, group: &str, key: &str, value: &Variant<'_>) -
         (APPEARANCE, "reduced-motion", Variant::U32(value)) => state.reduce_motion = *value == 1,
         (GNOME, "enable-animations", Variant::Bool(moves)) => state.reduce_motion = !moves,
         (APPEARANCE, "accent-color", Variant::Structure(color)) => {
-            let channels = color.fields().iter().filter_map(|field| match unwrap(field) {
-                Variant::F64(channel) => Some(*channel),
-                _ => None,
-            });
+            let channels = color
+                .fields()
+                .iter()
+                .filter_map(|field| match unwrap(field) {
+                    Variant::F64(channel) => Some(*channel),
+                    _ => None,
+                });
             let channels: Vec<_> = channels.collect();
             // Others mean that there is none.
             let is_color = channels.len() == 3 && channels.iter().all(|c| (0. ..=1.).contains(c));
@@ -122,14 +125,38 @@ mod tests {
             (is_known, state)
         };
         let wrapped = Variant::Value(Box::new(Variant::U32(1)));
-        assert_eq!(apply(APPEARANCE, "color-scheme", wrapped).1.color_scheme, Some(ColorScheme::Dark));
-        assert_eq!(apply(APPEARANCE, "color-scheme", Variant::U32(0)).1.color_scheme, None);
-        assert!(apply(APPEARANCE, "contrast", Variant::U32(1)).1.high_contrast);
-        assert!(apply(GNOME, "enable-animations", Variant::Bool(false)).1.reduce_motion);
-        assert!(!apply(APPEARANCE, "reduced-motion", Variant::U32(0)).1.reduce_motion);
-        let red = apply(APPEARANCE, "accent-color", Variant::from((1., 0., 0.))).1.accent_color;
+        assert_eq!(
+            apply(APPEARANCE, "color-scheme", wrapped).1.color_scheme,
+            Some(ColorScheme::Dark)
+        );
+        assert_eq!(
+            apply(APPEARANCE, "color-scheme", Variant::U32(0))
+                .1
+                .color_scheme,
+            None
+        );
+        assert!(
+            apply(APPEARANCE, "contrast", Variant::U32(1))
+                .1
+                .high_contrast
+        );
+        assert!(
+            apply(GNOME, "enable-animations", Variant::Bool(false))
+                .1
+                .reduce_motion
+        );
+        assert!(
+            !apply(APPEARANCE, "reduced-motion", Variant::U32(0))
+                .1
+                .reduce_motion
+        );
+        let red = apply(APPEARANCE, "accent-color", Variant::from((1., 0., 0.)))
+            .1
+            .accent_color;
         assert_eq!(red, Some(Paint::rgba(255, 0, 0, 255)));
-        let none = apply(APPEARANCE, "accent-color", Variant::from((-1., 0., 0.))).1.accent_color;
+        let none = apply(APPEARANCE, "accent-color", Variant::from((-1., 0., 0.)))
+            .1
+            .accent_color;
         assert_eq!(none, None);
         assert!(!apply(GNOME, "font-name", Variant::from("Sans")).0);
     }

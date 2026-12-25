@@ -12,9 +12,10 @@ use super::{
     unseen::Unseen,
 };
 use crate::{
-    Cursor, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, Rendering,
-    View, Window as Content, app,
+    Cursor, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, Rendering, View,
+    Window as Content, app,
     clipboard::set_clipboard,
+    close,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
     set_waker, timer,
@@ -520,9 +521,9 @@ impl Host {
             host.tab.set(None);
             Ok(())
         })?;
-        self.on(&self.page, "beforeunload", false, |host, event| {
+        self.on(&self.page, "beforeunload", false, |_, event| {
             // The browser then asks the user in its own words.
-            if host.with(|state| state.content.request_close(true)) == Some(false) {
+            if !close::can_leave() {
                 event.prevent_default();
             }
             Ok(())

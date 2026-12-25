@@ -37,7 +37,10 @@ mod usage;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
     use meter::{Load, Mover, meter, process};
-    use rxui_slice::{WindowOptions, host::{Report, video}};
+    use rxui_slice::{
+        WindowOptions,
+        host::{Report, video},
+    };
     use std::{
         sync::{
             Arc,

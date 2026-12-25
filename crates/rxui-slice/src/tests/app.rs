@@ -1,8 +1,7 @@
 //! Windows that open and close while an application runs, and quitting.
 use crate::{
-    Clipboard, Windows, clipboard,
-    Cx, Entity, Key, KeyEvent, Movable, TestUi, Ui, Value, View, WindowEvent, WindowHandle,
-    WindowOptions,
+    Clipboard, CloseRequest, Cx, Entity, Key, KeyEvent, Movable, TestUi, Ui, Value, View,
+    WindowEvent, WindowHandle, WindowOptions, Windows, clipboard,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -16,7 +15,7 @@ struct Page {
     /// another window can refuse to quit. An edit would clear this.
     is_given_up: Value<bool>,
     /// Set by a request that it refused.
-    is_asked: Value<Option<bool>>,
+    is_asked: Value<Option<CloseRequest>>,
     log: Log,
 }
 impl Page {
@@ -32,43 +31,42 @@ impl Page {
     fn note(&self, what: &str) {
         self.log.borrow_mut().push(format!("{} {what}", self.name));
     }
-    fn discard(&mut self, cx: &mut Cx<'_, Self>) {
+    fn asked(name: &'static str, log: &Log) -> Entity<Self> {
+        Entity::build(|cx| {
+            cx.on_close_request(|this: &mut Self, request, cx| {
+                this.note(if request.is_quit() { "quit?" } else { "close?" });
+                if this.is_changed.get() && !this.is_given_up.get() {
+                    cx.prevent_default();
+                    this.is_asked.set(Some(request.clone()));
+                }
+            });
+            Self::new(name, log)
+        })
+    }
+    fn discard(&mut self, _: &mut Cx<'_, Self>) {
         self.is_given_up.set(true);
-        match self.is_asked.update(Option::take) {
-            Some(true) => cx.request_quit(),
-            _ => cx.window().unwrap().request_close(),
-        }
+        self.is_asked.update(Option::take).unwrap().repeat();
     }
 }
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_unmount(|this, _| this.note("ended"));
-        ui.column()
-            .on_window(|this, event, cx| {
-                if let WindowEvent::CloseRequest { is_quit } = event {
-                    this.note(if *is_quit { "quit?" } else { "close?" });
-                    if this.is_changed.get() && !this.is_given_up.get() {
-                        cx.prevent_default();
-                        this.is_asked.set(Some(*is_quit));
-                    }
-                }
-            })
-            .show(|ui| {
-                ui.button("New").on_click(|this, cx| {
-                    let title = this.is_changed.derive(|is| format!("Changed: {is}"));
-                    let page = Page::new("second", &this.log);
-                    page.is_changed.set(true);
-                    let options = WindowOptions::new(title).size([300., 200.]);
-                    cx.open_window(options, &Entity::new(page));
-                });
-                ui.button("Quit").on_click(|_, cx| cx.quit());
-                ui.when(
-                    |this| this.is_asked.get().is_some(),
-                    |_, ui| {
-                        ui.button("Discard").on_click(Self::discard);
-                    },
-                );
+        ui.column().show(|ui| {
+            ui.button("New").on_click(|this, cx| {
+                let title = this.is_changed.derive(|is| format!("Changed: {is}"));
+                let page = Page::asked("second", &this.log);
+                page.read(|page| page.is_changed.set(true));
+                let options = WindowOptions::new(title).size([300., 200.]);
+                cx.open_window(options, &page);
             });
+            ui.button("Quit").on_click(|_, cx| cx.quit());
+            ui.when(
+                |this| this.is_asked.get().is_some(),
+                |_, ui| {
+                    ui.button("Discard").on_click(Self::discard);
+                },
+            );
+        });
     }
 }
 fn take(log: &Log) -> String {
@@ -76,7 +74,7 @@ fn take(log: &Log) -> String {
 }
 fn page() -> (TestUi<Page>, Log) {
     let log = Log::default();
-    (TestUi::new(Page::new("first", &log), [300., 200.]), log)
+    (TestUi::of(&Page::asked("first", &log), [300., 200.]), log)
 }
 
 #[test]
@@ -115,13 +113,13 @@ fn quitting_asks_one_window_after_the_other_and_closes_all_or_none() {
     };
     t.update(|page, _| page.is_changed.set(true));
     // The window with the focus comes first, and its refusal is the only question.
-    t.window_changed(WindowEvent::Focus(false));
+    t.window_event(WindowEvent::Focus(false));
     t.select(second);
-    t.window_changed(WindowEvent::Focus(true));
+    t.window_event(WindowEvent::Focus(true));
     assert!(!t.request_quit());
     assert_eq!(take(&log), "second quit?");
     assert!(t.wishes().focus);
-    t.window_changed(WindowEvent::Focus(true));
+    t.window_event(WindowEvent::Focus(true));
     assert!(!t.wishes().focus);
     // Its answer goes on with the other window.
     t.click("Discard");
@@ -195,8 +193,7 @@ impl View for Desk {
                 is_here: Value::new(true),
                 other: None,
             };
-            this.other =
-                Some(cx.open_window(WindowOptions::new("Panel"), &Entity::new(desk)));
+            this.other = Some(cx.open_window(WindowOptions::new("Panel"), &Entity::new(desk)));
         });
     }
 }
@@ -270,11 +267,11 @@ fn a_request_that_causes_itself_ends() {
     struct Again;
     impl View for Again {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.column().on_window(|_, event, cx| {
-                if let WindowEvent::CloseRequest { .. } = event {
+            ui.on_mount(|_, cx| {
+                cx.on_close_request(|_, request, cx| {
                     cx.prevent_default();
-                    cx.window().unwrap().request_close();
-                }
+                    request.repeat();
+                });
             });
         }
     }
@@ -303,7 +300,7 @@ fn a_view_learns_that_the_clipboard_refused_a_text() {
 fn a_closed_window_never_means_a_later_one() {
     let mut windows = Windows::new();
     let log = Log::default();
-    let page = |name| Entity::new(Page::new(name, &log));
+    let page = |name| Page::asked(name, &log);
     let a = windows.open(&page("a"), [100.; 2], 1.);
     let handle = windows.get(a).unwrap().handle();
     let number = windows.get(a).unwrap().id;
@@ -317,7 +314,7 @@ fn a_closed_window_never_means_a_later_one() {
     assert_eq!(take(&log), "a ended");
     assert!(windows.ids().eq([b]));
     // Late calls through the handle and an old request do nothing either.
-    let mut t = TestUi::new(Page::new("first", &log), [300., 200.]);
+    let mut t = TestUi::of(&Page::asked("first", &log), [300., 200.]);
     let old = t.window().handle();
     t.click("New");
     old.close();
@@ -357,4 +354,75 @@ fn a_view_reads_and_writes_the_clipboard() {
     t.key(Key::Char('a').with_command());
     t.key(Key::Char('v').with_command());
     assert_eq!(t.read(|this| this.0.get()), "copied");
+}
+
+/// A dock with two tabs, which shows one panel.
+struct Tabs {
+    panels: [Movable; 2],
+    front: Value<usize>,
+}
+impl View for Tabs {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.switch(&self.front, |this, front, ui| {
+            ui.movable(&this.panels[*front]);
+        });
+    }
+}
+#[test]
+fn a_hidden_tab_is_asked_too() {
+    let log = Log::default();
+    let pages = ["shown", "hidden"].map(|name| Page::asked(name, &log));
+    let tabs = Tabs {
+        panels: pages.each_ref().map(Movable::new),
+        front: Value::new(1),
+    };
+    let mut t = TestUi::new(tabs, [300., 200.]);
+    pages[1].read(|page| page.is_changed.set(true));
+    t.update(|tabs, _| tabs.front.set(0));
+    take(&log);
+
+    assert!(!t.request_close());
+    assert_eq!(take(&log), "shown close?, hidden close?");
+    assert!(!t.request_quit());
+    assert_eq!(take(&log), "shown quit?, hidden quit?");
+    assert!(t.wishes().focus, "the window that showed it last");
+    // It can also be a tab of this window.
+    let other = t.open(&Page::asked("other", &log), [300., 200.]);
+    t.select(other);
+    assert!(!t.request_close());
+    assert_eq!(take(&log), "other close?, hidden close?");
+    // The user looks at it, and decides.
+    t.select(t.windows()[0]);
+    t.update(|tabs, _| tabs.front.set(1));
+    take(&log);
+    t.click("Discard");
+    // That was the question about the other window, which closes now.
+    assert_eq!(take(&log), "other close?, shown close?, other ended");
+}
+#[test]
+fn a_view_in_two_windows_is_asked_once_and_only_by_the_last_one() {
+    let log = Log::default();
+    let page = Page::asked("page", &log);
+    let mut t = TestUi::of(&page, [300., 200.]);
+    let second = t.open(&page, [300., 200.]);
+    assert!(t.request_close());
+    assert_eq!(take(&log), "page ended");
+    t.select(second);
+    page.read(|page| page.is_changed.set(true));
+    assert!(!t.request_close());
+    assert_eq!(take(&log), "page close?");
+    let _third = t.open(&page, [300., 200.]);
+    assert!(!t.request_quit());
+    assert_eq!(take(&log), "page quit?");
+}
+#[test]
+fn a_view_without_a_window_is_asked_until_it_ends() {
+    let (mut t, log) = page();
+    let draft = Page::asked("draft", &log);
+    draft.read(|page| page.is_changed.set(true));
+    assert!(!t.request_close());
+    assert_eq!(take(&log), "first close?, draft close?");
+    drop(draft);
+    assert!(t.request_close());
+    assert_eq!(take(&log), "first close?, first ended");
 }

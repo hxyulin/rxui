@@ -49,7 +49,10 @@ impl<V: 'static> Cx<'_, V> {
     ///
     /// On Linux, another program writes the text, and the UI thread waits for it. In a browser, `f`
     /// runs later, and the user may have to agree. It does not run if the view has ended.
-    pub fn read_clipboard(&mut self, f: impl FnOnce(&mut V, Option<String>, &mut Cx<'_, V>) + 'static) {
+    pub fn read_clipboard(
+        &mut self,
+        f: impl FnOnce(&mut V, Option<String>, &mut Cx<'_, V>) + 'static,
+    ) {
         let entity = self.entity().downgrade();
         let f = RefCell::new(Some(f));
         let read = move || {

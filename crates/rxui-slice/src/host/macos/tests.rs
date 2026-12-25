@@ -6,13 +6,11 @@ use super::{
     surface::{Surface, srgb},
 };
 use crate::{
-    Rendering,
-    Entity, FrameCounts, Movable, Ui, Value, View, Window,
+    Entity, FrameCounts, Movable, Rendering, Ui, Value, View, Window,
     cpu::CpuError,
     engine::Engine,
     host::{
-        Canvas, Contents, GraphicsError, Picture, Refusal, Renderer, VideoStream,
-        VideoWriter,
+        Canvas, Contents, GraphicsError, Picture, Refusal, Renderer, VideoStream, VideoWriter,
         surfaces::Surfaces,
         video::{Follower, Spot},
     },

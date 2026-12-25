@@ -5,7 +5,7 @@
 //! crate only matter on Wayland, see `shm.rs`.
 use crate::{
     cpu::{Area, CpuError, CpuTarget, Format},
-    host::{GraphicsError, AppError},
+    host::{AppError, GraphicsError},
 };
 use softbuffer::{Context, Rect, Surface};
 use std::{num::NonZeroU32, sync::Arc};

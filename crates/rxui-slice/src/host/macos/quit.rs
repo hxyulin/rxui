@@ -15,10 +15,10 @@ use objc2::{
     runtime::{AnyObject, Imp, Sel},
     sel,
 };
-use objc2_app_kit::{
-    NSApplication, NSApplicationTerminateReply as Reply, NSModalPanelRunLoopMode,
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply, NSModalPanelRunLoopMode};
+use objc2_foundation::{
+    NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSRunLoop, NSRunLoopCommonModes,
 };
-use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSRunLoop, NSRunLoopCommonModes};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -44,8 +44,14 @@ pub(super) fn install(mtm: MainThreadMarker, ask: impl Fn() + 'static) -> bool {
     let method = unsafe { std::mem::transmute::<Method, Imp>(method) };
     // SAFETY: The class is registered and lives forever. The method has the types that the protocol
     // of the delegate gives it: `NSUInteger` from the delegate, the selector and the application.
-    let was_added =
-        unsafe { class_addMethod(std::ptr::from_ref(class).cast_mut(), question, method, c"Q@:@".as_ptr()) };
+    let was_added = unsafe {
+        class_addMethod(
+            std::ptr::from_ref(class).cast_mut(),
+            question,
+            method,
+            c"Q@:@".as_ptr(),
+        )
+    };
     // AppKit looks what a delegate can do when it gets it.
     app.setDelegate(None);
     app.setDelegate(Some(&delegate));

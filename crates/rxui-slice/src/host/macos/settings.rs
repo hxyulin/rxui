@@ -62,6 +62,8 @@ pub(super) fn follow(state: &Value<SystemState>) {
         let block = RcBlock::new(move |_: NonNull<NSNotification>| writer.set(read()));
         // SAFETY: The center copies the block, whose content is `Send` and `Sync`. AppKit posts both
         // on the main thread.
-        unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
+        unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+        };
     }
 }

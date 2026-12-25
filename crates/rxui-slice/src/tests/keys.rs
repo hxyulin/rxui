@@ -402,6 +402,6 @@ fn a_held_key_belongs_to_the_elements_that_got_its_press() {
 fn a_change_of_the_window_reaches_all_that_listen() {
     let log = Log::default();
     let mut t = Test::new(Moving { log: log.clone() });
-    t.window.window_changed(crate::WindowEvent::Focus(true));
+    t.window.window_event(crate::WindowEvent::Focus(true));
     assert_eq!(take(&log), "a Focus(true) b Focus(true)");
 }

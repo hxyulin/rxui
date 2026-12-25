@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     host::{
-        GraphicsError, AppError, Refresh, Target,
+        AppError, GraphicsError, Refresh, Target,
         hardware::Image as Picture,
         surfaces::{NoSurface, Surfaces},
         video::Spot,

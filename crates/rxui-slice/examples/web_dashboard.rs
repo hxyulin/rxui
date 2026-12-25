@@ -16,8 +16,7 @@ mod dashboard;
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use rxui_slice::{
-        Entity,
-        Rendering,
+        Entity, Rendering,
         web::{WebCanvas, log_panics},
     };
     log_panics();

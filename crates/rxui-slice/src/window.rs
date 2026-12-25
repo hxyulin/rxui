@@ -1,6 +1,5 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
-    windows::WindowId,
     canvas::Canvas,
     each::{Each, Part, PartBind, Pulled, Record, Template},
     edit::{Input, Press},
@@ -21,6 +20,7 @@ use crate::{
     tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
+    windows::WindowId,
     words::{Out, Words},
 };
 use std::{

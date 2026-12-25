@@ -305,10 +305,10 @@ fn a_panel_moves_with_its_focus_text_and_dialog() {
 fn a_kept_handle_means_the_window_that_shows_the_panel() {
     let mut m = Moving::new();
     let [first, second] = m.ids;
-    m.t.window_changed(WindowEvent::Focus(true));
+    m.t.window_event(WindowEvent::Focus(true));
     assert_eq!(m.heard(), "Focus(true)");
     m.t.select(second);
-    m.t.window_changed(WindowEvent::Fullscreen(true));
+    m.t.window_event(WindowEvent::Fullscreen(true));
     assert!(m.handle().has_focus() && !m.handle().is_fullscreen());
     m.move_to(Some(1));
     // It hears what differs, and no more.
@@ -342,7 +342,7 @@ fn a_lock_ends_when_its_panel_leaves() {
     assert_eq!(m.t.wishes().cursor, Cursor::Crosshair);
     assert!(m.t.wishes().pointer_lock && m.handle().is_waiting_for_lock());
     assert_eq!(m.heard(), "");
-    m.t.window_changed(WindowEvent::Lock(PointerLock::Locked));
+    m.t.window_event(WindowEvent::Lock(PointerLock::Locked));
     assert!(!m.handle().is_waiting_for_lock());
     assert_eq!(m.heard(), "Lock(Locked)");
     m.t.window().raw_key(RawKeyEvent {
@@ -361,7 +361,7 @@ fn a_lock_ends_when_its_panel_leaves() {
     // A lock of the window itself does not depend on the panel.
     m.t.select(second);
     m.t.click("Steer");
-    m.t.window_changed(WindowEvent::LockRefused);
+    m.t.window_event(WindowEvent::LockRefused);
     assert!(!m.t.wishes().pointer_lock);
     m.t.select(first);
     assert_eq!(m.t.warnings(), []);
@@ -387,9 +387,9 @@ fn unlocking_at_each_change_does_not_end_the_request() {
     let mut t = TestUi::new(Hasty(Value::new(false)), [100., 100.]);
     t.click("Steer");
     assert!(t.wishes().pointer_lock);
-    t.window_changed(WindowEvent::Lock(PointerLock::Locked));
+    t.window_event(WindowEvent::Lock(PointerLock::Locked));
     assert!(t.wishes().pointer_lock && t.read(|h| h.0.get()));
-    t.window_changed(WindowEvent::Focus(false));
+    t.window_event(WindowEvent::Focus(false));
     assert!(!t.wishes().pointer_lock);
 }
 #[test]

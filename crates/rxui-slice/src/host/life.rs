@@ -96,7 +96,10 @@ pub(super) fn wake_again(shell: &Shell) {
 }
 /// The part of the options that all systems have.
 pub(super) fn attributes(opening: &Opening) -> winit::window::WindowAttributes {
-    use winit::{dpi::LogicalSize, window::{Fullscreen, WindowLevel}};
+    use winit::{
+        dpi::LogicalSize,
+        window::{Fullscreen, WindowLevel},
+    };
     let options = &opening.options;
     let size = |[width, height]: [f32; 2]| LogicalSize::new(width, height);
     let mut attributes = winit::window::Window::default_attributes()

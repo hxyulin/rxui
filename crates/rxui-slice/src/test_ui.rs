@@ -9,9 +9,9 @@ use crate::{
     edit::Press,
     focus::Key,
     menu,
-    settings::{self, SystemState},
     native::Wish,
     scene::{GlyphUpload, Kind as Shape, Paint},
+    settings::{self, SystemState},
     source::hash,
     text::{Fit, Glyph, TextEngine, TextStyle},
     timer,
@@ -485,32 +485,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// Uses the button in the title bar of the current window. Returns whether the window closed,
     /// which means that no view refused.
     ///
-    /// ```
-    /// use rxui_slice::{TestUi, Ui, Value, View, WindowEvent};
-    ///
-    /// struct Note(Value<String>);
-    /// impl View for Note {
-    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-    ///         ui.column()
-    ///             .on_window(|this, event, cx| {
-    ///                 if let WindowEvent::CloseRequest { .. } = event
-    ///                     && !this.0.with(String::is_empty)
-    ///                 {
-    ///                     cx.prevent_default();
-    ///                 }
-    ///             })
-    ///             .show(|ui| {
-    ///                 ui.text_input(&self.0).placeholder("Note");
-    ///             });
-    ///     }
-    /// }
-    /// let mut t = TestUi::new(Note(Value::default()), [400., 300.]);
-    /// t.click("Note");
-    /// t.write("milk");
-    /// assert!(!t.request_close());
-    /// t.update(|note, _| note.0.set(String::new()));
-    /// assert!(t.request_close() && t.has_quit());
-    /// ```
+    /// See [`Cx::on_close_request`] for an example.
     pub fn request_close(&mut self) -> bool {
         let id = self.current;
         self.window().handle().request_close();
@@ -609,7 +584,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// let mut t = TestUi::new(Game(Value::new(false)), [400., 300.]);
     /// t.click("Steer");
     /// assert!(t.wishes().pointer_lock);
-    /// t.window_changed(WindowEvent::Lock(PointerLock::Locked));
+    /// t.window_event(WindowEvent::Lock(PointerLock::Locked));
     /// assert!(t.read(|game| game.0.get()));
     /// ```
     pub fn wishes(&self) -> Wishes {
@@ -623,22 +598,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// Tells the current window that something about it changed, as the host does. This can be the
     /// answer to one of the [`Self::wishes`]. The loss of the focus ends the pointer lock.
-    pub fn window_changed(&mut self, change: WindowEvent) {
+    pub fn window_event(&mut self, event: WindowEvent) {
         let id = self.current;
-        if change == WindowEvent::Focus(false) {
+        if event == WindowEvent::Focus(false) {
             self.unlock(id);
         }
         let wishes = self.wishes_of(id);
-        match change {
+        match event {
             WindowEvent::Lock(lock) => wishes.pointer_lock = lock.is_active(),
             WindowEvent::LockRefused => wishes.pointer_lock = false,
             WindowEvent::Fullscreen(is_on) => wishes.fullscreen = is_on,
             WindowEvent::Focus(has_focus) => wishes.focus &= !has_focus,
-            WindowEvent::CloseRequest { .. } => {
-                panic!("`request_close` and `request_quit` ask the views")
-            }
         }
-        self.on(id).window_changed(change);
+        self.on(id).window_event(event);
         self.settle();
     }
     fn wishes_of(&mut self, id: WindowId) -> &mut Wishes {
@@ -663,7 +635,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             });
         }
         window.cancel_buttons();
-        window.window_changed(match window.known().lock.is_active() {
+        window.window_event(match window.known().lock.is_active() {
             true => WindowEvent::Lock(PointerLock::Off),
             false => WindowEvent::LockRefused,
         });

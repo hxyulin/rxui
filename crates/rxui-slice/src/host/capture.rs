@@ -171,12 +171,12 @@ impl Input {
         let lock = self.capture.lock();
         if window.known().lock != lock {
             self.capture.owes_answer = false;
-            window.window_changed(WindowEvent::Lock(lock));
+            window.window_event(WindowEvent::Lock(lock));
         } else if self.capture.lock == Lock::Off && std::mem::take(&mut self.capture.owes_answer) {
-            window.window_changed(WindowEvent::LockRefused);
+            window.window_event(WindowEvent::LockRefused);
         }
         if window.known().has_focus != self.keyboard.is_active {
-            window.window_changed(WindowEvent::Focus(self.keyboard.is_active));
+            window.window_event(WindowEvent::Focus(self.keyboard.is_active));
         }
     }
     /// Ends the lock and releases all keys and buttons.
@@ -251,7 +251,7 @@ impl Input {
             native.set_fullscreen(next);
         }
         if window.known().is_fullscreen != is_on {
-            window.window_changed(WindowEvent::Fullscreen(is_on));
+            window.window_event(WindowEvent::Fullscreen(is_on));
         }
     }
     /// Does what the application asked for. Returns whether it asked for anything.

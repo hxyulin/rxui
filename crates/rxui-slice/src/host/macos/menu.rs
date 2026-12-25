@@ -179,8 +179,15 @@ impl Builder {
         menu
     }
     /// An item of the system, or without an action.
-    fn native(&self, title: &str, action: Option<Sel>, key: Option<KeyEvent>) -> Retained<NSMenuItem> {
-        let (key, held) = key.and_then(equivalent).unwrap_or((String::new(), NSEventModifierFlags::empty()));
+    fn native(
+        &self,
+        title: &str,
+        action: Option<Sel>,
+        key: Option<KeyEvent>,
+    ) -> Retained<NSMenuItem> {
+        let (key, held) = key
+            .and_then(equivalent)
+            .unwrap_or((String::new(), NSEventModifierFlags::empty()));
         // SAFETY: Each selector here is an action, which takes its sender.
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -246,7 +253,11 @@ impl Builder {
         let menu = self.menu(&name);
         let separate = || menu.addItem(&NSMenuItem::separatorItem(self.mtm));
         let add = |title: &str, action, key| menu.addItem(&self.native(title, Some(action), key));
-        add(&format!("About {name}"), sel!(orderFrontStandardAboutPanel:), None);
+        add(
+            &format!("About {name}"),
+            sel!(orderFrontStandardAboutPanel:),
+            None,
+        );
         separate();
         if !items.is_empty() {
             for item in items {
@@ -355,9 +366,19 @@ mod tests {
         let count = woken.clone();
         let menus = Menus::new(mtm, move || count.set(count.get() + 1));
         let view = Menu::new("View")
-            .item(MenuItem::new("Grid").shortcut(Key::Char('g').with_command()).checked(true))
-            .item(MenuItem::new("Off").shortcut(Key::Char('o').with_command()).enabled(false));
-        let model = MenuBar::usual().app_item(MenuItem::new("Settings…")).menu(view);
+            .item(
+                MenuItem::new("Grid")
+                    .shortcut(Key::Char('g').with_command())
+                    .checked(true),
+            )
+            .item(
+                MenuItem::new("Off")
+                    .shortcut(Key::Char('o').with_command())
+                    .enabled(false),
+            );
+        let model = MenuBar::usual()
+            .app_item(MenuItem::new("Settings…"))
+            .menu(view);
         let [bar, _, window] = menus.build(&model, true);
         let bar = bar.unwrap();
         let titles = |menu: &NSMenu| -> Vec<String> {
@@ -398,7 +419,13 @@ mod tests {
     #[test]
     fn keys_are_written_as_appkit_does() {
         let shift = Key::Char('s').with_command();
-        let shift = KeyEvent { modifiers: crate::Modifiers { shift: true, ..shift.modifiers }, ..shift };
+        let shift = KeyEvent {
+            modifiers: crate::Modifiers {
+                shift: true,
+                ..shift.modifiers
+            },
+            ..shift
+        };
         let both = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
         assert_eq!(equivalent(shift), Some(("s".to_owned(), both)));
         assert_eq!(equivalent(Key::Other.into()), None);

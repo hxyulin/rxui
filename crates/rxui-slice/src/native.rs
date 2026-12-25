@@ -5,7 +5,7 @@
 use crate::{
     app::{self, Request},
     input::{Data, EventState, Named, On},
-    refs::current_place,
+    refs::{current_place, in_window},
     window::Window,
 };
 use std::{
@@ -62,18 +62,6 @@ pub enum WindowEvent {
     /// The window covers the whole screen, or no longer does. On macOS, this comes after the
     /// animation.
     Fullscreen(bool),
-    /// The window should close, or the whole application should quit. The button in the title bar,
-    /// the shortcuts, the menu, [`WindowHandle::request_close`] and [`crate::Cx::request_quit`]
-    /// cause this, and on macOS also the Dock and the end of the session.
-    ///
-    /// `cx.prevent_default()` refuses it. Then the window stays, and no other listener hears of the
-    /// request. A listener can open a dialog, and later call [`WindowHandle::close`], or
-    /// [`crate::Cx::request_quit`] again if `is_quit` is set. If nobody refuses, `on_unmount` runs
-    /// for all elements of the window.
-    CloseRequest {
-        /// The application should quit, so the other windows are asked too.
-        is_quit: bool,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +196,26 @@ impl WindowHandle {
             all.find(|p| p.id == place).map(Self)
         })
     }
+    /// Runs `f` as a listener of this place.
+    pub(crate) fn inside<R>(&self, f: impl FnOnce() -> R) -> R {
+        let found = WINDOWS.with_borrow(|all| {
+            let window = self.0.window.borrow();
+            all.iter().find(|w| w.1.ptr_eq(&window)).map(|w| w.0)
+        });
+        in_window(found.unwrap_or(0), self.0.id, f)
+    }
+    pub(crate) fn is_same_window(&self, other: &Self) -> bool {
+        self.is_open() && self.0.window.borrow().ptr_eq(&other.0.window.borrow())
+    }
+    /// The window that this handle means now, also after the movable goes to another one.
+    pub(crate) fn pinned(&self) -> Self {
+        Self(Rc::new(Place {
+            id: self.0.id,
+            window: self.0.window.clone(),
+            hides_cursor: Cell::new(false),
+            known: Cell::new(None),
+        }))
+    }
     fn shared(&self) -> Option<Rc<Shared>> {
         self.0.window.borrow().upgrade()
     }
@@ -274,8 +282,8 @@ impl WindowHandle {
     pub fn close(&self) {
         self.ask(Request::Close);
     }
-    /// Closes the window if no view in it refuses, like the button in the title bar. The views get
-    /// [`WindowEvent::CloseRequest`].
+    /// Closes the window if no view refuses, like the button in the title bar. See
+    /// [`Cx::on_close_request`](crate::Cx::on_close_request).
     pub fn request_close(&self) {
         self.ask(Request::AskToClose);
     }
@@ -353,33 +361,20 @@ impl Window {
                     .then_some(WindowEvent::Fullscreen(now.is_fullscreen)),
             ];
             for change in changes.into_iter().flatten() {
-                self.tell_change(change, Some(place.id));
+                self.tell(change, Some(place.id));
             }
         }
     }
-    /// Tells all listeners, or those in one place. The first one that refuses a request ends it.
-    /// Returns whether none did.
-    fn tell_change(&mut self, change: WindowEvent, place: Option<u16>) -> bool {
+    /// Tells all listeners, or those in one place.
+    fn tell(&mut self, event: WindowEvent, place: Option<u16>) {
         // This is rare, so no list of these elements is kept.
         let mut listeners: Vec<Named> = self.tree.listening(On::Window);
         if let Some(place) = place {
             listeners.retain(|e| self.tree.queue_of(e.0) == place);
         }
         for e in listeners {
-            let event = EventState::new(Data::Window(change));
-            self.dispatch_to(e, On::Window, &event);
-            if event.prevented.get() && matches!(change, WindowEvent::CloseRequest { .. }) {
-                return false;
-            }
+            self.dispatch_to(e, On::Window, &EventState::new(Data::Window(event)));
         }
-        true
-    }
-    /// Asks all elements that listen whether the window can close, for the button in its title bar
-    /// or because the application should quit. Returns `false` if one refused. This closes nothing.
-    pub fn request_close(&mut self, is_quit: bool) -> bool {
-        let agrees = self.tell_change(WindowEvent::CloseRequest { is_quit }, None);
-        self.run_requests();
-        agrees
     }
     /// The handle that [`crate::Cx::window`] gives to a view of this window.
     pub fn handle(&self) -> WindowHandle {
@@ -401,26 +396,22 @@ impl Window {
         self.dispatch(&path, On::Motion, &EventState::new(Data::Motion(event)));
     }
     /// Tells all elements that listen, also disabled ones, that something about the window changed.
-    pub fn window_changed(&mut self, change: WindowEvent) {
+    pub fn window_event(&mut self, event: WindowEvent) {
         let mut known = self.known();
-        match change {
+        match event {
             WindowEvent::Focus(has_focus) => known.has_focus = has_focus,
             WindowEvent::Lock(lock) => known.lock = lock,
             WindowEvent::LockRefused => {}
             WindowEvent::Fullscreen(is_on) => known.is_fullscreen = is_on,
-            WindowEvent::CloseRequest { is_quit } => {
-                self.request_close(is_quit);
-                return;
-            }
         }
-        if matches!(change, WindowEvent::Lock(_) | WindowEvent::LockRefused) {
+        if matches!(event, WindowEvent::Lock(_) | WindowEvent::LockRefused) {
             self.native.is_waiting.set(false);
         }
         self.native.known.set(known);
         for place in self.tree.homes.places(self.id) {
             place.known.set(Some(known));
         }
-        self.tell_change(change, None);
+        self.tell(event, None);
         self.run_requests();
     }
 }

@@ -205,7 +205,10 @@ impl View for Counter {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::{WindowOptions, host::{Report, video}};
+    use rxui_slice::{
+        WindowOptions,
+        host::{Report, video},
+    };
     use std::cell::RefCell;
 
     meter::start();

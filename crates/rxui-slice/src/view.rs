@@ -2,6 +2,7 @@
 use crate::{
     access::RowFact,
     canvas::Canvas,
+    close,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
@@ -610,7 +611,19 @@ impl<'a, V: 'static> Ui<'a, V> {
 }
 pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
     let view = view.clone();
-    Rc::new(move |rec| view.peek(|v| v.build(&mut Ui::new(rec, &view))))
+    Rc::new(move |rec| {
+        let id = view.id();
+        if close::is_asked(id) {
+            for (leaves, call) in [(false, close::entered as fn(u32)), (true, close::left)] {
+                rec.hooks.push(Hook {
+                    owner: view.place(),
+                    leaves,
+                    call: Rc::new(move || call(id)),
+                });
+            }
+        }
+        view.peek(|v| v.build(&mut Ui::new(rec, &view)));
+    })
 }
 impl<V: 'static, T: 'static> RowUi<'_, V, T> {
     pub(crate) fn add_fact(&mut self, fact: RowFact<V, T>) -> u16 {
