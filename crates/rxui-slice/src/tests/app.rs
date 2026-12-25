@@ -1,7 +1,7 @@
 //! Windows that open and close while an application runs, and quitting.
 use crate::{
-    Clipboard, CloseRequest, Cx, Entity, Key, KeyEvent, Movable, TestUi, Ui, Value, View,
-    WindowEvent, WindowHandle, WindowOptions, Windows, clipboard,
+    Clipboard, CloseRequest, Cx, Entity, FileDialog, Key, KeyEvent, Movable, TestUi, Ui, Value,
+    View, WindowEvent, WindowHandle, WindowOptions, Windows, clipboard,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -425,4 +425,56 @@ fn a_view_without_a_window_is_asked_until_it_ends() {
     drop(draft);
     assert!(t.request_close());
     assert_eq!(take(&log), "first close?, first ended");
+}
+
+struct Picker(Value<Vec<std::path::PathBuf>>);
+impl View for Picker {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.button("Many").on_click(|_, cx| {
+            cx.pick_files(FileDialog::new().title("All"), |this, paths, _| {
+                this.0.set(paths);
+            });
+        });
+        ui.button("Save").on_click(|_, cx| {
+            let dialog = FileDialog::new().file_name("new.txt");
+            cx.save_file(dialog, |this, path, cx| {
+                this.0.set(path.into_iter().collect());
+                cx.quit();
+            });
+        });
+        ui.button("Close and pick").on_click(|_, cx| {
+            cx.pick_file(FileDialog::new(), |_, _, _| panic!("nobody waits for it"));
+            cx.window().unwrap().close();
+        });
+    }
+}
+#[test]
+fn a_dialog_for_files_always_has_one_answer() {
+    let chosen = Value::new(vec!["old".into()]);
+    let mut t = TestUi::new(Picker(chosen.clone()), [400., 300.]);
+    t.click("Many");
+    assert_eq!(t.file_dialog(), Some(&FileDialog::new().title("All")));
+    t.choose_files([""; 0]);
+    assert!(chosen.get().is_empty());
+    assert_eq!(t.file_dialog(), None);
+    t.click("Many");
+    t.click("Save");
+    t.choose_files(["a", "b"]);
+    assert_eq!(chosen.get().len(), 2);
+    // The answer can quit too.
+    t.choose_files(["c"]);
+    assert!(t.has_quit());
+}
+#[test]
+fn a_dialog_for_files_ends_with_the_view_that_wanted_it() {
+    let chosen = Value::new(Vec::new());
+    let mut t = TestUi::new(Picker(Value::default()), [400., 300.]);
+    let second = t.open(&Entity::new(Picker(chosen.clone())), [400., 300.]);
+    t.select(second);
+    t.click("Many");
+    t.click("Close and pick");
+    assert_eq!(t.windows().len(), 1);
+    t.choose_files(["late"]);
+    t.choose_files(["late"]);
+    assert!(chosen.get().is_empty());
 }

@@ -715,6 +715,9 @@ impl Screens for State {
     fn native(&self, at: usize) -> &Window {
         &self.windows[at].native
     }
+    fn kept(&self, at: usize) -> Arc<Window> {
+        self.windows[at].native.clone()
+    }
 }
 impl ApplicationHandler<Message> for State {
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {

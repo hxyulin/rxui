@@ -8,6 +8,7 @@ use crate::{
     clipboard,
     edit::Press,
     embed,
+    files::{FileDialog, FileRequest},
     focus::Key,
     menu,
     native::Wish,
@@ -18,7 +19,7 @@ use crate::{
     timer,
     tree::{Kind, NONE},
 };
-use std::{fmt, hash::Hash, time::Duration};
+use std::{fmt, hash::Hash, path::PathBuf, time::Duration};
 
 /// Frames after one action, before [`TestUi::settle`] gives up.
 const MOST_FRAMES: usize = 32;
@@ -384,6 +385,8 @@ pub struct TestUi<V: 'static, E = FixedText> {
     current: WindowId,
     wishes: Vec<(WindowId, Wishes)>,
     life: Life,
+    /// Dialogs for files that wait for an answer.
+    files: Vec<FileRequest>,
     engine: E,
     time: Duration,
     /// Warnings of this thread before the test.
@@ -424,6 +427,9 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
     fn bring_to_front(&mut self, id: WindowId) {
         self.wishes_of(id).focus = true;
     }
+    fn ask_for_files(&mut self, _: Option<WindowId>, request: FileRequest) {
+        self.files.push(request);
+    }
 }
 impl<V: View, E: TextEngine> TestUi<V, E> {
     /// Uses other texts than [`FixedText`], such as an [`Engine`](crate::engine::Engine) with the
@@ -445,6 +451,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                 opened: 1,
                 ..Life::default()
             },
+            files: Vec::new(),
             engine,
             time: timer::now(),
             #[cfg(debug_assertions)]
@@ -547,6 +554,22 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let item = item.unwrap_or_else(|| panic!("the menus have no {title:?}"));
         let was_chosen = self.window().choose(&item);
         assert!(was_chosen, "{title:?} is disabled or has no listener");
+        self.settle();
+    }
+    /// The dialog for files that the application opened first and that has no answer yet.
+    pub fn file_dialog(&self) -> Option<&FileDialog> {
+        self.files.first().map(|request| &request.dialog)
+    }
+    /// Answers [`Self::file_dialog`] with these paths. An empty list means that the user chose
+    /// nothing.
+    ///
+    /// # Panics
+    /// If there is no dialog.
+    #[track_caller]
+    pub fn choose_files(&mut self, paths: impl IntoIterator<Item = impl Into<PathBuf>>) {
+        assert!(!self.files.is_empty(), "no dialog for files is open");
+        let request = self.files.remove(0);
+        (request.answer).send(paths.into_iter().map(Into::into).collect());
         self.settle();
     }
     /// The current window as rows of red, green, blue and alpha, drawn with the CPU at this scale.

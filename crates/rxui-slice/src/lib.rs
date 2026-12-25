@@ -32,6 +32,7 @@ mod edit;
 pub mod embed;
 pub mod engine;
 mod entity;
+mod files;
 mod focus;
 mod follow;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
@@ -86,6 +87,7 @@ pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
 pub use close::CloseRequest;
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, Setup, WeakEntity};
+pub use files::FileDialog;
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub use host::{App, AppError, AppIcon};

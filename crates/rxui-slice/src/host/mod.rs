@@ -13,6 +13,7 @@
 mod access;
 mod app;
 mod capture;
+mod files;
 mod graphics;
 mod hardware;
 mod input;

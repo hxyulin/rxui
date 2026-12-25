@@ -188,6 +188,10 @@ impl WindowHandle {
     pub(crate) fn of(place: &Rc<Place>) -> Self {
         Self(place.clone())
     }
+    /// The window that this handle means now, for a request that waits.
+    pub(crate) fn target(&self) -> Weak<Shared> {
+        self.0.window.borrow().clone()
+    }
     /// The window whose listener runs now.
     pub(crate) fn current() -> Option<Self> {
         let place = current_place();

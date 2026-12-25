@@ -2719,6 +2719,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "png",
  "pollster",
+ "rfd",
  "rustc-hash 2.1.5",
  "rustix 1.1.7",
  "rxui-draw",

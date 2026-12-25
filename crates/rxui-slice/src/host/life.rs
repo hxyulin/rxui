@@ -1,8 +1,9 @@
 //! Windows that open and close while the application runs, for all systems.
-use super::{AppError, Shell};
+use super::{AppError, Shell, files};
 use crate::{
     WindowId as ContentId, Windows,
     app::{self, Opening, Stage},
+    files::FileRequest,
 };
 use winit::event_loop::ActiveEventLoop;
 
@@ -15,6 +16,9 @@ pub(super) trait Screens {
     fn place(&self, content: ContentId) -> Option<usize>;
     fn close(&mut self, at: usize);
     fn native(&self, at: usize) -> &winit::window::Window;
+    /// Keeps a window until a dialog above it is closed. AppKit does that itself.
+    #[cfg(target_os = "linux")]
+    fn kept(&self, at: usize) -> std::sync::Arc<winit::window::Window>;
     /// The application has quit.
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.exit();
@@ -80,6 +84,15 @@ impl<S: Screens> Stage for Desk<'_, S> {
         if !native.has_focus() {
             native.request_user_attention(Some(winit::window::UserAttentionType::Informational));
         }
+    }
+    fn ask_for_files(&mut self, id: Option<ContentId>, request: FileRequest) {
+        let at = id.and_then(|id| self.screens.place(id));
+        let native = at.map(|at| self.screens.native(at));
+        #[cfg(target_os = "linux")]
+        let keep = at.map(|at| self.screens.kept(at));
+        #[cfg(target_os = "macos")]
+        let keep = ();
+        files::show(request, native, self.event_loop, keep);
     }
 }
 /// Runs the function that starts the application.
