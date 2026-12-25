@@ -2,122 +2,119 @@
 
 Part of the [0.3 design](design-0.3.md). Status: draft for review.
 
-A template is the part of an interface that is the same each time: kinds, parents, styles, fixed
-text and listeners. A block holds what differs for one instance. The functions of `Ui` record
-templates while the program runs. The macro writes them while it compiles. Both give the same
-data to the core.
+A template is the part of a row that is the same each time: kinds, parents, styles, fixed text,
+listeners and the functions that compute what differs. RXUI records it once for each list. A row
+stores only its results.
 
-## Source
-
-```rust,ignore
-impl View for Panel {
-    fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui! { ui, self =>
-            column padding=20 gap=10 {
-                row {
-                    label "Signals" role=Heading
-                    spacer
-                    label "{self.active} active" color=TextMuted
-                }
-                text_input {self.filter} placeholder="Filter"
-                for signal in self.signals key=signal.id {
-                    row gap=8 height=24
-                        background={if self.selected == signal.id { Accent } else { Clear }}
-                    {
-                        label {signal.name} width=120
-                        label "{signal.voltage:.1} V" width=80 color=TextMuted
-                        button "Select" on_click=|this, _| this.selected.set(signal.id)
-                    }
-                }
-                if self.alarm { label "Voltage too high" color=Danger }
-            }
-        }
-    }
-}
-```
-
-### Rules
-
-- An element is a name, an optional main argument, properties as `name=value`, and children in
-  braces. A name that is not a built-in element calls a function that takes `ui`.
-- A value is a literal, a name from the enum of that property, or a Rust expression in braces.
-- Text in quotes formats like `format!`. Numbers use the fast formatter.
-- `for` becomes `each`, and `if` and `match` become `when`.
-- Each expression becomes a binding for every `Value` that it reads through a field, such as
-  `self.selected` or `signal.voltage`.
-- A plain field of the view is a compiler error outside of `part { ... }`, because the screen
-  would not follow it. The message names the field and both ways to fix it.
-- Plain fields of a row, such as `signal.name`, are fine. If `ListValue` reports a changed row,
-  all bindings of that row run.
-- Reads that hide in a function, such as `{self.title()}`, are not visible. The macro permits
-  calls only on what a field holds, and a function of the view only inside `part`.
-- A listener may use `this`, the event, and fields of the row that are `Copy`. The block stores
-  these fields.
-- Rust code can stand between elements only inside `part`.
-
-## What the macro writes
-
-This is the row of the list. It was written by hand and runs against a small stand-in for the
-core. The names of the core are not final.
+## Rows of a list
 
 ```rust,ignore
-static SIGNAL_ROW: Template = Template {
-    source: "panel.rs:12",
-    nodes: &[
-        Node { kind: Kind::Row,    parent: 0, style: Style { gap: 8., height: 24., ..STYLE }, text: Text::None },
-        Node { kind: Kind::Label,  parent: 0, style: Style { width: 120., ..STYLE },          text: Text::Slot(0) },
-        Node { kind: Kind::Label,  parent: 0, style: Style { width: 80., color: Color::TextMuted, ..STYLE }, text: Text::Slot(1) },
-        Node { kind: Kind::Button, parent: 0, style: STYLE,                                   text: Text::Fixed("Select") },
-    ],
-    bindings: &["selected -> background", "signal.voltage -> text"],
-};
-
-/// What differs between two rows. The rows of a list are one array of these.
-struct SignalRow { id: u32, background: Color, selected: Value<u32>, voltage: Value<f64>, name: Short, voltage_text: Short }
-
-impl Block for SignalRow {
-    type Item<'a> = (&'a Panel, &'a Signal);
-    type View = Panel;
-    const TEMPLATE: &'static Template = &SIGNAL_ROW;
-
-    fn create((this, signal): Self::Item<'_>, at: Place) -> Self {
-        this.selected.follow(at, 0);
-        signal.voltage.follow(at, 1);
-        let mut row = Self {
-            id: signal.id, background: Color::Clear, name: Short::new(&signal.name), voltage_text: Short::EMPTY,
-            selected: this.selected.clone(), voltage: signal.voltage.clone(),
-        };
-        row.update(0);
-        row.update(1);
-        row
-    }
-    fn update(&mut self, binding: u16) -> Change {
-        match binding {
-            0 => self.background.write(if self.selected.get() == self.id { Color::Accent } else { Color::Clear }),
-            1 => self.voltage_text.number(self.voltage.get(), 1, " V"),
-            _ => unreachable!(),
-        }
-    }
-    fn click(&self, node: u16, this: &mut Panel) {
-        if node == 3 { this.selected.set(self.id) }
-    }
-    fn text(&self, slot: u16) -> &str { if slot == 0 { self.name.get() } else { self.voltage_text.get() } }
-    fn background(&self) -> Color { self.background }
-}
+ui.each(&self.signals, |ui| {
+    ui.row().gap(8.).background(|this, signal| match this.selected.get() == signal.id {
+        true => ThemeColor::Accent,
+        false => ThemeColor::Clear,
+    }).show(|ui| {
+        ui.text(|_, signal, out| out.push(&signal.name)).width(120.);
+        ui.text(|_, signal, out| write!(out, "{:.1} V", signal.voltage.get())).width(80.);
+        ui.button("Select").on_click(|this, signal, _cx| this.selected.set(signal.id));
+    });
+});
 ```
 
-- A row has 72 bytes. The rows of a list are one array.
-- `voltage.set(23.7)` runs `update(1)` of one row. `selected.set(3)` runs `update(0)` of all rows
-  that follow it, and only the two that look different are painted.
-- Setting 23.71 after 23.7 changes no text, so nothing is painted.
-- Nothing in the block is generic, and there is no closure or allocation for each row, except
-  for names longer than 23 bytes.
+The outer closure runs once, before there is any row. The inner ones are **bindings**: plain
+functions of the view and the row, which run for each row. They have the type `fn`, so a closure
+that captures a variable is a compiler error. This has three effects:
+
+- A row needs no memory for closures.
+- A listener or binding always sees the current row, never a copy from an earlier time.
+- The macro can write this code, because it names no types.
+
+If rows differ in structure, `ui.when(|this, row| ..., |ui| ...)` adds a template inside the row.
+For free Rust code, `ui.part(|this, row, ui| ...)` works in a row too.
+
+## What is stored
+
+```text
+template (once)   nodes:    row | text 0, width 120 | text 1, width 80 | button "Select"
+                  bindings: 0 color, 1 text 0, 2 text 1
+                  places inside the row, if all its sizes are fixed
+row (100 bytes)   generation, key, place, scene range, color, 2 short texts, what each binding read
+value (56 bytes)  number, ID, first follower, list of more followers
+```
+
+Texts longer than 23 bytes are on the heap. A row whose sizes are not fixed also stores a place
+for each element, 16 bytes each.
+
+### Followers
+
+- While a binding runs, each `get` notes the binding as a follower: slot of the row, generation
+  and number of the binding.
+- A row keeps its slot for its whole life. The order of rows is a list of its own.
+- Removing a row raises the generation of its slot. Followers of the old row then no longer match
+  and are ignored. A value drops them when its list has doubled.
+- If a binding reads other values than last time, it registers again.
+
+A reused slot always starts with a new generation and without focus, hover, animation or state
+of the old row.
+
+### Measurements
+
+A test does this for real, with followers, reuse of slots and code as the macro could write it.
+Layout and drawing are not included.
+
+| Thousands of instructions | 100 rows | 6,400 rows |
+| --- | ---: | ---: |
+| Create all rows | 125 | 7,735 |
+| One value changes | 0.8 | 0.8 |
+| All values change | 69 | 4,416 |
+| Select another row, all rows follow | 17 | 1,072 |
+
+An earlier version, with constant data and types written by hand, created 100 rows with 36. No
+macro can write that version, because a macro does not see types. The difference is 0.6 ms for
+25,600 rows, so it is not worth a second way.
 
 A selection that all rows follow costs work for each row. `ListValue` therefore has a selection
 of its own, which updates only the old and the new row.
 
-## Limits
+## The macro
 
-- Compiler errors point into the macro, but completion in editors is weaker than for functions.
-- A clean build also has to compile the macro crate.
-- The functions stay complete. Nothing works only in the macro.
+`ui!` is a shorter way to write the same calls. It is not faster.
+
+```rust,ignore
+ui! { ui, self =>
+    column padding=20 gap=10 {
+        row {
+            label "Signals" role=Heading
+            spacer
+            label "{self.active} active" color=TextMuted
+        }
+        text_input {self.filter} placeholder="Filter"
+        for signal in self.signals {
+            row gap=8 background={if self.selected == signal.id { Accent } else { Clear }} {
+                label {signal.name} width=120
+                label "{signal.voltage:.1} V" width=80 color=TextMuted
+                button "Select" on_click={self.selected.set(signal.id)}
+            }
+        }
+        if self.alarm { label "Voltage too high" color=Danger }
+    }
+}
+```
+
+It has two advantages beside its length:
+
+- **A wrong read is a compiler error.** A plain field of the view would not update the screen.
+  The macro wraps each field that it sees in a call that exists only for values. A test gave
+  this message: "`u8` is a plain field, so the screen would not update. Make it a `Value`, or read
+  it inside `part { ... }`". Plain fields of a row are fine, because all bindings of a row run
+  when `ListValue` reports it as changed.
+- **Hot reload without a compiler** for text, sizes, colors and order, because `rxui dev` can read
+  the macro itself.
+
+It cannot see reads inside of functions, such as `{self.title()}`. Debug builds find those by
+running the bindings again.
+
+Each element, text and binding gets an ID from its place in the source. A changed template is
+matched by these IDs, so a new label before a button does not move the listener of the button.
+
+The functions stay complete, and nothing works only in the macro.

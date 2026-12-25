@@ -16,13 +16,15 @@ records causes from the start, instead of tools finding them later.
 | Theme and design values in a theme file | Sent as data | No |
 | Fields of a view or of a type in it | As in 0.2 | Yes |
 
-- **Building again** uses the code of `part`: each call finds the element at its place, by kind
-  and key. So focus, scroll offsets and text selection stay. Values are in the entity and stay
-  too.
+- **Building again** finds each element at its place, by kind and key, as `part` does. So focus,
+  scroll offsets, text selection and `ui.state` stay. Values are in the entity and stay too.
+- It is a transaction. New followers, listeners and templates are collected first, then replace
+  the old ones together. If `build` panics, the old set stays.
 - Listeners and `map` functions come from the new code, because the view was built again. In 0.2,
   some kept the old code.
 - A template edit is checked first. If it uses a binding that the program does not have, the
-  compiler runs.
+  compiler runs. Elements and bindings are matched by their IDs, not by their order.
+- Code written with functions instead of `ui!` always takes the second row of the table.
 - A swapped template was tested with a stand-in: the rows kept their values, and the new size,
   text and order showed. The goal is less than 100 ms from saving to the screen. In 0.2, an edit
   takes 0.5 to 0.9 s, which remains the time when the compiler runs.
@@ -84,7 +86,7 @@ All of this is available without the panel, as text or JSON, and as MCP tools:
 | --- | --- |
 | `rxui why <element>` | Source, properties with their sources, and the reason for its size |
 | `rxui values [name]` | Values, followers and how often they were set |
-| `rxui set <value> <new>` | Changes a value of a type that can be read from text |
+| `rxui set <value> <new>` | Changes a value, if its type can be read from text |
 | `rxui updates --for 5` | Frames with their causes and counts |
 | `rxui profile --for 5 -o trace.json` | A trace |
 | `rxui memory` | Bytes by view and template |
