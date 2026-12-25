@@ -52,6 +52,7 @@ mod series;
 mod source;
 mod spaces;
 mod style;
+mod tasks;
 mod test_ui;
 #[cfg(test)]
 mod tests;
@@ -89,6 +90,7 @@ pub use send::{SendError, Sender};
 pub use series::Series;
 pub use source::{DialogState, OpenState};
 pub use style::{Align, Justify};
+pub use tasks::{TaskError, TaskResult};
 pub use test_ui::{Find, FixedText, TestElement, TestUi, Wishes};
 pub use timer::Task;
 pub use value::{Derived, Source, Value, Values, Writer, derive, set_waker};

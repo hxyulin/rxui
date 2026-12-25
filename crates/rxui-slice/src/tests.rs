@@ -34,6 +34,7 @@ mod random;
 mod reactions;
 mod setup;
 mod spaces;
+mod tasks;
 mod tooltips;
 mod traps;
 mod updates;

@@ -670,6 +670,22 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         }
         self.settle();
     }
+    /// Waits until all tasks of this thread have given their results, such as those of
+    /// [`Cx::spawn`]. Timers are not among them, see [`Self::advance`].
+    ///
+    /// # Panics
+    /// If one still runs after ten seconds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_tasks(&mut self) {
+        let start = std::time::Instant::now();
+        self.settle();
+        while crate::tasks::running() > 0 {
+            let time = start.elapsed();
+            assert!(time.as_secs() < 10, "a task still runs after ten seconds");
+            std::thread::sleep(Duration::from_micros(200));
+            self.settle();
+        }
+    }
     /// Changes the size of the window.
     pub fn resize(&mut self, size: [f32; 2]) {
         self.window().resize(size, 1.);
