@@ -163,15 +163,20 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card) {
                     .line_height(30.)
                     .weight(600)
                     .tabular();
-                ui.row().gap(2.).height(32.).align(Align::End).show(|ui| {
-                    for i in 0..24 {
-                        ui.block()
-                            .fill_width()
-                            .height(card.bars.map(move |bars| bars[i] * 32.))
-                            .radius(1.)
-                            .background(BLUE);
-                    }
-                });
+                ui.row()
+                    .fill_width()
+                    .gap(2.)
+                    .height(32.)
+                    .align(Align::End)
+                    .show(|ui| {
+                        for i in 0..24 {
+                            ui.block()
+                                .fill_width()
+                                .height(card.bars.map(move |bars| bars[i] * 32.))
+                                .radius(1.)
+                                .background(BLUE);
+                        }
+                    });
             });
         // It lies on the corner of the card.
         ui.label("live")
