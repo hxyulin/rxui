@@ -1,5 +1,5 @@
 use super::Test;
-use crate::{Align, PointerButton, Ui, Value, View};
+use crate::{Align, ListValue, PointerButton, Row, Ui, Value, View};
 use std::{cell::RefCell, rc::Rc};
 
 type Log = Rc<RefCell<Vec<String>>>;
@@ -223,4 +223,34 @@ fn hover_follows_content_that_moves_under_the_pointer() {
     height.set(0.);
     t.window.frame(&mut t.engine);
     assert!(hovered.get());
+}
+#[test]
+fn a_listener_knows_where_its_element_is() {
+    struct Bar(Value<f32>);
+    impl View for Bar {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().padding(20.).show(|ui| {
+                ui.block()
+                    .width(200.)
+                    .height(10.)
+                    .on_pointer_down(|this, e, cx| {
+                        let [x, _, width, _] = cx.element_rect().unwrap();
+                        this.0.set((e.position[0] - x) / width);
+                    });
+            });
+            ui.each(&ListValue::new([1]), |ui| {
+                ui.button("in a row").on_click(|this, row: &Row<i32>, cx| {
+                    assert_eq!(**row, 1);
+                    this.0.set(cx.element_rect().unwrap()[1]);
+                });
+            });
+        }
+    }
+    let mut t = Test::new(Bar(Value::new(0.)));
+    t.window.pointer_moved([70., 25.]);
+    t.window.pointer_pressed(PointerButton::Primary);
+    assert_eq!(t.view.peek(|v| v.0.get()), 0.25);
+    t.click("in a row");
+    assert_eq!(t.view.peek(|v| v.0.get()), 50.);
+    assert!(t.view.update(|_, cx| cx.element_rect()).is_none());
 }

@@ -51,6 +51,7 @@ pub(crate) enum RowBind<V, T> {
     Text(RowText<V, T>),
     Number(RowGet<V, T, f32>, fn(f32) -> Setting),
     Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
+    Bool(RowGet<V, T, bool>, fn(bool) -> Setting),
     Shared(Run),
 }
 pub(crate) type RowCall<V, T> = Box<dyn Fn(&mut V, &Row<T>, &EventState, &mut Cx<'_, V>)>;
@@ -163,6 +164,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             }
             RowBind::Number(f, make) => make(f(view, row)),
             RowBind::Paint(f, make) => make(f(view, row)),
+            RowBind::Bool(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),
         })
     }
@@ -179,7 +181,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             let mut show = |view: &V| (part.fill)(view, &row, &mut Ui::new(rec, &entity));
             match &part.condition {
                 None => entity.read(show),
-                Some(condition) => entity.peek(|view| {
+                Some(condition) => entity.read(|view| {
                     if condition(view, &row) {
                         show(view);
                     }

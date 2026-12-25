@@ -1,0 +1,94 @@
+//! Elements that get no input.
+use super::{Test, keys::focused};
+use crate::{Key, ListValue, Ui, Value, View};
+
+struct Form {
+    busy: Value<bool>,
+    text: Value<String>,
+    clicks: Value<u32>,
+    around: Value<u32>,
+    rows: ListValue<Value<bool>>,
+}
+impl View for Form {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column()
+            .on_click(|this, _| this.around.update(|n| *n += 1))
+            .show(|ui| {
+                ui.button("send")
+                    .disabled(&self.busy)
+                    .on_click(|this, _| this.clicks.update(|n| *n += 1));
+                ui.column().disabled(&self.busy).show(|ui| {
+                    ui.text_input(&self.text);
+                });
+                ui.button("last");
+                ui.each(&self.rows, |ui| {
+                    ui.button("row")
+                        .bind_disabled(|_, row| row.get())
+                        .on_click(|this, _, _| this.clicks.update(|n| *n += 10));
+                });
+            });
+    }
+}
+fn form() -> Test<Form> {
+    Test::new(Form {
+        busy: Value::new(false),
+        text: Value::default(),
+        clicks: Value::new(0),
+        around: Value::new(0),
+        rows: ListValue::new([Value::new(false)]),
+    })
+}
+
+#[test]
+fn a_disabled_element_gets_no_clicks() {
+    let mut t = form();
+    let state = |t: &Test<Form>| t.view.peek(|v| (v.clicks.get(), v.around.get()));
+    t.click("send");
+    assert_eq!((state(&t), focused(&t)), ((1, 1), Some("send")));
+    t.view.peek(|v| v.busy.set(true));
+    let frame = t.frame();
+    assert_eq!((frame.bindings, frame.laid_out), (2, 0));
+    // It keeps the focus, but does nothing. The click does not reach what is around it.
+    assert_eq!(focused(&t), Some("send"));
+    assert!(!t.window.key_pressed(Key::Enter));
+    assert_eq!(state(&t), (1, 1));
+    // Tab goes on from there, and leaves out the input.
+    t.window.key_pressed(Key::Tab);
+    assert_eq!(focused(&t), Some("last"));
+    t.click("send");
+    assert_eq!((state(&t), focused(&t)), ((1, 1), None));
+    t.frame();
+    t.window.pointer_left();
+    t.frame();
+    t.compare_with_new("disabled");
+    t.view.peek(|v| v.busy.set(false));
+    t.frame();
+    t.click("send");
+    assert_eq!(state(&t), (2, 2));
+}
+#[test]
+fn an_input_in_a_disabled_container_cannot_be_edited() {
+    let mut t = form();
+    t.window.key_pressed(Key::Tab);
+    t.window.key_pressed(Key::Tab);
+    assert!(t.window.text_committed("a"));
+    t.view.peek(|v| v.busy.set(true));
+    t.frame();
+    assert!(!t.window.text_committed("b"));
+    assert!(!t.window.composition_changed("b", 1));
+    assert!(!t.window.key_pressed(Key::Backspace));
+    // A request is over, and the user goes on.
+    t.view.peek(|v| v.busy.set(false));
+    t.frame();
+    assert!(t.window.text_committed("b"));
+    assert_eq!(t.view.peek(|v| v.text.get()), "ab");
+}
+#[test]
+fn rows_are_disabled_one_by_one() {
+    let mut t = form();
+    t.click("row");
+    t.view.peek(|v| v.rows.get(0).unwrap().set(true));
+    t.frame();
+    t.click("row");
+    assert_eq!(t.view.peek(|v| v.clicks.get()), 10);
+}

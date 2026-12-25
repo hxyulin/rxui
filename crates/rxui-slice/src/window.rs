@@ -7,7 +7,7 @@ use crate::{
     input::{Named, Pointer},
     list::{RowId, Step},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
-    refs::{ElementRef, has_requests, in_window, take_requests},
+    refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
     text::TextEngine,
@@ -221,6 +221,7 @@ impl Window {
             self.run_requests();
             self.check_focus();
         }
+        resolve_waiting(self.id, true);
         let moved = self.tree.scene.spaces_changed || !self.tree.scene.queue.is_empty();
         if moved {
             self.update_hover();

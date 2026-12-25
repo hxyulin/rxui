@@ -168,7 +168,8 @@ impl<V: 'static> Cx<'_, V> {
     pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
         Entity::new(value)
     }
-    /// Gives the keyboard focus to an element, and scrolls to it.
+    /// Gives the keyboard focus to an element, and scrolls to it. The element can also be one that
+    /// the next frame creates.
     pub fn focus(&mut self, element: &ElementRef) {
         request(element, Request::Focus);
     }
@@ -182,7 +183,7 @@ impl<V: 'static> Cx<'_, V> {
     }
     /// Scrolls a [`crate::Ui::list`] until a row is visible.
     pub fn reveal_row(&mut self, list: &ElementRef, row: usize) {
-        request(list, |e| Request::Reveal(e, Some(row)));
+        request(list, move |e| Request::Reveal(e, Some(row)));
     }
     /// No further element gets this event.
     pub fn stop_propagation(&mut self) {
@@ -196,6 +197,11 @@ impl<V: 'static> Cx<'_, V> {
         if let Some(event) = self.event {
             event.prevented.set(true);
         }
+    }
+    /// Left, top, width and height in the window of the element of this listener, from the last
+    /// layout. None outside of listeners for events.
+    pub fn element_rect(&self) -> Option<[f32; 4]> {
+        self.event.map(|event| event.rect.get())
     }
     /// The element of this listener gets all pointer events until the button is released.
     pub fn capture_pointer(&mut self) {

@@ -437,7 +437,7 @@ impl Tree {
                 }
                 let new = Space {
                     offset: snap(shift(look.translate)),
-                    opacity: base.opacity * look.opacity.clamp(0., 1.),
+                    opacity: base.opacity * look.shown_opacity(),
                     ..base
                 };
                 self.set_space(space, new, window, &mut changed);
@@ -935,7 +935,9 @@ impl Tree {
             true => (v * raster).round() / raster,
             false => v,
         };
+        let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
+            () if !reacts => look.background,
             () if head.flags & flag::PRESSED != 0 && look.pressed_background != Paint::NONE => {
                 look.pressed_background
             }
@@ -984,7 +986,7 @@ impl Tree {
         } else if look.changes != 0
             || look.hover_background != Paint::NONE
             || look.pressed_background != Paint::NONE
-            || self.is_focusable(e)
+            || self.takes_focus(e)
         {
             // An element that gets its box later would need a new room, which cuts the draw list.
             self.scene.data.push(Instance::default());

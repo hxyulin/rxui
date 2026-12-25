@@ -1,4 +1,4 @@
-use super::{Test, layout::Random};
+use super::{Test, layout::Random, logged};
 use crate::{
     ElementRef, Entity, Key, KeyEvent, ListValue, Modifiers, PointerButton, Ui, Value, View,
     scene::Paint,
@@ -233,4 +233,42 @@ fn moving_the_focus_never_ends_outside_of_the_tree() {
         t.window.key_pressed(Key::Tab);
         assert_eq!(t.window.focused().is_some(), any);
     }
+}
+#[test]
+fn a_listener_can_focus_what_it_opens() {
+    struct Search(Value<bool>, ElementRef, Value<String>, Value<bool>);
+    impl View for Search {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.button("open").on_click(|this, cx| {
+                this.0.set(this.3.get());
+                cx.focus(&this.1);
+            });
+            ui.when(&self.0, |this, ui| {
+                ui.text_input(&this.2).reference(&this.1);
+            });
+        }
+    }
+    logged();
+    let allowed = Value::new(false);
+    let search = Search(
+        Value::new(false),
+        ElementRef::new(),
+        Value::new("query".into()),
+        allowed.clone(),
+    );
+    let mut t = Test::new(search);
+    // Nothing appears, so the request ends with the frame.
+    t.click("open");
+    t.frame();
+    assert_eq!(logged().len(), 1);
+    t.view.peek(|v| v.0.set(true));
+    t.frame();
+    assert_eq!(focused(&t), Some("open"));
+    t.view.peek(|v| v.0.set(false));
+    allowed.set(true);
+    t.frame();
+    t.click("open");
+    t.frame();
+    assert_eq!(focused(&t), Some("query"));
+    assert_eq!(logged(), Vec::<String>::new());
 }

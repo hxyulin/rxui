@@ -1,6 +1,6 @@
 use super::{Test, VIDEO, logged};
 use crate::{
-    Cx, Entity, Handler, Ui, Value, Values, View, derive,
+    Cx, Entity, Handler, ListValue, Ui, Value, Values, View, derive,
     scene::{Paint, VideoId},
 };
 use std::{
@@ -728,4 +728,62 @@ fn a_lost_frame_can_be_written_again() {
     assert!(frame.spaces.is_some() && frame.colors.is_some());
     t.screen.draw(&frame);
     assert_eq!(t.screen.shown(), before);
+}
+#[test]
+fn a_condition_can_be_computed_and_runs_only_if_it_differs() {
+    struct Many(Value<u32>, Cell<u32>);
+    impl View for Many {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let n = self.0.clone();
+            ui.when(derive(move || n.get() > 5), |_, ui| {
+                ui.label("derived");
+            });
+            ui.when(self.0.map(|n| *n > 2), |this, ui| {
+                this.1.set(this.1.get() + 1);
+                ui.label("many");
+            });
+        }
+    }
+    let mut t = Test::new(Many(Value::new(0), Cell::new(0)));
+    t.window.set_checks(false);
+    assert_eq!(t.text(), "");
+    for n in 3..6 {
+        t.view.peek(|v| v.0.set(n));
+        assert_eq!(t.text(), "many");
+    }
+    assert_eq!(t.view.peek(|v| v.1.get()), 1);
+    t.view.peek(|v| v.0.set(6));
+    assert_eq!(t.text(), "derived many");
+}
+#[test]
+fn conditional_content_follows_notify() {
+    struct Plain(Value<Option<bool>>, u32, ListValue<u32>);
+    impl View for Plain {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.when(self.0.map(Option::is_some), |this, ui| {
+                ui.label(format!("when{}", this.1));
+            });
+            ui.switch(&self.0, |this, _, ui| {
+                ui.label(format!("switch{}", this.1));
+            });
+            ui.each(&self.2, |ui| {
+                ui.when(
+                    |this, row| this.1 >= **row,
+                    |this, _, ui| {
+                        ui.label(format!("row{}", this.1));
+                    },
+                );
+            });
+        }
+    }
+    logged();
+    let list = ListValue::new([2]);
+    let mut t = Test::new(Plain(Value::new(Some(true)), 1, list));
+    assert_eq!(t.text(), "when1 switch1");
+    t.view.update(|v, cx| {
+        v.1 = 2;
+        cx.notify();
+    });
+    assert_eq!(t.text(), "when2 switch2 row2");
+    assert_eq!(logged(), Vec::<String>::new());
 }

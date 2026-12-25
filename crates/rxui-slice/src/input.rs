@@ -66,6 +66,8 @@ pub struct EventState {
     pub(crate) stopped: Cell<bool>,
     pub(crate) prevented: Cell<bool>,
     pub(crate) captured: Cell<bool>,
+    /// Where the element of the running listener is in the window.
+    pub(crate) rect: Cell<[f32; 4]>,
 }
 impl EventState {
     pub(crate) fn new(data: Data) -> Self {
@@ -74,6 +76,7 @@ impl EventState {
             stopped: Cell::new(false),
             prevented: Cell::new(false),
             captured: Cell::new(false),
+            rect: Cell::new([0.; 4]),
         }
     }
     pub(crate) fn pointer(&self) -> &PointerEvent {
@@ -182,6 +185,16 @@ impl Tree {
                     .is_some_and(|each| each.listeners.iter().any(|l| l.0 == part))
             })
     }
+    /// Whether an element, or one around it, is disabled.
+    pub(crate) fn is_disabled(&self, mut e: u32) -> bool {
+        while e != NONE {
+            if self.style(e).look.disabled != 0 {
+                return true;
+            }
+            e = self.event_parent(e);
+        }
+        false
+    }
     /// From an element to the root. From a popup, it goes on where the popup was written.
     pub(crate) fn path(&self, mut e: u32) -> Vec<Named> {
         let mut path = Vec::new();
@@ -232,6 +245,7 @@ impl Window {
             return;
         }
         let wanted = |l: &&Listener| l.on == on && l.capture == capture;
+        event.rect.set(self.tree.window_rect(e));
         if let Some(extra) = self.tree.extra(e) {
             for listener in extra.listeners.iter().filter(wanted) {
                 if let Call::View(f) = &listener.call {
@@ -264,6 +278,15 @@ impl Window {
         self.run_requests();
     }
     fn dispatch_all(&mut self, path: &[Named], on: On, event: &EventState) {
+        // What is disabled still scrolls, and knows whether the pointer is above it.
+        let is_disabled = |&(e, birth): &Named| {
+            self.tree.is_live(e, birth) && self.tree.style(e).look.disabled != 0
+        };
+        let path = match path.iter().rposition(is_disabled) {
+            Some(_) if on == On::Click => return,
+            Some(at) if on != On::Wheel => &path[at + 1..],
+            _ => path,
+        };
         let down = path.iter().rev().map(|e| (e, true));
         for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
             if event.stopped.get() {

@@ -15,7 +15,7 @@ use crate::{
     scene::{Paint, VideoId},
     style::{Align, Justify, Length},
     tree::Kind,
-    value::Value,
+    value::{Value, derive},
     words::{Out, Words},
 };
 use std::{any::TypeId, fmt, hash::Hash, marker::PhantomData, rc::Rc};
@@ -274,17 +274,25 @@ impl<'a, V: 'static> Ui<'a, V> {
             entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
         })))
     }
-    /// Shows content while a value is true.
+    /// Shows content while a value is true. The content runs again only if this changes, or
+    /// like a part for what it reads itself.
     #[track_caller]
     pub fn when(
         &mut self,
-        condition: &Value<bool>,
+        condition: impl Property<bool>,
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
-        let (entity, condition) = (self.entity.clone(), condition.clone());
+        let entity = self.entity.clone();
+        let condition: Rc<dyn Fn() -> bool> = match condition.prop() {
+            Prop::Fixed(on) => Rc::new(move || on),
+            Prop::Bound(f) => {
+                let condition = derive(move || f());
+                Rc::new(move || condition.get())
+            }
+        };
         self.group(Content::Part(Rc::new(move |rec| {
-            if condition.get() {
-                entity.peek(|view| f(view, &mut Ui::new(rec, &entity)));
+            if condition() {
+                entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
             }
         })))
     }
@@ -320,7 +328,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.group(Content::Part(Rc::new(move |rec| {
             value.with(|item| {
                 rec.variant = hash(std::mem::discriminant(item));
-                entity.peek(|view| f(view, item, &mut Ui::new(rec, &entity)));
+                entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));
             });
         })))
     }
@@ -578,6 +586,17 @@ impl<U: Surface, K> Element<'_, U, K> {
         set(self.ui, value.prop(), Setting::Translate);
         self
     }
+    /// Whether the element and its content get no input. They look paler, and a click on them does
+    /// not reach the elements around them either.
+    ///
+    /// The keyboard focus stays if it is there already, so an input that is disabled during a
+    /// request can go on afterwards. Until then, keys go to the elements around it.
+    #[track_caller]
+    pub fn disabled(mut self, value: impl Property<bool>) -> Self {
+        self.node().style.look.grouped = 1;
+        set(self.ui, value.prop(), Setting::Disabled);
+        self
+    }
     /// Lets `reference` name this element.
     pub fn reference(mut self, reference: &ElementRef) -> Self {
         self.node().reference = Some(reference.clone());
@@ -830,6 +849,14 @@ listeners! {
 }
 /// Bindings of a row.
 impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
+    /// Whether the element gets no input, for each row. See [`Self::disabled`].
+    #[track_caller]
+    pub fn bind_disabled(mut self, f: impl Fn(&V, &Row<T>) -> bool + 'static) -> Self {
+        self.node().style.look.grouped = 1;
+        self.ui
+            .bind_row(RowBind::Bool(Box::new(f), Setting::Disabled), Site::here());
+        self
+    }
     /// The width for each row.
     #[track_caller]
     pub fn bind_width(self, f: impl Fn(&V, &Row<T>) -> f32 + 'static) -> Self {

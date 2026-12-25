@@ -56,6 +56,7 @@ pub enum Setting {
     Opacity(f32),
     Translate([f32; 2]),
     Offset([f32; 2]),
+    Disabled(bool),
 }
 impl Setting {
     /// Writes everything but the text.
@@ -71,6 +72,7 @@ impl Setting {
             Self::Opacity(opacity) => style.look.opacity = opacity,
             Self::Translate(by) => style.look.translate = by,
             Self::Offset(offset) => style.layout.offset = offset,
+            Self::Disabled(disabled) => style.look.disabled = disabled.into(),
         }
     }
 }
@@ -274,7 +276,7 @@ macro_rules! fixed {
         fn prop(self) -> Prop<$t> { Prop::Fixed(self) }
     })*};
 }
-fixed!(f32, [f32; 2], Paint);
+fixed!(f32, [f32; 2], Paint, bool);
 impl<T: Clone + 'static> Property<T> for &Value<T> {
     fn prop(self) -> Prop<T> {
         let value = self.clone();

@@ -12,6 +12,7 @@ mod cases;
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]
 mod dashboard;
+mod disabled;
 mod edits;
 mod input;
 mod keys;
