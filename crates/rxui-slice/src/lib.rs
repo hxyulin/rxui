@@ -12,6 +12,7 @@
 extern crate self as rxui_slice;
 
 mod check;
+pub mod cpu;
 mod each;
 mod edit;
 pub mod engine;
@@ -36,7 +37,6 @@ mod style;
 mod tests;
 pub mod text;
 mod tree;
-#[cfg(feature = "wgpu")]
 mod valid;
 mod value;
 mod view;

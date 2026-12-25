@@ -10,6 +10,7 @@ use rxui_draw::{
 #[cfg(target_os = "macos")]
 use rxui_slice::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
 use rxui_slice::{
+    cpu::{Cpu, CpuError, CpuScene, CpuTarget, Format},
     engine::Engine,
     scene::{
         Backend, Counts, Draw, Frame, GlyphUpload, Instance, Kind, Nv12, Paint, Space, VideoId,
@@ -74,6 +75,72 @@ impl Screen for MetalScreen {
     }
     fn read(&mut self) -> Vec<u8> {
         self.texture.read(&mut self.metal)
+    }
+}
+/// Three targets that are used in turn, as those of a window. Their rows have spare room.
+struct CpuScreen {
+    cpu: Cpu,
+    scene: CpuScene,
+    size: [u32; 2],
+    format: Format,
+    targets: [Vec<u32>; 3],
+    frames: usize,
+}
+impl CpuScreen {
+    /// Pixels of a row that nothing may change.
+    const SPARE: usize = 5;
+    const UNTOUCHED: u32 = 0x1234_5678;
+
+    fn new(size: [u32; 2], format: Format) -> Self {
+        let pixels = (size[0] as usize + Self::SPARE) * size[1] as usize;
+        Self {
+            cpu: Cpu::new(),
+            scene: CpuScene::default(),
+            size,
+            format,
+            targets: [(); 3].map(|()| vec![Self::UNTOUCHED; pixels]),
+            frames: 0,
+        }
+    }
+    fn try_draw(&mut self, frame: &Frame<'_>) -> Result<Counts, CpuError> {
+        self.targets.rotate_right(1);
+        let [target, newest, _] = &mut self.targets;
+        let target = CpuTarget {
+            pixels: bytemuck::cast_slice_mut(target),
+            stride: (self.size[0] as usize + Self::SPARE) * 4,
+            format: self.format,
+            age: if self.frames < 3 { 0 } else { 3 },
+            newest: (self.frames > 0).then_some(bytemuck::cast_slice(newest)),
+        };
+        self.frames += 1;
+        self.cpu.draw(&mut self.scene, frame, target)
+    }
+}
+impl Screen for CpuScreen {
+    fn draw(&mut self, frame: &Frame<'_>) -> Counts {
+        self.try_draw(frame).unwrap()
+    }
+    fn glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) {
+        self.cpu.set_glyphs(size, glyphs).unwrap();
+    }
+    fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
+        self.cpu.set_video(video, picture).unwrap();
+    }
+    fn read(&mut self) -> Vec<u8> {
+        let width = self.size[0] as usize;
+        let mut picture = Vec::new();
+        for row in self.targets[0].chunks(width + Self::SPARE) {
+            let (row, spare) = row.split_at(width);
+            assert!(spare.iter().all(|p| *p == Self::UNTOUCHED));
+            picture.extend(row.iter().flat_map(|pixel| {
+                let [r, g, b, a] = pixel.to_ne_bytes();
+                match self.format {
+                    Format::Rgba => [r, g, b, a],
+                    Format::Bgra => [b, g, r, a],
+                }
+            }));
+        }
+        picture
     }
 }
 struct WgpuScreen {
@@ -159,6 +226,7 @@ impl Screen for WgpuScreen {
 }
 const NAMES: &[&str] = &[
     "wgpu",
+    "CPU",
     #[cfg(target_os = "macos")]
     "Metal",
 ];
@@ -166,6 +234,7 @@ fn new_screen(name: &str, size: [u32; 2]) -> Box<dyn Screen> {
     match name {
         #[cfg(target_os = "macos")]
         "Metal" => Box::new(MetalScreen::new(size)),
+        "CPU" => Box::new(CpuScreen::new(size, Format::Bgra)),
         _ => Box::new(WgpuScreen::new(size)),
     }
 }
@@ -313,11 +382,22 @@ fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
     }
     (largest, pixels)
 }
+/// A GPU is up to 1.6 steps away from the exact value in dark colors, and the CPU backend at most
+/// 0.52. So one of 1000 pixels of the CPU may differ by two more from those of a GPU.
 fn assert_close(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8) {
     let (largest, pixels) = difference(a, b);
+    let (mut limit, mut rare) = (tolerance, tolerance);
+    if name == "CPU" && other != "CPU" {
+        limit = tolerance.max(1);
+        rare = limit + 2;
+    }
+    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+    let is_far =
+        |(a, b): &(&[u8; 4], &[u8; 4])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > limit);
+    let far = a.iter().zip(b).filter(is_far).count();
     assert!(
-        largest <= tolerance,
-        "{name} and {other} differ by {largest} in one of {pixels} pixels"
+        largest <= rare && far <= a.len() / 1000,
+        "{name} and {other} differ by {largest} in one of {pixels} pixels, {far} are too far"
     );
 }
 fn pixel(picture: &[u8], width: u32, [x, y]: [u32; 2]) -> [u8; 4] {
@@ -624,7 +704,6 @@ fn glyphs_survive_a_larger_texture() {
 }
 
 /// A backend and its targets, for tests with several windows.
-#[cfg(target_os = "macos")]
 trait Offscreen: Sized {
     type Gpu: Backend;
     fn gpu() -> Self::Gpu;
@@ -651,6 +730,32 @@ impl Offscreen for OffscreenTexture {
     }
     fn read(&self, gpu: &mut Metal) -> Vec<u8> {
         self.read(gpu)
+    }
+}
+
+/// One picture that always has the last frame.
+struct CpuPicture(std::cell::RefCell<Vec<u32>>, [u32; 2]);
+impl Offscreen for CpuPicture {
+    type Gpu = Cpu;
+    fn gpu() -> Cpu {
+        Cpu::new()
+    }
+    fn new(_: &mut Cpu, size: [u32; 2]) -> Self {
+        Self(vec![0; (size[0] * size[1]) as usize].into(), size)
+    }
+    fn draw(&self, cpu: &mut Cpu, scene: &mut CpuScene, frame: &Frame<'_>) -> Counts {
+        let mut pixels = self.0.borrow_mut();
+        let target = CpuTarget {
+            pixels: bytemuck::cast_slice_mut(&mut pixels),
+            stride: self.1[0] as usize * 4,
+            format: Format::Rgba,
+            age: 1,
+            newest: None,
+        };
+        cpu.draw(scene, frame, target).unwrap()
+    }
+    fn read(&self, _: &mut Cpu) -> Vec<u8> {
+        bytemuck::cast_slice(&self.0.borrow()).to_vec()
     }
 }
 
@@ -967,6 +1072,22 @@ fn a_frame_with_everything_restores_the_picture_after_an_error() {
     assert_eq!(partial, Err(WebGpuError::IncompleteFrame));
     scene.draw(&mut screen);
     assert!(screen.read() == before);
+    {
+        let mut screen = CpuScreen::new(scene.size, Format::Rgba);
+        let first = screen.try_draw(&scene.unchanged());
+        assert_eq!(first, Err(CpuError::IncompleteFrame));
+        scene.draw(&mut screen);
+        let before = screen.read();
+        let frame = Frame {
+            draws: &bad,
+            ..scene.unchanged()
+        };
+        assert_eq!(screen.try_draw(&frame), Err(CpuError::InvalidFrame));
+        let partial = screen.try_draw(&scene.unchanged());
+        assert_eq!(partial, Err(CpuError::IncompleteFrame));
+        scene.draw(&mut screen);
+        assert!(screen.read() == before);
+    }
     #[cfg(target_os = "macos")]
     {
         let mut screen = MetalScreen::new(scene.size);

@@ -1,0 +1,166 @@
+//! Blending in linear light, as a GPU does with a target that has an sRGB format.
+//!
+//! Linear light has 16 bits and coverage has 17, so all of it is whole numbers and gives the
+//! same pixels on each processor.
+use crate::scene::Paint;
+
+/// Full coverage or alpha.
+pub(super) const ONE: u32 = 1 << 16;
+
+/// Coverage or alpha from 0 to 1.
+pub(super) fn share(v: f32) -> u32 {
+    // The conversion limits what is out of range.
+    ((v * ONE as f32 + 0.5) as u32).min(ONE)
+}
+pub(super) fn part(a: u32, b: u32) -> u32 {
+    ((u64::from(a) * u64::from(b) + u64::from(ONE / 2)) >> 16) as u32
+}
+
+/// Linear light of an sRGB value, both from 0 to 1. `powf` differs between systems.
+pub(super) fn linear(s: f64) -> f64 {
+    if s <= 0.04045 {
+        return s / 12.92;
+    }
+    let x = (s + 0.055) / 1.055;
+    // The fifth root after Newton. From this side it needs few steps.
+    let mut root = x.max(1.);
+    for _ in 0..12 {
+        let fourth = root * root * root * root;
+        root -= (root * fourth - x) / (5. * fourth);
+    }
+    x * x * root * root
+}
+
+/// A straight color: linear light, and its alpha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Ink {
+    /// In the order of the target. The fourth one is full, for the alpha of the target.
+    pub light: [u32; 4],
+    pub alpha: u32,
+}
+
+/// The tables between sRGB and linear light.
+pub(super) struct Light {
+    pub decode: [u16; 256],
+    /// For each amount of light, the nearest value. One step in the darkest colors is 20 of
+    /// 65536, so a smaller table would not be exact.
+    pub encode: Box<[u8; 65536]>,
+}
+impl std::fmt::Debug for Light {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Light").finish_non_exhaustive()
+    }
+}
+impl Light {
+    pub fn new() -> Self {
+        let light = |v: f64| linear(v / 255.) * 65535.;
+        let mut encode = vec![255; 65536].into_boxed_slice();
+        let mut start = 0;
+        for v in 0..255u8 {
+            let end = light(f64::from(v) + 0.5) as usize + 1;
+            encode[start..end].fill(v);
+            start = end;
+        }
+        Self {
+            decode: std::array::from_fn(|v| light(v as f64).round() as u16),
+            encode: encode.try_into().expect("has this length"),
+        }
+    }
+    /// The light of a color of the theme, which is in 0 to 1.
+    pub fn of_theme(color: [f32; 4]) -> Ink {
+        let light = |v: f32| (linear(f64::from(v)).clamp(0., 1.) * 65535.).round() as u32;
+        let [r, g, b, a] = color;
+        Ink {
+            light: [light(r), light(g), light(b), 65535],
+            alpha: share(a),
+        }
+    }
+    /// The color of a paint, in the order red, green, blue.
+    pub fn ink(&self, paint: Paint, theme: &[Ink]) -> Ink {
+        if paint.0 >> 31 != 0 {
+            let none = Ink {
+                light: [0, 0, 0, 65535],
+                alpha: 0,
+            };
+            return *theme.get((paint.0 & 0x7fff_ffff) as usize).unwrap_or(&none);
+        }
+        let [r, g, b, a] = paint.0.to_le_bytes();
+        let light = |v: u8| u32::from(self.decode[usize::from(v)]);
+        Ink {
+            light: [light(r), light(g), light(b), 65535],
+            alpha: (u32::from(a) * ONE + 63) / 127,
+        }
+    }
+    /// Puts a color with a coverage above a pixel.
+    #[inline(always)]
+    pub fn mix(&self, under: u32, light: &[u32; 4], share: u32) -> u32 {
+        self.layers(under, [(light, share)])
+    }
+    /// Adds light that is premultiplied with its alpha, which is the fourth number.
+    pub fn add(&self, under: u32, light: &[u32; 4]) -> u32 {
+        let under = under.to_ne_bytes();
+        // 65535 is a full alpha here.
+        let rest = ONE - (light[3] + light[3] / 65535);
+        let over = |own: u32, under: u32| (own + ((under * rest + ONE / 2) >> 16)).min(65535);
+        let color = |i: usize| {
+            let light = over(light[i], u32::from(self.decode[usize::from(under[i])]));
+            self.encode[light as usize & 0xffff]
+        };
+        let alpha = (over(light[3], u32::from(under[3]) * 257) + 128) / 257;
+        u32::from_ne_bytes([color(0), color(1), color(2), alpha as u8])
+    }
+    /// Puts colors above a pixel, one after the other, and rounds once.
+    #[inline(always)]
+    pub fn layers<const N: usize>(&self, under: u32, layers: [(&[u32; 4], u32); N]) -> u32 {
+        let under = under.to_ne_bytes();
+        let over = |i: usize, mut light: u32| {
+            for (color, share) in layers {
+                light = (color[i] * share + light * (ONE - share) + ONE / 2) >> 16;
+            }
+            light
+        };
+        let color = |i: usize| {
+            let light = over(i, u32::from(self.decode[usize::from(under[i])]));
+            self.encode[light as usize & 0xffff]
+        };
+        let alpha = match under[3] {
+            255 => 255,
+            alpha => ((over(3, u32::from(alpha) * 257) + 128) / 257) as u8,
+        };
+        u32::from_ne_bytes([color(0), color(1), color(2), alpha])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_above_a_pixel_does_not_change_it() {
+        let light = Light::new();
+        for v in 0..=255 {
+            let pixel = u32::from_ne_bytes([v, 255 - v, v / 2, v]);
+            assert_eq!(light.mix(pixel, &[9, 99, 999, 65535], 0), pixel);
+        }
+    }
+    #[test]
+    fn half_of_white_light_is_188() {
+        let light = Light::new();
+        let black = u32::from_ne_bytes([0, 0, 0, 255]);
+        let half = light.mix(black, &[65535; 4], ONE / 2);
+        assert_eq!(half.to_ne_bytes(), [188, 188, 188, 255]);
+        let alpha = light.mix(0, &[65535; 4], ONE / 2);
+        assert_eq!(alpha.to_ne_bytes(), [188, 188, 188, 128]);
+    }
+    #[test]
+    fn linear_light_is_exact() {
+        for i in 0..=1000 {
+            let s = f64::from(i) / 1000.;
+            let exact = match s <= 0.04045 {
+                true => s / 12.92,
+                false => ((s + 0.055) / 1.055).powf(2.4),
+            };
+            assert!((linear(s) - exact).abs() < 1e-12, "{s}");
+        }
+    }
+}

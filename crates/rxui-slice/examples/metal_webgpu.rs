@@ -14,23 +14,23 @@
 //! - `wait`: until the GPU is done, including the work of the driver on other threads.
 //! - `busy`: time per frame without changes while the GPU always has another one to draw.
 
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     measure::main();
 }
-#[cfg(not(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    println!("this example needs macOS or Linux, and the feature `wgpu`");
+    println!("this example needs macOS or Linux");
 }
 
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "shared/gpu.rs"]
 mod gpu;
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "shared/usage.rs"]
 mod usage;
 
-#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod measure {
     use super::{
         gpu::Gpu,
