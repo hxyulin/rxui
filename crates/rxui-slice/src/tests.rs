@@ -37,6 +37,7 @@ mod spaces;
 mod tasks;
 mod tooltips;
 mod traps;
+mod undo;
 mod updates;
 mod variants;
 

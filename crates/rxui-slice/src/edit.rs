@@ -4,6 +4,7 @@ use crate::{
     entity::run_deferred,
     focus::{Key, KeyEvent},
     follow::{self, Follower, Track},
+    history::{EditKind, History},
     refs::in_window,
     scene::{Instance, Kind as Shape, Paint},
     style::Align,
@@ -58,8 +59,6 @@ pub struct InputSpec {
     pub(crate) change: Option<Rc<dyn Fn(TextChange)>>,
     pub(crate) placeholder: String,
 }
-/// An input keeps this many steps to undo.
-const MOST_STEPS: usize = 100;
 
 /// What one input keeps. Positions are bytes of the text.
 pub(crate) struct Input {
@@ -70,8 +69,8 @@ pub(crate) struct Input {
     /// Text of an input method, and the caret in it. It is shown at the caret, but does not
     /// belong to the text yet.
     composition: Option<(String, usize)>,
-    /// The text, the anchor and the caret before each edit.
-    steps: Vec<(Words, usize, usize)>,
+    /// None before the first edit.
+    history: Option<Box<History>>,
     /// Position and place of each caret in the shown text, which differs while composing.
     carets: Vec<(usize, f32)>,
     /// `carets` belong to an older text or style.
@@ -110,7 +109,7 @@ impl Input {
             caret: text.len(),
             anchor: text.len(),
             composition: None,
-            steps: Vec::new(),
+            history: None,
             carets: Vec::new(),
             stale: true,
             scroll: 0.,
@@ -217,6 +216,8 @@ impl Tree {
             for at in [&mut input.caret, &mut input.anchor] {
                 *at = moved(text.as_str(), new, *at);
             }
+            // Its steps belong to another text.
+            input.history = None;
         }
         self.texts[e as usize] = text;
         self.touch_input(e, true);
@@ -398,7 +399,15 @@ impl Window {
         if composed {
             self.tree.touch_input(e, true);
         }
-        self.edit(e, selection, &clean(text));
+        let text = clean(text);
+        let is_letter = !composed
+            && text.graphemes(true).count() == 1
+            && !text.starts_with(char::is_whitespace);
+        let kind = match is_letter {
+            true => EditKind::Typing,
+            false => EditKind::Separate,
+        };
+        self.edit(e, selection, &text, kind);
         true
     }
     /// An input method shows a text that is not final, with the caret at a byte of it. An
@@ -433,8 +442,18 @@ impl Window {
             let brought = std::mem::replace(&mut input.has_focus, has_focus) && has_focus;
             // A movable can bring the focus along, and then its input method goes on.
             let composed = !brought && input.composition.take().is_some();
+            if let Some(history) = &mut input.history {
+                history.separate();
+            }
             self.show_caret(e, composed);
         }
+    }
+    /// The user moves the caret or an end of the selection.
+    pub(crate) fn go_to(&mut self, e: u32, anchor: usize, caret: usize) {
+        if let Some(history) = self.tree.input_mut(e).and_then(|i| i.history.as_mut()) {
+            history.separate();
+        }
+        self.select(e, anchor, caret);
     }
     pub(crate) fn select(&mut self, e: u32, anchor: usize, caret: usize) {
         if let Some(input) = self.tree.input_mut(e) {
@@ -481,11 +500,11 @@ impl Window {
         }
         self.tree.touch_input(e, true);
         let all = 0..self.tree.texts[e as usize].as_str().len();
-        self.edit(e, all, &clean(text));
+        self.edit(e, all, &clean(text), EditKind::Separate);
         true
     }
     /// Proposes an edit, and shows what the application makes of it.
-    fn edit(&mut self, e: u32, range: Range<usize>, insert: &str) {
+    fn edit(&mut self, e: u32, range: Range<usize>, insert: &str, kind: EditKind) {
         let text = self.tree.texts[e as usize].as_str();
         if text[range.clone()] == *insert {
             let caret = range.start + insert.len();
@@ -510,16 +529,22 @@ impl Window {
         if self.read_input(e) {
             let new = Words::new(self.out.as_str());
             let old = std::mem::replace(&mut self.tree.texts[e as usize], new);
-            if let Some(input) = self.tree.input_mut(e) {
-                if input.steps.len() == MOST_STEPS {
-                    input.steps.remove(0);
-                }
-                input.steps.push((old, input.anchor, input.caret));
-            }
-            let caret = match self.out.as_str() == change.value {
+            let new = self.out.as_str();
+            let is_accepted = new == change.value;
+            let caret = match is_accepted {
                 true => caret,
-                false => moved(&change.value, self.out.as_str(), caret),
+                false => moved(&change.value, new, caret),
             };
+            if let Some(input) = self.tree.input_mut(e) {
+                if !is_accepted && matches!(kind, EditKind::Undo | EditKind::Redo) {
+                    // The application made another text of it, so no other step fits.
+                    input.history = None;
+                } else {
+                    let before = (input.anchor, input.caret);
+                    let history = input.history.get_or_insert_default();
+                    history.add(old.as_str(), new, kind, before, (caret, caret));
+                }
+            }
             self.select(e, caret, caret);
             self.tree.touch_input(e, true);
         } else {
@@ -547,7 +572,9 @@ impl Window {
         let text = words.as_str();
         let to_end = crate::focus::has_mac_keys() && modifiers.command();
         let target = match key {
-            Key::Char(c) if modifiers.command() => return self.shortcut(e, c, text, selection),
+            Key::Char(c) if modifiers.command() => {
+                return self.shortcut(e, c, modifiers.shift, text, selection);
+            }
             Key::Left | Key::Backspace if to_end => 0,
             Key::Right | Key::Delete if to_end => text.len(),
             Key::Left | Key::Backspace if modifiers.word() => word_before(text, caret),
@@ -563,53 +590,84 @@ impl Window {
             _ => return false,
         };
         if matches!(key, Key::Backspace | Key::Delete) {
-            let range = match selection.is_empty() {
+            let selection_is_empty = selection.is_empty();
+            let range = match selection_is_empty {
                 true => target.min(caret)..target.max(caret),
                 false => selection,
             };
-            self.edit(e, range, "");
+            let is_step = selection_is_empty
+                && target
+                    == if key == Key::Delete {
+                        after(text, caret)
+                    } else {
+                        before(text, caret)
+                    };
+            let kind = match key {
+                _ if !is_step => EditKind::Separate,
+                Key::Delete => EditKind::Delete,
+                _ => EditKind::Backspace,
+            };
+            self.edit(e, range, "", kind);
         } else {
             let anchor = if modifiers.shift { anchor } else { target };
-            self.select(e, anchor, target);
+            self.go_to(e, anchor, target);
         }
         true
     }
-    fn shortcut(&mut self, e: u32, key: char, text: &str, selection: Range<usize>) -> bool {
+    fn shortcut(
+        &mut self,
+        e: u32,
+        key: char,
+        shift: bool,
+        text: &str,
+        selection: Range<usize>,
+    ) -> bool {
         match key {
-            'a' => self.select(e, 0, text.len()),
+            'a' => self.go_to(e, 0, text.len()),
             'c' | 'x' => {
                 if !selection.is_empty() {
                     self.clipboard.write(&text[selection.clone()]);
                     if key == 'x' {
-                        self.edit(e, selection, "");
+                        self.edit(e, selection, "", EditKind::Separate);
                     }
                 }
             }
             'v' => {
                 if let Some(new) = self.clipboard.read() {
-                    self.edit(e, selection, &clean(&new));
+                    self.edit(e, selection, &clean(&new), EditKind::Separate);
                 }
             }
-            'z' => self.undo(e),
+            // Without a step, the key goes on to the application.
+            'z' => return self.undo(e, shift),
+            'y' if !crate::focus::has_mac_keys() => return self.undo(e, true),
             _ => return false,
         }
         true
     }
-    /// Proposes the text before the last edit.
-    fn undo(&mut self, e: u32) {
-        let steps = self.tree.input_mut(e).map(|input| &mut input.steps);
-        let Some((steps, (old, anchor, caret))) = steps.and_then(|s| Some((s.len(), s.pop()?)))
-        else {
-            return;
+    /// Proposes the text before the last edit, or the one after it again. Returns whether there is
+    /// one.
+    pub(crate) fn undo(&mut self, e: u32, is_redo: bool) -> bool {
+        let input = self.tree.input(e).filter(|i| i.composition.is_none());
+        let Some(step) = input.and_then(|i| i.history.as_ref()?.next(is_redo).cloned()) else {
+            return false;
         };
-        let all = 0..self.tree.texts[e as usize].as_str().len();
-        self.edit(e, all, old.as_str());
-        if let Some(input) = self.tree.input_mut(e) {
-            input.steps.truncate(steps - 1);
+        let kind = match is_redo {
+            true => EditKind::Redo,
+            false => EditKind::Undo,
+        };
+        let text = self.tree.texts[e as usize].as_str();
+        let old = [
+            &text[..step.range.start],
+            &step.text,
+            &text[step.range.end..],
+        ]
+        .concat();
+        self.edit(e, step.range, &step.text, kind);
+        // An application can refuse it or make another text of it.
+        if self.tree.texts[e as usize].as_str() == old {
+            self.select(e, step.ends.0, step.ends.1);
         }
-        if self.tree.texts[e as usize].as_bytes() == old.as_bytes() {
-            self.select(e, anchor, caret);
-        }
+        true
     }
 
     /// The position in the text of an input below a place in the window.
@@ -651,7 +709,7 @@ impl Window {
         if count == 1 {
             self.pointer.selecting = Some((e, self.tree.heads[e as usize].birth));
         }
-        self.select(e, range.start, range.end);
+        self.go_to(e, range.start, range.end);
     }
     pub(crate) fn drag_selection(&mut self, position: [f32; 2]) {
         if let Some((e, birth)) = self.pointer.selecting
@@ -660,7 +718,7 @@ impl Window {
             && let Some(input) = self.tree.input(e)
             && input.caret != at
         {
-            self.select(e, input.anchor, at);
+            self.go_to(e, input.anchor, at);
         }
     }
     #[cfg(test)]

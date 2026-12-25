@@ -321,7 +321,7 @@ fn the_focus_the_caret_and_undo_move_along() {
             ..Key::Char('z').into()
         };
         let text = t.editor.peek(|e| e.text.clone());
-        for expected in ["abcXde", "abcde", "abcd", "abc"] {
+        for expected in ["abcXde", "abcde", "abc"] {
             assert_eq!(text.get(), expected, "{step:?}");
             window.key_pressed(undo);
         }

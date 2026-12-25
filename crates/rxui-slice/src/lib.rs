@@ -30,6 +30,7 @@ pub mod engine;
 mod entity;
 mod focus;
 mod follow;
+mod history;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub mod host;
 mod hover;
