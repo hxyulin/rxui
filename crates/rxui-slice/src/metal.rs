@@ -9,23 +9,25 @@
 #![allow(unsafe_code)]
 
 mod buffer;
+mod glyphs;
 mod offscreen;
 mod video;
 
 use crate::scene::{Backend, Counts, Draw, Frame, GlyphTexture, Instance, Nv12, Space, VideoId};
 use buffer::SharedBuffer;
+use glyphs::Glyphs;
 use objc2::{
     rc::{Retained, autoreleasepool},
     runtime::ProtocolObject,
 };
 use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
-    MTLBlendFactor, MTLBlitCommandEncoder, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus,
+    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus,
     MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
-    MTLFunction, MTLLibrary, MTLLoadAction, MTLMutability, MTLOrigin, MTLPixelFormat,
-    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource, MTLSize, MTLStorageMode,
-    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
+    MTLFunction, MTLLibrary, MTLLoadAction, MTLMutability, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineState, MTLResource, MTLStorageMode, MTLStoreAction, MTLTexture,
+    MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 pub use offscreen::OffscreenTexture;
 use rustc_hash::FxHashMap;
@@ -150,10 +152,10 @@ pub struct Metal {
     spaces: Vec<Space>,
     colors: Vec<[f32; 4]>,
     version: u64,
-    glyphs: [Option<Texture>; 2],
+    glyphs: [Option<Glyphs>; 2],
     glyph_size: u32,
     /// In place of a texture that has no content yet.
-    blank: Texture,
+    blank: Glyphs,
     videos: FxHashMap<VideoId, Video>,
     frame: u64,
     finished: u64,
@@ -183,7 +185,7 @@ impl Metal {
             .newLibraryWithSource_options_error(&source, None)
             .map_err(shader_error)?;
         let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
-        let blank = texture(&device, MTLPixelFormat::R8Unorm, 1)?;
+        let blank = Glyphs::new(&device, MTLPixelFormat::R8Unorm, 1)?;
         Ok(Self {
             device,
             queue,
@@ -329,8 +331,8 @@ impl Metal {
         };
         self.write_instances(next, frame, &mut counts)?;
         self.write_tables(next, frame, &mut counts)?;
+        self.write_glyphs(frame, &mut counts)?;
         let commands = self.queue.commandBuffer().ok_or(MetalError::OutOfMemory)?;
-        self.write_glyphs(frame, &commands, &mut counts)?;
         self.encode(next, frame, &target, &commands, &mut counts)?;
         if let Some(drawable) = target.present {
             commands.presentDrawable(drawable);
@@ -435,26 +437,11 @@ impl Metal {
         counts.bytes += (colors.len() + spaces.len()) as u64;
         Ok(())
     }
-    /// Copies new glyphs on the GPU, after the frames that read the textures.
-    fn write_glyphs(
-        &mut self,
-        frame: &Frame<'_>,
-        commands: &ProtocolObject<dyn MTLCommandBuffer>,
-        counts: &mut Counts,
-    ) -> Result<(), MetalError> {
+    fn write_glyphs(&mut self, frame: &Frame<'_>, counts: &mut Counts) -> Result<(), MetalError> {
         if frame.glyph_texture_size != self.glyph_size {
             self.glyph_size = frame.glyph_texture_size;
             self.glyphs = [None, None];
         }
-        if frame.glyphs.is_empty() {
-            return Ok(());
-        }
-        let len = frame.glyphs.iter().map(|g| g.pixels.len()).sum();
-        let mut staging = SharedBuffer::new(&self.device, len)?;
-        let encoder = commands
-            .blitCommandEncoder()
-            .ok_or(MetalError::OutOfMemory)?;
-        let mut start = 0;
         for upload in frame.glyphs {
             let (index, format) = match upload.texture {
                 GlyphTexture::Mask => (0, MTLPixelFormat::R8Unorm),
@@ -462,37 +449,11 @@ impl Metal {
             };
             let glyphs = match &mut self.glyphs[index] {
                 Some(glyphs) => glyphs,
-                empty => match texture(&self.device, format, self.glyph_size) {
-                    Ok(created) => empty.insert(created),
-                    Err(error) => {
-                        encoder.endEncoding();
-                        return Err(error);
-                    }
-                },
+                empty => empty.insert(Glyphs::new(&self.device, format, self.glyph_size)?),
             };
-            let [x, y, width, height] = upload.rect.map(|v| v as usize);
-            // SAFETY: The buffer is new, and the commands that read it are not committed.
-            let bytes = unsafe { staging.bytes_mut() };
-            bytes[start..start + upload.pixels.len()].copy_from_slice(&upload.pixels);
-            // SAFETY: `check_frame` made sure that the rectangle is in the texture and that
-            // `pixels` has exactly its rows, which are at `start` in the buffer.
-            unsafe {
-                encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                    staging.raw(),
-                    start,
-                    upload.pixels.len() / height,
-                    upload.pixels.len(),
-                    MTLSize { width, height, depth: 1 },
-                    glyphs,
-                    0,
-                    0,
-                    MTLOrigin { x, y, z: 0 },
-                );
-            }
-            start += upload.pixels.len();
+            glyphs.write(&self.device, upload)?;
+            counts.bytes += upload.pixels.len() as u64;
         }
-        encoder.endEncoding();
-        counts.bytes += len as u64;
         Ok(())
     }
 
@@ -560,8 +521,8 @@ impl Metal {
                     if bound != Some(false) {
                         encoder.setRenderPipelineState(&pipelines.instances);
                         let [mask, color] = &self.glyphs;
-                        let mask = mask.as_ref().unwrap_or(&self.blank);
-                        let color = color.as_ref().unwrap_or(&self.blank);
+                        let mask = mask.as_ref().unwrap_or(&self.blank).texture();
+                        let color = color.as_ref().unwrap_or(&self.blank).texture();
                         // SAFETY: As above. Both textures can be sampled as floats.
                         unsafe {
                             encoder.setVertexBuffer_offset_atIndex(Some(instances.raw()), 0, 1);
@@ -729,19 +690,24 @@ fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
         .ok_or(MetalError::InvalidFrame)
 }
 
-/// A square texture in GPU memory for the shaders to read.
-fn texture(device: &Device, format: MTLPixelFormat, size: u32) -> Result<Texture, MetalError> {
-    let size = size as usize;
-    // SAFETY: Callers use at most 16384 texels, which `check_frame` compares.
+/// A texture for the shaders to read, which is a view of a buffer.
+fn linear_texture(
+    buffer: &SharedBuffer,
+    format: MTLPixelFormat,
+    [width, height]: [usize; 2],
+    offset: usize,
+    stride: usize,
+) -> Result<Texture, MetalError> {
+    // SAFETY: Callers limit the size to 16384, which every Mac supports.
     let descriptor = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-            format, size, size, false,
+            format, width, height, false,
         )
     };
-    descriptor.setStorageMode(MTLStorageMode::Private);
+    descriptor.setStorageMode(MTLStorageMode::Shared);
     descriptor.setUsage(MTLTextureUsage::ShaderRead);
-    device
-        .newTextureWithDescriptor(&descriptor)
+    let raw = buffer.raw();
+    raw.newTextureWithDescriptor_offset_bytesPerRow(&descriptor, offset, stride)
         .ok_or(MetalError::OutOfMemory)
 }
 

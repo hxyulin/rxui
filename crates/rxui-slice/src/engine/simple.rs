@@ -71,11 +71,14 @@ struct Learned {
     tables: [Table; 2],
 }
 
+/// Weight and tabular digits.
+type Request = (u16, bool);
+
 /// Tables by weight and tabular digits, and the last text.
 #[derive(Debug, Default)]
 pub(super) struct Simple {
     /// `None` if text of this style always needs cosmic-text.
-    faces: Vec<((u16, bool), Option<Box<Learned>>)>,
+    faces: Vec<(Request, Option<Box<Learned>>)>,
     chars: Vec<Char>,
     glyphs: Vec<Glyph>,
     /// The last glyph of each word, and whether the word is a space.

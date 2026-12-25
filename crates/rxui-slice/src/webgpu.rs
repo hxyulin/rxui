@@ -116,17 +116,9 @@ pub struct WebGpu {
     video_draws: Vec<VideoDraw>,
     written_video_draws: Vec<VideoDraw>,
     video_buffer: Option<wgpu::Buffer>,
-    timer: Option<Timer>,
 }
 
 /// Measures the GPU time of a frame.
-#[derive(Debug)]
-struct Timer {
-    queries: wgpu::QuerySet,
-    resolved: wgpu::Buffer,
-    readable: wgpu::Buffer,
-}
-
 impl WebGpu {
     /// Uses a device, and takes over its callbacks for errors and for its loss.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
@@ -225,7 +217,6 @@ impl WebGpu {
             video_draws: Vec::new(),
             written_video_draws: Vec::new(),
             video_buffer: None,
-            timer: None,
             device: device.clone(),
             queue: queue.clone(),
         }
@@ -243,44 +234,6 @@ impl WebGpu {
         if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
             report(&self.reports, WebGpuError::Gpu(error.to_string()));
         }
-    }
-    /// Starts to measure the GPU time of frames, if the device has timestamp queries. This
-    /// adds work to each frame.
-    pub fn measure_gpu(&mut self) {
-        if !(self.device.features()).contains(wgpu::Features::TIMESTAMP_QUERY) {
-            return;
-        }
-        let buffer = |usage| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("RXUI GPU time"),
-                size: 16,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        self.timer = Some(Timer {
-            queries: self.device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some("RXUI GPU time"),
-                ty: wgpu::QueryType::Timestamp,
-                count: 2,
-            }),
-            resolved: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
-            readable: buffer(wgpu::BufferUsages::MAP_READ),
-        });
-    }
-    /// Waits for the last frame and returns its GPU time in seconds, after
-    /// [`Self::measure_gpu`].
-    pub fn last_gpu_seconds(&mut self) -> Option<f64> {
-        let readable = self.timer.as_ref()?.readable.clone();
-        readable.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        self.wait();
-        let ticks: [u64; 2] = {
-            let bytes = readable.slice(..).get_mapped_range().ok()?;
-            bytemuck::pod_read_unaligned(&bytes)
-        };
-        readable.unmap();
-        let period = f64::from(self.queue.get_timestamp_period());
-        Some(ticks[1].saturating_sub(ticks[0]) as f64 * period / 1e9)
     }
 
     fn check(&self) -> Result<(), WebGpuError> {
@@ -581,13 +534,6 @@ impl WebGpu {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                timestamp_writes: self.timer.as_ref().map(|timer| {
-                    wgpu::RenderPassTimestampWrites {
-                        query_set: &timer.queries,
-                        beginning_of_pass_write_index: Some(0),
-                        end_of_pass_write_index: Some(1),
-                    }
-                }),
                 ..Default::default()
             });
             pass.set_bind_group(0, self.tables.as_ref(), &[]);
@@ -626,10 +572,6 @@ impl WebGpu {
                 }
                 counts.draws += 1;
             }
-        }
-        if let Some(timer) = &self.timer {
-            encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolved, 0);
-            encoder.copy_buffer_to_buffer(&timer.resolved, 0, &timer.readable, 0, 16);
         }
         self.queue.submit([encoder.finish()]);
         self.reports.running.fetch_add(1, Ordering::Relaxed);

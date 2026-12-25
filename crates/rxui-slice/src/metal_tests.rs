@@ -20,6 +20,7 @@ fn left(missed: &[Range<u32>], writes: &[Range<u32>]) -> Vec<Range<u32>> {
 }
 
 #[test]
+#[expect(clippy::single_range_in_vec_init, reason = "lists of ranges")]
 fn a_buffer_copies_only_what_it_missed_and_does_not_get_now() {
     assert_eq!(left(&[0..10], &[]), [0..10]);
     assert_eq!(left(&[0..10], &[2..4, 6..8]), [0..2, 4..6, 8..10]);

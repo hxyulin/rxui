@@ -273,7 +273,7 @@ fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
     assert_eq!(a.len(), b.len());
     let mut largest = 0;
     let mut pixels = 0;
-    for (a, b) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+    for (a, b) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
         let d = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         largest = largest.max(d);
         pixels += usize::from(d > 0);
@@ -515,8 +515,7 @@ fn glyphs_survive_a_larger_texture() {
         let mut scene = Scene::new(size, 1.);
         let first = engine.texture_size();
         let mut y = 0.;
-        let mut frames = 0;
-        for font_size in [12., 30., 60., 130., 200., 260.] {
+        for (frame, font_size) in [12., 30., 60., 130., 200., 260.].into_iter().enumerate() {
             let old = scene.instances.len() as u32;
             let text = "Sphinx of 1984";
             scene.text(&mut engine, text, &style(font_size), [4., y]);
@@ -527,7 +526,7 @@ fn glyphs_survive_a_larger_texture() {
                 at: old,
                 data: 0..scene.instances.len() as u32 - old,
             }];
-            let initial = frames == 0;
+            let initial = frame == 0;
             screen.draw(&Frame {
                 writes: &writes,
                 data: &scene.instances[old as usize..],
@@ -537,7 +536,6 @@ fn glyphs_survive_a_larger_texture() {
                 draws: &scene.draws(),
                 ..scene.unchanged()
             });
-            frames += 1;
             assert!(!resized || !scene.glyphs.is_empty());
         }
         assert!(engine.texture_size() > first);
@@ -554,6 +552,47 @@ fn glyphs_survive_a_larger_texture() {
     for picture in &pictures[1..] {
         assert_close("Metal", picture, "wgpu", &pictures[0], 1);
     }
+}
+
+/// An engine that empties its textures puts other glyphs where running frames read theirs.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_replaced_glyph_does_not_change_running_frames() {
+    let size = [1024, 1024];
+    let mut metal = Metal::new().unwrap();
+    let textures = [(); 3].map(|()| OffscreenTexture::new(&metal, size).unwrap());
+    let mut scene = Scene::new(size, 1.);
+    // Each layer adds a little light, and there are enough of them that a frame is still
+    // running when the next one is written.
+    let glyph = Instance {
+        rect: [0., 0., 1024., 1024.],
+        // Away from the empty texels around the block.
+        shape: [2., 2., 12., 12.],
+        color: Paint::rgba(255, 255, 255, 255),
+        space_kind: Instance::pack(0, Kind::Glyph),
+        ..Instance::default()
+    };
+    scene.instances = vec![glyph; 200];
+    scene.glyph_size = 64;
+    for (step, texture) in textures.iter().enumerate() {
+        scene.glyphs = vec![GlyphUpload {
+            texture: rxui_slice::scene::GlyphTexture::Mask,
+            rect: [0, 0, 16, 16],
+            pixels: vec![[1, 2, 3][step]; 256],
+        }];
+        scene.with_frame(|frame| metal.draw(frame, texture.target()).unwrap());
+    }
+    let light = textures.map(|texture| {
+        let picture = texture.read(&mut metal);
+        assert!(
+            picture.chunks(4).all(|p| p == &picture[..4]),
+            "not one color"
+        );
+        picture[0]
+    });
+    // One layer of 200 covers 1, 2 or 3 of 255, in linear light.
+    assert!(light[0] < light[1] && light[1] < light[2], "{light:?}");
 }
 
 #[test]

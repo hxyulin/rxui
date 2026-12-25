@@ -7,7 +7,7 @@ use super::{
     images::{Face, Images, Pen},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use std::hash::{BuildHasher, Hash, Hasher};
+use std::hash::BuildHasher;
 
 /// Paragraphs to keep. When there are more, the older half goes.
 const MAX_LINES: usize = 4096;
@@ -69,9 +69,7 @@ impl ShapedLines {
         style: &TextStyle,
     ) -> u64 {
         self.clock += 1;
-        let mut key = FxBuildHasher.build_hasher();
-        (text, style.weight, style.tabular).hash(&mut key);
-        let key = key.finish();
+        let key = FxBuildHasher.hash_one((text, style.weight, style.tabular));
         if let Some(entry) = self.entries.get_mut(&key)
             && *entry.text == *text
             && (entry.weight, entry.tabular) == (style.weight, style.tabular)

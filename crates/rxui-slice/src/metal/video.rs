@@ -1,9 +1,7 @@
 //! Pictures of video streams, in memory that the GPU reads without a copy.
-use super::{Device, MetalError, Texture, buffer::SharedBuffer};
+use super::{Device, MetalError, Texture, buffer::SharedBuffer, linear_texture};
 use crate::scene::Nv12;
-use objc2_metal::{
-    MTLBuffer, MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
-};
+use objc2_metal::{MTLDevice, MTLPixelFormat};
 
 #[derive(Debug)]
 struct Picture {
@@ -60,21 +58,10 @@ impl Picture {
         let planes = planes(device, size);
         let [_, last] = planes;
         let buffer = SharedBuffer::new(device, last.offset + last.stride * last.height)?;
+        // `check` limits the size to what every Mac supports.
         let texture = |plane: Plane| {
-            // SAFETY: `check` limits the size to what every Mac supports.
-            let descriptor = unsafe {
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    plane.format,
-                    plane.width,
-                    plane.height,
-                    false,
-                )
-            };
-            descriptor.setStorageMode(MTLStorageMode::Shared);
-            descriptor.setUsage(MTLTextureUsage::ShaderRead);
-            let raw = buffer.raw();
-            raw.newTextureWithDescriptor_offset_bytesPerRow(&descriptor, plane.offset, plane.stride)
-                .ok_or(MetalError::OutOfMemory)
+            let size = [plane.width, plane.height];
+            linear_texture(&buffer, plane.format, size, plane.offset, plane.stride)
         };
         let planes = [texture(planes[0])?, texture(planes[1])?];
         Ok(Self {
