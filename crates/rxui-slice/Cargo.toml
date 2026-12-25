@@ -13,9 +13,18 @@ repository.workspace = true
 default = ["wgpu"]
 # The backend that runs everywhere and is the reference for pixels.
 wgpu = ["dep:wgpu"]
-# Windows on macOS, with the Metal or the CPU backend.
+# Windows on macOS and Linux, drawn with the CPU or the GPU. On Linux, the GPU needs `wgpu`.
 window = [
     "dep:winit",
+    "dep:arboard",
+    "dep:memmap2",
+    "dep:pollster",
+    "dep:rustix",
+    "dep:smithay-clipboard",
+    "dep:softbuffer",
+    "dep:wayland-backend",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
     "dep:block2",
     "dep:objc2-app-kit",
     "dep:objc2-core-foundation",
@@ -37,6 +46,7 @@ swash = { version = "0.2.10", default-features = false, features = ["std", "scal
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.13.3"
 wgpu = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6.2", optional = true }
@@ -112,7 +122,19 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "objc2-core-graphics",
     "objc2-metal",
 ], optional = true }
-winit = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7.0", default-features = false, optional = true }
+memmap2 = { version = "0.9.12", optional = true }
+pollster = { version = "1.0.1", optional = true }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "time"], optional = true }
+# Only for X11. See `src/host/linux/shm.rs` for Wayland.
+# 0.7.3 needs another version of the toolkit than winit.
+smithay-clipboard = { version = "=0.7.2", optional = true }
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen"], optional = true }
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"], optional = true }
+wayland-client = { version = "0.31.15", optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 
 [dev-dependencies]
 png = "0.18"

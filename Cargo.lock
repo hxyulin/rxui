@@ -2697,10 +2697,12 @@ dependencies = [
 name = "rxui-slice"
 version = "0.2.0"
 dependencies = [
+ "arboard",
  "block2 0.6.2",
  "bytemuck",
  "cosmic-text",
  "log",
+ "memmap2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -2713,11 +2715,17 @@ dependencies = [
  "png",
  "pollster",
  "rustc-hash 2.1.5",
+ "rustix 1.1.7",
  "rxui-draw",
+ "smithay-clipboard",
+ "softbuffer",
  "swash",
  "taffy",
  "unicode-linebreak",
  "unicode-segmentation",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wgpu",
  "winit",
 ]
@@ -2925,6 +2933,17 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-scanner",
  "xkeysym",
+]
+
+[[package]]
+name = "smithay-clipboard"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc8216eec463674a0e90f29e0ae41a4db573ec5b56b1c6c1c71615d249b6d846"
+dependencies = [
+ "libc",
+ "smithay-client-toolkit",
+ "wayland-backend",
 ]
 
 [[package]]

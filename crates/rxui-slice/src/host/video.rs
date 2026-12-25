@@ -2,7 +2,7 @@
 //!
 //! A picture goes into the content of a window, or into a layer of its own below the content. For
 //! a layer, the thread of the writer copies it into a surface, and the UI thread only shows that.
-use super::{now, surface::Surface};
+use super::{now, system::Surface};
 use crate::{
     scene::{Nv12, VideoId},
     valid::picture_is_valid,
@@ -61,9 +61,11 @@ struct Queue {
     /// An old picture, whose memory the writer can use again.
     spare: Option<Picture>,
 }
+/// Creates a surface for pictures of a size.
+pub(super) type Create = Box<dyn Fn([u32; 2]) -> Option<Surface> + Send>;
 /// The surfaces of a stream for layers. Only writers use it.
-#[derive(Default)]
 struct Pool {
+    create: Create,
     surfaces: Vec<Arc<Surface>>,
     /// Pictures in a row that found no surface.
     lost: u32,
@@ -77,7 +79,7 @@ impl Pool {
             Some(at) => at,
             None if self.surfaces.len() == MOST => return None,
             None => {
-                self.surfaces.push(Arc::new(Surface::nv12(picture.size)?));
+                self.surfaces.push(Arc::new((self.create)(picture.size)?));
                 self.surfaces.len() - 1
             }
         };
@@ -169,18 +171,24 @@ impl VideoStream {
     /// Makes a stream for layers below the content.
     pub(super) fn for_layers(
         id: VideoId,
+        create: Create,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> (Self, VideoWriter) {
-        Self::with_pool(id, Some(Mutex::default()), Box::new(wake))
+        let pool = Pool {
+            create,
+            surfaces: Vec::new(),
+            lost: 0,
+        };
+        Self::with_pool(id, Some(pool), Box::new(wake))
     }
     fn with_pool(
         id: VideoId,
-        pool: Option<Mutex<Pool>>,
+        pool: Option<Pool>,
         wake: Box<dyn Fn() + Send + Sync>,
     ) -> (Self, VideoWriter) {
         let shared = Arc::new(Shared {
             queue: Mutex::default(),
-            pool,
+            pool: pool.map(Mutex::new),
             wake,
         });
         let stream = Self {
@@ -315,9 +323,11 @@ mod tests {
         // The picture before the current one is free.
         assert_eq!(writer.send(picture(4)), Some(picture(2)));
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_surface_returns_when_no_window_shows_it() {
-        let (stream, writer) = VideoStream::for_layers(VideoId(1), || ());
+        let create = Box::new(Surface::nv12);
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), create, || ());
         let stream = Rc::new(stream);
         let mut windows = [(); 2].map(|()| Follower::new(stream.clone()));
         let count = || {

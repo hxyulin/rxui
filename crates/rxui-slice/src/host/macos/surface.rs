@@ -1,10 +1,6 @@
 //! Memory that the CPU fills and that the window server shows without a copy.
 #![allow(unsafe_code)]
-use super::GraphicsError;
-use crate::{
-    cpu::{CpuError, CpuTarget, Format},
-    scene::Nv12,
-};
+use crate::scene::Nv12;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
@@ -19,13 +15,10 @@ use objc2_io_surface::{
     kIOSurfaceHeight, kIOSurfacePixelFormat, kIOSurfacePlaneBytesPerElement, kIOSurfacePlaneHeight,
     kIOSurfacePlaneInfo, kIOSurfacePlaneWidth, kIOSurfaceWidth,
 };
-use std::{ptr::NonNull, slice, sync::Arc};
-
-/// The most surfaces for the content of one window.
-const MOST: usize = 3;
+use std::{ptr::NonNull, slice};
 
 /// The color space of all content.
-pub(super) fn srgb() -> Option<CFRetained<CGColorSpace>> {
+pub(in crate::host) fn srgb() -> Option<CFRetained<CGColorSpace>> {
     // SAFETY: The name is a valid string for the whole life of the process.
     CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
 }
@@ -35,7 +28,7 @@ pub(super) fn srgb() -> Option<CFRetained<CGColorSpace>> {
 /// Only a unique borrow gives access for writing. Whoever shows a surface keeps an [`Arc`] of
 /// it, so nobody can write to it then. The window server only reads.
 #[derive(Debug)]
-pub(super) struct Surface(CFRetained<IOSurfaceRef>);
+pub(in crate::host) struct Surface(CFRetained<IOSurfaceRef>);
 // SAFETY: The system allows to use a surface from any thread, and its class is `Send` too. The
 // borrows of `Surface` order all access of this process to its memory.
 unsafe impl Send for Surface {}
@@ -159,7 +152,7 @@ impl Surface {
     }
     /// Gives the pixels and the bytes from one row to the next to `f`. Fails if the system
     /// cannot lock the surface.
-    fn write<R>(&mut self, f: impl FnOnce(&mut [u8], usize) -> R) -> Option<R> {
+    pub fn write<R>(&mut self, f: impl FnOnce(&mut [u8], usize) -> R) -> Option<R> {
         let _lock = Lock::new(&self.0, IOSurfaceLockOptions::empty())?;
         let stride = self.0.bytes_per_row();
         // SAFETY: The lock keeps the memory, which has all rows and was zero at first. The
@@ -170,7 +163,8 @@ impl Surface {
         };
         Some(f(pixels, stride))
     }
-    fn read<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    /// Gives the pixels to `f`. Fails as [`Self::write`].
+    pub fn read<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
         let _lock = Lock::new(&self.0, IOSurfaceLockOptions::ReadOnly)?;
         // SAFETY: As in `write`. While `self` is borrowed, nobody writes.
         let pixels = unsafe {
@@ -206,99 +200,5 @@ impl Surface {
             }
         }
         true
-    }
-}
-
-/// The system has no memory for a surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct NoSurface;
-
-#[derive(Debug)]
-struct Held {
-    surface: Arc<Surface>,
-    /// The frame that it shows, counted by [`Surfaces::frames`]. `None` if that is unknown.
-    frame: Option<u64>,
-}
-/// The surfaces for the content of one window.
-///
-/// Two are enough while the window server takes each frame before the next one starts. The
-/// third is only created if not.
-#[derive(Debug, Default)]
-pub(super) struct Surfaces {
-    held: Vec<Held>,
-    /// Frames that the backend has drawn.
-    frames: u64,
-}
-impl Surfaces {
-    /// Finds a surface of a size that nobody uses, or creates one. Returns `None` if all are
-    /// in use.
-    pub fn take(&mut self, size: [u32; 2]) -> Result<Option<usize>, NoSurface> {
-        self.held.retain(|held| held.surface.size() == size);
-        let free = (self.held.iter().enumerate())
-            .filter(|(_, held)| Arc::strong_count(&held.surface) == 1)
-            .filter(|(_, held)| !held.surface.is_in_use())
-            // The newest one needs no copy. It is only free if its frame changed no pixel.
-            .max_by_key(|(_, held)| held.frame)
-            .map(|(at, _)| at);
-        if free.is_some() || self.held.len() == MOST {
-            return Ok(free);
-        }
-        self.held.push(Held {
-            surface: Arc::new(Surface::bgra(size).ok_or(NoSurface)?),
-            frame: None,
-        });
-        Ok(Some(self.held.len() - 1))
-    }
-    pub fn size(&self, at: usize) -> [u32; 2] {
-        self.held[at].surface.size()
-    }
-    /// Lets `f` draw into a surface from [`Self::take`]. `f` returns `None` if it did not draw.
-    pub fn draw<R>(
-        &mut self,
-        at: usize,
-        f: impl FnOnce(CpuTarget<'_>) -> Result<Option<R>, GraphicsError>,
-    ) -> Result<Option<R>, GraphicsError> {
-        let newest = (self.held.iter())
-            .position(|held| held.frame == Some(self.frames))
-            .filter(|newest| *newest != at)
-            .map(|newest| self.held[newest].surface.clone());
-        let held = &mut self.held[at];
-        let age = held.frame.map_or(0, |frame| self.frames - frame + 1);
-        let surface = Arc::get_mut(&mut held.surface).expect("nobody else has a free surface");
-        let draw = |newest: Option<&[u8]>| {
-            surface.write(|pixels, stride| {
-                f(CpuTarget {
-                    pixels,
-                    stride,
-                    format: Format::Bgra,
-                    age: age as usize,
-                    newest,
-                    is_layer: false,
-                })
-            })
-        };
-        let result = match &newest {
-            Some(newest) => newest.read(|pixels| draw(Some(pixels))).flatten(),
-            None => draw(None),
-        };
-        let result = result.unwrap_or(Err(CpuError::InvalidTarget.into()));
-        match &result {
-            Ok(Some(_)) => {
-                self.frames += 1;
-                self.held[at].frame = Some(self.frames);
-            }
-            Ok(None) => {}
-            // The surface can have a part of the frame.
-            Err(_) => self.held[at].frame = None,
-        }
-        result
-    }
-    /// The surface for a layer. Nobody draws to it as long as the result lives.
-    pub fn share(&self, at: usize) -> Arc<Surface> {
-        self.held[at].surface.clone()
-    }
-    /// Frees what no layer shows.
-    pub fn free_unused(&mut self) {
-        (self.held).retain(|held| Arc::strong_count(&held.surface) > 1);
     }
 }

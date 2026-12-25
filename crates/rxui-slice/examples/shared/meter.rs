@@ -1,46 +1,30 @@
 //! Measures the UI thread of a host from its reports, and makes input for tests.
-#![allow(unsafe_code)]
-#![allow(dead_code, reason = "not every example needs all of it")]
-use objc2::{
-    msg_send,
-    rc::{Retained, autoreleasepool},
-    runtime::AnyObject,
-};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventType};
-use objc2_foundation::{MainThreadMarker, NSPoint};
-use rxui_slice::host::{Arrival, Report, now};
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "not every example needs all of it"
+)]
+#[cfg(target_os = "linux")]
+#[path = "meter_linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "meter_macos.rs"]
+mod system;
+
+use rxui_slice::host::{Arrival, Host, Report, TestInput, now};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
-    ffi::c_void,
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
 
-unsafe extern "C" {
-    fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
-    fn thread_selfcounts(kind: i32, buffer: *mut c_void, size: usize) -> i32;
-    fn clock_gettime_nsec_np(clock: i32) -> u64;
-    fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
-}
-/// Instructions of this thread, and its CPU time in seconds.
-pub fn thread_usage() -> (u64, f64) {
-    const INSTRUCTIONS_AND_CYCLES: i32 = 1;
-    const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
-    let mut counts = [0u64; 2];
-    let size = size_of_val(&counts);
-    // SAFETY: The call writes at most `size` bytes.
-    let result =
-        unsafe { thread_selfcounts(INSTRUCTIONS_AND_CYCLES, counts.as_mut_ptr().cast(), size) };
-    assert_eq!(result, 0, "cannot count the instructions of this thread");
-    // SAFETY: The call has no other conditions.
-    let time = unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) };
-    (counts[0], time as f64 / 1e9)
-}
+pub use system::{Mover, process, start, thread_usage};
+
 /// What the process used so far.
 #[derive(Clone, Copy, Debug)]
 pub struct Process {
@@ -51,105 +35,18 @@ pub struct Process {
     pub wakes: u64,
     /// Bytes that count against the process.
     pub footprint: u64,
-    /// When it started, on the clock of [`now`].
+    /// Bytes on the GPU that the first number does not have, or zero if that is unknown.
+    pub gpu: u64,
+    /// When it started, or its `main` on Linux, on the clock of [`now`].
     pub start: f64,
 }
-pub fn process() -> Process {
-    // More than `rusage_info_v6` has.
-    let mut words = [0u64; 128];
-    let mut base = [0u32; 2];
-    // SAFETY: flavor 6 writes one `rusage_info_v6`, which is smaller than `words`.
-    let result = unsafe { proc_pid_rusage(std::process::id() as i32, 6, words.as_mut_ptr()) };
-    assert_eq!(result, 0, "cannot read the usage of this process");
-    // SAFETY: The call writes two numbers.
-    unsafe { mach_timebase_info(&raw mut base) };
-    let seconds = |ticks: u64| ticks as f64 * f64::from(base[0]) / f64::from(base[1]) / 1e9;
-    Process {
-        cpu: seconds(words[2] + words[3]),
-        instructions: words[31],
-        wakes: words[4] + words[5],
-        footprint: words[9],
-        start: seconds(words[10]),
-    }
-}
+
 pub fn percentile(all: &mut [f64], part: f64) -> f64 {
     if all.is_empty() {
         return f64::NAN;
     }
     all.sort_unstable_by(f64::total_cmp);
     all[((all.len() - 1) as f64 * part).round() as usize]
-}
-
-/// Posts movements of the pointer to the first window of this application, from its own thread.
-pub struct Mover {
-    window: Arc<AtomicIsize>,
-}
-impl Mover {
-    /// Starts when [`Self::find_window`] has a window, and works while `active` is set.
-    pub fn new(active: Arc<AtomicBool>) -> Self {
-        let window = Arc::new(AtomicIsize::new(0));
-        let number = window.clone();
-        std::thread::spawn(move || {
-            // 11.618 refreshes at 120 Hz. The part after the point is the golden ratio, so the
-            // times spread evenly over a refresh, also after few movements. The distance is
-            // long enough that each movement finds an idle window.
-            let step = Duration::from_secs_f64(11.618_034 / 120.);
-            let start = Instant::now();
-            for index in 1u32.. {
-                let next = start + step * index;
-                std::thread::sleep(next.saturating_duration_since(Instant::now()));
-                if !active.load(Ordering::Relaxed) {
-                    return;
-                }
-                let number = number.load(Ordering::Relaxed);
-                if number != 0 {
-                    post_move(number, 200. + f64::from(index % 50) * 7., 300.);
-                }
-            }
-        });
-        Self { window }
-    }
-    /// Looks for the window, on the main thread. Returns the seconds of a refresh of its
-    /// screen when it finds it.
-    pub fn find_window(&self) -> Option<f64> {
-        if self.window.load(Ordering::Relaxed) != 0 {
-            return None;
-        }
-        let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
-        let window = app.windows().firstObject()?;
-        self.window.store(window.windowNumber(), Ordering::Relaxed);
-        Some(1. / window.screen()?.maximumFramesPerSecond() as f64)
-    }
-}
-/// The point is in logical pixels from the bottom left of the window.
-fn post_move(window: isize, x: f64, y: f64) {
-    autoreleasepool(|_| {
-        let none: Option<&NSEvent> = None;
-        // SAFETY: The method has this signature. The graphics context may be nil. An event is
-        // an object without a thread.
-        let event: Option<Retained<NSEvent>> = unsafe {
-            msg_send![
-                objc2::class!(NSEvent),
-                mouseEventWithType: NSEventType::MouseMoved,
-                location: NSPoint::new(x, y),
-                modifierFlags: 0usize,
-                timestamp: now(),
-                windowNumber: window,
-                context: none,
-                eventNumber: 0isize,
-                clickCount: 0isize,
-                pressure: 0f32
-            ]
-        };
-        let Some(event) = event else { return };
-        // SAFETY: The methods have these signatures. The host has created the application.
-        // AppKit allows to post events from every thread.
-        unsafe {
-            let app: Retained<AnyObject> =
-                msg_send![objc2::class!(NSApplication), sharedApplication];
-            let _: () = msg_send![&app, postEvent: &*event, atStart: false];
-        }
-    });
 }
 
 /// A number that another thread can read.
@@ -202,6 +99,10 @@ impl Load {
     fn memory(&self) -> [f64; 2] {
         [self.before.0, self.after.0].map(|p| p.footprint as f64 / 1e6)
     }
+    /// The same on the GPU, if the driver tells.
+    fn gpu_memory(&self) -> f64 {
+        self.after.0.gpu as f64 / 1e6
+    }
 }
 
 struct Shot {
@@ -236,7 +137,8 @@ pub struct Meter {
     set_video: Vec<f64>,
     /// When that was.
     sets: Vec<f64>,
-    /// Milliseconds from an input to the screen. Only Metal tells this and the next ones.
+    /// Milliseconds from an input to the screen. Metal and Wayland tell this and the next
+    /// ones.
     delays: Vec<f64>,
     /// Milliseconds from the arrival of a picture to the screen.
     video: Vec<f64>,
@@ -255,6 +157,7 @@ pub struct Meter {
     failed: u32,
     /// When the first window was open with its content.
     first: Option<f64>,
+    first_presented: Option<f64>,
 }
 impl Meter {
     pub fn report(&mut self, report: Report) {
@@ -323,6 +226,7 @@ impl Meter {
                     self.never += 1;
                     return;
                 }
+                self.first_presented.get_or_insert(time);
                 self.presented.push(time);
                 let ms = |from: f64| (time - from) * 1e3;
                 self.commits.push(ms(shot.commit));
@@ -343,6 +247,7 @@ impl Meter {
             wake: self.wake.take(),
             frames: std::mem::take(&mut self.frames),
             first: self.first,
+            first_presented: self.first_presented,
             ..Self::default()
         };
     }
@@ -353,6 +258,10 @@ impl Meter {
     /// Milliseconds from the start of the process until the window was open with a frame.
     fn first_frame(&self) -> f64 {
         self.first.map_or(f64::NAN, |t| (t - process().start) * 1e3)
+    }
+    /// The same until the system says that a frame was on the screen.
+    fn first_shown(&self) -> f64 {
+        (self.first_presented).map_or(f64::NAN, |t| (t - process().start) * 1e3)
     }
     /// All numbers by name, for a table of several runs.
     pub fn samples(&mut self) -> BTreeMap<&'static str, Vec<f64>> {
@@ -380,6 +289,11 @@ impl Meter {
             ("memory", vec![early]),
             ("memory-end", vec![late]),
             ("first", vec![self.first_frame()]),
+            (
+                "gpu-memory",
+                vec![load.map_or(f64::NAN, |l| l.gpu_memory())],
+            ),
+            ("first-shown", vec![self.first_shown()]),
             ("lost", count(self.never)),
             ("skipped-pictures", count(self.skipped_pictures)),
             ("left-out", count(self.left_out)),
@@ -389,7 +303,6 @@ impl Meter {
     }
     /// Prints everything so far.
     pub fn print(&mut self) {
-        let start = process().start;
         let line = |name: &str, all: &mut Vec<f64>| {
             let [mid, high, most] = [0.5, 0.95, 1.].map(|p| percentile(all, p));
             println!(
@@ -423,8 +336,8 @@ impl Meter {
             &mut self.waits,
         );
         line("  to the end of the refresh, ms", &mut self.targets);
-        let first_shown = self.presented.first().map(|t| (t - start) * 1e3);
-        if first_shown.is_some() {
+        let first_shown = self.first_shown();
+        if !first_shown.is_nan() {
             line(
                 "between two frames on the screen, ms",
                 &mut gaps(&self.presented),
@@ -451,14 +364,15 @@ impl Meter {
                 load.cpu()
             );
             println!("footprint {early:.1} MB after a second, {late:.1} MB at the end of the load");
+            println!("on the GPU {:.1} MB", load.gpu_memory());
         }
         println!(
             "window open with a frame {:.1} ms after the start",
             self.first_frame()
         );
-        match first_shown {
-            Some(ms) => println!("first frame on the screen {ms:.1} ms after the start"),
-            None => println!("the system did not tell that a frame was on the screen"),
+        match first_shown.is_nan() {
+            false => println!("first frame on the screen {first_shown:.1} ms after the start"),
+            true => println!("the system did not tell that a frame was on the screen"),
         }
         println!("footprint {:.1} MB now", process().footprint as f64 / 1e6);
     }
@@ -466,4 +380,93 @@ impl Meter {
 /// A meter that a host can fill while the example keeps it.
 pub fn meter() -> Rc<RefCell<Meter>> {
     Rc::default()
+}
+
+/// Calls the load of an example after each frame. With `--rate N`, it does so N times a second
+/// instead, for an output that has no refreshes of its own and takes each frame at once.
+pub struct Pace {
+    due: Option<Arc<AtomicBool>>,
+    /// The last frame of each window.
+    last: BTreeMap<usize, Report>,
+}
+impl Pace {
+    pub fn new(host: &Host) -> Self {
+        let rate = super::backend::value("--rate").map(|rate| rate.parse().expect("a number"));
+        let due = rate.map(|rate: f64| {
+            let (due, tester) = (Arc::new(AtomicBool::new(false)), host.tester());
+            let result = due.clone();
+            std::thread::spawn(move || {
+                let mut next = Instant::now();
+                loop {
+                    next += Duration::from_secs_f64(1. / rate);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                    due.store(true, Ordering::Relaxed);
+                    // This wakes the UI thread.
+                    tester.send(0, TestInput::Move([200., 200.]));
+                }
+            });
+            result
+        });
+        Self {
+            due,
+            last: BTreeMap::new(),
+        }
+    }
+    pub fn report(&mut self, report: &Report, mut each: impl FnMut(&Report)) {
+        let Some(due) = &self.due else {
+            return each(report);
+        };
+        match report {
+            Report::Frame { window, .. } => {
+                self.last.insert(*window, report.clone());
+            }
+            Report::Wake if due.swap(false, Ordering::Relaxed) => self.last.values().for_each(each),
+            _ => {}
+        }
+    }
+}
+
+/// Measures a host for some seconds, and stops it then.
+pub struct Run {
+    meter: Rc<RefCell<Meter>>,
+    load: std::thread::JoinHandle<Option<Load>>,
+}
+impl Run {
+    /// `each` gets the reports too, until the time is over.
+    pub fn new(host: &mut Host, seconds: f64, mut each: impl FnMut(&Report) + 'static) -> Self {
+        let meter = meter();
+        let frames = meter.borrow().frames_drawn.clone();
+        let (stopper, is_over) = (host.stopper(), Arc::new(AtomicBool::new(false)));
+        let own = meter.clone();
+        let over = is_over.clone();
+        let mut pace = Pace::new(host);
+        host.on_report(move |report| {
+            if !over.load(Ordering::Relaxed) {
+                pace.report(&report, &mut each);
+            }
+            own.borrow_mut().report(report);
+        });
+        let load = std::thread::spawn(move || {
+            let wait = || std::thread::sleep(Duration::from_secs_f64(seconds));
+            let load = Load::measure(&frames, wait);
+            is_over.store(true, Ordering::Relaxed);
+            // The last frames.
+            std::thread::sleep(Duration::from_millis(250));
+            stopper.stop();
+            load
+        });
+        Self { meter, load }
+    }
+    /// Writes all times to a file if there is one, or prints the results.
+    pub fn finish(self, file: Option<String>) -> std::io::Result<()> {
+        let mut meter = self.meter.borrow_mut();
+        meter.load = self.load.join().expect("the thread panicked");
+        match file {
+            Some(file) => super::samples::write(file.as_ref(), &meter.samples()),
+            None => {
+                meter.print();
+                Ok(())
+            }
+        }
+    }
 }
