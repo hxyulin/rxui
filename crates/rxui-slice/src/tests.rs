@@ -13,6 +13,9 @@ mod controls;
 #[path = "../examples/shared/dashboard.rs"]
 mod dashboard;
 mod disabled;
+#[path = "../examples/shared/dock.rs"]
+mod dock;
+mod docking;
 mod edits;
 mod input;
 mod keys;

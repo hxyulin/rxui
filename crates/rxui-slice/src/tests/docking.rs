@@ -1,0 +1,893 @@
+//! Content that moves inside of a window and between windows, and the dock on top of it.
+use super::{
+    FakeText, Screen,
+    dock::{Axis, Dock, DockArea, Layout, Side, Target},
+    layout::Random,
+};
+use crate::{
+    ElementRef, Entity, FrameCounts, Key, KeyEvent, ListValue, Modifiers, Movable, OpenWindow,
+    Place, PointerButton, Ui, Value, View, WindowId, Windows,
+    follow::queue_len,
+    scene::{Paint, VideoId},
+    tree::{Kind, NONE},
+};
+use std::{cell::RefCell, rc::Rc};
+
+type Log = Rc<RefCell<Vec<String>>>;
+fn take(log: &Log) -> String {
+    log.take().join(" ")
+}
+
+/// Windows with one storage, and their screens.
+#[derive(Default)]
+struct Desk {
+    windows: Windows,
+    engine: FakeText,
+    screens: Vec<(WindowId, Screen)>,
+    /// Debug builds run everything again, which the logs would contain.
+    checks: bool,
+}
+impl Desk {
+    fn open<V: View>(&mut self, view: &Entity<V>, size: [f32; 2], scale: f32) -> WindowId {
+        let id = self.windows.open(view, size, scale);
+        self.screens.push((id, Screen::default()));
+        #[cfg(debug_assertions)]
+        {
+            let checks = self.checks;
+            self.on(id).set_checks(checks);
+        }
+        id
+    }
+    fn close(&mut self, id: WindowId) {
+        self.windows.close(id);
+        self.screens.retain(|s| s.0 != id);
+    }
+    fn on(&mut self, id: WindowId) -> OpenWindow<'_> {
+        self.windows.get(id).unwrap()
+    }
+    fn frame(&mut self, id: WindowId) -> FrameCounts {
+        let mut window = self.windows.get(id).unwrap();
+        let counts = window.frame(&mut self.engine);
+        window.tree.check_scene();
+        let screen = self.screens.iter_mut().find(|s| s.0 == id).unwrap();
+        screen.1.draw(&window.scene());
+        counts
+    }
+    /// Draws all windows that need it, in this order or the opposite one.
+    fn frames(&mut self, backwards: bool) {
+        let mut ids: Vec<_> = self.windows.ids().collect();
+        if backwards {
+            ids.reverse();
+        }
+        for round in 0.. {
+            let mut idle = true;
+            for &id in &ids {
+                if self.on(id).needs_frame() {
+                    idle = false;
+                    self.frame(id);
+                }
+            }
+            if idle {
+                return;
+            }
+            // The first round shows the change. Another one may only tidy up.
+            assert!(round < 3, "the windows never rest");
+        }
+    }
+    fn screen(&self, id: WindowId) -> &Screen {
+        &self.screens.iter().find(|s| s.0 == id).unwrap().1
+    }
+    fn text(&self, id: WindowId) -> String {
+        self.screen(id).text()
+    }
+    fn find(&mut self, id: WindowId, wanted: impl Fn(Kind, &str) -> bool) -> u32 {
+        let window = self.on(id);
+        let tree = &window.tree;
+        let mut all = vec![tree.layer, tree.root];
+        while let Some(e) = all.pop() {
+            let mut child = tree.links[e as usize].last;
+            while child != NONE {
+                all.push(child);
+                child = tree.links[child as usize].previous;
+            }
+            if wanted(tree.heads[e as usize].kind, tree.texts[e as usize].as_str()) {
+                return e;
+            }
+        }
+        panic!("no such element")
+    }
+    fn click(&mut self, id: WindowId, text: &str) {
+        let e = self.find(id, |_, t| t == text);
+        let mut window = self.on(id);
+        let [x, y, w, h] = window.tree.window_rect(e);
+        window.pointer_moved([x + w / 2., y + h / 2.]);
+        window.pointer_pressed(PointerButton::Primary);
+        window.pointer_released(PointerButton::Primary);
+    }
+    /// The screens have to be those of a full write.
+    fn check_screens(&mut self, what: &str) {
+        for id in self.windows.ids().collect::<Vec<_>>() {
+            let shown = self.screen(id).shown();
+            self.on(id).invalidate_scene();
+            self.frame(id);
+            let full = self.screen(id).shown();
+            let differs = shown.iter().zip(&full).position(|(a, b)| a != b);
+            let differs = differs.map(|at| (&shown[at], &full[at]));
+            assert_eq!((differs, shown.len()), (None, full.len()), "{what}");
+        }
+    }
+}
+
+/// A panel with each kind of state.
+struct Editor {
+    name: &'static str,
+    text: Value<String>,
+    fade: Value<f32>,
+    lines: ListValue<Value<u32>>,
+    menu: Value<bool>,
+    /// What a task writes while the panel exists.
+    news: Value<u32>,
+    input: ElementRef,
+    log: Log,
+    builds: Value<u32>,
+}
+impl View for Editor {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        self.log.borrow_mut().push(format!("build {}", self.name));
+        ui.on_mount(|this, _| this.log.borrow_mut().push(format!("mount {}", this.name)));
+        ui.on_unmount(|this, _| this.log.borrow_mut().push(format!("end {}", this.name)));
+        ui.column()
+            .on_focus(|this, on, _| this.log.borrow_mut().push(format!("focus {on}")))
+            .show(|ui| {
+                ui.text_input(&self.text).width(80.).reference(&self.input);
+                ui.label(self.name).opacity(&self.fade);
+                let clicks = ui.keep("clicks", || Value::new(0));
+                let shown = clicks.clone();
+                ui.button("more")
+                    .on_click(move |_, _| clicks.update(|c| *c += 1));
+                ui.part(move |this, ui| {
+                    this.builds.with(|_| ());
+                    ui.label(format!("clicks{}", shown.get()));
+                    let own = ui.keep("own", || Value::new(0));
+                    own.update(|n| *n += 0);
+                    ui.label(&this.news);
+                });
+                let place = Place::default();
+                ui.popup(&self.menu, place, |this, ui| {
+                    ui.label("menu");
+                    ui.label(&this.news);
+                });
+                ui.scroll().height(60.).show(|ui| {
+                    ui.each(&self.lines, |ui| {
+                        ui.text(|_, line, out| {
+                            use std::fmt::Write;
+                            write!(out, "line{}", line.get())
+                        });
+                    });
+                });
+                ui.part(|_, ui| {
+                    ui.label(format!("w{}", ui.window_size()[0]));
+                });
+            });
+    }
+}
+fn editor(name: &'static str, log: &Log) -> Entity<Editor> {
+    Entity::new(Editor {
+        name,
+        text: Value::new("abc".into()),
+        fade: Value::new(1.),
+        lines: ListValue::new((0..20).map(Value::new)),
+        menu: Value::new(false),
+        news: Value::new(0),
+        input: ElementRef::new(),
+        log: log.clone(),
+        builds: Value::new(0),
+    })
+}
+
+/// A window that can show a movable in two places.
+struct Room {
+    content: Movable,
+    /// 0 for nowhere.
+    place: Value<u32>,
+}
+impl View for Room {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.row().show(|ui| {
+            for place in 1..=2 {
+                ui.stack().width(150.).height(200.).clip().show(|ui| {
+                    let here = self.place.map(move |p| *p == place);
+                    ui.when(here, |this, ui| {
+                        ui.movable(&this.content);
+                    });
+                });
+            }
+        });
+    }
+}
+struct Two {
+    desk: Desk,
+    ids: [WindowId; 2],
+    places: [Value<u32>; 2],
+    editor: Entity<Editor>,
+    log: Log,
+}
+/// Two windows, of which the first one shows an editor. The second one has another scale.
+fn two() -> Two {
+    let log = Log::default();
+    let editor = editor("e", &log);
+    let content = Movable::new(&editor);
+    let places = [1, 0].map(Value::new);
+    let mut desk = Desk::default();
+    let ids = [0, 1].map(|i| {
+        let room = Room {
+            content: content.clone(),
+            place: places[i].clone(),
+        };
+        let size = [[320., 240.], [400., 300.]][i];
+        desk.open(&Entity::new(room), size, 1. + i as f32)
+    });
+    drop(content);
+    desk.frames(false);
+    assert_eq!(take(&log), "build e mount e");
+    Two {
+        desk,
+        ids,
+        places,
+        editor,
+        log,
+    }
+}
+impl Two {
+    /// Moves the editor and draws. Returns the window that has it.
+    fn go(&mut self, step: Step) -> WindowId {
+        let (window, backwards) = match step {
+            Step::Inside => (0, false),
+            Step::OldFirst => (1, false),
+            Step::NewFirst => (1, true),
+        };
+        match window {
+            0 => self.places[0].set(2),
+            _ => {
+                self.places[0].set(0);
+                self.places[1].set(1);
+            }
+        }
+        self.desk.frames(backwards);
+        self.desk.check_screens("after a move");
+        self.ids[window]
+    }
+}
+/// A move inside of a window, or to another one that draws after or before the old one.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Inside,
+    OldFirst,
+    NewFirst,
+}
+const STEPS: [Step; 3] = [Step::Inside, Step::OldFirst, Step::NewFirst];
+
+#[test]
+fn the_focus_the_caret_and_undo_move_along() {
+    for step in STEPS {
+        let mut t = two();
+        let mut window = t.desk.on(t.ids[0]);
+        window.key_pressed(Key::Tab);
+        window.text_committed("d");
+        window.text_committed("e");
+        window.key_pressed(Key::Left);
+        window.key_pressed(Key::Left);
+        drop(window);
+        t.desk.frames(false);
+        assert_eq!(take(&t.log), "focus true");
+        let id = t.go(step);
+        // Nothing was built again, and the panel does not hear about the move.
+        assert_eq!(take(&t.log), "", "{step:?}");
+        let mut window = t.desk.on(id);
+        assert_eq!(window.selection(), Some((3, 3)), "{step:?}");
+        assert!(window.caret_rect().is_some());
+        window.text_committed("X");
+        let undo = KeyEvent {
+            modifiers: Modifiers {
+                meta: cfg!(target_os = "macos"),
+                control: !cfg!(target_os = "macos"),
+                ..Modifiers::default()
+            },
+            ..Key::Char('z').into()
+        };
+        let text = t.editor.peek(|e| e.text.clone());
+        for expected in ["abcXde", "abcde", "abcd", "abc"] {
+            assert_eq!(text.get(), expected, "{step:?}");
+            window.key_pressed(undo);
+        }
+        drop(window);
+        // Only one window has the focus.
+        if !matches!(step, Step::Inside) {
+            assert_eq!(t.desk.on(t.ids[0]).focused(), None);
+            assert!(!t.desk.on(t.ids[0]).text_committed("lost"));
+        }
+        t.desk.on(id).set_focus(None, false);
+        assert_eq!(take(&t.log), "focus false");
+    }
+}
+#[test]
+fn an_input_method_goes_on_after_a_move() {
+    for step in STEPS {
+        let mut t = two();
+        let mut window = t.desk.on(t.ids[0]);
+        window.key_pressed(Key::Tab);
+        window.key_pressed(Key::Home);
+        window.composition_changed("ni", 2);
+        drop(window);
+        t.desk.frames(false);
+        let id = t.go(step);
+        assert!(t.desk.text(id).starts_with("niabc"), "{step:?}");
+        let mut window = t.desk.on(id);
+        window.composition_changed("nih", 3);
+        window.text_committed("你");
+        assert_eq!(window.selection(), Some((3, 3)));
+        assert_eq!(t.editor.peek(|e| e.text.get()), "你abc", "{step:?}");
+    }
+}
+#[test]
+fn offsets_kept_state_and_animations_move_along() {
+    for step in STEPS {
+        let mut t = two();
+        t.desk.click(t.ids[0], "more");
+        t.desk.click(t.ids[0], "more");
+        let scroll = t.desk.find(t.ids[0], |k, _| k == Kind::Scroll);
+        let mut window = t.desk.on(t.ids[0]);
+        let [x, y, ..] = window.tree.window_rect(scroll);
+        window.pointer_moved([x + 5., y + 5.]);
+        window.wheel([0., 100.]);
+        drop(window);
+        let fade = t.editor.peek(|e| e.fade.clone());
+        fade.set(0.75);
+        t.desk.frames(false);
+        // The next step of the animation comes together with the move, and one after it.
+        fade.set(0.5);
+        take(&t.log);
+        let id = t.go(step);
+        for opacity in [0.5, 0.25] {
+            fade.set(opacity);
+            t.desk.frames(false);
+            let shown = t.desk.screen(id).shown();
+            let name = shown.iter().find(|s| s.glyph == 'e' && s.opacity < 1.);
+            assert_eq!(name.map(|s| s.opacity), Some(opacity), "{step:?}");
+        }
+        let text = t.desk.text(id);
+        assert!(text.contains("clicks2") && text.contains("line5"), "{text}");
+        assert!(!text.contains("line4"), "{text}");
+        let width = if id == t.ids[0] { "w320" } else { "w400" };
+        assert!(text.ends_with(width), "{text}");
+        t.desk.click(id, "more");
+        t.desk.frames(false);
+        assert!(t.desk.text(id).contains("clicks3"));
+        assert_eq!(take(&t.log), "");
+    }
+}
+#[test]
+fn tasks_and_subscriptions_go_on() {
+    for step in STEPS {
+        let mut t = two();
+        let (news, lines) = t.editor.peek(|e| (e.news.clone(), e.lines.clone()));
+        let writer = news.writer();
+        // One result arrives together with the move, and one after it.
+        let task = std::thread::spawn(move || {
+            writer.set(41);
+            writer
+        });
+        let writer = task.join().unwrap();
+        lines.get(0).unwrap().set(77);
+        let followers = news.followers();
+        let id = t.go(step);
+        let text = t.desk.text(id);
+        assert!(text.contains(" 41 ") && text.contains("line77"), "{text}");
+        std::thread::spawn(move || writer.set(42)).join().unwrap();
+        lines.remove(0);
+        lines.insert(0, Value::new(88));
+        t.desk.frames(false);
+        let text = t.desk.text(id);
+        assert!(text.contains(" 42 ") && text.contains("line88"), "{text}");
+        // The subscriptions are the same ones, and `on_unmount` runs only at the end.
+        assert_eq!(news.followers(), followers);
+        assert_eq!(take(&t.log), "");
+        t.places.iter().for_each(|p| p.set(0));
+        t.desk.frames(false);
+        assert_eq!(take(&t.log), "");
+        for id in t.ids {
+            t.desk.close(id);
+        }
+        // Both rooms are gone, and with them the last handle.
+        drop(t.desk);
+        assert_eq!(take(&t.log), "end e");
+    }
+}
+#[test]
+fn an_open_popup_moves_along() {
+    for step in STEPS {
+        let mut t = two();
+        let (menu, news) = t.editor.peek(|e| (e.menu.clone(), e.news.clone()));
+        menu.set(true);
+        t.desk.frames(false);
+        let id = t.go(step);
+        news.set(5);
+        t.desk.frames(false);
+        assert!(t.desk.text(id).ends_with("menu 5"), "{}", t.desk.text(id));
+        if !matches!(step, Step::Inside) {
+            assert_eq!(t.desk.text(t.ids[0]), "");
+            assert!(!t.desk.on(t.ids[0]).key_pressed(Key::Escape));
+        }
+        assert!(t.desk.on(id).key_pressed(Key::Escape));
+        t.desk.frames(false);
+        assert!(!t.desk.text(id).contains("menu"));
+    }
+}
+#[test]
+fn a_hidden_movable_does_nothing_until_it_shows() {
+    let mut t = two();
+    let (news, input) = t.editor.peek(|e| (e.news.clone(), e.input.clone()));
+    t.desk.on(t.ids[0]).key_pressed(Key::Tab);
+    t.places[0].set(0);
+    t.desk.frames(false);
+    assert_eq!(t.desk.text(t.ids[0]), "");
+    let home = |t: &mut Two| {
+        let window = t.desk.on(t.ids[0]);
+        *window.tree.homes.list.keys().next().unwrap()
+    };
+    let queue = home(&mut t);
+    let mut longest = 0;
+    for i in 1..2000 {
+        news.set(i);
+        for id in t.ids {
+            assert!(!t.desk.on(id).needs_frame());
+        }
+        // Another change starts a frame, which must not take the hidden ones.
+        let counts = t.desk.frame(t.ids[0]);
+        assert_eq!((counts.bindings, counts.parts), (0, 0));
+        longest = longest.max(queue_len(queue));
+    }
+    assert!(longest <= 128, "the queue has {longest} entries");
+    // It still has the focus, because nothing else got it.
+    t.places[0].set(2);
+    t.desk.frames(false);
+    assert!(t.desk.text(t.ids[0]).contains(" 1999 "));
+    assert!(t.desk.on(t.ids[0]).text_committed("!"));
+    // While it is hidden, nothing can be focused in it.
+    t.places[0].set(0);
+    t.desk.frames(false);
+    super::logged();
+    t.editor.update(|_, cx| cx.focus(&input));
+    t.desk.frames(false);
+    assert_eq!(super::logged().len(), 1);
+    assert_eq!(t.desk.on(t.ids[0]).focused(), None);
+}
+#[test]
+fn moving_builds_and_lays_out_nothing_inside() {
+    let mut t = two();
+    t.places[0].set(2);
+    let counts = t.desk.frame(t.ids[0]);
+    // Two conditions ran. The row and its two stacks were laid out, nothing in the panel.
+    assert_eq!((counts.bindings, counts.parts, counts.laid_out), (0, 2, 3));
+    t.places[0].set(0);
+    t.places[1].set(1);
+    t.desk.frame(t.ids[0]);
+    let counts = t.desk.frame(t.ids[1]);
+    // The part that shows the size of the window ran too.
+    assert_eq!((counts.bindings, counts.parts), (0, 2));
+    assert_eq!(take(&t.log), "");
+}
+#[test]
+fn a_movable_in_a_movable_moves_with_it_and_out_of_it() {
+    struct Outer(Movable, Value<bool>);
+    impl View for Outer {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().show(|ui| {
+                ui.label("outer");
+                ui.when(&self.1, |this, ui| {
+                    ui.movable(&this.0);
+                });
+            });
+        }
+    }
+    let log = Log::default();
+    let inner = editor("i", &log);
+    let content = Movable::new(&inner);
+    let has_inner = Value::new(true);
+    let outer = Movable::new(&Entity::new(Outer(content.clone(), has_inner.clone())));
+    let places = [1, 0, 0].map(Value::new);
+    let mut desk = Desk::default();
+    let ids = [0, 1, 2].map(|i| {
+        let content = if i < 2 { &outer } else { &content };
+        let room = Room {
+            content: content.clone(),
+            place: places[i].clone(),
+        };
+        desk.open(&Entity::new(room), [320., 240.], 1.)
+    });
+    desk.frames(false);
+    take(&log);
+    let news = inner.peek(|e| e.news.clone());
+    for backwards in [false, true] {
+        places[0].set(0);
+        news.set(7);
+        desk.frames(backwards);
+        places[1].set(1);
+        desk.frames(backwards);
+        assert!(desk.text(ids[1]).starts_with("outer abc"));
+        assert!(desk.text(ids[1]).contains(" 7 "));
+        // The inner one leaves while the outer one is hidden.
+        places[1].set(0);
+        desk.frames(backwards);
+        has_inner.set(false);
+        places[2].set(1);
+        desk.frames(backwards);
+        news.set(8);
+        desk.frames(backwards);
+        assert!(desk.text(ids[2]).contains(" 8 "));
+        places[0].set(1);
+        desk.frames(backwards);
+        assert_eq!(desk.text(ids[0]), "outer");
+        places[2].set(0);
+        has_inner.set(true);
+        desk.frames(backwards);
+        assert!(desk.text(ids[0]).contains(" 8 "));
+        desk.check_screens("nested");
+    }
+    assert_eq!(take(&log), "");
+}
+
+/// A dock with panels `a` to `f`.
+fn dock(log: &Log) -> (Rc<Dock>, Vec<Entity<Editor>>) {
+    let dock = Rc::new(Dock::default());
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let editors = names.map(|name| {
+        let editor = editor(name, log);
+        dock.add(name, &name.to_uppercase(), &editor, name != "f");
+        editor
+    });
+    (dock, editors.into())
+}
+fn start() -> Layout {
+    Layout::split(
+        Axis::Row,
+        0.5,
+        Layout::tabs(&["a", "b"]),
+        Layout::split(
+            Axis::Column,
+            0.5,
+            Layout::tabs(&["c"]),
+            Layout::tabs(&["d", "e", "f"]),
+        ),
+    )
+}
+#[test]
+fn tabs_and_splits_keep_their_panels() {
+    let log = Log::default();
+    let (dock, _) = dock(&log);
+    dock.add_area(start());
+    let mut desk = Desk::default();
+    let area = Entity::new(DockArea::new(&dock, 0));
+    let id = desk.open(&area, [600., 400.], 1.);
+    desk.frames(false);
+    // Only what is visible is built.
+    assert_eq!(
+        take(&log),
+        "build a build c build d mount a mount c mount d"
+    );
+    desk.click(id, "B");
+    desk.frames(false);
+    assert_eq!(take(&log), "build b mount b");
+    desk.click(id, "A");
+    // Only what is around the panel, which has another child now.
+    assert_eq!(desk.frame(id).laid_out, 1);
+    // Another place in the same tabs, other tabs, and a new split.
+    for (target, panels) in [
+        (Target::Tab("a", 1), "b a c d e f"),
+        (Target::Tab("d", 0), "b c a d e f"),
+        (Target::Beside("c", Side::Left), "b a c d e f"),
+        (Target::Beside("b", Side::Top), "a b c d e f"),
+        (Target::Area(0), "b a c d e f"),
+    ] {
+        assert!(dock.move_panel("a", target), "{target:?}");
+        assert_eq!(dock.layout(0).panels().join(" "), panels, "{target:?}");
+        desk.frames(false);
+        desk.check_screens(panels);
+        assert_eq!(take(&log), "", "{target:?}");
+    }
+    assert!(!dock.move_panel("a", Target::Beside("a", Side::Top)));
+    assert!(!dock.move_panel("a", Target::Tab("gone", 0)));
+    // This one does not want to stay while it is hidden.
+    for _ in 0..2 {
+        dock.select("f");
+        desk.frames(false);
+        assert_eq!(take(&log), "build f mount f");
+        dock.select("d");
+        desk.frames(false);
+        assert_eq!(take(&log), "end f");
+    }
+    dock.close("a");
+    desk.frames(false);
+    assert_eq!(take(&log), "end a");
+}
+#[test]
+fn a_splitter_moves_without_a_part() {
+    let log = Log::default();
+    let (dock, _) = dock(&log);
+    dock.add_area(start());
+    let mut desk = Desk::default();
+    let area = Entity::new(DockArea::new(&dock, 0));
+    let id = desk.open(&area, [604., 400.], 1.);
+    desk.frames(false);
+    let mut window = desk.on(id);
+    window.pointer_moved([304., 100.]);
+    window.pointer_pressed(PointerButton::Primary);
+    window.pointer_moved([151., 90.]);
+    drop(window);
+    let counts = desk.frame(id);
+    assert_eq!(counts.parts, 0, "{counts:?}");
+    let Layout::Split { position, .. } = dock.layout(0) else {
+        panic!("the area is split")
+    };
+    assert_eq!(position, 0.25);
+    let mut window = desk.on(id);
+    window.pointer_released(PointerButton::Primary);
+    window.pointer_moved([400., 90.]);
+    drop(window);
+    assert!(matches!(dock.layout(0), Layout::Split { position, .. } if position == 0.25));
+    desk.check_screens("splitter");
+}
+#[test]
+fn a_panel_goes_home_when_its_window_closes() {
+    let log = Log::default();
+    let (dock, editors) = dock(&log);
+    dock.add_area(start());
+    let mut desk = Desk::default();
+    let main = desk.open(&Entity::new(DockArea::new(&dock, 0)), [600., 400.], 1.);
+    desk.frames(false);
+    let area = dock.add_area(Layout::tabs(&[]));
+    assert!(dock.move_panel("c", Target::Area(area)));
+    // The new window opens before the old one draws again.
+    let torn = desk.open(&Entity::new(DockArea::new(&dock, area)), [300., 200.], 2.);
+    desk.frames(true);
+    assert!(
+        desk.text(torn).starts_with("C abc c"),
+        "{}",
+        desk.text(torn)
+    );
+    let mut window = desk.on(torn);
+    window.key_pressed(Key::Tab);
+    window.key_pressed(Key::Tab);
+    window.composition_changed("x", 1);
+    drop(window);
+    take(&log);
+    // First the window closes, then its panel goes home.
+    desk.close(torn);
+    dock.send_home(area, 0);
+    desk.frames(false);
+    assert_eq!(dock.layout(0).panels().join(" "), "a b c d e f");
+    assert!(desk.on(main).text_committed("y"));
+    assert_eq!(editors[2].peek(|e| e.text.get()), "abcy");
+    assert_eq!(take(&log), "");
+    desk.frames(false);
+    desk.check_screens("home");
+}
+#[test]
+fn a_stored_layout_leaves_out_what_is_gone() {
+    let log = Log::default();
+    let (dock, _) = dock(&log);
+    dock.add_area(start());
+    dock.add_area(Layout::tabs(&[]));
+    dock.move_panel("c", Target::Area(1));
+    dock.select("e");
+    let stored = [dock.layout(0), dock.layout(1)];
+    let mut desk = Desk::default();
+    let id = desk.open(&Entity::new(DockArea::new(&dock, 0)), [600., 400.], 1.);
+    desk.frames(false);
+    dock.set_layout(0, Layout::tabs(&["c", "d", "b"]));
+    assert!(dock.layout(1).panels().is_empty());
+    dock.close("a");
+    dock.close("b");
+    take(&log);
+    for (area, layout) in stored.into_iter().enumerate() {
+        dock.set_layout(area, layout);
+    }
+    desk.frames(false);
+    let expected = Layout::Tabs {
+        panels: ["d", "e", "f"].map(str::to_owned).into(),
+        selected: 1,
+    };
+    assert_eq!(
+        (dock.layout(0), dock.layout(1)),
+        (expected, Layout::tabs(&["c"]))
+    );
+    // `e` was built before and only came back.
+    assert_eq!(take(&log), "end a");
+    assert!(
+        desk.text(id).starts_with("D E F abc e"),
+        "{}",
+        desk.text(id)
+    );
+}
+
+/// What the storage of all windows contains.
+fn usage(desk: &mut Desk) -> Vec<(&'static str, usize)> {
+    let ids: Vec<_> = desk.windows.ids().collect();
+    let mut all = Vec::new();
+    for (at, &id) in ids.iter().enumerate() {
+        let window = desk.on(id);
+        let tree = &window.tree;
+        if at == 0 {
+            let live = (0..tree.heads.len()).filter(|e| tree.heads[*e].birth != 0);
+            all.push(("elements", live.clone().count()));
+            // An element that is used again keeps its extra part, even if it needs none now.
+            // So the number depends on the past, but each part has to have an element.
+            let extras = live.filter(|e| tree.extra(*e as u32).is_some()).count();
+            assert_eq!(tree.extras.len() - tree.free_extras.len(), extras);
+            all.push(("styles", tree.styles.len()));
+            all.push(("popups", tree.popups.len()));
+            all.push(("movables", tree.homes.list.len()));
+            all.push(("messages", tree.left.len()));
+            all.push(("sizes", tree.fitted.len()));
+        }
+        all.push(("spaces", tree.scene.spaces_in_use()));
+        all.push(("videos", tree.scene.videos_in_use()));
+        all.push(("instances", tree.scene.end as usize));
+    }
+    all
+}
+#[test]
+fn random_moves_leave_nothing_behind() {
+    struct Small(Value<u32>, ListValue<Value<u32>>, Value<bool>);
+    impl View for Small {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().show(|ui| {
+                ui.label(&self.0);
+                ui.video(VideoId(1)).width(9.).height(9.);
+                ui.text_input(self.0.map(|v| v.to_string())).width(50.);
+                ui.when(&self.2, |this, ui| {
+                    ui.label(&this.0).background(Paint::theme(1));
+                });
+                ui.popup(&self.2, Place::default(), |this, ui| {
+                    ui.label(&this.0);
+                    ui.video(VideoId(2)).height(4.);
+                });
+                ui.list(&self.1, 20., |ui| {
+                    ui.row().show(|ui| {
+                        ui.text(|_, v, out| out.push(&v.get().to_string()));
+                    });
+                });
+            });
+        }
+    }
+    let names = ["a", "b", "c", "d", "e", "f"];
+    for seed in 0..60 {
+        let r = &mut Random(seed * 41 + 3);
+        let dock = Rc::new(Dock::default());
+        let panels = names.map(|name| {
+            let lines = ListValue::new((0..30).map(Value::new));
+            let small = Small(Value::new(1), lines, Value::new(false));
+            let values = (small.0.clone(), small.1.clone(), small.2.clone());
+            dock.add(name, name, &Entity::new(small), name != "f");
+            values
+        });
+        let mut desk = Desk {
+            checks: true,
+            ..Desk::default()
+        };
+        let ids = [0, 1].map(|area| {
+            dock.add_area(Layout::tabs(&[]));
+            let view = Entity::new(DockArea::new(&dock, area));
+            desk.open(&view, [500., 400.], 1. + area as f32)
+        });
+        let first = [start(), Layout::tabs(&[])];
+        let reset = |desk: &mut Desk| {
+            // Each panel is visible once without rows, so its list starts again at the top.
+            // It also takes the changes that waited for it.
+            for (number, lines, open) in &panels {
+                open.set(false);
+                number.set(1);
+                while !lines.is_empty() {
+                    lines.remove(0);
+                }
+            }
+            dock.set_layout(1, Layout::tabs(&[]));
+            for panel in names {
+                dock.set_layout(0, Layout::tabs(&names));
+                dock.select(panel);
+                desk.frames(false);
+            }
+            for (area, layout) in first.iter().enumerate() {
+                dock.set_layout(area, layout.clone());
+            }
+            // The number of rows that a list prepares depends on the size it had before.
+            desk.frames(false);
+            for (_, lines, _) in &panels {
+                for i in 0..30 {
+                    lines.push(Value::new(i));
+                }
+            }
+            for id in ids {
+                desk.on(id).pointer_left();
+                desk.on(id).set_focus(None, false);
+            }
+            desk.frames(false);
+            desk.check_screens("reset");
+        };
+        reset(&mut desk);
+        let before = usage(&mut desk);
+        let text = ids.map(|id| desk.text(id));
+        let followers = panels[0].0.followers();
+        super::logged();
+        for step in 0..60 {
+            for _ in 0..=r.below(3) {
+                let some = |r: &mut Random| r.below(6) as usize;
+                let (panel, other) = (names[some(r)], names[some(r)]);
+                let (number, lines, open) = &panels[some(r)];
+                let id = ids[r.below(2) as usize];
+                match r.below(12) {
+                    0 => {
+                        dock.move_panel(panel, Target::Tab(other, some(r)));
+                    }
+                    1 | 2 => {
+                        let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+                        let side = sides[r.below(4) as usize];
+                        dock.move_panel(panel, Target::Beside(other, side));
+                    }
+                    3 | 4 => {
+                        dock.move_panel(panel, Target::Area(r.below(2) as usize));
+                    }
+                    5 | 6 => dock.select(panel),
+                    7 => number.set(r.below(5000)),
+                    8 => open.update(|o| *o = !*o),
+                    9 => {
+                        lines.remove(some(r));
+                        lines.push(Value::new(step));
+                    }
+                    10 => {
+                        let mut window = desk.on(id);
+                        window.pointer_moved([r.below(500) as f32, r.below(400) as f32]);
+                        window.wheel([0., r.below(300) as f32 - 100.]);
+                        window.pointer_pressed(PointerButton::Primary);
+                        if r.below(2) == 0 {
+                            window.pointer_released(PointerButton::Primary);
+                        }
+                    }
+                    _ => {
+                        let mut window = desk.on(id);
+                        window.key_pressed(Key::Tab);
+                        window.composition_changed("x", 1);
+                    }
+                }
+            }
+            desk.frames(r.below(2) == 0);
+            desk.check_screens(&format!("seed {seed}, step {step}"));
+        }
+        for id in ids {
+            desk.on(id).pointer_released(PointerButton::Primary);
+        }
+        reset(&mut desk);
+        assert_eq!(ids.map(|id| desk.text(id)), text, "seed {seed}");
+        assert_eq!(usage(&mut desk), before, "seed {seed}");
+        assert_eq!(super::logged(), [""; 0], "seed {seed}");
+        // Gone followers leave when the list has doubled.
+        let now = panels[0].0.followers();
+        assert!(
+            now <= followers.max(4) * 4,
+            "{followers} followers, now {now}"
+        );
+        drop(dock);
+        for id in ids {
+            desk.close(id);
+        }
+        desk.open(&Entity::new(Empty), [9., 9.], 1.);
+        desk.frames(false);
+        let left = usage(&mut desk);
+        assert_eq!(left[0], ("elements", 3), "seed {seed}: {left:?}");
+        assert_eq!(left[3], ("movables", 0), "seed {seed}");
+    }
+}
+struct Empty;
+impl View for Empty {
+    fn build(&self, _: &mut Ui<'_, Self>) {}
+}

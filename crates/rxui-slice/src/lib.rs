@@ -24,9 +24,9 @@ pub mod host;
 mod input;
 mod layout;
 mod list;
-mod movable;
 #[cfg(target_os = "macos")]
 pub mod metal;
+mod movable;
 mod paint;
 mod popup;
 mod record;
