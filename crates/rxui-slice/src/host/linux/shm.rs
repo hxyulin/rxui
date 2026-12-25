@@ -7,6 +7,7 @@
 use super::{
     card,
     display::{Display, Pictures},
+    dmabuf::Colors,
     planes::to_bt601,
 };
 use crate::scene::Nv12;
@@ -113,6 +114,11 @@ impl Surface {
     }
     pub fn size(&self) -> [u32; 2] {
         self.size
+    }
+    /// What the compositor has to know about the values.
+    pub fn colors(&self) -> Option<Colors> {
+        let is_bt709 = self.format == Format::Nv12 && self.display.knows_bt709();
+        is_bt709.then_some(Colors::BT709)
     }
     /// Whether the compositor may still read the memory.
     pub fn is_in_use(&self) -> bool {

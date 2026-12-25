@@ -8,8 +8,11 @@
 mod card;
 mod clipboard;
 mod display;
+mod dmabuf;
 #[cfg(feature = "wgpu")]
 pub(super) mod gpu;
+#[cfg(feature = "wgpu")]
+mod gpu_import;
 mod pacing;
 mod planes;
 mod shm;
@@ -21,10 +24,13 @@ use super::{
     WindowOptions, sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
-    video::Follower,
+    video::{Follower, VideoStream, VideoWriter},
 };
+use crate::scene::VideoId;
 use clipboard::{Seats, SystemClipboard};
 use display::Display;
+pub(super) use dmabuf::{Buffer, Importer};
+pub use dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix, Source};
 use pacing::{Pace, Start};
 pub(super) use shm::Surface;
 use stage::{Change, Stage};
@@ -152,16 +158,24 @@ impl State {
             next_start: None,
         })
     }
-    /// Creates the memory of a video, if it has a surface of its own.
-    pub fn video_surfaces(&self) -> Option<video::Create> {
-        let display = self.display.clone()?;
-        let has_own = self.shell.renderer.graphics() == Graphics::Cpu && display.layers.is_some();
-        if !has_own {
-            return None;
+    /// Makes a video, which has a surface of its own if the CPU draws and the compositor can do it.
+    pub fn video(
+        &mut self,
+        id: VideoId,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> (VideoStream, VideoWriter) {
+        #[cfg(feature = "wgpu")]
+        if let Some(gpu) = self.shell.renderer.gpu() {
+            return VideoStream::for_content(id, Importer::Gpu(gpu.importer().clone()), wake);
         }
+        let Some(display) = (self.display.clone()).filter(|display| display.layers.is_some()) else {
+            return VideoStream::new(id, wake);
+        };
         // This can wait, so it is not left to the thread of the video.
         display.pictures();
-        Some(Box::new(move |size| Surface::picture(&display, size)))
+        let importer = Importer::Wayland(display.clone());
+        let create = Box::new(move |size| Surface::picture(&display, size));
+        VideoStream::for_layers(id, create, importer, wake)
     }
     pub fn take_presented(&mut self) {
         let Some(display) = &self.display else { return };
@@ -425,6 +439,14 @@ impl State {
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
         }
+        // A decoder without a free buffer waits for this and sends nothing before.
+        for shown in &mut self.windows {
+            if let Output::Wayland { stage, .. } = &mut shown.output {
+                stage.free_returned();
+            }
+        }
+        #[cfg(feature = "wgpu")]
+        self.shell.renderer.free_finished();
         let now = now();
         let mut next: Option<f64> = None;
         for shown in &mut self.windows {

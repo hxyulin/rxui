@@ -3,7 +3,10 @@
 //! They have a queue of their own. winit reads the connection, which also fills this queue, and
 //! [`Display::dispatch`] takes its events. It never waits.
 #![allow(unsafe_code)]
-use super::card;
+use super::{
+    card,
+    dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix},
+};
 use crate::cpu::Converter;
 use std::{
     os::fd::AsFd,
@@ -57,12 +60,10 @@ use winit::{
 #[derive(Debug, Default)]
 pub(in crate::host) struct Events {
     formats: Vec<wl_shm::Format>,
-    /// `zwp_linux_dmabuf_v1` takes planes that lie in rows.
-    takes_nv12: bool,
-    /// Whether the compositor took the last picture on a card.
-    took: Option<bool>,
-    /// The compositor can be told that a picture is BT.709.
-    knows_bt709: bool,
+    /// What `zwp_linux_dmabuf_v1` takes.
+    dmabufs: Vec<DmabufFormat>,
+    /// What the compositor can be told about the values of a picture.
+    colors: Vec<Colors>,
     /// The compositor uses the clock of [`now`](super::now).
     is_our_clock: bool,
     /// Frame and time, or zero if the frame was never shown.
@@ -87,8 +88,13 @@ pub(in crate::host) enum Pictures {
     /// Red, green and blue in shared memory.
     Converted,
 }
-/// `NV12`, as cards call it.
-const NV12: u32 = u32::from_le_bytes(*b"NV12");
+/// A picture on a card, in rows.
+const NV12_ROWS: DmabufFormat = DmabufFormat {
+    format: DmabufFormat::NV12,
+    modifier: 0,
+};
+/// The buffer of an import, or nothing if the compositor refused it.
+type Answer = Arc<OnceLock<Option<WlBuffer>>>;
 
 /// The connection. Its fields end before the handle, which keeps it alive.
 #[derive(Debug)]
@@ -99,8 +105,11 @@ pub(in crate::host) struct Display {
     presentation: Option<WpPresentation>,
     pictures: OnceLock<Pictures>,
     dmabuf: Option<ZwpLinuxDmabufV1>,
-    /// If the compositor can be told that a picture is BT.709.
+    /// The layouts of a dmabuf that the compositor takes for a video.
+    pub formats: Vec<DmabufFormat>,
     representation: Option<WpColorRepresentationManagerV1>,
+    /// What `representation` knows.
+    colors: Vec<Colors>,
     pub converter: Mutex<Converter>,
     queue: Mutex<(EventQueue<Events>, Events)>,
     connection: Connection,
@@ -140,13 +149,19 @@ impl Display {
         let mut events = Events::default();
         // The formats and the clock.
         queue.roundtrip(&mut events)?;
+        let mut formats = std::mem::take(&mut events.dmabufs);
+        if layers.is_none() {
+            formats.clear();
+        }
         Ok(Arc::new(Self {
             shm,
             layers,
             presentation: presentation.filter(|_| events.is_our_clock),
             pictures: OnceLock::new(),
-            dmabuf: dmabuf.filter(|_| events.takes_nv12),
-            representation: representation.filter(|_| events.knows_bt709),
+            dmabuf,
+            formats,
+            representation,
+            colors: std::mem::take(&mut events.colors),
             converter: Mutex::default(),
             queue: Mutex::new((queue, events)),
             handle,
@@ -160,33 +175,55 @@ impl Display {
             if (self.dispatch().1.formats).contains(&wl_shm::Format::Nv12) {
                 return Pictures::Shared;
             }
+            if !self.formats.contains(&NV12_ROWS) {
+                return Pictures::Converted;
+            }
             // Not every compositor can use the memory of every card.
             let found = card::all().into_iter().find(|card| {
-                self.takes(card).unwrap_or_else(|error| {
-                    log::debug!("no pictures on {}: {error}", card.display());
-                    false
-                })
+                let memory = card::Memory::new(card, [64, 96])
+                    .inspect_err(|error| log::debug!("no pictures on {}: {error}", card.display()));
+                let buffer = memory.ok().and_then(|memory| {
+                    self.import(&Dmabuf {
+                        size: [64, 64],
+                        format: NV12_ROWS,
+                        planes: &planes(&memory, 64),
+                        colors: None,
+                    })
+                });
+                buffer.inspect(WlBuffer::destroy).is_some()
             });
             found.map_or(Pictures::Converted, Pictures::Card)
         })
     }
-    fn takes(&self, card: &std::path::Path) -> Result<bool, Box<dyn std::error::Error>> {
-        let memory = card::Memory::new(card, [64, 96])?;
-        let mut queue = self.dispatch();
-        let (events, state) = &mut *queue;
-        let Some(params) = self.planes(&memory, 64) else {
-            return Ok(false);
-        };
-        params.create(64, 64, NV12, Flags::empty());
-        state.took = None;
-        events.roundtrip(state)?;
+    /// Asks the compositor to use the memory of somebody else, and waits for its answer. The format
+    /// has to be one of [`Self::formats`]. Any thread can do it.
+    pub fn import(&self, source: &Dmabuf<'_>) -> Option<WlBuffer> {
+        let answer = Answer::default();
+        let params = self.params(source.format, source.planes, answer.clone())?;
+        let [width, height] = source.size.map(|v| v as i32);
+        // With `create_immed`, a compositor that refuses may end the connection.
+        params.create(width, height, source.format.format, Flags::empty());
+        // This holds no lock while it waits, so the UI thread goes on.
+        while answer.get().is_none() {
+            if let Err(error) = self.connection.roundtrip() {
+                log::error!("the Wayland connection failed: {error}");
+                break;
+            }
+            drop(self.dispatch());
+        }
         params.destroy();
-        Ok(state.took == Some(true))
+        answer.get().cloned().flatten()
     }
-    fn planes(&self, memory: &card::Memory, height: u32) -> Option<ZwpLinuxBufferParamsV1> {
-        let params = self.dmabuf.as_ref()?.create_params(&self.handle, ());
-        for (plane, offset) in [(0, 0), (1, memory.stride * height)] {
-            params.add(memory.file.as_fd(), plane, offset, memory.stride, 0, 0);
+    fn params(
+        &self,
+        format: DmabufFormat,
+        planes: &[DmabufPlane<'_>],
+        answer: Answer,
+    ) -> Option<ZwpLinuxBufferParamsV1> {
+        let params = (self.dmabuf.as_ref()?).create_params(&self.handle, answer);
+        let [high, low] = [format.modifier >> 32, format.modifier].map(|v| v as u32);
+        for (index, plane) in planes.iter().enumerate() {
+            params.add(plane.file, index as u32, plane.offset, plane.stride, high, low);
         }
         Some(params)
     }
@@ -197,26 +234,27 @@ impl Display {
         size: [u32; 2],
         is_busy: Arc<AtomicBool>,
     ) -> Option<WlBuffer> {
-        let params = self.planes(memory, size[1])?;
+        let params = self.params(NV12_ROWS, &planes(memory, size[1]), Answer::default())?;
         let [width, height] = size.map(|v| v as i32);
         let flags = Flags::empty();
-        let buffer = params.create_immed(width, height, NV12, flags, &self.handle, is_busy);
+        let buffer = params.create_immed(width, height, NV12_ROWS.format, flags, &self.handle, is_busy);
         params.destroy();
         Some(buffer)
     }
     /// Whether a compositor that takes planes knows that they are BT.709.
     pub fn knows_bt709(&self) -> bool {
-        self.representation.is_some()
+        self.colors.contains(&Colors::BT709)
     }
-    /// Tells the compositor what the planes of a surface mean, if it can be told.
-    pub fn set_bt709(&self, surface: &WlSurface) -> Option<WpColorRepresentationSurfaceV1> {
-        if matches!(self.pictures(), Pictures::Converted) {
-            return None;
-        }
-        let representation = self.representation.as_ref()?;
-        let surface = representation.get_surface(surface, &self.handle, ());
-        surface.set_coefficients_and_range(Coefficients::Bt709, Range::Limited);
-        Some(surface)
+    /// Whether the compositor shows these colors, because it can be told, or because it assumes
+    /// them.
+    pub fn takes(&self, colors: Colors) -> bool {
+        self.colors.contains(&colors)
+            || self.representation.is_none() && colors == Colors::BT601
+    }
+    /// The object that says what the values of a surface mean, if the compositor has one.
+    pub fn representation(&self, surface: &WlSurface) -> Option<WpColorRepresentationSurfaceV1> {
+        let manager = self.representation.as_ref()?;
+        Some(manager.get_surface(surface, &self.handle, ()))
     }
     /// The clipboard of the seats. It must not be used after this display.
     pub fn clipboard(&self) -> Option<smithay_clipboard::Clipboard> {
@@ -258,6 +296,15 @@ impl Display {
             presentation.feedback(surface, &self.handle, frame);
         }
     }
+}
+
+/// The two planes of a picture with a height, one below the other.
+fn planes(memory: &card::Memory, height: u32) -> [DmabufPlane<'_>; 2] {
+    [0, memory.stride * height].map(|offset| DmabufPlane {
+        file: memory.file.as_fd(),
+        offset,
+        stride: memory.stride,
+    })
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for Events {
@@ -313,31 +360,33 @@ impl Dispatch<ZwpLinuxDmabufV1, ()> for Events {
         _: &QueueHandle<Self>,
     ) {
         if let zwp_linux_dmabuf_v1::Event::Modifier {
-            format: NV12,
-            modifier_hi: 0,
-            modifier_lo: 0,
+            format,
+            modifier_hi,
+            modifier_lo,
         } = event
         {
-            this.takes_nv12 = true;
+            this.dmabufs.push(DmabufFormat {
+                format,
+                modifier: u64::from(modifier_hi) << 32 | u64::from(modifier_lo),
+            });
         }
     }
 }
-impl Dispatch<ZwpLinuxBufferParamsV1, ()> for Events {
+impl Dispatch<ZwpLinuxBufferParamsV1, Answer> for Events {
     fn event(
-        this: &mut Self,
+        _: &mut Self,
         _: &ZwpLinuxBufferParamsV1,
         event: zwp_linux_buffer_params_v1::Event,
-        (): &(),
+        answer: &Answer,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let zwp_linux_buffer_params_v1::Event::Created { buffer } = &event {
-            buffer.destroy();
-        }
-        this.took = Some(matches!(
-            event,
-            zwp_linux_buffer_params_v1::Event::Created { .. }
-        ));
+        let buffer = match event {
+            zwp_linux_buffer_params_v1::Event::Created { buffer } => Some(buffer),
+            _ => None,
+        };
+        // There is only one answer.
+        answer.set(buffer).ok();
     }
     event_created_child!(Events, ZwpLinuxBufferParamsV1, [
         zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, Arc::default()),
@@ -353,11 +402,20 @@ impl Dispatch<WpColorRepresentationManagerV1, ()> for Events {
         _: &QueueHandle<Self>,
     ) {
         if let representation::Event::SupportedCoefficientsAndRanges {
-            coefficients: WEnum::Value(Coefficients::Bt709),
-            range: WEnum::Value(Range::Limited),
+            coefficients: WEnum::Value(coefficients),
+            range: WEnum::Value(range),
         } = event
         {
-            this.knows_bt709 = true;
+            let matrix = match coefficients {
+                Coefficients::Bt601 => Matrix::Bt601,
+                Coefficients::Bt709 => Matrix::Bt709,
+                Coefficients::Bt2020 => Matrix::Bt2020,
+                _ => return,
+            };
+            this.colors.push(Colors {
+                matrix,
+                is_full_range: range == Range::Full,
+            });
         }
     }
 }
