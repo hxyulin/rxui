@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-type Key = (Duration, u32);
+type Key = (Duration, u64);
 thread_local! {
     /// What the first call of [`set_now`] got. Before it, the clock stands still.
     static START: Cell<Option<Duration>> = const { Cell::new(None) };
@@ -27,7 +27,7 @@ thread_local! {
 pub struct Task(What);
 enum What {
     Timer(Key),
-    Reaction(u32),
+    Reaction(u64),
 }
 impl fmt::Debug for Task {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -35,8 +35,8 @@ impl fmt::Debug for Task {
     }
 }
 impl Task {
-    pub(crate) fn of_reaction(birth: u32) -> Self {
-        Self(What::Reaction(birth))
+    pub(crate) fn of_reaction(key: u64) -> Self {
+        Self(What::Reaction(key))
     }
     /// Lets it go on until its entity ends.
     pub fn detach(self) {
@@ -47,7 +47,7 @@ impl Drop for Task {
     fn drop(&mut self) {
         match self.0 {
             What::Timer(key) => cancel(key),
-            What::Reaction(birth) => crate::react::end(birth),
+            What::Reaction(key) => crate::react::end(key),
         }
     }
 }
@@ -74,7 +74,7 @@ fn cancel(key: Key) {
 pub(crate) fn after(time: Duration, f: Rc<dyn Fn()>) -> (Task, End) {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     set_now(Duration::from_secs_f64(crate::web::now()));
-    let key = (ELAPSED.get().saturating_add(time), crate::follow::new_id());
+    let key = (ELAPSED.get().saturating_add(time), crate::follow::new_key());
     TIMERS.with_borrow_mut(|t| t.insert(key, f));
     // Any code of a page can call this, and no event loop looks afterwards.
     #[cfg(target_arch = "wasm32")]
@@ -108,7 +108,7 @@ pub(crate) fn run_due() {
     if !is_due() {
         return;
     }
-    let end = (ELAPSED.get(), crate::follow::new_id());
+    let end = (ELAPSED.get(), crate::follow::new_key());
     loop {
         // One of them can cancel others.
         let first = TIMERS.with_borrow_mut(|t| {

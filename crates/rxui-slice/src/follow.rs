@@ -79,6 +79,7 @@ thread_local! {
     static QUEUES: RefCell<Vec<Option<Vec<Follower>>>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u32> = const { Cell::new(1) };
     static NEXT_BIRTH: Cell<u32> = const { Cell::new(1) };
+    static NEXT_KEY: Cell<u64> = const { Cell::new(1) };
     /// Increases when a queue is taken. A value that changed twice in between queues once.
     static EPOCH: Cell<u32> = const { Cell::new(1) };
     static VALUES_SET: Cell<u32> = const { Cell::new(0) };
@@ -98,7 +99,9 @@ thread_local! {
 #[inline]
 fn next(cell: &'static std::thread::LocalKey<Cell<u32>>) -> u32 {
     let n = cell.get();
-    // Zero is reserved, and numbers may repeat only after 4 billion of them.
+    // Zero is reserved, and numbers may repeat only after 4 billion of them. A repeated birth does
+    // harm only if something old still names the same element or row, and got the same number of 4
+    // billion. A follower like that runs its binding once more than needed.
     cell.set(n.checked_add(1).unwrap_or(1));
     n
 }
@@ -108,6 +111,21 @@ pub(crate) fn new_birth() -> u32 {
 }
 pub(crate) fn new_id() -> u32 {
     next(&NEXT_ID)
+}
+/// A number that never repeats, for maps. A repeated one would replace what is in there.
+pub(crate) fn new_key() -> u64 {
+    let n = NEXT_KEY.get();
+    // Followers have the low half as their birth, where zero is reserved.
+    let next = n + 1;
+    NEXT_KEY.set(if next as u32 == 0 { next + 1 } else { next });
+    n
+}
+/// The next numbers are used already, as after 4 billion of them.
+#[cfg(test)]
+pub(crate) fn repeat_numbers() {
+    NEXT_BIRTH.set(1);
+    NEXT_ID.set(1);
+    NEXT_KEY.set(NEXT_KEY.get().max(u64::from(u32::MAX) - 1));
 }
 pub(crate) fn touch() {
     TOUCHED.set(TOUCHED.get().wrapping_add(1));
@@ -456,7 +474,7 @@ pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bo
             } else if f.window == DERIVED {
                 derive_is_live(f)
             } else if f.window == REACTIONS {
-                react::is_live(f.birth)
+                react::is_live(react::key_of(&f))
             } else {
                 QUEUES.with_borrow(|q| q.get(f.window as usize).is_some_and(Option::is_some))
             }

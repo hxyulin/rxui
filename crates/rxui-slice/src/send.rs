@@ -4,7 +4,7 @@
 //! the inbox of its thread and wakes it. Frames then empty the queues in turns, for a short time.
 use crate::{
     entity::{Attached, Cx, WeakEntity},
-    follow::new_id,
+    follow::new_key,
     value::{INBOX, Inbox},
 };
 use rustc_hash::FxHashMap;
@@ -72,7 +72,7 @@ pub struct Sender<M>(Arc<Side<M>>);
 /// What all clones of a sender share.
 struct Side<M> {
     queue: Arc<Queue<M>>,
-    id: u32,
+    id: u64,
     inbox: Arc<Inbox>,
 }
 impl<M> Drop for Side<M> {
@@ -237,15 +237,15 @@ impl<V: 'static, M, F: Fn(&mut V, M, &mut Cx<'_, V>)> Deliver for End<V, M, F> {
     }
 }
 thread_local! {
-    static ENDS: RefCell<FxHashMap<u32, Rc<dyn Deliver>>> = RefCell::default();
+    static ENDS: RefCell<FxHashMap<u64, Rc<dyn Deliver>>> = RefCell::default();
     /// Senders with messages, in the order of their turns.
-    static READY: RefCell<VecDeque<u32>> = const { RefCell::new(VecDeque::new()) };
+    static READY: RefCell<VecDeque<u64>> = const { RefCell::new(VecDeque::new()) };
 }
 
 /// Belongs to the entity, and closes the queue when that ends.
 pub(crate) struct Closer<M> {
     queue: Arc<Queue<M>>,
-    id: u32,
+    id: u64,
 }
 impl<M> Attached for Closer<M> {
     fn is_live(&self) -> bool {
@@ -280,7 +280,7 @@ pub(crate) fn sender<V: 'static, M: Send + 'static>(
         }),
         limit: limit.max(1),
     });
-    let id = new_id();
+    let id = new_key();
     let end = Rc::new(End {
         queue: queue.clone(),
         entity,
@@ -300,7 +300,7 @@ pub(crate) fn is_waiting() -> bool {
     READY.with_borrow(|ready| !ready.is_empty())
 }
 /// Notes senders that announced messages.
-pub(crate) fn add_ready(ids: Vec<u32>) {
+pub(crate) fn add_ready(ids: Vec<u64>) {
     READY.with_borrow_mut(|ready| ready.extend(ids));
 }
 /// Handles messages until none is left or the time is over.

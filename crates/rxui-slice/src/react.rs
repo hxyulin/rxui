@@ -1,7 +1,7 @@
 //! Code of an entity that runs after a value changed, before the bindings of the frame.
 use crate::{
     entity::{Attached, Cx, WeakEntity},
-    follow::{self, Follower, REACTIONS, Track, new_birth, run_derives, take_queue},
+    follow::{self, Follower, REACTIONS, Track, new_key, run_derives, take_queue},
     record::Site,
     timer::Task,
     value::Source,
@@ -47,11 +47,11 @@ where
     }
 }
 thread_local! {
-    /// By the birth number of their follower, which also gives their order.
-    static HANDLERS: RefCell<FxHashMap<u32, Rc<dyn React>>> = RefCell::default();
+    /// By [`key_of`] their follower, which also gives their order.
+    static HANDLERS: RefCell<FxHashMap<u64, Rc<dyn React>>> = RefCell::default();
 }
 /// Belongs to the entity, and ends the handler with it.
-pub(crate) struct End(u32);
+pub(crate) struct End(u64);
 impl Attached for End {
     fn is_live(&self) -> bool {
         is_live(self.0)
@@ -62,9 +62,13 @@ impl Drop for End {
         end(self.0);
     }
 }
-pub(crate) fn end(birth: u32) {
+/// The number of a handler, from both halves in its follower.
+pub(crate) fn key_of(f: &Follower) -> u64 {
+    u64::from(f.element) << 32 | u64::from(f.birth)
+}
+pub(crate) fn end(key: u64) {
     // The map is gone while the thread ends.
-    let node = HANDLERS.try_with(|h| h.borrow_mut().remove(&birth));
+    let node = HANDLERS.try_with(|h| h.borrow_mut().remove(&key));
     // This may run code of the application.
     drop(node);
 }
@@ -94,14 +98,14 @@ pub(crate) fn end(birth: u32) {
 /// # editor.update(|this, _| this.close(0));
 /// ```
 pub struct Reaction {
-    birth: u32,
+    key: u64,
     /// The handler is in this thread.
     thread: PhantomData<Rc<()>>,
 }
 impl Reaction {
     /// Makes a task, which ends the handler when it is dropped.
     pub fn into_task(self) -> Task {
-        Task::of_reaction(self.birth)
+        Task::of_reaction(self.key)
     }
 }
 impl fmt::Debug for Reaction {
@@ -110,8 +114,8 @@ impl fmt::Debug for Reaction {
     }
 }
 
-pub(crate) fn is_live(birth: u32) -> bool {
-    HANDLERS.with_borrow(|h| h.contains_key(&birth))
+pub(crate) fn is_live(key: u64) -> bool {
+    HANDLERS.with_borrow(|h| h.contains_key(&key))
 }
 #[track_caller]
 pub(crate) fn on_change<V: 'static, S: Source>(
@@ -123,12 +127,12 @@ where
     S::Item: ToOwned,
 {
     follow::prepare_queues();
-    let birth = new_birth();
+    let key = new_key();
     let me = Follower {
-        element: 0,
+        element: (key >> 32) as u32,
         binding: 0,
         window: REACTIONS,
-        birth,
+        birth: key as u32,
     };
     let node = Rc::new(Watch {
         entity,
@@ -137,13 +141,13 @@ where
         site: Site::here(),
         is_reported: Cell::new(false),
     });
-    HANDLERS.with_borrow_mut(|h| h.insert(birth, node));
+    HANDLERS.with_borrow_mut(|h| h.insert(key, node));
     follow::run(me, Follower::NOBODY, Track::Fresh, || source.read(|_| ()));
     let reaction = Reaction {
-        birth,
+        key,
         thread: PhantomData,
     };
-    (reaction, End(birth))
+    (reaction, End(key))
 }
 
 /// Brings derived values up to date and runs handlers, until nothing changes any more.
@@ -154,18 +158,18 @@ pub(crate) fn settle() {
     }
     let mut queue = Vec::new();
     let mut waiting = BTreeSet::new();
-    let mut runs = FxHashMap::<u32, u32>::default();
+    let mut runs = FxHashMap::<u64, u32>::default();
     let mut is_loop = false;
     loop {
         take_queue(REACTIONS, &mut queue);
-        waiting.extend(queue.iter().map(|f| f.birth));
-        let Some(birth) = waiting.pop_first() else {
+        waiting.extend(queue.iter().map(key_of));
+        let Some(key) = waiting.pop_first() else {
             break;
         };
-        let Some(node) = HANDLERS.with_borrow(|h| h.get(&birth).cloned()) else {
+        let Some(node) = HANDLERS.with_borrow(|h| h.get(&key).cloned()) else {
             continue;
         };
-        let count = runs.entry(birth).or_default();
+        let count = runs.entry(key).or_default();
         if *count == MOST_RUNS {
             is_loop = true;
             continue;
@@ -179,12 +183,12 @@ pub(crate) fn settle() {
     }
 }
 #[cold]
-fn report(runs: FxHashMap<u32, u32>) {
+fn report(runs: FxHashMap<u64, u32>) {
     // Those that take part ran about equally often.
     let mut all: Vec<_> = runs.into_iter().filter(|r| r.1 > MOST_RUNS / 2).collect();
     all.sort_unstable();
     let sites: Vec<_> = HANDLERS.with_borrow(|h| {
-        let nodes = all.iter().filter_map(|(birth, _)| h.get(birth));
+        let nodes = all.iter().filter_map(|(key, _)| h.get(key));
         nodes.filter_map(|node| node.report()).collect()
     });
     if !sites.is_empty() {

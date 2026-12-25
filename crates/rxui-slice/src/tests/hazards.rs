@@ -1,8 +1,8 @@
 //! Findings of two reviews, each with the program that showed it.
 use super::{Test, docking::Desk, logged};
 use crate::{
-    Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View, key::KeyId,
-    refs::request_count, scene::Paint, siblings::STEPS,
+    Cx, Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View,
+    follow::repeat_numbers, key::KeyId, refs::request_count, scene::Paint, siblings::STEPS,
 };
 use std::{
     cell::RefCell,
@@ -478,4 +478,59 @@ fn many_children_in_another_order_are_found_fast() {
                 .all(|(n, e)| before.get(n).is_none_or(|old| old == e))
         );
     }
+}
+
+#[test]
+fn numbers_that_repeat_replace_nothing_that_lives() {
+    struct Page(Log);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label("");
+        }
+    }
+    type Log = Rc<RefCell<Vec<String>>>;
+    let log = Log::default();
+    let values = [(); 2].map(|()| Value::new(0));
+    let sent = [(); 2].map(|()| Value::new(0));
+    let mut writers = Vec::new();
+    let mut senders = Vec::new();
+    let mut tasks = Vec::new();
+    let page = Entity::new(Page(log.clone()));
+    let mut t = TestUi::of(&page, [100., 100.]);
+    for i in [0, 1] {
+        repeat_numbers();
+        writers.push(sent[i].writer());
+        page.update(|_, cx| {
+            let note = move |kind: &'static str| {
+                move |this: &mut Page, n: u32, _: &mut Cx<'_, Page>| {
+                    this.0.borrow_mut().push(format!("{kind}{i}:{n}"));
+                }
+            };
+            cx.on_change(&values[i], note("value"));
+            senders.push(cx.sender(note("sender")));
+            tasks.push(cx.after(Duration::from_secs(1), move |this, _| {
+                this.0.borrow_mut().push(format!("timer{i}"));
+            }));
+        });
+    }
+    let heard = |t: &mut TestUi<Page>, n: u32| {
+        values.iter().for_each(|v| v.set(n));
+        writers.iter().for_each(|w| w.set(n));
+        senders.iter().for_each(|s| s.send(n).unwrap());
+        t.advance(Duration::from_secs(1));
+        t.settle();
+        assert_eq!(sent.each_ref().map(Value::get), [n; 2]);
+        let mut all = log.take();
+        all.sort();
+        all.join(" ")
+    };
+    let expected = "sender0:1 sender1:1 timer0 timer1 value0:1 value1:1";
+    assert_eq!(heard(&mut t, 1), expected);
+    // The sweep of the followers finds both halves of the number.
+    values.iter().for_each(|v| {
+        for _ in 0..100 {
+            v.derive(|n| *n).get();
+        }
+    });
+    assert_eq!(heard(&mut t, 2), "sender0:2 sender1:2 value0:2 value1:2");
 }
