@@ -16,7 +16,12 @@ wgpu = ["dep:wgpu"]
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
+log = "0.4.29"
 wgpu = { workspace = true, optional = true }
+
+[dev-dependencies]
+# A second opinion for layouts that both can express.
+taffy = { workspace = true, features = ["taffy_tree"] }
 
 # Only the Metal backend may allow unsafe code, in its own module.
 [lints.rust]

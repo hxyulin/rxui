@@ -1,0 +1,386 @@
+use super::{Test, logged};
+use crate::{ListValue, Row, Ui, Value, View, derive_list, scene::Paint, tree::Kind};
+use std::fmt::Write;
+
+pub(super) struct Signal {
+    pub name: String,
+    pub voltage: Value<f64>,
+}
+pub(super) fn signal(name: &str, voltage: f64) -> Signal {
+    Signal {
+        name: name.to_owned(),
+        voltage: Value::new(voltage),
+    }
+}
+struct Panel {
+    signals: ListValue<Signal>,
+    filter: Value<String>,
+    clicked: Value<String>,
+}
+impl Panel {
+    fn new(names: &[&str]) -> Self {
+        Self {
+            signals: ListValue::new(names.iter().map(|n| signal(n, 1.))),
+            filter: Value::default(),
+            clicked: Value::default(),
+        }
+    }
+}
+impl View for Panel {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.each(&self.signals, |ui| {
+            ui.row()
+                .gap(8.)
+                .bind_background(|this, signal| match this.signals.is_selected(signal) {
+                    true => Paint::theme(1),
+                    false => Paint::NONE,
+                })
+                .show(|ui| {
+                    ui.text(|_, signal, out| out.push(&signal.name)).width(80.);
+                    ui.text(|_, signal, out| {
+                        out.number(signal.voltage.get(), 1)?;
+                        out.push("V")
+                    })
+                    .width(80.);
+                    ui.button("+").on_click(|this, signal, _| {
+                        this.clicked.set(signal.name.clone());
+                        this.signals.select(Some(Row::id(signal)));
+                    });
+                });
+        });
+        ui.label(&self.clicked);
+    }
+}
+fn panel(names: &[&str]) -> (Test<Panel>, ListValue<Signal>) {
+    let t = Test::new(Panel::new(names));
+    let list = t.view.peek(|v| v.signals.clone());
+    (t, list)
+}
+
+#[test]
+fn rows_follow_the_list() {
+    let (mut t, list) = panel(&["a", "b", "c"]);
+    assert_eq!(t.screen.text(), "a 1.0V + b 1.0V + c 1.0V +");
+    list.insert(1, signal("x", 2.));
+    let frame = t.frame();
+    // Three bindings for the new row, and none for the others.
+    assert_eq!((frame.bindings, frame.parts), (3, 1));
+    t.compare_with_new("insert");
+    list.remove(0);
+    list.push(signal("y", 3.));
+    list.move_row(0, 2);
+    assert_eq!(t.frame().bindings, 3);
+    assert_eq!(t.screen.text(), "b 1.0V + c 1.0V + x 2.0V + y 3.0V +");
+    t.compare_with_new("remove, push and move");
+    list.set(1, signal("new", 4.));
+    assert_eq!(t.frame().bindings, 3);
+    assert_eq!(t.screen.text(), "b 1.0V + new 4.0V + x 2.0V + y 3.0V +");
+    t.compare_with_new("set");
+}
+#[test]
+fn one_value_of_a_row_runs_one_binding() {
+    let (mut t, list) = panel(&["a", "b", "c"]);
+    list.get(1).unwrap().voltage.set(9.);
+    let frame = t.frame();
+    assert_eq!((frame.bindings, frame.laid_out, frame.texts), (1, 0, 1));
+    assert_eq!(t.screen.text(), "a 1.0V + b 9.0V + c 1.0V +");
+}
+#[test]
+fn a_row_can_go_while_its_value_changes() {
+    let (mut t, list) = panel(&["a", "b", "c"]);
+    let row = list.get(1).unwrap();
+    row.voltage.set(5.);
+    list.remove(1);
+    row.voltage.set(6.);
+    assert_eq!(t.frame().bindings, 0);
+    assert_eq!(t.screen.text(), "a 1.0V + c 1.0V +");
+    row.voltage.set(7.);
+    assert_eq!(t.frame().bindings, 0);
+    // A row that comes and goes in one frame never shows.
+    list.push(signal("d", 1.));
+    list.remove(2);
+    assert_eq!(t.text(), "a 1.0V + c 1.0V +");
+    t.compare_with_new("after removal");
+}
+#[test]
+fn a_reused_slot_starts_new() {
+    let (mut t, list) = panel(&["a", "b", "c"]);
+    let old = list.get(1).unwrap();
+    t.click("b");
+    list.select(Some(Row::id(&old)));
+    t.frame();
+    let place = t.find("b");
+    assert!(t.window.tree.has(place, crate::tree::flag::HOVER));
+    list.remove(1);
+    list.insert(1, signal("new", 2.));
+    // The pointer is not over the new row while it has no size yet, so look before the frame
+    // finds it again.
+    t.window.pointer_left();
+    t.frame();
+    assert_eq!(t.find("new"), place, "the elements are used again");
+    assert!(!t.window.tree.has(place, crate::tree::flag::HOVER));
+    assert_eq!(list.selected(), None);
+    old.voltage.set(8.);
+    let frame = t.frame();
+    assert_eq!((frame.bindings, frame.instances), (0, 0));
+    list.get(1).unwrap().voltage.set(3.);
+    assert_eq!(t.frame().bindings, 1);
+    assert_eq!(t.screen.text(), "a 1.0V + new 3.0V + c 1.0V +");
+}
+#[test]
+fn a_selection_updates_two_rows() {
+    let names: Vec<_> = (0..12).map(|i| format!("r{i}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let (mut t, list) = panel(&names);
+    list.select(Some(Row::id(&list.get(2).unwrap())));
+    assert_eq!(t.frame().bindings, 1);
+    list.select(Some(Row::id(&list.get(7).unwrap())));
+    let frame = t.frame();
+    assert_eq!((frame.bindings, frame.laid_out), (2, 0));
+    t.compare_with_new("selection");
+    // Its background is drawn before its text, and before the row after it.
+    let shown = t.screen.shown();
+    let boxed = shown.iter().position(|s| s.color == Paint::theme(1));
+    assert_eq!(shown[boxed.unwrap() + 1].glyph, 'r');
+    assert_eq!(shown[boxed.unwrap() + 2].glyph, '7');
+}
+#[test]
+fn listeners_of_rows_see_the_current_row() {
+    let (mut t, list) = panel(&["a", "b"]);
+    list.set(0, signal("changed", 1.));
+    t.frame();
+    t.click("+");
+    assert!(t.text().ends_with("changed"));
+    list.remove(0);
+    t.frame();
+    t.click("+");
+    assert!(t.text().ends_with("+ b"));
+}
+
+#[test]
+fn a_filtered_list_keeps_rows() {
+    struct Filtered(Panel);
+    impl View for Filtered {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let filter = self.0.filter.clone();
+            let found = derive_list(&self.0.signals, move |rows| {
+                filter.with(|f| rows.retain(|r| r.name.contains(f.as_str())));
+                rows.sort_by(|a, b| a.name.cmp(&b.name));
+            });
+            ui.each(&found, |ui| {
+                ui.text(|_, s, out| write!(out, "{}={}", s.name, s.voltage.get()));
+            });
+        }
+    }
+    let mut t = Test::new(Filtered(Panel::new(&["pear", "apple", "peach", "plum"])));
+    let (list, filter) = t.view.peek(|v| (v.0.signals.clone(), v.0.filter.clone()));
+    assert_eq!(t.screen.text(), "apple=1 peach=1 pear=1 plum=1");
+    let pear = t.find("pear=1");
+    filter.set("pea".to_owned());
+    let frame = t.frame();
+    assert_eq!((frame.bindings, t.find("pear=1")), (0, pear));
+    assert_eq!(t.screen.text(), "peach=1 pear=1");
+    t.compare_with_new("filtered");
+    // A value of a hidden row, and one of a shown row.
+    list.get(1).unwrap().voltage.set(5.);
+    assert_eq!(t.frame().bindings, 0);
+    list.get(0).unwrap().voltage.set(5.);
+    assert_eq!(t.text(), "peach=1 pear=5");
+    list.push(signal("peanut", 2.));
+    assert_eq!(t.text(), "peach=1 peanut=2 pear=5");
+    filter.set(String::new());
+    assert_eq!(t.text(), "apple=5 peach=1 peanut=2 pear=5 plum=1");
+    t.compare_with_new("all again");
+}
+#[test]
+fn replacing_all_rows_keeps_those_with_the_same_key() {
+    struct Names(ListValue<(u32, &'static str)>);
+    impl View for Names {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.each(&self.0, |ui| {
+                ui.text(|_, row, out| out.push(row.1));
+            });
+        }
+    }
+    let list = ListValue::new([(1, "one"), (2, "two"), (3, "three")]);
+    let mut t = Test::new(Names(list.clone()));
+    let three = t.find("three");
+    list.replace([(3, "three"), (4, "four"), (1, "uno")], |r| r.0);
+    assert_eq!(t.frame().bindings, 2);
+    assert_eq!(t.screen.text(), "three four uno");
+    assert_eq!(t.find("three"), three);
+    t.compare_with_new("replaced");
+}
+#[test]
+fn parts_and_conditions_work_in_rows() {
+    struct Mixed(ListValue<Signal>);
+    impl View for Mixed {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.each(&self.0, |ui| {
+                ui.row().show(|ui| {
+                    ui.text(|_, s, out| out.push(&s.name));
+                    ui.when(
+                        |_, s| s.voltage.get() > 5.,
+                        |_, s, ui| {
+                            ui.label(" high ");
+                            ui.label(&s.voltage).on_click({
+                                let voltage = s.voltage.clone();
+                                move |_, _| voltage.set(0.)
+                            });
+                        },
+                    );
+                    ui.part(|_, s, ui| {
+                        for _ in 0..s.voltage.get() as usize % 4 {
+                            ui.label("|");
+                        }
+                    });
+                });
+            });
+        }
+    }
+    let list = ListValue::new([signal("a", 1.), signal("b", 6.)]);
+    let mut t = Test::new(Mixed(list.clone()));
+    assert_eq!(t.screen.text().replace(' ', ""), "a|bhigh6||");
+    list.get(0).unwrap().voltage.set(7.);
+    assert_eq!(t.text().replace(' ', ""), "ahigh7|||bhigh6||");
+    t.compare_with_new("condition");
+    t.click("7");
+    list.remove(1);
+    assert_eq!(t.text(), "a");
+    list.set(0, signal("c", 2.));
+    assert_eq!(t.text(), "c||");
+    t.compare_with_new("set");
+}
+#[test]
+fn a_new_template_keeps_rows_of_the_same_structure() {
+    struct Changing(ListValue<Signal>, Value<i32>);
+    impl View for Changing {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let version = this.1.get();
+                ui.each(&this.0, |ui| {
+                    ui.row().gap(version as f32).show(|ui| {
+                        ui.text(|_, s, out| write!(out, "{}", s.voltage.get()));
+                        ui.label(format!("v{version}"));
+                        if version == 3 {
+                            ui.label("extra");
+                        }
+                    });
+                });
+            });
+        }
+    }
+    let list = ListValue::new([signal("a", 1.), signal("b", 2.)]);
+    let version = Value::new(1);
+    let mut t = Test::new(Changing(list.clone(), version.clone()));
+    let second = t.find("2");
+    version.set(2);
+    assert_eq!(t.text(), "1 v2 2 v2");
+    assert_eq!(t.find("2"), second);
+    t.compare_with_new("same structure");
+    list.get(1).unwrap().voltage.set(5.);
+    assert_eq!(t.frame().bindings, 1);
+    list.push(signal("c", 7.));
+    assert_eq!(t.text(), "1 v2 5 v2 7 v2");
+    version.set(3);
+    assert_eq!(t.text(), "1 v3 extra 5 v3 extra 7 v3 extra");
+    t.compare_with_new("other structure");
+}
+
+struct Long(ListValue<u32>);
+impl View for Long {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.0, 20., |ui| {
+            ui.row().fill_width().show(|ui| {
+                ui.text(|_, n, out| write!(out, "{}", **n));
+                ui.spacer();
+                ui.label("end");
+            });
+        })
+        .height(100.);
+    }
+}
+#[test]
+fn a_virtual_list_creates_only_rows_near_the_view() {
+    let list = ListValue::new(0..100_000);
+    let mut t = Test::new(Long(list.clone()));
+    t.window.set_checks(false);
+    let count = t.elements().len();
+    assert!(count < 60, "{count} elements");
+    assert!(t.screen.text().starts_with("0 end 1 end 2 end 3 end 4 end"));
+    t.window.pointer_moved([5., 5.]);
+    // Within the created rows, scrolling writes one entry.
+    t.window.wheel([0., 20.]);
+    let frame = t.frame();
+    assert_eq!((frame.bindings, frame.instances), (0, 0));
+    assert!(t.screen.text().starts_with("1 end 2 end"));
+    t.window.wheel([0., 50_000. * 20.]);
+    let frame = t.frame();
+    assert!(frame.bindings < 20, "{frame:?}");
+    let text = t.screen.text();
+    assert!(text.starts_with("50001 end 50002 end"), "{text}");
+    t.window.wheel([0., 1e9]);
+    assert!(t.text().ends_with("99999 end"));
+    list.push(100_000);
+    list.remove(0);
+    t.window.wheel([0., 1e9]);
+    assert!(t.text().ends_with("99999 end 100000 end"));
+    list.replace([7], |n| *n);
+    assert_eq!(t.text(), "7 end");
+    assert!(t.elements().len() < 60);
+}
+#[test]
+fn scrolling_writes_rows_that_come_near() {
+    struct Rows(ListValue<u32>);
+    impl View for Rows {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.scroll().height(100.).fill_width().show(|ui| {
+                ui.each(&self.0, |ui| {
+                    ui.text(|_, n, out| write!(out, "{}", **n));
+                });
+            });
+            ui.label("after");
+        }
+    }
+    let mut t = Test::new(Rows(ListValue::new(0..1000)));
+    t.window.pointer_moved([5., 5.]);
+    let first = t.window.scene().instances;
+    assert!(
+        first < 100,
+        "rows out of view are not in the scene: {first}"
+    );
+    assert_eq!(t.screen.text(), "0 1 2 3 4 after");
+    t.window.wheel([0., 60.]);
+    assert_eq!(t.frame().instances, 0);
+    assert_eq!(t.screen.text(), "3 4 5 6 7 after");
+    let mut most = 0;
+    for step in 0..60 {
+        let by = if step < 40 { 70. } else { -130. };
+        t.window.wheel([0., by]);
+        let frame = t.frame();
+        most = most.max(frame.draws);
+        let at = t.window.tree.extra(t.kind(Kind::Scroll)).unwrap().scroll[1];
+        let rows = (at / 20.) as u32..((at + 100.) / 20.).ceil() as u32;
+        let rows: String = rows.map(|n| format!("{n} ")).collect();
+        assert_eq!(t.screen.text(), format!("{rows}after"), "step {step}");
+    }
+    assert!(most <= 24);
+}
+#[test]
+fn a_list_with_a_row_twice_is_an_error() {
+    logged();
+    let list = ListValue::new([1, 2]);
+    let twice = derive_list(&list, |rows| rows.push(rows[0].clone()));
+    struct Twice(crate::DerivedList<i32>);
+    impl View for Twice {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.each(&self.0, |ui| {
+                ui.label("x");
+            });
+        }
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Test::new(Twice(twice));
+    }));
+    assert!(result.is_err());
+}

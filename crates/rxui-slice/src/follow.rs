@@ -1,0 +1,511 @@
+//! Which bindings and parts follow which values.
+//!
+//! While a binding runs, each value that it reads notes it as a [`Follower`]. A change of the
+//! value puts its followers into the queue of their window. A follower whose birth number does
+//! not match any more belongs to something that is gone, and is ignored.
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    rc::{Rc, Weak},
+};
+
+/// Names a binding, a part or a derived value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Follower {
+    /// Index of the element, or of the derived value.
+    pub element: u32,
+    /// Number of the binding, or [`SCOPE`] or [`SELECTION`].
+    pub binding: u16,
+    /// Number of the window, or [`DERIVED`].
+    pub window: u16,
+    /// A number that is used once per thread. Zero means nobody.
+    pub birth: u32,
+}
+impl Follower {
+    pub const NOBODY: Self = Self {
+        element: 0,
+        binding: 0,
+        window: 0,
+        birth: 0,
+    };
+}
+/// The binding number of a part, a condition or a list.
+pub(crate) const SCOPE: u16 = u16::MAX;
+/// The binding number of a list whose rows read the selection.
+pub(crate) const SELECTION: u16 = u16::MAX - 1;
+/// The window number of derived values.
+const DERIVED: u16 = 0;
+
+/// What is running now, for reads of values.
+struct Current {
+    active: Cell<bool>,
+    register: Cell<bool>,
+    /// The binding has not registered anywhere yet, so a duplicate can only be the last one.
+    fresh: Cell<bool>,
+    me: Cell<Follower>,
+    /// The list of the running row, or nobody.
+    list: Cell<Follower>,
+    read_selection: Cell<bool>,
+    signature: Cell<u32>,
+    level: Cell<u32>,
+}
+
+thread_local! {
+    static CURRENT: Current = const { Current {
+        active: Cell::new(false), register: Cell::new(false), fresh: Cell::new(false),
+        me: Cell::new(Follower::NOBODY), list: Cell::new(Follower::NOBODY),
+        read_selection: Cell::new(false), signature: Cell::new(0), level: Cell::new(0),
+    } };
+    static QUEUES: RefCell<Vec<Option<Vec<Follower>>>> = const { RefCell::new(Vec::new()) };
+    static NEXT_ID: Cell<u32> = const { Cell::new(1) };
+    static NEXT_BIRTH: Cell<u32> = const { Cell::new(1) };
+    /// Increases when a queue is taken. A value that changed twice in between queues once.
+    static EPOCH: Cell<u32> = const { Cell::new(1) };
+    static VALUES_SET: Cell<u32> = const { Cell::new(0) };
+    /// Increases with each change of state, for the check in debug builds.
+    static TOUCHED: Cell<u32> = const { Cell::new(0) };
+    static SWEEPS: RefCell<Vec<Rc<dyn Followed>>> = const { RefCell::new(Vec::new()) };
+    static DERIVES: RefCell<Vec<DeriveEntry>> = const { RefCell::new(Vec::new()) };
+    static FREE_DERIVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    static DERIVING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn next(cell: &'static std::thread::LocalKey<Cell<u32>>) -> u32 {
+    let n = cell.get();
+    // Zero is reserved, and numbers may repeat only after 4 billion of them.
+    cell.set(n.checked_add(1).unwrap_or(1));
+    n
+}
+pub(crate) fn new_birth() -> u32 {
+    next(&NEXT_BIRTH)
+}
+pub(crate) fn new_id() -> u32 {
+    next(&NEXT_ID)
+}
+pub(crate) fn touch() {
+    TOUCHED.set(TOUCHED.get().wrapping_add(1));
+}
+#[cfg(debug_assertions)]
+pub(crate) fn touched() -> u32 {
+    TOUCHED.get()
+}
+pub(crate) fn take_values_set() -> u32 {
+    VALUES_SET.replace(0)
+}
+
+/// What a run read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reads {
+    /// Changes if the run read other values, or in another order. Never zero.
+    pub signature: u32,
+    pub selection: bool,
+    level: u32,
+}
+/// How a run treats the values that it reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Track {
+    /// Reads are not noted anywhere.
+    Off,
+    /// Only the signature is computed.
+    Signature,
+    /// Registers a follower that has never been registered before.
+    Fresh,
+    /// Registers a follower that may be registered already.
+    Again,
+}
+
+/// Runs `f` as the binding `me`. The former state comes back even if `f` panics.
+pub(crate) fn run<R>(
+    me: Follower,
+    list: Follower,
+    track: Track,
+    f: impl FnOnce() -> R,
+) -> (R, Reads) {
+    struct Restore([bool; 4], Follower, Follower, u32, u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT.with(|c| {
+                c.active.set(self.0[0]);
+                c.register.set(self.0[1]);
+                c.fresh.set(self.0[2]);
+                c.read_selection.set(self.0[3]);
+                c.me.set(self.1);
+                c.list.set(self.2);
+                c.signature.set(self.3);
+                c.level.set(self.4);
+            });
+        }
+    }
+    let restore = CURRENT.with(|c| {
+        Restore(
+            [
+                c.active.replace(!matches!(track, Track::Off)),
+                c.register
+                    .replace(matches!(track, Track::Fresh | Track::Again)),
+                c.fresh.replace(matches!(track, Track::Fresh)),
+                c.read_selection.replace(false),
+            ],
+            c.me.replace(me),
+            c.list.replace(list),
+            c.signature.replace(1),
+            c.level.replace(0),
+        )
+    });
+    let result = f();
+    let reads = CURRENT.with(|c| Reads {
+        signature: c.signature.get().max(1),
+        selection: c.read_selection.get(),
+        level: c.level.get(),
+    });
+    drop(restore);
+    (result, reads)
+}
+/// Whether a binding or a part runs now.
+pub(crate) fn is_running() -> bool {
+    CURRENT.with(|c| c.active.get())
+}
+
+/// Something with followers.
+pub(crate) trait Followed {
+    fn follow(&self) -> &Follow;
+}
+
+#[derive(Default)]
+struct Rest {
+    followers: Vec<Follower>,
+    /// Followers that are gone are dropped when the list is this long.
+    sweep_at: usize,
+    /// Keeps the function of a derived value.
+    owner: Option<Rc<dyn Any>>,
+}
+
+/// The followers of a value, a list or an entity.
+pub(crate) struct Follow {
+    pub id: u32,
+    queued: Cell<u32>,
+    first: Cell<Follower>,
+    rest: Cell<Option<Box<Rest>>>,
+}
+impl Follow {
+    pub fn new() -> Self {
+        Self {
+            id: new_id(),
+            queued: Cell::new(0),
+            first: Cell::new(Follower::NOBODY),
+            rest: Cell::new(None),
+        }
+    }
+    pub fn set_owner(&self, owner: Rc<dyn Any>) {
+        let mut rest = self.rest.take().unwrap_or_default();
+        rest.owner = Some(owner);
+        self.rest.set(Some(rest));
+    }
+    /// Notes the running binding. Returns true if the list should be swept.
+    #[inline]
+    #[must_use]
+    pub fn read(&self) -> bool {
+        CURRENT.with(|c| {
+            c.active.get() && {
+                c.signature
+                    .set((c.signature.get().rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1));
+                c.register.get() && self.add(c.me.get(), c.fresh.get())
+            }
+        })
+    }
+    /// Notes that the running row reads a selection. Only its list follows then.
+    #[must_use]
+    pub fn read_selection(&self) -> bool {
+        let list = CURRENT.with(|c| {
+            if !c.active.get() || c.list.get() == Follower::NOBODY {
+                return None;
+            }
+            c.read_selection.set(true);
+            c.signature
+                .set((c.signature.get().rotate_left(5) ^ self.id).wrapping_mul(0x9e37_79b1));
+            Some((c.list.get(), c.register.get()))
+        });
+        match list {
+            Some((list, register)) => register && self.add(list, false),
+            None => self.read(),
+        }
+    }
+    fn add(&self, me: Follower, fresh: bool) -> bool {
+        let first = self.first.get();
+        if first == me {
+            return false;
+        }
+        // A value that changed before in this epoch has to queue the new follower too.
+        self.queued.set(0);
+        if first == Follower::NOBODY {
+            self.first.set(me);
+            return false;
+        }
+        let mut rest = self.rest.take().unwrap_or_default();
+        let known = match fresh {
+            true => rest.followers.last() == Some(&me),
+            false => rest.followers.contains(&me),
+        };
+        if !known {
+            rest.followers.push(me);
+        }
+        let sweep = rest.followers.len() >= rest.sweep_at.max(8);
+        if sweep {
+            rest.sweep_at = rest.followers.len() * 2;
+        }
+        self.rest.set(Some(rest));
+        sweep
+    }
+    /// Queues all followers, once per epoch.
+    pub fn changed(&self) {
+        touch();
+        let epoch = EPOCH.get();
+        if self.queued.replace(epoch) == epoch || self.first.get() == Follower::NOBODY {
+            return;
+        }
+        let rest = self.rest.take();
+        QUEUES.with_borrow_mut(|queues| {
+            let more = rest.iter().flat_map(|r| r.followers.iter().copied());
+            for f in std::iter::once(self.first.get()).chain(more) {
+                if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
+                    queue.push(f);
+                }
+            }
+        });
+        self.rest.set(rest);
+    }
+    fn retain(&self, live: impl Fn(Follower) -> bool) {
+        if self.first.get() != Follower::NOBODY && !live(self.first.get()) {
+            self.first.set(Follower::NOBODY);
+        }
+        if let Some(mut rest) = self.rest.take() {
+            rest.followers.retain(|f| live(*f));
+            if self.first.get() == Follower::NOBODY
+                && let Some(f) = rest.followers.pop()
+            {
+                self.first.set(f);
+            }
+            rest.sweep_at = rest.followers.len() * 2;
+            rest.followers.shrink_to(rest.sweep_at);
+            if rest.owner.is_some() || !rest.followers.is_empty() {
+                self.rest.set(Some(rest));
+            }
+        }
+    }
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        let rest = self.rest.take();
+        let n = rest.as_ref().map_or(0, |r| r.followers.len());
+        self.rest.set(rest);
+        n + (self.first.get() != Follower::NOBODY) as usize
+    }
+}
+/// Counts a value that was set, and reports one that a binding set.
+pub(crate) fn count_set() {
+    VALUES_SET.set(VALUES_SET.get() + 1);
+    if cfg!(debug_assertions) && is_running() {
+        log::warn!("a binding or a part set a value; it shows only in the next frame");
+    }
+}
+/// Asks the next frame to drop followers that are gone.
+#[cold]
+pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
+    SWEEPS.with_borrow_mut(|s| s.push(value));
+}
+/// Drops followers that are gone, where a value asked for it.
+pub(crate) fn sweep(window: u16, live: impl Fn(Follower) -> bool) {
+    let sweeps = SWEEPS.take();
+    for value in &sweeps {
+        value.follow().retain(|f| {
+            if f.window == window {
+                live(f)
+            } else if f.window == DERIVED {
+                derive_is_live(f)
+            } else {
+                QUEUES.with_borrow(|q| q.get(f.window as usize).is_some_and(Option::is_some))
+            }
+        });
+    }
+}
+
+/// Reserves a queue and returns the number of the window.
+pub(crate) fn open_queue() -> u16 {
+    QUEUES.with_borrow_mut(|queues| {
+        if queues.is_empty() {
+            queues.push(Some(Vec::new()));
+        }
+        let free = queues.iter().position(Option::is_none);
+        let at = free.unwrap_or_else(|| {
+            queues.push(None);
+            queues.len() - 1
+        });
+        queues[at] = Some(Vec::new());
+        u16::try_from(at).expect("fewer than 65,536 windows are open")
+    })
+}
+pub(crate) fn close_queue(window: u16) {
+    QUEUES.with_borrow_mut(|q| q[window as usize] = None);
+}
+pub(crate) fn is_queued(window: u16) -> bool {
+    QUEUES.with_borrow(|q| {
+        let filled = |i: u16| {
+            q.get(i as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|q| !q.is_empty())
+        };
+        filled(window) || filled(DERIVED)
+    })
+}
+/// Moves the queue of a window into `out`, sorted and without duplicates.
+pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
+    out.clear();
+    QUEUES.with_borrow_mut(|q| {
+        if let Some(Some(queue)) = q.get_mut(window as usize) {
+            std::mem::swap(queue, out);
+        }
+    });
+    EPOCH.set(EPOCH.get().wrapping_add(1).max(1));
+    out.sort_unstable();
+    out.dedup();
+}
+
+/// The function of a derived value.
+pub(crate) trait Derive {
+    fn run(&self);
+}
+/// Lets the table find a function, which lives as long as `follow`.
+pub(crate) fn attach_derive(follow: &Follow, slot: &DeriveSlot, node: Rc<dyn Derive>) {
+    DERIVES.with_borrow_mut(|d| d[slot.0 as usize].node = Some(Rc::downgrade(&node)));
+    follow.set_owner(Rc::new(node));
+}
+struct DeriveEntry {
+    birth: u32,
+    level: u32,
+    signature: u32,
+    node: Option<Weak<dyn Derive>>,
+}
+/// The place of a derived value in the table. Dropping it frees the place.
+pub(crate) struct DeriveSlot(u32);
+impl Drop for DeriveSlot {
+    fn drop(&mut self) {
+        // The table is gone while the thread ends.
+        let _ = DERIVES.try_with(|d| {
+            let entry = &mut d.borrow_mut()[self.0 as usize];
+            entry.node = None;
+            entry.birth = 0;
+        });
+        let _ = FREE_DERIVES.try_with(|f| f.borrow_mut().push(self.0));
+    }
+}
+impl DeriveSlot {
+    pub fn new() -> Self {
+        DERIVES.with_borrow_mut(|d| {
+            let entry = DeriveEntry {
+                birth: new_birth(),
+                level: 0,
+                signature: 0,
+                node: None,
+            };
+            match FREE_DERIVES.with_borrow_mut(Vec::pop) {
+                Some(at) => {
+                    d[at as usize] = entry;
+                    Self(at)
+                }
+                None => {
+                    d.push(entry);
+                    Self(d.len() as u32 - 1)
+                }
+            }
+        })
+    }
+    /// Brings derived values up to date and notes that the running one depends on this one.
+    pub fn read(&self) {
+        run_derives();
+        let level = DERIVES.with_borrow(|d| d[self.0 as usize].level);
+        CURRENT.with(|c| c.level.set(c.level.get().max(level + 1)));
+    }
+    /// Runs the function of this derived value and notes what it reads.
+    pub fn track<R>(&self, mut f: impl FnMut() -> R) -> R {
+        let at = self.0 as usize;
+        let (birth, known) = DERIVES.with_borrow(|d| (d[at].birth, d[at].signature));
+        let me = |birth| Follower {
+            element: self.0,
+            binding: 0,
+            window: DERIVED,
+            birth,
+        };
+        let first = match known {
+            0 => Track::Fresh,
+            _ => Track::Signature,
+        };
+        let (mut result, mut reads) = run(me(birth), Follower::NOBODY, first, &mut f);
+        if known != 0 && reads.signature != known {
+            // The old followers die with the old birth number.
+            let birth = new_birth();
+            DERIVES.with_borrow_mut(|d| d[at].birth = birth);
+            (result, reads) = run(me(birth), Follower::NOBODY, Track::Fresh, &mut f);
+        }
+        DERIVES.with_borrow_mut(|d| {
+            d[at].signature = reads.signature;
+            d[at].level = reads.level;
+        });
+        result
+    }
+}
+fn derive_is_live(f: Follower) -> bool {
+    DERIVES.with_borrow(|d| {
+        d.get(f.element as usize)
+            .is_some_and(|e| e.birth == f.birth)
+    })
+}
+/// Runs derived values whose sources changed, those that others depend on first.
+pub(crate) fn run_derives() {
+    let waiting = QUEUES.with_borrow(|q| {
+        q.first()
+            .and_then(Option::as_ref)
+            .is_some_and(|q| !q.is_empty())
+    });
+    if !waiting || DERIVING.replace(true) {
+        return;
+    }
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            DERIVING.set(false);
+        }
+    }
+    let _done = Done;
+    let mut queue = Vec::new();
+    let mut order = BTreeSet::new();
+    loop {
+        take_queue(DERIVED, &mut queue);
+        DERIVES.with_borrow(|d| {
+            for f in &queue {
+                let entry = &d[f.element as usize];
+                if entry.birth == f.birth {
+                    order.insert((entry.level, f.element, f.birth));
+                }
+            }
+        });
+        let Some((_, at, birth)) = order.pop_first() else {
+            return;
+        };
+        let node = DERIVES.with_borrow(|d| {
+            let entry = &d[at as usize];
+            let live = entry.birth == birth;
+            live.then(|| entry.node.as_ref().and_then(Weak::upgrade))
+                .flatten()
+        });
+        if let Some(node) = node {
+            node.run();
+        }
+    }
+}
+/// Makes sure that the queue of derived values exists before the first window opens.
+pub(crate) fn prepare_derives() {
+    QUEUES.with_borrow_mut(|q| {
+        if q.is_empty() {
+            q.push(Some(Vec::new()));
+        }
+    });
+}

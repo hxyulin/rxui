@@ -1,0 +1,173 @@
+//! Debug builds run everything again after a change, and warn if the result differs from the
+//! screen. This finds plain fields that nothing follows.
+#![cfg(debug_assertions)]
+use crate::{
+    each::Each,
+    follow::{self, Follower, Track, touched},
+    record::{Bound, Content, NO_PARENT, Node, Setting, Site},
+    tree::{NONE, What},
+    window::Window,
+    words::Out,
+};
+use std::{
+    collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
+pub(crate) struct Checks {
+    on: bool,
+    /// The state of [`touched`] at the last check.
+    at: u32,
+    reported: HashSet<Site>,
+}
+impl Default for Checks {
+    fn default() -> Self {
+        Self {
+            on: true,
+            at: 0,
+            reported: HashSet::new(),
+        }
+    }
+}
+const PLAIN: &str = "a plain field changed, but nothing follows it here. Make it a `Value`, or \
+                     read it in `ui.part`";
+const FORGOTTEN: &str =
+    "a part would give another result now. Call `cx.notify()` after changing a plain field";
+
+fn quietly<R>(f: impl FnOnce() -> R) -> Option<R> {
+    // The real run has reported a panic already.
+    let run = || follow::run(Follower::NOBODY, Follower::NOBODY, Track::Off, f).0;
+    catch_unwind(AssertUnwindSafe(run)).ok()
+}
+
+impl Window {
+    /// Turns the check of debug builds on or off. It costs as much as building everything.
+    pub fn set_checks(&mut self, on: bool) {
+        self.checks.on = on;
+    }
+    pub(crate) fn check(&mut self) {
+        let now = touched();
+        // What waits for the next frame differs for a good reason.
+        if !self.checks.on || self.checks.at == now || follow::is_queued(self.id) {
+            return;
+        }
+        self.checks.at = now;
+        let mut found = Vec::new();
+        for e in 0..self.tree.heads.len() as u32 {
+            if self.tree.heads[e as usize].birth == 0 {
+                continue;
+            }
+            let Some(extra) = self.tree.extra(e) else {
+                continue;
+            };
+            for bind in &extra.binds {
+                let mut out = Out::default();
+                let setting = quietly(|| (bind.run)(&mut out));
+                if setting.is_some_and(|s| !self.shows(e, s, &out)) {
+                    found.push((bind.site, PLAIN));
+                }
+            }
+            let Some(scope) = &extra.scope else {
+                continue;
+            };
+            let mut rec = self.recorder(scope.states.clone());
+            let message = match &scope.what {
+                What::Build(_) => PLAIN,
+                _ => FORGOTTEN,
+            };
+            let size = self.tree.geometry[e as usize].size;
+            let done = quietly(|| match &scope.what {
+                What::Build(fill) | What::Part(fill) => fill(&mut rec),
+                What::Sized(fill) => fill(&mut rec, size),
+                What::Each(_) => {}
+            });
+            if let What::Each(each) = &scope.what {
+                self.check_rows(each, &mut found);
+            } else if done.is_some()
+                && let Some(site) = self.difference(e, &rec.nodes, scope.site)
+            {
+                found.push((site, message));
+            }
+        }
+        for (site, message) in found {
+            if self.checks.reported.insert(site) {
+                log::warn!("{site}: {message}");
+            }
+        }
+    }
+    /// Whether an element has a property already.
+    fn shows(&self, e: u32, setting: Setting, out: &Out) -> bool {
+        if let Setting::Text = setting {
+            return self.tree.texts[e as usize].as_str() == out.as_str();
+        }
+        let now = self.tree.style(e);
+        let mut style = *now;
+        setting.apply(&mut style);
+        style == *now
+    }
+    fn check_rows(&self, each: &Each, found: &mut Vec<(Site, &'static str)>) {
+        for &record in &each.order {
+            let base = each.records[record as usize].base;
+            for (n, bind) in each.binds.iter().enumerate() {
+                let mut out = Out::default();
+                let setting = quietly(|| each.rows.run(n as u16, record, &mut out));
+                if setting.is_some_and(|s| !self.shows(base + bind.part, s, &out)) {
+                    found.push((bind.site, PLAIN));
+                }
+            }
+        }
+    }
+    /// Finds the first place where recorded content and the elements differ.
+    fn difference(&self, parent: u32, nodes: &[Node], site: Site) -> Option<Site> {
+        // The element of each node, and its next child.
+        let mut places = vec![(parent, self.tree.links[parent as usize].first)];
+        for node in nodes {
+            let at = match node.parent {
+                NO_PARENT => 0,
+                parent => parent as usize + 1,
+            };
+            let e = places[at].1;
+            if e == NONE || self.tree.heads[e as usize].kind != node.kind {
+                return Some(node.site);
+            }
+            let (mut style, mut text) = (node.style, node.text.as_str().to_owned());
+            for (bound, _) in &node.binds {
+                let mut out = Out::default();
+                if let Bound::View(run) = bound {
+                    match quietly(|| run(&mut out))? {
+                        Setting::Text => text = out.as_str().to_owned(),
+                        setting => setting.apply(&mut style),
+                    }
+                }
+            }
+            let extra = self.tree.extra(e);
+            let same_rows = match (&node.content, self.tree.each(e)) {
+                (Some(Content::Each(new, _)), Some(each)) => same_template(new, &each.nodes),
+                _ => true,
+            };
+            if style != *self.tree.style(e)
+                || text != self.tree.texts[e as usize].as_str()
+                || extra.and_then(|x| x.key) != node.key
+                || !same_rows
+            {
+                return Some(node.site);
+            }
+            places[at].1 = self.tree.links[e as usize].next;
+            let inside = match node.content {
+                Some(_) => NONE,
+                None => self.tree.links[e as usize].first,
+            };
+            places.push((e, inside));
+        }
+        places.iter().any(|p| p.1 != NONE).then_some(site)
+    }
+}
+fn same_template(a: &[Node], b: &[Node]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.kind == b.kind
+                && a.parent == b.parent
+                && a.style == b.style
+                && a.text.as_str() == b.text.as_str()
+        })
+}

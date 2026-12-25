@@ -1,0 +1,617 @@
+//! Elements in dense arrays. What layout and painting read often is in arrays of its own.
+use crate::{
+    each::Each,
+    follow::{Follower, new_birth},
+    paint::Scene,
+    record::{Listener, Run, Site, State},
+    scene::Paint,
+    style::{Length, Style, Styles},
+    words::Words,
+};
+
+pub(crate) const NONE: u32 = u32::MAX;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub(crate) enum Kind {
+    Row,
+    Column,
+    Stack,
+    Label,
+    Button,
+    Spacer,
+    Scroll,
+    /// A canvas that is scaled.
+    Fit,
+    /// Its size decides the content.
+    Sized,
+    /// Rows in and near the visible area.
+    List,
+    /// The children count as children of its parent.
+    Group,
+}
+impl Kind {
+    pub fn style(self) -> Style {
+        let mut style = Style::DEFAULT;
+        let fill = [Length::new(Length::FILL, 1.); 2];
+        match self {
+            Self::Button => {
+                style.layout.padding = [12., 4., 12., 4.];
+                style.look.radius = 6.;
+                style.look.background = Paint::rgba(62, 62, 68, 255);
+                style.look.hover_background = Paint::rgba(76, 76, 84, 255);
+                style.look.pressed_background = Paint::rgba(48, 48, 54, 255);
+            }
+            // A spacer only takes room along its row or column.
+            Self::Spacer | Self::Fit | Self::Sized | Self::List => style.layout.size = fill,
+            _ => {}
+        }
+        style
+    }
+    /// Whether the children are in a space of their own.
+    pub fn has_space(self) -> bool {
+        matches!(self, Self::Scroll | Self::Fit | Self::List)
+    }
+    pub fn scrolls(self) -> bool {
+        matches!(self, Self::Scroll | Self::List)
+    }
+}
+
+/// Flags of an element.
+pub(crate) mod flag {
+    /// The content or a size changed since the last layout.
+    pub const LAYOUT: u16 = 1;
+    /// A parent asked for the natural size, so a change in here can matter to it.
+    pub const NATURAL: u16 = 1 << 1;
+    /// The size does not depend on the text.
+    pub const STEADY: u16 = 1 << 2;
+    /// Something inside is outside of the element.
+    pub const OVERFLOW: u16 = 1 << 3;
+    /// In the paint queue because the element looks different.
+    pub const PAINT: u16 = 1 << 4;
+    /// In the paint queue because the element and its content have another place.
+    pub const MOVED: u16 = 1 << 5;
+    /// Not in the scene yet.
+    pub const FRESH: u16 = 1 << 6;
+    /// In the scene, with a range if it draws something.
+    pub const WRITTEN: u16 = 1 << 7;
+    pub const HOVER: u16 = 1 << 8;
+    pub const PRESSED: u16 = 1 << 9;
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Link {
+    pub parent: u32,
+    pub first: u32,
+    pub last: u32,
+    pub previous: u32,
+    pub next: u32,
+}
+const UNLINKED: Link = Link {
+    parent: NONE,
+    first: NONE,
+    last: NONE,
+    previous: NONE,
+    next: NONE,
+};
+#[derive(Clone, Copy)]
+pub(crate) struct Head {
+    /// Zero for an unused place.
+    pub birth: u32,
+    pub style: u32,
+    /// Index of the [`Extra`], or [`ROW`] and the record of a row, or [`NONE`].
+    pub extra: u32,
+    pub flags: u16,
+    pub kind: Kind,
+}
+/// Marks [`Head::extra`] of the first level of elements of a row.
+const ROW: u32 = 1 << 31;
+#[derive(Clone, Copy)]
+pub(crate) struct Geometry {
+    /// Left and top within the parent.
+    pub place: [f32; 2],
+    pub size: [f32; 2],
+    /// The limit that gave this size. NaN before the first layout.
+    pub limit: [f32; 2],
+}
+/// The part of the scene of an element. It counts only with [`flag::WRITTEN`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Room {
+    pub at: u32,
+    pub len: u32,
+    pub capacity: u32,
+}
+
+pub(crate) struct ViewBind {
+    pub run: Run,
+    pub birth: u32,
+    pub signature: u32,
+    pub site: Site,
+}
+pub(crate) enum What {
+    Build(crate::record::Fill),
+    Part(crate::record::Fill),
+    Sized(crate::record::SizedFill),
+    Each(Box<Each>),
+}
+/// Content of an element that runs again.
+pub(crate) struct Scope {
+    pub birth: u32,
+    pub what: What,
+    pub states: Vec<State>,
+    pub variant: u64,
+    #[cfg_attr(
+        not(debug_assertions),
+        expect(dead_code, reason = "only the check in debug builds reads it")
+    )]
+    pub site: Site,
+}
+/// What only some elements have.
+pub(crate) struct Extra {
+    pub key: Option<u64>,
+    pub binds: Vec<ViewBind>,
+    pub listeners: Vec<Listener>,
+    pub scope: Option<Box<Scope>>,
+    /// The record, for the first level of elements of a row.
+    pub record: u32,
+    /// Space of the element and its content, or [`NONE`].
+    pub group_space: u32,
+    /// Space of the content, or [`NONE`].
+    pub content_space: u32,
+    pub scroll: [f32; 2],
+    pub content_size: [f32; 2],
+    /// First shown row and number of all rows of a virtual list.
+    pub rows: [u32; 2],
+}
+impl Extra {
+    const EMPTY: Self = Self {
+        key: None,
+        binds: Vec::new(),
+        listeners: Vec::new(),
+        scope: None,
+        record: NONE,
+        group_space: NONE,
+        content_space: NONE,
+        scroll: [0.; 2],
+        content_size: [0.; 2],
+        rows: [0; 2],
+    };
+}
+
+pub(crate) struct Tree {
+    pub links: Vec<Link>,
+    pub heads: Vec<Head>,
+    pub geometry: Vec<Geometry>,
+    pub rooms: Vec<Room>,
+    pub texts: Vec<Words>,
+    free: Vec<u32>,
+    extras: Vec<Extra>,
+    free_extras: Vec<u32>,
+    pub styles: Styles,
+    /// Elements to lay out, by depth.
+    pub layout_queue: Vec<Vec<u32>>,
+    pub probing: bool,
+    /// Elements whose size decides their content and has changed.
+    pub resized: Vec<u32>,
+    pub scene: Scene,
+    pub laid_out: u32,
+    pub shaped: u32,
+}
+/// The element that contains everything.
+pub(crate) const ROOT: u32 = 0;
+impl Tree {
+    pub fn new() -> Self {
+        let mut tree = Self {
+            links: Vec::new(),
+            heads: Vec::new(),
+            geometry: Vec::new(),
+            rooms: Vec::new(),
+            texts: Vec::new(),
+            free: Vec::new(),
+            extras: Vec::new(),
+            free_extras: Vec::new(),
+            styles: Styles::default(),
+            layout_queue: Vec::new(),
+            probing: false,
+            resized: Vec::new(),
+            scene: Scene::default(),
+            laid_out: 0,
+            shaped: 0,
+        };
+        let mut style = Style::DEFAULT;
+        style.layout.size = [Length::new(Length::FILL, 1.); 2];
+        let style = tree.styles.add(&style);
+        tree.create(Kind::Column, style, Words::EMPTY);
+        tree
+    }
+
+    /// Makes an element that is not linked yet. It owns one use of the style.
+    pub fn create(&mut self, kind: Kind, style: u32, text: Words) -> u32 {
+        let e = self.create_place();
+        self.fill(e, kind, style, text);
+        e
+    }
+    /// Finds a place for [`Self::fill`].
+    pub fn create_place(&mut self) -> u32 {
+        match self.free.pop() {
+            Some(e) => e,
+            None => self.reserve(1),
+        }
+    }
+    /// Makes room for elements that follow each other and returns the first.
+    pub fn reserve(&mut self, count: usize) -> u32 {
+        let at = self.heads.len();
+        let end = at + count;
+        assert!(end < ROW as usize, "there are too many elements");
+        self.links.resize(end, UNLINKED);
+        self.heads.resize(end, UNUSED);
+        self.geometry.resize(end, NO_GEOMETRY);
+        self.rooms.resize(end, Room::default());
+        self.texts.resize(end, Words::EMPTY);
+        at as u32
+    }
+    /// Prepares the arrays for exactly this many more elements, if they would grow.
+    pub fn expect(&mut self, count: usize) {
+        self.links.reserve_exact(count);
+        self.heads.reserve_exact(count);
+        self.geometry.reserve_exact(count);
+        self.rooms.reserve_exact(count);
+        self.texts.reserve_exact(count);
+    }
+    /// Starts the life of an element in a place that is reserved or cleared.
+    pub fn fill(&mut self, e: u32, kind: Kind, style: u32, text: Words) {
+        let i = e as usize;
+        self.links[i] = UNLINKED;
+        self.heads[i] = Head {
+            birth: new_birth(),
+            style,
+            extra: NONE,
+            flags: flag::FRESH,
+            kind,
+        };
+        self.geometry[i] = NO_GEOMETRY;
+        self.texts[i] = text;
+        let look = &self.styles.get(style).look;
+        if kind.has_space() || look.grouped != 0 || look.clip != 0 {
+            self.update_spaces_of(e);
+        }
+    }
+    /// Links an element before `next`, or as the last child.
+    pub fn link(&mut self, e: u32, parent: u32, next: u32) {
+        let previous = match next {
+            NONE => std::mem::replace(&mut self.links[parent as usize].last, e),
+            _ => std::mem::replace(&mut self.links[next as usize].previous, e),
+        };
+        match previous {
+            NONE => self.links[parent as usize].first = e,
+            _ => self.links[previous as usize].next = e,
+        }
+        let link = &mut self.links[e as usize];
+        (link.parent, link.previous, link.next) = (parent, previous, next);
+    }
+    pub fn unlink(&mut self, e: u32) {
+        let Link {
+            parent,
+            previous,
+            next,
+            ..
+        } = self.links[e as usize];
+        match previous {
+            NONE => self.links[parent as usize].first = next,
+            _ => self.links[previous as usize].next = next,
+        }
+        match next {
+            NONE => self.links[parent as usize].last = previous,
+            _ => self.links[next as usize].previous = previous,
+        }
+    }
+    /// Links a new element and queues it for the scene, unless its parent is new too.
+    pub fn enter(&mut self, e: u32, parent: u32, next: u32) {
+        self.link(e, parent, next);
+        if self.heads[parent as usize].flags & flag::FRESH == 0 {
+            self.scene.queue.push(e);
+        }
+    }
+    /// Moves an element to another place among its siblings.
+    pub fn reorder(&mut self, e: u32, parent: u32, next: u32) {
+        self.unlink(e);
+        self.leave_scene(e);
+        self.heads[e as usize].flags |= flag::FRESH;
+        self.enter(e, parent, next);
+    }
+
+    /// Unlinks and frees an element with its content.
+    pub fn remove(&mut self, e: u32) {
+        self.unlink(e);
+        self.free_tree(e);
+    }
+    pub fn remove_children(&mut self, e: u32) {
+        while self.links[e as usize].first != NONE {
+            self.remove(self.links[e as usize].first);
+        }
+    }
+    fn free_tree(&mut self, e: u32) {
+        let mut child = self.links[e as usize].first;
+        while child != NONE {
+            let next = self.links[child as usize].next;
+            self.free_tree(child);
+            child = next;
+        }
+        self.clear(e);
+        self.free.push(e);
+    }
+    /// Ends the life of an element, but keeps its place reserved.
+    pub fn clear(&mut self, e: u32) {
+        let i = e as usize;
+        self.leave_room(e);
+        let head = std::mem::replace(&mut self.heads[i], UNUSED);
+        self.styles.release(head.style);
+        self.texts[i] = Words::EMPTY;
+        if head.extra & ROW == 0 {
+            let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
+            self.free_extras.push(head.extra);
+            self.scene.free_space(extra.group_space);
+            self.scene.free_space(extra.content_space);
+            if let Some(scope) = &extra.scope
+                && let What::Each(each) = &scope.what
+            {
+                self.drop_template(each);
+            }
+        }
+    }
+    /// Gives back what a list holds beside its rows.
+    pub fn drop_template(&mut self, each: &Each) {
+        for part in &each.parts {
+            self.styles.release(part.style);
+        }
+        // The places of removed rows are still reserved.
+        for &record in &each.free {
+            let base = each.records[record as usize].base;
+            self.free.extend(base..base + each.parts.len() as u32);
+        }
+    }
+    pub fn is_live(&self, e: u32, birth: u32) -> bool {
+        self.heads.get(e as usize).is_some_and(|h| h.birth == birth)
+    }
+
+    pub fn extra(&self, e: u32) -> Option<&Extra> {
+        // `NONE` and rows have the highest bit.
+        let at = self.heads[e as usize].extra;
+        (at & ROW == 0).then(|| &self.extras[at as usize])
+    }
+    pub fn extra_mut(&mut self, e: u32) -> Option<&mut Extra> {
+        let at = self.heads[e as usize].extra;
+        (at & ROW == 0).then(|| &mut self.extras[at as usize])
+    }
+    /// Returns the extra part, which is made if needed.
+    pub fn need_extra(&mut self, e: u32) -> &mut Extra {
+        let head = &mut self.heads[e as usize];
+        if head.extra & ROW != 0 {
+            let record = match head.extra {
+                NONE => NONE,
+                row => row & !ROW,
+            };
+            let at = self.free_extras.pop().unwrap_or_else(|| {
+                self.extras.push(Extra::EMPTY);
+                self.extras.len() as u32 - 1
+            });
+            head.extra = at;
+            self.extras[at as usize].record = record;
+        }
+        &mut self.extras[head.extra as usize]
+    }
+    pub fn set_record(&mut self, e: u32, record: u32) {
+        match self.extra_mut(e) {
+            Some(extra) => extra.record = record,
+            None => self.heads[e as usize].extra = ROW | record,
+        }
+    }
+    /// The record of the row whose first level contains this element.
+    pub fn record(&self, e: u32) -> Option<u32> {
+        let at = self.heads[e as usize].extra;
+        let record = match at {
+            NONE => NONE,
+            _ if at & ROW != 0 => at & !ROW,
+            _ => self.extras[at as usize].record,
+        };
+        (record != NONE).then_some(record)
+    }
+    pub fn each(&self, e: u32) -> Option<&Each> {
+        match &self.extra(e)?.scope.as_ref()?.what {
+            What::Each(each) => Some(each),
+            _ => None,
+        }
+    }
+    /// The list, the record and the number in the template of an element of a row.
+    pub fn row_of(&self, mut e: u32) -> Option<(u32, u32, u32)> {
+        let start = e;
+        loop {
+            if let Some(record) = self.record(e) {
+                let list = self.links[e as usize].parent;
+                let each = self.each(list)?;
+                let part = start.checked_sub(each.records[record as usize].base)?;
+                return ((part as usize) < each.parts.len()).then_some((list, record, part));
+            }
+            e = self.links[e as usize].parent;
+            if e == NONE {
+                return None;
+            }
+        }
+    }
+
+    pub fn style(&self, e: u32) -> &Style {
+        self.styles.get(self.heads[e as usize].style)
+    }
+    pub fn has(&self, e: u32, flags: u16) -> bool {
+        self.heads[e as usize].flags & flags != 0
+    }
+    /// The closest parent that has a place of its own.
+    pub fn parent(&self, e: u32) -> u32 {
+        let mut e = self.links[e as usize].parent;
+        while e != NONE && self.heads[e as usize].kind == Kind::Group {
+            e = self.links[e as usize].parent;
+        }
+        e
+    }
+    /// The first child, with groups replaced by their content.
+    pub fn first_child(&self, parent: u32) -> u32 {
+        self.enter_groups(self.links[parent as usize].first, parent)
+    }
+    pub fn next_child(&self, e: u32, parent: u32) -> u32 {
+        let next = self.links[e as usize].next;
+        if next == NONE && self.links[e as usize].parent == parent {
+            return NONE;
+        }
+        self.skip_ends(e, parent)
+    }
+    /// The next element after the content of `e`.
+    fn skip_ends(&self, mut e: u32, parent: u32) -> u32 {
+        loop {
+            let link = &self.links[e as usize];
+            if link.next != NONE {
+                return self.enter_groups(link.next, parent);
+            }
+            if link.parent == parent {
+                return NONE;
+            }
+            e = link.parent;
+        }
+    }
+    fn enter_groups(&self, mut e: u32, parent: u32) -> u32 {
+        while e != NONE && self.heads[e as usize].kind == Kind::Group {
+            match self.links[e as usize].first {
+                NONE => return self.skip_ends(e, parent),
+                first => e = first,
+            }
+        }
+        e
+    }
+    fn depth(&self, mut e: u32) -> usize {
+        let mut depth = 0;
+        while e != ROOT {
+            e = self.links[e as usize].parent;
+            depth += 1;
+        }
+        depth
+    }
+    pub fn depth_of(&self, e: u32) -> usize {
+        self.depth(e)
+    }
+
+    /// Lays out this element in the next pass. Its parent follows if the size changes.
+    pub fn mark_layout(&mut self, e: u32) {
+        let e = match self.heads[e as usize].kind {
+            Kind::Group => self.parent(e),
+            _ => e,
+        };
+        let head = &mut self.heads[e as usize];
+        if head.flags & flag::LAYOUT != 0 {
+            return;
+        }
+        head.flags |= flag::LAYOUT;
+        let depth = self.depth(e);
+        if self.layout_queue.len() <= depth {
+            self.layout_queue.resize_with(depth + 1, Vec::new);
+        }
+        self.layout_queue[depth].push(e);
+    }
+    /// Lays out this element and its parent, which reads its style.
+    fn mark_layout_with_parent(&mut self, e: u32) {
+        match self.parent(e) {
+            NONE => self.mark_layout(e),
+            parent => {
+                self.mark_layout(parent);
+                self.heads[e as usize].flags |= flag::LAYOUT;
+            }
+        }
+    }
+    pub fn mark_paint(&mut self, e: u32) {
+        let flags = &mut self.heads[e as usize].flags;
+        if *flags & flag::WRITTEN != 0 {
+            if *flags & (flag::PAINT | flag::MOVED) == 0 {
+                self.scene.queue.push(e);
+            }
+            *flags |= flag::PAINT;
+        }
+    }
+    pub fn mark_moved(&mut self, e: u32) {
+        let flags = &mut self.heads[e as usize].flags;
+        if *flags & flag::FRESH == 0 {
+            if *flags & (flag::PAINT | flag::MOVED) == 0 {
+                self.scene.queue.push(e);
+            }
+            *flags |= flag::MOVED;
+        }
+    }
+
+    pub fn set_text(&mut self, e: u32, text: &str) {
+        let old = &mut self.texts[e as usize];
+        if old.as_bytes() == text.as_bytes() {
+            return;
+        }
+        *old = Words::new(text);
+        self.mark_paint(e);
+        if self.has(e, flag::STEADY) {
+            return;
+        }
+        if self.geometry[e as usize].limit[0].is_nan() {
+            // A new element has no limit yet. Its parent will give it one.
+            self.mark_layout_with_parent(e);
+        } else {
+            self.mark_layout(e);
+        }
+    }
+    /// Gives an element another style, and marks what depends on the difference.
+    pub fn set_style(&mut self, e: u32, style: &Style) {
+        let new = self.styles.add(style);
+        let old = std::mem::replace(&mut self.heads[e as usize].style, new);
+        if new == old {
+            self.styles.release(new);
+            return;
+        }
+        let before = *self.styles.get(old);
+        self.styles.release(old);
+        if before.layout != style.layout {
+            self.mark_layout_with_parent(e);
+            self.mark_paint(e);
+        }
+        if before.look != style.look {
+            let (a, b) = (&before.look, &style.look);
+            if a.grouped != b.grouped || a.clip != b.clip {
+                self.update_spaces_of(e);
+            } else if (a.opacity, a.translate) != (b.opacity, b.translate) {
+                self.scene.spaces_changed = true;
+                let same = crate::style::Look {
+                    opacity: a.opacity,
+                    translate: a.translate,
+                    ..*b
+                };
+                if same == *a {
+                    return;
+                }
+            }
+            self.mark_paint(e);
+        }
+    }
+}
+const UNUSED: Head = Head {
+    birth: 0,
+    style: 0,
+    extra: NONE,
+    flags: 0,
+    kind: Kind::Group,
+};
+const NO_GEOMETRY: Geometry = Geometry {
+    place: [0.; 2],
+    size: [0.; 2],
+    limit: [f32::NAN; 2],
+};
+/// The follower of the content of an element.
+pub(crate) fn scope_follower(window: u16, element: u32, birth: u32) -> Follower {
+    Follower {
+        element,
+        binding: crate::follow::SCOPE,
+        window,
+        birth,
+    }
+}

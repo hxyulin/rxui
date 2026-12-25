@@ -1,0 +1,523 @@
+use super::{Test, logged};
+use crate::{Cx, Entity, Handler, Ui, Value, Values, View, derive, scene::Paint};
+use std::{cell::Cell, fmt::Write, rc::Rc};
+
+struct Counter {
+    count: Value<i32>,
+    open: Value<bool>,
+    plain: i32,
+}
+impl Counter {
+    fn new() -> Self {
+        Self {
+            count: Value::new(1),
+            open: Value::new(false),
+            plain: 5,
+        }
+    }
+}
+impl View for Counter {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label("fixed");
+        ui.label(&self.count).width(80.);
+        ui.label(self.count.map(|c| c % 2 == 0));
+        ui.button("more")
+            .on_click(|this, _| this.count.update(|c| *c += 1));
+        ui.when(&self.open, |this, ui| {
+            ui.label("open");
+            ui.label(&this.count);
+        });
+        ui.part(|this, ui| {
+            if this.plain > 5 {
+                ui.label("large");
+            }
+            ui.label(format_args!("plain {}", this.plain));
+        });
+    }
+}
+
+#[test]
+fn a_value_updates_only_what_follows_it() {
+    let mut t = Test::new(Counter::new());
+    assert_eq!(t.screen.text(), "fixed 1 false more plain 5");
+    let quiet = t.frame();
+    assert_eq!(
+        (quiet.bindings, quiet.laid_out, quiet.texts, quiet.instances),
+        (0, 0, 0, 0)
+    );
+    let count = t.view.peek(|v| v.count.clone());
+    // Several changes before a frame run each binding once.
+    count.set(2);
+    count.set(4);
+    count.set(3);
+    let frame = t.frame();
+    assert_eq!((frame.values, frame.bindings, frame.parts), (3, 2, 0));
+    // `false` is the same text, and the other label has a fixed width.
+    assert_eq!((frame.laid_out, frame.texts), (0, 1));
+    assert_eq!(t.screen.text(), "fixed 3 false more plain 5");
+    count.set(3);
+    assert_eq!(t.frame().bindings, 0);
+    t.click("more");
+    assert_eq!(t.text(), "fixed 4 true more plain 5");
+}
+#[test]
+fn when_adds_and_removes_elements() {
+    let mut t = Test::new(Counter::new());
+    let (open, count) = t.view.peek(|v| (v.open.clone(), v.count.clone()));
+    open.set(true);
+    assert_eq!(t.text(), "fixed 1 false more open 1 plain 5");
+    t.compare_with_new("open");
+    open.set(false);
+    count.set(7);
+    // The binding inside is gone and does not run, although its value changed.
+    assert_eq!(t.frame().bindings, 2);
+    assert_eq!(t.screen.text(), "fixed 7 false more plain 5");
+    t.compare_with_new("closed");
+}
+#[test]
+fn a_part_runs_after_notify_and_keeps_elements() {
+    let mut t = Test::new(Counter::new());
+    let label = t.find("plain 5");
+    t.view.update(|v, cx| {
+        v.plain = 6;
+        cx.notify();
+        cx.notify();
+    });
+    let frame = t.frame();
+    assert_eq!((frame.parts, frame.bindings), (1, 0));
+    assert_eq!(t.screen.text(), "fixed 1 false more large plain 6");
+    // The label is found by its kind although one is before it now. It keeps its place in
+    // memory only if nothing of the same kind comes first, so a key is needed for state.
+    assert_ne!(t.find("plain 6"), label);
+    t.compare_with_new("after notify");
+}
+#[test]
+fn followers_end_with_their_element() {
+    let mut t = Test::new(Counter::new());
+    let (open, count) = t.view.peek(|v| (v.open.clone(), v.count.clone()));
+    for i in 0..200 {
+        open.set(i % 2 == 0);
+        t.frame();
+    }
+    assert!(count.followers() < 40, "{} followers", count.followers());
+    drop(t);
+    count.set(100);
+}
+
+#[test]
+fn a_view_in_two_placements_shares_values_but_not_state() {
+    struct Child {
+        text: Value<String>,
+    }
+    impl View for Child {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let opened = ui.state("opened", Counter::new);
+            ui.label(&self.text);
+            ui.control(&opened, |ui| {
+                ui.button(&ui.entity().peek(|c| c.count.clone()))
+                    .on_click(|this, _| this.count.update(|c| *c += 1));
+            });
+        }
+    }
+    struct Twice(Entity<Child>);
+    impl View for Twice {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.view(&self.0);
+            ui.view(&self.0);
+        }
+    }
+    let text = Value::new("a".to_owned());
+    let child = Entity::new(Child { text: text.clone() });
+    let mut t = Test::new(Twice(child.clone()));
+    let mut other = Test::of(&child, [200., 100.]);
+    assert_eq!(t.screen.text(), "a 1 a 1");
+    t.click("1");
+    assert_eq!(t.text(), "a 2 a 1");
+    text.set("b".to_owned());
+    let frame = t.frame();
+    assert_eq!((frame.bindings, t.screen.text().as_str()), (2, "b 2 b 1"));
+    // The other window gets the same change in its own frame.
+    assert_eq!(
+        (other.frame().bindings, other.screen.text().as_str()),
+        (1, "b 1")
+    );
+}
+
+#[test]
+fn switch_starts_again_for_another_variant() {
+    struct Pick(Value<Option<i32>>);
+    impl View for Pick {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.switch(&self.0, |_, item, ui| match item {
+                Some(n) => {
+                    ui.label(format!("some {n}"));
+                }
+                None => {
+                    ui.label("none");
+                }
+            });
+        }
+    }
+    let value = Value::new(None);
+    let mut t = Test::new(Pick(value.clone()));
+    let birth = |t: &Test<Pick>, s: &str| t.window.tree.heads[t.find(s) as usize].birth;
+    let none = birth(&t, "none");
+    value.set(Some(1));
+    assert_eq!(t.text(), "some 1");
+    let some = birth(&t, "some 1");
+    assert_ne!(none, some);
+    value.set(Some(2));
+    assert_eq!(t.text(), "some 2");
+    assert_eq!(birth(&t, "some 2"), some);
+}
+
+#[test]
+fn properties_follow_values_and_derived_values() {
+    struct Bar {
+        part: Value<f32>,
+        high: Value<bool>,
+    }
+    impl View for Bar {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let (part, high) = (self.part.clone(), self.high.clone());
+            let level = derive(move || part.with(|p| *p > 0.5) || high.get());
+            ui.stack().width(200.).height(20.).show(|ui| {
+                ui.block()
+                    .height(20.)
+                    .width(self.part.map(|p| p * 200.))
+                    .background(level.map(|high| match high {
+                        true => Paint::theme(1),
+                        false => Paint::theme(2),
+                    }));
+            });
+            ui.label((&self.part, &self.high).map(|p, h| format!("{p} {h}")));
+        }
+    }
+    let (part, high) = (Value::new(0.25), Value::new(false));
+    let mut t = Test::new(Bar {
+        part: part.clone(),
+        high: high.clone(),
+    });
+    let bar = |t: &Test<Bar>| (t.screen.shown()[0].rect[2], t.screen.shown()[0].color);
+    assert_eq!(bar(&t), (50., Paint::theme(2)));
+    part.set(0.75);
+    // The width, the color and the label.
+    assert_eq!(t.frame().bindings, 3);
+    assert_eq!(bar(&t), (150., Paint::theme(1)));
+    // The derived value stays the same, so only the label runs.
+    high.set(true);
+    assert_eq!(t.frame().bindings, 1);
+}
+#[test]
+fn opacity_and_translation_write_one_entry() {
+    struct Fade(Value<f32>, Value<[f32; 2]>);
+    impl View for Fade {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().opacity(&self.0).translate(&self.1).show(|ui| {
+                ui.label("some text");
+            });
+        }
+    }
+    let (opacity, by) = (Value::new(1.), Value::new([0.; 2]));
+    let mut t = Test::new(Fade(opacity.clone(), by.clone()));
+    // The first step makes the element visible from anywhere; it writes nothing either.
+    for (o, x) in [(0.5, 10.), (0.25, 20.)] {
+        opacity.set(o);
+        by.set([x, 0.]);
+        let frame = t.frame();
+        assert_eq!((frame.laid_out, frame.instances, frame.texts), (0, 0, 0));
+        let first = &t.screen.shown()[0];
+        assert_eq!((first.opacity, first.rect[0]), (o, x));
+    }
+}
+
+#[test]
+fn building_again_keeps_elements_and_replaces_functions() {
+    struct Code {
+        version: Cell<i32>,
+        count: Value<i32>,
+        broken: Cell<bool>,
+    }
+    impl View for Code {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let version = self.version.get();
+            let state = ui.state("own", || version);
+            if version > 1 {
+                ui.label("new");
+            }
+            ui.scroll().height(40.).show(|ui| {
+                for _ in 0..9 {
+                    ui.label("row");
+                }
+            });
+            ui.label(self.count.map(move |c| c * version));
+            ui.button("click").on_click(move |this, _| {
+                this.count.update(|c| *c += version);
+            });
+            ui.label(format!("state {}", state.peek(|s| *s)));
+            assert!(!self.broken.get(), "broken on purpose");
+        }
+    }
+    let count = Value::new(1);
+    let mut t = Test::new(Code {
+        version: Cell::new(1),
+        count: count.clone(),
+        broken: Cell::new(false),
+    });
+    t.window.pointer_moved([5., 5.]);
+    assert!(t.window.wheel([0., 30.]));
+    let scroll = t.kind(crate::tree::Kind::Scroll);
+    t.view.peek(|v| v.version.set(10));
+    t.window.rebuild();
+    let text = t.text();
+    assert!(text.starts_with("new row"), "{text}");
+    assert!(text.ends_with("10 click state 1"), "{text}");
+    assert_eq!(t.kind(crate::tree::Kind::Scroll), scroll);
+    assert_eq!(t.window.tree.extra(scroll).unwrap().scroll, [0., 30.]);
+    // Old bindings and listeners are gone.
+    t.click("click");
+    assert_eq!((count.get(), t.frame().bindings), (11, 1));
+    assert!(t.screen.text().contains("110 click"));
+
+    // A panic keeps everything, and the old functions go on.
+    logged();
+    t.view.peek(|v| (v.version.set(20), v.broken.set(true)));
+    t.window.set_checks(false);
+    let before = t.screen.shown();
+    t.window.rebuild();
+    t.frame();
+    assert_eq!(t.screen.shown(), before);
+    assert_eq!(logged().len(), 1);
+    count.set(1);
+    assert!(t.text().contains(" 10 click"));
+}
+#[test]
+fn a_panic_in_a_binding_keeps_the_old_property() {
+    struct Risky(Value<i32>);
+    impl View for Risky {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label(self.0.map(|n| 100 / n));
+            ui.label(&self.0);
+        }
+    }
+    let value = Value::new(5);
+    let mut t = Test::new(Risky(value.clone()));
+    logged();
+    value.set(0);
+    assert_eq!(t.text(), "20 0");
+    assert_eq!(logged().len(), 1);
+    value.set(4);
+    assert_eq!(t.text(), "25 4");
+}
+#[test]
+fn a_panic_in_a_part_keeps_its_elements() {
+    struct Risky(Value<i32>);
+    impl View for Risky {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                ui.label("first");
+                ui.label(format!("{}", 100 / this.0.get()));
+            });
+        }
+    }
+    let value = Value::new(5);
+    let mut t = Test::new(Risky(value.clone()));
+    logged();
+    value.set(0);
+    assert_eq!(t.text(), "first 20");
+    assert_eq!(logged().len(), 1);
+    value.set(4);
+    assert_eq!(t.text(), "first 25");
+}
+
+#[test]
+fn debug_builds_find_plain_fields() {
+    struct Wrong {
+        plain: i32,
+        shown: Value<bool>,
+    }
+    impl View for Wrong {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label(format!("built {}", self.plain));
+            ui.text(|this, out| write!(out, "bound {}", this.plain));
+            ui.part(|this, ui| {
+                ui.label(format!("part {}", this.plain));
+            });
+            ui.when(&self.shown, |_, ui| {
+                ui.label("right");
+            });
+        }
+    }
+    let shown = Value::new(false);
+    let mut t = Test::new(Wrong {
+        plain: 1,
+        shown: shown.clone(),
+    });
+    logged();
+    shown.set(true);
+    t.frame();
+    assert_eq!(logged(), [""; 0]);
+    t.view.update(|v, _| v.plain = 2);
+    t.frame();
+    let found = logged();
+    let expected = [("nothing follows", 2), ("cx.notify()", 1)];
+    for (message, count) in expected {
+        let n = found.iter().filter(|l| l.contains(message)).count();
+        assert_eq!(n, count, "{message}: {found:#?}");
+    }
+    assert!(
+        found.iter().all(|l| l.contains("updates.rs:")),
+        "{found:#?}"
+    );
+    // Each place is reported once.
+    t.view.update(|v, _| v.plain = 3);
+    t.frame();
+    assert_eq!(logged(), [""; 0]);
+}
+
+#[test]
+fn a_control_calls_the_application() {
+    /// A combobox: its open state and highlight are its own.
+    struct Combo {
+        open: Value<bool>,
+        choose: Handler<usize>,
+    }
+    fn combobox<V: 'static>(
+        ui: &mut Ui<'_, V>,
+        items: &'static [&'static str],
+        choose: Handler<usize>,
+    ) {
+        let state = ui.state("combo", || Combo {
+            open: Value::new(false),
+            choose,
+        });
+        ui.control(&state, |ui| {
+            ui.button("choose")
+                .on_click(|this, _| this.open.update(|o| *o = !*o));
+            let open = ui.entity().peek(|s| s.open.clone());
+            ui.when(&open, move |_, ui| {
+                for (i, item) in items.iter().enumerate() {
+                    ui.button(*item)
+                        .on_click(move |this: &mut Combo, _: &mut Cx<'_, Combo>| {
+                            this.open.set(false);
+                            this.choose.call(i);
+                        });
+                }
+            });
+        });
+    }
+    struct Form(Value<usize>);
+    impl View for Form {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let choose = ui.handler(|this: &mut Self, i, _| this.0.set(i));
+            combobox(ui, &["zero", "one", "two"], choose);
+            ui.label(&self.0);
+        }
+    }
+    let mut t = Test::new(Form(Value::new(9)));
+    t.click("choose");
+    assert_eq!(t.text(), "choose zero one two 9");
+    t.click("two");
+    assert_eq!(t.text(), "choose 2");
+}
+#[test]
+fn state_ends_with_its_part() {
+    struct Guarded(Value<bool>, Rc<()>);
+    impl View for Guarded {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.when(&self.0, |this, ui| {
+                let guard = this.1.clone();
+                ui.state("guard", || guard);
+                let content = ui.content(|_, ui| {
+                    ui.label("content");
+                });
+                let empty = ui.state(1, || ());
+                ui.control(&empty, |ui| ui.insert(&content));
+            });
+        }
+    }
+    let (on, guard) = (Value::new(true), Rc::new(()));
+    let mut t = Test::new(Guarded(on.clone(), guard.clone()));
+    assert_eq!(
+        (t.text().as_str(), Rc::strong_count(&guard)),
+        ("content", 3)
+    );
+    on.set(false);
+    t.frame();
+    assert_eq!(Rc::strong_count(&guard), 2);
+}
+#[test]
+fn views_and_values_end_with_the_window() {
+    struct Leaf(
+        Value<i32>,
+        #[expect(dead_code, reason = "counts handles")] Rc<()>,
+    );
+    impl View for Leaf {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label(&self.0).on_click(|_, _| ());
+            ui.part(|this, ui| {
+                ui.label(&this.0);
+            });
+        }
+    }
+    let guard = Rc::new(());
+    let t = Test::new(Leaf(Value::new(1), guard.clone()));
+    drop(t);
+    assert_eq!(Rc::strong_count(&guard), 1);
+}
+#[test]
+fn one_label_among_many_costs_one_binding() {
+    struct Grid(Vec<Value<u32>>);
+    impl View for Grid {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            for row in self.0.chunks(20) {
+                ui.row().show(|ui| {
+                    for cell in row {
+                        ui.label(cell).width(52.);
+                    }
+                });
+            }
+        }
+    }
+    let cells: Vec<_> = (0..25_600).map(Value::new).collect();
+    let view = Entity::new(Grid(cells.clone()));
+    // Tall enough to show everything.
+    let mut t = Test::of(&view, [1100., 25_600.]);
+    t.window.set_checks(false);
+    cells[12_345].set(7);
+    let frame = t.frame();
+    assert_eq!(
+        (
+            frame.values,
+            frame.bindings,
+            frame.laid_out,
+            frame.texts,
+            frame.draws
+        ),
+        (1, 1, 0, 1, 1)
+    );
+    // The old text had five digits, whose room is cleared.
+    assert_eq!(frame.instances, 5);
+}
+#[test]
+fn a_moved_glyph_texture_writes_everything_again() {
+    let mut t = Test::new(Counter::new());
+    let all = t.screen.shown();
+    t.engine.generation = 1;
+    t.view.peek(|v| v.count.set(3));
+    let frame = t.frame();
+    assert!(frame.instances as usize >= all.len());
+    assert_eq!(t.screen.text(), "fixed 3 false more plain 5");
+}
+#[test]
+fn a_lost_frame_can_be_written_again() {
+    let mut t = Test::new(Counter::new());
+    let before = t.screen.shown();
+    t.screen = Default::default();
+    t.window.invalidate_scene();
+    t.window.frame(&mut t.engine);
+    let frame = t.window.scene();
+    assert!(frame.spaces.is_some() && frame.colors.is_some());
+    t.screen.draw(&frame);
+    assert_eq!(t.screen.shown(), before);
+}

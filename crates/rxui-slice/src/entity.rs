@@ -1,0 +1,205 @@
+//! Views with their state, and what listeners get.
+use crate::{
+    follow::{self, Follow, Followed, request_sweep},
+    input::EventState,
+};
+use std::{
+    cell::RefCell,
+    fmt,
+    rc::{Rc, Weak},
+};
+
+struct Inner<V> {
+    follow: Follow,
+    value: RefCell<V>,
+}
+impl<V> Followed for Inner<V> {
+    fn follow(&self) -> &Follow {
+        &self.follow
+    }
+}
+
+/// Shared state, usually a view. It ends with its last handle, and `Drop` cleans up.
+pub struct Entity<V>(Rc<Inner<V>>);
+impl<V> Clone for Entity<V> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<V> PartialEq for Entity<V> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl<V> Eq for Entity<V> {}
+impl<V> fmt::Debug for Entity<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Entity").field(&self.0.follow.id).finish()
+    }
+}
+impl<V: 'static> Entity<V> {
+    /// Makes an entity.
+    pub fn new(value: V) -> Self {
+        Self(Rc::new(Inner {
+            follow: Follow::new(),
+            value: RefCell::new(value),
+        }))
+    }
+    /// Reads the state. A part that calls this runs again after `cx.notify()` of the entity.
+    ///
+    /// # Panics
+    /// If the entity is being updated.
+    pub fn read<R>(&self, f: impl FnOnce(&V) -> R) -> R {
+        self.follow();
+        self.peek(f)
+    }
+    /// Changes the state.
+    ///
+    /// # Panics
+    /// If the entity is being read or updated.
+    pub fn update<R>(&self, f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R) -> R {
+        let result = self.update_for(None, f);
+        run_deferred();
+        result
+    }
+    /// Returns a handle that does not keep the entity.
+    pub fn downgrade(&self) -> WeakEntity<V> {
+        WeakEntity(Rc::downgrade(&self.0))
+    }
+    pub(crate) fn update_for<R>(
+        &self,
+        event: Option<&EventState>,
+        f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R,
+    ) -> R {
+        follow::touch();
+        let mut value = self
+            .0
+            .value
+            .try_borrow_mut()
+            .expect("the entity is not used further up the call stack");
+        f(
+            &mut value,
+            &mut Cx {
+                entity: self,
+                event,
+            },
+        )
+    }
+    /// Reads without following.
+    pub(crate) fn peek<R>(&self, f: impl FnOnce(&V) -> R) -> R {
+        f(&self
+            .0
+            .value
+            .try_borrow()
+            .expect("the entity is not updated further up the call stack"))
+    }
+    pub(crate) fn follow(&self) {
+        if self.0.follow.read() {
+            request_sweep(self.0.clone());
+        }
+    }
+    pub(crate) fn id(&self) -> u32 {
+        self.0.follow.id
+    }
+}
+/// A handle that does not keep its entity.
+pub struct WeakEntity<V>(Weak<Inner<V>>);
+impl<V> Clone for WeakEntity<V> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<V> fmt::Debug for WeakEntity<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WeakEntity")
+    }
+}
+impl<V> WeakEntity<V> {
+    /// Returns the entity if it still exists.
+    pub fn upgrade(&self) -> Option<Entity<V>> {
+        self.0.upgrade().map(Entity)
+    }
+}
+
+/// What a listener can do beside changing its view.
+#[derive(Debug)]
+pub struct Cx<'a, V> {
+    entity: &'a Entity<V>,
+    event: Option<&'a EventState>,
+}
+impl<V: 'static> Cx<'_, V> {
+    /// Tells that a plain field changed. All parts that read this view run in the next frame.
+    pub fn notify(&mut self) {
+        self.entity.0.follow.changed();
+    }
+    /// A handle to the view.
+    pub fn entity(&self) -> &Entity<V> {
+        self.entity
+    }
+    /// Makes an entity.
+    pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
+        Entity::new(value)
+    }
+    /// No further element gets this event.
+    pub fn stop_propagation(&mut self) {
+        if let Some(event) = self.event {
+            event.stopped.set(true);
+        }
+    }
+    /// RXUI does not do what it usually does for this event, such as scrolling.
+    pub fn prevent_default(&mut self) {
+        if let Some(event) = self.event {
+            event.prevented.set(true);
+        }
+    }
+    /// The element of this listener gets all pointer events until the button is released.
+    pub fn capture_pointer(&mut self) {
+        if let Some(event) = self.event {
+            event.captured.set(true);
+        }
+    }
+}
+
+thread_local! {
+    static DEFERRED: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+/// A listener of one view that another view or a control can call.
+pub struct Handler<E>(Rc<dyn Fn(E)>);
+impl<E> Clone for Handler<E> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<E> fmt::Debug for Handler<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Handler")
+    }
+}
+impl<E: 'static> Handler<E> {
+    pub(crate) fn new<V: 'static>(
+        entity: &Entity<V>,
+        f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
+    ) -> Self {
+        let entity = entity.clone();
+        Self(Rc::new(move |event| {
+            entity.update_for(None, |view, cx| f(view, event, cx));
+        }))
+    }
+    /// Runs the listener directly after the current one. So both views may be the same.
+    pub fn call(&self, event: E) {
+        let f = self.0.clone();
+        DEFERRED.with_borrow_mut(|d| d.push(Box::new(move || f(event))));
+    }
+}
+/// Runs what handlers left to do, in order.
+pub(crate) fn run_deferred() {
+    loop {
+        let calls = DEFERRED.take();
+        if calls.is_empty() {
+            return;
+        }
+        for call in calls {
+            call();
+        }
+    }
+}
