@@ -1569,7 +1569,9 @@ impl Window {
         }
         self.tree.mark_layout(e);
         self.set_row_parts(each, record);
-        self.show_choice(each, record);
+        if each.chosen.is_some() {
+            self.show_choice(each, record);
+        }
         record
     }
     /// Gives the parts of a row functions with its current data, and runs them.

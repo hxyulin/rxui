@@ -456,10 +456,14 @@ impl Window {
         self.tree.new_areas.push((e, me.birth));
     }
     /// Gives new areas their handles. Areas that these replace are gone by now.
+    #[inline]
     pub(crate) fn take_handles(&mut self) {
-        if self.tree.new_areas.is_empty() {
-            return;
+        if !self.tree.new_areas.is_empty() {
+            self.take_handles_now();
         }
+    }
+    #[inline(never)]
+    fn take_handles_now(&mut self) {
         for (e, birth) in std::mem::take(&mut self.tree.new_areas) {
             if self.tree.is_live(e, birth) {
                 self.jump(e);

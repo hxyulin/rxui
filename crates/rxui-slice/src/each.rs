@@ -498,6 +498,7 @@ impl Each {
             && self.templates.len() == other.templates.len()
             && pairs.all(|(a, b)| a.has_structure_of(b))
     }
+    #[inline(always)]
     pub fn record_of(&self, id: RowId) -> Option<u32> {
         match &self.by_id {
             ByRow::Slots(all) => {
@@ -516,6 +517,7 @@ pub(crate) enum ByRow {
     Ids(FxHashMap<RowId, u32>),
 }
 impl ByRow {
+    #[inline(always)]
     pub fn set(&mut self, id: RowId, record: Option<u32>) {
         let slot = id.slot as usize;
         match (self, record) {

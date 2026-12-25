@@ -309,6 +309,7 @@ impl Tree {
     }
     /// Where the content of an element is. None if the element is not in the scene, or is
     /// written anyway.
+    #[inline]
     fn content_spot(&self, e: u32) -> Option<Spot> {
         // This is `content_of`, but every binding gets here, so one walk does both.
         let (mut parent, mut space, mut at) = (e, NONE, [0.; 2]);

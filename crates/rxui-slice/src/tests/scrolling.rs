@@ -1,8 +1,9 @@
 //! Handles, axes, bars and gestures of scroll areas and lists.
 use super::{Test, logged};
 use crate::{
-    Element, ListValue, Modifiers, PointerButton, ScrollAxes, ScrollBars, ScrollHandle, Ui, Value,
-    View, bars, scene::Paint, timer, tree::Kind, view::kinds,
+    DragEvent, Element, Find, ListValue, Modifiers, PointerButton, Pose, RowHeight, ScrollAxes,
+    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, bars, scene::Paint, timer,
+    tree::Kind, view::kinds,
 };
 use std::time::Duration;
 
@@ -468,4 +469,112 @@ fn the_area_of_a_gesture_can_leave() {
         .into_iter()
         .any(|e| t.window.tree.heads[e as usize].kind == Kind::Scroll);
     assert!(!list);
+}
+
+/// Areas together with text areas, drags and pictures of what left.
+struct Mix {
+    text: Value<String>,
+    rows: ListValue<u32>,
+    scroll: ScrollHandle,
+    shown: Value<bool>,
+    dropped: Value<Option<(u32, u32)>>,
+}
+impl View for Mix {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.scroll().key("page").height(200.).show(|ui| {
+            ui.text_area(&self.text)
+                .key("text")
+                .width(200.)
+                .max_lines(3);
+            ui.when(
+                |this| this.shown.get(),
+                |this, ui| {
+                    ui.list(&this.rows, RowHeight::measured(20.), |ui| {
+                        ui.row()
+                            .height(20.)
+                            .on_drag_start(|_, row, _, cx| {
+                                cx.start_drag(**row, |_, ui| drop(ui.label("dragged")));
+                            })
+                            .on_drop(|this, row, e: &DragEvent<u32>, _| {
+                                this.dropped.set(Some((*e.payload, **row)));
+                            })
+                            .show(|ui| {
+                                ui.text(|_, row, out| out.push(&format!("row {}", **row)));
+                            });
+                    })
+                    .key("list")
+                    .height(100.)
+                    .scroll_handle(&this.scroll)
+                    .transition(Spring::default())
+                    .exit_to(Pose::FADED);
+                },
+            );
+            ui.block().height(500.);
+        });
+    }
+}
+fn mix() -> (TestUi<Mix>, ScrollHandle) {
+    let scroll = ScrollHandle::new();
+    let mix = Mix {
+        text: Value::new("line\n".repeat(20)),
+        rows: ListValue::new(0..100_000),
+        scroll: scroll.clone(),
+        shown: Value::new(true),
+        dropped: Value::new(None),
+    };
+    (TestUi::new(mix, [300., 300.]), scroll)
+}
+#[test]
+fn a_gesture_stays_in_a_text_area() {
+    let (mut t, _) = mix();
+    let top = |t: &TestUi<Mix>| t.find(Find::key("text")).rect[1];
+    let start = top(&t);
+    t.hover(Find::key("text"));
+    t.window().wheel([0., 5000.]);
+    t.frame();
+    assert_eq!(top(&t), start, "the first step goes to the text");
+    t.window().wheel([0., 50.]);
+    t.frame();
+    assert_eq!(top(&t), start, "the text is at its end and keeps the gesture");
+    t.window().end_wheel();
+    t.window().wheel([0., 50.]);
+    t.frame();
+    assert_eq!(top(&t), start - 50.);
+}
+#[test]
+fn a_drag_scrolls_far_down_in_a_long_list() {
+    let (mut t, scroll) = mix();
+    scroll.set_offset([0., 1_000_000.]);
+    t.settle();
+    t.grab("row 50000");
+    let [x, y, _, height] = t.find(Find::key("list")).rect;
+    t.window().pointer_moved([x + 20., y + height - 2.]);
+    for _ in 0..40 {
+        t.advance(Duration::from_millis(16));
+    }
+    let offset = scroll.offset()[1];
+    assert!(offset > 1_000_100., "{offset}");
+    t.window().pointer_released(LEFT);
+    t.settle();
+    let below = ((offset + 98.) / 20.) as u32;
+    assert_eq!(t.read(|m| m.dropped.get()), Some((50_000, below)));
+}
+#[test]
+fn the_picture_of_a_list_shows_the_rows_that_were_visible() {
+    let (mut t, scroll) = mix();
+    scroll.set_offset([0., 1_000_010.]);
+    t.settle();
+    let place = |t: &TestUi<Mix>| t.find("row 50001").rect;
+    let row = place(&t);
+    t.update(|m, _| m.shown.set(false));
+    t.advance(Duration::from_millis(16));
+    assert!(!t.has("row 50001"), "the picture is no element");
+    let window = t.window();
+    let tree = &window.tree;
+    let all = 0..tree.heads.len() as u32;
+    let e = all
+        .filter(|&e| tree.texts[e as usize].as_str() == "row 50001")
+        .find(|&e| tree.is_here(e))
+        .expect("a picture of the row stays");
+    assert_eq!(tree.window_rect(e)[1], row[1]);
 }

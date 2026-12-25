@@ -478,12 +478,20 @@ impl Tree {
     #[inline]
     fn asks_children(&self, e: u32) -> [bool; 2] {
         let kind = self.heads[e as usize].kind;
-        let size = self.style(e).layout.size;
-        [0, 1].map(|a| {
+        let asks = self
+            .style(e)
+            .layout
+            .size
+            .map(|size| size.kind == Length::FIT);
+        match kind {
             // The width of a list does not depend on its rows either.
-            let hides = kind == Kind::List || kind == Kind::Scroll && self.scrolling(e)[a];
-            size[a].kind == Length::FIT && !hides
-        })
+            Kind::List => [false; 2],
+            Kind::Scroll => {
+                let hides = self.scrolling(e);
+                [asks[0] && !hides[0], asks[1] && !hides[1]]
+            }
+            _ => asks,
+        }
     }
     /// Notes whether a child depends on the limit of this element.
     fn note_limited(&mut self, e: u32, child: u32, main: Option<usize>) {
