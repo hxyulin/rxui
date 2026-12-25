@@ -476,7 +476,8 @@ mod tests {
             let Start::At(start) = pace.start(refresh(index).call) else {
                 panic!("it does not wait");
             };
-            assert!(is_now(&mut pace, start), "frame {index}");
+            assert!(start < refresh(index).target, "frame {index}");
+            assert!(is_now(&mut pace, start));
             // The cost of the slow frame counts less with each one after it.
             let own = if index == 5 { 0.002 } else { 0.0005 };
             pace.drew(u64::from(index), start, start + own, 0.);
