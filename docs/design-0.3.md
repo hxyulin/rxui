@@ -11,8 +11,8 @@ element, and shorter listeners. Views, entities, input and accessibility keep th
 The work of a frame depends on what changed, not on the size of the window.
 
 In 0.2, one changed label among 25,600 costs 33 times as much as one among 400. The targets
-below are millions of CPU instructions per frame, offscreen on an M5 Max. Metal alone needs
-about 0.27 for a frame.
+below are millions of CPU instructions per frame, offscreen on an M5 Max, and one of memory.
+Metal alone needs about 0.27 for a frame.
 
 | Test | 0.2 (`31a0425`) | Target |
 | --- | ---: | ---: |
@@ -20,6 +20,8 @@ about 0.27 for a frame.
 | One of 25,600 labels changes | 49.6 | 0.6 |
 | All 400 labels change | 9.6 | 3 |
 | One of 400 labels changes its size | 1.8 | 0.6 |
+| A video frame below a HUD that did not change, without the upload | 2.5 | 0.4 |
+| Heap per row of two labels and a button, not in view | 22 KB | 1 KB |
 
 Other goals:
 
@@ -37,7 +39,7 @@ visits nothing else. There is a queue for each kind of work:
 
 | Queue | Filled by | Work |
 | --- | --- | --- |
-| Views | A state change that the view read | Run the view, which writes what differs |
+| Parts | A plain field changes in a view with `ui.part` | Run the part, which writes what differs |
 | Values | A change of a `Value` that an element follows | Compute the property and store it |
 | Layout | A different size, limit or list of children | Lay out the closest parent whose size cannot change |
 | Scene | A different place or look | Write the element's part of the scene |
@@ -50,108 +52,135 @@ full pass, as `cx.memo` does today.
 
 The examples below were compiled against a prototype or a mock. Names can still change.
 
-### Views write into the tree
+### Views are built once
 
-In 0.2, a view returns a description, and RXUI compares it with the elements it keeps. In 0.3, a
-view writes to those elements directly:
+A view creates its elements once. After that, values update them:
 
 ```rust,ignore
+struct Panel {
+    count: Value<i32>,
+    open: Value<bool>,
+    signals: ListValue<Signal>,
+    mode: Mode,
+}
+
 impl View for Panel {
-    fn view(&self, ui: &mut Ui<'_, Self>) {
-        ui.label(format_args!("Count: {}", self.count));
-        ui.button("Increase").on_click(|this, _cx| this.count += 1);
-        ui.column().gap(6.).show(|ui| {
-            for signal in &self.signals {
-                ui.row().key(signal.id).show(|ui| {
-                    ui.label(&signal.name).width(120.);
-                    ui.label(&signal.voltage).width(80.);
-                });
-            }
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label("Signals");
+        ui.label(&self.count);
+        ui.button("Increase").on_click(|this, _cx| this.count.update(|c| *c += 1));
+        ui.each(&self.signals, |signal, ui| {
+            ui.row().show(|ui| {
+                ui.label(&signal.name).width(120.);
+                ui.label(signal.voltage.map(|v| format!("{v:.1} V"))).width(80.);
+            });
         });
+        ui.when(&self.open, |this, ui| { ui.label("Details"); });
+        ui.part(|this, ui| { ui.label(this.mode.name()); });
     }
 }
 ```
 
-Each call finds the element at its place, by kind and key, and compares each property where it
-is stored. Elements that were not written are removed. So a view still runs again after a
-change, and ordinary `if` and `for` work. Only the description in between is gone.
+- **`Value<T>`** knows which properties follow it. Setting a value that is equal to the last one
+  does nothing. It works for text, colors, opacity, places, sizes and the state of controls.
+- **`map`** computes a property from a value, and updates the element only if the result differs.
+  An application that gets its whole state at once can keep one `Value<Snapshot>` and `map` each
+  property from it. All its functions then run for each snapshot, which suits hundreds of
+  properties, not tens of thousands.
+- **`each`** follows a `ListValue`, which records inserted, removed, moved and changed rows.
+- **`when`** adds and removes elements.
+- **`part`** runs again when the entity changes. Plain fields, `if` and `for` work in it. Each
+  call finds the element at its place, by kind and key, and writes only what differs.
+- **An input that gets a value** also writes it. `on_change` is for an application that checks or
+  rejects edits.
+- **`Value::writer`** returns a handle for other threads. It keeps the newest value and wakes the
+  window once per frame, however often the thread writes.
 
-A part that depends on a value is skipped by moving past its elements. Reusable parts are
-functions that take `ui`, and content is passed as a closure.
+`cx.new` creates state and `Drop` cleans it up. `on_mount` and `on_unmount` run when a view
+appears in a window or leaves it. Elements have no public IDs, because one view can be in two
+places. A reference to an element serves for focus, scrolling and reading its place.
 
-This has consequences:
-
-- A panic in a view leaves its elements half written. RXUI marks the view so that the next frame
-  writes it again. 0.2 kept the old elements.
-- An element cannot be stored and added later. A closure takes its place.
-- A container without `show` adds nothing. The compiler warns about it.
+The mistake to avoid is reading a plain field outside a `part`, which shows an old value. Debug
+builds run `build` a second time after a change and warn if the result differs.
 
 ### Why this model
 
-One screen was built in seven ways on the same simple element tree. A row has two labels and a
-button that captures its number. Numbers are thousands of CPU instructions for 100 rows on an M5
-Max. Layout and drawing are not included. Code is the size of 200 different views without that
-of an empty program, optimized.
+One screen was built in several ways on the same simple element tree. A row has two labels and
+a button. Numbers are thousands of CPU instructions for 100 rows on an M5 Max. Layout and drawing
+are not included.
 
-| Model | Known from | One value changes | View runs again | Create | Bytes per row | Code |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Describe and compare | React, RXUI 0.2 | 5.1 | 524 | 543 | 665 | 803 KB |
-| Typed descriptions | SwiftUI, Xilem | 2.1 | 181 | 371 | 829 | 312 KB |
-| **Write into the tree** | Compose | 1.9 | 182 | 352 | 656 | 384 KB |
-| The same, numbers compared before formatting | | 1.9 | 94 | 363 | 697 | not measured |
-| Template per type with bindings | Svelte, Slint | 1.5 | 138 | 342 | 659 | 448 KB |
-| Signals and effects | Solid, Leptos | 1.5 | does not run | 663 | 1,155 | 1,628 KB |
-| Change elements by hand | AppKit, Qt | 1.4 | does not run | 356 | 672 | not measured |
+| Model | Known from | One value changes | Create | Bytes per row |
+| --- | --- | ---: | ---: | ---: |
+| Describe and compare | React, RXUI 0.2 | 524 | 543 | 665 |
+| Typed descriptions | SwiftUI, Xilem | 181 | 371 | 829 |
+| Write into the tree again | Compose | 182 | 352 | 656 |
+| Signals for every property | Solid, Leptos | 1.5 | 663 | 1,155 |
+| Update method with stored IDs | AppKit, Qt | 2.2 | 354 | 680 |
+| **Built once, with values** | | 1.0 | 423 | 784 |
+| **The same with compiled templates** | Svelte, Slint | 0.4 | 36 | 72 |
 
-"One value changes" runs only the part of that row, where a model has parts. Formatting the
-number is most of the last 1.4.
+With 6,400 rows, one change still costs 1.1 with values, but 78 with an update method and 12,000
+with a view that runs again. The compiled row was written by hand. It uses a faster number
+formatter, without which one change costs 0.9.
 
-- **Signals everywhere** are as fast as code by hand for one change. But each property pays for
-  them, also those that never change: twice the time to create, more memory and the most code.
-- **Templates** are the fastest that can keep plain fields. But lists, conditions and captured
-  variables need functions of their own instead of `if`, `for` and closures. They can come later
-  for rows of tables, below the same API.
-- **Typed descriptions** make a type of each view, which appears in errors and signatures and
-  makes other languages harder.
-- **Writing into the tree** together with values has the low cost of signals where data changes
-  often, and nobody pays for it elsewhere.
+### Templates
 
-### Values
+Most of an element is the same in every row: its kind, its parent, its style, fixed text and
+listeners. A template holds these once. A row then holds only what differs, one after the other
+in one block.
 
-A `Value<T>` is a piece of state that knows which elements follow it:
-
-```rust,ignore
-struct Panel {
-    count: i32,
-    voltage: Value<f64>,
-    filter: Value<String>,
-}
-
-ui.label(format_args!("Count: {}", self.count));
-ui.label(self.voltage.map(|v| format!("{v:.1} V")));
-ui.text_input(&self.filter);
+```text
+template (once)     row > label 120 | label 80 | button "Select" -> on_click
+row (72 bytes)      id, color, place, scene range, name, voltage as text, voltage
 ```
 
-- **Fields** such as `count` work as today. A change evaluates the view.
-- **Passing a value** to an element makes the element follow it. `voltage.set(3.2)` updates that
-  label and does not evaluate the view.
-- **Reading a value** in `view` with `get` makes the view follow it, so the content is right
-  either way.
-- **An input that gets a value** also writes it. `on_change` is still there for an application
-  that checks or rejects edits.
+The storage of 0.3 works with templates from the start. There are two ways to make one:
 
-Values work for text, colors, opacity, transforms and the state of controls. A view can also be
-made of fields only, so nobody has to learn values first.
+1. **While running:** `each` records the template with its first row. This needs no macro, but
+   finding what is the same costs some work for each row.
+2. **While compiling:** a `ui!` macro writes the template as constant data into the program. It is
+   optional, and gives the last row of the table above.
 
-An earlier draft had `cx.bind(|this| ...)`. RXUI cannot see which field a closure reads, so each
-change would run all closures of the entity. For 25,600 labels that took 1,050 µs, against
-0.09 µs for one value with its own list of followers.
+```rust,ignore
+ui! { ui, self =>
+    column gap=6 {
+        label "Signals"
+        for signal in self.signals {
+            row gap=4 {
+                label {signal.name} width=120
+                label "{signal.voltage:.1} V" width=80
+                button "Select" on_click=|this, _| this.select(signal.id)
+            }
+        }
+    }
+}
+```
 
-`ListValue<T>` does the same for lists. It records inserted, removed and changed rows, so a
-change of one row does not compare the others.
+The macro turns `for` and `if` into `each` and `when`, and reports a plain field outside a part as
+an error. If all sizes in a row are fixed, it can also compute the places in it. It writes the
+same data as the functions, so both can be mixed, and other languages use the functions.
 
-`Value::writer` returns a handle for other threads. It keeps the newest value and wakes the
-window once per frame, however often the thread writes.
+A part of the gain needs no template. A formatter for numbers with few decimals took 0.4 instead
+of 0.9 thousand instructions, and gave the same text as Rust's for 3 million numbers.
+
+### Memory and disk
+
+A window with few elements has about 2 MB of state in 0.2, and the system and driver hold the
+rest of its 49 MB. Large trees are different: a row with four elements takes about 22 KB, so
+6,400 rows take 150 MB. Templates, shared styles and short text inside the row reduce this.
+Rows out of view keep no shaped text and no scene.
+
+A cache of the interface on disk does not help. Creating 6,400 rows from a template took 0.11 ms,
+and an application starts in about 98 ms, of which 13 ms belong to RXUI. Templates in the program
+are such a cache already: the system reads them when they are used and can drop them again.
+These are worth keeping on disk:
+
+- compiled GPU pipelines, which cost more than 100 ms at the first start;
+- the list of installed fonts, if reading it is ever the slowest step.
+
+An application that seldom changes gains more by giving memory back. After some seconds without a
+frame, RXUI can release upload buffers and unused parts of the glyph texture. A hidden window can
+release its scene too, because it can be written again from the elements.
 
 ### Listeners
 
@@ -289,6 +318,33 @@ does not keep a second copy of the instances and never reads them back.
 A GPU-only buffer on an Apple chip makes the driver hold about 120 MB more, so RXUI does not use
 one there.
 
+## Live video and overlays
+
+One kind of application shows live video on the whole screen, with a HUD above it, and reads the
+mouse and keyboard with little delay. It needs these things from the core:
+
+- **Video element.** `ui.video(&stream)` draws the brightness and color planes of a decoder
+  directly. Today such an application needs its own wgpu pipeline and an extra pass per frame.
+  Another thread can give the next frame. It changes no element, layout or scene: RXUI uploads
+  the planes and draws the same list again.
+- **Frames without a copy.** A Metal or Vulkan backend can import the memory of a hardware
+  decoder. This comes after the upload works.
+- **A container that scales.** `ui.fit([1920., 1080.])` scales its content to the window with one
+  entry in the scene. Text is drawn at its final size. Today each size and font size is
+  multiplied by hand, and a new window size evaluates and lays out everything.
+- **Short delay.** A new video frame is drawn at once, with all other changes that wait. The
+  thread that reads input never waits for the GPU or the screen, so mouse motion does not arrive
+  in bunches while frames are drawn.
+- **Independence.** If the video stops, the rest works as before, and an idle window draws
+  nothing.
+- **Recovery.** After the GPU device is lost, RXUI creates a new one and writes the scene again
+  from the elements. 0.2 ends the application.
+- **Offscreen.** The same content, including video, can be rendered without a window for tests.
+
+In a test with a HUD of about 300 elements over a 1080p video, 0.2 needs 2.5 million instructions
+per video frame although the HUD does not change, and 2.5 more to upload the planes. Drawing the
+planes alone needs 0.2. Scaling the HUD adds 5.6.
+
 ## Backends
 
 A backend creates buffers and textures, applies changes, draws the list and presents. It knows
@@ -298,9 +354,12 @@ nothing about elements.
 | --- | --- | --- |
 | macOS | Metal | No wgpu in the program, compiled shaders in the package, and control over partial redraws and layers |
 | Linux | Vulkan through wgpu-hal | Half the work of wgpu or less, without writing a Vulkan layer |
+| Linux without usable Vulkan | wgpu with OpenGL, as the `gles` feature | Old or software drivers |
 | Windows, browsers | wgpu | One implementation for both, without a new backend to maintain |
 
-The wgpu backend runs on all platforms. Tests compare its pixels with those of the others.
+Shaders must not need optional GPU features, such as unpacking half floats, which software
+Vulkan drivers do not have. The wgpu backend runs on all platforms. Tests compare its pixels
+with those of the others.
 
 A custom element that draws with wgpu needs the `wgpu` feature. RXUI then creates the wgpu device
 on top of its own. A small test on Metal did this: wgpu and our own queue used each other's
@@ -325,12 +384,12 @@ Both follow the same model as Rust. In Python:
 ```python
 class Panel(View):
     def __init__(self):
-        self.count = 0
+        self.count = Value(0)
         self.voltage = Value(0.0)
         self.filter = Value("")
 
-    def view(self, ui):
-        ui.label(f"Count: {self.count}")
+    def build(self, ui):
+        ui.label(self.count.format("Count: {}"))
         ui.label(self.voltage.format("{:.1} V"))
         ui.button("Increase", on_click=self.increase)
         with ui.row(gap=6):
@@ -350,8 +409,8 @@ What this asks of the core:
 - A panic never crosses the C interface. It becomes an error.
 
 Building a description of 400 labels with keys and widths took 27 µs in Rust and 119 µs from
-Python 3.15 through PyO3. So evaluating a view in Python is fast enough for clicks and typing,
-and values cover data that changes in each frame.
+Python 3.15 through PyO3. So building and `part` in Python are fast enough for clicks and
+typing, and values cover data that changes in each frame.
 
 ### Rust applications
 
@@ -375,8 +434,10 @@ Bevy does. Applications ship statically linked.
 
 1. **Slice.** Labels, boxes, buttons, rows, columns, scrolling and values, from state to pixels,
    on Metal and on wgpu. A small C interface and Python module show that the core permits them.
-   It is a crate that is not published. It measures the four tests above, and draws one screen
-   of the dashboard example with its clips, images and overlapping content.
+   It is a crate that is not published. It measures the tests above, and draws one screen of the
+   dashboard example with its clips, images and overlapping content, and a HUD over live video.
+   It also compares templates recorded while running with a compiled one, before anyone writes
+   the macro.
 2. **Decision.** Go on if the slice reaches the targets, or if it is clear what is missing. If raw
    Metal gains little over wgpu there, use wgpu-hal on macOS too.
 3. **Core.** Queues, storage and layout replace those of `rxui`. The tests of 0.2 that do not
@@ -384,7 +445,8 @@ Bevy does. Applications ship statically linked.
 4. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
 5. **Scene and backends.** Metal, wgpu, then Vulkan.
 6. **Controls and examples** move to the typed elements and the new layout, one group at a time.
-7. **Migration guide**, tried on a real application, and the release.
+7. **Migration guide**, tried on two real applications, a dashboard and a HUD over live video,
+   and the release.
 8. **C++ and Python** packages, marked experimental, in a later 0.3 release.
 
 `main` stays at 0.2 and gets fixes until step 6 is done. `develop` takes them over regularly.
@@ -398,7 +460,8 @@ Bevy does. Applications ship statically linked.
 | One shader for everything is slower on weak GPUs | Measure on the Intel machine |
 | Two versions for a long time | Each step has to be usable, and the slice can stop the work early |
 | Different pixels per backend | The wgpu backend is the reference |
-| Values and fields are two ways to hold state | Fields are the default in all guides; values are for data that changes often |
+| A plain field is read outside a `part` | Debug builds compare and warn; the macro reports an error |
+| A macro slows down compiling and hides errors | It is optional, and written after the functions work |
 
 ## Open questions
 
