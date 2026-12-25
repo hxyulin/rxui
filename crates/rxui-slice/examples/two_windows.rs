@@ -6,6 +6,7 @@
 //!
 //! `--seconds 5` stops after this time and prints how many frames each window drew. Nothing is
 //! drawn while the screen is off or locked.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Entity, Ui, Value, View, engine::Engine, scene::Paint};
 
 struct Counter {

@@ -8,6 +8,7 @@
 //! window, and prints the results. `--still` leaves out the video. `--input` moves the pointer
 //! about eight times a second with events that only this application gets. Nothing is drawn while
 //! the screen is off or locked. `--offscreen` measures the frames without a window.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
 
 #[cfg(target_os = "macos")]
