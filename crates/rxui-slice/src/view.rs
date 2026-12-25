@@ -682,6 +682,22 @@ impl<V: 'static, T: 'static> RowUi<'_, V, T> {
             fill: Box::new(f),
         })
     }
+    /// Shows a control in each row: `ui.add(|_, item| checkbox(&item.on, "Done"))`. `f` makes it for
+    /// one row, and runs again like [`Self::part`].
+    ///
+    /// Each row has a control of its own, with its own [`Ui::keep`]. That ends when the row leaves
+    /// the visible area of [`Ui::list`], unless something goes on in it, such as an open popup. So
+    /// what has to stay belongs to the item. For properties of the control, such as a width, write
+    /// [`Self::part`] with [`Ui::add`].
+    #[track_caller]
+    pub fn add<C: Control<V>>(
+        &mut self,
+        f: impl Fn(&V, &Row<T>) -> C + 'static,
+    ) -> Element<'_, Self, kinds::Group> {
+        self.part(move |view, row, ui| {
+            ui.add(f(view, row));
+        })
+    }
     /// Content for rows for which `condition` is true.
     #[track_caller]
     pub fn when(

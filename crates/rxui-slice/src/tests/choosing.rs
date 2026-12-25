@@ -1,8 +1,11 @@
 //! Lists in which the user chooses rows, and the keys of scroll areas.
-use super::layout::Random;
+use super::{
+    forms::{checkbox, select},
+    layout::Random,
+};
 use crate::{
-    DerivedList, Key, KeyEvent, ListValue, Modifiers, MultiSelection, Role, Row, RowHeight, RowId,
-    RowSelection, RowUi, ScrollHandle, Selection, TestUi, Ui, Value, View, derive_list,
+    DerivedList, Find, Key, KeyEvent, ListValue, Modifiers, MultiSelection, Role, Row, RowHeight,
+    RowId, RowSelection, RowUi, ScrollHandle, Selection, TestUi, Ui, Value, View, derive_list,
     focus::has_mac_keys, scene::Paint,
 };
 
@@ -454,4 +457,64 @@ fn keys_scroll_the_area_around_the_focus() {
     assert_eq!(t.read(|v| v.wide.offset()), [40., 0.]);
     assert!(t.key(Key::Down));
     assert_eq!(y(&t), 40.);
+}
+
+struct Task {
+    name: &'static str,
+    is_done: Value<bool>,
+    size: Value<u32>,
+}
+struct Tasks {
+    rows: ListValue<Task>,
+    selection: Selection,
+}
+impl View for Tasks {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.rows, 24., |ui| {
+            ui.row().gap(8.).show(|ui| {
+                ui.add(|_, task| checkbox(&task.is_done, task.name));
+                ui.add(|_, task| select(&task.size).option(1, "Small").option(2, "Large"));
+                ui.text(|_, task, out| out.push(&format!("about {}", task.name)));
+            });
+        })
+        .selection(&self.selection)
+        .height(200.);
+    }
+}
+#[test]
+fn a_row_can_have_controls() {
+    let task = |name| Task {
+        name,
+        is_done: Value::new(false),
+        size: Value::new(1),
+    };
+    let rows = ListValue::new(["a", "b", "c"].map(task));
+    let selection = Selection::new();
+    let mut t = TestUi::new(
+        Tasks {
+            rows: rows.clone(),
+            selection: selection.clone(),
+        },
+        [400., 300.],
+    );
+    let done = || rows.with(|r| r.iter().map(|t| t.is_done.get()).collect::<Vec<_>>());
+    t.click((Role::CheckBox, "b"));
+    assert_eq!(done(), [false, true, false]);
+    // The control used the click.
+    assert_eq!(selection.get(), None);
+    t.click("about c");
+    assert_eq!(selection.get(), Some(Row::id(&rows.get(2).unwrap())));
+
+    // Each row has a select with a state of its own, which moves with the row.
+    t.click(Find::text("Small").nth(1));
+    assert!(t.has("Large"));
+    rows.move_row(1, 0);
+    t.settle();
+    t.click("Large");
+    let sizes = rows.with(|r| r.iter().map(|t| t.size.get()).collect::<Vec<_>>());
+    assert_eq!(sizes, [2, 1, 1]);
+    assert_eq!(
+        t.find_all(Role::ComboBox).len() + t.find_all(Role::Button).len(),
+        3
+    );
 }
