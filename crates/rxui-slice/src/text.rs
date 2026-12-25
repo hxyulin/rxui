@@ -1,0 +1,59 @@
+//! What the core needs from text layout.
+use crate::scene::{GlyphUpload, Kind};
+
+/// How a text looks, as far as it changes glyphs and sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    /// Size in logical pixels.
+    pub size: f32,
+    /// Distance between lines in logical pixels.
+    pub line_height: f32,
+    /// CSS weight, such as 400 or 700.
+    pub weight: u16,
+    /// All digits have the same width.
+    pub tabular: bool,
+}
+
+/// How a text fits into a width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fit {
+    /// One line of any width.
+    Line,
+    /// Breaks lines at this width.
+    Wrap(f32),
+    /// One line that ends with an ellipsis if it is wider.
+    Ellipsis(f32),
+}
+
+/// One glyph of a text, ready for the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    /// Left, top, width and height in logical pixels from the top left of the text.
+    pub rect: [f32; 4],
+    /// Left, top, width and height in texels of its glyph texture.
+    pub texels: [f32; 4],
+    /// [`Kind::Glyph`] or [`Kind::ColorGlyph`].
+    pub kind: Kind,
+}
+
+/// Shapes text and keeps the glyph textures.
+pub trait TextEngine {
+    /// Size of a text in logical pixels. It needs no glyph images.
+    fn measure(&mut self, text: &str, style: &TextStyle, fit: Fit) -> [f32; 2];
+    /// Appends the glyphs of a text, for drawing at `raster_scale` physical per logical pixel,
+    /// and returns its size. Spaces give no glyph.
+    fn glyphs(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        fit: Fit,
+        raster_scale: f32,
+        out: &mut Vec<Glyph>,
+    ) -> [f32; 2];
+    /// Side length of the glyph textures.
+    fn texture_size(&self) -> u32;
+    /// Takes the glyph images that are new since the last call.
+    fn take_uploads(&mut self) -> Vec<GlyphUpload>;
+    /// Increases when texels moved, so that all glyphs have to be written again.
+    fn generation(&self) -> u32;
+}

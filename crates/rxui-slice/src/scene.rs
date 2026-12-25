@@ -1,0 +1,219 @@
+//! What the core gives to a backend for one frame.
+//!
+//! The backend keeps instances and tables between frames. A frame has only what changed, and
+//! the list of draws. Positions are in logical pixels with y down.
+use std::ops::Range;
+
+/// One box or glyph. All kinds share a format, a buffer and a shader.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Instance {
+    /// Left, top, width and height within the [`Space`].
+    pub rect: [f32; 4],
+    /// For a box, the radii from the top left, clockwise. For a glyph, left, top, width and
+    /// height in texels of the glyph texture.
+    pub shape: [f32; 4],
+    /// Fill, or the color of a glyph; see [`Paint`].
+    pub color: Paint,
+    /// Color of the border of a box. A shadow does not use it.
+    pub border_color: Paint,
+    /// Width of the border inside `rect`, or the standard deviation of a shadow.
+    pub border: f32,
+    /// Index of the [`Space`] in the low 24 bits, and the [`Kind`] in the high 8 bits.
+    pub space_kind: u32,
+}
+impl Instance {
+    /// Packs the index of a space and a kind for [`Self::space_kind`].
+    pub const fn pack(space: u32, kind: Kind) -> u32 {
+        space & 0x00ff_ffff | (kind as u32) << 24
+    }
+}
+
+/// What an [`Instance`] draws.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Draws nothing. Unused room of an element has this kind, which is also all zeros.
+    Empty = 0,
+    /// A rounded box with an optional border.
+    Box = 1,
+    /// The shadow of a rounded box. `rect` is the box, not the blurred area.
+    Shadow = 2,
+    /// Coverage from the glyph texture, in `color`.
+    Glyph = 3,
+    /// Premultiplied color from the color glyph texture.
+    ColorGlyph = 4,
+}
+
+/// A color, or a color of the theme.
+///
+/// With the highest bit set, the other bits are an index into [`Frame::colors`]. Otherwise it
+/// is red, green, blue in 8 bits each from the lowest, as sRGB, and alpha in 7 bits.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Paint(pub u32);
+impl Paint {
+    /// No color.
+    pub const NONE: Self = Self(0);
+    /// A straight sRGB color. The lowest bit of `a` is lost.
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self(r as u32 | (g as u32) << 8 | (b as u32) << 16 | ((a >> 1) as u32) << 24)
+    }
+    /// A color of the theme.
+    pub const fn theme(index: u32) -> Self {
+        Self(1 << 31 | index)
+    }
+}
+
+/// Where a group of instances is: a scroll area, an opacity group or a scaled canvas.
+///
+/// Scrolling and animation change only this. A position `p` is shown at `offset + p * scale`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Space {
+    /// Added after scaling, in logical pixels of the window.
+    pub offset: [f32; 2],
+    /// Scale of positions and sizes.
+    pub scale: f32,
+    /// Multiplies the alpha of each instance. Instances that overlap show through each other;
+    /// a group that must not do that needs a layer of its own, which the slice leaves out.
+    pub opacity: f32,
+    /// Left, top, right and bottom of the visible area, in logical pixels of the window.
+    pub clip: [f32; 4],
+}
+
+/// New content for a range of instances.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Write {
+    /// First instance in the buffer of the backend.
+    pub at: u32,
+    /// The new content in [`Frame::data`].
+    pub data: Range<u32>,
+}
+
+/// One entry of the draw list, from back to front.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Draw {
+    /// A range of instances.
+    Instances(Range<u32>),
+    /// The current picture of a video, scaled into `rect` of a space with its aspect kept.
+    Video {
+        /// The stream.
+        video: VideoId,
+        /// Left, top, width and height within the space.
+        rect: [f32; 4],
+        /// Index of the space.
+        space: u32,
+    },
+}
+/// Names a video stream of a backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VideoId(pub u32);
+
+/// Brightness and color planes of one picture, 8 bits, BT.709 in limited range.
+#[derive(Clone, Copy, Debug)]
+pub struct Nv12<'a> {
+    /// Width and height in pixels, both even.
+    pub size: [u32; 2],
+    /// `width * height` bytes.
+    pub luma: &'a [u8],
+    /// `width * height / 2` bytes, blue and red difference in turn.
+    pub chroma: &'a [u8],
+}
+
+/// Which glyph texture an upload is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlyphTexture {
+    /// One byte of coverage per texel.
+    Mask,
+    /// Four bytes of premultiplied sRGB per texel.
+    Color,
+}
+/// A glyph image that is new in a glyph texture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlyphUpload {
+    /// The texture.
+    pub texture: GlyphTexture,
+    /// Left, top, width and height in texels.
+    pub rect: [u32; 4],
+    /// Rows without padding.
+    pub pixels: Vec<u8>,
+}
+
+/// Everything a backend needs for one frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame<'a> {
+    /// Size of the target in physical pixels.
+    pub size: [u32; 2],
+    /// Physical pixels per logical pixel.
+    pub scale_factor: f32,
+    /// Straight sRGB color behind everything.
+    pub background: [f32; 4],
+    /// Instances that the buffer has to hold. A larger buffer keeps the old content.
+    pub instances: u32,
+    /// Changed ranges, which do not overlap.
+    pub writes: &'a [Write],
+    /// Content for `writes`.
+    pub data: &'a [Instance],
+    /// All spaces, if one changed.
+    pub spaces: Option<&'a [Space]>,
+    /// All colors of the theme as straight sRGB, if one changed.
+    pub colors: Option<&'a [[f32; 4]]>,
+    /// Side length of each glyph texture. If it differs from the last frame, `glyphs` has the
+    /// whole content again.
+    pub glyph_texture_size: u32,
+    /// New glyph images.
+    pub glyphs: &'a [GlyphUpload],
+    /// What to draw, from back to front.
+    pub draws: &'a [Draw],
+}
+
+/// Work of the last frame. It is the same on each computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Instances written, without those written again for another buffer.
+    pub instances: u32,
+    /// Bytes sent to the GPU, including those written again.
+    pub bytes: u64,
+    /// Draw calls.
+    pub draws: u32,
+}
+
+/// Draws frames into a target, which each backend defines.
+pub trait Backend {
+    /// A window image or a texture.
+    type Target<'a>;
+    /// What went wrong.
+    type Error: std::error::Error + 'static;
+
+    /// Whether [`Self::draw`] can start now without waiting for the GPU.
+    fn ready(&mut self) -> bool;
+    /// Applies the changes and draws. After an error, the changes count as lost, and the next
+    /// frame has to contain everything.
+    fn draw(&mut self, frame: &Frame<'_>, target: Self::Target<'_>) -> Result<Counts, Self::Error>;
+    /// Replaces the picture of a video. The next [`Self::draw`] shows it.
+    fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), Self::Error>;
+}
+
+const _: () = {
+    assert!(size_of::<Instance>() == 48);
+    assert!(size_of::<Space>() == 32);
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unused_room_is_all_zeros() {
+        assert_eq!(
+            Instance::default().space_kind,
+            Instance::pack(0, Kind::Empty)
+        );
+    }
+    #[test]
+    fn colors_and_theme_entries_differ() {
+        assert_eq!(Paint::rgba(1, 2, 3, 255).0 >> 31, 0);
+        assert_eq!(Paint::theme(7).0, 0x8000_0007);
+    }
+}

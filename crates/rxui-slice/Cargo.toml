@@ -1,0 +1,29 @@
+[package]
+name = "rxui-slice"
+description = "Trial of the 0.3 design from state to pixels; not published"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = ["wgpu"]
+# The backend that runs everywhere and is the reference for pixels.
+wgpu = ["dep:wgpu"]
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+wgpu = { workspace = true, optional = true }
+
+# Only the Metal backend may allow unsafe code, in its own module.
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "warn"
+undocumented_unsafe_blocks = "warn"

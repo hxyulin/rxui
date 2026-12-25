@@ -1,6 +1,6 @@
 # RXUI 0.3 design
 
-Status: draft for review. No code of 0.3 exists yet.
+Status: agreed. The slice, the first step below, is in progress in `crates/rxui-slice`.
 
 Two parts have a page of their own: [templates and the `ui!` macro](design-0.3-templates.md), and
 [tools](design-0.3-tools.md) for hot reload, inspecting and profiling.
@@ -573,10 +573,10 @@ Bevy does. Applications ship statically linked.
 | Different pixels per backend | The wgpu backend is the reference |
 | A plain field is read outside a `part`, or `cx.notify()` is missing | Debug builds compare and warn; the macro reports the first as an error |
 
-## Open questions
+## Decided on 2026-12-25
 
-1. Should `ui!` come after 0.3.0? It makes nothing faster, and the functions have to work first.
-2. Should the new inspector pages come after 0.3.0? The causes and counts are in the core from the
-   start, and hot reload and the pages of 0.2 are part of 0.3.0.
-3. Should `margin` stay? The draft keeps it.
-4. System layers for panels, which scroll without drawing, come after 0.3.0.
+- `ui!` comes after 0.3.0, and so do the new inspector pages. The causes and counts that the pages
+  need are in the core from the start. Hot reload and the inspector of 0.2 are part of 0.3.0.
+- Code that changes a plain field calls `cx.notify()`, and debug builds warn if it is missing.
+- `margin` stays.
+- System layers for panels, which scroll without drawing, come after 0.3.0.

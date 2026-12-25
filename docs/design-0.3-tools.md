@@ -1,6 +1,6 @@
 # RXUI 0.3 tools
 
-Part of the [0.3 design](design-0.3.md). Status: draft for review.
+Part of the [0.3 design](design-0.3.md). Status: agreed.
 
 0.2 has hot reload (`rxui dev`), an inspector in the window, and a command and MCP server for
 scripts and agents. They stay. Building views once changes what they have to show: a screen that
