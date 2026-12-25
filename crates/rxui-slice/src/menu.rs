@@ -253,7 +253,9 @@ fn follow(menus: &MenuBar) {
                 .collect::<Vec<_>>()
         };
         let state = crate::derive(state);
-        crate::Entity::build(|cx| cx.on_change(&state, |(), _, _| IS_NEW.set(true)))
+        crate::Entity::build(|cx| {
+            cx.on_change(&state, |(), _, _| IS_NEW.set(true));
+        })
     });
     let old = FOLLOWER.replace(follower);
     drop(old);

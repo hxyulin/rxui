@@ -450,7 +450,7 @@ fn a_condition_follows_what_it_read_last() {
 }
 
 #[test]
-fn a_condition_with_a_plain_field_is_reported() {
+fn a_condition_with_a_plain_field_follows_notify() {
     struct Plain(bool);
     impl View for Plain {
         fn build(&self, ui: &mut Ui<'_, Self>) {
@@ -468,12 +468,14 @@ fn a_condition_with_a_plain_field_is_reported() {
         this.0 = true;
         cx.notify();
     });
+    assert_eq!(t.text(), "yes");
+    assert_eq!(logged(), [""; 0]);
+    t.view.update(|this, _| this.0 = false);
+    #[cfg(debug_assertions)]
+    assert!(t.window.needs_frame());
     t.frame();
-    let log = logged();
-    assert!(
-        log.len() == 1 && log[0].contains("Make it a `Value`"),
-        "{log:?}"
-    );
+    #[cfg(debug_assertions)]
+    assert!(logged()[0].contains("Call `cx.notify()`"));
 }
 
 #[test]

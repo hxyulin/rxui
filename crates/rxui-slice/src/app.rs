@@ -52,7 +52,7 @@ impl Title {
             TextSource::Fixed(text) => Self::Fixed(text.as_str().to_owned()),
             TextSource::Bound(write) => Self::Live(derive(move || {
                 let mut out = Out::default();
-                write(&mut out);
+                write.run(&mut out);
                 out.as_str().to_owned()
             })),
         }

@@ -7,17 +7,18 @@ use crate::{
     edit::Input,
     follow::{Follower, new_birth},
     input::Named,
+    key::KeyId,
     movable::{Focused, Homes, Left, Movable, Store},
     paint::Scene,
     places::Places,
     popup::{Blocked, Popup, PopupSpec},
-    record::{Fill, Hook, Listener, References, Run, Site, State},
+    record::{Fill, Hook, Listener, References, Run, Site, State, Variant},
     refs::ElementRef,
     scene::Paint,
     style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -200,6 +201,8 @@ pub(crate) enum What {
 /// Decides whether the content of a part shows.
 pub(crate) struct Condition {
     pub run: Rc<dyn Fn() -> bool>,
+    /// The ID of the entity whose plain fields it can read.
+    pub owner: u32,
     pub birth: u32,
     pub signature: u32,
     pub is_met: bool,
@@ -212,7 +215,7 @@ pub(crate) struct Scope {
     pub condition: Option<Box<Condition>>,
     pub states: Vec<State>,
     pub hooks: Vec<Hook>,
-    pub variant: u64,
+    pub variant: Option<Variant>,
     pub site: Site,
 }
 impl Scope {
@@ -224,7 +227,7 @@ impl Scope {
             condition: None,
             states: Vec::new(),
             hooks: Vec::new(),
-            variant: 0,
+            variant: None,
             site,
         }
     }
@@ -236,7 +239,7 @@ impl Scope {
 }
 /// What only some elements have.
 pub(crate) struct Extra {
-    pub key: Option<u64>,
+    pub key: Option<KeyId>,
     pub binds: Vec<ViewBind>,
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
@@ -345,6 +348,17 @@ pub(crate) struct Tree {
     pub tooltip: Option<(u32, u32)>,
     pub laid_out: u32,
     pub shaped: u32,
+}
+/// How many elements, parts and views can be inside of each other. Layout and drawing recurse. A level
+/// takes up to 5 KB of the stack in a debug build, and a thread of a test has 2 MB.
+pub(crate) const MOST_DEPTH: usize = 256;
+#[cold]
+pub(crate) fn check_depth(depth: usize) {
+    assert!(
+        depth <= MOST_DEPTH,
+        "more than {MOST_DEPTH} elements, parts and views are inside of each other. Show deep data as \
+         rows with an indent, and look for a part or a view that shows itself"
+    );
 }
 impl Tree {
     /// Makes the roots of a window in `store`.
@@ -609,9 +623,17 @@ impl Tree {
     /// Queues hooks of one kind whose owner is not in `others`. `place` is the queue of the window or
     /// the movable that they are in.
     pub fn queue_hooks(&mut self, place: u16, hooks: &[Hook], others: &[Hook], leaves: bool) {
-        let some = hooks
-            .iter()
-            .filter(|h| h.leaves == leaves && !others.iter().any(|other| other.owner == h.owner));
+        let mut hooks = hooks.iter().filter(|h| h.leaves == leaves).peekable();
+        if hooks.peek().is_none() {
+            return;
+        }
+        // A few are faster without a set.
+        let set: Option<FxHashSet<KeyId>> =
+            (others.len() > 16).then(|| others.iter().map(|other| other.owner).collect());
+        let some = hooks.filter(|h| match &set {
+            Some(set) => !set.contains(&h.owner),
+            None => !others.iter().any(|other| other.owner == h.owner),
+        });
         self.hooks.extend(some.map(|h| (place, h.call.clone())));
     }
     /// Queues what has to run because the whole window goes.
@@ -785,6 +807,8 @@ impl Tree {
         self.layout_waits = true;
         let depth = self.depth(e);
         if self.layout_queue.len() <= depth {
+            // Everything that a parent gets comes here, before anything recurses into it.
+            check_depth(depth);
             self.layout_queue.resize_with(depth + 1, Vec::new);
         }
         self.layout_queue[depth].push(e);

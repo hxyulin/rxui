@@ -129,7 +129,16 @@ pub(crate) fn request_command(id: u32) {
     REQUESTS.with_borrow_mut(|r| r.push((window, Request::Command(id))));
 }
 pub(crate) fn request_blur() {
-    REQUESTS.with_borrow_mut(|r| r.push((CURRENT.get(), Request::Blur)));
+    let window = CURRENT.get();
+    if window == 0 {
+        log::warn!("`cx.blur()` does nothing outside of a listener, because no window is meant");
+        return;
+    }
+    REQUESTS.with_borrow_mut(|r| r.push((window, Request::Blur)));
+}
+#[cfg(test)]
+pub(crate) fn request_count() -> usize {
+    REQUESTS.with_borrow(Vec::len)
 }
 #[inline]
 pub(crate) fn take_requests(window: u16) -> Vec<Request> {

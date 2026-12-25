@@ -8,16 +8,17 @@ use crate::{
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
+    key::KeyId,
     list::{ListSource, Row, derive_rows},
     movable::Movable,
     native::{MotionEvent, WindowEvent},
     record::{
-        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
-        Recorder, Run, Setting, Site, Slot, Target, TextSource, report,
+        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, OfView, Prop,
+        Property, Recorder, Run, Setting, Shows, Site, Slot, Target, TextSource, report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
-    source::hash,
+    seal::{CORE, Core, Sealed},
     style::{Align, Justify, Length, Look},
     tree::Kind,
     value::Source,
@@ -29,8 +30,8 @@ use std::{fmt, hash::Hash, marker::PhantomData, rc::Rc};
 pub trait View: Sized + 'static {
     /// Creates the elements, once for each place where the view is shown.
     ///
-    /// A plain field that is read here does not update the screen. Use a [`Value`](crate::Value), or read it
-    /// in [`Ui::part`].
+    /// A plain field that is read here, outside of an inner function, does not update the screen. Use a
+    /// [`Value`](crate::Value), or read it in a function such as that of [`Ui::text`] or [`Ui::part`].
     fn build(&self, ui: &mut Ui<'_, Self>);
 }
 
@@ -45,11 +46,12 @@ pub trait Control<V: 'static> {
 }
 
 /// Something that takes elements: [`Ui`] or [`RowUi`].
-pub trait Surface {
+/// Only RXUI implements it.
+pub trait Surface: Sealed {
     #[doc(hidden)]
-    fn recorder(&mut self) -> &mut Recorder;
+    fn recorder(&mut self, _: Core) -> &mut Recorder;
     #[doc(hidden)]
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target);
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target);
 }
 /// Hides the private type in [`Surface`].
 pub struct SiteOf(Site);
@@ -60,7 +62,7 @@ pub struct Ui<'a, V: 'static> {
     entity: &'a Entity<V>,
     /// Where `ui.keep` finds something again: the place of the entity, or of a control that is
     /// being added.
-    place: u64,
+    place: KeyId,
 }
 impl<V> fmt::Debug for Ui<'_, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -82,20 +84,20 @@ impl<V, T> fmt::Debug for RowUi<'_, V, T> {
     }
 }
 impl<V> Surface for Ui<'_, V> {
-    fn recorder(&mut self) -> &mut Recorder {
+    fn recorder(&mut self, _: Core) -> &mut Recorder {
         self.rec
     }
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target) {
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target) {
         let node = &mut self.rec.nodes[at as usize];
         node.unbind(target);
         node.binds.push((Bound::View(run), site.0, target));
     }
 }
 impl<V, T> Surface for RowUi<'_, V, T> {
-    fn recorder(&mut self) -> &mut Recorder {
+    fn recorder(&mut self, _: Core) -> &mut Recorder {
         self.rec
     }
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target) {
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target) {
         self.bind_row(at, RowBind::Shared(run), site.0, target);
     }
 }
@@ -185,12 +187,12 @@ fn add(rec: &mut Recorder, kind: Kind) -> &mut Node {
 fn add_text(ui: &mut dyn Surface, kind: Kind, text: TextSource) {
     match text {
         TextSource::Fixed(words) => {
-            ui.recorder().add(kind, words);
+            ui.recorder(CORE).add(kind, words);
         }
         TextSource::Bound(run) => {
-            add(ui.recorder(), kind);
-            let at = ui.recorder().nodes.len() as u32 - 1;
-            ui.bind(at, run, SiteOf(Site::here()), Target::Text);
+            add(ui.recorder(CORE), kind);
+            let at = ui.recorder(CORE).nodes.len() as u32 - 1;
+            ui.bind(CORE, at, run, SiteOf(Site::here()), Target::Text);
         }
     }
 }
@@ -267,30 +269,21 @@ macro_rules! elements {
 
 impl<'a, V: 'static> Ui<'a, V> {
     pub(crate) fn new(rec: &'a mut Recorder, entity: &'a Entity<V>) -> Self {
-        let place = entity.place();
-        Self { rec, entity, place }
+        Self::at(rec, entity, entity.place())
     }
     /// A function that fills a part of what is written here.
     pub(crate) fn fill(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Fill {
         let (entity, place) = (self.entity.clone(), self.place);
         Rc::new(move |rec| {
-            entity.read(|view| {
-                f(
-                    view,
-                    &mut Ui {
-                        rec,
-                        entity: &entity,
-                        place,
-                    },
-                )
-            })
+            entity.read(|view| f(view, &mut Ui::at(rec, &entity, place)));
         })
     }
     /// Continues at a place that [`Self::place`] gave.
-    pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: u64) -> Self {
+    pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: KeyId) -> Self {
+        entity.show_in(rec.home);
         Self { rec, entity, place }
     }
-    pub(crate) fn place(&self) -> u64 {
+    pub(crate) fn place(&self) -> KeyId {
         self.place
     }
     /// The number in the recorder of the element that a popup written now would be next to.
@@ -299,11 +292,12 @@ impl<'a, V: 'static> Ui<'a, V> {
     }
     /// Whether this is the inside of a control.
     pub(crate) fn is_control(&self) -> bool {
-        self.place != u64::from(self.entity.id())
+        self.place != KeyId::of_id(self.entity.id())
     }
     elements!();
 
-    /// A text that `f` writes. It runs again when a value that it reads changes.
+    /// A text that `f` writes. It runs again when a value that it reads changes, or after
+    /// `cx.notify()`.
     #[track_caller]
     pub fn text(
         &mut self,
@@ -314,12 +308,12 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.element()
     }
     fn writes(&self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Run {
-        let entity = self.entity.clone();
-        Rc::new(move |out| {
-            entity
-                .peek(|view| f(view, out))
-                .expect("formatting a text works");
-            Setting::Text
+        Rc::new(OfView {
+            entity: self.entity.clone(),
+            f: move |view: &V, out: &mut Out| {
+                f(view, out).expect("formatting a text works");
+                Setting::Text
+            },
         })
     }
     /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_propose`] can change
@@ -342,7 +336,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows another view here. One view can be shown in several places.
     #[track_caller]
     pub fn view<W: View>(&mut self, view: &Entity<W>) -> Element<'_, Self, kinds::Group> {
-        let key = u64::from(view.id());
+        let key = KeyId::of_id(view.id());
         let mut group: Element<'_, Self, kinds::Group> = self.group(Content::Build(build(view)));
         // Another view must not get the elements of this one.
         group.node().key = Some(key);
@@ -354,7 +348,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// It behaves like [`Self::stack`] in the layout.
     #[track_caller]
     pub fn movable(&mut self, movable: &Movable) -> Element<'_, Self, kinds::Group> {
-        let key = u64::from(movable.id());
+        let key = KeyId::of_id(movable.id());
         let mut group = self.group(Content::Movable(movable.clone()));
         group.node().key = Some(key);
         group
@@ -396,7 +390,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows content while `condition` is true. The content runs again only if the result
     /// changes, or like a part for what it reads itself.
     ///
-    /// The condition follows the values that it reads. A plain field needs [`Self::part`].
+    /// The condition follows the values that it reads. After a change of a plain field, call
+    /// `cx.notify()`.
     #[track_caller]
     pub fn when(
         &mut self,
@@ -404,7 +399,10 @@ impl<'a, V: 'static> Ui<'a, V> {
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
         let view = self.entity.clone();
-        let condition = Rc::new(move || view.peek(&condition));
+        let condition = Shows {
+            owner: view.id(),
+            run: Rc::new(move || view.peek(&condition)),
+        };
         let fill = self.fill(f);
         self.group(Content::When(condition, fill))
     }
@@ -465,7 +463,7 @@ impl<'a, V: 'static> Ui<'a, V> {
             variants: Some(&mut variants),
             of_control: self.is_control(),
         });
-        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(), fns);
+        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(CORE), fns);
         variants.push(rec.nodes);
         Content::Each(Rc::new(variants), Rc::new(rows))
     }
@@ -522,12 +520,12 @@ impl<'a, V: 'static> Ui<'a, V> {
         key: impl Hash,
         control: impl Control<V>,
     ) -> Element<'_, Self, kinds::Control> {
-        self.add_control(Some(hash(key)), control)
+        self.add_control(Some(KeyId::of(key)), control)
     }
     #[track_caller]
     fn add_control<C: Control<V>>(
         &mut self,
-        key: Option<u64>,
+        key: Option<KeyId>,
         control: C,
     ) -> Element<'_, Self, kinds::Control> {
         let (place, is_repeated) = self.rec.added::<C>(self.place, key);
@@ -550,7 +548,7 @@ impl<'a, V: 'static> Ui<'a, V> {
                 node.key = Some(if n == 0 {
                     key
                 } else {
-                    hash((key, n, node.key))
+                    KeyId::join((key, n, node.key))
                 });
             }
         }
@@ -570,6 +568,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     ///
     /// Each control has keys of its own. If one part uses a key twice for the same type, this is
     /// reported, and the second one keeps something of its own.
+    ///
+    /// Two keys with the same [`Hash`] are the same key. With a derived one, they are then also equal.
     #[track_caller]
     pub fn keep<S: Clone + 'static>(&self, key: impl Hash, init: impl FnOnce() -> S) -> S {
         self.rec.keep(self.place, key, init)
@@ -589,12 +589,13 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn entity(&self) -> &Entity<V> {
         self.entity
     }
-    /// Makes a listener of this view that a control can call.
+    /// Makes a listener of this view that a control can call. It does not keep this view, and does
+    /// nothing after its end.
     pub fn handler<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::new(self.entity, f)
+        Handler::new(self.entity.downgrade(), f)
     }
     /// Makes content of this view that a control can show with [`Self::insert`].
     pub fn content(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Slot {
@@ -747,13 +748,13 @@ fn set<T: 'static>(
 ) {
     match prop {
         Prop::Fixed(value) => {
-            let node = &mut ui.recorder().nodes[at as usize];
+            let node = &mut ui.recorder(CORE).nodes[at as usize];
             node.unbind(target);
             make(value).apply(&mut node.style);
         }
         Prop::Bound(f) => {
             let run = Rc::new(move |_: &mut Out| make(f()));
-            ui.bind(at, run, SiteOf(Site::here()), target);
+            ui.bind(CORE, at, run, SiteOf(Site::here()), target);
         }
     }
 }
@@ -772,7 +773,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         self.ui
     }
     pub(crate) fn node(&mut self) -> &mut Node {
-        &mut self.ui.recorder().nodes[self.at as usize]
+        &mut self.ui.recorder(CORE).nodes[self.at as usize]
     }
     properties! {
         /// A fixed width.
@@ -928,18 +929,19 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         look.focusable = others | (cursor as u32 + 1) << Look::CURSOR;
         self
     }
-    /// Finds this element again when a part or a view runs again, even if its place differs.
+    /// Finds this element again when a part or a view runs again, even if its place differs. Two keys
+    /// with the same [`Hash`] are the same key.
     ///
     /// A control in a loop needs [`Ui::add_keyed`] instead.
     #[track_caller]
     pub fn key(mut self, key: impl Hash) -> Self {
-        if self.ui.recorder().repeated == Some(self.at) {
+        if self.ui.recorder(CORE).repeated == Some(self.at) {
             report(
                 Site::here(),
                 "`key` comes too late for the state of a control in a loop. Use `ui.add_keyed`",
             );
         }
-        self.node().key = Some(hash(key));
+        self.node().key = Some(KeyId::of(key));
         self
     }
     numbers! {
@@ -1137,9 +1139,9 @@ macro_rules! parents {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             /// Creates the children.
             pub fn show(self, f: impl FnOnce(&mut U)) {
-                let parent = self.ui.recorder().open(self.at);
+                let parent = self.ui.recorder(CORE).open(self.at);
                 f(self.ui);
-                self.ui.recorder().close(parent);
+                self.ui.recorder(CORE).close(parent);
             }
         }
     )*};
@@ -1347,15 +1349,17 @@ listeners! {
 macro_rules! bindings {
     ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
         /// Properties that a function of the view computes. It runs again when a value that it
-        /// reads changes.
+        /// reads changes, or after `cx.notify()`.
         impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark = 1;)?
-                let entity = self.ui.entity.clone();
-                let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f)));
-                self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
+                let run: Run = Rc::new(OfView {
+                    entity: self.ui.entity.clone(),
+                    f: move |view: &V, _: &mut Out| Setting::$setting(f(view)),
+                });
+                self.ui.bind(CORE, self.at, run, SiteOf(Site::here()), Target::$setting);
                 self
             })*
         }
@@ -1419,7 +1423,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     pub fn bind_text(self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Self {
         let run = self.ui.writes(f);
         self.ui
-            .bind(self.at, run, SiteOf(Site::here()), Target::Text);
+            .bind(CORE, self.at, run, SiteOf(Site::here()), Target::Text);
         self
     }
 }

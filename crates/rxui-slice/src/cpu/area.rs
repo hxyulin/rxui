@@ -4,11 +4,13 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Area(pub [i32; 4]);
 impl Area {
+    /// Far more than any target in pixels, and little enough for sums. Everything further away is
+    /// as if it was here.
+    pub(super) const FAR: f32 = 1e6;
     pub(super) const NONE: Self = Self([0; 4]);
 
     pub(super) fn new(edges: [f32; 4]) -> Self {
-        // Far more than any target, and little enough for sums.
-        let [l, t, r, b] = edges.map(|v| v.clamp(-1e6, 1e6) as i32);
+        let [l, t, r, b] = edges.map(|v| v.clamp(-Self::FAR, Self::FAR) as i32);
         Self([l, t, r, b]).checked()
     }
     pub(super) fn of_size(size: [u32; 2]) -> Self {

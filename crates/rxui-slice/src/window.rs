@@ -2,7 +2,7 @@
 use crate::{
     canvas::Canvas,
     drag::{Above, EdgeScroll},
-    each::{Each, Part, PartBind, Pulled, Record, Template},
+    each::{Each, Part, PartBind, Pulled, Record, Template, targets},
     edit::{Input, InputSpec, Press},
     entity::{Entity, defer, run_deferred},
     focus::{KeyCode, Modifiers},
@@ -11,20 +11,27 @@ use crate::{
     list::{RowId, Step},
     movable::Store,
     native::{self, Place, Shared},
-    record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Site},
+    record::{
+        Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site, Target,
+        is_same_variant,
+    },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     select::TextSelection,
     selection::take_found,
     send::FRAME_BUDGET,
     series::Series,
+    siblings::{Searches, want},
     text::TextEngine,
     tooltip::Tooltip,
-    tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
+    tree::{
+        Condition, Kind, MOST_DEPTH, NONE, Scope, Tree, ViewBind, What, check_depth, scope_follower,
+    },
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
     words::{Out, Words},
 };
+use rustc_hash::FxHashMap;
 use std::{
     fmt,
     ops::Range,
@@ -33,11 +40,16 @@ use std::{
     time::Duration,
 };
 
-/// How often content may change the size that it depends on.
+/// How often content may change a size that other content depends on, in one frame. The next frame
+/// goes on with the rest.
 const MOST_ROUNDS: u32 = 4;
+/// In how many frames one element may be in that rest, before its content counts as one that changes
+/// its own size without an end.
+const MOST_RESTS: u8 = 4;
 
 /// Work of one frame in the core. It is the same on each computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FrameCounts {
     /// Changes of values and lists since the last frame, in all windows of the thread.
     pub values: u32,
@@ -72,6 +84,10 @@ pub struct Window {
     counts: FrameCounts,
     pub(crate) out: Out,
     queue: Vec<Follower>,
+    /// How often an element was left for the next frame since the layout was complete.
+    rests: FxHashMap<u32, u8>,
+    /// How many views and parts run inside of each other now.
+    nested: usize,
     /// `build` of all views runs again.
     pub(crate) rebuilding: bool,
     /// An element that had the focus in another place, and the movable that brought it.
@@ -183,6 +199,8 @@ impl Window {
             counts: FrameCounts::default(),
             out: Out::default(),
             queue: Vec::new(),
+            rests: Default::default(),
+            nested: 0,
             rebuilding: false,
             came_with_focus: None,
             pointer: Pointer::default(),
@@ -302,6 +320,8 @@ impl Window {
     /// Handles messages, runs what follows a change, lays out and writes the scene. The backend needs the new
     /// images of `text` before it draws; see [`Backend`](crate::scene::Backend).
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
+        // A panic can have ended the last frame.
+        self.nested = 0;
         run_deferred();
         receive(FRAME_BUDGET);
         self.tree.end_movables();
@@ -329,10 +349,11 @@ impl Window {
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
             if resized.is_empty() && !moved {
+                self.rests.clear();
                 break;
             }
             if round == MOST_ROUNDS {
-                log::warn!("content that depends on a size changes that size again and again");
+                self.leave_rest(resized);
                 break;
             }
             for e in resized {
@@ -373,6 +394,28 @@ impl Window {
         self.check();
         counts
     }
+    /// Turns the check of debug builds on or off. A release build has no check, so this does nothing
+    /// there.
+    #[cfg(not(debug_assertions))]
+    pub fn set_checks(&mut self, on: bool) {
+        let _ = on;
+    }
+    /// Keeps what depends on a size for the next frame.
+    #[cold]
+    fn leave_rest(&mut self, mut resized: Vec<u32>) {
+        let mut is_endless = false;
+        resized.retain(|e| {
+            let count = self.rests.entry(*e).or_default();
+            *count += 1;
+            is_endless |= *count > MOST_RESTS;
+            *count <= MOST_RESTS
+        });
+        if is_endless {
+            log::warn!("content that depends on a size changes that size again and again");
+        }
+        // A list can wait there already.
+        self.tree.resized.append(&mut resized);
+    }
     /// The result of the last [`Self::frame`]. Each frame has to reach the backend once.
     pub fn scene(&mut self) -> Frame<'_> {
         let send_colors = std::mem::take(&mut self.send_colors);
@@ -395,23 +438,27 @@ impl Window {
     }
 
     pub(crate) fn recorder(&self, states: Vec<crate::record::State>) -> Recorder {
-        Recorder::new(states, self.size_value())
+        Recorder::new(states, self.size_value(), self.home)
     }
 
     /// Runs parts and bindings whose values changed, each once.
     pub(crate) fn flush(&mut self) {
         let mut queue = std::mem::take(&mut self.queue);
         follow::take_queue(self.id, &mut queue);
+        self.find_notified(self.id, &mut queue);
         let mut more = Vec::new();
         self.tree.arrived.clear();
-        for home in self.tree.homes.shown(self.id) {
+        let homes: Vec<_> = self.tree.homes.shown(self.id).collect();
+        for home in homes {
             follow::take_queue(home, &mut more);
+            self.find_notified(home, &mut more);
             queue.append(&mut more);
         }
         self.run_queue(&mut queue);
         // A movable that came in has the changes since it was shown last.
         while let Some(home) = self.tree.arrived.pop() {
             follow::take_queue(home, &mut queue);
+            self.find_notified(home, &mut queue);
             self.run_queue(&mut queue);
         }
         self.queue = queue;
@@ -536,7 +583,9 @@ impl Window {
         let (run, known, site) = (bind.run.clone(), bind.signature, bind.site);
         let me = self.bind_follower(e, n, bind.birth);
         let result = self.run_bind(site, |out| {
-            let first = follow::run(me, Follower::NOBODY, Track::Signature(known), || run(out));
+            let first = follow::run(me, Follower::NOBODY, Track::Signature(known), || {
+                run.run(out)
+            });
             if known != 0 && first.1.signature == known {
                 return (first, me.birth);
             }
@@ -546,7 +595,7 @@ impl Window {
                 birth: new_birth(),
                 ..me
             };
-            let again = follow::run(me, Follower::NOBODY, Track::Fresh, || run(out));
+            let again = follow::run(me, Follower::NOBODY, Track::Fresh, || run.run(out));
             (again, me.birth)
         });
         if let Some(((setting, reads), birth)) = result {
@@ -573,6 +622,7 @@ impl Window {
         let mut places: Vec<(u32, u32)> = Vec::with_capacity(nodes.len() + 1);
         places.push((parent, self.tree.links[parent as usize].first));
         let mut scopes = Vec::new();
+        let mut searches = Searches::default();
         // Nodes are large, so they stay where they are.
         for node in &mut nodes {
             let at = match node.parent {
@@ -581,7 +631,8 @@ impl Window {
             };
             let (parent, next) = places[at];
             let (content, node_site) = (node.content.take(), node.site);
-            let old = self.find(next, node, content.as_ref());
+            let want = want(node, content.as_ref());
+            let old = searches.find(&self.tree, at as u32, next, want);
             let e = match old {
                 Some(e) => {
                     if e == next {
@@ -627,43 +678,18 @@ impl Window {
                 rest = next;
             }
         }
+        if scopes.is_empty() {
+            return;
+        }
+        // Views and parts alone have no layout, which would notice this.
+        self.nested += 1;
+        if self.nested > MOST_DEPTH {
+            check_depth(self.nested);
+        }
         for (e, content, site) in scopes {
             self.set_content(e, content, site);
         }
-    }
-    /// Finds the old element for a node among the siblings from `next`.
-    fn find(&self, next: u32, node: &Node, content: Option<&Content>) -> Option<u32> {
-        let mut e = next;
-        while e != NONE {
-            let extra = self.tree.extra(e);
-            let scope = extra.and_then(|x| x.scope.as_ref());
-            let has_condition = scope.is_some_and(|s| s.condition.is_some());
-            let same_content = matches!(
-                (scope.map(|s| &s.what), content),
-                (None, None)
-                    | (Some(What::Build(_)), Some(Content::Build(_)))
-                    | (
-                        Some(What::Part(_)),
-                        Some(Content::Part(_) | Content::When(..))
-                    )
-                    | (Some(What::Sized(_)), Some(Content::Sized(_)))
-                    | (Some(What::Canvas(..)), Some(Content::Canvas(_)))
-                    | (Some(What::Each(_)), Some(Content::Each(..)))
-                    | (Some(What::Movable(_)), Some(Content::Movable(_)))
-            ) || matches!(
-                (scope.map(|s| &s.what), content),
-                (Some(What::Popup(a)), Some(Content::Popup(b))) if a.is_dialog() == b.is_dialog()
-            );
-            if self.tree.heads[e as usize].kind == node.kind
-                && extra.and_then(|x| x.key) == node.key
-                && same_content
-                && has_condition == matches!(content, Some(Content::When(..)))
-            {
-                return Some(e);
-            }
-            e = self.tree.links[e as usize].next;
-        }
-        None
+        self.nested -= 1;
     }
     /// Runs the bindings of a node for the first time.
     fn first_binds(&mut self, e: u32, node: &mut Node) -> Vec<ViewBind> {
@@ -675,7 +701,7 @@ impl Window {
             let birth = new_birth();
             let me = self.bind_follower(e, n as u16, birth);
             let result = self.run_bind(site, |out| {
-                follow::run(me, Follower::NOBODY, Track::Fresh, || run(out))
+                follow::run(me, Follower::NOBODY, Track::Fresh, || run.run(out))
             });
             let mut signature = 0;
             if let Some((setting, reads)) = result {
@@ -804,9 +830,10 @@ impl Window {
         let mut condition = None;
         let what = match content {
             Content::Build(fill) => What::Build(fill),
-            Content::When(run, fill) => {
+            Content::When(Shows { run, owner }, fill) => {
                 condition = Some(Box::new(Condition {
                     run,
+                    owner,
                     birth: new_birth(),
                     signature: 0,
                     is_met: false,
@@ -921,7 +948,7 @@ impl Window {
         self.counts.parts += 1;
         let size = self.tree.geometry[e as usize].size;
         let mut rec = self.recorder(scope.states.clone());
-        rec.last_variant = scope.variant;
+        rec.last_variant = scope.variant.clone();
         // The followers of the last run die with the old birth number.
         let birth = new_birth();
         let me = scope_follower(window, e, birth);
@@ -954,8 +981,8 @@ impl Window {
         }
         scope.birth = birth;
         let old_states = std::mem::replace(&mut scope.states, rec.take_states());
-        let other = scope.variant != rec.variant;
-        scope.variant = rec.variant;
+        let other = !is_same_variant(&scope.variant, &rec.variant);
+        scope.variant = rec.variant.take();
         let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());
         self.tree.need_extra(e).scope = Some(scope);
         #[cfg(debug_assertions)]
@@ -1059,9 +1086,19 @@ impl Window {
         let me = scope_follower(self.home, e, birth);
         let is_list = self.tree.heads[e as usize].kind == Kind::List;
         let mut first_bind = 0;
+        let depth = self.tree.depth_of(e);
         let templates: Vec<_> = nodes
             .iter()
             .map(|nodes| {
+                // The elements of a row are created together, so nothing else notices this.
+                let mut depths: Vec<usize> = Vec::with_capacity(nodes.len());
+                for node in nodes {
+                    depths.push(depths.get(node.parent as usize).map_or(depth, |d| *d) + 1);
+                }
+                let most = depths.into_iter().max().unwrap_or(0);
+                if most > MOST_DEPTH {
+                    check_depth(most);
+                }
                 let roots = nodes.iter().filter(|n| n.parent == NO_PARENT).count();
                 assert!(
                     !is_list || roots == 1,
@@ -1192,11 +1229,14 @@ impl Window {
                         }
                     }
                 }
-                if a.style == b.style && a.text.as_bytes() == b.text.as_bytes() {
+                // What a binding wrote is not in the template.
+                if a.style == b.style
+                    && a.text.as_bytes() == b.text.as_bytes()
+                    && targets(&new.nodes[kind], part).eq(targets(&old.nodes[kind], part))
+                {
                     continue;
                 }
-                let node = new.nodes[kind].get(part);
-                let is_bound = node.is_some_and(|n| !n.binds.is_empty());
+                let has_bound_text = targets(&new.nodes[kind], part).any(|t| t == Target::Text);
                 for &record in &new.order {
                     if !new.kinds.is_empty() && usize::from(new.kinds[record as usize]) != kind {
                         continue;
@@ -1204,7 +1244,7 @@ impl Window {
                     let e = new.records[record as usize].base + part as u32;
                     let style = *self.tree.styles.get(a.style);
                     self.tree.set_style(e, &style);
-                    if !is_bound {
+                    if !has_bound_text {
                         self.tree.set_text(e, a.text.as_str());
                     }
                 }

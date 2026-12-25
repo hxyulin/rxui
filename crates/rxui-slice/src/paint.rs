@@ -61,6 +61,8 @@ pub(crate) struct Scene {
     /// An element has another place or size, so the pointer can be over something else.
     pub moved: bool,
     pub rewrite: bool,
+    /// Glyphs had no room in their texture when this was written.
+    lacks_glyphs: bool,
     /// Elements that show a video.
     videos: Vec<Video>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
@@ -308,9 +310,11 @@ impl Tree {
         self.scene.write_end = NONE;
         self.drop_dead();
         // If much content has left, writing the changes first would be for nothing.
-        self.scene.rewrite |=
-            text.generation() != self.scene.generation || self.scene.is_mostly_unused();
+        self.scene.rewrite |= text.generation() != self.scene.generation
+            || self.scene.is_mostly_unused()
+            || self.scene.lacks_glyphs;
         self.paint_until_stable(text);
+        self.scene.lacks_glyphs |= text.take_missing();
         self.scene.moved = false;
         if let Some(e) = self.scene.blinking.take()
             && let Some((at, caret)) = self.blink(e)
@@ -341,6 +345,8 @@ impl Tree {
                 return;
             }
             self.scene.generation = text.generation();
+            self.scene.lacks_glyphs = false;
+            text.take_missing();
             self.paint_everything(text);
             if text.generation() == self.scene.generation {
                 return;

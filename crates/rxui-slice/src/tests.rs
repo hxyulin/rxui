@@ -19,6 +19,7 @@ mod commands;
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]
 mod dashboard;
+mod depth;
 mod dialogs;
 mod disabled;
 #[path = "../examples/shared/dock.rs"]
@@ -28,6 +29,7 @@ mod drag;
 mod edits;
 #[path = "../examples/shared/forms.rs"]
 mod forms;
+mod hazards;
 mod input;
 mod keys;
 mod layout;

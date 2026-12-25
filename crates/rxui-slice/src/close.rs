@@ -206,9 +206,9 @@ impl<V: 'static> Cx<'_, V> {
     ///         });
     ///     }
     /// }
-    /// let mut t = TestUi::new(Note::new(), [300., 200.]);
+    /// let mut t = TestUi::of(&Note::new(), [300., 200.]);
     /// t.click("Note");
-    /// t.type_text("Milk");
+    /// t.write("Milk");
     /// assert!(!t.request_close());
     /// t.click("Discard");
     /// assert!(t.has_quit());

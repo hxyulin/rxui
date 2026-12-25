@@ -150,10 +150,8 @@ fn a_new_picture_runs_no_view_and_no_layout(rendering: Rendering) {
     t.video.send(picture(200));
     assert!(t.needs_frame(0) && !t.needs_frame(1));
     let counts = t.draw(0).unwrap().unwrap();
-    let expected = FrameCounts {
-        draws: 1,
-        ..FrameCounts::default()
-    };
+    let mut expected = FrameCounts::default();
+    expected.draws = 1;
     assert_eq!(counts, expected);
     let after = t.pictures();
     assert!(before[0] != after[0] && before[1] == after[1]);

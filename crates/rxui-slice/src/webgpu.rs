@@ -1021,6 +1021,9 @@ impl Backend for WebGpu {
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), WebGpuError> {
         self.guarded(|this| this.write_video(video, picture))
     }
+    fn remove_video(&mut self, video: VideoId) {
+        self.videos.remove(&video);
+    }
 }
 
 /// The background as premultiplied linear light.

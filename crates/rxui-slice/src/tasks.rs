@@ -5,7 +5,7 @@
 //! at the same place.
 use crate::{
     entity::{Attached, Cx, WeakEntity},
-    follow::new_id,
+    follow::new_key,
     send::{self, Deadline, Deliver},
     timer::Task,
     value::{INBOX, Inbox},
@@ -84,7 +84,7 @@ impl Drop for Running {
 }
 
 /// Belongs to the entity, and cancels the job when that ends.
-pub(crate) struct End(u32);
+pub(crate) struct End(u64);
 impl Attached for End {
     fn is_live(&self) -> bool {
         send::has_end(self.0)
@@ -98,7 +98,7 @@ impl Drop for End {
 
 /// Calls `done`, unless the job ended before.
 fn finish<V: 'static, T>(
-    id: u32,
+    id: u64,
     entity: &WeakEntity<V>,
     done: &Cell<Option<impl FnOnce(&mut V, T, &mut Cx<'_, V>)>>,
     result: T,
@@ -112,7 +112,7 @@ fn finish<V: 'static, T>(
 /// A job on another thread, on the side of the UI thread.
 #[cfg(not(target_arch = "wasm32"))]
 struct Job<V, T, F> {
-    id: u32,
+    id: u64,
     shared: Arc<Shared<T>>,
     entity: WeakEntity<V>,
     done: Cell<Option<F>>,
@@ -149,7 +149,7 @@ impl<V, T, F> Drop for Job<V, T, F> {
 /// The side of a [`Job`] that works.
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker<T> {
-    id: u32,
+    id: u64,
     shared: Arc<Shared<T>>,
     inbox: Arc<Inbox>,
 }
@@ -169,7 +169,7 @@ fn job<V: 'static, T: Send + 'static>(
     entity: WeakEntity<V>,
     done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
 ) -> (Worker<T>, Task, End) {
-    let id = new_id();
+    let id = new_key();
     let shared = Arc::new(Shared {
         result: Mutex::new(None),
         is_cancelled: AtomicBool::new(false),
@@ -261,7 +261,7 @@ pub(crate) fn spawn_blocking<V: 'static, T: Send + 'static>(
 
 /// A future that the UI thread polls.
 struct Local<V, T, F> {
-    id: u32,
+    id: u64,
     /// Empty while it runs, and afterwards.
     future: RefCell<Option<Pin<Box<dyn Future<Output = T>>>>>,
     waker: Arc<LocalWaker>,
@@ -270,7 +270,7 @@ struct Local<V, T, F> {
     _running: Running,
 }
 struct LocalWaker {
-    id: u32,
+    id: u64,
     inbox: Arc<Inbox>,
     is_announced: AtomicBool,
 }
@@ -310,7 +310,7 @@ pub(crate) fn spawn_local<V: 'static, T: 'static>(
     future: impl Future<Output = T> + 'static,
     done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
 ) -> (Task, End) {
-    let id = new_id();
+    let id = new_key();
     let waker = Arc::new(LocalWaker {
         id,
         inbox: INBOX.with(Arc::clone),
