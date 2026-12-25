@@ -130,7 +130,8 @@ mod page {
     use super::{Form, Grid, Native, Rows, Shapes};
     use rxui_slice::{
         ElementRef, Entity, ListValue, Sender, Series, Value,
-        web::{Rendering, WebApp, WebCanvas, WebError, log_panics},
+        Rendering,
+        web::{WebApp, WebCanvas, WebError, log_panics},
     };
     use std::{cell::RefCell, rc::Rc};
     use wasm_bindgen::{JsError, prelude::wasm_bindgen};

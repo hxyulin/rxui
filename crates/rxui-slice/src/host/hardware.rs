@@ -11,7 +11,7 @@ use std::{
 #[non_exhaustive]
 pub enum Refusal {
     /// There is no place for such pictures. This is so on X11 with
-    /// [`Graphics::Cpu`](super::Graphics::Cpu), and if the compositor or the GPU cannot take
+    /// [`Rendering::Cpu`](crate::Rendering::Cpu), and if the compositor or the GPU cannot take
     /// memory of others.
     NoPlace,
     /// The window system or the GPU does not know the format or the modifier. On Linux,

@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seconds = value("--seconds").map(|s| s.parse::<f64>()).transpose()?;
 
     if has("--offscreen") {
-        return offscreen(backend::graphics()?);
+        return offscreen(backend::rendering()?);
     }
     if let Some(directory) = value("--table") {
         print!("{}", samples::table(directory.as_ref())?);
@@ -157,12 +157,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// The work of the UI thread per frame, without a window and its events.
 #[cfg(target_os = "macos")]
-fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::error::Error>> {
+fn offscreen(rendering: rxui_slice::Rendering) -> Result<(), Box<dyn std::error::Error>> {
     use meter::{percentile, thread_usage};
     use rxui_slice::{
         Window,
         cpu::{CpuTarget, Format},
-        host::{Canvas, Graphics, Picture, Renderer, VideoStream, now},
+        host::{Canvas, Picture, Renderer, VideoStream, now},
         metal::OffscreenTexture,
         scene::VideoId,
     };
@@ -177,10 +177,10 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
         ("both", true, true),
     ] {
         // A layer shows the video of the CPU backend, so it draws nothing for a new picture.
-        if graphics == Graphics::Cpu && has_picture {
+        if rendering != rxui_slice::Rendering::Gpu && has_picture {
             continue;
         }
-        let mut renderer = Renderer::new(usage::engine(), graphics)?;
+        let mut renderer = Renderer::new(usage::engine(), rendering)?;
         let hud = Hud::new();
         let health = hud.health.clone();
         let (stream, writer) = VideoStream::new(VideoId(1), || ());
@@ -253,7 +253,7 @@ fn offscreen(graphics: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::er
 }
 
 #[cfg(target_os = "linux")]
-fn offscreen(_: rxui_slice::host::Graphics) -> Result<(), Box<dyn std::error::Error>> {
+fn offscreen(_: rxui_slice::Rendering) -> Result<(), Box<dyn std::error::Error>> {
     Err("the example whole_frame measures this on Linux".into())
 }
 

@@ -6,11 +6,12 @@ use super::{
     surface::{Surface, srgb},
 };
 use crate::{
+    Rendering,
     Entity, FrameCounts, Movable, Ui, Value, View, Window,
     cpu::CpuError,
     engine::Engine,
     host::{
-        Canvas, Contents, Graphics, GraphicsError, Picture, Refusal, Renderer, VideoStream,
+        Canvas, Contents, GraphicsError, Picture, Refusal, Renderer, VideoStream,
         VideoWriter,
         surfaces::Surfaces,
         video::{Follower, Spot},
@@ -232,7 +233,7 @@ struct Cpu {
 impl Cpu {
     fn new<V: View>(view: &Entity<V>, stream: Option<VideoStream>) -> Self {
         Self {
-            renderer: Renderer::new(engine(), Graphics::Cpu).unwrap(),
+            renderer: Renderer::new(engine(), Rendering::Cpu).unwrap(),
             window: window(view),
             canvas: Canvas::with_video(stream.map(Rc::new)),
             surfaces: Surfaces::default(),
@@ -269,7 +270,7 @@ fn window<V: View>(view: &Entity<V>) -> Window {
 }
 /// The same on the Metal backend, as blue, green, red and alpha.
 fn metal(view: &Entity<Hud>, video: Option<Picture>) -> Vec<[u8; 4]> {
-    let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
+    let mut renderer = Renderer::new(engine(), Rendering::Gpu).unwrap();
     let (stream, writer) = VideoStream::new(VideoId(1), || ());
     let has_video = video.is_some();
     video.map(|picture| writer.send(picture));
@@ -657,7 +658,7 @@ fn metal_draws_the_memory_of_a_decoder() {
     let decoder = Decoder::new(SIZE, b"420v");
     let view = Entity::new(Hud::new());
     let right = metal(&view, Some(shot.clone()));
-    let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
+    let mut renderer = Renderer::new(engine(), Rendering::Gpu).unwrap();
     let (stream, writer) = VideoStream::for_content(VideoId(1), Importer::Metal, || ());
     let mut canvas = Canvas::new(Some(Rc::new(stream)));
     let mut window = window(&view);
@@ -764,7 +765,7 @@ fn a_video_in_the_content_looks_as_with_metal() {
     let (stream, writer) = layered(1);
     let mut cpu = Cpu::new(&view, None);
     cpu.renderer.add_video(&stream);
-    let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
+    let mut renderer = Renderer::new(engine(), Rendering::Gpu).unwrap();
     let (planes, planes_writer) = VideoStream::new(VideoId(1), || ());
     let planes = Rc::new(planes);
     renderer.add_video(&planes);
@@ -906,7 +907,7 @@ impl View for Desk {
 }
 #[test]
 fn a_video_moves_with_its_panel_to_another_window() {
-    let mut renderer = Renderer::new(engine(), Graphics::Cpu).unwrap();
+    let mut renderer = Renderer::new(engine(), Rendering::Cpu).unwrap();
     let (stream, writer) = layered(1);
     renderer.add_video(&stream);
     let panel = Movable::new(&Entity::new(Inside::new(VideoId(1))));

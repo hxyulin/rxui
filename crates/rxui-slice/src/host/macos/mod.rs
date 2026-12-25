@@ -21,7 +21,7 @@ mod surface;
 mod tests;
 
 use super::{
-    Accessibility, AppError, Canvas, ContentId, Graphics, GraphicsError, Input, Message,
+    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message,
     Refresh, Renderer, Report, Shell,
     capture::{Lock, Native},
     guarded,
@@ -31,7 +31,7 @@ use super::{
     waker,
 };
 use crate::{
-    MenuBar, MotionEvent, Window,
+    MenuBar, MotionEvent, Rendering, Window,
     app::{self, Opening},
     clipboard,
 };
@@ -210,10 +210,10 @@ impl State {
     }
     /// Makes videos, which have a layer of their own if the CPU draws.
     pub fn video_maker(&mut self) -> Maker {
-        let graphics = self.shell.renderer.graphics();
-        Box::new(move |id, wake| match graphics {
-            Graphics::Metal => VideoStream::for_content(id, Importer::Metal, wake),
-            Graphics::Cpu => {
+        let rendering = self.shell.renderer.rendering();
+        Box::new(move |id, wake| match rendering {
+            Rendering::Gpu => VideoStream::for_content(id, Importer::Metal, wake),
+            _ => {
                 VideoStream::for_layers(id, Box::new(Surface::nv12), Importer::Layer, wake)
             }
         })
@@ -260,7 +260,7 @@ impl State {
             number: self.shell.opened,
             size: [0; 2],
             scale: 1.,
-            pace: Pace::new(self.shell.renderer.graphics() == Graphics::Metal),
+            pace: Pace::new(self.shell.renderer.rendering() == Rendering::Gpu),
             refresh: None,
             idle: 0,
             input,
@@ -310,7 +310,7 @@ impl State {
         if counts.is_some() {
             shown.layer.set_background(shown.canvas.background());
         }
-        let is_metal = self.shell.renderer.graphics() == Graphics::Metal;
+        let is_metal = self.shell.renderer.rendering() == Rendering::Gpu;
         let is_new = counts.is_some() && (is_metal || !shown.canvas.damage().is_empty());
         let follower = shown.canvas.follower.as_mut();
         let spot = follower.as_ref().map(|f| f.spot());

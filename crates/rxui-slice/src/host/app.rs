@@ -1,5 +1,5 @@
 //! What belongs to the whole application.
-use super::{AppError, Graphics, Host};
+use super::{AppError, Host};
 use crate::{Cx, app::Rendering, engine::Engine};
 use std::{borrow::Cow, fmt};
 
@@ -152,7 +152,7 @@ impl App {
         }
         let mut host = match self.rendering {
             Rendering::Gpu => Host::with_gpu(engine),
-            Rendering::Auto | Rendering::Cpu => Host::new(engine, Graphics::Cpu),
+            Rendering::Auto | Rendering::Cpu => Host::new(engine, Rendering::Cpu),
         }?;
         let shell = &mut host.state.shell;
         shell.life.keeps_running = self.keeps_running;

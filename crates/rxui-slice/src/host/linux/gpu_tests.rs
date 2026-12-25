@@ -4,9 +4,10 @@ use super::super::{
     dmabuf::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix},
 };
 use crate::{
+    Rendering,
     Entity, Ui, View, Window,
     engine::Engine,
-    host::{Canvas, Graphics, Picture, Refusal, Renderer, VideoStream, VideoWriter},
+    host::{Canvas, Picture, Refusal, Renderer, VideoStream, VideoWriter},
     scene::VideoId,
 };
 use std::{
@@ -128,7 +129,7 @@ fn draw(renderer: &mut Renderer, (canvas, window): &mut (Canvas, Window)) -> Opt
 #[test]
 #[ignore = "requires a native GPU and its card; run with -- --ignored"]
 fn wgpu_draws_the_memory_of_a_card() {
-    let mut renderer = Renderer::new(Engine::new(), Graphics::Wgpu).unwrap();
+    let mut renderer = Renderer::new(Engine::new(), Rendering::Gpu).unwrap();
     let importer = renderer.gpu().unwrap().importer().clone();
     let vendor = renderer.gpu().unwrap().adapter.get_info().vendor;
     println!("{:?}", importer.formats());

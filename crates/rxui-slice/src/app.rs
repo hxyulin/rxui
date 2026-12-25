@@ -237,6 +237,14 @@ pub(crate) fn request(request: Request) {
 pub(crate) fn has_requests() -> bool {
     REQUESTS.with_borrow(|all| !all.is_empty())
 }
+/// A page has one window, which the user closes.
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) fn refuse_requests() {
+    if has_requests() {
+        log::warn!("a page cannot open, close or bring back a window, and it cannot quit");
+        forget_requests();
+    }
+}
 fn next_request() -> Option<Request> {
     REQUESTS.with_borrow_mut(VecDeque::pop_front)
 }

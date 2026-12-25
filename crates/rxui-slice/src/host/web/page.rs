@@ -1,17 +1,20 @@
 //! The listeners and frames of one canvas.
 use super::{
     bitmap::Bitmap,
+    clipboard::{PageClipboard, Transfer, during},
     field::{Edit, Field, Holder},
-    graphics::{Graphics, GraphicsError},
+    graphics::GraphicsError,
     input::{Input, PageWindow},
     now,
     renderer::{Canvas, Renderer},
+    settings,
     translate::{is_composing, key, key_code, picture_size, text, wheel_distance},
     unseen::Unseen,
 };
 use crate::{
-    Clipboard, Cursor, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, View,
-    Window as Content,
+    Cursor, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, Rendering,
+    View, Window as Content, app,
+    clipboard::set_clipboard,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
     set_waker, timer,
@@ -63,19 +66,6 @@ const EDITS: [&str; 5] = [
     "input",
     "selectionchange",
 ];
-
-/// What draws a canvas. It is a wish: without a usable GPU, the CPU draws.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Rendering {
-    /// What suits most pages, which is the CPU.
-    #[default]
-    Auto,
-    /// A small download and a fast start.
-    Cpu,
-    /// For large canvases that change completely in each frame. This is WebGPU with the feature
-    /// `wgpu`, or else WebGL2 with the feature `webgl`.
-    Gpu,
-}
 
 /// Why a view cannot be in a canvas.
 #[derive(Debug)]
@@ -214,8 +204,8 @@ impl WebCanvas {
         let mut content = Content::new(&root(), [0.; 2], 1.);
         content.set_colors(self.background, &self.colors);
         content.set_tab_leaves(true);
-        let transfer = Rc::<RefCell<Transfer>>::default();
-        content.set_clipboard(PageClipboard(transfer.clone()));
+        set_clipboard(PageClipboard);
+        settings::prepare();
         let native = PageWindow {
             document,
             element: element.clone(),
@@ -233,7 +223,6 @@ impl WebCanvas {
                 },
                 renderer,
                 output,
-                transfer,
                 css: [0.; 2],
                 input: Input {
                     has_left: true,
@@ -276,29 +265,6 @@ impl WebApp {
     }
 }
 
-/// The text of a `copy`, `cut` or `paste` event while it runs. The event needs no permission.
-#[derive(Debug, Default)]
-enum Transfer {
-    #[default]
-    None,
-    Out(Option<String>),
-    In(String),
-}
-struct PageClipboard(Rc<RefCell<Transfer>>);
-impl Clipboard for PageClipboard {
-    fn read(&mut self) -> Option<String> {
-        match &*self.0.borrow() {
-            Transfer::In(text) => Some(text.clone()),
-            _ => None,
-        }
-    }
-    fn write(&mut self, text: &str) {
-        if let Transfer::Out(out) = &mut *self.0.borrow_mut() {
-            *out = Some(text.to_owned());
-        }
-    }
-}
-
 enum Output {
     Bitmap(Box<Bitmap>),
     #[cfg(feature = "wgpu")]
@@ -325,7 +291,7 @@ async fn output(
     #[cfg(not(feature = "wgpu"))]
     let _ = wants_gpu;
     let bitmap = Bitmap::new(element, is_above)?.ok_or(WebError::CanvasInUse)?;
-    let renderer = Renderer::new(engine, Graphics::Cpu)?;
+    let renderer = Renderer::new(engine, Rendering::Cpu)?;
     Ok((renderer, Output::Bitmap(Box::new(bitmap))))
 }
 
@@ -341,7 +307,6 @@ struct State {
     canvas: Canvas,
     renderer: Renderer,
     output: Output,
-    transfer: Rc<RefCell<Transfer>>,
     /// The size of the canvas. Zero before the first frame.
     css: [f64; 2],
     input: Input,
@@ -555,6 +520,13 @@ impl Host {
             host.tab.set(None);
             Ok(())
         })?;
+        self.on(&self.page, "beforeunload", false, |host, event| {
+            // The browser then asks the user in its own words.
+            if host.with(|state| state.content.request_close(true)) == Some(false) {
+                event.prevent_default();
+            }
+            Ok(())
+        })?;
         for name in ["pointerlockchange", "pointerlockerror", "fullscreenchange"] {
             let Some(document) = self.page.document() else {
                 return Err(WebError::NoPage);
@@ -706,6 +678,7 @@ impl Host {
 
     /// Draws all changes. This is the frame of the browser, or the canvas has a new size.
     fn draw(&self) {
+        app::refuse_requests();
         let drawn = self.with(|state| {
             let scale = self.page.device_pixel_ratio().max(0.01);
             if self.is_resized.take() {
@@ -888,9 +861,7 @@ impl Host {
             }
             "copy" | "cut" | "paste" => {
                 let event: &ClipboardEvent = event.unchecked_ref();
-                if let Some(result) = self.with(|state| state.transfer(name, event)) {
-                    result?;
-                }
+                self.with(|state| state.transfer(name, event));
             }
             // Chromium and WebKit then let the Edit menu copy and paste.
             _ => event.prevent_default(),
@@ -964,10 +935,10 @@ async fn sleep(milliseconds: i32) {
 impl State {
     /// Returns false if the GPU has no room for a frame now.
     fn draw(&mut self, scale: f64) -> Result<bool, WebError> {
-        let limit = match self.renderer.graphics() {
+        let limit = match self.renderer.rendering() {
             #[cfg(feature = "wgpu")]
-            Graphics::Wgpu => self.renderer.gpu().map_or(LIMIT, |gpu| gpu.limit()),
-            Graphics::Cpu => LIMIT,
+            Rendering::Gpu => self.renderer.gpu().map_or(LIMIT, |gpu| gpu.limit()),
+            _ => LIMIT,
         };
         let size = picture_size(self.css, scale, limit);
         if size.contains(&0) {
@@ -1129,16 +1100,16 @@ impl State {
             || has_input && matches!(key, Key::Enter | Key::Backspace | Key::Delete)
     }
     /// Does a `copy`, `cut` or `paste` event with the key that causes it on other systems.
-    fn transfer(&mut self, name: &str, event: &ClipboardEvent) -> Result<(), WebError> {
+    fn transfer(&mut self, name: &str, event: &ClipboardEvent) {
         let window = &mut self.content;
         if window.focused_input().is_none() {
-            return Ok(());
+            return;
         }
         event.prevent_default();
         let data = event.clipboard_data();
         let (key, transfer) = match name {
-            "copy" => ('c', Transfer::Out(None)),
-            "cut" => ('x', Transfer::Out(None)),
+            "copy" => ('c', data.map_or(Transfer::None, Transfer::Out)),
+            "cut" => ('x', data.map_or(Transfer::None, Transfer::Out)),
             _ => {
                 let text = data
                     .as_ref()
@@ -1146,24 +1117,12 @@ impl State {
                 match text.filter(|text| !text.is_empty()) {
                     Some(text) => ('v', Transfer::In(text)),
                     // Something else, such as a picture.
-                    None => return Ok(()),
+                    None => return,
                 }
             }
         };
-        self.transfer.replace(transfer);
-        let mac = has_mac_keys();
-        window.key_pressed(KeyEvent {
-            key: Key::Char(key),
-            modifiers: Modifiers {
-                control: !mac,
-                meta: mac,
-                ..Modifiers::default()
-            },
-            repeat: false,
+        during(transfer, || {
+            window.key_pressed(Key::Char(key).with_command());
         });
-        if let (Transfer::Out(Some(text)), Some(data)) = (self.transfer.take(), data) {
-            data.set_data("text/plain", &text)?;
-        }
-        Ok(())
     }
 }

@@ -196,6 +196,7 @@ web-sys = { version = "0.3.106", optional = true, features = [
     "ImageData",
     "InputEvent",
     "KeyboardEvent",
+    "MediaQueryList",
     "MouseEvent",
     "Navigator",
     "Node",

@@ -1,4 +1,4 @@
-//! Windows on macOS and Linux, drawn with the GPU or the CPU, see [`Graphics`].
+//! Windows on macOS and Linux, drawn with the GPU or the CPU, see [`Rendering`].
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
@@ -30,11 +30,11 @@ mod unseen;
 mod video;
 
 use crate::{
-    Cx, Entity, FrameCounts, Window, WindowId as ContentId, Windows, app::Life, clipboard, set_waker, settings,
+    Cx, Entity, FrameCounts, Window, WindowId as ContentId, Windows, Rendering, app::Life, clipboard, set_waker, settings,
 };
 use access::Accessibility;
 pub use app::{App, AppIcon};
-pub use graphics::{Graphics, GraphicsError, Target};
+pub use graphics::{GraphicsError, Target};
 pub use hardware::{Refusal, VideoBuffer};
 use input::Input;
 pub use input::TestInput;
@@ -135,7 +135,7 @@ pub enum Report {
     /// frames waited behind each other.
     LeftOut,
     /// A frame was on the screen. This comes when the thread wakes for another reason. On
-    /// macOS with [`Graphics::Cpu`] and on X11 it never comes, because the system does not tell
+    /// macOS with [`Rendering::Cpu`] and on X11 it never comes, because the system does not tell
     /// the time.
     Presented {
         /// The number of the frame.
@@ -251,9 +251,9 @@ impl Host {
     /// # Errors
     ///
     /// Fails if this is not the main thread, or if there is no window system or no GPU for
-    /// `graphics`.
-    pub fn new(engine: crate::engine::Engine, graphics: Graphics) -> Result<Self, AppError> {
-        Self::with(|| Ok(Renderer::new(engine, graphics)?))
+    /// [`Rendering::Gpu`].
+    pub fn new(engine: crate::engine::Engine, rendering: Rendering) -> Result<Self, AppError> {
+        Self::with(|| Ok(Renderer::new(engine, rendering)?))
     }
     /// Draws with the GPU, or with the CPU if there is none.
     fn with_gpu(engine: crate::engine::Engine) -> Result<Self, AppError> {

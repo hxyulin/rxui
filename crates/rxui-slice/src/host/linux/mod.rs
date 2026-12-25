@@ -23,7 +23,7 @@ mod stage;
 mod x11;
 
 use super::{
-    Accessibility, AppError, Canvas, ContentId, Graphics, GraphicsError, Input, Message,
+    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message,
     Report, Shell,
     capture::{Lock, Native},
     guarded,
@@ -33,7 +33,8 @@ use super::{
     time, video,
     video::{Maker, VideoStream},
 };
-use crate::{PointerLock, Window as Content, app::Opening, clipboard as board};
+use crate::{
+    Rendering,PointerLock, Window as Content, app::Opening, clipboard as board};
 use clipboard::{Seats, SystemClipboard};
 use desktop::{Desktop, X11Window};
 use display::Display;
@@ -224,7 +225,7 @@ impl State {
             log::error!("cannot use the Wayland connection: {error}");
             AppError::Unsupported
         })?;
-        let x11 = if display.is_none() && shell.renderer.graphics() == Graphics::Cpu {
+        let x11 = if display.is_none() && shell.renderer.rendering() == Rendering::Cpu {
             Some(x11::Connection::new(owner).map_err(|_| AppError::Unsupported)?)
         } else {
             None
