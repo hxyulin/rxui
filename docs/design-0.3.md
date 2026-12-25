@@ -589,7 +589,11 @@ An application says whether it wants the GPU, once at its start, for example wit
 | --- | --- |
 | `Auto` | The default. RXUI takes what suits the platform. The proposal is the CPU on macOS, on Linux and in browsers |
 | `Cpu` | Little memory and a fast start |
-| `Gpu` | For large windows that change completely in each frame |
+| `Gpu` | For windows where much changes all the time, such as live charts on a sixth of a large window |
+
+A rule for the choice: multiply the physical pixels that change in a frame by the frames per second.
+Below 25 million the CPU is better, and above 100 million the GPU. Between them, the CPU needs less
+memory and the GPU less time. The [measurements](performance/cpu-and-gpu-0.3.md) have the details.
 
 The choice belongs to the application and not to a window, because the driver keeps its memory once
 for the whole process. It is a wish: without a usable GPU, RXUI draws with the CPU. An application
