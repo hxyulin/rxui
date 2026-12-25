@@ -139,11 +139,17 @@ fn dropping_a_task_cancels_it() {
     // Its result is on the way while the task goes.
     let done = Arc::new(AtomicBool::new(false));
     let flag = Flag(done.clone());
+    // Without this, the work can end while `update` still shows its result.
+    let (start, wait) = mpsc::channel::<()>();
     t.update(|this, cx| {
-        let work = move || drop(flag);
+        let work = move || {
+            wait.recv().unwrap();
+            drop(flag);
+        };
         this.task = Some(cx.spawn_blocking(work, |_, _, _| unreachable!()));
     });
     go.send(()).unwrap();
+    start.send(()).unwrap();
     wait_for(|| done.load(Ordering::SeqCst));
     t.view().update(|this, _| this.task = None);
     std::thread::sleep(Duration::from_millis(5));
