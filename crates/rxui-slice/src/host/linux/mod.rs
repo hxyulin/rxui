@@ -870,7 +870,8 @@ impl State {
         self.shell.check(event_loop, result);
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());
-        let start = [self.next_start, unseen].into_iter().flatten();
+        let drag = self.router.as_ref().and_then(Router::wakes_at);
+        let start = [self.next_start, unseen, drag].into_iter().flatten();
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));

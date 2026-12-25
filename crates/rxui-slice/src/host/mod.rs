@@ -353,14 +353,13 @@ fn sleep<'a>(
     let values = crate::animation::next();
     let mut next = [start, timer, values].into_iter().flatten().min();
     for (input, id) in windows {
-        let caret = contents
-            .get(id)
-            .wakes_at()
-            .filter(|_| input.keyboard.is_active);
+        let window = contents.get(id);
+        let bars = window.bars_hide_at();
+        let caret = window.wakes_at().filter(|_| input.keyboard.is_active);
         let capture = input.capture.wakes_at(now).map(Duration::from_secs_f64);
         let files = input.files.wakes_at().map(Duration::from_secs_f64);
-        let motion = contents.get(id).moves_at();
-        next = [next, caret, capture, files, motion]
+        let motion = window.moves_at();
+        next = [next, caret, bars, capture, files, motion]
             .into_iter()
             .flatten()
             .min();

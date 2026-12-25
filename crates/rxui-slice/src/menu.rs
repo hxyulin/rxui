@@ -281,7 +281,7 @@ pub(crate) fn find(fits: impl Fn(&MenuItem) -> bool) -> Option<MenuItem> {
 impl Window {
     /// Runs an item as the user chose it, with this window as that of the listener. Returns whether
     /// it could.
-    pub(crate) fn choose(&mut self, item: &MenuItem) -> bool {
+    pub(crate) fn choose_item(&mut self, item: &MenuItem) -> bool {
         if !item.is_enabled {
             return false;
         }

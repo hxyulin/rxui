@@ -554,7 +554,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     pub fn choose_menu(&mut self, title: &str) {
         let item = menu::find(|item| item.title == title);
         let item = item.unwrap_or_else(|| panic!("the menus have no {title:?}"));
-        let was_chosen = self.window().choose(&item);
+        let was_chosen = self.window().choose_item(&item);
         assert!(was_chosen, "{title:?} is disabled or has no listener");
         self.settle();
     }
@@ -1081,7 +1081,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.release()
     }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
-    /// something scrolled.
+    /// an area or a listener used it. Each call is a gesture of its own; see [`Window::wheel`].
     ///
     /// # Panics
     /// As [`Self::click`].
@@ -1089,6 +1089,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     pub fn scroll(&mut self, what: impl Into<Find>, delta: [f32; 2]) -> bool {
         self.hover(what);
         let moved = self.window().wheel(delta);
+        self.window().end_wheel();
         self.settle();
         moved
     }

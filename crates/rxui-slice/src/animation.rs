@@ -11,7 +11,7 @@ use crate::{
     settings,
     style::Look,
     timer,
-    tree::{Kind, NONE, Scope, Tree, What, flag},
+    tree::{Kind, NONE, Own, Scope, Tree, What, flag},
     value::{Value, WeakValue},
     view::{Element, Surface},
     window::Window,
@@ -600,16 +600,19 @@ impl Tree {
         self.geometry[copy as usize] = self.geometry[i];
         self.heads[copy as usize].flags |= self.heads[i].flags & flag::OVERFLOW;
         if let Some(old) = self.extra(e) {
-            let (scroll, content_size, rows) = (old.scroll, old.content_size, old.rows);
-            let input = old.input.as_deref().map(crate::edit::Input::picture);
+            let (scroll, rows) = (old.scroll, old.rows);
+            let own = old.own.as_deref().map(|own| match own {
+                Own::Input(input) => Own::Input(input.picture()),
+                Own::Area(area) => Own::Area(area.picture()),
+            });
             let drawing = old.scope.as_ref().and_then(|scope| match &scope.what {
                 What::Canvas(_, drawing) => Some((drawing.clone(), scope.site)),
                 _ => None,
             });
-            let has_input = input.is_some();
             let extra = self.need_extra(copy);
-            (extra.scroll, extra.content_size, extra.rows) = (scroll, content_size, rows);
-            extra.input = input.map(Box::new);
+            (extra.scroll, extra.rows) = (scroll, rows);
+            let has_input = matches!(own, Some(Own::Input(_)));
+            extra.own = own.map(Box::new);
             extra.scope = drawing.map(|(drawing, site)| {
                 let what = What::Canvas(Rc::new(|_| ()), drawing);
                 Box::new(Scope::new(what, site))

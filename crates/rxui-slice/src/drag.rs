@@ -595,9 +595,8 @@ impl Window {
                 continue;
             }
             let [x, y, w, h] = self.tree.window_rect(e);
-            let extra = self.tree.extra(e);
-            let [scroll, content] = extra.map_or([[0.; 2]; 2], |x| [x.scroll, x.content_size]);
-            let size = self.tree.geometry[e as usize].size;
+            let (now, most) = (self.tree.offset(e), self.tree.most_scroll(e));
+            let can_scroll = self.tree.scrolling(e);
             let speed = [0, 1].map(|a| {
                 let ([from, to], at) = ([[x, x + w], [y, y + h]][a], at[a]);
                 // A text needs no edge inside, where the user selects precisely.
@@ -609,8 +608,9 @@ impl Window {
                 let (before, after) = (from + edge - at, at - (to - edge));
                 let part = |v: f32| (v / SCROLL_EDGE).clamp(0.1, 1.) * SCROLL_SPEED;
                 match () {
-                    () if before > 0. && scroll[a] > 0. => -part(before),
-                    () if after > 0. && scroll[a] + size[a] < content[a] => part(after),
+                    () if !can_scroll[a] => 0.,
+                    () if before > 0. && now[a] > 0. => -part(before),
+                    () if after > 0. && now[a] < most[a] => part(after),
                     () => 0.,
                 }
             });
@@ -635,7 +635,7 @@ impl Window {
         scroll.since = self.time;
         let ((e, birth), by) = (scroll.area, scroll.speed.map(|v| v * time));
         if time > 0. && self.tree.is_live(e, birth) {
-            self.tree.scroll_by(e, by);
+            self.tree.scroll_by(e, by.map(f64::from));
             self.follow_scroll();
         }
     }

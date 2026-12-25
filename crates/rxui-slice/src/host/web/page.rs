@@ -30,7 +30,7 @@ use std::{
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
     AddEventListenerOptions, ClipboardEvent, Event, EventTarget, HtmlCanvasElement, KeyboardEvent,
-    PointerEvent, ResizeObserver, WheelEvent, Window, console,
+    MouseEvent, PointerEvent, ResizeObserver, WheelEvent, Window, console,
 };
 
 /// A finger that moves this far scrolls.
@@ -667,8 +667,10 @@ impl Host {
             self.request_frame();
         }
         let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
+        let bars = window.bars_hide_at().filter(|_| is_visible);
         let motion = window.moves_at().filter(|_| is_visible);
-        let wakes = [caret_wakes, timer::next(), crate::animation::next(), motion];
+        let values = crate::animation::next();
+        let wakes = [caret_wakes, bars, timer::next(), values, motion];
         let wakes = wakes.into_iter().flatten().min();
         let (session, caret) = (window.focused_input(), window.caret_rect());
         // Moving the focus sends events.
@@ -782,39 +784,36 @@ impl Host {
         }
         let had_keyboard = self.field.holder.get() == Holder::Field;
         let at = [event.offset_x() as f32, event.offset_y() as f32];
-        let held = Modifiers {
-            shift: event.shift_key(),
-            control: event.ctrl_key(),
-            alt: event.alt_key(),
-            meta: event.meta_key(),
-        };
-        self.with(|state| state.content.set_modifiers(held));
-        let is_tap = self.with(|state| match name {
-            "pointercancel" => {
-                state.cancel_pointer();
-                false
-            }
-            "pointerleave" => {
-                state.input.has_left = true;
-                if state.input.buttons.is_empty() {
-                    state.content.pointer_left();
+        let modifiers = held_keys(event);
+        let is_tap = self.with(|state| {
+            state.content.set_modifiers(modifiers);
+            match name {
+                "pointercancel" => {
+                    state.cancel_pointer();
+                    false
                 }
-                false
-            }
-            _ if is_touch => state.finger(name, at),
-            _ => {
-                if name == "pointerdown" {
-                    // No button was down before.
-                    state.input.bits = 0;
+                "pointerleave" => {
+                    state.input.has_left = true;
+                    if state.input.buttons.is_empty() {
+                        state.content.pointer_left();
+                    }
+                    false
                 }
-                let delta = [event.movement_x(), event.movement_y()].map(f64::from);
-                if name == "pointermove" && delta != [0.; 2] {
-                    let time = event.time_stamp() / 1e3;
-                    let motion = MotionEvent { delta, time };
-                    state.input.motion(&mut state.content, motion);
+                _ if is_touch => state.finger(name, at),
+                _ => {
+                    if name == "pointerdown" {
+                        // No button was down before.
+                        state.input.bits = 0;
+                    }
+                    let delta = [event.movement_x(), event.movement_y()].map(f64::from);
+                    if name == "pointermove" && delta != [0.; 2] {
+                        let time = event.time_stamp() / 1e3;
+                        let motion = MotionEvent { delta, time };
+                        state.input.motion(&mut state.content, motion);
+                    }
+                    state.mouse(at, event.buttons());
+                    false
                 }
-                state.mouse(at, event.buttons());
-                false
             }
         });
         if had_keyboard && is_tap == Some(true) {
@@ -829,6 +828,7 @@ impl Host {
         }
         let at = [event.offset_x() as f32, event.offset_y() as f32];
         let was_used = self.with(|state| {
+            state.content.set_modifiers(held_keys(event));
             let delta = [event.delta_x(), event.delta_y()];
             if !state.input.capture.lock().is_active() {
                 state.content.pointer_moved(at);
@@ -943,6 +943,16 @@ async fn sleep(milliseconds: i32) {
     wasm_bindgen_futures::JsFuture::from(promise).await.ok();
 }
 
+/// The keys that are held during an event of the pointer or the wheel.
+fn held_keys(event: &MouseEvent) -> Modifiers {
+    Modifiers {
+        shift: event.shift_key(),
+        control: event.ctrl_key(),
+        alt: event.alt_key(),
+        meta: event.meta_key(),
+    }
+}
+
 impl State {
     /// Returns false if the GPU has no room for a frame now.
     fn draw(&mut self, scale: f64) -> Result<bool, WebError> {
@@ -1021,8 +1031,9 @@ impl State {
             }
             "pointerup" => {
                 let scrolled = self.finger.take().is_some_and(|finger| finger.scrolls);
-                if !scrolled {
-                    self.mouse(at, 0);
+                match scrolled {
+                    true => self.content.wheel_held(false),
+                    false => self.mouse(at, 0),
                 }
                 // A finger that is gone is above nothing.
                 self.input.has_left = true;
@@ -1042,6 +1053,7 @@ impl State {
                 if finger.scrolls || by[0].hypot(by[1]) > SLOP {
                     if !std::mem::replace(&mut finger.scrolls, true) {
                         self.input.cancel_buttons(window);
+                        window.wheel_held(true);
                     }
                     finger.at = at;
                     window.wheel(by);
@@ -1052,6 +1064,7 @@ impl State {
     }
     fn cancel_pointer(&mut self) {
         self.finger = None;
+        self.content.wheel_held(false);
         self.input.cancel_buttons(&mut self.content);
         self.input.has_left = true;
         self.content.pointer_left();
@@ -1070,6 +1083,7 @@ impl State {
             alt: event.alt_key(),
             meta: event.meta_key(),
         };
+        window.set_modifiers(modifiers);
         let raw = RawKeyEvent {
             code: key_code(&code),
             pressed,

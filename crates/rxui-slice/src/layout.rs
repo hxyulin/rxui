@@ -1,5 +1,6 @@
 //! One pass goes down with limits and comes back with sizes.
 use crate::{
+    heights::Heights,
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
     tree::{Fitted, Kind, Link, NONE, Tree, flag},
@@ -180,10 +181,11 @@ impl Tree {
                     }
                 }
             }
-            Kind::Row => self.line(text, e, 0, &style, limit),
-            Kind::Column | Kind::Scroll | Kind::Popup | Kind::Dialog => {
-                self.line(text, e, 1, &style, limit)
+            Kind::Row => self.line::<false>(text, e, 0, &style, limit),
+            Kind::Column | Kind::Popup | Kind::Dialog => {
+                self.line::<false>(text, e, 1, &style, limit)
             }
+            Kind::Scroll => self.line::<true>(text, e, 1, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
             Kind::Stack
@@ -216,6 +218,9 @@ impl Tree {
             self.scene.moved = true;
             if self.may_have_spaces(e) && self.spaces_of(e)[1] != NONE {
                 self.queue_spaces(e);
+            }
+            if kind.scrolls() {
+                self.note_area(e);
             }
         } else if self.has(e, flag::OVERFLOW)
             && flags & flag::OVERFLOW == 0
@@ -470,13 +475,23 @@ impl Tree {
         size
     }
     /// The axes in which the children decide whether an element depends on its limit.
+    #[inline]
     fn asks_children(&self, e: u32) -> [bool; 2] {
         let kind = self.heads[e as usize].kind;
-        let size = self.style(e).layout.size;
-        [0, 1].map(|a| {
-            let hides = kind == Kind::List || kind == Kind::Scroll && a == 1;
-            size[a].kind == Length::FIT && !hides
-        })
+        let asks = self
+            .style(e)
+            .layout
+            .size
+            .map(|size| size.kind == Length::FIT);
+        match kind {
+            // The width of a list does not depend on its rows either.
+            Kind::List => [false; 2],
+            Kind::Scroll => {
+                let hides = self.scrolling(e);
+                [asks[0] && !hides[0], asks[1] && !hides[1]]
+            }
+            _ => asks,
+        }
     }
     /// Notes whether a child depends on the limit of this element.
     fn note_limited(&mut self, e: u32, child: u32, main: Option<usize>) {
@@ -540,7 +555,7 @@ impl Tree {
     }
 
     /// A row (`main` is 0), or a column or scroll area (`main` is 1).
-    fn line(
+    fn line<const SCROLLS: bool>(
         &mut self,
         text: &mut dyn TextEngine,
         e: u32,
@@ -549,20 +564,33 @@ impl Tree {
         limit: [f32; 2],
     ) -> [f32; 2] {
         let cross = 1 - main;
-        let scrolls = self.heads[e as usize].kind == Kind::Scroll;
-        let padding = sides(&style.padding);
+        let mut scrolls = [false; 2];
+        let mut padding = sides(&style.padding);
+        if SCROLLS {
+            scrolls = self.scrolling(e);
+            let room = self.bar_room(e);
+            padding = [padding[0] + room[0], padding[1] + room[1]];
+        }
         let exact = Self::exact(style, limit);
         let mut inner = less(
             [0, 1].map(|a| exact[a].unwrap_or(limit[a].min(style.max[a]))),
             padding,
         );
-        if scrolls {
-            inner[main] = f32::INFINITY;
+        for (inner, scrolls) in inner.iter_mut().zip(scrolls) {
+            if scrolls {
+                *inner = f32::INFINITY;
+            }
         }
         let mut all = [false; 2];
         all[cross] = style.align == 0;
-        let stretch = &Stretch::new(all.map(|all| all && exact[cross].is_some()), all);
-        let least = (style.min[cross] - padding[cross]).max(0.);
+        // Across a scroll area, the content can be larger than the view.
+        let is_known = exact[cross].is_some() && !scrolls[cross];
+        let stretch = &Stretch::new(all.map(|all| all && is_known), all);
+        let least = match exact[cross] {
+            Some(size) if scrolls[cross] => size,
+            _ => style.min[cross],
+        };
+        let least = (least - padding[cross]).max(0.);
         // Known when the first child that fills the parent across the direction is found. Those
         // before it do not depend on it.
         let mut filling = Filling::None;
@@ -579,13 +607,15 @@ impl Tree {
             let layout = &self.style(child).layout;
             let margin = sides(&layout.margin);
             let mut length = layout.size[main];
-            if main == 1 && length.kind == Length::FIT && self.heads[child as usize].kind.scrolls()
+            if length.kind == Length::FIT
+                && self.heads[child as usize].kind.scrolls()
+                && self.scrolling(child)[main]
             {
                 // It would never scroll if it could be longer than the room for it.
                 length.kind = Length::SHRINK;
             }
             let (min, max) = (layout.min[main], layout.max[main]);
-            let unknown = exact[cross].is_none() && filling == Filling::None;
+            let unknown = !is_known && filling == Filling::None;
             if unknown && self.fills(child, cross, main) {
                 filling = self.filling(e, cross, main);
                 // If only some fill it, the others decide, and those are laid out after them.
@@ -659,8 +689,11 @@ impl Tree {
             fills = exact[main].is_some() && flexible.iter().any(|f| f.weight >= 0.);
         }
 
-        let across_all =
+        let mut across_all =
             exact[cross].unwrap_or_else(|| style.clamp(cross, across + padding[cross]));
+        if scrolls[cross] {
+            across_all = across_all.max(across + padding[cross]);
+        }
         if late || stretch.waits.get() {
             let mut room = [0.; 2];
             room[cross] = (across_all - padding[cross]).max(0.);
@@ -674,17 +707,25 @@ impl Tree {
         content[cross] = across;
         let mut size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
-        if scrolls {
-            size[main] = exact[main].unwrap_or(size[main].min(limit[main]));
-            let content = [0, 1].map(|a| (content[a] + padding[a]).max(size[a]));
-            self.set_content_size(e, content, size);
+        let mut room = less(size, padding);
+        if scrolls != [false; 2] {
+            for a in (0..2).filter(|a| scrolls[*a] && exact[*a].is_none()) {
+                size[a] = size[a].min(limit[a]);
+            }
+            let bars = self.bar_room(e);
+            let view = less(size, bars);
+            room = less(size, padding);
+            if scrolls[cross] {
+                room[cross] = room[cross].max(across_all - padding[cross]);
+            }
+            let content = [0, 1].map(|a| (content[a] + padding[a] - bars[a]).max(view[a]));
+            self.set_content_size(e, content.map(f64::from), view);
         }
-        let room = less(size, padding);
 
         // Places never change a size.
         let free = (room[main] - used).max(0.);
         let mut at = style.padding[main];
-        if !scrolls {
+        if !scrolls[main] {
             const CENTER: u32 = Justify::Center as u32;
             const END: u32 = Justify::End as u32;
             const BETWEEN: u32 = Justify::SpaceBetween as u32;
@@ -713,7 +754,7 @@ impl Tree {
             if asks {
                 self.note_limited(e, child, Some(main));
             }
-            if !scrolls {
+            if scrolls == [false; 2] {
                 self.note_overflow(e, child, size);
             }
             at += own[main] + both[main] + gap;
@@ -1030,7 +1071,7 @@ impl Tree {
         let exact = Self::exact(style, limit);
         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, style.canvas[a])))
     }
-    /// Rows of a fixed height, of which only some exist.
+    /// Rows of a list, of which only some exist.
     fn rows(
         &mut self,
         text: &mut dyn TextEngine,
@@ -1038,52 +1079,121 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let all = self.extra(e).map_or(0, |x| x.rows);
-        let places: Vec<_> = (self.each(e)).map_or_else(Vec::new, |each| each.places().collect());
-        let height = all as f32 * style.row_height;
+        let one = f64::from(style.row_height);
+        let Some(each) = self.each_mut(e) else {
+            return Self::exact(style, limit).map(|size| size.unwrap_or(0.));
+        };
+        let places: Vec<_> = each.places().collect();
+        let is_measured = each.rows.is_measured();
+        let mut heights = each.heights.take();
+        let count = self.extra(e).map_or(0, |x| x.rows);
         let exact = Self::exact(style, limit);
-        let natural = [0., height];
-        let size =
-            [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a]).min(limit[a])));
+        let width = exact[0].unwrap_or_else(|| style.clamp(0, 0.).min(limit[0]));
+        let width = (width - self.bar_room(e)[0]).max(0.);
+        if is_measured && let Some(heights) = &mut heights {
+            self.measure(text, e, &places, heights, width);
+        }
+        let area = self.area(e);
+        let origin = area.map_or(0., |a| a.origin);
         let mut child = self.first_child(e);
+        let mut next = (usize::MAX, 0.);
         for row in places {
             if child == NONE {
                 break;
             }
-            let limit = [size[0], style.row_height];
-            self.set_stretched(child, self.stretches(child, [true; 2]), limit);
-            self.layout(text, child, limit);
-            // The number of a row can be too large for an exact `f32`, its place can be too.
-            self.set_place(child, [0., (row as f64 * style.row_height as f64) as f32]);
+            let (top, height) = match &heights {
+                Some(heights) => {
+                    let top = if next.0 == row {
+                        next.1
+                    } else {
+                        heights.top(row)
+                    };
+                    (top, heights.height(row))
+                }
+                None => (row as f64 * one, style.row_height),
+            };
+            next = (row + 1, top + f64::from(height));
+            let limit = [width, height];
+            if !is_measured {
+                self.set_stretched(child, self.stretches(child, [true; 2]), limit);
+                self.layout(text, child, limit);
+            }
+            // The place in the whole list can be too large for an exact `f32`.
+            self.set_place(child, [0., (top - origin) as f32]);
             child = self.next_child(child, e);
         }
-        self.set_content_size(e, [size[0], height.max(size[1])], size);
+        let total = heights
+            .as_ref()
+            .map_or(f64::from(count) * one, |h| h.total());
+        if let Some(each) = self.each_mut(e) {
+            each.heights = heights;
+        }
+        let size = [0, 1].map(|a| {
+            let natural = [0., total as f32][a];
+            exact[a].unwrap_or_else(|| style.clamp(a, natural).min(limit[a]))
+        });
+        let view = less(size, self.bar_room(e));
+        let content = [f64::from(view[0]), total.max(view[1].into())];
+        self.set_content_size(e, content, view);
         size
     }
-    /// Notes a new size of the content. The offset has to wait, because a parent can ask for the
-    /// size within a larger limit first, in which nothing would have to scroll.
-    fn set_content_size(&mut self, e: u32, content: [f32; 2], size: [f32; 2]) {
-        let extra = self.need_extra(e);
-        let is_new = std::mem::replace(&mut extra.content_size, content) != content;
-        if (0..2).any(|a| extra.scroll[a] > (content[a] - size[a]).max(0.)) {
-            self.overscrolled.push(e);
-            self.layout_waits = true;
+    /// The row that keeps its place: the one that did when others came or went, or the first visible
+    /// one that was on the screen before, because its height is not a guess. Without them, it is the
+    /// first visible one.
+    fn steady_row(&self, e: u32, places: &[usize], heights: &Heights, scroll: f64) -> usize {
+        if let Some(row) = self.area(e).and_then(|a| a.anchor) {
+            return row;
         }
-        if is_new {
-            self.note(e);
+        let first = heights.row_at(scroll);
+        let end = scroll + f64::from(self.view_of(e)[1]);
+        let mut child = self.first_child(e);
+        for &row in places {
+            if child == NONE || row >= first && heights.top(row) >= end {
+                break;
+            }
+            if row >= first && !self.has(child, flag::FRESH) {
+                return row;
+            }
+            child = self.next_child(child, e);
         }
+        first
     }
-    /// Keeps the offset of a scroll area within its content.
-    fn limit_scroll(&mut self, e: u32) {
-        let size = self.geometry[e as usize].size;
-        let Some(extra) = self.extra_mut(e) else {
+    /// Lays out the rows whose content decides their height. The first visible one keeps its place.
+    fn measure(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        places: &[usize],
+        heights: &mut Heights,
+        width: f32,
+    ) {
+        let scroll = self.offset(e)[1];
+        let first = self.steady_row(e, places, heights, scroll);
+        let within = scroll - heights.top(first);
+        let mut child = self.first_child(e);
+        let mut differs = false;
+        for &row in places {
+            if child == NONE {
+                break;
+            }
+            let limit = [width, f32::INFINITY];
+            self.set_stretched(child, self.stretches(child, [true, false]), limit);
+            // An empty row still counts, or a list of them would have no end.
+            let height = self.layout(text, child, limit)[1].max(1.);
+            if heights.height(row) != height {
+                heights.set(row, height);
+                differs = true;
+            }
+            child = self.next_child(child, e);
+        }
+        if !differs {
             return;
-        };
-        let content = extra.content_size;
-        let scroll = [0, 1].map(|a| extra.scroll[a].min(content[a] - size[a]).max(0.));
-        if std::mem::replace(&mut extra.scroll, scroll) != scroll {
-            self.queue_spaces(e);
-            self.note(e);
+        }
+        // Other rows can be visible now.
+        self.resized.push(e);
+        if scroll > 0. && !self.area(e).is_some_and(|a| a.sticks) {
+            let within = within.min(heights.height(first).into());
+            self.scroll_with_rows(e, heights.top(first) + within);
         }
     }
 }

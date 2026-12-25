@@ -15,6 +15,7 @@ use crate::{
     record::{Fill, Hook, Listener, References, Run, Site, State, Variant},
     refs::ElementRef,
     scene::Paint,
+    scroll::Area,
     style::{Align, Justify, Length, Style, Styles},
     words::Words,
 };
@@ -237,6 +238,12 @@ impl Scope {
             && matches!(&self.what, What::Part(old) if std::ptr::addr_eq(Rc::as_ptr(old), Rc::as_ptr(fill)))
     }
 }
+/// What elements of some kinds remember.
+pub(crate) enum Own {
+    Input(Input),
+    /// For a scroll area or a list.
+    Area(Area),
+}
 /// What only some elements have.
 pub(crate) struct Extra {
     pub key: Option<KeyId>,
@@ -244,7 +251,7 @@ pub(crate) struct Extra {
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
     pub references: Option<Box<References>>,
-    pub input: Option<Box<Input>>,
+    pub own: Option<Box<Own>>,
     /// The record, for the first level of elements of a row.
     pub record: u32,
     /// Space of the element and its content, or [`NONE`].
@@ -252,7 +259,6 @@ pub(crate) struct Extra {
     /// Space of the content, or [`NONE`].
     pub content_space: u32,
     pub scroll: [f32; 2],
-    pub content_size: [f32; 2],
     /// Number of all rows of a virtual list.
     pub rows: u32,
 }
@@ -263,14 +269,37 @@ impl Extra {
         listeners: Vec::new(),
         scope: None,
         references: None,
-        input: None,
+        own: None,
         record: NONE,
         group_space: NONE,
         content_space: NONE,
         scroll: [0.; 2],
-        content_size: [0.; 2],
         rows: 0,
     };
+    pub fn input(&self) -> Option<&Input> {
+        match self.own.as_deref()? {
+            Own::Input(input) => Some(input),
+            Own::Area(_) => None,
+        }
+    }
+    pub fn input_mut(&mut self) -> Option<&mut Input> {
+        match self.own.as_deref_mut()? {
+            Own::Input(input) => Some(input),
+            Own::Area(_) => None,
+        }
+    }
+    pub fn area(&self) -> Option<&Area> {
+        match self.own.as_deref()? {
+            Own::Area(area) => Some(area),
+            Own::Input(_) => None,
+        }
+    }
+    pub fn area_mut(&mut self) -> Option<&mut Area> {
+        match self.own.as_deref_mut()? {
+            Own::Area(area) => Some(area),
+            Own::Input(_) => None,
+        }
+    }
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
         self.references.iter().flat_map(|r| &r.names)
     }
@@ -312,6 +341,12 @@ pub(crate) struct Tree {
     pub resized: Vec<u32>,
     /// Scroll areas whose offset was too large within one of the limits of a layout.
     pub overscrolled: Vec<u32>,
+    /// Scroll areas whose offset, view or content changed since the last frame.
+    pub changed_areas: Vec<u32>,
+    /// Scroll areas that wait for their handle.
+    pub new_areas: Vec<Named>,
+    /// Scroll areas whose bars show for a while.
+    pub lit: Vec<Named>,
     /// Inputs whose text, caret or size changed.
     pub inputs: Vec<u32>,
     pub scene: Scene,
@@ -385,6 +420,9 @@ impl Tree {
             fitted: FxHashMap::default(),
             resized: Vec::new(),
             overscrolled: Vec::new(),
+            changed_areas: Vec::new(),
+            new_areas: Vec::new(),
+            lit: Vec::new(),
             inputs: Vec::new(),
             scene: Scene::default(),
             hooks: Vec::new(),
@@ -612,6 +650,9 @@ impl Tree {
             for reference in extra.references() {
                 reference.leave(self.window, (e, head.birth));
             }
+            if let Some(area) = extra.area() {
+                self.leave_handle(area, head.birth);
+            }
             if let Some(scope) = &extra.scope {
                 self.queue_hooks(self.window, &scope.hooks, &[], true);
                 if let What::Popup(_) = &scope.what {
@@ -706,6 +747,12 @@ impl Tree {
     }
     pub fn each(&self, e: u32) -> Option<&Each> {
         match &self.extra(e)?.scope.as_ref()?.what {
+            What::Each(each) => Some(each),
+            _ => None,
+        }
+    }
+    pub fn each_mut(&mut self, e: u32) -> Option<&mut Each> {
+        match &mut self.extra_mut(e)?.scope.as_mut()?.what {
             What::Each(each) => Some(each),
             _ => None,
         }

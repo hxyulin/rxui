@@ -17,7 +17,8 @@ use std::{
 pub(crate) struct Follower {
     /// Index of the element, or of the derived value.
     pub element: u32,
-    /// Number of the binding, or [`SCOPE`], [`SELECTION`], [`CONDITION`] or [`ACCESS`].
+    /// Number of the binding, or [`SCOPE`], [`SELECTION`], [`SCROLL`], [`CONDITION`]
+    /// or [`ACCESS`].
     pub binding: u16,
     /// Number of the window, or [`DERIVED`] or [`REACTIONS`].
     pub window: u16,
@@ -36,10 +37,12 @@ impl Follower {
 pub(crate) const SCOPE: u16 = u16::MAX;
 /// The binding number of a list whose rows read the selection.
 pub(crate) const SELECTION: u16 = u16::MAX - 1;
+/// The binding number of a scroll area, which follows the jumps of its handle.
+pub(crate) const SCROLL: u16 = u16::MAX - 2;
 /// The binding number of the condition of a part.
-pub(crate) const CONDITION: u16 = u16::MAX - 2;
+pub(crate) const CONDITION: u16 = u16::MAX - 3;
 /// The binding number of the functions of an element for assistive technology.
-pub(crate) const ACCESS: u16 = u16::MAX - 3;
+pub(crate) const ACCESS: u16 = u16::MAX - 4;
 /// The window number of derived values.
 const DERIVED: u16 = 0;
 /// The window number of the handlers of [`crate::Cx::on_change`].

@@ -20,6 +20,7 @@ mod stage;
 mod surface;
 #[cfg(test)]
 mod tests;
+mod wheel;
 
 use super::{
     Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Refresh, Renderer,
@@ -48,6 +49,7 @@ use pacing::{Pace, Start};
 use pasteboard::Pasteboard;
 use std::sync::{Arc, Mutex};
 pub(super) use surface::Surface;
+pub(super) use wheel::wheel_step;
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
@@ -557,7 +559,7 @@ impl State {
                 (Choice::Role(_), None) => {}
                 (Choice::Item(item), Some(window)) => {
                     window.set_time(time());
-                    window.choose(&item);
+                    window.choose_item(&item);
                 }
                 (Choice::Item(item), None) => item.run(),
             }
