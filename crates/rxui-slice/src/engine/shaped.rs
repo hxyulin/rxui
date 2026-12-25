@@ -1,0 +1,196 @@
+//! Text that cosmic-text shapes, kept without its size and width.
+//!
+//! cosmic-text shapes words but does not let others keep them. So the cache holds whole
+//! paragraphs, and a changed paragraph is shaped again.
+use super::{
+    TextStyle, attrs, cosmic,
+    images::{Face, Images, Pen},
+};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use std::hash::{BuildHasher, Hash, Hasher};
+
+/// Paragraphs to keep. When there are more, the older half goes.
+const MAX_LINES: usize = 4096;
+
+struct Entry {
+    text: Box<str>,
+    weight: u16,
+    tabular: bool,
+    line: cosmic::ShapeLine,
+    used: u64,
+}
+#[derive(Default)]
+pub(super) struct ShapedLines {
+    entries: FxHashMap<u64, Entry>,
+    clock: u64,
+    scratch: cosmic::ShapeBuffer,
+    laid: Vec<cosmic::LayoutLine>,
+}
+impl std::fmt::Debug for ShapedLines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShapedLines")
+            .field("entries", &self.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The paragraphs of a text. A line break at the end starts an empty one.
+pub(super) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
+    let mut ended = true;
+    let lines = cosmic::LineIter::new(text).map(move |(range, ending)| (&text[range], ending));
+    lines
+        .map(Some)
+        .chain([None])
+        .filter_map(move |line| match line {
+            Some((line, ending)) => {
+                ended = ending != cosmic::LineEnding::None;
+                Some(line)
+            }
+            None => ended.then_some(""),
+        })
+}
+
+fn has_rtl(text: &str) -> bool {
+    !text.is_ascii()
+        && text.chars().any(|c| {
+            matches!(c,
+                '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202b}' | '\u{202e}' | '\u{2067}'
+                | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+                | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+        })
+}
+
+impl ShapedLines {
+    fn line(
+        &mut self,
+        fonts: &mut cosmic::FontSystem,
+        family: Option<&str>,
+        text: &str,
+        style: &TextStyle,
+    ) -> u64 {
+        self.clock += 1;
+        let mut key = FxBuildHasher.build_hasher();
+        (text, style.weight, style.tabular).hash(&mut key);
+        let key = key.finish();
+        if let Some(entry) = self.entries.get_mut(&key)
+            && *entry.text == *text
+            && (entry.weight, entry.tabular) == (style.weight, style.tabular)
+        {
+            entry.used = self.clock;
+            return key;
+        }
+        if self.entries.len() >= MAX_LINES {
+            let mut ages: Vec<u64> = self.entries.values().map(|e| e.used).collect();
+            let middle = ages.len() / 2;
+            let (_, &mut middle, _) = ages.select_nth_unstable(middle);
+            self.entries.retain(|_, e| e.used > middle);
+        }
+        let line = shape(fonts, family, text, style);
+        self.entries.insert(
+            key,
+            Entry {
+                text: text.into(),
+                weight: style.weight,
+                tabular: style.tabular,
+                line,
+                used: self.clock,
+            },
+        );
+        key
+    }
+    /// Width of one line that is not kept.
+    pub fn width(
+        &mut self,
+        fonts: &mut cosmic::FontSystem,
+        family: Option<&str>,
+        text: &str,
+        style: &TextStyle,
+    ) -> f32 {
+        let line = shape(fonts, family, text, style);
+        lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
+        self.laid.iter().fold(0., |width, line| width.max(line.w))
+    }
+    #[expect(clippy::too_many_arguments, reason = "parts of one engine")]
+    pub fn lay_out(
+        &mut self,
+        fonts: &mut cosmic::FontSystem,
+        family: Option<&str>,
+        text: &str,
+        style: &TextStyle,
+        width: Option<f32>,
+        images: &mut Images,
+        mut pen: Option<&mut Pen<'_>>,
+    ) -> [f32; 2] {
+        let mut size = [0f32; 2];
+        for text in paragraphs(text) {
+            if text.is_empty() {
+                size[1] += style.line_height;
+                continue;
+            }
+            let key = self.line(fonts, family, text, style);
+            let line = &self.entries[&key].line;
+            lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
+            for line in &self.laid {
+                size[0] = size[0].max(line.w);
+                if let Some(pen) = &mut pen {
+                    let (ascent, descent) = (line.max_ascent, line.max_descent);
+                    let baseline = size[1] + (style.line_height - (ascent + descent)) / 2. + ascent;
+                    for glyph in &line.glyphs {
+                        let face = Face {
+                            font: glyph.font_id,
+                            weight: glyph.font_weight.0,
+                            italic: glyph
+                                .cache_key_flags
+                                .contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
+                            size: (glyph.font_size * pen.scale).to_bits(),
+                        };
+                        let position = [
+                            glyph.x + glyph.font_size * glyph.x_offset,
+                            baseline + glyph.y - glyph.font_size * glyph.y_offset,
+                        ];
+                        images.draw(fonts, face, glyph.glyph_id, position, pen);
+                    }
+                }
+                size[1] += style.line_height;
+            }
+        }
+        size
+    }
+}
+fn shape(
+    fonts: &mut cosmic::FontSystem,
+    family: Option<&str>,
+    text: &str,
+    style: &TextStyle,
+) -> cosmic::ShapeLine {
+    let attrs = cosmic::AttrsList::new(&attrs(family, style));
+    cosmic::ShapeLine::new(fonts, text, &attrs, cosmic::Shaping::Advanced, 8)
+}
+fn lay_out(
+    line: &cosmic::ShapeLine,
+    scratch: &mut cosmic::ShapeBuffer,
+    laid: &mut Vec<cosmic::LayoutLine>,
+    text: &str,
+    style: &TextStyle,
+    width: Option<f32>,
+) {
+    // Without wrapping, cosmic-text can lose the first word of a line that starts against the
+    // direction of its paragraph. It keeps the word if it wraps at no limit.
+    let wrap = if width.is_some() || has_rtl(text) {
+        cosmic::Wrap::Word
+    } else {
+        cosmic::Wrap::None
+    };
+    laid.clear();
+    line.layout_to_buffer(
+        scratch,
+        style.size,
+        width,
+        wrap,
+        cosmic::Ellipsize::None,
+        None,
+        laid,
+        None,
+        cosmic::Hinting::Disabled,
+    );
+}

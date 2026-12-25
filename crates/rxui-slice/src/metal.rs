@@ -1,0 +1,799 @@
+//! A backend on Metal itself, without wgpu.
+//!
+//! Instances are in buffers that the CPU and the GPU share. The backend writes one while the
+//! GPU can still read the others, and takes the next one for each frame. A buffer then lacks
+//! the changes of the frames in between, and copies them from the newest buffer. So no other
+//! copy of the instances exists.
+//!
+//! Shaders are compiled when the backend is created. See [`Metal::new`].
+#![allow(unsafe_code)]
+
+mod buffer;
+mod offscreen;
+mod video;
+
+use crate::scene::{Backend, Counts, Draw, Frame, GlyphTexture, Instance, Nv12, Space, VideoId};
+use buffer::SharedBuffer;
+use objc2::{
+    rc::{Retained, autoreleasepool},
+    runtime::ProtocolObject,
+};
+use objc2_foundation::{NSError, NSString};
+use objc2_metal::{
+    MTLBlendFactor, MTLBlitCommandEncoder, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus,
+    MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
+    MTLFunction, MTLLibrary, MTLLoadAction, MTLMutability, MTLOrigin, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource, MTLSize, MTLStorageMode,
+    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
+};
+pub use offscreen::OffscreenTexture;
+use rustc_hash::FxHashMap;
+use std::{ffi::c_void, ops::Range, ptr::NonNull};
+use video::Video;
+
+type Device = ProtocolObject<dyn MTLDevice>;
+type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
+type Encoder = ProtocolObject<dyn MTLRenderCommandEncoder>;
+
+/// Frames that the GPU can have at the same time, as a `CAMetalLayer` has images.
+const BUFFERS: usize = 3;
+/// Offsets of tables need this alignment on some Macs.
+const TABLE_ALIGNMENT: usize = 256;
+const INSTANCE: usize = size_of::<Instance>();
+
+/// Why the Metal backend could not draw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MetalError {
+    /// This Mac has no Metal device.
+    NoDevice,
+    /// The shaders did not compile, or a pipeline could not be created.
+    Shader(String),
+    /// Metal could not create a buffer, a texture or a command buffer.
+    OutOfMemory,
+    /// The GPU stopped an earlier frame.
+    Gpu(String),
+    /// The target has another size or device, or is not a texture to draw to in an sRGB format.
+    InvalidTarget,
+    /// A range or a glyph of the frame is outside of its buffer or texture.
+    InvalidFrame,
+    /// After the start or an error, a frame needs the spaces and colors.
+    IncompleteFrame,
+    /// A picture has an odd or unsupported size, or planes of another size.
+    InvalidPicture,
+}
+impl std::fmt::Display for MetalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoDevice => f.write_str("no metal device"),
+            Self::Shader(message) => write!(f, "shader error: {message}"),
+            Self::OutOfMemory => f.write_str("metal could not create a resource"),
+            Self::Gpu(message) => write!(f, "the gpu stopped a frame: {message}"),
+            Self::InvalidTarget => f.write_str("target does not match the frame or the device"),
+            Self::InvalidFrame => f.write_str("frame has a range outside of its data"),
+            Self::IncompleteFrame => f.write_str("first frame lacks the spaces or colors"),
+            Self::InvalidPicture => f.write_str("video picture has an invalid size"),
+        }
+    }
+}
+impl std::error::Error for MetalError {}
+
+/// What a frame is drawn to.
+///
+/// For a `CAMetalLayer`, `texture` is the texture of the next drawable and `present` is the
+/// drawable. The layer needs the device of [`Metal::device`] and one of the formats
+/// `BGRA8Unorm_sRGB` and `RGBA8Unorm_sRGB`.
+#[derive(Clone, Copy, Debug)]
+pub struct MetalTarget<'a> {
+    /// Gets the picture.
+    pub texture: &'a ProtocolObject<dyn MTLTexture>,
+    /// Shown when the frame has ended.
+    pub present: Option<&'a ProtocolObject<dyn MTLDrawable>>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    size: [f32; 2],
+    scale: f32,
+    texture: f32,
+    spaces: u32,
+    colors: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct VideoDraw {
+    rect: [f32; 4],
+    size: [f32; 2],
+    space: u32,
+    padding: u32,
+}
+
+#[derive(Debug)]
+struct Pipelines {
+    format: MTLPixelFormat,
+    instances: Pipeline,
+    video: Pipeline,
+}
+
+/// The buffers of one frame.
+#[derive(Debug, Default)]
+struct Slot {
+    instances: Option<SharedBuffer>,
+    /// Ranges that differ from the newest buffer.
+    missed: Vec<Range<u32>>,
+    /// Colors, then spaces.
+    tables: Option<SharedBuffer>,
+    /// The version of the tables in `tables`.
+    version: u64,
+    /// The frame that uses these buffers, until it is known to have ended.
+    running: Option<(u64, Retained<ProtocolObject<dyn MTLCommandBuffer>>)>,
+}
+
+/// Draws frames with Metal.
+#[derive(Debug)]
+pub struct Metal {
+    device: Retained<Device>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    pipelines: Vec<Pipelines>,
+    slots: [Slot; BUFFERS],
+    /// The slot of the last frame. Its instances are complete.
+    newest: usize,
+    /// Whether the slots hold what the core believes. Not at the start and after an error.
+    valid: bool,
+    error: Option<MetalError>,
+    /// Instances of the last frame.
+    instances: u32,
+    spaces: Vec<Space>,
+    colors: Vec<[f32; 4]>,
+    version: u64,
+    glyphs: [Option<Texture>; 2],
+    glyph_size: u32,
+    /// In place of a texture that has no content yet.
+    blank: Texture,
+    videos: FxHashMap<VideoId, Video>,
+    frame: u64,
+    finished: u64,
+    gpu_seconds: f64,
+    ranges: Vec<Range<u32>>,
+}
+
+impl Metal {
+    /// Uses the default device of this Mac.
+    ///
+    /// This compiles the shaders. macOS keeps the result for the next start of the program.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no device or if it cannot run the shaders.
+    pub fn new() -> Result<Self, MetalError> {
+        Self::with_device(MTLCreateSystemDefaultDevice().ok_or(MetalError::NoDevice)?)
+    }
+    /// Uses a device.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the device cannot run the shaders.
+    pub fn with_device(device: Retained<Device>) -> Result<Self, MetalError> {
+        let source = NSString::from_str(include_str!("metal.metal"));
+        let library = device
+            .newLibraryWithSource_options_error(&source, None)
+            .map_err(shader_error)?;
+        let queue = device.newCommandQueue().ok_or(MetalError::OutOfMemory)?;
+        let blank = texture(&device, MTLPixelFormat::R8Unorm, 1)?;
+        Ok(Self {
+            device,
+            queue,
+            library,
+            pipelines: Vec::new(),
+            slots: Default::default(),
+            newest: 0,
+            valid: false,
+            error: None,
+            instances: 0,
+            spaces: Vec::new(),
+            colors: Vec::new(),
+            version: 0,
+            glyphs: [None, None],
+            glyph_size: 0,
+            blank,
+            videos: FxHashMap::default(),
+            frame: 0,
+            finished: 0,
+            gpu_seconds: 0.,
+            ranges: Vec::new(),
+        })
+    }
+    /// The device, for the layer of a window.
+    pub fn device(&self) -> &Retained<Device> {
+        &self.device
+    }
+    /// Creates the pipelines for a format, which the first frame would do otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the format cannot be a target or if Metal cannot create the pipelines.
+    pub fn prepare(&mut self, format: MTLPixelFormat) -> Result<(), MetalError> {
+        self.pipelines(format).map(drop)
+    }
+    /// GPU time of all frames that are known to have ended, in seconds.
+    pub fn gpu_seconds(&mut self) -> f64 {
+        self.collect();
+        self.gpu_seconds
+    }
+    /// Waits for all frames. Tests and measurements need it, a window does not.
+    pub fn wait(&mut self) {
+        for slot in &self.slots {
+            if let Some((_, commands)) = &slot.running {
+                commands.waitUntilCompleted();
+            }
+        }
+        self.collect();
+    }
+
+    /// Looks which frames have ended, without waiting.
+    fn collect(&mut self) {
+        for slot in &mut self.slots {
+            let Some((frame, commands)) = &slot.running else {
+                continue;
+            };
+            let status = commands.status();
+            if status != MTLCommandBufferStatus::Completed
+                && status != MTLCommandBufferStatus::Error
+            {
+                continue;
+            }
+            if status == MTLCommandBufferStatus::Error {
+                let error = commands.error();
+                let message = error.map(|e| e.localizedDescription().to_string());
+                self.error = Some(MetalError::Gpu(message.unwrap_or_default()));
+            }
+            self.gpu_seconds += commands.GPUEndTime() - commands.GPUStartTime();
+            // Frames of one queue end in order.
+            self.finished = self.finished.max(*frame);
+            slot.running = None;
+        }
+    }
+    fn pipelines(&mut self, format: MTLPixelFormat) -> Result<&Pipelines, MetalError> {
+        let index = match self.pipelines.iter().position(|p| p.format == format) {
+            Some(index) => index,
+            None => {
+                if format != MTLPixelFormat::BGRA8Unorm_sRGB
+                    && format != MTLPixelFormat::RGBA8Unorm_sRGB
+                {
+                    return Err(MetalError::InvalidTarget);
+                }
+                let create = |vertex, fragment, buffers| {
+                    pipeline(
+                        &self.device,
+                        &self.library,
+                        format,
+                        vertex,
+                        fragment,
+                        buffers,
+                    )
+                };
+                let pipelines = Pipelines {
+                    format,
+                    instances: create("instance_vertex", "instance_fragment", 4)?,
+                    video: create("video_vertex", "video_fragment", 3)?,
+                };
+                self.pipelines.push(pipelines);
+                self.pipelines.len() - 1
+            }
+        };
+        Ok(&self.pipelines[index])
+    }
+
+    fn try_draw(
+        &mut self,
+        frame: &Frame<'_>,
+        target: MetalTarget<'_>,
+    ) -> Result<Counts, MetalError> {
+        self.collect();
+        if let Some(error) = self.error.take() {
+            return Err(error);
+        }
+        check_target(&self.device, frame, &target)?;
+        check_frame(frame)?;
+        if !self.valid {
+            if frame.spaces.is_none() || frame.colors.is_none() {
+                return Err(MetalError::IncompleteFrame);
+            }
+            // Running frames keep the old buffers and textures alive.
+            for slot in &mut self.slots {
+                slot.instances = None;
+                slot.tables = None;
+                slot.missed.clear();
+            }
+            self.glyphs = [None, None];
+            self.glyph_size = 0;
+            self.instances = 0;
+        }
+        self.pipelines(target.texture.pixelFormat())?;
+        let next = (self.newest + 1) % BUFFERS;
+        if let Some((_, commands)) = &self.slots[next].running {
+            // The caller did not ask `ready`.
+            commands.waitUntilCompleted();
+            self.collect();
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+        }
+        let mut counts = Counts {
+            bytes: size_of::<Uniforms>() as u64,
+            ..Counts::default()
+        };
+        self.write_instances(next, frame, &mut counts)?;
+        self.write_tables(next, frame, &mut counts)?;
+        let commands = self.queue.commandBuffer().ok_or(MetalError::OutOfMemory)?;
+        self.write_glyphs(frame, &commands, &mut counts)?;
+        self.encode(next, frame, &target, &commands, &mut counts)?;
+        if let Some(drawable) = target.present {
+            commands.presentDrawable(drawable);
+        }
+        commands.commit();
+        self.frame += 1;
+        self.slots[next].running = Some((self.frame, commands));
+        self.newest = next;
+        self.instances = frame.instances;
+        self.valid = true;
+        Ok(counts)
+    }
+
+    /// Brings the instances of a slot up to date.
+    fn write_instances(
+        &mut self,
+        next: usize,
+        frame: &Frame<'_>,
+        counts: &mut Counts,
+    ) -> Result<(), MetalError> {
+        let mut slot = std::mem::take(&mut self.slots[next]);
+        let needed = frame.instances as usize * INSTANCE;
+        if slot.instances.as_ref().is_none_or(|b| b.len() < needed) {
+            // Room for half as much again, so that a scene that grows by a few instances
+            // per frame does not copy all of them each time.
+            let room = slot.instances.as_ref().map_or(0, |b| b.len() / 2 * 3);
+            let room = room.next_multiple_of(INSTANCE);
+            slot.instances = Some(SharedBuffer::new(&self.device, needed.max(room))?);
+            slot.missed.clear();
+            slot.missed.push(0..self.instances.min(frame.instances));
+        }
+        let buffer = slot.instances.as_mut().expect("created above");
+        // SAFETY: `try_draw` made sure that the last frame of this slot has ended, and
+        // commits the next one after this function.
+        let to = unsafe { buffer.bytes_mut() };
+        let newest = self.slots[self.newest].instances.as_ref();
+        if let Some(from) = newest.map(SharedBuffer::bytes) {
+            let ranges = &mut self.ranges;
+            without(&mut slot.missed, frame.writes, ranges);
+            for range in ranges.drain(..) {
+                // The newest buffer has no more than this, if an earlier scene was larger.
+                let range = range.start.min(self.instances)..range.end.min(self.instances);
+                let range = bytes(&range);
+                counts.bytes += range.len() as u64;
+                to[range.clone()].copy_from_slice(&from[range]);
+            }
+        }
+        slot.missed.clear();
+        for write in frame.writes {
+            let data = &frame.data[write.data.start as usize..write.data.end as usize];
+            let start = write.at as usize * INSTANCE;
+            let data: &[u8] = bytemuck::cast_slice(data);
+            to[start..start + data.len()].copy_from_slice(data);
+            counts.bytes += data.len() as u64;
+            counts.instances += write.data.end - write.data.start;
+        }
+        self.slots[next] = slot;
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if index != next && slot.instances.is_some() {
+                let writes = frame.writes.iter();
+                slot.missed
+                    .extend(writes.map(|w| w.at..w.at + (w.data.end - w.data.start)));
+            }
+        }
+        Ok(())
+    }
+    fn write_tables(
+        &mut self,
+        next: usize,
+        frame: &Frame<'_>,
+        counts: &mut Counts,
+    ) -> Result<(), MetalError> {
+        if let Some(spaces) = frame.spaces {
+            self.spaces.clear();
+            self.spaces.extend_from_slice(spaces);
+        }
+        if let Some(colors) = frame.colors {
+            self.colors.clear();
+            self.colors.extend_from_slice(colors);
+        }
+        if frame.spaces.is_some() || frame.colors.is_some() {
+            self.version += 1;
+        }
+        let slot = &mut self.slots[next];
+        if slot.tables.is_some() && slot.version == self.version {
+            return Ok(());
+        }
+        let colors: &[u8] = bytemuck::cast_slice(&self.colors);
+        let spaces: &[u8] = bytemuck::cast_slice(&self.spaces);
+        let start = colors.len().next_multiple_of(TABLE_ALIGNMENT);
+        // Shaders read no table without entries, but Metal wants a valid offset.
+        let needed = start + spaces.len().max(size_of::<Space>());
+        if slot.tables.as_ref().is_none_or(|b| b.len() < needed) {
+            slot.tables = Some(SharedBuffer::new(&self.device, needed)?);
+        }
+        let buffer = slot.tables.as_mut().expect("created above");
+        // SAFETY: As in `write_instances`.
+        let to = unsafe { buffer.bytes_mut() };
+        to[..colors.len()].copy_from_slice(colors);
+        to[start..start + spaces.len()].copy_from_slice(spaces);
+        slot.version = self.version;
+        counts.bytes += (colors.len() + spaces.len()) as u64;
+        Ok(())
+    }
+    /// Copies new glyphs on the GPU, after the frames that read the textures.
+    fn write_glyphs(
+        &mut self,
+        frame: &Frame<'_>,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        counts: &mut Counts,
+    ) -> Result<(), MetalError> {
+        if frame.glyph_texture_size != self.glyph_size {
+            self.glyph_size = frame.glyph_texture_size;
+            self.glyphs = [None, None];
+        }
+        if frame.glyphs.is_empty() {
+            return Ok(());
+        }
+        let len = frame.glyphs.iter().map(|g| g.pixels.len()).sum();
+        let mut staging = SharedBuffer::new(&self.device, len)?;
+        let encoder = commands
+            .blitCommandEncoder()
+            .ok_or(MetalError::OutOfMemory)?;
+        let mut start = 0;
+        for upload in frame.glyphs {
+            let (index, format) = match upload.texture {
+                GlyphTexture::Mask => (0, MTLPixelFormat::R8Unorm),
+                GlyphTexture::Color => (1, MTLPixelFormat::RGBA8Unorm_sRGB),
+            };
+            let glyphs = match &mut self.glyphs[index] {
+                Some(glyphs) => glyphs,
+                empty => match texture(&self.device, format, self.glyph_size) {
+                    Ok(created) => empty.insert(created),
+                    Err(error) => {
+                        encoder.endEncoding();
+                        return Err(error);
+                    }
+                },
+            };
+            let [x, y, width, height] = upload.rect.map(|v| v as usize);
+            // SAFETY: The buffer is new, and the commands that read it are not committed.
+            let bytes = unsafe { staging.bytes_mut() };
+            bytes[start..start + upload.pixels.len()].copy_from_slice(&upload.pixels);
+            // SAFETY: `check_frame` made sure that the rectangle is in the texture and that
+            // `pixels` has exactly its rows, which are at `start` in the buffer.
+            unsafe {
+                encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    staging.raw(),
+                    start,
+                    upload.pixels.len() / height,
+                    upload.pixels.len(),
+                    MTLSize { width, height, depth: 1 },
+                    glyphs,
+                    0,
+                    0,
+                    MTLOrigin { x, y, z: 0 },
+                );
+            }
+            start += upload.pixels.len();
+        }
+        encoder.endEncoding();
+        counts.bytes += len as u64;
+        Ok(())
+    }
+
+    fn encode(
+        &mut self,
+        next: usize,
+        frame: &Frame<'_>,
+        target: &MetalTarget<'_>,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        counts: &mut Counts,
+    ) -> Result<(), MetalError> {
+        let format = target.texture.pixelFormat();
+        let pipelines = self.pipelines.iter().find(|p| p.format == format);
+        let pipelines = pipelines.ok_or(MetalError::InvalidTarget)?;
+        let slot = &self.slots[next];
+        let (Some(instances), Some(tables)) = (&slot.instances, &slot.tables) else {
+            return Err(MetalError::IncompleteFrame);
+        };
+        let pass = MTLRenderPassDescriptor::new();
+        // SAFETY: A render pass has eight attachments.
+        let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        color.setTexture(Some(target.texture));
+        color.setLoadAction(MTLLoadAction::Clear);
+        color.setStoreAction(MTLStoreAction::Store);
+        let [r, g, b, a] = frame.background.map(f64::from);
+        let light = |v: f64| {
+            a * if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        color.setClearColor(MTLClearColor {
+            red: light(r),
+            green: light(g),
+            blue: light(b),
+            alpha: a,
+        });
+        let uniforms = Uniforms {
+            size: frame.size.map(|v| v as f32),
+            scale: frame.scale_factor,
+            texture: self.glyph_size.max(1) as f32,
+            spaces: self.spaces.len() as u32,
+            colors: self.colors.len() as u32,
+        };
+        let colors = size_of_val(self.colors.as_slice()).next_multiple_of(TABLE_ALIGNMENT);
+        let encoder = commands
+            .renderCommandEncoderWithDescriptor(&pass)
+            .ok_or(MetalError::OutOfMemory)?;
+        set_vertex_bytes(&encoder, &uniforms, 0);
+        // SAFETY: The buffers live until the GPU has read them, because the command buffer
+        // retains them. The offsets are inside. The shaders compare each index of a space or
+        // color with the sizes in `uniforms`.
+        unsafe {
+            encoder.setVertexBuffer_offset_atIndex(Some(tables.raw()), colors, 2);
+            encoder.setVertexBuffer_offset_atIndex(Some(tables.raw()), 0, 3);
+        }
+        let mut bound = None;
+        for draw in frame.draws {
+            match draw {
+                Draw::Instances(range) => {
+                    if range.is_empty() {
+                        continue;
+                    }
+                    if bound != Some(false) {
+                        encoder.setRenderPipelineState(&pipelines.instances);
+                        let [mask, color] = &self.glyphs;
+                        let mask = mask.as_ref().unwrap_or(&self.blank);
+                        let color = color.as_ref().unwrap_or(&self.blank);
+                        // SAFETY: As above. Both textures can be sampled as floats.
+                        unsafe {
+                            encoder.setVertexBuffer_offset_atIndex(Some(instances.raw()), 0, 1);
+                            encoder.setFragmentTexture_atIndex(Some(mask), 0);
+                            encoder.setFragmentTexture_atIndex(Some(color), 1);
+                        }
+                        bound = Some(false);
+                    }
+                    // SAFETY: `check_frame` made sure that the range is within
+                    // `frame.instances`, which the buffer holds.
+                    unsafe {
+                        encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                            MTLPrimitiveType::TriangleStrip,
+                            0,
+                            4,
+                            (range.end - range.start) as usize,
+                            range.start as usize,
+                        );
+                    }
+                }
+                Draw::Video { video, rect, space } => {
+                    let Some(video) = self.videos.get_mut(video) else {
+                        continue;
+                    };
+                    if bound != Some(true) {
+                        encoder.setRenderPipelineState(&pipelines.video);
+                        bound = Some(true);
+                    }
+                    let uniforms = VideoDraw {
+                        rect: *rect,
+                        size: video.size().map(|v| v as f32),
+                        space: *space,
+                        padding: 0,
+                    };
+                    set_vertex_bytes(&encoder, &uniforms, 1);
+                    counts.bytes += size_of::<VideoDraw>() as u64;
+                    let [luma, chroma] = video.planes(self.frame + 1);
+                    // SAFETY: As above. The planes can be sampled as floats, and are not
+                    // written before this frame has ended.
+                    unsafe {
+                        encoder.setFragmentTexture_atIndex(Some(luma), 0);
+                        encoder.setFragmentTexture_atIndex(Some(chroma), 1);
+                        encoder.drawPrimitives_vertexStart_vertexCount(
+                            MTLPrimitiveType::TriangleStrip,
+                            0,
+                            4,
+                        );
+                    }
+                }
+            }
+            counts.draws += 1;
+        }
+        encoder.endEncoding();
+        Ok(())
+    }
+}
+
+impl Backend for Metal {
+    type Target<'a> = MetalTarget<'a>;
+    type Error = MetalError;
+
+    fn ready(&mut self) -> bool {
+        self.collect();
+        // An error is reported by the next `draw`.
+        self.error.is_some() || self.slots[(self.newest + 1) % BUFFERS].running.is_none()
+    }
+    fn draw(&mut self, frame: &Frame<'_>, target: MetalTarget<'_>) -> Result<Counts, MetalError> {
+        let result = autoreleasepool(|_| self.try_draw(frame, target));
+        self.valid = result.is_ok();
+        result
+    }
+    fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), MetalError> {
+        autoreleasepool(|_| {
+            self.collect();
+            match self.videos.get_mut(&video) {
+                Some(video) => video.set(&self.device, picture, self.finished),
+                None => {
+                    let created = Video::new(&self.device, picture)?;
+                    self.videos.insert(video, created);
+                    Ok(())
+                }
+            }
+        })
+    }
+}
+
+fn bytes(range: &Range<u32>) -> Range<usize> {
+    range.start as usize * INSTANCE..range.end as usize * INSTANCE
+}
+
+/// Puts the parts of `missed` that no write covers into `left`, in order and without overlap.
+fn without(missed: &mut [Range<u32>], writes: &[crate::scene::Write], left: &mut Vec<Range<u32>>) {
+    left.clear();
+    if missed.is_empty() {
+        return;
+    }
+    // Both are usually in order already, which the sort notices.
+    missed.sort_by_key(|range| range.start);
+    let mut written: Vec<Range<u32>> = (writes.iter())
+        .map(|w| w.at..w.at + (w.data.end - w.data.start))
+        .collect();
+    written.sort_by_key(|range| range.start);
+    let mut written = written.into_iter().peekable();
+    let mut done = 0;
+    for range in missed {
+        let mut start = range.start.max(done);
+        while start < range.end {
+            while written.next_if(|w| w.end <= start).is_some() {}
+            let end = match written.peek() {
+                Some(w) if w.start <= start => {
+                    start = w.end;
+                    continue;
+                }
+                Some(w) => w.start.min(range.end),
+                None => range.end,
+            };
+            match left.last_mut() {
+                Some(last) if last.end == start => last.end = end,
+                _ => left.push(start..end),
+            }
+            start = end;
+        }
+        done = done.max(range.end);
+    }
+}
+
+fn check_target(
+    device: &Device,
+    frame: &Frame<'_>,
+    target: &MetalTarget<'_>,
+) -> Result<(), MetalError> {
+    let texture = target.texture;
+    let valid = [texture.width(), texture.height()] == frame.size.map(|v| v as usize)
+        && texture.textureType() == MTLTextureType::Type2D
+        && texture.usage().contains(MTLTextureUsage::RenderTarget)
+        && std::ptr::eq(&*texture.device(), device);
+    valid.then_some(()).ok_or(MetalError::InvalidTarget)
+}
+/// Everything that the GPU would read or write outside of a buffer or texture.
+fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
+    let writes = frame.writes.iter().all(|write| {
+        let count = write.data.end.checked_sub(write.data.start);
+        let end = count.and_then(|count| write.at.checked_add(count));
+        end.is_some_and(|end| end <= frame.instances) && write.data.end as usize <= frame.data.len()
+    });
+    let draws = frame.draws.iter().all(|draw| match draw {
+        Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
+        Draw::Video { .. } => true,
+    });
+    let size = frame.glyph_texture_size;
+    let glyphs = frame.glyphs.iter().all(|glyph| {
+        let [x, y, w, h] = glyph.rect;
+        let texel = match glyph.texture {
+            GlyphTexture::Mask => 1,
+            GlyphTexture::Color => 4,
+        };
+        w > 0
+            && h > 0
+            && x.checked_add(w).is_some_and(|right| right <= size)
+            && y.checked_add(h).is_some_and(|bottom| bottom <= size)
+            && glyph.pixels.len() == w as usize * h as usize * texel
+    });
+    (writes && draws && glyphs && size <= 16384)
+        .then_some(())
+        .ok_or(MetalError::InvalidFrame)
+}
+
+/// A square texture in GPU memory for the shaders to read.
+fn texture(device: &Device, format: MTLPixelFormat, size: u32) -> Result<Texture, MetalError> {
+    let size = size as usize;
+    // SAFETY: Callers use at most 16384 texels, which `check_frame` compares.
+    let descriptor = unsafe {
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+            format, size, size, false,
+        )
+    };
+    descriptor.setStorageMode(MTLStorageMode::Private);
+    descriptor.setUsage(MTLTextureUsage::ShaderRead);
+    device
+        .newTextureWithDescriptor(&descriptor)
+        .ok_or(MetalError::OutOfMemory)
+}
+
+fn pipeline(
+    device: &Device,
+    library: &ProtocolObject<dyn MTLLibrary>,
+    format: MTLPixelFormat,
+    vertex: &str,
+    fragment: &str,
+    buffers: usize,
+) -> Result<Pipeline, MetalError> {
+    let function = |name: &str| -> Result<Retained<ProtocolObject<dyn MTLFunction>>, MetalError> {
+        library
+            .newFunctionWithName(&NSString::from_str(name))
+            .ok_or_else(|| MetalError::Shader(format!("no function {name}")))
+    };
+    let descriptor = MTLRenderPipelineDescriptor::new();
+    let (vertex, fragment) = (function(vertex)?, function(fragment)?);
+    descriptor.setVertexFunction(Some(&vertex));
+    descriptor.setFragmentFunction(Some(&fragment));
+    for index in 0..buffers {
+        // SAFETY: A stage has 31 buffers.
+        let buffer = unsafe { descriptor.vertexBuffers().objectAtIndexedSubscript(index) };
+        // Neither the CPU nor the GPU writes a buffer between the draw and its end.
+        buffer.setMutability(MTLMutability::Immutable);
+    }
+    // SAFETY: A pipeline has eight attachments.
+    let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
+    color.setPixelFormat(format);
+    color.setBlendingEnabled(true);
+    color.setSourceRGBBlendFactor(MTLBlendFactor::One);
+    color.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+    color.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    color.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    device
+        .newRenderPipelineStateWithDescriptor_error(&descriptor)
+        .map_err(shader_error)
+}
+fn shader_error(error: Retained<NSError>) -> MetalError {
+    MetalError::Shader(error.localizedDescription().to_string())
+}
+fn set_vertex_bytes<T: bytemuck::Pod>(encoder: &Encoder, value: &T, index: usize) {
+    // SAFETY: Metal copies the bytes before it returns. They are fewer than its limit of 4 KB.
+    unsafe {
+        encoder.setVertexBytes_length_atIndex(
+            NonNull::from(value).cast::<c_void>(),
+            size_of::<T>(),
+            index,
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "metal_tests.rs"]
+mod tests;

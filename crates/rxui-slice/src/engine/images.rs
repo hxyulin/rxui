@@ -1,0 +1,372 @@
+//! Glyph images: draws them, keeps them in the textures, and places them on the pixel grid.
+use super::{atlas::Atlas, cosmic};
+use crate::{
+    scene::{GlyphTexture, GlyphUpload, Kind},
+    text::Glyph,
+};
+use rustc_hash::FxHashMap;
+use swash::scale::{Render, ScaleContext, Source, StrikeWith, image::Content};
+
+const FIRST_SIZE: u32 = 512;
+/// Every GPU that wgpu supports by default has textures of twice this size.
+const LAST_SIZE: u32 = 4096;
+/// Larger glyphs are drawn at this size and scaled.
+const MAX_RASTER: f32 = 512.;
+
+/// Where glyphs go.
+#[derive(Debug)]
+pub(super) struct Pen<'a> {
+    /// Physical per logical pixel.
+    pub scale: f32,
+    pub out: &'a mut Vec<Glyph>,
+}
+
+/// Font and size of consecutive glyphs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Face {
+    pub font: cosmic::fontdb::ID,
+    pub weight: u16,
+    pub italic: bool,
+    /// Bits of the font size in physical pixels.
+    pub size: u32,
+}
+
+/// A place in a texture, and the place of the image next to the origin of the glyph.
+#[derive(Clone, Copy, Debug)]
+struct Image {
+    texels: [u16; 4],
+    left: i16,
+    top: i16,
+    kind: Kind,
+    /// Physical size of a texel, if the image has no phase and is not aligned to pixels.
+    free: Option<f32>,
+}
+
+/// All glyph images.
+#[derive(Debug)]
+pub(super) struct Images {
+    mask: Atlas,
+    color: Atlas,
+    size: u32,
+    generation: u32,
+    /// The textures were emptied since the last upload. They are not emptied twice for one
+    /// frame, because its first glyphs would then be lost.
+    cleared: bool,
+    faces: FxHashMap<Face, u32>,
+    last: Option<(Face, u32)>,
+    /// By face, glyph and phase. `None` for a glyph without an image.
+    images: FxHashMap<u64, Option<Image>>,
+    raster: Raster,
+}
+impl Default for Images {
+    fn default() -> Self {
+        Self::with_size(FIRST_SIZE)
+    }
+}
+/// A face in the high half, then the glyph, then the phase.
+fn key(face: u32, glyph: u16, phase: u8) -> u64 {
+    u64::from(face) << 32 | u64::from(glyph) << 8 | u64::from(phase)
+}
+/// Whole pixel and quarter of a position, rounded as in 0.2: half of a quarter goes up, so
+/// that a text looks the same when it moves by whole pixels.
+#[inline]
+fn quarter(position: f32) -> (f32, u8) {
+    let quantized = (f64::from(position) * 4. + 0.5).floor() * 0.25;
+    let pixel = quantized.floor();
+    (pixel as f32, ((quantized - pixel) * 4.) as u8)
+}
+impl Images {
+    pub fn with_size(size: u32) -> Self {
+        Self {
+            mask: Atlas::new(GlyphTexture::Mask, size),
+            color: Atlas::new(GlyphTexture::Color, size),
+            size,
+            generation: 0,
+            cleared: false,
+            faces: FxHashMap::default(),
+            last: None,
+            images: FxHashMap::default(),
+            raster: Raster::default(),
+        }
+    }
+    pub fn texture_size(&self) -> u32 {
+        self.size
+    }
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+    pub fn upload_again(&mut self) {
+        self.mask.upload_again();
+        self.color.upload_again();
+    }
+    pub fn take_uploads(&mut self) -> Vec<GlyphUpload> {
+        self.cleared = false;
+        let atlases = [&mut self.mask, &mut self.color];
+        atlases.into_iter().filter_map(Atlas::take_upload).collect()
+    }
+    fn face(&mut self, face: Face) -> u32 {
+        if let Some((last, index)) = self.last
+            && last == face
+        {
+            return index;
+        }
+        let next = self.faces.len() as u32;
+        let index = *self.faces.entry(face).or_insert(next);
+        self.last = Some((face, index));
+        index
+    }
+    /// Appends a glyph whose origin is at a position in logical pixels.
+    #[inline]
+    pub fn draw(
+        &mut self,
+        fonts: &mut cosmic::FontSystem,
+        face: Face,
+        glyph: u16,
+        position: [f32; 2],
+        pen: &mut Pen<'_>,
+    ) {
+        let index = self.face(face);
+        let physical = position.map(|v| v * pen.scale);
+        let [(x, px), (y, py)] = physical.map(quarter);
+        let key = key(index, glyph, px | py << 2);
+        let image = match self.images.get(&key) {
+            Some(image) => *image,
+            None => self.load(fonts, face, glyph, [px, py]),
+        };
+        let Some(image) = image else {
+            return;
+        };
+        let ([x, y], texel) = match image.free {
+            None => ([x, y], 1.),
+            Some(texel) => (physical, texel),
+        };
+        let inverse = 1. / pen.scale;
+        let texels = image.texels.map(f32::from);
+        let rect = [
+            (x + f32::from(image.left) * texel) * inverse,
+            (y - f32::from(image.top) * texel) * inverse,
+            texels[2] * texel * inverse,
+            texels[3] * texel * inverse,
+        ];
+        if rect.iter().all(|v| v.is_finite()) {
+            pen.out.push(Glyph {
+                rect,
+                texels,
+                kind: image.kind,
+            });
+        }
+    }
+    #[cold]
+    fn load(
+        &mut self,
+        fonts: &mut cosmic::FontSystem,
+        face: Face,
+        glyph: u16,
+        [px, py]: [u8; 2],
+    ) -> Option<Image> {
+        let size = f32::from_bits(face.size);
+        let phase = (size <= MAX_RASTER).then_some([px, py]);
+        let font = fonts.get_font(face.font, cosmic::Weight(face.weight));
+        let drawn = font.and_then(|font| {
+            let aligned = phase.map(|phase| self.raster.draw(&font, face, size, phase, glyph));
+            match aligned {
+                Some(Drawn::Image(image)) => Some((image, None)),
+                Some(Drawn::Blank) => None,
+                // A color glyph or a bitmap has no phase. As in 0.2, sizes that differ
+                // by less than a quarter pixel share an image.
+                Some(Drawn::Unaligned) | None => {
+                    let raster = ((size * 4.).round() / 4.).clamp(0.25, MAX_RASTER);
+                    let image = self.raster.draw_free(&font, face, raster, glyph)?;
+                    Some((image, Some(size / raster)))
+                }
+            }
+        });
+        let image = drawn.and_then(|(image, free)| self.store(&image, free));
+        // The textures may have been emptied, and the faces with them.
+        let index = self.face(face);
+        self.images.insert(key(index, glyph, px | py << 2), image);
+        image
+    }
+    fn store(&mut self, image: &swash::scale::image::Image, free: Option<f32>) -> Option<Image> {
+        let place = image.placement;
+        let size = [place.width, place.height];
+        // Some fonts have an outline for the space that covers nothing.
+        if size.iter().any(|&v| v + 2 > LAST_SIZE) || image.data.iter().all(|&v| v == 0) {
+            return None;
+        }
+        let color = image.content == Content::Color;
+        let at = loop {
+            let atlas = if color {
+                &mut self.color
+            } else {
+                &mut self.mask
+            };
+            if let Some(at) = atlas.place(size, &image.data) {
+                break at;
+            }
+            if self.size < LAST_SIZE {
+                self.size *= 2;
+                self.mask.grow(self.size);
+                self.color.grow(self.size);
+            } else if !self.cleared {
+                self.cleared = true;
+                self.generation += 1;
+                self.mask.clear();
+                self.color.clear();
+                self.images.clear();
+                self.faces.clear();
+                self.last = None;
+            } else {
+                return None;
+            }
+        };
+        Some(Image {
+            // Textures have at most 4096 texels per side.
+            texels: [at[0], at[1], size[0], size[1]].map(|v| v as u16),
+            left: i16::try_from(place.left).ok()?,
+            top: i16::try_from(place.top).ok()?,
+            kind: if color { Kind::ColorGlyph } else { Kind::Glyph },
+            free,
+        })
+    }
+}
+
+enum Drawn {
+    Image(swash::scale::image::Image),
+    Blank,
+    /// The glyph has a color or bitmap image, which cannot start at a part of a pixel.
+    Unaligned,
+}
+
+/// Draws glyphs with swash, as 0.2 does.
+struct Raster {
+    context: ScaleContext,
+    keys: FxHashMap<cosmic::fontdb::ID, swash::CacheKey>,
+}
+impl Default for Raster {
+    fn default() -> Self {
+        Self {
+            context: ScaleContext::new(),
+            keys: FxHashMap::default(),
+        }
+    }
+}
+impl std::fmt::Debug for Raster {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Raster").finish_non_exhaustive()
+    }
+}
+impl Raster {
+    fn draw(
+        &mut self,
+        font: &cosmic::Font,
+        face: Face,
+        size: f32,
+        phase: [u8; 2],
+        glyph: u16,
+    ) -> Drawn {
+        let font_ref = font.as_swash();
+        let ppem = size as u16;
+        let mut scaler = scaler(&mut self.context, &mut self.keys, font, face, size);
+        if scaler.scale_color_outline(glyph).is_some()
+            || (font_ref.color_strikes())
+                .find_by_nearest_ppem(ppem, glyph)
+                .is_some()
+            || scaler.scale_outline(glyph).is_none()
+                && (font_ref.alpha_strikes())
+                    .find_by_nearest_ppem(ppem, glyph)
+                    .is_some()
+        {
+            return Drawn::Unaligned;
+        }
+        let phase = phase.map(|quarter| f32::from(quarter) * 0.25);
+        render(&mut scaler, face, phase, glyph).map_or(Drawn::Blank, Drawn::Image)
+    }
+    fn draw_free(
+        &mut self,
+        font: &cosmic::Font,
+        face: Face,
+        size: f32,
+        glyph: u16,
+    ) -> Option<swash::scale::image::Image> {
+        let mut scaler = scaler(&mut self.context, &mut self.keys, font, face, size);
+        let mut image = render(&mut scaler, face, [0.; 2], glyph)?;
+        if image.content == Content::Color {
+            premultiply(
+                &mut image.data,
+                matches!(image.source, Source::ColorOutline(_)),
+            );
+        }
+        Some(image)
+    }
+}
+fn scaler<'a>(
+    context: &'a mut ScaleContext,
+    keys: &mut FxHashMap<cosmic::fontdb::ID, swash::CacheKey>,
+    font: &'a cosmic::Font,
+    face: Face,
+    size: f32,
+) -> swash::scale::Scaler<'a> {
+    let mut font = font.as_swash();
+    font.key = *keys.entry(face.font).or_default();
+    let weight = swash::Tag::from_be_bytes(*b"wght");
+    let coords = font
+        .variations()
+        .normalized_coords([(weight, f32::from(face.weight))]);
+    context
+        .builder(font)
+        .size(size)
+        .hint(true)
+        .normalized_coords(coords)
+        .build()
+}
+fn render(
+    scaler: &mut swash::scale::Scaler<'_>,
+    face: Face,
+    [x, y]: [f32; 2],
+    glyph: u16,
+) -> Option<swash::scale::image::Image> {
+    let mut render = Render::new(&[
+        Source::ColorOutline(0),
+        Source::ColorBitmap(StrikeWith::BestFit),
+        Source::Outline,
+        Source::Bitmap(StrikeWith::BestFit),
+    ]);
+    render.format(swash::zeno::Format::Alpha);
+    render.offset(swash::zeno::Vector::new(x, y));
+    if face.italic {
+        render.transform(Some(swash::zeno::Transform::skew(
+            swash::zeno::Angle::from_degrees(14.),
+            swash::zeno::Angle::from_degrees(0.),
+        )));
+    }
+    let image = render.render(scaler, glyph)?;
+    let empty = image.placement.width == 0 || image.placement.height == 0;
+    (!empty && image.content != Content::SubpixelMask).then_some(image)
+}
+
+/// Multiplies linear light by alpha, and stores the result as sRGB. The texture then gives
+/// linear premultiplied color. 0.2 stores the linear values in 8 bits, which is less exact in
+/// dark colors.
+fn premultiply(data: &mut [u8], premultiplied: bool) {
+    for texel in data.as_chunks_mut::<4>().0 {
+        let alpha = f32::from(texel[3]) / 255.;
+        for channel in &mut texel[..3] {
+            let mut s = f32::from(*channel) / 255.;
+            if premultiplied {
+                s = if alpha > 0. { (s / alpha).min(1.) } else { 0. };
+            }
+            let linear = if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            } * alpha;
+            let encoded = if linear <= 0.003_130_8 {
+                linear * 12.92
+            } else {
+                1.055 * linear.powf(1. / 2.4) - 0.055
+            };
+            *channel = (encoded * 255.).round() as u8;
+        }
+    }
+}

@@ -1988,6 +1988,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
  "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
 ]
 
@@ -2682,6 +2683,17 @@ name = "rxui-slice"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "cosmic-text",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "png",
+ "pollster",
+ "rustc-hash 2.1.5",
+ "rxui-draw",
+ "swash",
+ "unicode-linebreak",
+ "unicode-segmentation",
  "wgpu",
 ]
 

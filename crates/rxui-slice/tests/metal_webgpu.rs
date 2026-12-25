@@ -1,0 +1,1084 @@
+//! Draws the same frames with both backends and with RXUI 0.2, without a window.
+//!
+//! Set `RXUI_SLICE_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
+#![cfg(feature = "wgpu")]
+
+use rxui_draw::{
+    BoxShadow, CornerRadii, FramebufferOptions, GraphicsContext, Painter, Rect, ShapeDraw, Stroke,
+    TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
+};
+#[cfg(target_os = "macos")]
+use rxui_slice::metal::{Metal, MetalError, OffscreenTexture};
+use rxui_slice::{
+    engine::Engine,
+    scene::{
+        Backend, Counts, Draw, Frame, GlyphUpload, Instance, Kind, Nv12, Paint, Space, VideoId,
+        Write,
+    },
+    text::{Fit, Glyph, TextEngine, TextStyle},
+    webgpu::{WebGpu, WebGpuError},
+};
+
+const SOURCE_SANS: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
+const ARABIC: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/NotoSansArabic.ttf");
+const COLOR: &[u8] = include_bytes!("../../rxui-draw/tests/fonts/TestColor.ttf");
+
+const FAMILY: &str = "Source Sans 3";
+
+/// A backend with a picture to draw to.
+trait Screen {
+    fn draw(&mut self, frame: &Frame<'_>) -> Counts;
+    fn video(&mut self, video: VideoId, picture: &Nv12<'_>);
+    fn read(&mut self) -> Vec<u8>;
+}
+#[cfg(target_os = "macos")]
+struct MetalScreen {
+    metal: Metal,
+    texture: OffscreenTexture,
+}
+#[cfg(target_os = "macos")]
+impl MetalScreen {
+    fn new(size: [u32; 2]) -> Self {
+        let metal = Metal::new().unwrap();
+        let texture = OffscreenTexture::new(&metal, size).unwrap();
+        Self { metal, texture }
+    }
+}
+#[cfg(target_os = "macos")]
+impl Screen for MetalScreen {
+    fn draw(&mut self, frame: &Frame<'_>) -> Counts {
+        self.metal.draw(frame, self.texture.target()).unwrap()
+    }
+    fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
+        self.metal.set_video(video, picture).unwrap();
+    }
+    fn read(&mut self) -> Vec<u8> {
+        self.texture.read(&mut self.metal)
+    }
+}
+struct WgpuScreen {
+    graphics: GraphicsContext,
+    gpu: WebGpu,
+    texture: wgpu::Texture,
+}
+impl WgpuScreen {
+    fn new([width, height]: [u32; 2]) -> Self {
+        let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let gpu = WebGpu::new(graphics.device(), graphics.queue());
+        let texture = graphics.device().create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        Self {
+            graphics,
+            gpu,
+            texture,
+        }
+    }
+    fn try_draw(&mut self, frame: &Frame<'_>) -> Result<Counts, WebGpuError> {
+        let view = self.texture.create_view(&Default::default());
+        self.gpu.draw(frame, &view)
+    }
+}
+impl Screen for WgpuScreen {
+    fn draw(&mut self, frame: &Frame<'_>) -> Counts {
+        self.try_draw(frame).unwrap()
+    }
+    fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
+        self.gpu.set_video(video, picture).unwrap();
+    }
+    fn read(&mut self) -> Vec<u8> {
+        let (width, height) = (self.texture.width(), self.texture.height());
+        let stride = (width * 4).next_multiple_of(256);
+        let device = self.graphics.device();
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(stride * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            self.texture.size(),
+        );
+        self.graphics.queue().submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = buffer.slice(..).get_mapped_range().unwrap();
+        bytes
+            .chunks(stride as usize)
+            .flat_map(|row| &row[..width as usize * 4])
+            .copied()
+            .collect()
+    }
+}
+fn screens(size: [u32; 2]) -> Vec<(&'static str, Box<dyn Screen>)> {
+    vec![
+        ("wgpu", Box::new(WgpuScreen::new(size))),
+        #[cfg(target_os = "macos")]
+        ("Metal", Box::new(MetalScreen::new(size))),
+    ]
+}
+
+/// A complete scene, of which frames can send all or a part.
+#[derive(Clone)]
+struct Scene {
+    size: [u32; 2],
+    scale: f32,
+    background: [f32; 4],
+    instances: Vec<Instance>,
+    spaces: Vec<Space>,
+    colors: Vec<[f32; 4]>,
+    draws: Vec<Draw>,
+    glyph_size: u32,
+    glyphs: Vec<GlyphUpload>,
+}
+const EVERYWHERE: [f32; 4] = [-1e6, -1e6, 1e6, 1e6];
+fn space(offset: [f32; 2], scale: f32, opacity: f32, clip: [f32; 4]) -> Space {
+    Space {
+        offset,
+        scale,
+        opacity,
+        clip,
+    }
+}
+impl Scene {
+    fn new(size: [u32; 2], scale: f32) -> Self {
+        Self {
+            size,
+            scale,
+            background: [26. / 255., 31. / 255., 38. / 255., 1.],
+            instances: Vec::new(),
+            spaces: vec![space([0.; 2], 1., 1., EVERYWHERE)],
+            colors: Vec::new(),
+            draws: Vec::new(),
+            glyph_size: 0,
+            glyphs: Vec::new(),
+        }
+    }
+    fn text(&mut self, engine: &mut Engine, text: &str, style: &TextStyle, at: [f32; 2]) {
+        let mut glyphs = Vec::new();
+        engine.glyphs(text, style, Fit::Line, self.scale, &mut glyphs);
+        let paint = Paint::rgba(255, 255, 255, 255);
+        (self.instances).extend(glyphs.iter().map(|glyph| instance(glyph, at, paint, 0)));
+    }
+    fn take_glyphs(&mut self, engine: &mut Engine) {
+        self.glyph_size = engine.texture_size();
+        self.glyphs = engine.take_uploads();
+    }
+    fn draws(&self) -> Vec<Draw> {
+        if self.draws.is_empty() {
+            vec![Draw::Instances(0..self.instances.len() as u32)]
+        } else {
+            self.draws.clone()
+        }
+    }
+    /// Sends everything.
+    fn draw(&self, screen: &mut dyn Screen) -> Counts {
+        self.with_frame(|frame| screen.draw(frame))
+    }
+    fn with_frame<R>(&self, f: impl FnOnce(&Frame<'_>) -> R) -> R {
+        let count = self.instances.len() as u32;
+        let writes = [Write {
+            at: 0,
+            data: 0..count,
+        }];
+        f(&Frame {
+            writes: &writes,
+            data: &self.instances,
+            spaces: Some(&self.spaces),
+            colors: Some(&self.colors),
+            glyphs: &self.glyphs,
+            draws: &self.draws(),
+            ..self.unchanged()
+        })
+    }
+    /// A frame without changes and draws.
+    fn unchanged(&self) -> Frame<'_> {
+        Frame {
+            size: self.size,
+            scale_factor: self.scale,
+            background: self.background,
+            instances: self.instances.len() as u32,
+            writes: &[],
+            data: &[],
+            spaces: None,
+            colors: None,
+            glyph_texture_size: self.glyph_size,
+            glyphs: &[],
+            draws: &[],
+        }
+    }
+    fn render(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let screens = screens(self.size);
+        let render = |(name, mut screen): (_, Box<dyn Screen>)| {
+            self.draw(&mut *screen);
+            (name, screen.read())
+        };
+        let pictures: Vec<_> = screens.into_iter().map(render).collect();
+        for (name, picture) in &pictures[1..] {
+            assert_close(name, picture, "wgpu", &pictures[0].1, 1);
+        }
+        pictures
+    }
+}
+fn instance(glyph: &Glyph, at: [f32; 2], color: Paint, space: u32) -> Instance {
+    let [x, y, w, h] = glyph.rect;
+    Instance {
+        rect: [at[0] + x, at[1] + y, w, h],
+        shape: glyph.texels,
+        color,
+        space_kind: Instance::pack(space, glyph.kind),
+        ..Instance::default()
+    }
+}
+fn boxed(rect: [f32; 4], radius: f32, color: Paint, space: u32) -> Instance {
+    Instance {
+        rect,
+        shape: [radius; 4],
+        color,
+        space_kind: Instance::pack(space, Kind::Box),
+        ..Instance::default()
+    }
+}
+fn style(size: f32) -> TextStyle {
+    TextStyle {
+        size,
+        line_height: (size * 1.4).round(),
+        weight: 400,
+        tabular: false,
+    }
+}
+fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
+    assert_eq!(a.len(), b.len());
+    let mut largest = 0;
+    let mut pixels = 0;
+    for (a, b) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        let d = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        largest = largest.max(d);
+        pixels += usize::from(d > 0);
+    }
+    (largest, pixels)
+}
+fn assert_close(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8) {
+    let (largest, pixels) = difference(a, b);
+    assert!(
+        largest <= tolerance,
+        "{name} and {other} differ by {largest} in one of {pixels} pixels"
+    );
+}
+fn pixel(picture: &[u8], width: u32, [x, y]: [u32; 2]) -> [u8; 4] {
+    let start = (y * width + x) as usize * 4;
+    picture[start..start + 4].try_into().unwrap()
+}
+fn save(name: &str, picture: &[u8], [width, height]: [u32; 2]) {
+    let Some(directory) = std::env::var_os("RXUI_SLICE_IMAGES") else {
+        return;
+    };
+    let path = std::path::Path::new(&directory).join(format!("{name}.png"));
+    let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(picture).unwrap();
+}
+
+/// Boxes, shadows, glyphs, an unused instance, a scaled space and a theme color.
+fn mixed(engine: &mut Engine, scale: f32) -> Scene {
+    let mut scene = Scene::new([400, 300], scale);
+    scene.colors = vec![[0.2, 0.6, 0.9, 1.], [0.9, 0.3, 0.2, 0.5]];
+    scene
+        .spaces
+        .push(space([20.25, 130.5], 1.5, 0.7, [30.3, 100., 150.6, 190.2]));
+    scene.instances = vec![
+        Instance {
+            rect: [20., 20., 100., 50.],
+            shape: [12.; 4],
+            color: Paint::rgba(0, 0, 0, 160),
+            border: 6.,
+            space_kind: Instance::pack(0, Kind::Shadow),
+            ..Instance::default()
+        },
+        Instance {
+            border_color: Paint::rgba(255, 220, 0, 200),
+            border: 1.5,
+            ..boxed([20.3, 18.7, 100., 50.], 12., Paint::theme(0), 0)
+        },
+        Instance::default(),
+        Instance {
+            shape: [0., 40., 8., 3.],
+            ..boxed([140., 20., 50., 30.], 0., Paint::theme(1), 0)
+        },
+        boxed([0., 0., 60., 30.], 5., Paint::rgba(90, 200, 90, 255), 1),
+        boxed([10., 90., 90., 0.4], 0., Paint::rgba(255, 255, 255, 255), 0),
+    ];
+    scene.text(engine, "Boxes, 12.5 V", &style(14.), [30., 30.]);
+    let mut glyphs = Vec::new();
+    engine.glyphs("Scaled", &style(13.), Fit::Line, scale * 1.5, &mut glyphs);
+    let paint = Paint::rgba(255, 240, 230, 255);
+    (scene.instances).extend(glyphs.iter().map(|g| instance(g, [4., 4.], paint, 1)));
+    scene.take_glyphs(engine);
+    scene
+}
+fn engine() -> Engine {
+    let mut engine = Engine::new();
+    for font in [SOURCE_SANS, ARABIC, COLOR] {
+        engine.load_font(font.to_vec()).unwrap();
+    }
+    engine.set_family(FAMILY);
+    engine
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn both_backends_draw_the_same() {
+    for scale in [1., 1.25, 2.] {
+        let scene = mixed(&mut engine(), scale);
+        let pictures = scene.render();
+        for (name, picture) in &pictures {
+            save(&format!("mixed-{name}-{scale}"), picture, scene.size);
+        }
+        if let [(_, a), (_, b)] = &*pictures {
+            println!("scale {scale}: largest and number {:?}", difference(a, b));
+        }
+        assert_eq!(pixel(&pictures[0].1, 400, [399, 299]), [26, 31, 38, 255]);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn partial_writes_give_the_same_picture_as_a_full_write_in_every_buffer() {
+    let mut engine = engine();
+    let size = [320, 200];
+    let mut scene = Scene::new(size, 1.);
+    for row in 0..10 {
+        for column in 0..8 {
+            let at = [column as f32 * 40., row as f32 * 20.];
+            scene.text(&mut engine, "012345", &style(12.), at);
+        }
+    }
+    // Digits of any label can appear later.
+    let mut spare = Scene::new(size, 1.);
+    spare.text(&mut engine, "0123456789 0.1.2.3.4", &style(12.), [0.; 2]);
+    scene.take_glyphs(&mut engine);
+    for (name, mut screen) in screens(size) {
+        scene.draw(&mut *screen);
+        let mut scene = scene.clone();
+        for frame in 0..14usize {
+            // One label, neighbors, an overlap with the frame before, and at times nothing
+            // or everything.
+            let labels: Vec<usize> = match frame {
+                5 => vec![],
+                9 => (0..80).collect(),
+                _ => vec![frame % 3, 40 + frame, 41 + frame, 79 - frame],
+            };
+            let mut data = Vec::new();
+            let mut writes = Vec::new();
+            for label in labels {
+                let first = label * 6;
+                for (i, instance) in scene.instances[first..first + 6].iter_mut().enumerate() {
+                    instance.color = Paint::rgba((frame * 17) as u8, 255, (i * 40) as u8, 255);
+                    instance.rect[0] += if frame % 2 == 0 { 1. } else { -1. };
+                }
+                let start = data.len() as u32;
+                data.extend_from_slice(&scene.instances[first..first + 6]);
+                writes.push(Write {
+                    at: first as u32,
+                    data: start..start + 6,
+                });
+            }
+            let counts = screen.draw(&Frame {
+                writes: &writes,
+                data: &data,
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+            assert_eq!(counts.instances as usize, data.len());
+            assert_eq!(counts.draws, 1);
+            let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+            scene.draw(&mut *full);
+            assert!(screen.read() == full.read(), "{name}, frame {frame}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_growing_scene_keeps_its_instances() {
+    let size = [256, 256];
+    let at = |i: u32| {
+        let (x, y) = (i % 32 * 8, i / 32 * 8);
+        let color = Paint::rgba((i * 7) as u8, (i * 13) as u8, 200, 255);
+        boxed([x as f32, y as f32, 7., 7.], 1., color, 0)
+    };
+    for (name, mut screen) in screens(size) {
+        let mut scene = Scene::new(size, 1.);
+        scene.instances = vec![at(0)];
+        scene.draw(&mut *screen);
+        while scene.instances.len() < 1000 {
+            let old = scene.instances.len() as u32;
+            // Small steps stay within the room, and large ones do not.
+            let new = old
+                + if old.is_multiple_of(3) {
+                    1
+                } else {
+                    old / 2 + 1
+                };
+            scene.instances.extend((old..new).map(at));
+            // The first instance changes too, so that buffers have something to catch up.
+            scene.instances[0].color = Paint::rgba(new as u8, 0, 0, 255);
+            let mut data = vec![scene.instances[0]];
+            data.extend_from_slice(&scene.instances[old as usize..]);
+            let writes = [
+                Write { at: 0, data: 0..1 },
+                Write {
+                    at: old,
+                    data: 1..1 + new - old,
+                },
+            ];
+            screen.draw(&Frame {
+                writes: &writes,
+                data: &data,
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+            let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+            scene.draw(&mut *full);
+            assert!(screen.read() == full.read(), "{name}, {new} instances");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_scene_can_shrink_and_grow_again() {
+    let size = [64, 64];
+    let at = |i: u32, color| {
+        let place = [(i % 8 * 8) as f32, (i / 8 * 8) as f32, 7., 7.];
+        boxed(place, 1., color, 0)
+    };
+    let (red, green) = (Paint::rgba(255, 0, 0, 255), Paint::rgba(0, 255, 0, 255));
+    for (name, mut screen) in screens(size) {
+        let mut scene = Scene::new(size, 1.);
+        scene.instances = (0..64).map(|i| at(i, red)).collect();
+        scene.draw(&mut *screen);
+        for (count, color) in [(64, green), (3, red), (2, green), (40, red), (64, green)] {
+            let old = scene.instances.len() as u32;
+            // Instances that come back are new to the backend.
+            let first = if count > old { old } else { count - 1 };
+            scene.instances.truncate(first as usize);
+            scene.instances.extend((first..count).map(|i| at(i, color)));
+            let writes = [Write {
+                at: first,
+                data: 0..count - first,
+            }];
+            screen.draw(&Frame {
+                writes: &writes,
+                data: &scene.instances[first as usize..],
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+            let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+            scene.draw(&mut *full);
+            assert!(screen.read() == full.read(), "{name}, {count} instances");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn glyphs_survive_a_larger_texture() {
+    let size = [1400, 1300];
+    let mut pictures = Vec::new();
+    for (name, mut screen) in screens(size) {
+        let mut engine = engine();
+        let mut scene = Scene::new(size, 1.);
+        let first = engine.texture_size();
+        let mut y = 0.;
+        let mut frames = 0;
+        for font_size in [12., 30., 60., 130., 200., 260.] {
+            let old = scene.instances.len() as u32;
+            let text = "Sphinx of 1984";
+            scene.text(&mut engine, text, &style(font_size), [4., y]);
+            y += font_size * 1.4;
+            let resized = engine.texture_size() != scene.glyph_size;
+            scene.take_glyphs(&mut engine);
+            let writes = [Write {
+                at: old,
+                data: 0..scene.instances.len() as u32 - old,
+            }];
+            let initial = frames == 0;
+            screen.draw(&Frame {
+                writes: &writes,
+                data: &scene.instances[old as usize..],
+                spaces: initial.then_some(&scene.spaces),
+                colors: initial.then_some(&scene.colors),
+                glyphs: &scene.glyphs,
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+            frames += 1;
+            assert!(!resized || !scene.glyphs.is_empty());
+        }
+        assert!(engine.texture_size() > first);
+        assert_eq!(engine.generation(), 0);
+        let grown = screen.read();
+        engine.upload_again();
+        scene.take_glyphs(&mut engine);
+        let mut full = screens(size).remove(usize::from(name == "Metal")).1;
+        scene.draw(&mut *full);
+        assert!(grown == full.read(), "{name}");
+        save(&format!("grown-{name}"), &grown, size);
+        pictures.push(grown);
+    }
+    for picture in &pictures[1..] {
+        assert_close("Metal", picture, "wgpu", &pictures[0], 1);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn spaces_move_scale_fade_and_clip() {
+    let size = [100, 100];
+    let mut scene = Scene::new(size, 2.);
+    scene.background = [0., 0., 0., 1.];
+    let white = Paint::rgba(255, 255, 255, 255);
+    scene.instances = vec![boxed([5., 5., 10., 10.], 0., white, 1)];
+    // The box is at 10 + 5 * 2 = 20 to 40 in logical pixels, and at 40 to 80 in physical ones.
+    // The clip leaves 45 to 71: it holds whole pixels, as a scissor.
+    scene
+        .spaces
+        .push(space([10., 10.], 2., 0.5, [22.7, 0., 35.2, 50.]));
+    for (name, picture) in scene.render() {
+        // Half of white light is 188 in sRGB.
+        let gray = [188, 188, 188, 255];
+        let black = [0, 0, 0, 255];
+        for (x, y, color) in [
+            (44, 60, black),
+            (45, 60, gray),
+            (70, 60, gray),
+            (71, 60, black),
+            (60, 39, black),
+            (60, 40, gray),
+            (60, 79, gray),
+            (60, 80, black),
+        ] {
+            assert_eq!(pixel(&picture, 100, [x, y]), color, "{name} at {x}, {y}");
+        }
+    }
+    // One space changes and nothing else, in every buffer.
+    for (name, mut screen) in screens(size) {
+        scene.draw(&mut *screen);
+        let mut scene = scene.clone();
+        for step in 0..5 {
+            scene.spaces[1].offset[1] = 10. + step as f32;
+            let counts = screen.draw(&Frame {
+                spaces: Some(&scene.spaces),
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+            assert_eq!(counts.instances, 0);
+            let picture = screen.read();
+            let top = 40 + step * 2;
+            assert_eq!(pixel(&picture, 100, [60, top - 1])[0], 0, "{name}");
+            assert_eq!(pixel(&picture, 100, [60, top])[0], 188, "{name}");
+        }
+    }
+    // An index outside of the table draws nothing.
+    scene.instances[0].space_kind = Instance::pack(7, Kind::Box);
+    for (_, picture) in scene.render() {
+        assert!(picture.chunks(4).all(|p| p == [0, 0, 0, 255]));
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_new_theme_writes_only_the_colors() {
+    let size = [16, 16];
+    let mut scene = Scene::new(size, 1.);
+    scene.colors = vec![[1., 0., 0., 1.], [0., 128. / 255., 0., 1.]];
+    scene.instances = vec![
+        boxed([0., 0., 8., 16.], 0., Paint::theme(0), 0),
+        boxed([8., 0., 8., 16.], 0., Paint::theme(1), 0),
+    ];
+    for (name, mut screen) in screens(size) {
+        scene.draw(&mut *screen);
+        let picture = screen.read();
+        assert_eq!(pixel(&picture, 16, [2, 2]), [255, 0, 0, 255], "{name}");
+        assert_eq!(pixel(&picture, 16, [12, 2]), [0, 128, 0, 255], "{name}");
+        let colors = [[0., 0., 1., 1.], [1., 1., 1., 0.]];
+        let counts = screen.draw(&Frame {
+            colors: Some(&colors),
+            draws: &scene.draws(),
+            ..scene.unchanged()
+        });
+        assert_eq!(counts.instances, 0);
+        // The next frames use other buffers, which need the colors too.
+        for _ in 0..4 {
+            let picture = screen.read();
+            assert_eq!(pixel(&picture, 16, [2, 2]), [0, 0, 255, 255], "{name}");
+            assert_eq!(pixel(&picture, 16, [12, 2]), [26, 31, 38, 255], "{name}");
+            screen.draw(&Frame {
+                draws: &scene.draws(),
+                ..scene.unchanged()
+            });
+        }
+    }
+}
+
+/// A picture of one color, given as brightness, blue and red difference.
+struct Plain {
+    size: [u32; 2],
+    luma: Vec<u8>,
+    chroma: Vec<u8>,
+}
+impl Plain {
+    fn new(size: [u32; 2], [y, u, v]: [u8; 3]) -> Self {
+        let pixels = (size[0] * size[1]) as usize;
+        Self {
+            size,
+            luma: vec![y; pixels],
+            chroma: [u, v].repeat(pixels / 4),
+        }
+    }
+    fn nv12(&self) -> Nv12<'_> {
+        Nv12 {
+            size: self.size,
+            luma: &self.luma,
+            chroma: &self.chroma,
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn video_keeps_its_aspect_and_colors() {
+    let size = [100, 100];
+    let stream = VideoId(3);
+    let mut scene = Scene::new(size, 1.);
+    let video = Draw::Video {
+        video: stream,
+        rect: [0., 0., 100., 100.],
+        space: 0,
+    };
+    scene.instances = vec![boxed(
+        [40., 40., 20., 20.],
+        0.,
+        Paint::rgba(0, 0, 255, 255),
+        0,
+    )];
+    scene.draws = vec![video, Draw::Instances(0..1)];
+    let mut pictures = Vec::new();
+    for (name, mut screen) in screens(size) {
+        // Without a picture, nothing is drawn below the box.
+        assert_eq!(scene.draw(&mut *screen).draws, 1);
+        assert_eq!(pixel(&screen.read(), 100, [5, 50]), [26, 31, 38, 255]);
+        // BT.709 in limited range. The exact red is 62.6, 102.3 and 240.
+        for (yuv, rgb) in [
+            ([16, 128, 128], [0, 0, 0]),
+            ([235, 128, 128], [255, 255, 255]),
+            ([63, 102, 240], [255, 0, 0]),
+            ([126, 128, 128], [128, 128, 128]),
+        ] {
+            screen.video(stream, &Plain::new([64, 32], yuv).nv12());
+            let counts = screen.draw(&Frame {
+                draws: &scene.draws,
+                ..scene.unchanged()
+            });
+            assert_eq!((counts.draws, counts.instances), (2, 0));
+            let picture = screen.read();
+            // The picture is twice as wide as high, so it covers rows 25 to 75.
+            for y in [25, 74] {
+                let found = pixel(&picture, 100, [5, y]);
+                let near = found.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 1);
+                assert!(near, "{name}: {yuv:?} gives {found:?}, not {rgb:?}");
+            }
+            for y in [24, 75] {
+                assert_eq!(pixel(&picture, 100, [5, y]), [26, 31, 38, 255], "{name}");
+            }
+            assert_eq!(pixel(&picture, 100, [50, 50]), [0, 0, 255, 255], "{name}");
+        }
+        // Several pictures per frame, and more frames than buffers without reading.
+        let mut gradient = Plain::new([128, 64], [0, 128, 128]);
+        for step in 0..9u32 {
+            for (i, y) in gradient.luma.iter_mut().enumerate() {
+                *y = 16 + ((i as u32 % 128 + step * 8) % 200) as u8;
+            }
+            for (i, c) in gradient.chroma.iter_mut().enumerate() {
+                *c = 100 + (i as u32 / 128 + step) as u8;
+            }
+            screen.video(stream, &gradient.nv12());
+            if step % 2 == 0 {
+                screen.draw(&Frame {
+                    draws: &scene.draws,
+                    ..scene.unchanged()
+                });
+            }
+        }
+        let picture = screen.read();
+        save(&format!("video-{name}"), &picture, size);
+        pictures.push(picture);
+    }
+    for picture in &pictures[1..] {
+        assert_close("Metal", picture, "wgpu", &pictures[0], 1);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_new_backend_restores_the_picture_after_a_lost_device() {
+    let mut engine = engine();
+    let mut scene = mixed(&mut engine, 1.);
+    let mut screen = WgpuScreen::new(scene.size);
+    scene.draw(&mut screen);
+    let before = screen.read();
+    screen.graphics.device().destroy();
+    screen.graphics.device().poll(wgpu::PollType::Poll).ok();
+    let lost = scene.with_frame(|frame| screen.try_draw(frame));
+    assert!(matches!(lost, Err(WebGpuError::DeviceLost(_))), "{lost:?}");
+    engine.upload_again();
+    scene.take_glyphs(&mut engine);
+    for (name, mut screen) in screens(scene.size) {
+        scene.draw(&mut *screen);
+        assert_close(name, &screen.read(), "the lost device", &before, 1);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_frame_with_everything_restores_the_picture_after_an_error() {
+    let mut engine = engine();
+    let mut scene = mixed(&mut engine, 1.);
+    let bad = [Draw::Instances(0..10_000)];
+    engine.upload_again();
+    let mut screen = WgpuScreen::new(scene.size);
+    // A frame without the tables cannot be the first one.
+    let first = screen.try_draw(&scene.unchanged());
+    assert_eq!(first, Err(WebGpuError::IncompleteFrame));
+    scene.draw(&mut screen);
+    let before = screen.read();
+    let frame = Frame {
+        draws: &bad,
+        ..scene.unchanged()
+    };
+    assert_eq!(screen.try_draw(&frame), Err(WebGpuError::InvalidFrame));
+    let partial = screen.try_draw(&scene.unchanged());
+    assert_eq!(partial, Err(WebGpuError::IncompleteFrame));
+    scene.take_glyphs(&mut engine);
+    scene.draw(&mut screen);
+    assert!(screen.read() == before);
+    #[cfg(target_os = "macos")]
+    {
+        let mut screen = MetalScreen::new(scene.size);
+        let target = screen.texture.target();
+        let first = screen.metal.draw(&scene.unchanged(), target);
+        assert_eq!(first, Err(MetalError::IncompleteFrame));
+        scene.draw(&mut screen);
+        let before = screen.read();
+        let frame = Frame {
+            draws: &bad,
+            ..scene.unchanged()
+        };
+        let target = screen.texture.target();
+        let error = screen.metal.draw(&frame, target);
+        assert_eq!(error, Err(MetalError::InvalidFrame));
+        let partial = screen.metal.draw(&scene.unchanged(), target);
+        assert_eq!(partial, Err(MetalError::IncompleteFrame));
+        scene.draw(&mut screen);
+        assert!(screen.read() == before);
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn ready_does_not_wait() {
+    let scene = mixed(&mut engine(), 1.);
+    #[cfg(target_os = "macos")]
+    {
+        let mut screen = MetalScreen::new(scene.size);
+        let mut refused = 0;
+        for _ in 0..200 {
+            if screen.metal.ready() {
+                scene.draw(&mut screen);
+            } else {
+                refused += 1;
+            }
+        }
+        println!("Metal was busy {refused} times of 200");
+        screen.metal.wait();
+        assert!(screen.metal.ready());
+    }
+    let mut screen = WgpuScreen::new(scene.size);
+    let mut refused = 0;
+    for _ in 0..200 {
+        if screen.gpu.ready() {
+            scene.draw(&mut screen);
+        } else {
+            refused += 1;
+        }
+    }
+    println!("wgpu was busy {refused} times of 200");
+    screen.gpu.wait();
+    assert!(screen.gpu.ready());
+}
+
+/// The same content drawn by 0.2.
+struct Old {
+    graphics: GraphicsContext,
+    painter: Painter,
+    fonts: TextSystem,
+}
+impl Old {
+    fn new(fonts: &[&[u8]]) -> Self {
+        let graphics = pollster::block_on(GraphicsContext::headless()).unwrap();
+        let mut system = TextSystem::new();
+        for font in fonts {
+            system.load_font(font).unwrap();
+        }
+        Self {
+            painter: Painter::new(&graphics),
+            graphics,
+            fonts: system,
+        }
+    }
+    fn draw(
+        &mut self,
+        scene: &Scene,
+        shapes: &[ShapeDraw],
+        texts: &[(&str, rxui_draw::TextStyle, [f32; 2])],
+    ) -> Vec<u8> {
+        let scale = scene.scale;
+        let [width, height] = scene.size;
+        let options = FramebufferOptions::new(width, height)
+            .format(wgpu::TextureFormat::Rgba8UnormSrgb)
+            .usage(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let mut target = self.graphics.create_framebuffer(options).unwrap();
+        self.painter.prepare(&target.render_format()).unwrap();
+        let texts: Vec<_> = texts
+            .iter()
+            .map(|(text, style, at)| {
+                let mut buffer = TextBuffer::new();
+                buffer.set_text(text, style.clone()).unwrap();
+                let layout = buffer.layout(&mut self.fonts).unwrap();
+                let options = TextRasterOptions::new()
+                    .raster_scale(scale)
+                    .physical_origin(at.map(|v| v * scale));
+                (self.painter.prepare_text(&layout, options).unwrap(), *at)
+            })
+            .collect();
+        let [r, g, b, a] = linear(scene.background).map(f64::from);
+        let mut frame = target.begin_frame().unwrap();
+        {
+            let clear = wgpu::Color { r, g, b, a };
+            let mut pass = frame.render_pass().clear_color(clear).begin().unwrap();
+            let mut paint = self.painter.begin(&mut pass).unwrap();
+            let mut paint = paint.transformed(Transform2D::scale(scale, scale)).unwrap();
+            for shape in shapes {
+                paint.draw_shape(*shape).unwrap();
+            }
+            for (text, at) in &texts {
+                let draw = TextDraw::new(*at).color([1.; 4]);
+                paint.draw_text(text, draw).unwrap();
+            }
+        }
+        frame.finish().unwrap();
+        target.read_rgba8().unwrap()
+    }
+}
+fn linear([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    let light = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [light(r), light(g), light(b), a]
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn boxes_and_shadows_look_as_in_0_2() {
+    let mut old = Old::new(&[]);
+    for scale in [1., 1.5, 2.] {
+        let mut scene = Scene::new([300, 260], scale);
+        let mut shapes = Vec::new();
+        let fill = [0.2, 0.6, 0.9, 1.];
+        let border = [1., 0.8, 0.1, 0.6];
+        scene.colors = vec![fill, border, [0., 0., 0., 0.6]];
+        for (i, (rect, radii, width)) in [
+            ([10., 10., 50., 30.], [0.; 4], 0.),
+            ([70.3, 10.6, 40.2, 30.7], [8.; 4], 1.),
+            ([10., 60., 60., 30.], [4., 40., 0., 10.], 2.5),
+            ([80., 60., 30., 30.], [15.; 4], 0.75),
+            ([10., 100., 80., 0.3], [0.; 4], 0.),
+            ([100., 100., 9., 9.], [3.; 4], 20.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let area = Rect::new(rect[0], rect[1], rect[2], rect[3]);
+            let [a, b, c, d] = radii;
+            let corners = CornerRadii::new(a, b, c, d);
+            if i < 4 {
+                scene.instances.push(Instance {
+                    rect,
+                    shape: radii,
+                    color: Paint::theme(2),
+                    border: 3. + i as f32,
+                    space_kind: Instance::pack(0, Kind::Shadow),
+                    ..Instance::default()
+                });
+                let blur = 2. * (3. + i as f32);
+                let color = linear(scene.colors[2]);
+                shapes.push(ShapeDraw::box_shadow(
+                    area,
+                    corners,
+                    BoxShadow::new(color).blur(blur),
+                ));
+            }
+            scene.instances.push(Instance {
+                rect,
+                shape: radii,
+                color: Paint::theme(0),
+                border_color: Paint::theme(1),
+                border: width,
+                space_kind: Instance::pack(0, Kind::Box),
+            });
+            let shape = |color| ShapeDraw::rounded_rect_corners(area, corners, color);
+            shapes.push(shape(linear(fill)));
+            if width > 0. {
+                shapes.push(shape(linear(border)).stroke(Stroke::new(width).inside()));
+            }
+        }
+        let expected = old.draw(&scene, &shapes, &[]);
+        save(&format!("boxes-0.2-{scale}"), &expected, scene.size);
+        for (name, picture) in scene.render() {
+            save(&format!("boxes-{name}-{scale}"), &picture, scene.size);
+            println!("{name} at {scale}: {:?}", difference(&picture, &expected));
+            assert_close(name, &picture, "0.2", &expected, 2);
+        }
+    }
+}
+
+struct Line(&'static str, f32, u16, bool);
+
+/// Compares lines of text that start `x` logical pixels from the left. At whole physical pixels
+/// they must match with this tolerance.
+fn compare_text(name: &str, fonts: &[&[u8]], family: &str, lines: &[Line], tolerance: u8) {
+    let mut old = Old::new(fonts);
+    // At a scale of 1.25, four logical pixels are five physical ones.
+    for (scale, x, exact) in [
+        (1., 8., true),
+        (1.25, 8., true),
+        (2., 8., true),
+        (1., 8.4, false),
+        (1.25, 9., false),
+    ] {
+        let mut engine = Engine::new();
+        for font in fonts {
+            engine.load_font(font.to_vec()).unwrap();
+        }
+        engine.set_family(family);
+        let mut scene = Scene::new([700, 480], scale);
+        let mut texts = Vec::new();
+        let mut y = 4.;
+        for &Line(text, size, weight, tabular) in lines {
+            let line_height = (size * 1.4).round();
+            let style = TextStyle {
+                size,
+                line_height,
+                weight,
+                tabular,
+            };
+            scene.text(&mut engine, text, &style, [x, y]);
+            let mut style = rxui_draw::TextStyle::new()
+                .family(family)
+                .font_size(size)
+                .weight(weight)
+                .line_height(line_height);
+            if tabular {
+                style = style.feature(*b"tnum", 1);
+            }
+            texts.push((text, style, [x, y]));
+            y += (line_height / 4.).ceil() * 4.;
+        }
+        scene.take_glyphs(&mut engine);
+        let expected = old.draw(&scene, &[], &texts);
+        save(&format!("{name}-0.2-{scale}-{x}"), &expected, scene.size);
+        for (backend, picture) in scene.render() {
+            save(
+                &format!("{name}-{backend}-{scale}-{x}"),
+                &picture,
+                scene.size,
+            );
+            let found = difference(&picture, &expected);
+            println!("{name}, {backend} at {scale}, {x}: {found:?}");
+            // An engine does not know where text will be. At a part of a pixel, the glyphs are
+            // up to half a pixel from their place in 0.2.
+            if exact {
+                assert_close(backend, &picture, "0.2", &expected, tolerance);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn text_looks_as_in_0_2() {
+    let lines = [
+        Line("The quick brown fox, 0123456789 (AV To)", 11., 400, false),
+        Line("Office ffi: 12:30, 1/2 + 3.25 V", 13., 400, false),
+        Line("Tabular 1,111.11 and 7,777.77", 14., 400, true),
+        Line("Größe “naïve” – 20 €", 18., 400, false),
+        Line("مرحبا 12 abc", 20., 400, false),
+        Line("Large 42", 40., 400, false),
+    ];
+    compare_text("text", &[SOURCE_SANS, ARABIC], FAMILY, &lines, 0);
+    // The colors of 0.2 are linear in eight bits, and here they are encoded.
+    let lines = [
+        Line("a \u{1f600} b \u{1f601} c", 24., 400, false),
+        Line("\u{1f600}\u{1f601}", 60., 400, false),
+    ];
+    compare_text("color", &[SOURCE_SANS, COLOR], FAMILY, &lines, 2);
+    let lines =
+        [100, 300, 400, 600, 700, 900].map(|w| Line("مرحبا بالعالم ١٢٣ 123", 22., w, false));
+    compare_text("weights", &[ARABIC], "Noto Sans Arabic", &lines, 0);
+}
+
+/// The font of macOS, which most applications there use.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn the_font_of_macos_looks_as_in_0_2() {
+    let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
+    let lines = [
+        Line("Save changes? 12.5 V, 1,204 items", 11., 400, false),
+        Line("Save changes? 12.5 V, 1,204 items", 13., 400, true),
+        Line("Save changes? 12.5 V, 1,204 items", 13., 600, false),
+        Line("Save changes? 12.5 V, 1,204 items", 17., 700, true),
+        Line("Save changes? 12.5 V", 28., 300, false),
+        Line("Volume 80%", 40., 900, false),
+    ];
+    compare_text("system", &[&font], "System Font", &lines, 0);
+}
