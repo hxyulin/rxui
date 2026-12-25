@@ -9,22 +9,24 @@ use crate::{
     edit::InputSpec,
     entity::Entity,
     input::{EventState, On},
+    key::KeyId,
     movable::Movable,
     popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
     scroll::AreaSpec,
+    seal::Sealed,
     style::Style,
     tree::Kind,
     value::{Derived, Value},
     words::{Out, Words},
 };
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     any::{Any, TypeId, type_name},
     cell::RefCell,
     fmt::{self, Write},
-    hash::{Hash, Hasher},
+    hash::Hash,
     panic::Location,
     rc::Rc,
 };
@@ -173,7 +175,34 @@ impl Target {
     pub const WidthFraction: Self = Self::Width;
     pub const HeightFraction: Self = Self::Height;
 }
-pub type Run = Rc<dyn Fn(&mut Out) -> Setting>;
+/// Computes a property. A text goes into the buffer.
+pub trait Bind {
+    fn run(&self, out: &mut Out) -> Setting;
+    /// The ID of the entity whose plain fields it can read, or zero.
+    fn owner(&self) -> u32 {
+        0
+    }
+}
+impl<F: Fn(&mut Out) -> Setting> Bind for F {
+    fn run(&self, out: &mut Out) -> Setting {
+        self(out)
+    }
+}
+/// A binding that gets its view.
+pub(crate) struct OfView<V, F> {
+    pub entity: Entity<V>,
+    pub f: F,
+}
+impl<V: 'static, F: Fn(&V, &mut Out) -> Setting> Bind for OfView<V, F> {
+    #[inline]
+    fn run(&self, out: &mut Out) -> Setting {
+        self.entity.peek(|view| (self.f)(view, out))
+    }
+    fn owner(&self) -> u32 {
+        self.entity.id()
+    }
+}
+pub type Run = Rc<dyn Bind>;
 /// Writes the content of a part.
 pub(crate) type Fill = Rc<dyn Fn(&mut Recorder)>;
 /// The same for a content that depends on the size of its element.
@@ -200,13 +229,20 @@ pub(crate) struct Listener {
     pub call: Call,
     pub site: Site,
 }
+/// The condition of a part.
+#[derive(Clone)]
+pub(crate) struct Shows {
+    pub run: Rc<dyn Fn() -> bool>,
+    /// The ID of the entity whose plain fields it can read.
+    pub owner: u32,
+}
 #[derive(Clone)]
 pub(crate) enum Content {
     /// A view. It runs once, and what it reads does not matter.
     Build(Fill),
     Part(Fill),
     /// A part that shows only while the condition is true.
-    When(Rc<dyn Fn() -> bool>, Fill),
+    When(Shows, Fill),
     Sized(SizedFill),
     Canvas(crate::canvas::Draw),
     Popup(Rc<PopupSpec>),
@@ -229,7 +265,7 @@ pub(crate) struct Node {
     pub kind: Kind,
     /// Index of the parent in the same recording.
     pub parent: u32,
-    pub key: Option<u64>,
+    pub key: Option<KeyId>,
     pub style: Style,
     pub text: Words,
     pub binds: Vec<(Bound, Site, Target)>,
@@ -262,7 +298,7 @@ pub(crate) struct References {
 #[derive(Clone)]
 pub(crate) struct State {
     /// Contains the place, the key and the type.
-    id: u64,
+    id: KeyId,
     value: Rc<dyn Any>,
 }
 /// Puts the former values of controls back, unless the run counts.
@@ -281,16 +317,11 @@ impl Drop for Undo {
         }
     }
 }
-fn mix(value: impl Hash) -> u64 {
-    let mut hasher = FxHasher::default();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
 /// Runs when something appears in a window, or leaves it.
 #[derive(Clone)]
 pub(crate) struct Hook {
     /// The place of the view or the control.
-    pub owner: u64,
+    pub owner: KeyId,
     pub leaves: bool,
     pub call: Rc<dyn Fn()>,
 }
@@ -302,29 +333,52 @@ struct Kept {
     old: Vec<State>,
     /// Where the next one of them probably is.
     next_old: usize,
+    /// How often one was far from there, and then the place of each.
+    far: u32,
+    index: Option<FxHashMap<KeyId, usize>>,
     states: Vec<State>,
     /// How often each place and each key was used so far.
-    uses: FxHashMap<u64, u32>,
+    uses: FxHashMap<KeyId, u32>,
     /// The last key of `keep` that no control has taken yet.
-    key: Option<u64>,
+    key: Option<KeyId>,
 }
 impl Kept {
     /// Counts a use, and returns the number of earlier ones.
-    fn count(&mut self, id: u64) -> u32 {
+    fn count(&mut self, id: KeyId) -> u32 {
         let uses = self.uses.entry(id).or_default();
         *uses += 1;
         *uses - 1
     }
-    fn old(&mut self, id: u64) -> Option<Rc<dyn Any>> {
+    fn old(&mut self, id: KeyId) -> Option<Rc<dyn Any>> {
         // Most runs ask in the order of the last one.
-        let (before, after) = self.old.split_at(self.next_old.min(self.old.len()));
-        let found = after.iter().position(|s| s.id == id);
-        let at = match found {
-            Some(at) => before.len() + at,
-            None => before.iter().position(|s| s.id == id)?,
-        };
+        let near = self.old.get(self.next_old).is_some_and(|s| s.id == id);
+        let at = if near { self.next_old } else { self.far(id)? };
         self.next_old = at + 1;
         Some(self.old[at].value.clone())
+    }
+    fn far(&mut self, id: KeyId) -> Option<usize> {
+        /// Fewer searches are cheaper than an index.
+        const FEW: u32 = 4;
+        if self.old.is_empty() {
+            return None;
+        }
+        self.far += 1;
+        if self.far <= FEW {
+            crate::siblings::count_steps(self.old.len());
+            return self.old.iter().position(|s| s.id == id);
+        }
+        let all = || self.old.iter().enumerate();
+        let index = (self.index).get_or_insert_with(|| all().map(|(at, s)| (s.id, at)).collect());
+        index.get(&id).copied()
+    }
+}
+/// The key of the item that a content belongs to.
+pub(crate) type Variant = Rc<dyn Any>;
+/// Whether a content still belongs to the same item.
+pub(crate) fn is_same_variant(a: &Option<Variant>, b: &Option<Variant>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
     }
 }
 /// Collects elements in the order of the calls, parents before their children.
@@ -337,13 +391,15 @@ pub struct Recorder {
     /// The element of the last control of `ui.add`, if only its order tells it apart from others.
     pub(crate) repeated: Option<u32>,
     pub(crate) window_size: Value<[f32; 2]>,
+    /// The queue of the window or the movable that gets the content.
+    pub(crate) home: u16,
     /// The content of a different variant shares no elements.
-    pub(crate) variant: u64,
+    pub(crate) variant: Option<Variant>,
     /// The variant of the last run.
-    pub(crate) last_variant: u64,
+    pub(crate) last_variant: Option<Variant>,
 }
 impl Recorder {
-    pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>) -> Self {
+    pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>, home: u16) -> Self {
         Self {
             nodes: Vec::new(),
             parent: NO_PARENT,
@@ -355,17 +411,28 @@ impl Recorder {
             undo: Undo::default(),
             repeated: None,
             window_size,
-            variant: 0,
-            last_variant: 0,
+            home,
+            variant: None,
+            last_variant: None,
         }
     }
     /// Everything after this belongs to a variant. Another one than last time starts without the
-    /// states of the last run.
-    pub(crate) fn start_variant(&mut self, variant: u64) {
-        self.variant = variant;
-        if variant != self.last_variant {
-            self.kept.get_mut().old.clear();
+    /// states of the last run. `is_same` compares with that one, and `store` makes the
+    /// key that stays.
+    pub(crate) fn start_variant<Q, K: 'static>(
+        &mut self,
+        key: Q,
+        is_same: impl FnOnce(&K, &Q) -> bool,
+        store: impl FnOnce(Q) -> K,
+    ) {
+        let last = self.last_variant.take();
+        let same = last.filter(|last| last.downcast_ref().is_some_and(|last| is_same(last, &key)));
+        if same.is_none() {
+            let kept = self.kept.get_mut();
+            kept.old.clear();
+            kept.index = None;
         }
+        self.variant = Some(same.unwrap_or_else(|| Rc::new(store(key))));
     }
     #[track_caller]
     pub(crate) fn add(&mut self, kind: Kind, text: Words) -> &mut Node {
@@ -409,7 +476,7 @@ impl Recorder {
     }
     /// A recorder for the template of a list.
     pub(crate) fn template(&self) -> Self {
-        Self::new(Vec::new(), self.window_size.clone())
+        Self::new(Vec::new(), self.window_size.clone(), self.home)
     }
     /// The states of this run, for the next one.
     pub(crate) fn take_states(&mut self) -> Vec<State> {
@@ -418,12 +485,12 @@ impl Recorder {
     #[track_caller]
     pub(crate) fn keep<S: Clone + 'static>(
         &self,
-        owner: u64,
+        owner: KeyId,
         key: impl Hash,
         init: impl FnOnce() -> S,
     ) -> S {
-        let key = crate::source::hash(key);
-        let mut id = mix((owner, key, TypeId::of::<S>()));
+        let key = KeyId::of(key);
+        let mut id = KeyId::join((owner, key, TypeId::of::<S>()));
         let uses = self.kept.borrow_mut().count(id);
         if uses > 0 {
             report(
@@ -431,7 +498,7 @@ impl Recorder {
                 "`ui.keep` got the same key and type twice in one part. The later one keeps \
                  something of its own, which it finds by its order. Give it another key",
             );
-            id = mix((id, uses));
+            id = KeyId::join((id, uses));
         }
         let old = self.kept.borrow_mut().old(id);
         // This is code of the application, which can keep something else.
@@ -449,22 +516,25 @@ impl Recorder {
     /// the line that writes it. Also returns how often this run had the same one before.
     fn place(
         &mut self,
-        around: u64,
-        key: Option<u64>,
+        around: KeyId,
+        key: Option<KeyId>,
         kind: impl Hash,
         line: &Location<'_>,
-    ) -> (u64, u32) {
+    ) -> (KeyId, u32) {
         let id = match key {
-            Some(key) => mix((around, kind, 1u8, key)),
-            None => mix((around, kind, 0u8, line.file(), line.line(), line.column())),
+            Some(key) => KeyId::join((around, kind, 1u8, key)),
+            None => KeyId::join((around, kind, 0u8, line.file(), line.line(), line.column())),
         };
         let uses = self.kept.get_mut().count(id);
-        (mix((id, uses)), uses)
+        match uses {
+            0 => (id, 0),
+            _ => (KeyId::join((id, uses)), uses),
+        }
     }
     /// The place of a control that `ui.add` shows, and whether only its order tells it apart from
     /// others.
     #[track_caller]
-    pub(crate) fn added<C>(&mut self, around: u64, key: Option<u64>) -> (u64, bool) {
+    pub(crate) fn added<C>(&mut self, around: KeyId, key: Option<KeyId>) -> (KeyId, bool) {
         // A key of the application is not one of the control.
         self.kept.get_mut().key = None;
         let line = Location::caller();
@@ -483,7 +553,7 @@ impl Recorder {
     ///
     /// A key of `keep` directly before it finds it again. Without one, its line does.
     #[track_caller]
-    pub(crate) fn control<S: 'static>(&mut self, around: u64, value: S) -> Entity<S> {
+    pub(crate) fn control<S: 'static>(&mut self, around: KeyId, value: S) -> Entity<S> {
         let key = self.kept.get_mut().key.take();
         let (place, _) = self.place(around, key, TypeId::of::<S>(), Location::caller());
         let known = self.kept.get_mut().old(place).and_then(Entity::from_state);
@@ -524,7 +594,8 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
 /// What a builder accepts for a property: a fixed value, a [`Value`] or a [`Derived`]. Values can be
 /// borrowed or moved. For a function of the view, use the `bind_` methods, such as
 /// [`bind_width`](crate::Element::bind_width).
-pub trait Property<T> {
+/// Only RXUI implements it.
+pub trait Property<T>: Sealed {
     /// Converts it.
     fn prop(self) -> Prop<T>;
 }
@@ -564,7 +635,8 @@ pub enum TextSource {
 }
 /// What a label accepts: a text, formatted arguments, a [`Value`] or a [`Derived`]. Values can be
 /// borrowed or moved. [`Ui::text`](crate::Ui::text) takes a function instead.
-pub trait IntoText {
+/// Only RXUI implements it.
+pub trait IntoText: Sealed {
     #[doc(hidden)]
     fn text(self) -> TextSource;
 }
@@ -592,7 +664,8 @@ impl IntoText for fmt::Arguments<'_> {
     }
 }
 /// The text of an input: a [`Value`] that it writes, or a text that only `on_propose` changes.
-pub trait InputText {
+/// Only RXUI implements it.
+pub trait InputText: Sealed {
     #[doc(hidden)]
     fn source(self) -> (TextSource, InputSpec);
 }
@@ -634,13 +707,13 @@ fn show<T: fmt::Display + 'static>(value: &T, out: &mut Out) -> Setting {
 impl<T: fmt::Display + 'static> IntoText for &Value<T> {
     fn text(self) -> TextSource {
         let value = self.clone();
-        TextSource::Bound(Rc::new(move |out| value.with(|v| show(v, out))))
+        TextSource::Bound(Rc::new(move |out: &mut Out| value.with(|v| show(v, out))))
     }
 }
 impl<T: fmt::Display + 'static> IntoText for &Derived<T> {
     fn text(self) -> TextSource {
         let value = self.clone();
-        TextSource::Bound(Rc::new(move |out| value.with(|v| show(v, out))))
+        TextSource::Bound(Rc::new(move |out: &mut Out| value.with(|v| show(v, out))))
     }
 }
 impl<T: fmt::Display + 'static> IntoText for Value<T> {

@@ -1,8 +1,8 @@
 //! Scroll bars and chosen rows look the same on each backend.
 use super::{assert_close, engine, save, screens, show};
 use rxui_slice::{
-    Entity, Key, KeyEvent, ListValue, Modifiers, MultiSelection, PointerButton, RowHeight,
-    ScrollAxes, ScrollBars, Ui, View, Window, scene::Paint,
+    Entity, Key, KeyEvent, ListValue, MultiSelection, PointerButton, RowHeight, ScrollAxes,
+    ScrollBars, Ui, View, Window, scene::Paint,
 };
 
 const SIZE: [f32; 2] = [420., 260.];
@@ -76,12 +76,9 @@ fn bars_and_chosen_rows_look_the_same() {
         window.pointer_moved([60., 60.]);
         window.pointer_pressed(press);
         window.pointer_released(press);
-        let down = |shift| KeyEvent {
-            modifiers: Modifiers {
-                shift,
-                ..Modifiers::default()
-            },
-            ..Key::Down.into()
+        let down = |shift| match shift {
+            true => Key::Down.with_shift(),
+            false => KeyEvent::from(Key::Down),
         };
         window.key_pressed(down(true));
         window.wheel([0., 30.]);

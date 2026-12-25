@@ -87,7 +87,7 @@ impl Desk {
     fn screen(&self, id: WindowId) -> &Screen {
         &self.screens.iter().find(|s| s.0 == id).unwrap().1
     }
-    fn text(&self, id: WindowId) -> String {
+    pub fn text(&self, id: WindowId) -> String {
         self.screen(id).text()
     }
     fn find(&mut self, id: WindowId, wanted: impl Fn(Kind, &str) -> bool) -> u32 {

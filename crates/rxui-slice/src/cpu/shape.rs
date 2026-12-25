@@ -111,6 +111,10 @@ impl Image {
     }
 }
 
+/// A position that no sum of whole pixels can take out of its range.
+fn near(v: f32) -> f32 {
+    v.clamp(-Area::FAR, Area::FAR)
+}
 /// Pixels of a row that get their cover at once.
 const BLOCK: usize = 8;
 /// Pixels of a row that get it one by one.
@@ -133,7 +137,7 @@ impl Shape {
         let [x, y, w, h] = instance.rect;
         let low = [x, y].map(|v| v * place.scale);
         let high = [low[0] + w * place.scale, low[1] + h * place.scale];
-        let [low, high] = [low, high].map(|v| [0, 1].map(|i| edge(place.offset[i], v[i])));
+        let [low, high] = [low, high].map(|v| [0, 1].map(|i| near(edge(place.offset[i], v[i]))));
         let size = [high[0] - low[0], high[1] - low[1]];
         // This also leaves out what is not a number.
         if !(size[0] > 0. && size[1] > 0.) {
@@ -143,7 +147,7 @@ impl Shape {
             true => [0.; 4],
             false => fitted(instance.shape.map(|r| r * place.scale), size),
         };
-        let border = (instance.border * place.scale).max(0.);
+        let border = near(instance.border * place.scale).max(0.);
         Some(Self {
             low,
             high,

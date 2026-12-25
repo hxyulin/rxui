@@ -346,7 +346,7 @@ fn text_fact(text: impl IntoText, fact: Fact) -> FactRun {
             fact
         }),
         TextSource::Bound(run) => Rc::new(move |out| {
-            let Setting::Text = run(out) else {
+            let Setting::Text = run.run(out) else {
                 unreachable!("a text gives a text")
             };
             fact
@@ -361,20 +361,33 @@ fn fact<T: Clone + 'static>(value: impl Property<T>, make: fn(T) -> Fact) -> Fac
 }
 
 /// Elements with a meaning of their own. Groups, such as `ui.part`, have none.
-pub trait Placed {}
+pub trait Placed: crate::seal::Sealed {}
 impl Placed for kinds::Line {}
+impl crate::seal::Sealed for kinds::Line {}
 impl Placed for kinds::Stack {}
+impl crate::seal::Sealed for kinds::Stack {}
 impl Placed for kinds::Block {}
+impl crate::seal::Sealed for kinds::Block {}
 impl Placed for kinds::Label {}
+impl crate::seal::Sealed for kinds::Label {}
 impl Placed for kinds::Button {}
+impl crate::seal::Sealed for kinds::Button {}
 impl Placed for kinds::Input {}
+impl crate::seal::Sealed for kinds::Input {}
 impl Placed for kinds::TextArea {}
+impl crate::seal::Sealed for kinds::TextArea {}
 impl Placed for kinds::Scroll {}
+impl crate::seal::Sealed for kinds::Scroll {}
 impl Placed for kinds::Area {}
+impl crate::seal::Sealed for kinds::Area {}
 impl Placed for kinds::List {}
+impl crate::seal::Sealed for kinds::List {}
 impl Placed for kinds::Popup {}
+impl crate::seal::Sealed for kinds::Popup {}
 impl Placed for kinds::Dialog {}
+impl crate::seal::Sealed for kinds::Dialog {}
 impl Placed for kinds::Control {}
+impl crate::seal::Sealed for kinds::Control {}
 
 macro_rules! texts {
     ($($(#[$doc:meta])+ $name:ident $fact:ident;)*) => {$(

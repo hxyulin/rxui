@@ -13,6 +13,7 @@ use std::{cell::Cell, fmt};
 /// A key without the text that it writes, which comes with [`Window::text_committed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "the names say it")]
+#[non_exhaustive]
 pub enum Key {
     /// The character that the key has without modifiers, in lower case.
     Char(char),
@@ -96,6 +97,7 @@ impl Modifiers {
 }
 /// A key was pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct KeyEvent {
     /// The key.
     pub key: Key,
@@ -133,6 +135,7 @@ pub enum KeyCode {
 }
 /// A key went down or up. See [`crate::Element::on_raw_key`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RawKeyEvent {
     /// The place of the key.
     pub code: KeyCode,
@@ -140,6 +143,16 @@ pub struct RawKeyEvent {
     pub pressed: bool,
     /// The key is held, and this is not the first event.
     pub repeat: bool,
+}
+impl RawKeyEvent {
+    /// A key that is not held, for a host or a test. Its fields can be changed.
+    pub fn new(code: KeyCode, pressed: bool) -> Self {
+        Self {
+            code,
+            pressed,
+            repeat: false,
+        }
+    }
 }
 impl Key {
     /// The key while the one for shortcuts is held. See [`Modifiers::command`].

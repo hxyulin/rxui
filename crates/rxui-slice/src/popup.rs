@@ -10,6 +10,7 @@ use crate::{
     record::{Content, Fill},
     refs::in_window,
     scene::Paint,
+    seal::CORE,
     source::{OpenState, Openness},
     style::Align,
     text::TextEngine,
@@ -316,7 +317,7 @@ impl<V: 'static> Ui<'_, V> {
     ) -> Element<'_, Self, kinds::Popup> {
         let (fill, of_control) = (self.fill(f), self.is_control());
         self.group(Content::Popup(Rc::new(PopupSpec {
-            open: open.openness(),
+            open: open.openness(CORE),
             request: None,
             place: Some(place),
             backdrop: Paint::NONE,

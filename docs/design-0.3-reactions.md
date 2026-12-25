@@ -29,7 +29,29 @@ let page = Entity::build(|cx| {
 ```
 
 `cx.handler(|this, event, cx| ...)` makes a listener for another view, such as a dialog that a listener
-opens. It does not keep its view, so the view can hold the dialog.
+opens. `ui.handler` makes one for a control. Neither keeps its view, so the view can hold the dialog or the control.
+
+## What ends when
+
+**What an entity adds belongs to it.** A handler of `cx.on_change`, a sender and a timer end with their entity.
+Nothing that calls back keeps the entity. To end something earlier:
+
+| Call | Returns | Ends earlier |
+| --- | --- | --- |
+| `cx.on_change(..)` | `Reaction`, a name. Dropping it changes nothing | `into_task()` gives a `Task` |
+| `cx.sender(..)` | `Sender` | With its last clone, or `close()` |
+| `cx.after(..)` | `Task`. Dropping it ends the timer | `detach()` leaves it to the entity |
+
+Most handlers are added once in the constructor, so `cx.on_change(..);` is complete. A handler keeps its source. So an
+entity that watches documents which close before it keeps a task with each: `open: Vec<(Document, Task)>`.
+Removing the entry ends the handler.
+
+Rejected: a guard from `on_change` that ends the handler when it is dropped. All ten uses in the tests and the two
+in the ported screens would need `.detach()`, and forgetting it would end the handler at once. A timer is
+different. It is often replaced by a new one, and then the old one must not run.
+
+Rejected: a handler that does not keep its source. `cx.on_change(&value.derive(f), ..)` has the only handle to its
+derived value.
 
 ## Messages from other threads
 
@@ -40,8 +62,9 @@ runs the function on the UI thread, before the bindings of a frame. A message wa
 
 - **Order.** Messages of one sender and its clones arrive in the order in which they were sent. There
   is no order between two senders.
-- **End.** A sender ends with its entity. `send` then returns the message in `SendError::Closed`, and
-  messages that wait are dropped.
+- **End.** A sender ends with its entity, with its last clone, or after `sender.close()`. After the first and
+  the last, `send` returns the message in `SendError::Closed`, and messages that wait are dropped. After the last
+  clone is gone, messages that wait still arrive.
 
 ### Floods
 
@@ -138,6 +161,34 @@ number from the start would add 4 bytes for each binding and row.
 - A panic in a function of a sender or of `on_change` goes on like one in a listener. The other messages
   are not lost.
 
+## Plain fields
+
+"Changed a plain field, call `cx.notify()`" is the whole rule. In the next frame, everything runs again that gets
+the view as `this`: bindings, parts, conditions of `when`, canvases, the functions of rows, and those for assistive
+technology. Only what differs changes the elements. Several calls before a frame count once. A hidden panel
+runs them when it is shown again.
+
+Two things stay old, and debug builds warn about both:
+
+- What `build` read directly, because `build` runs once.
+- What a function captured. In `let unit = self.unit;` before `ui.each(..)`, all rows keep the first unit.
+
+Nothing is noted in advance. Each function knows its entity, and an entity knows the windows and panels that showed
+it. The frame after a call looks at all elements there. So a program that never calls it pays nothing.
+
+| Thousands of instructions, call and frame | 400 elements | 10,000 elements |
+| --- | ---: | ---: |
+| Each label is a function of the view | 256 | 6,142 |
+| Each label follows its own value | 45 | 880 |
+| Rows with two functions each | 708 | 17,502 |
+| A view with one label, beside those labels | 47 | 891 |
+
+About 90 instructions go to each element, and about 600 to each function. For something that changes in each
+frame, a `Value` is better. `cargo run --release -p rxui-slice --example notify_cost` repeats this.
+
+Rejected: a follower for each binding. Each function would cost memory and time when it is created, also in
+views that never call `notify`.
+
 ## Warnings in debug builds
 
 - A part with 32 or more elements ran three times in a row after a change, and nothing differed. A
@@ -146,7 +197,9 @@ number from the start would add 4 bytes for each binding and row.
 - A derived value was read while an entity that it reads is updated. It keeps its last result and runs
   again after the update. Before, this was a panic. If the application is built with `panic = "abort"`,
   it still ends.
-- A condition of `when` depends on a plain field.
+- Something would show another result than it does, because `cx.notify()` is missing. This is also found after an
+  update outside of a listener.
+- `build` read something that changed, or a function of a row captured it.
 - Handlers of `on_change` run each other in a circle. The message has the places of all of them.
 
 If an entity changes a plain field without `cx.notify()` and then reads the derived value, nobody
@@ -178,7 +231,7 @@ Opening costs more because the row with its 160 boxes is recorded before there i
 
 - `Instant` measures the time for messages. It does not exist on `wasm32-unknown-unknown`, so the web
   host needs another clock before it uses senders.
-- There is no way to end a handler before its entity.
+- `cx.blur()` needs a window. In a message or a timer it does nothing, and a warning is logged.
 - A handler of a control made with `ui.control` ends when the part around the control runs again.
 - `ui.control` does not give its value to its closure. To read it there without a clone, the content has
   to be in a `ui.part`. `ui.control(value, |this, ui| ...)` would be better.

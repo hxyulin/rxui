@@ -6,8 +6,9 @@ use crate::{
     follow::Follower,
     heights::{Height, Heights},
     input::EventState,
+    key::KeyId,
     list::{Row, RowId, Step},
-    record::{Fill, Run, Setting, Site},
+    record::{Fill, Node, Run, Setting, Site, Target},
     rows::{Pull, Shown, outward},
     scene::Paint,
     selection::{Choice, Seen},
@@ -57,6 +58,15 @@ pub(crate) trait RowSet {
     fn assign(&self, pulled: usize, record: u32) -> bool;
     fn release(&self, record: u32);
     fn run(&self, bind: u16, record: u32, out: &mut Out) -> Setting;
+    /// The ID of the entity whose plain fields the functions can read.
+    fn owner(&self) -> u32;
+    /// Whether a binding gets the view.
+    fn reads_view(&self, bind: u16) -> bool;
+    /// Takes the rows of a list of the same type, so that [`Self::run`] works for them.
+    #[cfg(debug_assertions)]
+    fn copy_rows(&self, from: &dyn RowSet) -> bool;
+    #[cfg(debug_assertions)]
+    fn as_any(&self) -> &dyn std::any::Any;
     fn call(&self, listener: u16, record: u32, event: &EventState);
     fn part(&self, part: u16, record: u32) -> Fill;
 }
@@ -107,7 +117,7 @@ impl<V, T> Default for RowFns<V, T> {
 pub(crate) struct TypedRows<V: 'static, T> {
     entity: Entity<V>,
     /// The place of the list, for controls in its rows.
-    place: u64,
+    place: KeyId,
     list: Shown<T>,
     height: Height<T>,
     fns: RowFns<V, T>,
@@ -119,7 +129,7 @@ pub(crate) struct TypedRows<V: 'static, T> {
 impl<V, T> TypedRows<V, T> {
     pub fn new(
         entity: Entity<V>,
-        place: u64,
+        place: KeyId,
         list: Shown<T>,
         height: Height<T>,
         fns: RowFns<V, T>,
@@ -348,7 +358,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
     fn run(&self, bind: u16, record: u32, out: &mut Out) -> Setting {
         let bind = &self.fns.binds[bind as usize];
         if let RowBind::Shared(run) = bind {
-            return run(out);
+            return run.run(out);
         }
         let items = self.items.borrow();
         let row = items[record as usize]
@@ -365,6 +375,24 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             RowBind::Pair(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),
         })
+    }
+    fn owner(&self) -> u32 {
+        self.entity.id()
+    }
+    fn reads_view(&self, bind: u16) -> bool {
+        !matches!(self.fns.binds[bind as usize], RowBind::Shared(_))
+    }
+    #[cfg(debug_assertions)]
+    fn copy_rows(&self, from: &dyn RowSet) -> bool {
+        let from = from.as_any().downcast_ref::<Self>();
+        if let Some(from) = from {
+            self.items.replace(from.items.borrow().clone());
+        }
+        from.is_some()
+    }
+    #[cfg(debug_assertions)]
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
     fn call(&self, listener: u16, record: u32, event: &EventState) {
         let row = self.row(record);
@@ -429,7 +457,7 @@ pub(crate) struct Template {
 /// A list on the screen.
 pub(crate) struct Each {
     /// What was recorded for each template, to compare it with a new one.
-    pub nodes: Rc<Vec<Vec<crate::record::Node>>>,
+    pub nodes: Rc<Vec<Vec<Node>>>,
     pub templates: Vec<Template>,
     /// The template of each record. Empty if there is only one.
     pub kinds: Vec<u8>,
@@ -531,6 +559,11 @@ impl ByRow {
             (Self::Ids(all), None) => drop(all.remove(&id)),
         }
     }
+}
+/// What the bindings of one element of a template set.
+pub(crate) fn targets(nodes: &[Node], part: usize) -> impl Iterator<Item = Target> {
+    let node = nodes.get(part);
+    node.into_iter().flat_map(|n| n.binds.iter().map(|b| b.2))
 }
 impl Template {
     fn has_structure_of(&self, other: &Self) -> bool {

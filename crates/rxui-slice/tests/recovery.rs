@@ -67,7 +67,7 @@ fn derived_rows_retry_after_a_panic() {
         assert_ne!(*n, 3);
         *n
     });
-    let filtered = derive_list(&(&rows).list(), |rows| assert_ne!(*rows[0], 5));
+    let filtered = derive_list(&rows, |rows| assert_ne!(*rows[0], 5));
     for n in 2..=20 {
         input.set(vec![n]);
         rows.with(|r| assert_eq!(*r[0], if n == 3 { 2 } else { n }));

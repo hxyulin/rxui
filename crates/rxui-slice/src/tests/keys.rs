@@ -150,6 +150,11 @@ fn the_focus_stays_when_the_view_is_built_again() {
 fn each_window_has_its_own_focus() {
     let (mut t, _) = form();
     let mut other = Test::of(&t.view, [200., 200.]);
+    // After each update, the check of debug builds asks all windows for a frame.
+    #[cfg(debug_assertions)]
+    for t in [&mut t, &mut other] {
+        t.window.set_checks(false);
+    }
     other.click("focus b");
     assert_eq!((focused(&t), focused(&other)), (None, Some("b")));
     t.click("a");

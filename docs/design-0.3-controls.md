@@ -40,6 +40,10 @@ them.
 
 - **A control has a place.** It comes from the place of the control around it and the line of `ui.add`. Keys of
   `ui.keep` belong to this place, so two selects side by side need none.
+- **A key is a hash of 128 bits.** Keys often borrow, as in `.key(id.as_str())`, and to store them would mean a
+  copy for each run. The start of the hash is random, so nobody can choose keys that collide. With 100,000 keys
+  in one place, the chance that two share a state is about 1 to 10^28. The `Hash` of the key itself must tell
+  keys apart, as a derived one does. The content of `ui.switch` and `ui.dialog` compares the item instead.
 - **In a loop,** `ui.add` tells controls apart by their order. `ui.add_keyed(key, control)` lets the state follow
   the key. `.key()` after `ui.add` comes too late for that, and only names the element.
 - **Mistakes are reported** once as an error with their place, and everything is still shown. A second control

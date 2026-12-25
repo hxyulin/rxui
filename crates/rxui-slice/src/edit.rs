@@ -802,7 +802,7 @@ impl Window {
         };
         let nobody = Follower::NOBODY;
         let read = self.run_bind(site, |out| {
-            follow::run(nobody, nobody, Track::Off, || run(out))
+            follow::run(nobody, nobody, Track::Off, || run.run(out))
         });
         read.is_some() && self.tree.texts[e as usize].as_str() != self.out.as_str()
     }

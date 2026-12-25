@@ -202,7 +202,7 @@ impl<T> private::Show<T> for &ListValue<T> {
 #[expect(private_interfaces, reason = "only this crate calls it")]
 impl<T> private::Show<T> for &DerivedList<T> {
     fn shown(&self) -> Shown<T> {
-        Shown::List(crate::ListSource::list(self))
+        Shown::List(crate::ListSource::list(self, crate::seal::CORE))
     }
 }
 #[expect(private_interfaces, reason = "only this crate calls it")]

@@ -7,6 +7,7 @@ use crate::{
     },
     list::{DerivedList, ListValue, Row, RowId},
     react,
+    seal::Sealed,
     selection::{MultiSelection, Selection},
     send, timer,
 };
@@ -139,7 +140,7 @@ impl<T: 'static> Value<T> {
             newest: Mutex::new(None),
             queued: AtomicBool::new(false),
         });
-        let id = follow::new_id();
+        let id = follow::new_key();
         let end: Rc<dyn Drain> = Rc::new(WriterEnd {
             slot: slot.clone(),
             value: Rc::downgrade(&self.0),
@@ -195,7 +196,7 @@ impl<T> WeakValue<T> {
 
 /// Something that can be followed: a [`Value`], a [`Derived`], a list or a
 /// [`Selection`](crate::Selection).
-pub trait Source: Clone + 'static {
+pub trait Source: Sealed + Clone + 'static {
     /// What a function gets to read.
     type Item: ?Sized;
     /// Reads it in place. What runs now follows it.
@@ -240,12 +241,14 @@ impl Source for MultiSelection {
 
 /// Two to four sources that give one value, as in `(&a, &b).derive(|a, b| a + b)`. For others, use
 /// [`derive()`].
-pub trait Values<F, R> {
+/// Only RXUI implements it.
+pub trait Values<F, R>: Sealed {
     /// Computes a value from all of them, see [`derive()`].
     fn derive(self, f: F) -> Derived<R>;
 }
 macro_rules! values {
     ($($source:ident $name:ident),*) => {
+        impl<$($source: Source,)*> Sealed for ($(&$source,)*) {}
         impl<$($source: Source,)* R, F> Values<F, R> for ($(&$source,)*)
         where
             R: PartialEq + 'static,
@@ -384,9 +387,9 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Inbox {
     /// Writers with a value.
-    queued: Mutex<Vec<u32>>,
+    queued: Mutex<Vec<u64>>,
     /// Senders with messages.
-    announced: Mutex<Vec<u32>>,
+    announced: Mutex<Vec<u64>>,
     woken: AtomicBool,
     waker: Mutex<Option<Waker>>,
 }
@@ -400,21 +403,25 @@ impl Inbox {
         }
     }
     /// Notes a sender whose queue was empty.
-    pub fn announce(&self, id: u32) {
-        self.announced.lock().expect("lock poisoned").push(id);
+    pub fn announce(&self, id: u64) {
+        self.note(id);
         self.wake();
+    }
+    /// Notes a sender that has ended. This can wait until something else wakes the thread.
+    pub fn note(&self, id: u64) {
+        self.announced.lock().expect("lock poisoned").push(id);
     }
 }
 thread_local! {
     static RECEIVED: Cell<u32> = const { Cell::new(0) };
     pub(crate) static INBOX: Arc<Inbox> = Arc::default();
-    static WRITERS: RefCell<HashMap<u32, Rc<dyn Drain>>> = RefCell::default();
+    static WRITERS: RefCell<HashMap<u64, Rc<dyn Drain>>> = RefCell::default();
 }
 
 /// Sets a [`Value`] from any thread. Only the newest value counts.
 pub struct Writer<T> {
     slot: Arc<Slot<T>>,
-    id: u32,
+    id: u64,
     inbox: Arc<Inbox>,
 }
 impl<T> Clone for Writer<T> {
@@ -515,7 +522,7 @@ pub(crate) fn receive(budget: Duration) {
     // Changes that a handler made just now are done, so they need no other frame.
     #[cfg(target_arch = "wasm32")]
     INBOX.with(|inbox| {
-        let is_empty = |list: &Mutex<Vec<u32>>| list.lock().expect("lock poisoned").is_empty();
+        let is_empty = |list: &Mutex<Vec<u64>>| list.lock().expect("lock poisoned").is_empty();
         if is_empty(&inbox.queued) && is_empty(&inbox.announced) {
             inbox.woken.store(false, Ordering::SeqCst);
         }

@@ -50,6 +50,9 @@ pub(crate) const REACTIONS: u16 = 1;
 /// Windows count from this number.
 const FIRST_WINDOW: usize = 2;
 
+/// The element number of a note of `cx.notify()`, whose birth number is the ID of the entity. It is
+/// the last one in a sorted queue.
+pub(crate) const NOTIFIED: u32 = u32::MAX;
 // A low, nonzero signature is exactly one source ID. All other sequences and
 // high IDs use the tagged form and require a membership check on the next run.
 const MULTIPLE: u32 = 1 << 31;
@@ -88,6 +91,7 @@ thread_local! {
     static QUEUES: RefCell<Vec<Option<Vec<Follower>>>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u32> = const { Cell::new(1) };
     static NEXT_BIRTH: Cell<u32> = const { Cell::new(1) };
+    static NEXT_KEY: Cell<u64> = const { Cell::new(1) };
     /// Increases when a queue is taken. A value that changed twice in between queues once.
     static EPOCH: Cell<u32> = const { Cell::new(1) };
     static VALUES_SET: Cell<u32> = const { Cell::new(0) };
@@ -108,7 +112,9 @@ thread_local! {
 #[inline]
 fn next(cell: &'static std::thread::LocalKey<Cell<u32>>) -> u32 {
     let n = cell.get();
-    // Zero is reserved, and numbers may repeat only after 4 billion of them.
+    // Zero is reserved, and numbers may repeat only after 4 billion of them. A repeated birth does
+    // harm only if something old still names the same element or row, and got the same number of 4
+    // billion. A follower like that runs its binding once more than needed.
     cell.set(n.checked_add(1).unwrap_or(1));
     n
 }
@@ -118,6 +124,21 @@ pub(crate) fn new_birth() -> u32 {
 }
 pub(crate) fn new_id() -> u32 {
     next(&NEXT_ID)
+}
+/// A number that never repeats, for maps. A repeated one would replace what is in there.
+pub(crate) fn new_key() -> u64 {
+    let n = NEXT_KEY.get();
+    // Followers have the low half as their birth, where zero is reserved.
+    let next = n + 1;
+    NEXT_KEY.set(if next as u32 == 0 { next + 1 } else { next });
+    n
+}
+/// The next numbers are used already, as after 4 billion of them.
+#[cfg(test)]
+pub(crate) fn repeat_numbers() {
+    NEXT_BIRTH.set(1);
+    NEXT_ID.set(1);
+    NEXT_KEY.set(NEXT_KEY.get().max(u64::from(u32::MAX) - 1));
 }
 #[inline]
 pub(crate) fn touch() {
@@ -132,6 +153,11 @@ pub(crate) fn touched() -> u32 {
 #[cfg(debug_assertions)]
 pub(crate) fn loose_changes() -> u32 {
     LOOSE.get()
+}
+/// An entity was updated outside of a listener, so its plain fields can differ.
+#[cfg(debug_assertions)]
+pub(crate) fn changed_loosely() {
+    LOOSE.set(LOOSE.get().wrapping_add(1));
 }
 pub(crate) fn take_values_set() -> u32 {
     VALUES_SET.replace(0)
@@ -445,6 +471,33 @@ impl Follow {
         n + (self.first.get() != Follower::NOBODY) as usize
     }
 }
+/// Notes an entity for all windows and movables in `queues`, a set of their numbers modulo 64.
+pub(crate) fn notify(entity: u32, queues: u64) {
+    QUEUES.with_borrow_mut(|all| {
+        for (window, queue) in all.iter_mut().enumerate().skip(FIRST_WINDOW) {
+            if queues & queue_bit(window as u16) != 0
+                && let Some(queue) = queue
+            {
+                let note = Follower {
+                    element: NOTIFIED,
+                    binding: 0,
+                    window: window as u16,
+                    birth: entity,
+                };
+                if queue.last() != Some(&note) {
+                    if queue.len() == queue.capacity() {
+                        make_room(queue);
+                    }
+                    queue.push(note);
+                }
+            }
+        }
+    });
+}
+/// The number of a queue in the set for [`notify`].
+pub(crate) fn queue_bit(queue: u16) -> u64 {
+    1 << (queue % 64)
+}
 /// Nobody takes the queue of something hidden, so it must not grow with each change.
 #[cold]
 #[inline(never)]
@@ -478,7 +531,7 @@ pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bo
             } else if f.window == DERIVED {
                 derive_is_live(f)
             } else if f.window == REACTIONS {
-                react::is_live(f.birth)
+                react::is_live(react::key_of(&f))
             } else {
                 QUEUES.with_borrow(|q| q.get(f.window as usize).is_some_and(Option::is_some))
             }

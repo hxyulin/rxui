@@ -4,6 +4,7 @@ use crate::{
     input::On,
     popup::{Place, Side},
     record::{Call, Listener, Site, Slot, report},
+    seal::CORE,
     style::Align,
     timer::Task,
     tooltip::OPEN_DELAY,
@@ -106,7 +107,7 @@ impl<V: 'static> Control<V> for HoverCard {
                 let Some(around) = around else {
                     return;
                 };
-                ui.recorder().nodes[around].listeners.push(Listener {
+                ui.recorder(CORE).nodes[around].listeners.push(Listener {
                     on,
                     capture: false,
                     of_control: false,

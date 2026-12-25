@@ -3,13 +3,14 @@ use crate::{
     entity::{Cx, Entity},
     focus::KeyEvent,
     input::{Data, EventState, Named, On},
-    record::{Bound, IntoText, Run, Setting, Site, Target, TextSource},
+    record::{Bound, IntoText, OfView, Run, Setting, Site, Target, TextSource},
     refs::request_command,
     style::Look,
     tree::NONE,
     value::{Value, settle_values},
     view::{Element, Ui, kinds},
     window::Window,
+    words::Out,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -145,9 +146,10 @@ impl Command {
     }
 }
 struct Hint(Command);
+impl crate::seal::Sealed for Hint {}
 impl IntoText for Hint {
     fn text(self) -> TextSource {
-        TextSource::Bound(Rc::new(move |out| {
+        TextSource::Bound(Rc::new(move |out: &mut Out| {
             let text = match self.0.shortcut() {
                 Some(shortcut) => write!(out, "{} {shortcut}", self.0.name()),
                 None => write!(out, "{}", self.0.name()),
@@ -196,9 +198,12 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
     ) -> Self {
         let is_met = Rc::new(Cell::new(false));
         let (entity, result) = (self.view().clone(), is_met.clone());
-        let run: Run = Rc::new(move |_| {
-            result.set(entity.peek(&condition));
-            Setting::Nothing
+        let run: Run = Rc::new(OfView {
+            entity,
+            f: move |view: &V, _: &mut Out| {
+                result.set(condition(view));
+                Setting::Nothing
+            },
         });
         // Each command has a condition of its own.
         let bind = (Bound::View(run), Site::here(), Target::Nothing);
