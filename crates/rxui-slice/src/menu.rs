@@ -132,9 +132,14 @@ impl MenuItem {
     pub fn shown_icon(&self) -> Option<Icon> {
         self.icon
     }
-    /// Whether it shows a check mark, or `None` if it never does.
+    /// Whether it shows a check mark now, or `None` if it never does. A binding or a part follows it.
     pub fn is_checked(&self) -> Option<bool> {
         self.is_checked.as_ref().map(Prop::now)
+    }
+    /// Whether it has [`Self::checked`]. This reads no value, so a part that asks does not follow the
+    /// check mark.
+    pub fn has_check_mark(&self) -> bool {
+        self.is_checked.is_some()
     }
     /// The key that does the same.
     pub fn shortcut(&self) -> Option<KeyEvent> {
