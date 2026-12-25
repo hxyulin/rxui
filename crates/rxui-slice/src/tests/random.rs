@@ -193,35 +193,39 @@ fn scrolling_and_resizing_leave_the_same_as_a_full_write() {
                 .peek(|v| v.signals.push(signal("many", f64::from(i))));
         }
         for step in 0..80 {
-            match r.below(7) {
-                5 => {
-                    // Keys go to buttons, inputs and the popup.
-                    let keys = [Key::Tab, Key::Tab, Key::Left, Key::Backspace, Key::Escape];
-                    t.window.key_pressed(keys[r.below(5) as usize]);
-                    t.window.text_committed(["a", "bc "][r.below(2) as usize]);
-                    if r.below(3) == 0 {
-                        t.view.peek(|v| v.popup.set(true));
+            for _ in 0..=r.below(3) {
+                match r.below(8) {
+                    5 => {
+                        // Keys go to buttons, inputs and the popup.
+                        let keys = [Key::Tab, Key::Tab, Key::Left, Key::Backspace, Key::Escape];
+                        t.window.key_pressed(keys[r.below(5) as usize]);
+                        t.window.text_committed(["a", "bc "][r.below(2) as usize]);
+                        if r.below(3) == 0 {
+                            t.view.peek(|v| v.popup.set(true));
+                        }
                     }
-                }
-                0 => {
-                    let size = [100. + r.below(400) as f32, 100. + r.below(700) as f32];
-                    t.window.resize(size, 1. + r.below(2) as f32);
-                }
-                1 => {
-                    let at = [r.below(400) as f32, r.below(600) as f32];
-                    t.window.pointer_moved(at);
-                }
-                2 => t.view.peek(|v| {
-                    let at = r.below(v.signals.len() as u32) as usize;
-                    v.signals.remove(at);
-                    v.signals.insert(at / 2, signal("new", f64::from(step)));
-                }),
-                3 => t.view.peek(|v| v.width.set(r.below(300) as f32)),
-                _ => {
-                    // The scroll area is beside the list of all rows.
-                    let scroll = t.rect(t.kind(crate::tree::Kind::Scroll));
-                    t.window.pointer_moved([scroll[0] + 5., scroll[1] + 5.]);
-                    t.window.wheel([0., r.below(500) as f32 - 200.]);
+                    0 => {
+                        let size = [100. + r.below(400) as f32, 100. + r.below(700) as f32];
+                        t.window.resize(size, 1. + r.below(2) as f32);
+                    }
+                    1 => {
+                        let at = [r.below(400) as f32, r.below(600) as f32];
+                        t.window.pointer_moved(at);
+                    }
+                    2 => t.view.peek(|v| {
+                        let at = r.below(v.signals.len() as u32) as usize;
+                        v.signals.remove(at);
+                        v.signals.insert(at / 2, signal("new", f64::from(step)));
+                    }),
+                    3 => t.view.peek(|v| v.width.set(r.below(300) as f32)),
+                    // This moves the scroll area.
+                    6 => t.view.peek(|v| v.open.update(|open| *open = !*open)),
+                    _ => {
+                        // The scroll area is beside the list of all rows.
+                        let scroll = t.rect(t.kind(crate::tree::Kind::Scroll));
+                        t.window.pointer_moved([scroll[0] + 5., scroll[1] + 5.]);
+                        t.window.wheel([0., r.below(500) as f32 - 200.]);
+                    }
                 }
             }
             t.frame();

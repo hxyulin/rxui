@@ -167,6 +167,16 @@ impl Scene {
             self.write_end = end;
         }
     }
+    /// A backend may copy the writes in any order.
+    #[cfg(debug_assertions)]
+    fn check_writes(&self) {
+        let end = |w: &Write| w.at + w.data.end - w.data.start;
+        let mut writes: Vec<_> = self.writes.iter().collect();
+        writes.sort_unstable_by_key(|w| w.at);
+        for pair in writes.windows(2) {
+            assert!(end(pair[0]) <= pair[1].at, "writes overlap: {pair:?}");
+        }
+    }
     fn clear_room(&mut self, room: Room) {
         self.start_write(room.at);
         let end = self.data.len() + room.len as usize;
@@ -550,6 +560,8 @@ impl Tree {
             self.scene.finish_write(at + 1);
         }
         self.scene.writes.retain(|w| !w.data.is_empty());
+        #[cfg(debug_assertions)]
+        self.scene.check_writes();
     }
     fn paint_until_stable(&mut self, text: &mut dyn TextEngine) {
         // Glyphs can move in their texture while others are written.
@@ -822,7 +834,9 @@ impl Tree {
         let mut parent = e;
         while parent != NONE {
             let head = &self.heads[parent as usize];
-            if head.flags & flag::WRITTEN == 0 && head.kind != Kind::Group {
+            let shown = head.kind == Kind::Group || head.flags & flag::WRITTEN != 0;
+            // If it moved, everything in it is written again anyway.
+            if !shown || head.flags & (flag::MOVED | flag::FRESH) != 0 {
                 return;
             }
             parent = self.links[parent as usize].parent;
@@ -846,7 +860,7 @@ impl Tree {
             let [group, content] = self.spaces_of(child);
             let spot = self.child_spot(child, inside);
             let flags = self.heads[child as usize].flags;
-            if flags & flag::FRESH == 0 {
+            if flags & (flag::MOVED | flag::FRESH) == 0 {
                 match (flags & flag::WRITTEN != 0, self.is_near(child, spot)) {
                     (true, false) => self.take_out(child),
                     (false, true) => self.insert_tree(text, child, spot),
