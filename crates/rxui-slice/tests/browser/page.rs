@@ -194,7 +194,7 @@ mod page {
                 "../../../rxui/tests/fonts/SourceSans3-Regular.otf"
             ))
             .theme_mode(rxui_slice::ThemeMode::Dark)
-            .background(Color::rgb(23, 26, 33))
+            .background(rxui_slice::Color::rgb(23, 26, 33))
             .rendering(rendering);
         if above {
             canvas = canvas.above_page();
