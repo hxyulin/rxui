@@ -5,15 +5,23 @@
 //! ```
 //!
 //! With `--seconds`, it stops the video after this time, waits five seconds to measure the idle
-//! window, and prints the results. `--still` leaves out the video. `--input` moves the pointer
-//! about eight times a second with events that only this application gets. Nothing is drawn while
-//! the screen is off or locked. `--offscreen` measures the frames without a window.
+//! window, and prints the results. `--still` leaves out the video and its values. `--every` changes
+//! a value for each frame. `--input` moves the pointer about ten times a second with events that
+//! only this application gets. Nothing is drawn while the screen is off or locked. `--offscreen`
+//! measures the frames without a window.
+//!
+//! `--pacing` chooses when frames start: `metal`, `metal-fixed`, `view`, `view-two`, `view-late`
+//! or `view-unsynced`. `--samples FILE` writes all times to a file in place of the results, and
+//! `--table DIRECTORY` prints a table from such files with names as `video.view.1`.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use rxui_slice::{Align, Entity, Ui, Value, View, Writer, engine::Engine, scene::Paint};
 
 #[cfg(target_os = "macos")]
 #[path = "shared/meter.rs"]
 mod meter;
+#[cfg(target_os = "macos")]
+#[path = "shared/samples.rs"]
+mod samples;
 
 /// Eight panels with a shadow, a bar of 13 cells and six numbers.
 struct Hud {
@@ -114,24 +122,36 @@ fn engine() -> Engine {
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use meter::{meter, post_move, process};
-    use rxui_slice::host::{Host, Report, WindowOptions};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+    use meter::{Mover, meter, process};
+    use rxui_slice::host::{Host, Pacing, Report, WindowOptions};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
     };
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |name: &str| args.iter().any(|a| a == name);
-    let seconds = (args.iter().position(|a| a == "--seconds"))
-        .and_then(|at| args.get(at + 1))
-        .map(|s| s.parse::<f64>())
-        .transpose()?;
+    let value = |name: &str| {
+        let at = args.iter().position(|a| a == name)?;
+        args.get(at + 1)
+    };
+    let seconds = value("--seconds").map(|s| s.parse::<f64>()).transpose()?;
 
     if has("--offscreen") {
         return offscreen();
     }
+    if let Some(directory) = value("--table") {
+        print!("{}", samples::table(directory.as_ref())?);
+        return Ok(());
+    }
     let mut host = Host::new(engine())?;
+    if let Some(name) = value("--pacing") {
+        let found = Pacing::ALL.iter().find(|(n, _)| n == name);
+        host.set_pacing(found.ok_or("no pacing has this name")?.1);
+    }
     let hud = Hud::new();
     let writers: Vec<_> = hud.health.iter().map(Value::writer).collect();
     let (stream, video) = host.video();
@@ -147,47 +167,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let meter = meter();
-    let (active, moves) = (Arc::new(AtomicBool::new(true)), has("--input"));
+    let active = Arc::new(AtomicBool::new(true));
+    let mover = has("--input").then(|| Mover::new(active.clone()));
     let wakes = meter.borrow().wakes.clone();
-    if seconds.is_some() || moves {
-        let (meter, active) = (meter.clone(), active.clone());
-        let (mut last, mut step) = (0., 0u32);
+    let file = value("--samples").cloned();
+    let is_table = file.is_some();
+    let refresh = std::rc::Rc::new(std::cell::Cell::new(f64::NAN));
+    if seconds.is_some() || mover.is_some() || has("--every") {
+        let (meter, active, refresh) = (meter.clone(), active.clone(), refresh.clone());
+        let every = has("--every").then(|| writers[0].clone());
+        let mut opened = None;
         host.on_report(move |report| {
-            let sleeps = matches!(report, Report::Sleep);
-            meter.borrow_mut().report(report);
-            let now = rxui_slice::host::now();
-            // The interval drifts through the refreshes of the display.
-            if moves && sleeps && active.load(Ordering::Relaxed) && now - last > 0.1237 {
-                (last, step) = (now, step + 1);
-                post_move(200. + f64::from(step % 50) * 7., 300.);
+            if let Some(value) = every.as_ref().filter(|_| active.load(Ordering::Relaxed))
+                && let Report::Frame { frame, .. } = report
+            {
+                value.set(format!("HP {}", 100 + frame % 300));
+            }
+            if let Some(seconds) = mover.as_ref().and_then(Mover::find_window) {
+                refresh.set(seconds * 1e3);
+            }
+            let mut meter = meter.borrow_mut();
+            meter.report(report);
+            // The window opens with an animation of the system.
+            if is_table && opened != Some(f64::INFINITY) && meter.has_shown() {
+                let now = rxui_slice::host::now();
+                if now - *opened.get_or_insert(now) > 0.4 {
+                    opened = Some(f64::INFINITY);
+                    meter.restart();
+                }
             }
         });
     }
     let stopper = host.stopper();
     let source = std::thread::spawn(move || {
-        // Wakes the UI thread also without video, so that it can post the input.
-        let pictures = play(&video, &writers, has_video, seconds);
+        let pictures = if has_video {
+            play(&video, &writers, seconds)
+        } else {
+            std::thread::sleep(seconds.map_or(Duration::MAX, Duration::from_secs_f64));
+            0
+        };
         active.store(false, Ordering::Relaxed);
-        if seconds.is_some() {
-            let second = std::time::Duration::from_secs(1);
-            std::thread::sleep(second);
-            let (before, woken) = (process(), wakes.load(Ordering::Relaxed));
-            std::thread::sleep(second * 5);
-            let after = process();
+        if seconds.is_none() {
+            return 0;
+        }
+        // The last frames, and the refreshes until the display stops calling.
+        let (settle, idle) = if is_table { (0.25, 0.25) } else { (1., 5.) };
+        std::thread::sleep(Duration::from_secs_f64(settle));
+        let (before, woken) = (process(), wakes.load(Ordering::Relaxed));
+        std::thread::sleep(Duration::from_secs_f64(idle));
+        let after = process();
+        let woken = wakes.load(Ordering::Relaxed) - woken;
+        if !is_table {
             println!(
-                "{pictures} pictures, then idle for 5 s: {:.3}% CPU, {} wakes of the UI thread, \
-                 {} of the process",
-                (after.cpu - before.cpu) / 5. * 100.,
-                wakes.load(Ordering::Relaxed) - woken,
+                "{pictures} pictures, then idle for {idle} s: {:.3}% CPU, {woken} wakes of the UI \
+                 thread, {} of the process",
+                (after.cpu - before.cpu) / idle * 100.,
                 after.wakes - before.wakes
             );
-            stopper.stop();
         }
+        stopper.stop();
+        woken
     });
     host.run()?;
     if seconds.is_some() {
-        source.join().expect("the thread of the video panicked");
-        meter.borrow_mut().print();
+        let woken = source.join().expect("the thread of the video panicked");
+        match file {
+            Some(file) => {
+                let mut all = meter.borrow_mut().samples();
+                all.insert("refresh", vec![refresh.get()]);
+                all.insert("idle-wakes", vec![f64::from(woken)]);
+                samples::write(file.as_ref(), &all)?;
+            }
+            None => meter.borrow_mut().print(),
+        }
     }
     Ok(())
 }
@@ -260,7 +312,6 @@ fn offscreen() -> Result<(), Box<dyn std::error::Error>> {
 fn play(
     video: &rxui_slice::host::VideoWriter,
     values: &[Writer<String>],
-    has_video: bool,
     seconds: Option<f64>,
 ) -> u32 {
     use rxui_slice::host::Picture;
@@ -279,20 +330,13 @@ fn play(
     let mut spare = None;
     let mut count = 0u32;
     while seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
-        if has_video {
-            let mut picture: Picture = spare.take().unwrap_or_else(new);
-            for (y, row) in picture
-                .luma
-                .as_chunks_mut::<WIDTH>()
-                .0
-                .iter_mut()
-                .enumerate()
-            {
-                let from = (count as usize * 8 + y) % 480;
-                row.copy_from_slice(&wave[from..from + WIDTH]);
-            }
-            spare = video.send(picture);
+        let mut picture: Picture = spare.take().unwrap_or_else(new);
+        let rows = picture.luma.as_chunks_mut::<WIDTH>().0;
+        for (y, row) in rows.iter_mut().enumerate() {
+            let from = (count as usize * 8 + y) % 480;
+            row.copy_from_slice(&wave[from..from + WIDTH]);
         }
+        spare = video.send(picture);
         if count.is_multiple_of(6) {
             let value = &values[count as usize / 6 % values.len()];
             value.set(format!("HP {}", 100 + count % 300));
