@@ -174,7 +174,7 @@ fn a_changed_window_looks_like_a_new_one() {
                             cx.notify();
                             if n > 0 {
                                 let row = v.signals.get(some(r)).unwrap();
-                                v.selection.select(Some(crate::Row::id(&row)));
+                                v.selection.select(&row);
                             }
                         }
                         _ => {}

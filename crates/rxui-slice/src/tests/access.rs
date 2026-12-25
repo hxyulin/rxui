@@ -3,7 +3,7 @@
 use super::{Test, controls, dashboard, lists::signal, logged};
 use crate::{
     Checked, ElementRef, Entity, Find, Item, Items, Key, ListValue, Live, Movable, Place, Role,
-    Row, Selection, TestUi, Ui, Value, Values, View, Window, WindowId, Windows,
+    Selection, TestUi, Ui, Value, Values, View, Window, WindowId, Windows,
     scene::{Paint, VideoId},
     tree::Kind,
 };
@@ -603,7 +603,7 @@ fn the_dashboard_has_no_decoration_and_small_updates() {
     row.load.set(0.123);
     t.frame();
     assert_eq!(t.reader().last.len(), 1, "one text of a row");
-    view.peek(|v| v.selection.select(Some(Row::id(&row))));
+    view.peek(|v| v.selection.select(&row));
     t.frame();
     assert!(t.reader().last.len() <= 2, "{:?}", t.reader().last);
     for tab in 0..3 {
@@ -748,7 +748,7 @@ impl View for Many {
             ui.list(&self.rows, 20., |ui| {
                 ui.row()
                     .bind_accessibility_selected(|this, s| this.selection.is_selected(s))
-                    .on_click(|this, s, _| this.selection.select(Some(Row::id(s))))
+                    .on_click(|this, s, _| this.selection.select(s))
                     .show(|ui| {
                         ui.text(|_, s, out| out.push(&s.name));
                         ui.block()
@@ -841,7 +841,7 @@ fn updates_give_the_same_tree_as_a_new_start() {
                             10 if n > 0 => {
                                 let row = v.rows.get(at).unwrap();
                                 row.voltage.set(r.below(900).into());
-                                v.selection.select(Some(Row::id(&row)));
+                                v.selection.select(&row);
                             }
                             15 | 16 => v.place.set(r.below(3)),
                             17 => side.peek(|s| s.menu.update(|o| *o = !*o)),
@@ -1274,7 +1274,7 @@ impl View for Kinds {
             );
             ui.row()
                 .bind_accessibility_selected(|this, row| this.1.is_selected(row))
-                .on_click(|this, row, _| this.1.select(Some(Row::id(row))))
+                .on_click(|this, row, _| this.1.select(row))
                 .show(|ui| {
                     ui.text(|_, n, out| write!(out, "{}", **n));
                 });
@@ -1383,4 +1383,75 @@ fn test_ui_finds_what_has_no_name() {
         .collect();
     let expected = [(Role::TextInput, ""), (Role::Button, "+")];
     assert_eq!(found, expected.map(|(role, name)| (role, name.to_owned())));
+}
+
+struct Chooser<S>(ListValue<u32>, S);
+impl<S: crate::RowSelection + 'static> View for Chooser<S> {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.0, 20., |ui| {
+            ui.row().height(20.).show(|ui| {
+                ui.text(|_, n, out| out.push(&format!("row {}", **n)));
+            });
+        })
+        .selection(&self.1)
+        .height(100.);
+    }
+}
+#[test]
+fn a_list_with_a_selection_tells_the_chosen_row() {
+    let mut t = Test::new(Chooser(ListValue::new(0..50), Selection::new()));
+    t.start();
+    let list = t.reader().role(Native::ListBox);
+    assert!(!list.data().is_multiselectable());
+    t.press("row 1");
+    t.compare_access("a click");
+    let selected = |t: &Test<Chooser<Selection>>, name: &str| {
+        let row = t.reader().named(name);
+        assert_eq!(row.role(), Native::ListBoxOption);
+        row.is_selected()
+    };
+    assert_eq!(selected(&t, "row 1"), Some(true));
+    assert_eq!(selected(&t, "row 0"), Some(false));
+    let list = id(t.reader().role(Native::ListBox));
+    t.act(list, Action::Focus, None);
+    assert_eq!(t.reader().focus().label().as_deref(), Some("row 1"));
+    t.window.key_pressed(Key::Down);
+    t.frame();
+    assert_eq!(t.reader().focus().label().as_deref(), Some("row 2"));
+    assert!(t.reader().last.len() <= 3, "{:?}", t.reader().last);
+    t.compare_access("a key");
+    // A jump leaves the old row behind.
+    t.window.key_pressed(Key::End);
+    t.frame();
+    t.compare_access("the end");
+    assert_eq!(t.reader().focus().label().as_deref(), Some("row 49"));
+    t.view.peek(|v| drop(v.0.remove(49)));
+    t.frame();
+    t.compare_access("a removed row");
+    assert_eq!(t.reader().focus().label().as_deref(), Some("row 48"));
+}
+#[test]
+fn a_list_with_many_chosen_rows_tells_the_active_one() {
+    let mut t = Test::new(Chooser(ListValue::new(0..50), crate::MultiSelection::new()));
+    t.start();
+    let list = t.reader().role(Native::ListBox);
+    assert!(list.data().is_multiselectable());
+    let list = id(list);
+    t.press("row 0");
+    t.act(list, Action::Focus, None);
+    for _ in 0..2 {
+        t.window.key_pressed(crate::KeyEvent {
+            modifiers: crate::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            ..Key::Down.into()
+        });
+        t.frame();
+    }
+    t.compare_access("a range");
+    for name in ["row 0", "row 1", "row 2"] {
+        assert_eq!(t.reader().named(name).is_selected(), Some(true));
+    }
+    assert_eq!(t.reader().focus().label().as_deref(), Some("row 2"));
 }

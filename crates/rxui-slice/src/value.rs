@@ -6,7 +6,7 @@ use crate::{
     },
     list::{DerivedList, ListValue, Row, RowId},
     react,
-    selection::Selection,
+    selection::{MultiSelection, Selection},
     send, timer,
 };
 use std::{
@@ -190,6 +190,12 @@ impl<T: 'static> Source for DerivedList<T> {
 impl Source for Selection {
     type Item = Option<RowId>;
     fn read<R>(&self, f: impl FnOnce(&Option<RowId>) -> R) -> R {
+        f(&self.get())
+    }
+}
+impl Source for MultiSelection {
+    type Item = [RowId];
+    fn read<R>(&self, f: impl FnOnce(&[RowId]) -> R) -> R {
         f(&self.get())
     }
 }

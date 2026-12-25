@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     each::Each,
+    focus::Modifiers,
     input::{Data, EventState, On},
     tree::Kind,
     window::Window,
@@ -153,7 +154,9 @@ impl Window {
         }
         let path = self.tree.path(e);
         self.close_popups_outside(&path);
-        self.dispatch(&path, On::Click, &EventState::new(Data::None));
+        if !self.dispatch(&path, On::Click, &EventState::new(Data::None)) {
+            self.choose_clicked(&path, Modifiers::default());
+        }
         true
     }
     fn change_number(&mut self, e: u32, new: impl FnOnce(f64, f64) -> f64) -> bool {

@@ -11,6 +11,7 @@ use std::cell::RefCell;
 mod access;
 mod canvas;
 mod cases;
+mod choosing;
 #[path = "../examples/shared/controls.rs"]
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]

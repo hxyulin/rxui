@@ -84,6 +84,8 @@ pub struct Window {
     pub(crate) tab_leaves: bool,
     /// Elements, or rows of them, that should be visible after the next layout.
     pub(crate) reveals: Vec<(Named, Option<RowId>)>,
+    /// A list took rows that left it out of a selection, which others follow.
+    pub(crate) has_new_choice: bool,
     pub(crate) clipboard: Box<dyn Clipboard>,
     pub(crate) time: Duration,
     /// When the caret started to blink.
@@ -161,6 +163,7 @@ impl Window {
             focus: Vec::new(),
             tab_leaves: false,
             reveals: Vec::new(),
+            has_new_choice: false,
             clipboard: Box::<OwnClipboard>::default(),
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
@@ -375,6 +378,10 @@ impl Window {
             self.run_queue(&mut queue);
         }
         self.queue = queue;
+        if std::mem::take(&mut self.has_new_choice) {
+            // The second time, those rows are not in it any more.
+            self.flush();
+        }
     }
     fn run_queue(&mut self, queue: &mut Vec<Follower>) {
         // A part can remove others, so parents run first. Bindings run last.
@@ -973,6 +980,10 @@ impl Window {
         let birth = new_birth();
         let me = scope_follower(self.home, e, birth);
         let is_list = self.tree.heads[e as usize].kind == Kind::List;
+        let is_chosen = self
+            .tree
+            .area(e)
+            .is_some_and(|a| a.spec.selection.is_some());
         let mut first_bind = 0;
         let templates: Vec<_> = nodes
             .iter()
@@ -982,7 +993,7 @@ impl Window {
                     !is_list || roots == 1,
                     "each kind of row of `ui.list` is one element, not {roots}"
                 );
-                let template = self.template(nodes, first_bind);
+                let template = self.template(nodes, first_bind, is_chosen);
                 first_bind += template.binds.len() as u16;
                 template
             })
@@ -999,6 +1010,7 @@ impl Window {
             signatures: Vec::new(),
             rebound: Default::default(),
             selections: Vec::new(),
+            chosen: None,
             me,
             range: is_list.then_some(0..0),
             kept: Vec::new(),
@@ -1007,12 +1019,14 @@ impl Window {
 
         let old = self.tree.need_extra(e).scope.take().map(|s| *s);
         let mut birth = birth;
+        let mut chosen = None;
         if let Some(Scope {
             what: What::Each(mut old),
             birth: old_birth,
             ..
         }) = old
         {
+            chosen = old.chosen.take();
             if each.has_structure_of(&old) {
                 // The same rows go on with the new functions and styles.
                 birth = old_birth;
@@ -1024,13 +1038,15 @@ impl Window {
         }
         let rows = each.rows.clone();
         follow::run(each.me, Follower::NOBODY, Track::Again, || rows.len());
+        self.follow_choice(e, &mut each, chosen);
         self.tree.need_extra(e).scope = Some(Box::new(Scope {
             birth,
             ..Scope::new(What::Each(each), Site::here())
         }));
         self.sync_list(e, false);
     }
-    fn template(&mut self, nodes: &[Node], first_bind: u16) -> Template {
+    /// With `is_chosen`, the rows get another background when the user chooses them.
+    fn template(&mut self, nodes: &[Node], first_bind: u16, is_chosen: bool) -> Template {
         let mut template = Template {
             parts: Vec::with_capacity(nodes.len().max(1)),
             binds: Vec::new(),
@@ -1043,10 +1059,12 @@ impl Window {
                 Some(Content::Row(n)) => Some((n, node.site)),
                 _ => None,
             };
+            let mut style = node.style;
+            style.look.changes |= (is_chosen && node.parent == NO_PARENT) as u32;
             template.parts.push(Part {
                 kind: node.kind,
                 parent: node.parent,
-                style: self.tree.styles.add(&node.style),
+                style: self.tree.styles.add(&style),
                 text: node.text.clone(),
                 needs_extra: content.is_some(),
                 content,
@@ -1138,7 +1156,8 @@ impl Window {
             };
             let count = rows.len();
             if !same_rows {
-                window.sync_heights(e, each);
+                let steps = window.sync_heights(e, each);
+                window.check_choice(each, steps.as_deref());
             }
             let range = window.visible_rows(e, each, &old, count);
             let known = std::mem::replace(&mut window.tree.need_extra(e).rows, count as u32);
@@ -1160,6 +1179,7 @@ impl Window {
             let places: Vec<_> = each.places().collect();
             let ids = rows.pull_rows(&places);
             window.apply_rows(e, each, &ids);
+            window.sync_choice(each);
         });
     }
     /// The rows that stay outside of `range`, because something in them goes on: see
@@ -1193,8 +1213,8 @@ impl Window {
         kept
     }
     /// Brings the heights of the rows up to date, and scrolls so that the first visible row stays
-    /// where it is.
-    fn sync_heights(&mut self, e: u32, each: &mut Each) {
+    /// where it is. Returns the changes of the rows, or none if all can differ.
+    fn sync_heights(&mut self, e: u32, each: &mut Each) -> Option<Vec<Step>> {
         let (scroll, height) = (self.tree.offset(e)[1], self.tree.one_height(e));
         // At the start, new rows show. At an end that stays, and after a jump, the offset is known.
         let is_known = |a: &Area| a.sticks || a.has_jumped;
@@ -1213,8 +1233,8 @@ impl Window {
         if each.heights.is_some() && steps.as_ref().is_none_or(|s| !s.is_empty()) {
             self.tree.mark_layout(e);
         }
-        let place = match steps {
-            Some(steps) if steps.is_empty() => return,
+        let place = match &steps {
+            Some(steps) if steps.is_empty() => return Some(Vec::new()),
             Some(steps) => anchors.iter().find_map(|&(row, within)| {
                 let row = steps.iter().try_fold(row, |row, step| step.moved(row))?;
                 Some((row, within))
@@ -1236,6 +1256,7 @@ impl Window {
             }
             self.tree.note_area(e);
         }
+        steps
     }
     /// The elements in which something goes on that would end with them: they have the focus of a
     /// window, a popup or dialog is open there, or the pointer pressed or captured them.
@@ -1286,7 +1307,7 @@ impl Window {
                     let record = self.add_row(e, each, pulled, id, next);
                     each.order.insert(at, record);
                 }
-                Step::Remove(at) => {
+                Step::Remove(at, _) => {
                     let record = each.order.remove(at);
                     self.remove_row(e, each, record);
                 }
@@ -1420,6 +1441,7 @@ impl Window {
         }
         self.tree.mark_layout(e);
         self.set_row_parts(each, record);
+        self.show_choice(each, record);
         record
     }
     /// Gives the parts of a row functions with its current data, and runs them.
@@ -1547,8 +1569,8 @@ impl Window {
         // Also after a panic, because the selection has noted the list already.
         if result.as_ref().is_none_or(|(_, reads)| reads.selection) {
             for selection in take_found() {
-                let selected = selection.now();
-                each.selections.push((selection, selected));
+                let seen = selection.seen();
+                each.selections.push((selection, seen));
             }
         }
         if let Some((setting, reads)) = result {
@@ -1579,10 +1601,13 @@ impl Window {
         self.with_each(e, |window, each| {
             let mut rows = Vec::new();
             for (selection, last) in &mut each.selections {
-                let old = std::mem::replace(last, selection.now());
-                if old != *last {
-                    rows.extend([old, *last].into_iter().flatten());
-                }
+                let all = || each.order.iter().map(|r| each.records[*r as usize].id);
+                rows.extend(selection.changes(last).unwrap_or_else(|| all().collect()));
+            }
+            // With several changes, a row can be in it more than once.
+            if rows.len() > 2 {
+                rows.sort_unstable_by_key(|id| id.slot);
+                rows.dedup();
             }
             for id in rows {
                 let Some(record) = each.record_of(id) else {
@@ -1596,6 +1621,7 @@ impl Window {
                 }
                 window.note_row(each, record);
             }
+            window.sync_choice(each);
         });
     }
 }

@@ -62,7 +62,7 @@ impl<T: fmt::Debug> fmt::Debug for Row<T> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Step {
     Insert(usize, RowId),
-    Remove(usize),
+    Remove(usize, RowId),
     Move(usize, usize),
     Set(usize),
 }
@@ -71,8 +71,8 @@ impl Step {
     pub fn moved(self, row: usize) -> Option<usize> {
         match self {
             Self::Insert(at, _) => Some(row + (at <= row) as usize),
-            Self::Remove(at) if at == row => None,
-            Self::Remove(at) => Some(row - (at < row) as usize),
+            Self::Remove(at, _) if at == row => None,
+            Self::Remove(at, _) => Some(row - (at < row) as usize),
             Self::Move(from, to) if from == row => Some(to),
             Self::Move(from, to) => {
                 let row = row - (from < row) as usize;
@@ -289,7 +289,7 @@ impl<T: 'static> ListValue<T> {
         self.change(|all| {
             let row = all.rows.remove(index);
             all.free.push(row.id.slot);
-            all.record(Step::Remove(index), None);
+            all.record(Step::Remove(index, row.id), None);
             row
         })
     }

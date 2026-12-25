@@ -16,6 +16,7 @@ mod action;
 #[cfg(feature = "accessibility")]
 mod describe;
 mod meaning;
+pub(crate) use meaning::Facts;
 #[cfg(feature = "accessibility")]
 pub(crate) mod tree;
 

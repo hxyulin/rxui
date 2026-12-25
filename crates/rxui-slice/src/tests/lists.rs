@@ -49,7 +49,7 @@ impl View for Panel {
                     .width(80.);
                     ui.button("+").on_click(|this, signal, _| {
                         this.clicked.set(signal.name.clone());
-                        this.selection.select(Some(Row::id(signal)));
+                        this.selection.select(signal);
                     });
                 });
         });
@@ -113,7 +113,7 @@ fn a_reused_slot_starts_new() {
     let old = list.get(1).unwrap();
     let selection = t.view.peek(|v| v.selection.clone());
     t.click("b");
-    selection.select(Some(Row::id(&old)));
+    selection.select(&old);
     t.frame();
     let place = t.find("b");
     assert!(t.window.tree.has(place, crate::tree::flag::HOVER));
@@ -144,9 +144,9 @@ fn a_selection_updates_two_rows() {
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     let (mut t, list) = panel(&names);
     let selection = t.view.peek(|v| v.selection.clone());
-    selection.select(Some(Row::id(&list.get(2).unwrap())));
+    selection.select(&list.get(2).unwrap());
     assert_eq!(t.frame().bindings, 1);
-    selection.select(Some(Row::id(&list.get(7).unwrap())));
+    selection.select(&list.get(7).unwrap());
     let frame = t.frame();
     assert_eq!((frame.bindings, frame.laid_out), (2, 0));
     t.compare_with_new("selection");
@@ -196,11 +196,11 @@ fn two_views_of_one_list_have_two_selections() {
         shown.iter().filter(|s| s.color == Paint::theme(n)).count()
     };
     let (first, second, gap) = a.view.peek(|v| (v.1.clone(), v.2.clone(), v.3.clone()));
-    first.select(id(3));
+    first.set(id(3));
     assert_eq!((a.frame().bindings, b.frame().bindings), (1, 0));
     // Both selections of one list work, and a hidden or missing row costs nothing.
-    second.select(id(5));
-    first.select(id(4));
+    second.set(id(5));
+    first.set(id(4));
     assert_eq!(a.frame().bindings, 3);
     assert_eq!((colored(&a, 1), colored(&a, 2), colored(&b, 1)), (1, 1, 0));
     // The list keeps its selections when its template is replaced or its rows change.
@@ -208,7 +208,7 @@ fn two_views_of_one_list_have_two_selections() {
         gap.set(i as f32);
         list.move_row(i % 7, i % 11);
         a.frame();
-        first.select(id(i % 5));
+        first.set(id(i % 5));
         assert!(a.frame().bindings <= 2);
         a.compare_with_new("two selections");
     }
@@ -216,7 +216,7 @@ fn two_views_of_one_list_have_two_selections() {
     list.remove(29 % 5);
     a.frame();
     assert_eq!(colored(&a, 1), 0);
-    first.select(None);
+    first.set(None);
     assert_eq!(a.frame().bindings, 0);
 }
 #[test]

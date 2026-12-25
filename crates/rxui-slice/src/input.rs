@@ -496,25 +496,27 @@ impl Window {
             .rposition(is_disabled)
             .map_or(path, |at| &path[at + 1..])
     }
-    /// Gives an event to the elements of a path, first from the root and then back. Returns the
-    /// element that captured the pointer.
-    pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
-        self.dispatch_part(path, on, event, Reach::All);
+    /// Gives an event to the elements of a path, first from the root and then back. Returns whether
+    /// a control used it or a listener prevented it, so that it means nothing else.
+    pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) -> bool {
+        let is_used = self.dispatch_part(path, on, event, Reach::All);
         self.run_requests();
+        is_used || event.prevented.get()
     }
-    /// Gives an event to some of the elements. The caller runs the requests.
+    /// Gives an event to some of the elements. The caller runs the requests. Returns whether a
+    /// control used it.
     pub(crate) fn dispatch_part(
         &mut self,
         path: &[Named],
         on: On,
         event: &EventState,
         reach: Reach,
-    ) {
+    ) -> bool {
         let focused = path.first().copied();
         // What is disabled still scrolls, and knows whether the pointer is above it.
         let path = match self.enabled(path) {
             _ if on == On::Wheel || event.reaches_disabled => path,
-            enabled if on == On::Click && enabled.len() < path.len() => return,
+            enabled if on == On::Click && enabled.len() < path.len() => return true,
             enabled => enabled,
         };
         let down = path.iter().rev().map(|e| (e, true));
@@ -524,17 +526,18 @@ impl Window {
                 continue;
             }
             if event.stopped.get() {
-                return;
+                return false;
             }
             let of_control = self.call(e, on, capture, event);
             if on == On::Click && of_control && !capture {
                 // It used the click, like a key that means something to it.
-                return;
+                return true;
             }
             if event.captured.take() {
                 self.pointer.captured = Some(e);
             }
         }
+        false
     }
     fn target(&self) -> Vec<Named> {
         match self.pointer.captured {
@@ -671,7 +674,9 @@ impl Window {
         let common = pressed.iter().position(|e| hovered.contains(e));
         if let Some(at) = common {
             let event = EventState::new(Data::Pointer(Cell::new(event)));
-            self.dispatch(&pressed[at..], On::Click, &event);
+            if !self.dispatch(&pressed[at..], On::Click, &event) {
+                self.choose_clicked(&pressed[at..], self.pointer.modifiers);
+            }
         }
     }
     /// Whether an element captured the pointer. A finger then does not scroll.

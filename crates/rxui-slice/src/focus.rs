@@ -451,11 +451,12 @@ impl Window {
     ///
     /// 1. `on_key_capture`, from the outermost element inwards.
     /// 2. `on_key` of the element with the focus.
-    /// 3. What the key means to a button or an input with the focus. If it means something, the
+    /// 3. What the key means to a button, an input or a list with a selection that has the focus. If it means something, the
     ///    key ends here.
     /// 4. `on_key` of the elements around it, from the inside outwards.
     /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, and Enter for the default
-    ///    button of a dialog.
+    ///    button of a dialog. Page Up, Page Down, Home, End and the arrow keys scroll the closest
+    ///    area around the focus that can move.
     ///
     /// `cx.prevent_default()` ends this after the current step.
     ///
@@ -488,13 +489,13 @@ impl Window {
         }
         let KeyEvent { key, modifiers, .. } = event;
         match key {
-            Key::Up | Key::Down => self.input_key(event, true),
+            Key::Up | Key::Down => self.input_key(event, true) || self.area_key(event),
             Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
             Key::Enter if modifiers == Modifiers::default() => {
                 self.press_default_button(event.repeat)
             }
-            _ => false,
+            _ => self.area_key(event),
         }
     }
     /// Whether Enter clicks a pressable element too. It does not change what a form contains, so
@@ -518,6 +519,7 @@ impl Window {
             }
             (Kind::Input, Key::Enter) if is_plain && self.submits(e) => On::Submit,
             (Kind::Input, _) => return self.input_key(event, false),
+            (Kind::List, _) => return self.choice_key(e, event),
             _ => return false,
         };
         // A held key must not accept what its first press opened.

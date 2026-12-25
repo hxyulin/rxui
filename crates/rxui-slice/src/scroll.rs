@@ -6,6 +6,7 @@ use crate::{
     bars::Drawn,
     follow::{self, Follow, Followed, Follower, SCROLL, Track, request_sweep},
     record::{OwnSpec, Site, found_mistake},
+    selection::Choice,
     tree::{Kind, Own, Tree},
     value::Value,
     view::{Element, Surface, Ui, kinds},
@@ -140,6 +141,8 @@ pub(crate) struct AreaSpec {
     pub bars: ScrollBars,
     pub stay_at_end: bool,
     pub handle: Option<ScrollHandle>,
+    /// Of a list in which the user chooses rows.
+    pub selection: Option<Choice>,
 }
 /// What a scroll area remembers.
 #[derive(Default)]
@@ -508,7 +511,7 @@ macro_rules! area_methods {
                 self.area().stay_at_end = stays;
                 self
             }
-            fn area(&mut self) -> &mut AreaSpec {
+            pub(crate) fn area(&mut self) -> &mut AreaSpec {
                 match self.node().own.as_deref_mut() {
                     Some(OwnSpec::Area(spec)) => spec,
                     _ => unreachable!("a scroll area has its own part"),

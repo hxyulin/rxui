@@ -203,7 +203,7 @@ fn change(view: &Entity<Panel>, old: &mut Window, r: &mut u32, step: u64) {
                 5 if count > 5 => drop(v.rows.remove(at)),
                 6 => v
                     .selection
-                    .select(v.rows.get(at).map(|row| rxui_slice::Row::id(&row))),
+                    .set(v.rows.get(at).map(|row| rxui_slice::Row::id(&row))),
                 _ => {
                     let name = TEXTS[below(r, 6) as usize];
                     let text = format!("{name}{}", below(r, 900));

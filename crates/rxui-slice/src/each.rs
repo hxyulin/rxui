@@ -1,6 +1,7 @@
 //! Rows of a list, made from one template.
 use crate::{
     access::{Fact, RowFact},
+    choose::Chosen,
     entity::{Cx, Entity},
     follow::Follower,
     heights::{Height, Heights},
@@ -8,7 +9,7 @@ use crate::{
     list::{ListValue, Row, RowId, Step},
     record::{Fill, Run, Setting, Site},
     scene::Paint,
-    selection::Selection,
+    selection::{Choice, Seen},
     view::Ui,
     words::{Out, Words},
 };
@@ -41,6 +42,8 @@ pub(crate) trait RowSet {
     fn is_measured(&self) -> bool;
     /// Returns some of the rows.
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId>;
+    /// The IDs of the rows in a range, as far as they exist.
+    fn ids(&self, range: Range<usize>) -> Vec<RowId>;
     /// The place of a row, which is probably still `last`.
     fn position(&self, id: RowId, last: usize) -> Option<usize>;
     /// Runs a function for assistive technology.
@@ -184,7 +187,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
                     (Step::Insert(at, _), Some((height, slot))) => heights.insert(at, height, slot),
                     // What was measured stays until the row is laid out again.
                     (Step::Set(at), Some((height, None))) => heights.set(at, height),
-                    (Step::Remove(at), _) => drop(heights.remove(at)),
+                    (Step::Remove(at, _), _) => drop(heights.remove(at)),
                     (Step::Move(from, to), _) => {
                         let (height, slot) = heights.remove(from);
                         heights.insert(to, height, slot);
@@ -211,6 +214,15 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             pulled.clear();
             pulled.extend(places.iter().map(|at| Some(rows[*at].clone())));
             places.iter().map(|at| Row::id(&rows[*at])).collect()
+        })
+    }
+    fn ids(&self, range: Range<usize>) -> Vec<RowId> {
+        self.list.with(|rows| {
+            let end = range.end.min(rows.len());
+            rows[range.start.min(end)..end]
+                .iter()
+                .map(Row::id)
+                .collect()
         })
     }
     fn position(&self, id: RowId, last: usize) -> Option<usize> {
@@ -354,8 +366,10 @@ pub(crate) struct Each {
     /// Birth numbers of bindings that read other values than in their first run, by record and
     /// number. The others have that of their row, so that rows without them need no memory.
     pub rebound: FxHashMap<(u32, u16), u32>,
-    /// The selections that rows read, each with the row that was selected last.
-    pub selections: Vec<(Selection, Option<RowId>)>,
+    /// The selections that rows read, each with what the rows have seen of it.
+    pub selections: Vec<(Choice, Seen)>,
+    /// The selection of a list in which the user chooses rows.
+    pub chosen: Option<Chosen>,
     /// Queued by the values that the list reads.
     pub me: Follower,
     /// The shown rows of a virtual list.

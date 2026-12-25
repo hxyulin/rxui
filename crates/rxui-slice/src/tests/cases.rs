@@ -285,7 +285,7 @@ fn a_dashboard_needs_few_draws() {
             tab.set((i / 10) as usize % 4);
         }
         if i % 25 == 0 {
-            selection.select(Some(Row::id(&row)));
+            selection.select(&row);
             t.window.pointer_moved([600., 700. + i as f32 / 4.]);
             t.window.wheel([0., 100.]);
         }

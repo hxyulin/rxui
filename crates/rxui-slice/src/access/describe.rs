@@ -189,6 +189,11 @@ impl Window {
                 Checked::Mixed => Toggled::Mixed,
             });
         }
+        if self.choice_of(e).is_some_and(|c| c.is_many())
+            && self.tree.heads[e as usize].kind == Kind::List
+        {
+            node.set_multiselectable();
+        }
         if let Some(selected) = facts.selected {
             node.set_selected(selected);
         }

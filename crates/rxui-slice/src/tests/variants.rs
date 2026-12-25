@@ -1,5 +1,5 @@
 use super::{Test, layout::Random};
-use crate::{ListValue, Row, RowUi, Selection, Ui, Value, View, scene::Paint};
+use crate::{ListValue, RowUi, Selection, Ui, Value, View, scene::Paint};
 
 enum Item {
     Group(String),
@@ -54,7 +54,7 @@ impl Panel {
                             _ => unreachable!("another variant"),
                         });
                         ui.button("+").on_click(|this, item, _| {
-                            this.selection.select(Some(Row::id(item)));
+                            this.selection.select(item);
                         });
                     });
             },
