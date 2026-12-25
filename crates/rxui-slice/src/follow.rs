@@ -51,24 +51,23 @@ const FIRST_WINDOW: usize = 2;
 // high IDs use the tagged form and require a membership check on the next run.
 const MULTIPLE: u32 = 1 << 31;
 #[derive(Clone, Copy)]
-enum Check {
-    Skip,
+enum Mode {
+    Off,
+    Fresh,
+    Again,
+    Single,
     Membership,
     Missing,
 }
 
 /// What is running now, for reads of values.
 struct Current {
-    active: Cell<bool>,
-    register: Cell<bool>,
-    /// The binding has not registered anywhere yet, so a duplicate can only be the last one.
-    fresh: Cell<bool>,
+    mode: Cell<Mode>,
     me: Cell<Follower>,
     /// The list of the running row, or nobody.
     list: Cell<Follower>,
     read_selection: Cell<bool>,
     signature: Cell<u32>,
-    check: Cell<Check>,
     level: Cell<u32>,
     /// A view is built.
     #[cfg(debug_assertions)]
@@ -77,9 +76,9 @@ struct Current {
 
 thread_local! {
     static CURRENT: Current = const { Current {
-        active: Cell::new(false), register: Cell::new(false), fresh: Cell::new(false),
+        mode: Cell::new(Mode::Off),
         me: Cell::new(Follower::NOBODY), list: Cell::new(Follower::NOBODY),
-        read_selection: Cell::new(false), signature: Cell::new(0), check: Cell::new(Check::Skip), level: Cell::new(0),
+        read_selection: Cell::new(false), signature: Cell::new(0), level: Cell::new(0),
         #[cfg(debug_assertions)]
         builds: Cell::new(false),
     } };
@@ -173,45 +172,39 @@ pub(crate) fn run<R>(
     }
     #[cfg(debug_assertions)]
     let _builds = Builds(CURRENT.with(|c| c.builds.replace(matches!(track, Track::Build))));
-    struct Restore([bool; 4], Follower, Follower, u32, u32, Check);
+    struct Restore(Mode, bool, Follower, Follower, u32, u32);
     impl Drop for Restore {
         fn drop(&mut self) {
             CURRENT.with(|c| {
-                c.active.set(self.0[0]);
-                c.register.set(self.0[1]);
-                c.fresh.set(self.0[2]);
-                c.read_selection.set(self.0[3]);
-                c.check.set(self.5);
-                c.me.set(self.1);
-                c.list.set(self.2);
-                c.signature.set(self.3);
-                c.level.set(self.4);
+                c.mode.set(self.0);
+                c.read_selection.set(self.1);
+                c.me.set(self.2);
+                c.list.set(self.3);
+                c.signature.set(self.4);
+                c.level.set(self.5);
             });
         }
     }
+    let mode = match track {
+        Track::Off | Track::Build => Mode::Off,
+        Track::Fresh => Mode::Fresh,
+        Track::Again => Mode::Again,
+        Track::Signature(old) if old & MULTIPLE != 0 => Mode::Membership,
+        Track::Signature(_) => Mode::Single,
+    };
     let restore = CURRENT.with(|c| {
         Restore(
-            [
-                c.active
-                    .replace(!matches!(track, Track::Off | Track::Build)),
-                c.register
-                    .replace(matches!(track, Track::Fresh | Track::Again)),
-                c.fresh.replace(matches!(track, Track::Fresh)),
-                c.read_selection.replace(false),
-            ],
+            c.mode.replace(mode),
+            c.read_selection.replace(false),
             c.me.replace(me),
             c.list.replace(list),
             c.signature.replace(0),
             c.level.replace(0),
-            c.check.replace(match track {
-                Track::Signature(old) if old & MULTIPLE != 0 => Check::Membership,
-                _ => Check::Skip,
-            }),
         )
     });
     let result = f();
     let reads = CURRENT.with(|c| Reads {
-        signature: if matches!(c.check.get(), Check::Missing) {
+        signature: if matches!(mode, Mode::Membership) && matches!(c.mode.get(), Mode::Missing) {
             0
         } else {
             match c.signature.get() {
@@ -227,7 +220,7 @@ pub(crate) fn run<R>(
 }
 /// Whether a binding or a part runs now.
 pub(crate) fn is_running() -> bool {
-    CURRENT.with(|c| c.active.get())
+    CURRENT.with(|c| !matches!(c.mode.get(), Mode::Off))
 }
 
 /// Something with followers.
@@ -277,7 +270,7 @@ impl Follow {
     /// Notes a read by something that does not follow it, unless that is a listener.
     #[cfg(debug_assertions)]
     pub fn read_loosely(&self) {
-        if CURRENT.with(|c| c.active.get() || c.builds.get()) {
+        if CURRENT.with(|c| !matches!(c.mode.get(), Mode::Off) || c.builds.get()) {
             self.is_loose.set(true);
         }
     }
@@ -304,13 +297,13 @@ impl Follow {
             self.is_loose.set(true);
         }
         CURRENT.with(|c| {
-            c.active.get() && {
+            !matches!(c.mode.get(), Mode::Off) && {
                 self.note(c);
-                if c.register.get() {
-                    self.add(c.me.get(), c.fresh.get())
+                if matches!(c.mode.get(), Mode::Fresh | Mode::Again) {
+                    self.add(c.me.get(), matches!(c.mode.get(), Mode::Fresh))
                 } else {
-                    if matches!(c.check.get(), Check::Membership) && !self.has(c.me.get()) {
-                        c.check.set(Check::Missing);
+                    if matches!(c.mode.get(), Mode::Membership) && !self.has(c.me.get()) {
+                        c.mode.set(Mode::Missing);
                     }
                     false
                 }
@@ -320,15 +313,18 @@ impl Follow {
     /// Notes that the running row reads a selection. Only its list follows then.
     pub fn read_selection(&self) -> SelectionRead {
         let list = CURRENT.with(|c| {
-            if !c.active.get() || c.list.get() == Follower::NOBODY {
+            if matches!(c.mode.get(), Mode::Off) || c.list.get() == Follower::NOBODY {
                 return None;
             }
             c.read_selection.set(true);
             self.note(c);
-            if matches!(c.check.get(), Check::Membership) && !self.has(c.list.get()) {
-                c.check.set(Check::Missing);
+            if matches!(c.mode.get(), Mode::Membership) && !self.has(c.list.get()) {
+                c.mode.set(Mode::Missing);
             }
-            Some((c.list.get(), c.register.get()))
+            Some((
+                c.list.get(),
+                matches!(c.mode.get(), Mode::Fresh | Mode::Again),
+            ))
         });
         match list {
             Some((list, true)) => {
