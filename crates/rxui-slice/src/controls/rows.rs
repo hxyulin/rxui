@@ -89,12 +89,6 @@ impl RowSelection {
             Self::Many(many) => many.select(row),
         }
     }
-    pub(super) fn is_selected<T>(&self, row: &Row<T>) -> bool {
-        match self {
-            Self::One(one) => one.is_selected(row),
-            Self::Many(many) => many.is_selected(row),
-        }
-    }
     pub(super) fn apply<'u, 'a, V: 'static>(
         &self,
         list: Element<'u, Ui<'a, V>, kinds::List>,
