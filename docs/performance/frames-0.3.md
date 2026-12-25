@@ -73,10 +73,10 @@ Milliseconds from the start of `main` to the end of the first frame:
 
 | | Before | After |
 | --- | ---: | ---: |
-| macOS, dashboard with three weights, no window, installed fonts | 38–43 | 2.7–3.4 |
-| The same with one font file | 2.3 | 2.3–3.5 |
+| macOS, dashboard with three weights, no window, installed fonts | 40 | 3.1 |
+| The same with one font file (equal instructions) | 2.3 | 2.6 |
 | Linux, small window, CPU | 30 | 21 |
-| Linux, small window, wgpu | 62 | 53 |
+| Linux, small window, wgpu | 63 | 55 |
 | Linux, small window, CPU, font files not in memory | 163 | 37 |
 | Linux, small window, CPU, with Chinese text | 29 | 28 |
 | The same, font files not in memory | 172 | 165 |

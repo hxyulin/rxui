@@ -270,7 +270,7 @@ impl Fonts {
         shape(self.all())
     }
     /// Whether the installed fonts were read.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub fn has_all(&self) -> bool {
         self.all.is_some()
     }
