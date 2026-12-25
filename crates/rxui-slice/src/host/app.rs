@@ -92,8 +92,8 @@ impl App {
         self.icon = Some(icon);
         self
     }
-    /// Adds a TrueType or OpenType font. The first call turns the search for installed fonts off,
-    /// which saves time and memory. [`Self::system_fonts`] turns it on again.
+    /// Adds a TrueType or OpenType font. The first call turns the installed fonts off, and then a
+    /// character that the font lacks shows a box. [`Self::system_fonts`] turns them on again.
     pub fn font(mut self, data: impl Into<Cow<'static, [u8]>>) -> Self {
         self.fonts.push(Font::Data(data.into()));
         self
@@ -133,6 +133,10 @@ impl App {
         self
     }
     /// Whether text can use the installed fonts. Without [`Self::font`], it does.
+    ///
+    /// This costs nothing until a text has a character or a style that the fonts so far lack. The
+    /// first such text reads all installed fonts, which takes some milliseconds, and up to 150 if
+    /// the system has not read the files since its start.
     pub fn system_fonts(mut self, are_used: bool) -> Self {
         self.has_system_fonts = Some(are_used);
         self

@@ -151,8 +151,13 @@ pub fn clock(number: i32) -> f64 {
     time[0] as f64 * 1e6 + time[1] as f64 / 1e3
 }
 
-/// An engine with [`font`].
+/// An engine with [`font`], or with the installed fonts if `RXUI_SLICE_FONT` is `system`.
 pub fn engine() -> Engine {
+    if std::env::var("RXUI_SLICE_FONT").is_ok_and(|font| font == "system") {
+        let mut engine = Engine::new();
+        engine.load_system_fonts();
+        return engine;
+    }
     let (font, family) = font();
     let mut engine = Engine::new();
     engine.load_font_file(font).unwrap();

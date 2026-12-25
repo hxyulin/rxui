@@ -1,7 +1,9 @@
 //! A backend on wgpu, which runs everywhere and is the reference for pixels.
 //!
 //! wgpu cannot write a buffer that the GPU still reads. So the instances are in one buffer in
-//! GPU memory, and each change goes there through the upload buffers of wgpu.
+//! GPU memory, and each change goes there through an upload buffer, see `uploads`.
+mod uploads;
+
 use crate::{
     scene::{
         Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
@@ -19,6 +21,7 @@ use std::{
     },
     task::{Context, Poll, Waker},
 };
+use uploads::Uploads;
 
 /// Frames that the GPU can have at the same time.
 const FRAMES: u32 = 3;
@@ -83,7 +86,8 @@ const VIDEO_DRAW: u64 = size_of::<VideoDraw>() as u64;
 struct Pipelines {
     format: wgpu::TextureFormat,
     instances: wgpu::RenderPipeline,
-    video: wgpu::RenderPipeline,
+    /// Only a frame with a video creates it, because it can need as long as the other one.
+    video: Option<wgpu::RenderPipeline>,
 }
 #[derive(Debug)]
 struct Video {
@@ -113,6 +117,25 @@ struct Reports {
 const TABLE_WIDTH: u32 = 512;
 /// Bytes of a texel with four floats.
 const TEXEL: u32 = 16;
+/// Writes the buffers of a frame.
+struct Writer<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    uploads: &'a mut Uploads,
+    encoder: &'a mut wgpu::CommandEncoder,
+}
+impl Writer<'_> {
+    fn write(&mut self, buffer: &wgpu::Buffer, at: u64, bytes: &[u8]) {
+        let Self {
+            device,
+            queue,
+            uploads,
+            encoder,
+        } = self;
+        uploads.write(device, queue, encoder, buffer, at, bytes);
+    }
+}
+
 /// The spaces or the colors of a scene.
 #[derive(Debug)]
 enum Table {
@@ -144,9 +167,9 @@ impl Table {
         }
     }
     /// Writes bytes at an offset. Both are whole texels.
-    fn write(&self, queue: &wgpu::Queue, mut at: u64, mut bytes: &[u8]) {
+    fn write(&self, writer: &mut Writer<'_>, mut at: u64, mut bytes: &[u8]) {
         let texture = match self {
-            Self::Buffer(buffer) => return queue.write_buffer(buffer, at, bytes),
+            Self::Buffer(buffer) => return writer.write(buffer, at, bytes),
             Self::Texture(texture, _) => texture,
         };
         let row = u64::from(TABLE_WIDTH * TEXEL);
@@ -155,7 +178,7 @@ impl Table {
             let (now, rest) = bytes.split_at(in_row);
             let x = (at % row) as u32 / TEXEL;
             let rect = [x, (at / row) as u32, in_row as u32 / TEXEL, 1];
-            write_texture(queue, texture, rect, now);
+            write_texture(writer.queue, texture, rect, now);
             (at, bytes) = (at + in_row as u64, rest);
         }
     }
@@ -276,6 +299,7 @@ pub struct WebGpu {
     lent: Arc<AtomicU32>,
     /// Set if the device belongs to a program with callbacks of its own.
     scopes: Option<Scopes>,
+    uploads: Uploads,
 }
 
 /// Collects the errors of our own calls, for a device whose callbacks belong to a program.
@@ -458,17 +482,19 @@ impl WebGpu {
             videos: FxHashMap::default(),
             lent: Arc::default(),
             scopes: None,
+            uploads: Uploads::default(),
             device: device.clone(),
             queue: queue.clone(),
         }
     }
-    /// Creates the pipelines for a format, which the first frame would do otherwise.
+    /// Creates the pipeline for a format, which the first frame would do otherwise. The first
+    /// frame with a video creates another one.
     ///
     /// # Errors
     ///
     /// Fails if the format cannot be a target.
     pub fn prepare(&mut self, format: wgpu::TextureFormat) -> Result<(), WebGpuError> {
-        self.pipelines(format).map(drop)
+        self.pipelines(format, false).map(drop)
     }
     /// Waits for all frames. Tests and measurements need it, a window does not.
     pub fn wait(&mut self) {
@@ -485,8 +511,13 @@ impl WebGpu {
             _ => error.take().map_or(Ok(()), Err),
         }
     }
-    fn pipelines(&mut self, format: wgpu::TextureFormat) -> Result<usize, WebGpuError> {
-        if let Some(index) = self.pipelines.iter().position(|p| p.format == format) {
+    fn pipelines(
+        &mut self,
+        format: wgpu::TextureFormat,
+        has_video: bool,
+    ) -> Result<usize, WebGpuError> {
+        let known = self.pipelines.iter().position(|p| p.format == format);
+        if let Some(index) = known.filter(|i| !has_video || self.pipelines[*i].video.is_some()) {
             return Ok(index);
         }
         if !matches!(
@@ -530,25 +561,30 @@ impl WebGpu {
                     cache: None,
                 })
         };
-        let instances = create(
-            "instance_vertex",
-            "instance_fragment",
-            INSTANCE,
-            &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x2,
-                3 => Float32, 4 => Uint32],
-        );
-        let video = create(
-            "video_vertex",
-            "video_fragment",
-            VIDEO_DRAW,
-            &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Uint32],
-        );
-        self.pipelines.push(Pipelines {
-            format,
-            instances,
-            video,
+        let index = known.unwrap_or_else(|| {
+            let instances = create(
+                "instance_vertex",
+                "instance_fragment",
+                INSTANCE,
+                &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x2,
+                    3 => Float32, 4 => Uint32],
+            );
+            self.pipelines.push(Pipelines {
+                format,
+                instances,
+                video: None,
+            });
+            self.pipelines.len() - 1
         });
-        Ok(self.pipelines.len() - 1)
+        if has_video {
+            self.pipelines[index].video = Some(create(
+                "video_vertex",
+                "video_fragment",
+                VIDEO_DRAW,
+                &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Uint32],
+            ));
+        }
+        Ok(index)
     }
 
     fn try_draw(
@@ -580,20 +616,36 @@ impl WebGpu {
         let format = texture.format().add_srgb_suffix();
         #[cfg(not(target_arch = "wasm32"))]
         let format = texture.format();
-        let pipelines = self.pipelines(format)?;
+        let has_video = (frame.draws.iter()).any(|draw| matches!(draw, Draw::Video { .. }));
+        let pipelines = self.pipelines(format, has_video)?;
         let mut counts = Counts::default();
-        self.write_instances(scene, frame, &mut counts);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut uploads = std::mem::take(&mut self.uploads);
+        let writer = &mut Writer {
+            device: &self.device,
+            queue: &self.queue,
+            uploads: &mut uploads,
+            encoder: &mut encoder,
+        };
+        self.write_instances(scene, frame, writer, &mut counts);
         if self.has_table_textures {
             self.write_numbers(scene, frame);
         }
-        self.write_tables(scene, frame, &mut counts);
-        self.write_video_draws(scene, frame, &mut counts);
-        self.encode(scene, frame, target, pipelines, &mut counts);
+        self.write_tables(scene, frame, writer, &mut counts);
+        self.write_video_draws(scene, frame, writer, &mut counts);
+        self.uploads = uploads;
+        self.encode(scene, frame, target, pipelines, encoder, &mut counts);
         self.check()?;
         scene.valid = true;
         Ok(counts)
     }
-    fn write_instances(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
+    fn write_instances(
+        &self,
+        scene: &mut WebGpuScene,
+        frame: &Frame<'_>,
+        writer: &mut Writer<'_>,
+        counts: &mut Counts,
+    ) {
         let needed = u64::from(frame.instances) * INSTANCE;
         let size = scene.instances.as_ref().map_or(0, wgpu::Buffer::size);
         if scene.instances.is_none() || size < needed {
@@ -617,11 +669,10 @@ impl WebGpu {
         let buffer = scene.instances.as_ref().expect("created above");
         // Neighboring writes become one, because each costs wgpu a copy command.
         let mut joined: Option<(u32, Range<u32>)> = None;
-        let write = |(at, data): (u32, Range<u32>)| {
+        let mut write = |(at, data): (u32, Range<u32>)| {
             let data = &frame.data[data.start as usize..data.end as usize];
             let at = u64::from(at) * INSTANCE;
-            self.queue
-                .write_buffer(buffer, at, bytemuck::cast_slice(data));
+            writer.write(buffer, at, bytemuck::cast_slice(data));
         };
         for next in frame.writes {
             let count = next.data.end - next.data.start;
@@ -686,19 +737,25 @@ impl WebGpu {
         *group = None;
         true
     }
-    fn write_tables(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
+    fn write_tables(
+        &self,
+        scene: &mut WebGpuScene,
+        frame: &Frame<'_>,
+        writer: &mut Writer<'_>,
+        counts: &mut Counts,
+    ) {
         if let Some(colors) = frame.colors {
             let bytes: &[u8] = bytemuck::cast_slice(colors);
             self.make_room(&mut scene.colors, &mut scene.tables, bytes.len() as u64);
             let table = scene.colors.as_ref().expect("created above");
-            table.write(&self.queue, 0, bytes);
+            table.write(writer, 0, bytes);
             counts.bytes += bytes.len() as u64;
         }
         if !frame.changed_spaces.is_empty() {
             let mut write = |spaces: Range<u32>, table: &Table| {
                 let bytes = &frame.spaces[spaces.start as usize..spaces.end as usize];
                 let at = u64::from(spaces.start) * SPACE;
-                table.write(&self.queue, at, bytemuck::cast_slice(bytes));
+                table.write(writer, at, bytemuck::cast_slice(bytes));
                 counts.bytes += size_of_val(bytes) as u64;
             };
             let size = size_of_val(frame.spaces) as u64;
@@ -736,7 +793,7 @@ impl WebGpu {
                 let size = bytes.len() as u64;
                 create_buffer(&self.device, size, wgpu::BufferUsages::UNIFORM)
             });
-            self.queue.write_buffer(buffer, 0, bytes);
+            writer.write(buffer, 0, bytes);
             scene.last_uniforms = Some(uniforms);
             counts.bytes += bytes.len() as u64;
         }
@@ -797,7 +854,13 @@ impl WebGpu {
         }
         Ok(())
     }
-    fn write_video_draws(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
+    fn write_video_draws(
+        &self,
+        scene: &mut WebGpuScene,
+        frame: &Frame<'_>,
+        writer: &mut Writer<'_>,
+        counts: &mut Counts,
+    ) {
         scene.video_draws.clear();
         for draw in frame.draws {
             if let Draw::Video { video, rect, space } = draw
@@ -821,7 +884,7 @@ impl WebGpu {
             scene.video_buffer = Some(create_buffer(&self.device, size, usage));
         }
         let buffer = scene.video_buffer.as_ref().expect("created above");
-        self.queue.write_buffer(buffer, 0, bytes);
+        writer.write(buffer, 0, bytes);
         counts.bytes += size;
         scene.written_video_draws.clone_from(&scene.video_draws);
     }
@@ -831,6 +894,7 @@ impl WebGpu {
         frame: &Frame<'_>,
         target: &wgpu::TextureView,
         pipelines: usize,
+        mut encoder: wgpu::CommandEncoder,
         counts: &mut Counts,
     ) {
         if self.glyph_group.is_none() {
@@ -838,7 +902,6 @@ impl WebGpu {
             self.glyph_group = Some(bind_textures(&self.device, &self.layouts[1], textures));
         }
         let pipelines = &self.pipelines[pipelines];
-        let mut encoder = self.device.create_command_encoder(&Default::default());
         if let (Some(numbers), Some(instances)) = (&mut scene.numbers, &scene.instances) {
             numbers.update(&mut encoder, instances);
         }
@@ -878,13 +941,15 @@ impl WebGpu {
                         pass.draw(0..4, range.clone());
                     }
                     Draw::Video { video, .. } => {
-                        let (Some(video), Some(draws)) =
-                            (self.videos.get(video), &scene.video_buffer)
-                        else {
+                        let (Some(video), Some(draws), Some(pipeline)) = (
+                            self.videos.get(video),
+                            &scene.video_buffer,
+                            &pipelines.video,
+                        ) else {
                             continue;
                         };
                         if bound != Some(true) {
-                            pass.set_pipeline(&pipelines.video);
+                            pass.set_pipeline(pipeline);
                             pass.set_vertex_buffer(0, draws.slice(..));
                             bound = Some(true);
                         }
@@ -896,7 +961,7 @@ impl WebGpu {
                 counts.draws += 1;
             }
         }
-        self.queue.submit([encoder.finish()]);
+        self.uploads.submit(&self.queue, encoder);
         scene.running.fetch_add(1, Ordering::Relaxed);
         let running = scene.running.clone();
         let keeps: Vec<Keep> = (frame.draws.iter())

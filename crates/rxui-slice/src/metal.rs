@@ -125,7 +125,8 @@ struct VideoDraw {
 struct Pipelines {
     format: MTLPixelFormat,
     instances: Pipeline,
-    video: Pipeline,
+    /// Only a frame with a video creates it, because it can need as long as the other one.
+    video: Option<Pipeline>,
 }
 
 /// The buffers of one frame.
@@ -247,13 +248,14 @@ impl Metal {
     pub fn device(&self) -> &Retained<Device> {
         &self.device
     }
-    /// Creates the pipelines for a format, which the first frame would do otherwise.
+    /// Creates the pipeline for a format, which the first frame would do otherwise. The first
+    /// frame with a video creates another one.
     ///
     /// # Errors
     ///
-    /// Fails if the format cannot be a target or if Metal cannot create the pipelines.
+    /// Fails if the format cannot be a target or if Metal cannot create the pipeline.
     pub fn prepare(&mut self, format: MTLPixelFormat) -> Result<(), MetalError> {
-        self.pipelines(format).map(drop)
+        self.pipelines(format, false)
     }
     /// GPU time of all frames that are known to have ended, in seconds.
     pub fn gpu_seconds(&mut self) -> f64 {
@@ -347,7 +349,17 @@ impl Metal {
         }
         self.collect();
     }
-    fn pipelines(&mut self, format: MTLPixelFormat) -> Result<&Pipelines, MetalError> {
+    fn pipelines(&mut self, format: MTLPixelFormat, has_video: bool) -> Result<(), MetalError> {
+        let create = |vertex, fragment, buffers| {
+            pipeline(
+                &self.device,
+                &self.library,
+                format,
+                vertex,
+                fragment,
+                buffers,
+            )
+        };
         let index = match self.pipelines.iter().position(|p| p.format == format) {
             Some(index) => index,
             None => {
@@ -356,26 +368,20 @@ impl Metal {
                 {
                     return Err(MetalError::InvalidTarget);
                 }
-                let create = |vertex, fragment, buffers| {
-                    pipeline(
-                        &self.device,
-                        &self.library,
-                        format,
-                        vertex,
-                        fragment,
-                        buffers,
-                    )
-                };
                 let pipelines = Pipelines {
                     format,
                     instances: create("instance_vertex", "instance_fragment", 4)?,
-                    video: create("video_vertex", "video_fragment", 3)?,
+                    video: None,
                 };
                 self.pipelines.push(pipelines);
                 self.pipelines.len() - 1
             }
         };
-        Ok(&self.pipelines[index])
+        let video = &mut self.pipelines[index].video;
+        if has_video && video.is_none() {
+            *video = Some(create("video_vertex", "video_fragment", 3)?);
+        }
+        Ok(())
     }
 
     fn try_draw(
@@ -400,7 +406,8 @@ impl Metal {
                 ..MetalScene::default()
             };
         }
-        self.pipelines(target.texture.pixelFormat())?;
+        let has_video = (frame.draws.iter()).any(|draw| matches!(draw, Draw::Video { .. }));
+        self.pipelines(target.texture.pixelFormat(), has_video)?;
         let next = scene.next();
         if scene.slots[next].frame > self.finished {
             // The caller did not ask `ready`.
@@ -661,11 +668,13 @@ impl Metal {
                     }
                 }
                 Draw::Video { video, rect, space } => {
-                    let Some(video) = self.videos.get_mut(video) else {
+                    let (Some(video), Some(pipeline)) =
+                        (self.videos.get_mut(video), &pipelines.video)
+                    else {
                         continue;
                     };
                     if bound != Some(true) {
-                        encoder.setRenderPipelineState(&pipelines.video);
+                        encoder.setRenderPipelineState(pipeline);
                         bound = Some(true);
                     }
                     let uniforms = VideoDraw {

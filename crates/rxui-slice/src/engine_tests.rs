@@ -57,8 +57,7 @@ fn the_table_gives_the_glyphs_of_the_shaper() {
                 images,
                 ..
             } = &mut engine;
-            let family = cosmic::Family::Name("Source Sans 3");
-            let size = shaped.lay_out(fonts, family, text, &style, None, images, Some(&mut pen));
+            let size = shaped.lay_out(fonts, text, &style, None, images, Some(&mut pen));
             assert_eq!(table, (size, out), "{text:?}");
         }
     }
@@ -491,6 +490,179 @@ fn the_fonts_of_the_system_are_found_and_use_tables() {
     }
     let wide = engine.measure("WWWW", &style(14.), Fit::Line)[0];
     assert!(wide > engine.measure("iiii", &style(14.), Fit::Line)[0]);
+}
+/// An engine with a font of the application and the installed ones.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn with_system(font: Option<&'static [u8]>) -> Engine {
+    let mut engine = Engine::new();
+    engine.load_system_fonts();
+    if let Some(font) = font {
+        engine.load_font(font).unwrap();
+        engine.set_family("Source Sans 3");
+    }
+    engine
+}
+/// The fonts and glyphs of a text, from the engine and from cosmic-text with all fonts.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn assert_as_with_all_fonts(engine: &mut Engine, text: &str, style: &TextStyle) {
+    let glyphs = |line: cosmic::ShapeLine| -> Vec<_> {
+        let words = line.spans.into_iter().flat_map(|span| span.words);
+        let glyphs = words.flat_map(|word| word.glyphs);
+        glyphs
+            .map(|g| (g.font_id, g.glyph_id, g.x_advance))
+            .collect()
+    };
+    let faces = [engine.fonts.face(style)];
+    let attrs = cosmic::AttrsList::new(&engine.fonts.attrs(style));
+    let own = glyphs(engine.fonts.shape(text, &attrs, &faces));
+    let all = engine.fonts.set(fonts::Set::All);
+    let shaping = cosmic::Shaping::Advanced;
+    let expected = glyphs(cosmic::ShapeLine::new(all, text, &attrs, shaping, 8));
+    assert_eq!(own, expected, "{text} {style:?}");
+    assert!(!own.is_empty());
+}
+#[test]
+#[cfg(target_os = "macos")]
+fn usual_text_does_not_read_all_fonts() {
+    let mut engine = with_system(None);
+    for family in [FontFamily::SANS_SERIF, FontFamily::MONOSPACE] {
+        for (weight, italic) in [(400, false), (700, false), (400, true)] {
+            let style = TextStyle {
+                family,
+                weight,
+                italic,
+                ..style(13.)
+            };
+            assert!(
+                !glyphs(&mut engine, "Hello, 12 \u{b0}C\n", &style, Fit::Line)
+                    .1
+                    .is_empty()
+            );
+        }
+    }
+    let words = rich(&[("one ", false), ("two", true)]);
+    rich_glyphs(&mut engine, &words, style(14.), Fit::Line);
+    engine.font_family(FontFamily::own(0), ["Avenir Next"]);
+    let named = TextStyle {
+        family: FontFamily::own(0),
+        ..style(13.)
+    };
+    let wide = engine.measure("Hello", &named, Fit::Line);
+    assert_ne!(wide, engine.measure("Hello", &style(13.), Fit::Line));
+    assert!(!engine.fonts.has_all());
+
+    let mut own = with_system(Some(SOURCE_SANS));
+    own.measure("Hello, 12 \u{b0}C", &style(13.), Fit::Line);
+    assert!(!own.fonts.has_all());
+}
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn text_looks_as_if_all_fonts_had_been_there() {
+    let texts = [
+        "Hello, 12 V",
+        "\u{6f22}\u{5b57}",
+        "a \u{6f22} b",
+        "\u{1f600} ok",
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{627}\u{644}\u{633} abc",
+        "\u{2713} \u{2192} \u{fe0f}",
+        "\u{e000}",
+        "a\tb",
+    ];
+    let names = match cfg!(target_os = "macos") {
+        // The file of the last one has a name in Japanese.
+        true => ["Avenir Next", "Menlo", "Hiragino Sans"],
+        false => ["DejaVu Serif", "Liberation Mono", "Nimbus Sans"],
+    };
+    for font in [None, Some(SOURCE_SANS)] {
+        for (family, italic) in [(0, false), (0, true), (1, false), (2, false), (3, true)] {
+            let mut engine = with_system(font);
+            if engine.fonts.is_empty() {
+                eprintln!("skipped, because no font is installed");
+                return;
+            }
+            for (at, name) in names.iter().enumerate() {
+                engine.font_family(FontFamily::own(at as u16), [*name]);
+            }
+            let family = match family {
+                0 => FontFamily::SANS_SERIF,
+                n => FontFamily::own(n - 1),
+            };
+            for (text, weight) in texts.iter().flat_map(|t| [400, 600, 700].map(|w| (t, w))) {
+                let style = TextStyle {
+                    family,
+                    weight,
+                    italic,
+                    ..style(13.)
+                };
+                assert_as_with_all_fonts(&mut engine, text, &style);
+            }
+        }
+    }
+}
+#[test]
+#[cfg(target_os = "macos")]
+fn a_missing_character_changes_no_other_text() {
+    let mut engine = with_system(Some(SOURCE_SANS));
+    let latin = "Hello, 12 V";
+    let before = glyphs(&mut engine, latin, &style(13.), Fit::Line);
+    let version = engine.fonts();
+    for text in ["\u{6f22}\u{5b57}", "\u{1f600}"] {
+        let (size, shown) = glyphs(&mut engine, text, &style(13.), Fit::Line);
+        assert!(engine.fonts.has_all());
+        assert!(size[0] > 10. && !shown.is_empty(), "{text}");
+        assert_eq!(glyphs(&mut engine, text, &style(13.), Fit::Line).1, shown);
+    }
+    assert_eq!(engine.fonts(), version, "nothing has to be measured again");
+    assert_eq!(glyphs(&mut engine, latin, &style(13.), Fit::Line), before);
+
+    // Families that come after all fonts were read, from the system and from the application.
+    let brand = FontFamily::own(0);
+    engine.font_family(brand, ["Helvetica Neue"]);
+    let named = TextStyle {
+        family: brand,
+        ..style(13.)
+    };
+    assert_ne!(glyphs(&mut engine, latin, &named, Fit::Line).0, before.0);
+    assert_as_with_all_fonts(&mut engine, latin, &named);
+    engine.load_font(COLOR).unwrap();
+    engine.load_font(ARABIC).unwrap();
+    engine.font_family(brand, ["Noto Sans Arabic"]);
+    for text in [latin, "\u{627}\u{644}\u{633}", "\u{1f600}"] {
+        assert_as_with_all_fonts(&mut engine, text, &named);
+        assert_as_with_all_fonts(&mut engine, text, &style(13.));
+    }
+    assert_eq!(glyphs(&mut engine, latin, &style(13.), Fit::Line), before);
+}
+#[test]
+#[cfg(target_os = "macos")]
+fn a_window_stays_as_it_is_when_another_one_needs_all_fonts() {
+    struct Label(crate::Value<String>);
+    impl crate::View for Label {
+        fn build(&self, ui: &mut crate::Ui<'_, Self>) {
+            ui.label(&self.0);
+        }
+    }
+    let mut engine = with_system(None);
+    let open = |text: &str| {
+        let value = crate::Value::new(text.to_owned());
+        let view = crate::Entity::new(Label(value.clone()));
+        (crate::Window::new(&view, [200., 100.], 1.), value, view)
+    };
+    let (mut one, ..) = open("hello");
+    let (mut two, value, _view) = open("hello");
+    for window in [&mut one, &mut two] {
+        window.frame(&mut engine);
+        assert!(window.scene().instances >= 5);
+    }
+    assert!(!engine.fonts.has_all());
+    value.set("\u{6f22}\u{5b57}".to_owned());
+    two.frame(&mut engine);
+    assert!(engine.fonts.has_all());
+    two.scene();
+    assert!(!one.needs_frame() && !two.needs_frame());
+    one.frame(&mut engine);
+    assert!(one.scene().writes.is_empty());
 }
 #[test]
 fn a_font_that_comes_later_counts_for_all_engines() {
