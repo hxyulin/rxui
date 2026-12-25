@@ -386,3 +386,27 @@ fn rows_get_new_fixed_text_next_to_a_binding() {
         );
     }
 }
+
+/// Areas inside of each other, whose content waits for the size of the area.
+#[test]
+fn many_nested_areas_all_get_their_content() {
+    struct Nested;
+    fn level(n: u32, ui: &mut Ui<'_, Nested>) {
+        match n {
+            0 => _ = ui.label("inside"),
+            _ => _ = ui.sized(move |_, _, ui| level(n - 1, ui)),
+        }
+    }
+    impl View for Nested {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            level(23, ui);
+        }
+    }
+    logged();
+    let mut t = TestUi::new(Nested, [100., 100.]);
+    assert_eq!(t.texts(), ["inside"]);
+    t.resize([200., 80.]);
+    t.settle();
+    assert_eq!(t.texts(), ["inside"]);
+    assert_eq!(logged(), [""; 0]);
+}

@@ -428,8 +428,15 @@ fn a_size_that_depends_on_itself_ends() {
         #[cfg(feature = "accessibility")]
         reader: None,
     };
-    let frame = t.window.frame(&mut t.engine);
-    assert_eq!(super::logged().len(), 1, "{frame:?}");
+    // Each frame goes on for a while, and then it is one mistake and no more work.
+    let mut frames = 0;
+    while t.window.needs_frame() {
+        t.window.frame(&mut t.engine);
+        t.window.scene();
+        frames += 1;
+        assert!(frames < 10);
+    }
+    assert_eq!(super::logged().len(), 1);
 }
 
 #[test]

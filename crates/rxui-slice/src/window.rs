@@ -25,6 +25,7 @@ use crate::{
     view::{View, build},
     words::{Out, Words},
 };
+use rustc_hash::FxHashMap;
 use std::{
     fmt,
     ops::Range,
@@ -33,8 +34,12 @@ use std::{
     time::Duration,
 };
 
-/// How often content may change the size that it depends on.
+/// How often content may change a size that other content depends on, in one frame. The next frame
+/// goes on with the rest.
 const MOST_ROUNDS: u32 = 4;
+/// In how many frames one element may be in that rest, before its content counts as one that changes
+/// its own size without an end.
+const MOST_RESTS: u8 = 4;
 
 /// Work of one frame in the core. It is the same on each computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +77,8 @@ pub struct Window {
     counts: FrameCounts,
     pub(crate) out: Out,
     queue: Vec<Follower>,
+    /// How often an element was left for the next frame since the layout was complete.
+    rests: FxHashMap<u32, u8>,
     /// `build` of all views runs again.
     pub(crate) rebuilding: bool,
     /// An element that had the focus in another place, and the movable that brought it.
@@ -154,6 +161,7 @@ impl Window {
             counts: FrameCounts::default(),
             out: Out::default(),
             queue: Vec::new(),
+            rests: Default::default(),
             rebuilding: false,
             came_with_focus: None,
             pointer: Pointer::default(),
@@ -273,10 +281,11 @@ impl Window {
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
             if resized.is_empty() && !moved {
+                self.rests.clear();
                 break;
             }
             if round == MOST_ROUNDS {
-                log::warn!("content that depends on a size changes that size again and again");
+                self.leave_rest(resized);
                 break;
             }
             for e in resized {
@@ -312,6 +321,22 @@ impl Window {
         #[cfg(debug_assertions)]
         self.check();
         counts
+    }
+    /// Keeps what depends on a size for the next frame.
+    #[cold]
+    fn leave_rest(&mut self, mut resized: Vec<u32>) {
+        let mut is_endless = false;
+        resized.retain(|e| {
+            let count = self.rests.entry(*e).or_default();
+            *count += 1;
+            is_endless |= *count > MOST_RESTS;
+            *count <= MOST_RESTS
+        });
+        if is_endless {
+            log::warn!("content that depends on a size changes that size again and again");
+        }
+        // A list can wait there already.
+        self.tree.resized.append(&mut resized);
     }
     /// The result of the last [`Self::frame`]. Each frame has to reach the backend once.
     pub fn scene(&mut self) -> Frame<'_> {

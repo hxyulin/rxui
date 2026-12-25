@@ -202,7 +202,7 @@ through a `Value` or a `Derived`, because RXUI has to know who follows them.
 | `ui.when(\|this\| bool, \|this, ui\| ..)` | The content while the condition is true |
 | `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + PartialEq` |
 | `ui.switch_by(&value, \|item\| key, \|this, item, ui\| ..)` | The same, but new content only if the key changes |
-| `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has |
+| `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has. Many levels inside of each other can take more than one frame. If the content changes this space again and again, RXUI logs it and stops |
 | `ui.each(&list, \|ui\| ..)` | A row for each item. See [Lists](#lists) |
 | `ui.list(&list, row_height, \|ui\| ..)` | The same, but only the visible rows exist. It scrolls |
 | `ui.popup(..)`, `ui.dialog(..)` | See [Popups and dialogs](#popups-and-dialogs) |
