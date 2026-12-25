@@ -21,13 +21,17 @@ ui.each(&self.signals, |ui| {
 });
 ```
 
-The outer closure runs once, before there is any row. The inner ones are **bindings**: plain
-functions of the view and the row, which run for each row. They have the type `fn`, so a closure
-that captures a variable is a compiler error. This has three effects:
+The outer closure runs once, before there is any row. The inner ones are **bindings**: functions of
+the view and the row, which run for each row. They can capture values, such as a color. This has
+three effects:
 
-- A row needs no memory for closures.
-- A listener or binding always sees the current row, never a copy from an earlier time.
+- All rows share the functions, so a row needs no memory for closures.
+- A listener or binding gets the current row as an argument, never a copy from an earlier time.
+  What it captures is as old as the template. A part that records the template again replaces it.
 - The macro can write this code, because it names no types.
+
+An element of a row has the same listeners as any other element. They get the row before the event:
+`on_key(|this, row, event, cx| ...)`.
 
 If rows differ in structure, `ui.when(|this, row| ..., |ui| ...)` adds a template inside the row.
 For free Rust code, `ui.part(|this, row, ui| ...)` works in a row too.

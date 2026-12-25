@@ -252,6 +252,56 @@ fn parts_and_conditions_work_in_rows() {
     t.compare_with_new("set");
 }
 #[test]
+fn functions_of_rows_capture_and_hear_all_events() {
+    struct Palette(ListValue<u32>, Value<bool>, Value<String>);
+    impl View for Palette {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let lit = if this.1.get() { 2 } else { 1 };
+                let (color, unit) = (Paint::theme(lit), format!("u{lit}"));
+                ui.each(&this.0, |ui| {
+                    ui.row()
+                        .bind_background(move |_, n| if **n == 1 { color } else { Paint::NONE })
+                        .bind_width(move |_, _| 50. * lit as f32)
+                        .on_hover(move |this, n, inside, _| {
+                            this.2.update(|s| write!(s, "h{}{inside}", **n)).unwrap();
+                        })
+                        .on_pointer_down_capture(|this, n, e, cx| {
+                            this.2
+                                .update(|s| write!(s, "d{}@{}", **n, e.position[1]))
+                                .unwrap();
+                            cx.stop_propagation();
+                        })
+                        .on_wheel(|this, _, e, _| {
+                            this.2.update(|s| write!(s, "w{}", e.delta[1])).unwrap();
+                        })
+                        .show(|ui| {
+                            ui.text(move |_, n, out| write!(out, "{}{unit}", **n))
+                                .on_pointer_down(|this, _, _, _| this.2.set("never".into()));
+                        });
+                });
+            });
+        }
+    }
+    let (second, log) = (Value::new(false), Value::<String>::default());
+    let list = ListValue::new([0, 1]);
+    let mut t = Test::new(Palette(list.clone(), second.clone(), log.clone()));
+    let row = t.find("1u1");
+    second.set(true);
+    assert_eq!(t.text(), "0u2 1u2");
+    assert_eq!(t.find("1u2"), row, "the rows stay");
+    assert_eq!(t.screen.shown()[3].color, Paint::theme(2));
+    t.window.pointer_moved([90., 25.]);
+    t.window.pointer_moved([5., 25.]);
+    t.window.pointer_pressed(crate::PointerButton::Primary);
+    t.window.wheel([0., 3.]);
+    list.set(1, 7);
+    t.frame();
+    t.window.wheel([0., 4.]);
+    t.window.pointer_left();
+    assert_eq!(log.get(), "h1trued1@25w3w4h7false");
+}
+#[test]
 fn a_new_template_keeps_rows_of_the_same_structure() {
     struct Changing(ListValue<Signal>, Value<i32>);
     impl View for Changing {

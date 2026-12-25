@@ -1,6 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
-    each::{RowBind, RowClick, RowFns, RowPart, TextFn, TypedRows},
+    each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
     focus::KeyEvent,
@@ -49,8 +49,8 @@ impl<V> fmt::Debug for Ui<'_, V> {
         f.write_str("Ui")
     }
 }
-/// Records the row of a list once. All functions are of the type `fn`, so they always see the
-/// current row.
+/// Records the row of a list once. All functions get the current row as an argument. What they
+/// capture is shared by all rows.
 pub struct RowUi<'a, V: 'static, T: 'static> {
     rec: &'a mut Recorder,
     fns: &'a mut RowFns<V, T>,
@@ -82,12 +82,12 @@ impl<V, T> RowUi<'_, V, T> {
         self.fns.binds.push(bind);
         self.rec.last().binds.push((Bound::Row, site));
     }
-    fn listen_row(&mut self, listener: RowClick<V, T>) {
-        let n = count(self.fns.clicks.len());
-        self.fns.clicks.push(listener);
+    fn listen_row(&mut self, on: On, capture: bool, listener: RowCall<V, T>) {
+        let n = count(self.fns.listeners.len());
+        self.fns.listeners.push(listener);
         self.rec.last().listeners.push(Listener {
-            on: On::Click,
-            capture: false,
+            on,
+            capture,
             call: Call::Row(n),
         });
     }
@@ -464,29 +464,41 @@ impl<V: 'static, T: 'static> RowUi<'_, V, T> {
 
     /// A text that `f` writes for each row.
     #[track_caller]
-    pub fn text(&mut self, f: TextFn<V, T>) -> Element<'_, Self, kinds::Label> {
+    pub fn text(
+        &mut self,
+        f: impl Fn(&V, &Row<T>, &mut Out) -> fmt::Result + 'static,
+    ) -> Element<'_, Self, kinds::Label> {
         add(self.rec, Kind::Label);
-        self.bind_row(RowBind::Text(f), Site::here());
+        self.bind_row(RowBind::Text(Box::new(f)), Site::here());
         self.element()
     }
     /// Free code for each row. It runs again like [`Ui::part`], or when the row changes.
     #[track_caller]
-    pub fn part(&mut self, f: fn(&V, &Row<T>, &mut Ui<'_, V>)) -> Element<'_, Self, kinds::Group> {
-        self.group(RowPart::Part(f))
+    pub fn part(
+        &mut self,
+        f: impl Fn(&V, &Row<T>, &mut Ui<'_, V>) + 'static,
+    ) -> Element<'_, Self, kinds::Group> {
+        self.group(RowPart {
+            condition: None,
+            fill: Box::new(f),
+        })
     }
     /// Content for rows for which `condition` is true.
     #[track_caller]
     pub fn when(
         &mut self,
-        condition: fn(&V, &Row<T>) -> bool,
-        f: fn(&V, &Row<T>, &mut Ui<'_, V>),
+        condition: impl Fn(&V, &Row<T>) -> bool + 'static,
+        f: impl Fn(&V, &Row<T>, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
-        self.group(RowPart::When(condition, f))
+        self.group(RowPart {
+            condition: Some(Box::new(condition)),
+            fill: Box::new(f),
+        })
     }
     #[track_caller]
     fn group(&mut self, part: RowPart<V, T>) -> Element<'_, Self, kinds::Group> {
         let n = count(self.fns.parts.len());
-        self.fns.parts.push(part);
+        self.fns.parts.push(Rc::new(part));
         add(self.rec, Kind::Group).content = Some(Content::Row(n));
         self.element()
     }
@@ -755,6 +767,39 @@ macro_rules! listeners {
                 }))
             })*
         }
+        /// Listeners of a row. They get the current row.
+        impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
+            fn listen_click(
+                self,
+                capture: bool,
+                f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                let call: RowCall<V, T> = Box::new(move |view, row, _, cx| f(view, row, cx));
+                self.ui.listen_row(On::Click, capture, call);
+                self
+            }
+            /// The primary button was pressed and released on the element.
+            pub fn on_click(self, f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_click(false, f)
+            }
+            /// Like [`Self::on_click`], before the elements inside get the event.
+            pub fn on_click_capture(
+                self,
+                f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                self.listen_click(true, f)
+            }
+            $($(#[$doc])+
+            pub fn $name(
+                self,
+                f: impl Fn(&mut V, &Row<T>, &$event, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                self.ui.listen_row(On::$on, $capture, Box::new(move |view, row, event, cx| {
+                    f(view, row, event.$get(), cx);
+                }));
+                self
+            })*
+        }
     };
 }
 listeners! {
@@ -780,40 +825,37 @@ listeners! {
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
-/// Listeners and bindings of a row.
+/// Bindings of a row.
 impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
-    /// The primary button was pressed and released on the element.
-    pub fn on_click(self, f: fn(&mut V, &Row<T>, &mut Cx<'_, V>)) -> Self {
-        self.ui.listen_row(f);
-        self
-    }
     /// The width for each row.
     #[track_caller]
-    pub fn bind_width(self, f: fn(&V, &Row<T>) -> f32) -> Self {
+    pub fn bind_width(self, f: impl Fn(&V, &Row<T>) -> f32 + 'static) -> Self {
         self.ui
-            .bind_row(RowBind::Number(f, Setting::Width), Site::here());
+            .bind_row(RowBind::Number(Box::new(f), Setting::Width), Site::here());
         self
     }
     /// The height for each row.
     #[track_caller]
-    pub fn bind_height(self, f: fn(&V, &Row<T>) -> f32) -> Self {
+    pub fn bind_height(self, f: impl Fn(&V, &Row<T>) -> f32 + 'static) -> Self {
         self.ui
-            .bind_row(RowBind::Number(f, Setting::Height), Site::here());
+            .bind_row(RowBind::Number(Box::new(f), Setting::Height), Site::here());
         self
     }
     /// The fill color for each row.
     #[track_caller]
-    pub fn bind_background(mut self, f: fn(&V, &Row<T>) -> Paint) -> Self {
+    pub fn bind_background(mut self, f: impl Fn(&V, &Row<T>) -> Paint + 'static) -> Self {
         self.node().style.look.changes = 1;
-        self.ui
-            .bind_row(RowBind::Paint(f, Setting::Background), Site::here());
+        self.ui.bind_row(
+            RowBind::Paint(Box::new(f), Setting::Background),
+            Site::here(),
+        );
         self
     }
     /// The color of the text for each row.
     #[track_caller]
-    pub fn bind_color(self, f: fn(&V, &Row<T>) -> Paint) -> Self {
+    pub fn bind_color(self, f: impl Fn(&V, &Row<T>) -> Paint + 'static) -> Self {
         self.ui
-            .bind_row(RowBind::Paint(f, Setting::Color), Site::here());
+            .bind_row(RowBind::Paint(Box::new(f), Setting::Color), Site::here());
         self
     }
 }
