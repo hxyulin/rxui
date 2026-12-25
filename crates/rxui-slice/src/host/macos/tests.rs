@@ -1,15 +1,17 @@
 //! The layers of a window without a window: `CARenderer` draws them into a texture.
 #![allow(unsafe_code)]
 use super::{
-    Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter,
     stage::Stage,
-    surface::{Surface, Surfaces, srgb},
-    video::Follower,
+    surface::{Surface, srgb},
 };
 use crate::{
     Entity, FrameCounts, Ui, Value, View, Window,
     cpu::CpuError,
     engine::Engine,
+    host::{
+        Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter,
+        surfaces::Surfaces, video::Follower,
+    },
     metal::{Metal, OffscreenTexture},
     scene::{Paint, VideoId},
 };
@@ -27,7 +29,7 @@ use objc2_quartz_core::{
 };
 use std::{ptr::NonNull, rc::Rc, sync::Arc};
 
-const FONT: &[u8] = include_bytes!("../../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
+const FONT: &[u8] = include_bytes!("../../../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
 const SCALE: f32 = 2.;
 const SIZE: [u32; 2] = [640, 360];
 
@@ -226,7 +228,11 @@ impl Cpu {
     }
     /// Draws into a surface. Returns it if it has something new.
     fn draw(&mut self, size: [u32; 2]) -> Result<Option<Arc<Surface>>, GraphicsError> {
-        let at = self.surfaces.take(size).unwrap().expect("one is free");
+        let at = self
+            .surfaces
+            .take(size, Surface::bgra)
+            .unwrap()
+            .expect("one is free");
         let (renderer, canvas) = (&mut self.renderer, &mut self.canvas);
         let drawn: Option<FrameCounts> =
             (self.surfaces).draw(at, |target| renderer.draw(canvas, size, SCALE, target))?;
@@ -289,7 +295,8 @@ fn a_video_layer_looks_as_a_metal_frame() {
     // Two pixels of the screen for each one of the picture, and the size of the screen.
     for size in [SIZE, SIZE.map(|v| v / 2)] {
         let view = Entity::new(Hud::new());
-        let (stream, writer): (_, VideoWriter) = VideoStream::for_layers(VideoId(1), || ());
+        let (stream, writer): (_, VideoWriter) =
+            VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), || ());
         let mut cpu = Cpu::new(&view, Some(stream));
         writer.send(picture(size));
         cpu.show();
@@ -325,7 +332,7 @@ fn a_picture_and_a_value_can_change_alone() {
     let hud = Hud::new();
     let text = hud.text.clone();
     let view = Entity::new(hud);
-    let (stream, writer) = VideoStream::for_layers(VideoId(1), || ());
+    let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), || ());
     let mut cpu = Cpu::new(&view, Some(stream));
     let gray = |luma| {
         let mut picture = picture(SIZE);
@@ -360,7 +367,7 @@ fn a_picture_and_a_value_can_change_alone() {
 fn content_stays_at_the_top_left_while_the_window_changes() {
     for is_flipped in [false, true] {
         let view = Entity::new(Hud::new());
-        let (stream, writer) = VideoStream::for_layers(VideoId(1), || ());
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), || ());
         let mut cpu = Cpu::new(&view, Some(stream));
         writer.send(picture(SIZE));
         cpu.stage.root.setGeometryFlipped(is_flipped);
@@ -404,7 +411,7 @@ fn each_surface_shows_the_newest_frame() {
         // The window server can keep one or two frames.
         shown.truncate(1 + (index / 7 % 2) as usize);
         if index % 23 == 22 {
-            let at = cpu.surfaces.take(SIZE).unwrap().unwrap();
+            let at = cpu.surfaces.take(SIZE, Surface::bgra).unwrap().unwrap();
             let broken: Result<Option<()>, _> = cpu.surfaces.draw(at, |target| {
                 target.pixels.fill(77);
                 Err(CpuError::InvalidFrame.into())
@@ -435,14 +442,14 @@ fn a_window_without_a_free_surface_waits() {
     let mut surfaces = Surfaces::default();
     let mut shown = Vec::new();
     for _ in 0..3 {
-        let at = surfaces.take([64, 32]).unwrap().unwrap();
+        let at = surfaces.take([64, 32], Surface::bgra).unwrap().unwrap();
         shown.push(surfaces.share(at));
     }
-    assert_eq!(surfaces.take([64, 32]), Ok(None));
+    assert_eq!(surfaces.take([64, 32], Surface::bgra), Ok(None));
     shown.remove(1);
-    assert_eq!(surfaces.take([64, 32]), Ok(Some(1)));
+    assert_eq!(surfaces.take([64, 32], Surface::bgra), Ok(Some(1)));
     // Surfaces of another size do not count.
-    assert_eq!(surfaces.take([32, 32]), Ok(Some(0)));
+    assert_eq!(surfaces.take([32, 32], Surface::bgra), Ok(Some(0)));
     surfaces.free_unused();
-    assert_eq!(surfaces.take([32, 32]), Ok(Some(0)));
+    assert_eq!(surfaces.take([32, 32], Surface::bgra), Ok(Some(0)));
 }

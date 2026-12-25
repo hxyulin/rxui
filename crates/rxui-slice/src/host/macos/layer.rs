@@ -4,15 +4,19 @@
 //! second while all images are in use. The UI thread never does that. Another thread gets the next
 //! image in advance.
 //!
-//! For the CPU, the images are surfaces of the window, see `surface.rs` and `stage.rs`.
+//! For the CPU, the images are surfaces of the window, see `surfaces.rs`, `surface.rs` and `stage.rs`.
 #![allow(unsafe_code)]
 use super::{
-    GraphicsError, HostError, Target,
-    pacing::Refresh,
     stage::Stage,
-    surface::{NoSurface, Surface, Surfaces, srgb},
+    surface::{Surface, srgb},
 };
-use crate::metal::MetalTarget;
+use crate::{
+    host::{
+        GraphicsError, HostError, Refresh, Target,
+        surfaces::{NoSurface, Surfaces},
+    },
+    metal::MetalTarget,
+};
 use block2::RcBlock;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
@@ -411,7 +415,7 @@ impl Layer {
     pub fn take_image(&mut self, size: [u32; 2]) -> Result<Option<Image>, HostError> {
         match &mut self.content {
             Content::Metal(metal) => Ok(metal.supply().take(size).map(Image::Drawable)),
-            Content::Cpu { surfaces, .. } => match surfaces.take(size) {
+            Content::Cpu { surfaces, .. } => match surfaces.take(size, Surface::bgra) {
                 Ok(at) => Ok(at.map(Image::Surface)),
                 Err(NoSurface) => Err(HostError::NoSurface),
             },

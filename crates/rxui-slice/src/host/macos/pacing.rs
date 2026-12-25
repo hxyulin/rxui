@@ -7,6 +7,7 @@
 //! and whether one started too late. For surfaces, the system tells nothing. They cannot wait
 //! behind each other, because the newest one replaces those before it. A late start stays
 //! unknown, so frames of surfaces keep more time free from the beginning.
+use crate::host::Refresh;
 use std::collections::VecDeque;
 
 /// The longest wait for the display. One that is off never calls.
@@ -26,16 +27,6 @@ const DRAIN_PAUSE: f64 = 0.5;
 const LONGEST_PAUSE: f64 = 8.;
 /// Frames whose time on the screen is not known yet.
 const MOST_PENDING: usize = 16;
-
-/// One call of the display, on the clock of [`now`](super::now).
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct Refresh {
-    /// When the UI thread got the call.
-    pub call: f64,
-    /// Until when the system wants the frame.
-    pub target: f64,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Start {
