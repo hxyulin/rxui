@@ -699,12 +699,16 @@ impl Tree {
     pub fn first_child(&self, parent: u32) -> u32 {
         self.enter_groups(self.links[parent as usize].first, parent)
     }
+    #[inline]
     pub fn next_child(&self, e: u32, parent: u32) -> u32 {
-        let next = self.links[e as usize].next;
-        if next == NONE && self.links[e as usize].parent == parent {
-            return NONE;
+        let Link {
+            next, parent: own, ..
+        } = self.links[e as usize];
+        match next {
+            NONE if own == parent => NONE,
+            next if next != NONE && self.heads[next as usize].kind != Kind::Group => next,
+            _ => self.skip_ends(e, parent),
         }
-        self.skip_ends(e, parent)
     }
     /// The next element after the content of `e`.
     fn skip_ends(&self, mut e: u32, parent: u32) -> u32 {

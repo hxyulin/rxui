@@ -111,6 +111,7 @@ impl Tree {
         size
     }
     /// Lays out an element within a limit, unless nothing changed.
+    #[inline]
     pub fn layout(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
         let i = e as usize;
         let flags = self.heads[i].flags;
@@ -128,6 +129,12 @@ impl Tree {
             self.geometry[i].limit = limit;
             return self.geometry[i].size;
         }
+        self.layout_now(text, e, limit)
+    }
+    #[inline(never)]
+    fn layout_now(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
+        let i = e as usize;
+        let flags = self.heads[i].flags;
         if flags & flag::LAYOUT != 0 && flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
@@ -374,13 +381,18 @@ impl Tree {
         [0, 1].map(|a| may[a] && style.size[a].kind == Length::FIT && style.align_self[a] == 0)
     }
     /// Lets a child take its limit as its size in some axes. `limit` is the next one.
+    #[inline]
     fn set_stretched(&mut self, child: u32, axes: [bool; 2], limit: [f32; 2]) {
+        let flags = self.heads[child as usize].flags;
+        let was = flag::STRETCHED.map(|f| flags & f != 0);
+        if was != axes {
+            self.change_stretched(child, was, axes, limit);
+        }
+    }
+    #[inline(never)]
+    fn change_stretched(&mut self, child: u32, was: [bool; 2], axes: [bool; 2], limit: [f32; 2]) {
         let i = child as usize;
         let flags = self.heads[i].flags;
-        let was = flag::STRETCHED.map(|f| flags & f != 0);
-        if was == axes {
-            return;
-        }
         for (flag, on) in flag::STRETCHED.into_iter().zip(axes) {
             match on {
                 true => self.heads[i].flags |= flag,
