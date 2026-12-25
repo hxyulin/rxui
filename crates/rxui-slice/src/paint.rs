@@ -97,6 +97,8 @@ pub(crate) struct Scene {
     /// The table differs from the one that was read last.
     pub send_spaces: bool,
     pub rewrite: bool,
+    /// An input whose caret became visible or hidden, if nothing else changed there.
+    pub blinking: Option<u32>,
     pub size: [f32; 2],
     pub scale_factor: f32,
     glyphs: Vec<Glyph>,
@@ -453,6 +455,26 @@ impl Tree {
                     ],
                 };
                 self.set_space(space, new, window, &mut changed);
+            } else if kind == Kind::Input {
+                let layout = &self.style(e).layout;
+                let scroll = self.input(e).map_or(0., |i| i.scroll);
+                let top = (size[1] - layout.line_height) / 2.;
+                // The caret can be directly at the edge.
+                let left = (layout.padding[0] - 2.).max(0.);
+                let right = size[0] - (layout.padding[2] - 2.).max(0.);
+                let from = base.offset[0] + (at[0] + left) * base.scale;
+                let to = base.offset[0] + (at[0] + right) * base.scale;
+                let new = Space {
+                    offset: snap(shift([layout.padding[0] - scroll, top])),
+                    clip: [
+                        clip[0].max(from),
+                        clip[1],
+                        clip[2].min(to).max(clip[0].max(from)),
+                        clip[3],
+                    ],
+                    ..base
+                };
+                self.set_space(space, new, window, &mut changed);
             } else if kind == Kind::Fit {
                 let canvas = self.style(e).layout.canvas;
                 let scale = [0, 1]
@@ -508,6 +530,13 @@ impl Tree {
         self.drop_dead();
         self.scene.rewrite |= text.generation() != self.scene.generation;
         self.paint_until_stable(text);
+        if let Some(e) = self.scene.blinking.take()
+            && let Some((at, caret)) = self.blink(e)
+        {
+            self.scene.start_write(at);
+            self.scene.data.push(caret);
+            self.scene.finish_write(at + 1);
+        }
         self.scene.writes.retain(|w| !w.data.is_empty());
     }
     fn paint_until_stable(&mut self, text: &mut dyn TextEngine) {
@@ -826,6 +855,7 @@ impl Tree {
         if head.kind == Kind::Group {
             return;
         }
+        let first = self.scene.data.len();
         let style = self.styles.get(head.style);
         let look = &style.look;
         let size = self.geometry[i].size;
@@ -880,6 +910,9 @@ impl Tree {
                     ..shape
                 });
             }
+        }
+        if head.kind == Kind::Input {
+            return self.write_input(text, e, first);
         }
         let words = &self.texts[i];
         if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {

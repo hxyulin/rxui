@@ -112,6 +112,8 @@ pub(crate) struct Pointer {
     hovered: Vec<Named>,
     pressed: Vec<Named>,
     captured: Option<Named>,
+    /// The input whose text the pointer selects.
+    pub selecting: Option<Named>,
 }
 
 impl Tree {
@@ -170,7 +172,7 @@ impl Tree {
     fn is_solid(&self, e: u32) -> bool {
         let head = &self.heads[e as usize];
         let look = &self.style(e).look;
-        matches!(head.kind, Kind::Label | Kind::Button)
+        matches!(head.kind, Kind::Label | Kind::Button | Kind::Input)
             || head.kind.scrolls()
             || look.background != Paint::NONE
             || look.hover_background != Paint::NONE
@@ -309,7 +311,11 @@ impl Window {
             button: None,
         };
         let path = self.target();
-        self.dispatch(&path, On::Move, &EventState::new(Data::Pointer(event)));
+        let state = EventState::new(Data::Pointer(event));
+        self.dispatch(&path, On::Move, &state);
+        if !state.prevented.get() {
+            self.drag_selection(position);
+        }
     }
     /// The pointer left the window.
     pub fn pointer_left(&mut self) {
@@ -336,6 +342,9 @@ impl Window {
         self.dispatch(&path, On::Down, &state);
         if button == PointerButton::Primary && !state.prevented.get() {
             self.focus_by_pointer(&path);
+            if let Some(e) = self.focused() {
+                self.press_input(e, position);
+            }
         }
     }
     /// A button was released at the last position.
@@ -350,6 +359,7 @@ impl Window {
         };
         self.dispatch(&path, On::Up, &EventState::new(Data::Pointer(event)));
         self.pointer.captured = None;
+        self.pointer.selecting = None;
         if button != PointerButton::Primary {
             return;
         }

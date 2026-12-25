@@ -7,6 +7,7 @@ use crate::{
 };
 use std::cell::RefCell;
 
+mod edits;
 mod input;
 mod keys;
 mod layout;

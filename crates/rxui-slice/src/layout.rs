@@ -5,6 +5,9 @@ use crate::{
     tree::{Kind, NONE, ROOT, Tree, flag},
 };
 
+/// The width of an input without another one. Its text does not decide it.
+const INPUT_WIDTH: f32 = 160.;
+
 /// Which children of a container fill an axis.
 #[derive(Clone, Copy, PartialEq)]
 enum Filling {
@@ -81,6 +84,13 @@ impl Tree {
         let kind = self.heads[i].kind;
         let size = match kind {
             Kind::Label | Kind::Button => self.text_size(text, e, &style, limit),
+            Kind::Input => {
+                self.heads[i].flags |= flag::STEADY;
+                let padding = style.padding[1] + style.padding[3];
+                let natural = [INPUT_WIDTH, style.line_height + padding];
+                let exact = Self::exact(&style, limit);
+                [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
+            }
             Kind::Row => self.line(text, e, 0, &style, limit),
             Kind::Column | Kind::Scroll => self.line(text, e, 1, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
@@ -96,6 +106,9 @@ impl Tree {
                 false => self.mark_moved(e),
             }
             self.scene.spaces_changed = true;
+        }
+        if old != size && kind == Kind::Input {
+            self.touch_input(e, false);
         }
         if matches!(kind, Kind::Sized | Kind::List) && (is_new || old != size) {
             self.resized.push(e);

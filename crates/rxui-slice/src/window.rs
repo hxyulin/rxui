@@ -1,6 +1,7 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     each::{Each, Part, PartBind, Pulled, Record},
+    edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
@@ -19,6 +20,7 @@ use std::{
     ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
+    time::Duration,
 };
 
 /// How often content may change the size that it depends on.
@@ -56,7 +58,7 @@ pub struct Window {
     texture_size: u32,
     draws: Vec<Draw>,
     counts: FrameCounts,
-    out: Out,
+    pub(crate) out: Out,
     queue: Vec<Follower>,
     /// `build` of all views runs again.
     rebuilding: bool,
@@ -65,6 +67,11 @@ pub struct Window {
     pub(crate) focus: Vec<Named>,
     /// Elements, or rows of them, that should be visible after the next layout.
     pub(crate) reveals: Vec<(Named, Option<usize>)>,
+    pub(crate) clipboard: Box<dyn Clipboard>,
+    pub(crate) time: Duration,
+    /// When the caret started to blink.
+    pub(crate) blink_from: Duration,
+    pub(crate) press: Press,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -117,6 +124,10 @@ impl Window {
             pointer: Pointer::default(),
             focus: Vec::new(),
             reveals: Vec::new(),
+            clipboard: Box::<OwnClipboard>::default(),
+            time: Duration::ZERO,
+            blink_from: Duration::ZERO,
+            press: Press::default(),
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -173,6 +184,8 @@ impl Window {
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
+            || scene.blinking.is_some()
+            || !self.tree.inputs.is_empty()
             || scene.spaces_changed
             || self.send_colors
             || !self.tree.resized.is_empty()
@@ -210,6 +223,7 @@ impl Window {
         if moved {
             self.update_hover();
         }
+        self.tree.prepare_inputs(text);
         self.tree.paint(text);
         if std::mem::take(&mut self.send_glyphs) {
             text.upload_again();
@@ -312,7 +326,7 @@ impl Window {
     }
 
     /// Runs a binding. A panic is reported, and gives no result.
-    fn run_bind<R>(&mut self, site: Site, f: impl FnOnce(&mut Out) -> R) -> Option<R> {
+    pub(crate) fn run_bind<R>(&mut self, site: Site, f: impl FnOnce(&mut Out) -> R) -> Option<R> {
         self.counts.bindings += 1;
         self.out.clear();
         let out = &mut self.out;
@@ -491,7 +505,8 @@ impl Window {
             || node.key.is_some()
             || !binds.is_empty()
             || !node.listeners.is_empty()
-            || node.reference.is_some();
+            || node.reference.is_some()
+            || node.input.is_some();
         if needs_extra {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
@@ -499,6 +514,11 @@ impl Window {
             extra.listeners = node.listeners;
         }
         self.set_reference(e, node.reference);
+        if let Some(spec) = node.input {
+            let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
+            self.tree.need_extra(e).input = Some(Box::new(input));
+            self.tree.touch_input(e, true);
+        }
         e
     }
     fn set_reference(&mut self, e: u32, new: Option<ElementRef>) {
@@ -528,6 +548,9 @@ impl Window {
             extra.listeners = node.listeners;
         }
         self.set_reference(e, node.reference);
+        if let (Some(spec), Some(input)) = (node.input, self.tree.input_mut(e)) {
+            input.spec = *spec;
+        }
     }
 
     /// Gives an element its content, or replaces the functions of the content that it has.

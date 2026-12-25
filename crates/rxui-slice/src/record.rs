@@ -4,6 +4,7 @@
 //! in the middle of a run leaves everything as it was.
 use crate::{
     each::RowSet,
+    edit::InputSpec,
     entity::Entity,
     input::{EventState, On},
     refs::ElementRef,
@@ -119,6 +120,7 @@ pub(crate) struct Node {
     pub listeners: Vec<Listener>,
     pub content: Option<Content>,
     pub reference: Option<ElementRef>,
+    pub input: Option<Box<InputSpec>>,
     pub site: Site,
 }
 
@@ -171,6 +173,7 @@ impl Recorder {
             listeners: Vec::new(),
             content: None,
             reference: None,
+            input: None,
             site: Site::here(),
         });
         self.last()
@@ -299,6 +302,31 @@ impl IntoText for fmt::Arguments<'_> {
             Some(text) => text.text(),
             None => self.to_string().text(),
         }
+    }
+}
+/// The text of an input: a [`Value`] that it writes, or a text that only `on_change` changes.
+pub trait InputText {
+    #[doc(hidden)]
+    fn source(self) -> (TextSource, InputSpec);
+}
+impl InputText for &Value<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        let value = self.clone();
+        let spec = InputSpec {
+            write: Some(Rc::new(move |text| value.set(text.to_owned()))),
+            ..InputSpec::default()
+        };
+        (self.text(), spec)
+    }
+}
+impl InputText for &Derived<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        (self.text(), InputSpec::default())
+    }
+}
+impl InputText for Map<String> {
+    fn source(self) -> (TextSource, InputSpec) {
+        (self.text(), InputSpec::default())
     }
 }
 fn show(value: &impl fmt::Display, out: &mut Out) -> Setting {

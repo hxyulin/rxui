@@ -1,6 +1,7 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
     each::Each,
+    edit::Input,
     follow::{Follower, new_birth},
     paint::Scene,
     record::{Hook, Listener, Run, Site, State},
@@ -20,6 +21,8 @@ pub(crate) enum Kind {
     Stack,
     Label,
     Button,
+    /// Text in one line that can be edited.
+    Input,
     Spacer,
     Scroll,
     /// A canvas that is scaled.
@@ -43,6 +46,13 @@ impl Kind {
                 style.look.hover_background = Paint::rgba(76, 76, 84, 255);
                 style.look.pressed_background = Paint::rgba(48, 48, 54, 255);
             }
+            Self::Input => {
+                style.layout.padding = [6., 4., 6., 4.];
+                style.look.radius = 4.;
+                style.look.border = 1.;
+                style.look.border_color = Paint::rgba(90, 90, 98, 255);
+                style.look.background = Paint::rgba(28, 28, 32, 255);
+            }
             // A spacer only takes room along its row or column.
             Self::Spacer | Self::Fit | Self::Sized | Self::List => style.layout.size = fill,
             _ => {}
@@ -51,7 +61,7 @@ impl Kind {
     }
     /// Whether the children are in a space of their own.
     pub fn has_space(self) -> bool {
-        matches!(self, Self::Scroll | Self::Fit | Self::List)
+        matches!(self, Self::Scroll | Self::Fit | Self::List | Self::Input)
     }
     pub fn scrolls(self) -> bool {
         matches!(self, Self::Scroll | Self::List)
@@ -157,6 +167,7 @@ pub(crate) struct Extra {
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
     pub reference: Option<ElementRef>,
+    pub input: Option<Box<Input>>,
     /// The record, for the first level of elements of a row.
     pub record: u32,
     /// Space of the element and its content, or [`NONE`].
@@ -175,6 +186,7 @@ impl Extra {
         listeners: Vec::new(),
         scope: None,
         reference: None,
+        input: None,
         record: NONE,
         group_space: NONE,
         content_space: NONE,
@@ -201,6 +213,8 @@ pub(crate) struct Tree {
     pub probing: bool,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
+    /// Inputs whose text, caret or size changed.
+    pub inputs: Vec<u32>,
     pub scene: Scene,
     /// Functions to call because something appeared or left, in this order.
     pub hooks: Vec<std::rc::Rc<dyn Fn()>>,
@@ -225,6 +239,7 @@ impl Tree {
             layout_queue: Vec::new(),
             probing: false,
             resized: Vec::new(),
+            inputs: Vec::new(),
             scene: Scene::default(),
             hooks: Vec::new(),
             laid_out: 0,
@@ -577,11 +592,14 @@ impl Tree {
     }
 
     pub fn set_text(&mut self, e: u32, text: &str) {
-        let old = &mut self.texts[e as usize];
+        let old = &self.texts[e as usize];
         if old.as_bytes() == text.as_bytes() {
             return;
         }
-        *old = Words::new(text);
+        if self.heads[e as usize].kind == Kind::Input {
+            self.move_carets(e, text);
+        }
+        self.texts[e as usize] = Words::new(text);
         self.mark_paint(e);
         if self.has(e, flag::STEADY) {
             return;
@@ -606,6 +624,7 @@ impl Tree {
         if before.layout != style.layout {
             self.mark_layout_with_parent(e);
             self.mark_paint(e);
+            self.touch_input(e, true);
         }
         if before.look != style.look {
             let (a, b) = (&before.look, &style.look);

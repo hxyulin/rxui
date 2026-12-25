@@ -81,7 +81,7 @@ impl Tree {
     /// Whether an element can get the focus.
     pub(crate) fn is_focusable(&self, e: u32) -> bool {
         match self.style(e).look.focusable {
-            0 => matches!(self.heads[e as usize].kind, Kind::Button),
+            0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
             1 => true,
             _ => false,
         }
@@ -190,11 +190,15 @@ impl Window {
         let old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
             self.tree.set_flag(old, flag::FOCUS, false);
+            if self.tree.is_live(old.0, old.1) {
+                self.focus_input(old.0, false);
+            }
         }
-        if let Some(&new) = new.first()
-            && by_key
-        {
-            self.tree.set_flag(new, flag::FOCUS, true);
+        if let Some(&new) = new.first() {
+            self.focus_input(new.0, true);
+            if by_key || self.tree.input(new.0).is_some() {
+                self.tree.set_flag(new, flag::FOCUS, true);
+            }
         }
         self.tell_difference(&old, &new, On::Focus);
     }
@@ -245,7 +249,8 @@ impl Window {
     /// A key was pressed. The focused element gets it first, and then the ones around it.
     ///
     /// Returns whether something used the key. If not, and if the key writes a text, the caller
-    /// passes that to [`Self::text_committed`].
+    /// passes that to [`Self::text_committed`]. While an input method composes, the caller does
+    /// not pass the keys that the input method uses.
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
         self.check_focus();
@@ -264,6 +269,9 @@ impl Window {
         {
             let path = self.focus.clone();
             self.dispatch(&path, On::Click, &EventState::new(Data::None));
+            return true;
+        }
+        if self.input_key(event) {
             return true;
         }
         match key {

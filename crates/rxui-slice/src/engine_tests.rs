@@ -64,6 +64,47 @@ fn the_table_gives_the_glyphs_of_the_shaper() {
 }
 
 #[test]
+fn carets_are_between_the_glyphs() {
+    let mut engine = engine();
+    let carets = |engine: &mut Engine, text: &str| {
+        let mut out = Vec::new();
+        engine.carets(text, &style(14.), &mut out);
+        out
+    };
+    for text in [
+        "",
+        "AV To, 12.5",
+        "a\u{301}é b",
+        "Привет, мир",
+        "a\nb\u{2028}c ",
+    ] {
+        let got = carets(&mut engine, text);
+        // The slow way: the width of all that is before.
+        let mut slow = |at: usize| engine.measure(&text[..at], &style(14.), Fit::Line)[0];
+        let ends = text.grapheme_indices(true).map(|c| c.0).chain([text.len()]);
+        let want: Vec<_> = ends.collect();
+        assert_eq!(
+            got.iter().map(|c| c.0).collect::<Vec<_>>(),
+            want,
+            "{text:?}"
+        );
+        for (at, x) in got {
+            // Without its neighbor, a letter has no kerning.
+            assert!((x - slow(at)).abs() < 1.2, "{text:?} at {at}: {x}");
+        }
+    }
+    // From right to left, the first caret is at the right.
+    let text = "سلام";
+    let width = engine.measure(text, &style(14.), Fit::Line)[0];
+    let got = carets(&mut engine, text);
+    assert_eq!(got.len(), 5);
+    assert!(
+        (got[0].1 - width).abs() < 0.01 && got[4].1.abs() < 0.01,
+        "{got:?}"
+    );
+    assert!(got.windows(2).all(|c| c[0].1 > c[1].1), "{got:?}");
+}
+#[test]
 fn measuring_needs_no_images_and_agrees_with_the_glyphs() {
     let mut engine = engine();
     let text = "Some words that wrap, and مرحبا بالعالم among them";

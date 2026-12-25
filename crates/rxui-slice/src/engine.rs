@@ -238,6 +238,13 @@ fn one_line(text: &str) -> Cow<'_, str> {
     }
 }
 
+fn blank_line_break(c: char) -> char {
+    match c {
+        '\n' | '\r' | '\u{2028}' | '\u{2029}' => ' ',
+        c => c,
+    }
+}
+
 /// How cosmic-text finds the font of a style.
 fn attrs<'a>(family: Option<&'a str>, style: &TextStyle) -> cosmic::Attrs<'a> {
     let mut features = cosmic::FontFeatures::new();
@@ -277,6 +284,38 @@ impl TextEngine for Engine {
             out,
         };
         self.lay_out(text, style, fit, Some(pen))
+    }
+    fn carets(&mut self, text: &str, style: &TextStyle, out: &mut Vec<(usize, f32)>) {
+        let family = self.family.as_deref();
+        if text.is_empty() || !usable(style) || self.fonts.db().is_empty() {
+            out.push((0, 0.));
+            if !text.is_empty() {
+                out.push((text.len(), 0.));
+            }
+            return;
+        }
+        // Line breaks become spaces of another length, which keep the number of characters.
+        let line: Cow<'_, str> = match one_line(text) {
+            Cow::Borrowed(text) => text.into(),
+            Cow::Owned(_) => text.chars().map(blank_line_break).collect(),
+        };
+        let start = out.len();
+        let simple = self.simple.shape(&mut self.fonts, family, &line, style);
+        if !simple.is_some_and(|run| run.carets(&line, style.size, out)) {
+            self.shaped
+                .carets(&mut self.fonts, family, &line, style, out);
+        }
+        if line.len() != text.len() {
+            let ends = text.char_indices().map(|c| c.0).chain([text.len()]);
+            let mut both = line
+                .char_indices()
+                .map(|c| c.0)
+                .chain([line.len()])
+                .zip(ends);
+            for caret in &mut out[start..] {
+                caret.0 = both.find(|b| b.0 == caret.0).map_or(text.len(), |b| b.1);
+            }
+        }
     }
     fn texture_size(&self) -> u32 {
         self.images.texture_size()

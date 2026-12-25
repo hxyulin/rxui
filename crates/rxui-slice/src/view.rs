@@ -1,13 +1,14 @@
 //! What an application writes: views and builders of elements.
 use crate::{
     each::{RowBind, RowClick, RowFns, RowPart, TextFn, TypedRows},
+    edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
     focus::KeyEvent,
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
     record::{
-        Bound, Call, Content, Fill, Hook, IntoText, Listener, Node, Prop, Property, Recorder, Run,
-        Setting, Site, Slot, TextSource,
+        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
+        Recorder, Run, Setting, Site, Slot, TextSource,
     },
     refs::ElementRef,
     scene::Paint,
@@ -116,6 +117,8 @@ pub mod kinds {
         Label,
         /// A text that can be pressed.
         Button,
+        /// A text that can be edited.
+        Input,
         /// A scroll area.
         Scroll,
         /// An area whose size decides the content, or a list.
@@ -241,6 +244,15 @@ impl<'a, V: 'static> Ui<'a, V> {
         // Another view must not get the elements of this one.
         group.node().key = Some(key);
         group
+    }
+    /// A text in one line that can be edited. Without [`Element::on_change`], it writes the
+    /// value that it shows.
+    #[track_caller]
+    pub fn text_input(&mut self, text: impl InputText) -> Element<'_, Self, kinds::Input> {
+        let (text, spec) = text.source();
+        add_text(self, Kind::Input, text);
+        self.rec.last().input = Some(Box::new(spec));
+        self.element()
     }
     /// Runs `f` again when a value, a view or a list that it reads changes, or after
     /// `cx.notify()`. Only differences change the elements.
@@ -603,7 +615,27 @@ macro_rules! text_methods {
         }
     )*};
 }
-text_methods!(Label Button);
+text_methods!(Label Button Input);
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
+    fn spec(&mut self) -> &mut InputSpec {
+        let spec = self.node().input.as_mut();
+        spec.expect("an input has its functions")
+    }
+    /// Gets each edit instead of the value. Directly afterwards, the input shows its value, so
+    /// the listener decides what the edit becomes.
+    pub fn on_change(mut self, f: impl Fn(&mut V, &TextChange, &mut Cx<'_, V>) + 'static) -> Self {
+        let entity = self.ui.entity.clone();
+        self.spec().change = Some(Rc::new(move |change| {
+            entity.update_for(None, |view, cx| f(view, change, cx));
+        }));
+        self
+    }
+    /// A text that is visible while the input is empty.
+    pub fn placeholder(mut self, text: &str) -> Self {
+        text.clone_into(&mut self.spec().placeholder);
+        self
+    }
+}
 macro_rules! line_methods {
     ($($kind:ident)*) => {$(
         impl<U: Surface> Element<'_, U, kinds::$kind> {

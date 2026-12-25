@@ -1,5 +1,6 @@
 //! What the core needs from text layout.
 use crate::scene::{GlyphUpload, Kind};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// How a text looks, as far as it changes glyphs and sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +51,16 @@ pub trait TextEngine {
         raster_scale: f32,
         out: &mut Vec<Glyph>,
     ) -> [f32; 2];
+    /// Appends the places where a caret can be in a text of one line: a byte of the text, and
+    /// the distance from the left. The bytes increase, and the last one is the length.
+    ///
+    /// This version is slow and only right for text from left to right.
+    fn carets(&mut self, text: &str, style: &TextStyle, out: &mut Vec<(usize, f32)>) {
+        let ends = text.grapheme_indices(true).map(|(at, _)| at);
+        for at in ends.chain([text.len()]) {
+            out.push((at, self.measure(&text[..at], style, Fit::Line)[0]));
+        }
+    }
     /// Side length of the glyph textures.
     fn texture_size(&self) -> u32;
     /// Takes the glyph images that are new since the last call.

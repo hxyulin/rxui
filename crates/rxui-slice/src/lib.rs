@@ -9,6 +9,7 @@
 //! it.
 mod check;
 mod each;
+mod edit;
 pub mod engine;
 mod entity;
 mod focus;
@@ -34,11 +35,12 @@ pub mod webgpu;
 mod window;
 mod words;
 
+pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, WeakEntity};
 pub use focus::{Key, KeyEvent, Modifiers};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
-pub use record::{IntoText, Prop, Property, Slot};
+pub use record::{InputText, IntoText, Prop, Property, Slot};
 pub use refs::ElementRef;
 pub use style::{Align, Justify};
 pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
