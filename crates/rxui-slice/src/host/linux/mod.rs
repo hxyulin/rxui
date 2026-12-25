@@ -525,8 +525,11 @@ impl ApplicationHandler<Message> for State {
         }
         let result = self.turn();
         self.shell.check(event_loop, result);
+        // In a hidden window, no frame does it.
+        let unseen = self.shell.unseen.turn(now());
+        let start = [self.next_start, unseen].into_iter().flatten();
         let windows = self.windows.iter().map(|w| (&w.input, &w.canvas.window));
-        sleep(event_loop, windows, self.next_start);
+        sleep(event_loop, windows, start.min_by(f64::total_cmp));
         self.shell.report(Report::Sleep);
     }
 }

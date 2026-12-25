@@ -121,6 +121,7 @@ impl<V: 'static> Entity<V> {
         )
     }
     /// Reads without following.
+    #[inline]
     pub(crate) fn peek<R>(&self, f: impl FnOnce(&V) -> R) -> R {
         let value = self.0.value.try_borrow();
         if value.is_err() {

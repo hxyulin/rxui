@@ -10,7 +10,7 @@ use crate::{
     send,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     fmt,
     rc::{Rc, Weak},
@@ -356,6 +356,7 @@ impl Inbox {
     }
 }
 thread_local! {
+    static RECEIVED: Cell<u32> = const { Cell::new(0) };
     pub(crate) static INBOX: Arc<Inbox> = Arc::default();
     static WRITERS: RefCell<HashMap<u32, Rc<dyn Drain>>> = RefCell::default();
 }
@@ -404,10 +405,18 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 pub(crate) fn is_written() -> bool {
     INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting()
 }
+/// How often [`receive`] ran.
+#[cfg(feature = "window")]
+pub(crate) fn received() -> u32 {
+    RECEIVED.get()
+}
 /// Applies what writers sent.
 fn open_inbox() {
     let queued = INBOX.with(|inbox| {
-        inbox.woken.store(false, Ordering::SeqCst);
+        // Threads fill the lists before they set this.
+        if !inbox.woken.swap(false, Ordering::SeqCst) {
+            return Vec::new();
+        }
         send::add_ready(std::mem::take(
             &mut *inbox.announced.lock().expect("lock poisoned"),
         ));
@@ -427,6 +436,7 @@ pub(crate) fn settle_values() {
 }
 /// Like [`settle_values`], after it handled messages of senders for some time.
 pub(crate) fn receive(budget: Duration) {
+    RECEIVED.set(RECEIVED.get().wrapping_add(1));
     open_inbox();
     send::deliver(budget);
     react::settle();
@@ -436,7 +446,6 @@ pub(crate) fn receive(budget: Duration) {
 mod tests {
     use super::*;
     use crate::follow::run_derives;
-    use std::cell::Cell;
 
     #[test]
     fn derived_values_are_current_and_run_once() {

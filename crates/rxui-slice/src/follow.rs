@@ -81,12 +81,14 @@ thread_local! {
     static LATER: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
 }
 
+#[inline]
 fn next(cell: &'static std::thread::LocalKey<Cell<u32>>) -> u32 {
     let n = cell.get();
     // Zero is reserved, and numbers may repeat only after 4 billion of them.
     cell.set(n.checked_add(1).unwrap_or(1));
     n
 }
+#[inline]
 pub(crate) fn new_birth() -> u32 {
     next(&NEXT_BIRTH)
 }
@@ -126,6 +128,7 @@ pub(crate) enum Track {
 }
 
 /// Runs `f` as the binding `me`. The former state comes back even if `f` panics.
+#[inline]
 pub(crate) fn run<R>(
     me: Follower,
     list: Follower,

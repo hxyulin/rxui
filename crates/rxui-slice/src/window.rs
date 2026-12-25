@@ -295,17 +295,17 @@ impl Window {
                 _ => self.sync_selection(f.element),
             }
         }
-        for f in &queue {
-            if f.binding < CONDITION && is_live(&self.tree, *f) {
-                match self.tree.record(f.element) {
-                    Some(record) => {
-                        let list = self.tree.links[f.element as usize].parent;
-                        self.with_each(list, |window, each| {
-                            window.run_row_bind(list, each, record, f.binding, false);
-                        });
-                    }
-                    None => self.run_view_bind(f.element, f.binding),
+        for f in queue.iter().filter(|f| f.binding < CONDITION) {
+            // Many followers can belong to something that is gone, so this looks at rows last.
+            if let Some(birth) = bind_birth(&self.tree, *f) {
+                if birth == f.birth {
+                    self.run_view_bind(f.element, f.binding);
                 }
+            } else if let Some(record) = live_row(&self.tree, *f) {
+                let list = self.tree.links[f.element as usize].parent;
+                self.with_each(list, |window, each| {
+                    window.run_row_bind(list, each, record, f.binding, false);
+                });
             }
         }
         queue.clear();
@@ -1072,32 +1072,33 @@ impl Window {
         };
         let bind = &mut each.binds[n as usize];
         let rows = &*each.rows;
-        let result = self.run_bind(bind.site, |out| -> ((Setting, Reads), u32) {
+        let mut new_birth = birth;
+        let result = self.run_bind(bind.site, |out| -> (Setting, Reads) {
             let first = match is_new {
                 true => Track::Fresh,
                 false => Track::Signature,
             };
             let first = follow::run(me, selection, first, || rows.run(n, record, out));
             if is_new || first.1.signature == known {
-                return (first, birth);
+                return first;
             }
             // It read other values. Its old followers die with the old birth number.
             out.clear();
+            new_birth = follow::new_birth();
             let me = Follower {
-                birth: new_birth(),
+                birth: new_birth,
                 ..me
             };
-            let again = follow::run(me, selection, Track::Fresh, || rows.run(n, record, out));
-            (again, me.birth)
+            follow::run(me, selection, Track::Fresh, || rows.run(n, record, out))
         });
         // Also after a panic, because the selection has noted the list already.
-        if result.as_ref().is_none_or(|((_, reads), _)| reads.selection) {
+        if result.as_ref().is_none_or(|(_, reads)| reads.selection) {
             for selection in take_found() {
                 let selected = selection.now();
                 each.selections.push((selection, selected));
             }
         }
-        if let Some(((setting, reads), new_birth)) = result {
+        if let Some((setting, reads)) = result {
             if new_birth != birth {
                 each.rebound.insert((record, n), new_birth);
             }
@@ -1145,26 +1146,38 @@ impl Window {
 }
 /// Whether the binding or part of a follower still exists.
 fn is_live(tree: &Tree, f: Follower) -> bool {
-    let Some(head) = tree.heads.get(f.element as usize) else {
-        return false;
-    };
-    if f.binding < CONDITION
-        && let Some(record) = tree.record(f.element)
-    {
-        let list = tree.links[f.element as usize].parent;
-        let rebound = tree.each(list).map(|each| &each.rebound);
-        let rebound = rebound.filter(|r| !r.is_empty());
-        let birth = rebound.and_then(|r| r.get(&(record, f.binding)));
-        return f.birth == *birth.unwrap_or(&head.birth);
+    if f.binding < CONDITION {
+        return match bind_birth(tree, f) {
+            Some(birth) => birth == f.birth,
+            None => live_row(tree, f).is_some(),
+        };
     }
-    let Some(extra) = tree.extra(f.element) else {
-        return false;
+    let has_place = (f.element as usize) < tree.heads.len();
+    let extra = has_place.then(|| tree.extra(f.element)).flatten();
+    let scope = extra.and_then(|x| x.scope.as_ref());
+    scope.is_some_and(|s| match f.binding {
+        CONDITION => s.condition.as_ref().is_some_and(|c| c.birth == f.birth),
+        _ => s.birth == f.birth,
+    })
+}
+/// The birth number of the binding that is in the place of a follower now. Rows have none.
+#[inline]
+fn bind_birth(tree: &Tree, f: Follower) -> Option<u32> {
+    if f.element as usize >= tree.heads.len() {
+        return None;
+    }
+    let bind = tree.extra(f.element)?.binds.get(f.binding as usize)?;
+    Some(bind.birth)
+}
+/// The record of a row, if a follower is one of its bindings.
+#[inline]
+fn live_row(tree: &Tree, f: Follower) -> Option<u32> {
+    let head = tree.heads.get(f.element as usize)?;
+    let record = tree.record(f.element)?;
+    let each = tree.each(tree.links[f.element as usize].parent)?;
+    let own = match each.rebound.is_empty() {
+        true => None,
+        false => each.rebound.get(&(record, f.binding)),
     };
-    let scope = || extra.scope.as_ref();
-    let birth = match f.binding {
-        CONDITION => scope().and_then(|s| s.condition.as_ref()).map(|c| c.birth),
-        SCOPE | SELECTION => scope().map(|s| s.birth),
-        n => extra.binds.get(n as usize).map(|b| b.birth),
-    };
-    birth == Some(f.birth)
+    (*own.unwrap_or(&head.birth) == f.birth).then_some(record)
 }
