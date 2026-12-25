@@ -300,6 +300,7 @@ impl Window {
             self.drop_waiting_focus();
         }
         self.tree.note_focus(self.id, new.first().copied());
+        self.focus_tooltip(&new, by_key);
         let old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
             self.tree.set_flag(old, flag::FOCUS, false);
@@ -442,6 +443,7 @@ impl Window {
     /// not pass the keys that the input method uses.
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
+        self.dismiss_tooltip();
         let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         let focused = self.focused().filter(|e| !self.tree.is_disabled(*e));

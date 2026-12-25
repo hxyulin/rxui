@@ -324,6 +324,8 @@ pub(crate) struct Tree {
     pub rehomed: bool,
     /// What assistive technology has to know. A part of it belongs to all windows.
     pub access: Changes,
+    /// The open tooltip, and the element that it belongs to.
+    pub tooltip: Option<(u32, u32)>,
     pub laid_out: u32,
     pub shaped: u32,
 }
@@ -360,6 +362,7 @@ impl Tree {
             left: Vec::new(),
             arrived: Vec::new(),
             rehomed: false,
+            tooltip: None,
             laid_out: 0,
             shaped: 0,
         };
@@ -788,7 +791,7 @@ impl Tree {
         }
         let before = *self.styles.get(old);
         self.styles.release(old);
-        match before.look.disabled == style.look.disabled {
+        match before.look.blocks_input() == style.look.blocks_input() {
             true => self.note(e),
             // What is inside is disabled too.
             false => self.note_all(e),

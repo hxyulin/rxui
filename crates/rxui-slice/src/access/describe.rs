@@ -177,7 +177,7 @@ impl Window {
         let takes_focus = self.tree.takes_focus(e);
         let is_disabled = (can_click || takes_focus || self.tree.style(e).look.disabled != 0)
             && self.tree.is_disabled(e);
-        if is_disabled {
+        if is_disabled && self.tree.looks_disabled(e) {
             node.set_disabled();
         }
         let popup = || self.has_open_popup(e).filter(|_| can_click || takes_focus);
@@ -292,7 +292,7 @@ impl Window {
         if !placeholder.is_empty() {
             node.set_placeholder(placeholder.as_str());
         }
-        let can_edit = !node.is_disabled();
+        let can_edit = !self.tree.is_disabled(e);
         if can_edit && !input.spec.is_read_only() {
             node.add_action(Action::SetValue);
         }

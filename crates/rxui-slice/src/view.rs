@@ -290,6 +290,10 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub(crate) fn place(&self) -> u64 {
         self.place
     }
+    /// The number in the recorder of the element that a popup written now would be next to.
+    pub(crate) fn node_before(&self) -> Option<usize> {
+        self.rec.node_before()
+    }
     /// Whether this is the inside of a control.
     pub(crate) fn is_control(&self) -> bool {
         self.place != u64::from(self.entity.id())
@@ -827,6 +831,21 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         );
         self
     }
+    /// Whether the element and its content get no input, as with [`Self::disabled`]. They look as
+    /// always and are not announced as disabled. Use it for content behind a lesson or an overlay.
+    ///
+    /// It shows no tooltip either. A wheel still scrolls.
+    #[track_caller]
+    pub fn inert(self, value: impl Property<bool>) -> Self {
+        set(
+            self.ui,
+            self.at,
+            value.prop(),
+            Setting::Inert,
+            Target::Inert,
+        );
+        self
+    }
     /// Lets `reference` name this element, beside others that name it already.
     pub fn reference(mut self, reference: &ElementRef) -> Self {
         let new = || Box::new(References(Vec::with_capacity(1)));
@@ -1234,6 +1253,8 @@ bindings! {
     bind_translate [f32; 2], Pair Translate grouped;
     /// See [`Self::disabled`].
     bind_disabled bool, Bool Disabled grouped;
+    /// See [`Self::inert`].
+    bind_inert bool, Bool Inert;
 }
 macro_rules! text_bindings {
     ($($kind:ident)*) => {$(bindings! {

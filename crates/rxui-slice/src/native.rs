@@ -310,6 +310,9 @@ impl Window {
     }
     /// Tells all elements that listen, also disabled ones, that something about the window changed.
     pub fn window_changed(&mut self, change: WindowChange) {
+        if change == WindowChange::Focus(false) {
+            self.dismiss_tooltip();
+        }
         let mut known = self.known();
         match change {
             WindowChange::Focus(has_focus) => known.has_focus = has_focus,

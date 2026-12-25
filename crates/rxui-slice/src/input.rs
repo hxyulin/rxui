@@ -229,7 +229,7 @@ pub(crate) type Named = (u32, u32);
 pub(crate) struct Pointer {
     position: Option<[f32; 2]>,
     /// From the element under the pointer to the root.
-    hovered: Vec<Named>,
+    pub(crate) hovered: Vec<Named>,
     pub pressed: Vec<Named>,
     /// Buttons that are down, and the elements that got their press.
     pub held: Vec<(PointerButton, Vec<Named>)>,
@@ -313,6 +313,7 @@ impl Tree {
                     own.any(|l| !l.1.on.ignores_pointer())
                 })
             })
+            || self.has_tooltip(e)
     }
     /// All elements with a listener for an event.
     pub(crate) fn listening(&self, on: On) -> Vec<Named> {
@@ -342,10 +343,21 @@ impl Tree {
         }
         found
     }
-    /// Whether an element, or one around it, is disabled.
-    pub(crate) fn is_disabled(&self, mut e: u32) -> bool {
+    /// Whether an element gets no input, because it or one around it is disabled or inert.
+    pub(crate) fn is_disabled(&self, e: u32) -> bool {
+        self.is_around(e, Look::blocks_input)
+    }
+    /// Whether an element, or one around it, is disabled and says so.
+    pub(crate) fn looks_disabled(&self, e: u32) -> bool {
+        self.is_around(e, |look| look.disabled != 0)
+    }
+    /// Whether an element, or one around it, is inert.
+    pub(crate) fn is_inert(&self, e: u32) -> bool {
+        self.is_around(e, |look| look.focusable & Look::INERT != 0)
+    }
+    fn is_around(&self, mut e: u32, has: impl Fn(&Look) -> bool) -> bool {
         while e != NONE {
-            if self.style(e).look.disabled != 0 {
+            if has(&self.style(e).look) {
                 return true;
             }
             e = self.event_parent(e);
@@ -474,7 +486,7 @@ impl Window {
     /// The part of a path that gets events, because nothing around it is disabled.
     pub(crate) fn enabled<'a>(&self, path: &'a [Named]) -> &'a [Named] {
         let is_disabled = |&(e, birth): &Named| {
-            self.tree.is_live(e, birth) && self.tree.style(e).look.disabled != 0
+            self.tree.is_live(e, birth) && self.tree.style(e).look.blocks_input()
         };
         path.iter()
             .rposition(is_disabled)
@@ -549,6 +561,7 @@ impl Window {
             return;
         }
         let old = std::mem::replace(&mut self.pointer.hovered, new.clone());
+        self.hover_tooltip();
         self.tell_difference(&old, &new, On::Hover);
     }
     /// Tells the elements that are in only one of two paths.
@@ -588,6 +601,7 @@ impl Window {
             self.pointer.pressed_at = position;
         }
         let path = self.target();
+        self.dismiss_tooltip();
         self.close_popups_outside(&path);
         if button == PointerButton::Primary {
             for &e in &path {
@@ -680,6 +694,7 @@ impl Window {
         let Some(position) = self.pointer.position else {
             return false;
         };
+        self.dismiss_tooltip();
         let path = self.pointer.hovered.clone();
         let event = EventState::new(Data::Wheel(WheelEvent { position, delta }));
         self.dispatch(&path, On::Wheel, &event);

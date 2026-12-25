@@ -32,6 +32,7 @@ mod focus;
 mod follow;
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub mod host;
+mod hover;
 mod input;
 mod layout;
 mod list;
@@ -56,6 +57,7 @@ mod test_ui;
 mod tests;
 pub mod text;
 mod timer;
+mod tooltip;
 mod tree;
 mod valid;
 mod value;

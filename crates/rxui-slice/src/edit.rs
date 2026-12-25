@@ -357,10 +357,14 @@ impl Window {
     }
     /// The time at which [`Self::set_time`] changes something by itself.
     pub fn wakes_at(&self) -> Option<Duration> {
-        self.tree.input(self.focused()?)?;
-        let since = self.time.saturating_sub(self.blink_from);
-        let steps = since.as_millis() / BLINK.as_millis() + 1;
-        Some(self.blink_from + BLINK * steps as u32)
+        let input = self.focused().and_then(|e| self.tree.input(e));
+        let caret = input.map(|_| {
+            let since = self.time.saturating_sub(self.blink_from);
+            let steps = since.as_millis() / BLINK.as_millis() + 1;
+            self.blink_from + BLINK * steps as u32
+        });
+        let tooltip = self.tooltip.opens_at();
+        [caret, tooltip].into_iter().flatten().min()
     }
     /// Replaces the clipboard, which is otherwise only for this window.
     pub fn set_clipboard(&mut self, clipboard: impl Clipboard + 'static) {

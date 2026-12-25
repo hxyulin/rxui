@@ -273,7 +273,7 @@ pub struct TestElement {
     pub visible: [f32; 4],
     /// Product of its opacity and those around it. What is disabled is paler.
     pub opacity: f32,
-    /// It, or something around it, is disabled.
+    /// It, or something around it, is disabled. What is inert is not.
     pub is_disabled: bool,
     /// It has the keyboard focus.
     pub has_focus: bool,
@@ -999,7 +999,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             rect,
             visible,
             opacity,
-            is_disabled: tree.is_disabled(e),
+            is_disabled: tree.looks_disabled(e),
             has_focus: self.shown().focused() == Some(e),
             color: style.look.color,
             background: style.look.background,

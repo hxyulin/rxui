@@ -17,6 +17,7 @@ use crate::{
     send::FRAME_BUDGET,
     series::Series,
     text::TextEngine,
+    tooltip::Tooltip,
     tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
@@ -84,6 +85,7 @@ pub struct Window {
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
     pub(crate) press: Press,
+    pub(crate) tooltip: Tooltip,
     /// The list and the row that assistive technology used last. The row stays.
     pub(crate) kept_row: Option<(Named, RowId)>,
     #[cfg(feature = "accessibility")]
@@ -160,6 +162,7 @@ impl Window {
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
+            tooltip: Tooltip::default(),
             kept_row: None,
             #[cfg(feature = "accessibility")]
             access: None,
@@ -237,6 +240,7 @@ impl Window {
             || is_written()
             || !self.tree.hooks.is_empty()
             || !self.reveals.is_empty()
+            || self.tooltip.is_due(self.time)
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
@@ -261,6 +265,7 @@ impl Window {
         self.run_hooks();
         self.run_requests();
         self.check_focus();
+        self.update_tooltip();
         for round in 0.. {
             self.tree.run_layout(text);
             self.tree.place_popups(text);

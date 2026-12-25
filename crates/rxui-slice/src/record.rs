@@ -105,6 +105,7 @@ pub enum Setting {
     Translate([f32; 2]),
     Offset([f32; 2]),
     Disabled(bool),
+    Inert(bool),
     FontSize(f32),
     LineHeight(f32),
     Radius(f32),
@@ -113,7 +114,7 @@ pub enum Setting {
 impl Setting {
     /// Writes everything but the text.
     pub(crate) fn apply(self, style: &mut Style) {
-        use crate::style::Length;
+        use crate::style::{Length, Look};
         match self {
             Self::Text => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
@@ -131,6 +132,10 @@ impl Setting {
             Self::Translate(by) => style.look.translate = by,
             Self::Offset(offset) => style.layout.offset = offset,
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
+            Self::Inert(is_inert) => {
+                let look = &mut style.look;
+                look.focusable = (look.focusable & !Look::INERT) | (is_inert as u32 * Look::INERT);
+            }
             Self::FontSize(size) => style.layout.font_size = size,
             Self::LineHeight(factor) => style.layout.line_height = factor,
             Self::Radius(radius) => style.look.radius = radius,
@@ -152,6 +157,7 @@ pub enum Target {
     Translate,
     Offset,
     Disabled,
+    Inert,
     FontSize,
     LineHeight,
     Radius,
@@ -368,6 +374,13 @@ impl Recorder {
         self.nodes
             .last_mut()
             .expect("a builder exists only after its element")
+    }
+    /// The last element with the same parent that shows something here, or else the parent.
+    pub(crate) fn node_before(&self) -> Option<usize> {
+        let is_before =
+            |n: &Node| n.parent == self.parent && !matches!(n.content, Some(Content::Popup(_)));
+        let before = self.nodes.iter().rposition(is_before);
+        before.or((self.parent != NO_PARENT).then_some(self.parent as usize))
     }
     /// Makes an element the parent. Returns the former one for [`Self::close`].
     pub(crate) fn open(&mut self, e: u32) -> u32 {
