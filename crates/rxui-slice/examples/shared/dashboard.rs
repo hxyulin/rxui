@@ -87,8 +87,8 @@ impl Dashboard {
                 };
                 ui.block()
                     .width(step.max(2.))
-                    .height(self.line.map(move |line| ends(line).1))
-                    .offset(self.line.map(move |line| [i as f32 * step, ends(line).0]))
+                    .bind_height(move |this| this.line.with(|line| ends(line).1))
+                    .bind_offset(move |this| [i as f32 * step, this.line.with(|line| ends(line).0)])
                     .background(BLUE);
             }
             // Above the lines.
@@ -171,7 +171,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                     for i in 0..24 {
                         ui.block()
                             .fill_width()
-                            .height(card.bars.map(move |bars| bars[i] * 32.))
+                            .height(card.bars.derive(move |bars| bars[i] * 32.))
                             .radius(1.)
                             .background(BLUE);
                     }
@@ -243,9 +243,10 @@ impl View for Dashboard {
                         ui.stack()
                             .paddings([12., 4., 12., 4.])
                             .radius(6.)
-                            .background(
-                                self.tab.map(move |tab| if *tab == i { BLUE } else { CARD }),
-                            )
+                            .bind_background(move |this| match this.tab.get() == i {
+                                true => BLUE,
+                                false => CARD,
+                            })
                             .on_click(move |this, _| this.tab.set(i))
                             .show(|ui| {
                                 ui.label(name);

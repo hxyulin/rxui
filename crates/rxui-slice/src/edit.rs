@@ -57,6 +57,9 @@ pub struct InputSpec {
     pub(crate) change: Option<Rc<dyn Fn(TextChange)>>,
     pub(crate) placeholder: String,
 }
+/// An input keeps this many steps to undo.
+const MOST_STEPS: usize = 100;
+
 /// What one input keeps. Positions are bytes of the text.
 pub(crate) struct Input {
     pub spec: InputSpec,
@@ -66,6 +69,8 @@ pub(crate) struct Input {
     /// Text of an input method, and the caret in it. It is shown at the caret, but does not
     /// belong to the text yet.
     composition: Option<(String, usize)>,
+    /// The text, the anchor and the caret before each edit.
+    steps: Vec<(Words, usize, usize)>,
     /// Position and place of each caret in the shown text, which differs while composing.
     carets: Vec<(usize, f32)>,
     /// `carets` belong to an older text or style.
@@ -85,6 +90,7 @@ impl Input {
             caret: text.len(),
             anchor: text.len(),
             composition: None,
+            steps: Vec::new(),
             carets: Vec::new(),
             stale: true,
             scroll: 0.,
@@ -386,8 +392,9 @@ impl Window {
     /// Tells an input that it got the focus or lost it.
     pub(crate) fn focus_input(&mut self, e: u32, has_focus: bool) {
         if let Some(input) = self.tree.input_mut(e) {
-            input.has_focus = has_focus;
-            let composed = input.composition.take().is_some();
+            let brought = std::mem::replace(&mut input.has_focus, has_focus) && has_focus;
+            // A movable can bring the focus along, and then its input method goes on.
+            let composed = !brought && input.composition.take().is_some();
             self.show_caret(e, composed);
         }
     }
@@ -445,7 +452,14 @@ impl Window {
         });
         // The input reads its value at once, so that the next key edits the accepted text.
         if self.read_input(e) {
-            self.tree.texts[e as usize] = Words::new(self.out.as_str());
+            let new = Words::new(self.out.as_str());
+            let old = std::mem::replace(&mut self.tree.texts[e as usize], new);
+            if let Some(input) = self.tree.input_mut(e) {
+                if input.steps.len() == MOST_STEPS {
+                    input.steps.remove(0);
+                }
+                input.steps.push((old, input.anchor, input.caret));
+            }
             let caret = match self.out.as_str() == change.value {
                 true => caret,
                 false => moved(&change.value, self.out.as_str(), caret),
@@ -475,7 +489,7 @@ impl Window {
         let (caret, anchor, selection) = (input.caret, input.anchor, input.selection());
         let words = self.tree.texts[e as usize].clone();
         let text = words.as_str();
-        let to_end = cfg!(target_os = "macos") && modifiers.command();
+        let to_end = crate::focus::has_mac_keys() && modifiers.command();
         let target = match key {
             Key::Char(c) if modifiers.command() => return self.shortcut(e, c, text, selection),
             Key::Left | Key::Backspace if to_end => 0,
@@ -520,9 +534,26 @@ impl Window {
                     self.edit(e, selection, &clean(&new));
                 }
             }
+            'z' => self.undo(e),
             _ => return false,
         }
         true
+    }
+    /// Proposes the text before the last edit.
+    fn undo(&mut self, e: u32) {
+        let steps = self.tree.input_mut(e).map(|input| &mut input.steps);
+        let Some((steps, (old, anchor, caret))) = steps.and_then(|s| Some((s.len(), s.pop()?)))
+        else {
+            return;
+        };
+        let all = 0..self.tree.texts[e as usize].as_str().len();
+        self.edit(e, all, old.as_str());
+        if let Some(input) = self.tree.input_mut(e) {
+            input.steps.truncate(steps - 1);
+        }
+        if self.tree.texts[e as usize].as_bytes() == old.as_bytes() {
+            self.select(e, anchor, caret);
+        }
     }
 
     /// The position in the text of an input below a place in the window.

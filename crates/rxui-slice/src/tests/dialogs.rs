@@ -33,10 +33,13 @@ impl View for Page {
             .on_wheel(|this, _, _| this.note("wheel"))
             .on_click(|this, _| this.note("click"))
             .show(|ui| {
-                ui.when(&self.has_opener, |_, ui| {
-                    ui.button("edit")
-                        .on_click(|this, _| this.dialog.set(Some("one".into())));
-                });
+                ui.when(
+                    |this| this.has_opener.get(),
+                    |_, ui| {
+                        ui.button("edit")
+                            .on_click(|this, _| this.dialog.set(Some("one".into())));
+                    },
+                );
                 ui.text_input(&self.text)
                     .placeholder("behind")
                     .reference(&self.behind);
@@ -68,7 +71,7 @@ impl View for Page {
                                 .on_click(|this, _| this.second.set(Some(1)));
                             ui.button("save")
                                 .default_button()
-                                .disabled(this.text.map(|t| t == "bad"))
+                                .bind_disabled(|this| this.text.with(|t| t == "bad"))
                                 .on_click(|this, _| {
                                     this.note("save");
                                     this.dialog.set(None);
@@ -306,7 +309,7 @@ struct ReadOnly {
 impl View for ReadOnly {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let item = self.item.clone();
-        let dialog = ui.dialog(derive(move || item.get()), |_, n, ui| {
+        let dialog = ui.dialog(&derive(move || item.get()), |_, n, ui| {
             ui.label(format!("item {n}"));
         });
         if self.is_closable {
@@ -369,13 +372,13 @@ impl View for Kept {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         let log = self.1.clone();
         let source = self.0.clone();
-        ui.switch(derive(move || source.get()), move |_, item, ui| {
+        ui.switch(&derive(move || source.get()), move |_, item, ui| {
             let count = ui.keep("count", || Value::new(0));
             let (name, log) = (format!("{item:?}"), log.clone());
             let (left, left_log) = (name.clone(), log.clone());
             ui.on_mount(move |_, _| log.update(|l| l.push(format!("+{name}"))));
             ui.on_unmount(move |_, _| left_log.update(|l| l.push(format!("-{left}"))));
-            ui.label(count.map(|n| format!("count {n}")));
+            ui.label(count.derive(|n| format!("count {n}")));
             ui.button("add")
                 .on_click(move |_, _| count.update(|n| *n += 1));
         });
@@ -411,7 +414,7 @@ impl View for Aligned {
             .text_align(self.0);
         ui.label("size")
             .font_size(&self.1)
-            .line_height(self.1.map(|s| s / 10.))
+            .line_height(self.1.derive(|s| s / 10.))
             .radius(&self.1)
             .border(&self.1)
             .border_color(Paint::theme(1));

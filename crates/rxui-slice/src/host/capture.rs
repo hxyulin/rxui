@@ -167,12 +167,22 @@ impl Input {
         }
     }
     /// The system locked the pointer some time after [`Native::lock`].
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_arch = "wasm32", test))]
     pub fn lock_started(&mut self, window: &mut Window, native: &mut impl Native) {
         if self.capture.lock == PointerLock::Waiting {
             self.capture.lock = PointerLock::Locked;
             self.capture.show_cursor(native);
             self.tell(window);
+        }
+    }
+    /// The system refused the pointer some time after [`Native::lock`].
+    #[cfg(target_arch = "wasm32")]
+    pub fn lock_refused(&mut self, window: &mut Window, native: &mut impl Native) {
+        if self.capture.lock == PointerLock::Waiting {
+            self.capture.lock = PointerLock::Off;
+            self.capture.show_cursor(native);
+            self.tell(window);
+            window.window_changed(WindowChange::LockRefused);
         }
     }
     /// The mouse moved. This only matters while the pointer is locked.

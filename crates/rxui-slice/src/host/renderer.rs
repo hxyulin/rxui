@@ -1,6 +1,6 @@
 //! What all windows share: fonts, glyph textures, videos and the backend. No window system is
 //! here, so tests can draw the same frames to a texture or to memory.
-#[cfg(all(target_os = "linux", feature = "wgpu"))]
+#[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
 use super::system::gpu::Gpu;
 use super::{
     graphics::{AnyBackend, AnyScene, Graphics, GraphicsError, Target},
@@ -130,12 +130,29 @@ impl Renderer {
         }
     }
     /// The device of wgpu, if that is the backend.
-    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    #[cfg(all(any(target_os = "linux", target_arch = "wasm32"), feature = "wgpu"))]
     pub(super) fn gpu(&mut self) -> Option<&mut Gpu> {
         match &mut self.backend {
             AnyBackend::Wgpu(gpu) => Some(gpu),
             AnyBackend::Cpu(_) => None,
         }
+    }
+    /// Uses a device that is ready. A browser gives one only later, so [`Self::new`] cannot.
+    #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
+    pub(super) fn with_gpu(engine: Engine, gpu: Gpu) -> Self {
+        Self {
+            backend: AnyBackend::Wgpu(Box::new(gpu)),
+            engine,
+            errors: 0,
+            good: 0,
+        }
+    }
+    /// Goes on with a new device after the last one was lost.
+    #[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
+    pub(super) fn set_gpu(&mut self, gpu: Gpu, canvas: &mut Canvas) {
+        self.backend = AnyBackend::Wgpu(Box::new(gpu));
+        self.engine.upload_again();
+        canvas.start_again();
     }
     /// Whether [`Self::draw`] can start now without waiting for the GPU.
     pub fn ready(&mut self, canvas: &mut Canvas) -> bool {
@@ -168,7 +185,7 @@ impl Renderer {
         canvas.arrival = None;
         let mut has_picture = false;
         if let Some(video) = &canvas.video {
-            video.take(|picture| self.backend.set_video(video.id(), picture))?;
+            video.take(|picture| self.backend.show(video.id(), picture))?;
             has_picture = video.version() != canvas.version;
             canvas.version = video.version();
             canvas.arrival = has_picture.then(|| video.arrival());
@@ -216,6 +233,12 @@ impl Renderer {
         }
         Ok(Some(counts))
     }
+    /// Gives buffers of a decoder back that only ended frames read. The host calls this when its
+    /// thread wakes, because the GPU does not say when it has finished.
+    #[cfg(any(target_os = "macos", feature = "wgpu"))]
+    pub(super) fn free_finished(&mut self) {
+        self.backend.free_finished();
+    }
     /// Prepares all windows for another try after an error. The first error only writes all
     /// scenes again. A further one soon after it also creates a new backend. Returns whether
     /// there is one, because layers then need its device.
@@ -242,7 +265,7 @@ impl Renderer {
         for canvas in canvases {
             canvas.start_again();
             if let Some(video) = canvas.video.as_ref().filter(|_| is_new) {
-                video.again(|picture| self.backend.set_video(video.id(), picture))?;
+                video.again(|picture| self.backend.show(video.id(), picture))?;
             }
         }
         Ok(is_new)

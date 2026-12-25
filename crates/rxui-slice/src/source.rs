@@ -1,7 +1,7 @@
 //! What content can depend on, and content that belongs to one item.
 use crate::{
     record::Content,
-    value::{Derived, Map, Value, derive},
+    value::{Derived, Source, Value},
     view::{Element, Ui, kinds},
 };
 use std::{
@@ -10,63 +10,6 @@ use std::{
     mem::discriminant,
     rc::Rc,
 };
-
-/// Calls the function that it gets with a value.
-type With<T> = dyn Fn(&mut dyn FnMut(&T));
-/// Reads something in place, and follows it.
-pub struct Reader<T>(Rc<With<T>>);
-impl<T> Clone for Reader<T> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-impl<T> fmt::Debug for Reader<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Reader")
-    }
-}
-impl<T> Reader<T> {
-    pub(crate) fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let (mut f, mut result) = (Some(f), None);
-        (self.0)(&mut |value| {
-            if let Some(f) = f.take() {
-                result = Some(f(value));
-            }
-        });
-        result.expect("a source gives its value")
-    }
-}
-/// What [`Ui::switch`] and [`Ui::dialog`] accept: a [`Value`], a [`Derived`] or a [`Map`]. Values can
-/// be borrowed or moved.
-pub trait Source<T> {
-    #[doc(hidden)]
-    fn reader(self) -> Reader<T>;
-}
-impl<T: 'static> Source<T> for Value<T> {
-    fn reader(self) -> Reader<T> {
-        Reader(Rc::new(move |f| self.with(|value| f(value))))
-    }
-}
-impl<T: 'static> Source<T> for Derived<T> {
-    fn reader(self) -> Reader<T> {
-        Reader(Rc::new(move |f| self.with(|value| f(value))))
-    }
-}
-impl<T: 'static> Source<T> for Map<T> {
-    fn reader(self) -> Reader<T> {
-        Reader(Rc::new(move |f| f(&(self.0)())))
-    }
-}
-impl<T: 'static> Source<T> for &Value<T> {
-    fn reader(self) -> Reader<T> {
-        self.clone().reader()
-    }
-}
-impl<T: 'static> Source<T> for &Derived<T> {
-    fn reader(self) -> Reader<T> {
-        self.clone().reader()
-    }
-}
 
 /// Whether something is open, and how to close it.
 pub struct Openness {
@@ -80,26 +23,21 @@ impl fmt::Debug for Openness {
     }
 }
 impl Openness {
-    /// The holder runs only if this changes.
-    pub(crate) fn new(
-        is_open: impl Fn() -> bool + 'static,
-        close: Option<Rc<dyn Fn()>>,
-    ) -> Openness {
-        let is_open = derive(is_open);
+    fn new(is_open: Derived<bool>, close: Option<Rc<dyn Fn()>>) -> Self {
         Self {
             is_open: Rc::new(move || is_open.get()),
             close,
         }
     }
 }
-/// What [`Ui::popup`] accepts: a `Value<bool>`, which closing sets to false, or a [`Derived`] or
-/// [`Map`], which only [`Element::on_close_request`] can close.
+/// What [`Ui::popup`] accepts: a `Value<bool>`, which closing sets to false, or a
+/// `Derived<bool>`, which only [`Element::on_close_request`] can close.
 pub trait OpenState {
     #[doc(hidden)]
-    fn openness(self) -> Openness;
+    fn openness(&self) -> Openness;
 }
-impl OpenState for &Value<bool> {
-    fn openness(self) -> Openness {
+impl OpenState for Value<bool> {
+    fn openness(&self) -> Openness {
         let (now, open) = (self.clone(), self.clone());
         Openness {
             is_open: Rc::new(move || now.get()),
@@ -107,43 +45,21 @@ impl OpenState for &Value<bool> {
         }
     }
 }
-impl OpenState for Value<bool> {
-    fn openness(self) -> Openness {
-        (&self).openness()
-    }
-}
-impl OpenState for &Derived<bool> {
-    fn openness(self) -> Openness {
-        self.clone().openness()
-    }
-}
 impl OpenState for Derived<bool> {
-    fn openness(self) -> Openness {
-        Openness {
-            is_open: Rc::new(move || self.get()),
-            close: None,
-        }
-    }
-}
-impl OpenState for Map<bool> {
-    fn openness(self) -> Openness {
-        Openness::new(move || (self.0)(), None)
+    fn openness(&self) -> Openness {
+        Openness::new(self.clone(), None)
     }
 }
 /// What [`Ui::dialog`] accepts: a `Value<Option<T>>`, which closing sets to `None`, or a
-/// [`Derived`] or [`Map`], which only [`Element::on_close_request`] can close.
-pub trait DialogState<T>: Source<Option<T>> {
+/// `Derived<Option<T>>`, which only [`Element::on_close_request`] can close.
+pub trait DialogState<T>: Source<Item = Option<T>> {
+    /// The holder of the dialog runs only if this changes, not for each change of the item.
     #[doc(hidden)]
-    fn parts(self) -> (Reader<Option<T>>, Openness);
+    fn openness(&self) -> Openness;
 }
-fn read_only<T: 'static>(item: Reader<Option<T>>) -> (Reader<Option<T>>, Openness) {
-    let now = item.clone();
-    let openness = Openness::new(move || now.with(Option::is_some), None);
-    (item, openness)
-}
-impl<T: 'static> DialogState<T> for &Value<Option<T>> {
-    fn parts(self) -> (Reader<Option<T>>, Openness) {
-        let (now, item) = (self.clone(), self.clone());
+impl<T: 'static> DialogState<T> for Value<Option<T>> {
+    fn openness(&self) -> Openness {
+        let item = self.clone();
         let close: Rc<dyn Fn()> = Rc::new(move || {
             if item.with(Option::is_some) {
                 let old = item.update(Option::take);
@@ -151,28 +67,12 @@ impl<T: 'static> DialogState<T> for &Value<Option<T>> {
                 drop(old);
             }
         });
-        let openness = Openness::new(move || now.with(Option::is_some), Some(close));
-        (self.reader(), openness)
-    }
-}
-impl<T: 'static> DialogState<T> for Value<Option<T>> {
-    fn parts(self) -> (Reader<Option<T>>, Openness) {
-        (&self).parts()
-    }
-}
-impl<T: 'static> DialogState<T> for &Derived<Option<T>> {
-    fn parts(self) -> (Reader<Option<T>>, Openness) {
-        read_only(self.reader())
+        Openness::new(self.derive(Option::is_some), Some(close))
     }
 }
 impl<T: 'static> DialogState<T> for Derived<Option<T>> {
-    fn parts(self) -> (Reader<Option<T>>, Openness) {
-        read_only(self.reader())
-    }
-}
-impl<T: 'static> DialogState<T> for Map<Option<T>> {
-    fn parts(self) -> (Reader<Option<T>>, Openness) {
-        read_only(self.reader())
+    fn openness(&self) -> Openness {
+        Openness::new(self.derive(Option::is_some), None)
     }
 }
 
@@ -191,7 +91,7 @@ impl<V: 'static> Ui<'_, V> {
     #[track_caller]
     pub fn switch<T: Hash + 'static>(
         &mut self,
-        value: impl Source<T>,
+        value: &impl Source<Item = T>,
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
         self.switch_by(value, |value| hash(value), f)
@@ -204,13 +104,13 @@ impl<V: 'static> Ui<'_, V> {
     #[track_caller]
     pub fn switch_by<T: 'static, K: Hash>(
         &mut self,
-        value: impl Source<T>,
+        value: &impl Source<Item = T>,
         key: impl Fn(&T) -> K + 'static,
         f: impl Fn(&V, &T, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
-        let (entity, value) = (self.entity().clone(), value.reader());
+        let (entity, value) = (self.entity().clone(), value.clone());
         self.group(Content::Part(Rc::new(move |rec| {
-            value.with(|item| {
+            value.read(|item| {
                 rec.start_variant(hash((discriminant(item), key(item))));
                 entity.read(|view| f(view, item, &mut Ui::new(rec, &entity)));
             });

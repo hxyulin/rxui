@@ -1,7 +1,10 @@
 //! Lists that record their changes.
-use crate::follow::{
-    Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_derives, request_sweep,
-    run_derives,
+use crate::{
+    follow::{
+        Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
+        request_sweep, run_derives,
+    },
+    value::{Derived, derive},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -193,6 +196,15 @@ impl<T: 'static> ListValue<T> {
         self.follow();
         f(&self.0.rows.borrow().rows)
     }
+    /// Computes a value from all rows, see [`derive()`](crate::derive()).
+    #[track_caller]
+    pub fn derive<R: PartialEq + 'static>(
+        &self,
+        f: impl Fn(&[Row<T>]) -> R + 'static,
+    ) -> Derived<R> {
+        let list = self.clone();
+        derive(move || list.with(&f))
+    }
     /// Finds a row, if it still is in the list. This looks at all rows.
     pub fn find(&self, row: RowId) -> Option<Row<T>> {
         self.with(|rows| rows.iter().find(|r| r.id == row).cloned())
@@ -351,6 +363,15 @@ impl<T: 'static> DerivedList<T> {
         run_derives();
         self.0.with(f)
     }
+    /// Computes a value from all rows, see [`derive()`](crate::derive()).
+    #[track_caller]
+    pub fn derive<R: PartialEq + 'static>(
+        &self,
+        f: impl Fn(&[Row<T>]) -> R + 'static,
+    ) -> Derived<R> {
+        let list = self.clone();
+        derive(move || list.with(&f))
+    }
 }
 struct ListNode<T, F> {
     source: ListValue<T>,
@@ -388,11 +409,12 @@ impl<T: 'static, F: Fn(&mut Vec<Row<T>>)> Derive for ListNode<T, F> {
 ///
 /// # Panics
 /// Showing the list panics if `f` repeats a row.
+#[track_caller]
 pub fn derive_list<T: 'static>(
     source: &ListValue<T>,
     f: impl Fn(&mut Vec<Row<T>>) + 'static,
 ) -> DerivedList<T> {
-    prepare_derives();
+    prepare_queues();
     let list = ListValue::new([]);
     let node = Rc::new(ListNode {
         source: source.clone(),

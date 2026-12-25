@@ -2004,6 +2004,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
 ]
 
 [[package]]
@@ -2698,6 +2699,7 @@ name = "rxui-slice"
 version = "0.2.0"
 dependencies = [
  "arboard",
+ "ash",
  "block2 0.6.2",
  "bytemuck",
  "cosmic-text",
@@ -2723,9 +2725,12 @@ dependencies = [
  "taffy",
  "unicode-linebreak",
  "unicode-segmentation",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "web-sys",
  "wgpu",
  "winit",
  "x11rb 0.14.0",

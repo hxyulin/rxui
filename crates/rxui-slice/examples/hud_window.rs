@@ -11,107 +11,28 @@
 //! measures the frames without a window. `--backend cpu` draws without the GPU, and the video is
 //! then a layer of its own, except on X11. `--fullscreen` covers the screen.
 //!
+//! On Linux, `--decoder "PROGRAM FILE"` shows the pictures of a hardware decoder without a copy,
+//! see `shared/decoder.c`. If the compositor would show other colors, it asks the decoder to change
+//! them, unless `--any-colors` accepts that.
+//!
 //! To compare versions, `--samples FILE` writes all times to a file in place of the results, and
 //! `--table DIRECTORY` prints a table from such files with names as `video.metal.1`.
-use rxui_slice::{Align, Entity, Ui, Value, View, Writer, scene::Paint};
+use hud::Hud;
+use rxui_slice::{Entity, Value, Writer};
 
 #[path = "shared/backend.rs"]
 mod backend;
+#[cfg(target_os = "linux")]
+#[path = "shared/decoder.rs"]
+mod decoder;
+#[path = "shared/hud.rs"]
+mod hud;
 #[path = "shared/meter.rs"]
 mod meter;
 #[path = "shared/samples.rs"]
 mod samples;
 #[path = "shared/usage.rs"]
 mod usage;
-
-/// Eight panels with a shadow, a bar of 13 cells and six numbers.
-struct Hud {
-    health: Vec<Value<String>>,
-    pointer: Value<String>,
-    clicks: Value<i32>,
-}
-impl Hud {
-    fn new() -> Self {
-        Self {
-            health: (0..8).map(|i| Value::new(format!("HP {i}"))).collect(),
-            pointer: Value::default(),
-            clicks: Value::new(0),
-        }
-    }
-}
-impl View for Hud {
-    fn build(&self, ui: &mut Ui<'_, Self>) {
-        // One entry in the scene scales the whole HUD to the window.
-        ui.fit([1920., 1080.])
-            .on_pointer_move(|this, event, _| {
-                let [x, y] = event.position;
-                this.pointer.set(format!("{x:.0}, {y:.0}"));
-            })
-            .show(|ui| {
-                ui.column().padding(30.).gap(750.).show(|ui| {
-                    for panels in self.health.chunks(4) {
-                        ui.row().gap(60.).show(|ui| {
-                            for health in panels {
-                                panel(ui, health);
-                            }
-                        });
-                    }
-                });
-                ui.row()
-                    .align_self(Align::Start, Align::Start)
-                    .offset([850., 500.])
-                    .gap(12.)
-                    .show(|ui| {
-                        ui.button("Reset")
-                            .padding(8.)
-                            .radius(6.)
-                            .background(Paint::rgba(34, 46, 60, 230))
-                            .hover_background(Paint::rgba(70, 90, 120, 255))
-                            .on_click(|this, _| this.clicks.update(|n| *n += 1));
-                        ui.label(&self.clicks).width(40.);
-                        ui.label(&self.pointer).width(120.).tabular();
-                    });
-            });
-    }
-}
-fn panel(ui: &mut Ui<'_, Hud>, health: &Value<String>) {
-    ui.column()
-        .width(400.)
-        .height(120.)
-        .padding(10.)
-        .gap(8.)
-        .radius(8.)
-        .border(0.75)
-        .border_color(Paint::rgba(128, 153, 182, 90))
-        .background(Paint::rgba(14, 22, 34, 231))
-        .shadow(4., Paint::rgba(0, 0, 0, 120))
-        .show(|ui| {
-            let label = ui.label(health).font_size(22.).weight(600).tabular();
-            label.width(200.).height(28.);
-            ui.row().gap(3.).show(|ui| {
-                for i in 0..13 {
-                    let alpha = if i < 8 { 255 } else { 60 };
-                    ui.block()
-                        .width(26.)
-                        .height(12.)
-                        .radius(1.)
-                        .background(Paint::rgba(91, 160, 255, alpha));
-                }
-            });
-            ui.row().gap(6.).show(|ui| {
-                for i in 0..5 {
-                    ui.stack()
-                        .width(66.)
-                        .height(30.)
-                        .radius(4.)
-                        .background(Paint::rgba(34, 46, 60, 255))
-                        .show(|ui| {
-                            ui.label(format!("{}", 400 + i)).font_size(19.);
-                        });
-                }
-            });
-        });
-}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
@@ -365,6 +286,21 @@ fn play(
         chroma: (0..HEIGHT / 2).flat_map(chroma).collect(),
     };
     let start = Instant::now();
+    let set_value = |count: u32| {
+        if count.is_multiple_of(6) {
+            let value = &values[count as usize / 6 % values.len()];
+            value.set(format!("HP {}", 100 + count % 300));
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(command) = backend::value("--decoder") {
+        let goes_on = |count| {
+            set_value(count);
+            seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s)
+        };
+        let any_colors = backend::has("--any-colors");
+        return decoder::play(video, &command, any_colors, goes_on).expect("the decoder works");
+    }
     let mut spare = None;
     let mut count = 0u32;
     while seconds.is_none_or(|s| start.elapsed().as_secs_f64() < s) {
@@ -375,10 +311,7 @@ fn play(
             row.copy_from_slice(&wave[from..from + WIDTH]);
         }
         spare = video.send(picture);
-        if count.is_multiple_of(6) {
-            let value = &values[count as usize / 6 % values.len()];
-            value.set(format!("HP {}", 100 + count % 300));
-        }
+        set_value(count);
         count += 1;
         let next = start + Duration::from_secs_f64(f64::from(count) / 60.);
         std::thread::sleep(next.saturating_duration_since(Instant::now()));

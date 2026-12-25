@@ -34,8 +34,9 @@ mistake wrote into the wrong item without a sign.
 
 ## What a value can be
 
-Everything that reads a value takes a `Value`, a `Derived` or a `Map`: `switch`, `switch_by`, `when`,
-`popup`, `dialog` and all properties.
+`switch`, `switch_by`, `popup` and `dialog` take a reference to a `Value` or a `Derived`, for example
+`&self.mode` or `&self.mode.derive(f)`. `when` and the properties can also use a function of the view;
+see [reactions](design-0.3-reactions.md#computed-properties).
 
 `popup` and `dialog` also close themselves, and only a `Value` can be written. With the others,
 `on_close_request` has to do it. Without it, Escape and a press outside go on to what is below.
@@ -157,8 +158,7 @@ A list without variants has one template and stores nothing more for each row.
   result is a whole number of logical pixels, so that rows of text have equal distances.
 - `text_align` works for labels, buttons and inputs. In wrapped text it applies to each line. In an
   input it applies while the text is shorter than the input.
-- A row in `each` or `list` cannot compute these properties from its data yet, as it can with
-  `bind_background`.
+- A row in `each` or `list` computes them from its data with `bind_font_size` and so on.
 
 ## Tests
 

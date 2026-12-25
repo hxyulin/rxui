@@ -28,13 +28,16 @@ mod layout;
 mod list;
 #[cfg(target_os = "macos")]
 pub mod metal;
+mod movable;
 mod native;
 mod paint;
 mod popup;
+mod react;
 mod record;
 mod refs;
 pub mod scene;
 mod selection;
+mod send;
 mod series;
 mod source;
 mod style;
@@ -46,9 +49,13 @@ mod tree;
 mod valid;
 mod value;
 mod view;
+#[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
+#[path = "host/web/mod.rs"]
+pub mod web;
 #[cfg(feature = "wgpu")]
 pub mod webgpu;
 mod window;
+mod windows;
 mod words;
 
 pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
@@ -57,16 +64,19 @@ pub use entity::{Cx, Entity, Handler, WeakEntity};
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
+pub use movable::Movable;
 pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_pointer};
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot};
 pub use refs::ElementRef;
 pub use selection::Selection;
+pub use send::{SendError, Sender};
 pub use series::Series;
-pub use source::{DialogState, OpenState, Source};
+pub use source::{DialogState, OpenState};
 pub use style::{Align, Justify};
 pub use test_ui::{Find, FixedText, Role, TestElement, TestUi};
-pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
+pub use value::{Derived, Source, Value, Values, Writer, derive, set_waker};
 pub use view::{Element, RowUi, Surface, Ui, View, kinds};
 pub use window::{FrameCounts, Window};
+pub use windows::{OpenWindow, WindowId, Windows};
 pub use words::Out;

@@ -221,19 +221,22 @@ fn a_popup_goes_with_its_place() {
     struct Outer(Value<bool>, Value<bool>, ListValue<u32>);
     impl View for Outer {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(&self.0, |this, ui| {
-                ui.stack()
-                    .align_self(Align::Start, Align::Start)
-                    .show(|ui| {
-                        ui.label("anchor");
-                        ui.popup(&this.1, Place::default(), |this, ui| {
-                            ui.list(&this.2, 20., |ui| {
-                                ui.text(|_, n, out| out.push(&n.to_string()));
-                            })
-                            .width(50.);
+            ui.when(
+                |this| this.0.get(),
+                |this, ui| {
+                    ui.stack()
+                        .align_self(Align::Start, Align::Start)
+                        .show(|ui| {
+                            ui.label("anchor");
+                            ui.popup(&this.1, Place::default(), |this, ui| {
+                                ui.list(&this.2, 20., |ui| {
+                                    ui.text(|_, n, out| out.push(&n.to_string()));
+                                })
+                                .width(50.);
+                            });
                         });
-                    });
-            });
+                },
+            );
         }
     }
     let (shown, open) = (Value::new(true), Value::new(true));
@@ -281,9 +284,12 @@ fn a_popup_is_next_to_the_element_before_it() {
                 ui.block().width(50.).height(10.);
                 popup(ui, 1);
                 popup(ui, 2);
-                ui.when(&self.0[0], |_, ui| {
-                    ui.block().width(40.).height(20.);
-                });
+                ui.when(
+                    |this| this.0[0].get(),
+                    |_, ui| {
+                        ui.block().width(40.).height(20.);
+                    },
+                );
                 popup(ui, 3);
             });
         }

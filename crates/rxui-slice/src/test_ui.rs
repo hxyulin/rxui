@@ -6,7 +6,7 @@ use crate::{
     scene::{GlyphUpload, Kind as Shape, Paint},
     source::hash,
     text::{Fit, Glyph, TextEngine, TextStyle},
-    tree::{Kind, LAYER, NONE, ROOT},
+    tree::{Kind, NONE},
 };
 use std::{fmt, hash::Hash, time::Duration};
 
@@ -314,7 +314,7 @@ impl TestElement {
 /// struct Counter(Value<u32>);
 /// impl View for Counter {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-///         ui.label(self.0.map(|n| format!("{n} clicks")));
+///         ui.label(self.0.derive(|n| format!("{n} clicks")));
 ///         ui.button("More").on_click(|this, _| this.0.update(|n| *n += 1));
 ///     }
 /// }
@@ -537,7 +537,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let tree = &self.window.tree;
         let [w, h] = tree.scene.size;
         let mut all = Vec::new();
-        for root in [ROOT, LAYER] {
+        for root in [tree.root, tree.layer] {
             self.collect(root, [0., 0., w, h], 1., &mut all);
         }
         all
