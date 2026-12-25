@@ -269,7 +269,7 @@ pub(crate) struct LayoutStyle {
     pub align_self: [u32; 2],
     /// Row height of a virtual list.
     pub row_height: f32,
-    /// Size of the canvas of `ui.fit`.
+    /// Size of the canvas of `ui.scaled`.
     pub canvas: [f32; 2],
     pub font_size: f32,
     /// A factor of the font size.

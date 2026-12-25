@@ -34,7 +34,7 @@ pub enum PointerButton {
 pub struct PointerEvent {
     /// Logical pixels from the top left of the window.
     pub position: [f32; 2],
-    /// From the top left of the element of the listener, in its own units. Inside of `ui.fit`,
+    /// From the top left of the element of the listener, in its own units. Inside of `ui.scaled`,
     /// these are the units of the canvas.
     pub local: [f32; 2],
     /// How far the pointer moved since the button was pressed, in the units of the element. Only
