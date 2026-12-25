@@ -164,6 +164,14 @@ fn switch_starts_again_for_another_variant() {
                     ui.label("none");
                 }
             });
+            // Numbers with the same tens are the same item.
+            ui.switch_by(
+                &self.0,
+                |n| n.map(|n| n / 10),
+                |_, item, ui| {
+                    ui.label(format!("by {}", item.unwrap_or(-1)));
+                },
+            );
         }
     }
     let value = Value::new(None);
@@ -171,12 +179,16 @@ fn switch_starts_again_for_another_variant() {
     let birth = |t: &Test<Pick>, s: &str| t.window.tree.heads[t.find(s) as usize].birth;
     let none = birth(&t, "none");
     value.set(Some(1));
-    assert_eq!(t.text(), "some 1");
-    let some = birth(&t, "some 1");
+    assert_eq!(t.text(), "some 1 by 1");
+    let [some, by] = ["some 1", "by 1"].map(|s| birth(&t, s));
     assert_ne!(none, some);
     value.set(Some(2));
-    assert_eq!(t.text(), "some 2");
-    assert_eq!(birth(&t, "some 2"), some);
+    assert_eq!(t.text(), "some 2 by 2");
+    assert_ne!(birth(&t, "some 2"), some);
+    assert_eq!(birth(&t, "by 2"), by);
+    value.set(Some(10));
+    assert_eq!(t.text(), "some 10 by 10");
+    assert_ne!(birth(&t, "by 10"), by);
 }
 
 #[test]

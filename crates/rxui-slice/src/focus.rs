@@ -1,7 +1,8 @@
 //! Keys and the element that gets them.
 use crate::{
-    input::{Data, EventState, Named, On},
+    input::{Data, EventState, Named, On, Reach},
     refs::{Request, take_requests},
+    style::Look,
     tree::{Kind, NONE, ROOT, Tree, flag},
     window::Window,
 };
@@ -104,6 +105,40 @@ pub struct RawKeyEvent {
     /// The key is held, and this is not the first event.
     pub repeat: bool,
 }
+impl Key {
+    /// The key while the one for shortcuts is held. See [`Modifiers::command`].
+    pub fn with_command(self) -> KeyEvent {
+        let modifiers = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            control: !cfg!(target_os = "macos"),
+            ..Modifiers::default()
+        };
+        KeyEvent {
+            modifiers,
+            ..self.into()
+        }
+    }
+    /// The key while Shift is held.
+    pub fn with_shift(self) -> KeyEvent {
+        let modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        KeyEvent {
+            modifiers,
+            ..self.into()
+        }
+    }
+}
+impl KeyEvent {
+    /// Whether the key writes a character into an input.
+    fn is_text(&self) -> bool {
+        let m = self.modifiers;
+        // Option writes special characters on a Mac.
+        let is_alt = m.alt && !cfg!(target_os = "macos");
+        matches!(self.key, Key::Char(_)) && !m.control && !m.meta && !is_alt
+    }
+}
 impl From<Key> for KeyEvent {
     fn from(key: Key) -> Self {
         Self {
@@ -121,7 +156,7 @@ impl Tree {
     }
     /// Whether an element can get the focus while it is not disabled.
     pub(crate) fn takes_focus(&self, e: u32) -> bool {
-        match self.style(e).look.focusable {
+        match self.style(e).look.focusable & !Look::DEFAULT_BUTTON {
             0 => matches!(self.heads[e as usize].kind, Kind::Button | Kind::Input),
             1 => true,
             _ => false,
@@ -243,12 +278,16 @@ impl Window {
         }
         self.tell_difference(&old, &new, On::Focus);
     }
-    /// Takes the focus from an element that is gone. After a popup closed, the focus goes back.
+    /// Takes the focus from an element that is gone. After a popup closed, the focus goes back. An
+    /// open dialog always has it.
     pub(crate) fn check_focus(&mut self) {
         let back = self.tree.focus_back.take();
         if !self.focus.is_empty() && self.focused().is_none() {
-            let back = back.filter(|&(e, birth)| self.tree.is_live(e, birth));
-            self.set_focus(back.map(|e| e.0), false);
+            let back = back.and_then(|path| self.focus_target(&path));
+            self.set_focus(back, false);
+        }
+        if !self.tree.popups.is_empty() {
+            self.keep_focus_in_dialog();
         }
     }
     fn move_focus(&mut self, back: bool) -> bool {
@@ -272,7 +311,9 @@ impl Window {
             for request in requests {
                 match request {
                     Request::Focus((e, birth)) if self.tree.is_live(e, birth) => {
-                        self.set_focus(Some(e), true);
+                        if !self.focus_later(e) {
+                            self.set_focus(Some(e), true);
+                        }
                     }
                     Request::Focus(_) => {}
                     Request::Blur => self.set_focus(None, false),
@@ -312,7 +353,17 @@ impl Window {
         self.dispatch(&path, On::RawKey, &state);
         state.prevented.get()
     }
-    /// A key was pressed. The focused element gets it first, and then the ones around it.
+    /// A key was pressed. The order is:
+    ///
+    /// 1. `on_key_capture`, from the outermost element inwards.
+    /// 2. `on_key` of the element with the focus.
+    /// 3. What the key means to a button or an input with the focus. If it means something, the
+    ///    key ends here.
+    /// 4. `on_key` of the elements around it, from the inside outwards.
+    /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, and Enter for the default
+    ///    button of a dialog.
+    ///
+    /// `cx.prevent_default()` ends this after the current step.
     ///
     /// Returns whether something used the key. If not, and if the key writes a text, the caller
     /// passes that to [`Self::text_committed`]. While an input method composes, the caller does
@@ -321,30 +372,61 @@ impl Window {
         let event = event.into();
         let path = self.key_path();
         let state = EventState::new(Data::Key(event));
-        self.dispatch(&path, On::Key, &state);
+        let focused = self.focused().filter(|e| !self.tree.is_disabled(*e));
+        self.dispatch_part(&path, On::Key, &state, Reach::Focused);
+        if !state.prevented.get() {
+            if let Some(e) = focused {
+                if self.control_key(e, &path, event) {
+                    self.run_requests();
+                    return true;
+                }
+                if event.is_text() && self.tree.input(e).is_some() {
+                    self.run_requests();
+                    // The caller gives the text to the input.
+                    return false;
+                }
+            }
+            self.dispatch_part(&path, On::Key, &state, Reach::Around);
+        }
+        self.run_requests();
         if state.prevented.get() {
             return true;
         }
         let KeyEvent { key, modifiers, .. } = event;
-        let focused = self.focused();
-        if let Some(e) = focused
-            && self.tree.heads[e as usize].kind == Kind::Button
-            && matches!(key, Key::Enter | Key::Char(' '))
-            && modifiers == Modifiers::default()
-            && !self.tree.is_disabled(e)
-        {
-            let path = self.focus.clone();
-            self.dispatch(&path, On::Click, &EventState::new(Data::None));
-            return true;
-        }
-        if self.input_key(event) {
-            return true;
-        }
         match key {
+            Key::Up | Key::Down => self.input_key(event, true),
             Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
+            Key::Enter if modifiers == Modifiers::default() => {
+                self.press_default_button(event.repeat)
+            }
             _ => false,
         }
+    }
+    /// Lets the control with the focus use a key. Returns whether it did.
+    fn control_key(&mut self, e: u32, path: &[Named], event: KeyEvent) -> bool {
+        let is_plain = event.modifiers == Modifiers::default();
+        let on = match (self.tree.heads[e as usize].kind, event.key) {
+            (Kind::Button, Key::Enter | Key::Char(' ')) if is_plain => On::Click,
+            (Kind::Input, Key::Enter) if is_plain && self.submits(e) => On::Submit,
+            (Kind::Input, _) => return self.input_key(event, false),
+            _ => return false,
+        };
+        // A held key must not accept what its first press opened.
+        if !event.repeat {
+            let path = if on == On::Submit { &path[..1] } else { path };
+            self.dispatch(path, on, &EventState::new(Data::None));
+        }
+        true
+    }
+    /// Whether an input wants Enter now.
+    fn submits(&self, e: u32) -> bool {
+        let listens = |x: &crate::tree::Extra| x.listeners.iter().any(|l| l.on == On::Submit);
+        self.tree.extra(e).is_some_and(listens)
+            && self
+                .tree
+                .input(e)
+                .is_some_and(|input| !input.is_composing())
     }
     /// Gives the focus to the closest element of a path that can have it. A press in a popup
     /// takes it only if something there can have it.
@@ -358,7 +440,9 @@ impl Window {
                 target = Some(e);
                 break;
             }
-            if self.tree.heads[e as usize].kind == Kind::Popup {
+            if self.tree.heads[e as usize].kind == Kind::Popup
+                || self.tree.heads[e as usize].kind == Kind::Dialog
+            {
                 return;
             }
         }

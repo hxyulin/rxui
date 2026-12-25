@@ -164,7 +164,7 @@ fn card(ui: &mut Ui<'_, Dashboard>, card: &Card, shadow: f32) {
                 ui.text(move |_, out| out.number(number.get(), 1))
                     .fill_width()
                     .font_size(24.)
-                    .line_height(30.)
+                    .line_height(1.25)
                     .weight(600)
                     .tabular();
                 ui.row().gap(2.).height(32.).align(Align::End).show(|ui| {
@@ -217,7 +217,7 @@ impl View for Dashboard {
                 ui.row().gap(8.).align(Align::Center).show(|ui| {
                     ui.label("Overview")
                         .font_size(20.)
-                        .line_height(28.)
+                        .line_height(1.4)
                         .weight(700);
                     ui.spacer();
                     for name in ["Refresh", "Share", "Export", "Range", "Filter", "Settings"] {

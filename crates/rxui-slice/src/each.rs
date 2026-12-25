@@ -33,6 +33,8 @@ pub(crate) trait RowSet {
     fn pull(&self) -> Pulled;
     /// Returns some of the rows.
     fn pull_range(&self, range: Range<usize>) -> Vec<RowId>;
+    /// The template for row `pulled` of the last pull.
+    fn template(&self, pulled: usize) -> usize;
     /// Gives row `pulled` of the last pull to a record. Returns whether its data changed.
     fn assign(&self, pulled: usize, record: u32) -> bool;
     fn release(&self, record: u32);
@@ -66,13 +68,18 @@ pub struct RowFns<V: 'static, T> {
     pub(crate) listeners: Vec<RowCall<V, T>>,
     /// Rows share them, because the content of a part keeps its function.
     pub(crate) parts: Vec<Rc<RowPart<V, T>>>,
+    /// The first one that is true for a row chooses its template. Without any, it is the last one.
+    pub(crate) variants: Vec<RowTest<T>>,
 }
+/// Whether a row has a variant.
+pub(crate) type RowTest<T> = Box<dyn Fn(&T) -> bool>;
 impl<V, T> Default for RowFns<V, T> {
     fn default() -> Self {
         Self {
             binds: Vec::new(),
             listeners: Vec::new(),
             parts: Vec::new(),
+            variants: Vec::new(),
         }
     }
 }
@@ -127,6 +134,13 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             pulled.extend(rows.iter().cloned().map(Some));
             rows.iter().map(Row::id).collect()
         })
+    }
+    fn template(&self, pulled: usize) -> usize {
+        let rows = self.pulled.borrow();
+        let row = rows[pulled].as_ref().expect("the row is not assigned yet");
+        let variants = &self.fns.variants;
+        let found = variants.iter().position(|is_variant| is_variant(row));
+        found.unwrap_or(variants.len())
     }
     fn assign(&self, pulled: usize, record: u32) -> bool {
         let row = self.pulled.borrow_mut()[pulled]
@@ -215,21 +229,32 @@ pub(crate) struct Record {
     pub base: u32,
     pub id: RowId,
 }
-/// A list on the screen.
-pub(crate) struct Each {
-    /// What was recorded, to see whether a new template has the same structure.
-    pub nodes: Rc<Vec<crate::record::Node>>,
+/// What all rows of one kind share.
+pub(crate) struct Template {
     pub parts: Vec<Part>,
     pub binds: Vec<PartBind>,
+    /// Number of the first binding in the [`RowSet`].
+    pub first_bind: u16,
     pub listeners: Vec<(u32, crate::record::Listener)>,
+    /// Records of rows that are gone. Their elements are still reserved.
+    pub free: Vec<u32>,
+}
+/// A list on the screen.
+pub(crate) struct Each {
+    /// What was recorded for each template, to compare it with a new one.
+    pub nodes: Rc<Vec<Vec<crate::record::Node>>>,
+    pub templates: Vec<Template>,
+    /// The template of each record. Empty if there is only one.
+    pub kinds: Vec<u8>,
+    /// The largest number of bindings in a template.
+    pub most_binds: usize,
     pub rows: Rc<dyn RowSet>,
     pub records: Vec<Record>,
-    pub free: Vec<u32>,
     /// Records in the order of the rows.
     pub order: Vec<u32>,
     /// Record for each [`RowId::slot`].
     pub by_slot: Vec<u32>,
-    /// What each binding of each record read last.
+    /// What each binding of each record read last, with [`Self::most_binds`] for each record.
     pub signatures: Vec<u32>,
     /// The selections that rows read, each with the row that was selected last.
     pub selections: Vec<(Selection, Option<RowId>)>,
@@ -239,10 +264,38 @@ pub(crate) struct Each {
     pub range: Option<Range<usize>>,
 }
 impl Each {
-    /// Whether rows of another template can go on with this one.
+    pub fn kind_of(&self, record: u32) -> usize {
+        match self.kinds.is_empty() {
+            true => 0,
+            false => self.kinds[record as usize].into(),
+        }
+    }
+    pub fn template_of(&self, record: u32) -> &Template {
+        &self.templates[self.kind_of(record)]
+    }
+    /// The template that a pulled row needs.
+    pub fn kind_of_pulled(&self, pulled: usize) -> usize {
+        match self.templates.len() {
+            1 => 0,
+            _ => self.rows.template(pulled),
+        }
+    }
+    /// Whether rows of another list can go on with the templates of this one.
     pub fn has_structure_of(&self, other: &Self) -> bool {
+        let mut pairs = self.templates.iter().zip(&other.templates);
         self.range.is_some() == other.range.is_some()
-            && self.parts.len() == other.parts.len()
+            && self.templates.len() == other.templates.len()
+            && pairs.all(|(a, b)| a.has_structure_of(b))
+    }
+    pub fn record_of(&self, id: RowId) -> Option<u32> {
+        let record = *self.by_slot.get(id.slot as usize)?;
+        let live = record != u32::MAX && self.records[record as usize].id == id;
+        live.then_some(record)
+    }
+}
+impl Template {
+    fn has_structure_of(&self, other: &Self) -> bool {
+        self.parts.len() == other.parts.len()
             && self.binds.len() == other.binds.len()
             && self.parts.iter().zip(&other.parts).all(|(a, b)| {
                 a.kind == b.kind
@@ -254,10 +307,5 @@ impl Each {
                 .iter()
                 .zip(&other.binds)
                 .all(|(a, b)| a.part == b.part)
-    }
-    pub fn record_of(&self, id: RowId) -> Option<u32> {
-        let record = *self.by_slot.get(id.slot as usize)?;
-        let live = record != u32::MAX && self.records[record as usize].id == id;
-        live.then_some(record)
     }
 }

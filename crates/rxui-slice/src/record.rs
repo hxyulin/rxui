@@ -57,6 +57,10 @@ pub enum Setting {
     Translate([f32; 2]),
     Offset([f32; 2]),
     Disabled(bool),
+    FontSize(f32),
+    LineHeight(f32),
+    Radius(f32),
+    Border(f32),
 }
 impl Setting {
     /// Writes everything but the text.
@@ -73,6 +77,10 @@ impl Setting {
             Self::Translate(by) => style.look.translate = by,
             Self::Offset(offset) => style.layout.offset = offset,
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
+            Self::FontSize(size) => style.layout.font_size = size,
+            Self::LineHeight(factor) => style.layout.line_height = factor,
+            Self::Radius(radius) => style.look.radius = radius,
+            Self::Border(width) => style.look.border = width,
         }
     }
 }
@@ -107,7 +115,8 @@ pub(crate) enum Content {
     Part(Fill),
     Sized(SizedFill),
     Popup(Rc<PopupSpec>),
-    Each(Rc<Vec<Node>>, Rc<dyn RowSet>),
+    /// The nodes of each template, and the functions of all.
+    Each(Rc<Vec<Vec<Node>>>, Rc<dyn RowSet>),
     /// Number of the part in the [`RowSet`].
     Row(u16),
 }
@@ -157,6 +166,8 @@ pub struct Recorder {
     pub(crate) window_size: Value<[f32; 2]>,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
+    /// The variant of the last run.
+    pub(crate) last_variant: u64,
 }
 impl Recorder {
     pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>) -> Self {
@@ -170,6 +181,15 @@ impl Recorder {
             key: None,
             window_size,
             variant: 0,
+            last_variant: 0,
+        }
+    }
+    /// Everything after this belongs to a variant. Another one than last time starts without the
+    /// states of the last run.
+    pub(crate) fn start_variant(&mut self, variant: u64) {
+        self.variant = variant;
+        if variant != self.last_variant {
+            self.old.clear();
         }
     }
     #[track_caller]
