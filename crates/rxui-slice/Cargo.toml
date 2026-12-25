@@ -33,6 +33,7 @@ window = [
     "dep:objc2-io-surface",
     "dep:objc2-quartz-core",
     "objc2-metal/block2",
+    "objc2-metal/objc2-io-surface",
     "objc2-foundation/NSObjCRuntime",
     "objc2-foundation/NSRunLoop",
 ]
@@ -145,6 +146,8 @@ rxui-draw.workspace = true
 taffy = { workspace = true, features = ["taffy_tree"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+# Buffers as a decoder has them.
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["CVPixelBufferPool"] }
 # Draws layers into a texture, also without a screen.
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "CARenderer",

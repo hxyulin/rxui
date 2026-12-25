@@ -61,6 +61,34 @@ fn create(properties: &[(&CFString, &CFType)]) -> Option<CFRetained<IOSurfaceRef
     unsafe { IOSurfaceRef::new(properties.as_opaque()) }
 }
 
+/// Says that a picture is BT.709, with the curve of sRGB, where it says nothing itself.
+///
+/// Without this, the window server takes BT.601.
+pub(super) fn complete_colors(buffer: &CVPixelBuffer) {
+    // SAFETY: Keys and values are valid strings that belong together, for the whole life of the
+    // process.
+    unsafe {
+        for (key, value) in [
+            (
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+            ),
+            (
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_709_2,
+            ),
+            (
+                kCVImageBufferTransferFunctionKey,
+                kCVImageBufferTransferFunction_sRGB,
+            ),
+        ] {
+            if !buffer.has_attachment(key) {
+                buffer.set_attachment(key, value, CVAttachmentMode::ShouldPropagate);
+            }
+        }
+    }
+}
+
 impl Surface {
     /// Creates a surface for premultiplied sRGB, as blue, green, red and alpha.
     pub fn bgra(size: [u32; 2]) -> Option<Self> {
@@ -115,28 +143,9 @@ impl Surface {
             CVPixelBufferCreateWithIOSurface(None, &surface, None, NonNull::from(&mut buffer));
             CFRetained::from_raw(NonNull::new(buffer)?)
         };
-        // Without these, the window server takes BT.601. The other backends show the values
-        // as sRGB, so the transfer function is not the one of BT.709. A buffer gives its
-        // attachments to its surface.
-        // SAFETY: Keys and values are valid strings that belong together.
-        unsafe {
-            for (key, value) in [
-                (
-                    kCVImageBufferYCbCrMatrixKey,
-                    kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-                ),
-                (
-                    kCVImageBufferColorPrimariesKey,
-                    kCVImageBufferColorPrimaries_ITU_R_709_2,
-                ),
-                (
-                    kCVImageBufferTransferFunctionKey,
-                    kCVImageBufferTransferFunction_sRGB,
-                ),
-            ] {
-                buffer.set_attachment(key, value, CVAttachmentMode::ShouldPropagate);
-            }
-        }
+        // The other backends show the values as sRGB, so the transfer function is not the one of
+        // BT.709. A buffer gives its attachments to its surface.
+        complete_colors(&buffer);
         Some(Self(surface))
     }
     pub fn size(&self) -> [u32; 2] {

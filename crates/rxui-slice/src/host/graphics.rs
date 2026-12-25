@@ -1,6 +1,7 @@
 //! The backend of a host: the CPU, Metal on macOS, or wgpu on Linux.
 #[cfg(all(target_os = "linux", feature = "wgpu"))]
 use super::system::gpu::Gpu;
+use super::video::Shot;
 #[cfg(target_os = "macos")]
 use crate::metal::{Metal, MetalError, MetalScene, MetalTarget};
 #[cfg(all(target_os = "linux", feature = "wgpu"))]
@@ -136,6 +137,33 @@ impl AnyBackend {
             #[cfg(all(target_os = "linux", feature = "wgpu"))]
             Self::Wgpu(gpu) => Ok(Self::Wgpu(Box::new(gpu.again()?))),
             _ => Self::new(self.graphics()),
+        }
+    }
+    /// Replaces the picture of a video, also by one of a decoder.
+    pub fn show(&mut self, video: VideoId, picture: Shot<'_>) -> Result<(), GraphicsError> {
+        match (self, picture) {
+            (this, Shot::Planes(picture)) => this.set_video(video, &picture),
+            #[cfg(target_os = "macos")]
+            (Self::Metal(metal), Shot::Lent(lent)) => {
+                let buffer = &lent.buffer.0;
+                Ok(metal.set_video_surface(video, buffer.surface(), buffer.size(), lent.clone())?)
+            }
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            (Self::Wgpu(gpu), Shot::Lent(lent)) => {
+                Ok(gpu.set_video_buffer(video, lent)?)
+            }
+            // `import` refuses such a buffer.
+            (Self::Cpu(_), Shot::Lent(_)) => Ok(()),
+        }
+    }
+    #[cfg(any(target_os = "macos", feature = "wgpu"))]
+    pub fn free_finished(&mut self) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Metal(metal) => metal.free_finished(),
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(gpu) => gpu.backend.free_finished(),
+            Self::Cpu(_) => {}
         }
     }
     pub fn graphics(&self) -> Graphics {

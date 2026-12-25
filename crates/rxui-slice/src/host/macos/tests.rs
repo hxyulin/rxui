@@ -1,6 +1,7 @@
 //! The layers of a window without a window: `CARenderer` draws them into a texture.
 #![allow(unsafe_code)]
 use super::{
+    Importer,
     stage::Stage,
     surface::{Surface, srgb},
 };
@@ -9,7 +10,7 @@ use crate::{
     cpu::CpuError,
     engine::Engine,
     host::{
-        Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter,
+        Canvas, Graphics, GraphicsError, Picture, Refusal, Renderer, VideoStream, VideoWriter,
         surfaces::Surfaces, video::Follower,
     },
     metal::{Metal, OffscreenTexture},
@@ -19,6 +20,15 @@ use objc2::{
     rc::{Retained, autoreleasepool},
     runtime::AnyObject,
 };
+use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
+    CVPixelBufferGetIOSurface, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+    CVPixelBufferPool, CVPixelBufferUnlockBaseAddress, kCVImageBufferTransferFunctionKey,
+    kCVImageBufferTransferFunction_ITU_R_709_2, kCVPixelBufferHeightKey,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey,
+    kCVPixelBufferWidthKey,
+};
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::{
     MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize,
@@ -27,7 +37,15 @@ use objc2_metal::{
 use objc2_quartz_core::{
     CALayer, CARenderer, CATransaction, kCARendererColorSpace, kCARendererMetalCommandQueue,
 };
-use std::{ptr::NonNull, rc::Rc, sync::Arc};
+use std::{
+    collections::HashSet,
+    ptr::NonNull,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 const FONT: &[u8] = include_bytes!("../../../../rxui-draw/tests/fonts/SourceSans3-Regular.otf");
 const SCALE: f32 = 2.;
@@ -296,7 +314,7 @@ fn a_video_layer_looks_as_a_metal_frame() {
     for size in [SIZE, SIZE.map(|v| v / 2)] {
         let view = Entity::new(Hud::new());
         let (stream, writer): (_, VideoWriter) =
-            VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), || ());
+            VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
         let mut cpu = Cpu::new(&view, Some(stream));
         writer.send(picture(size));
         cpu.show();
@@ -332,7 +350,7 @@ fn a_picture_and_a_value_can_change_alone() {
     let hud = Hud::new();
     let text = hud.text.clone();
     let view = Entity::new(hud);
-    let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), || ());
+    let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
     let mut cpu = Cpu::new(&view, Some(stream));
     let gray = |luma| {
         let mut picture = picture(SIZE);
@@ -367,7 +385,7 @@ fn a_picture_and_a_value_can_change_alone() {
 fn content_stays_at_the_top_left_while_the_window_changes() {
     for is_flipped in [false, true] {
         let view = Entity::new(Hud::new());
-        let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), || ());
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
         let mut cpu = Cpu::new(&view, Some(stream));
         writer.send(picture(SIZE));
         cpu.stage.root.setGeometryFlipped(is_flipped);
@@ -452,4 +470,220 @@ fn a_window_without_a_free_surface_waits() {
     assert_eq!(surfaces.take([32, 32], Surface::bgra), Ok(Some(0)));
     surfaces.free_unused();
     assert_eq!(surfaces.take([32, 32], Surface::bgra), Ok(Some(0)));
+}
+
+/// Buffers in the memory of others, as VideoToolbox uses them.
+struct Decoder(CFRetained<CVPixelBufferPool>);
+impl Decoder {
+    fn new(size: [u32; 2], format: &[u8; 4]) -> Self {
+        let number = |v| CFNumber::new_i64(i64::from(v));
+        let (width, height) = (number(size[0]), number(size[1]));
+        let format = number(u32::from_be_bytes(*format));
+        let surface = CFDictionary::<CFString, CFType>::empty();
+        let mut pool = std::ptr::null_mut();
+        // SAFETY: The keys have values of the documented types. The call writes one pointer, which
+        // this function then owns.
+        unsafe {
+            let attributes = CFDictionary::<CFString, CFType>::from_slices(
+                &[
+                    kCVPixelBufferWidthKey,
+                    kCVPixelBufferHeightKey,
+                    kCVPixelBufferPixelFormatTypeKey,
+                    kCVPixelBufferIOSurfacePropertiesKey,
+                ],
+                &[
+                    width.as_ref(),
+                    height.as_ref(),
+                    format.as_ref(),
+                    surface.as_ref(),
+                ],
+            );
+            let attributes = Some(attributes.as_opaque());
+            CVPixelBufferPool::create(None, None, attributes, NonNull::from(&mut pool));
+            Self(CFRetained::from_raw(NonNull::new(pool).unwrap()))
+        }
+    }
+    fn buffer(&self) -> CFRetained<CVPixelBuffer> {
+        let mut buffer = std::ptr::null_mut();
+        // SAFETY: As in `new`.
+        unsafe {
+            CVPixelBufferPool::create_pixel_buffer(None, &self.0, NonNull::from(&mut buffer));
+            CFRetained::from_raw(NonNull::new(buffer).unwrap())
+        }
+    }
+    /// Writes a picture as the hardware would do it.
+    fn decode(&self, picture: &Picture) -> CFRetained<CVPixelBuffer> {
+        let buffer = self.buffer();
+        let width = picture.size[0] as usize;
+        // SAFETY: The memory has all rows of both planes, and stays at its place while it is
+        // locked. Nobody else uses it, because the pool gives out only free buffers.
+        unsafe {
+            CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags(0));
+            for (plane, from) in [&picture.luma, &picture.chroma].into_iter().enumerate() {
+                let to = CVPixelBufferGetBaseAddressOfPlane(&buffer, plane).cast::<u8>();
+                let stride = CVPixelBufferGetBytesPerRowOfPlane(&buffer, plane);
+                for (y, row) in from.chunks_exact(width).enumerate() {
+                    std::ptr::copy_nonoverlapping(row.as_ptr(), to.add(y * stride), width);
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags(0));
+        }
+        buffer
+    }
+}
+fn surface_id(buffer: &CVPixelBuffer) -> u32 {
+    CVPixelBufferGetIOSurface(Some(buffer)).unwrap().id()
+}
+/// Counts how often it was dropped.
+struct Counted(Arc<AtomicU32>);
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_decoder_gets_its_buffers_back_and_nobody_copies() {
+    let (stream, writer) =
+        VideoStream::for_layers(VideoId(1), Box::new(|_| panic!("a copy")), Importer::Layer, || ());
+    let mut follower = Follower::new(Rc::new(stream));
+    let mut stage = stage_of(SIZE, true);
+    let decoder = Decoder::new([64, 32], b"420v");
+    let returned = Arc::new(AtomicU32::new(0));
+    let count = || returned.load(Ordering::Relaxed);
+    let mut all = HashSet::new();
+    let mut send = || {
+        let pixels = decoder.buffer();
+        all.insert(surface_id(&pixels));
+        let buffer = writer.import(&pixels).unwrap();
+        writer.show(&buffer, Counted(returned.clone()));
+        pixels
+    };
+    // A picture that nobody has seen returns at once.
+    drop([send(), send(), send()]);
+    assert_eq!(count(), 2);
+    for index in 0..100 {
+        let pixels = send();
+        let (image, arrival) = follower.take().unwrap();
+        assert_eq!(arrival.skipped, if index == 0 { 3 } else { 0 });
+        // The layer has the very memory of the decoder.
+        let wanted = CVPixelBufferGetIOSurface(Some(&pixels)).unwrap();
+        assert!(std::ptr::eq(image.contents(), (*wanted).as_ref()));
+        stage.show(None, Some(image), SCALE);
+        // One is on the screen.
+        assert_eq!(count(), 3 + index);
+    }
+    // A window that closes gives everything back.
+    drop((stage, follower));
+    assert_eq!(count(), 103);
+    println!("{} buffers for 103 pictures", all.len());
+    assert!(all.len() <= 6, "{}", all.len());
+}
+
+#[test]
+fn a_picture_that_cannot_be_shown_is_refused() {
+    let buffer = |size, format| Decoder::new(size, format).buffer();
+    let layer = |b: &CVPixelBuffer| Importer::Layer.import(b).map(drop);
+    let metal = |b: &CVPixelBuffer| Importer::Metal.import(b).map(drop);
+    let good = buffer([64, 32], b"420v");
+    assert_eq!((layer(&good), metal(&good)), (Ok(()), Ok(())));
+    let full = buffer([64, 32], b"420f");
+    assert_eq!((layer(&full), metal(&full)), (Ok(()), Err(Refusal::Colors)));
+    let ten_bits = buffer([64, 32], b"x420");
+    assert_eq!(layer(&ten_bits), Err(Refusal::Format));
+    let odd = buffer([63, 32], b"420v");
+    assert_eq!(layer(&odd), Err(Refusal::Invalid));
+    // A stream without a host has no place for it.
+    let (_stream, writer) = VideoStream::new(VideoId(1), || ());
+    assert_eq!(writer.import(&good).unwrap_err(), Refusal::NoPlace);
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn a_picture_of_a_decoder_looks_as_its_copy() {
+    let shot = picture(SIZE);
+    let decoder = Decoder::new(SIZE, b"420v");
+    let show = |is_lent: bool, transfer: Option<&CFString>| {
+        let view = Entity::new(Hud::new());
+        let create = Box::new(Surface::nv12);
+        let (stream, writer) =
+            VideoStream::for_layers(VideoId(1), create, Importer::Layer, || ());
+        let mut cpu = Cpu::new(&view, Some(stream));
+        if is_lent {
+            let pixels = decoder.decode(&shot);
+            if let Some(transfer) = transfer {
+                // SAFETY: The value is one of the documented ones for this key.
+                unsafe {
+                    pixels.set_attachment(
+                        kCVImageBufferTransferFunctionKey,
+                        transfer,
+                        objc2_core_video::CVAttachmentMode::ShouldPropagate,
+                    );
+                }
+            }
+            writer.show(&writer.import(&pixels).unwrap(), ());
+        } else {
+            writer.send(shot.clone());
+        }
+        cpu.show();
+        render(&cpu.stage.root, SIZE)
+    };
+    let copy = show(false, None);
+    assert!(copy == show(true, None));
+    // The curve of BT.709, as many decoders tell it, makes dark parts look different.
+    // SAFETY: The constant is a valid string for the whole life of the process.
+    let bt709 = unsafe { kCVImageBufferTransferFunction_ITU_R_709_2 };
+    let tagged = show(true, Some(bt709));
+    println!("with the curve of BT.709: {:?}", difference(copy.into_iter().zip(tagged)));
+}
+
+#[test]
+#[ignore = "requires a native GPU; run with -- --ignored"]
+fn metal_draws_the_memory_of_a_decoder() {
+    let shot = picture(SIZE);
+    let decoder = Decoder::new(SIZE, b"420v");
+    let view = Entity::new(Hud::new());
+    let right = metal(&view, Some(shot.clone()));
+    let mut renderer = Renderer::new(engine(), Graphics::Metal).unwrap();
+    let (stream, writer) = VideoStream::for_content(VideoId(1), Importer::Metal, || ());
+    let mut canvas = Canvas::new(window(&view), Some(Rc::new(stream)));
+    canvas.window.set_colors([0.1, 0.2, 0.3, 1.], &[]);
+    let texture = OffscreenTexture::new(renderer.metal().unwrap(), SIZE).unwrap();
+    let returned = Arc::new(AtomicU32::new(0));
+    let count = || returned.load(Ordering::Relaxed);
+    for index in 0..20 {
+        let pixels = decoder.decode(&shot);
+        writer.show(&writer.import(&pixels).unwrap(), Counted(returned.clone()));
+        drop(pixels);
+        (renderer.draw(&mut canvas, SIZE, SCALE, texture.target())).unwrap();
+        renderer.metal().unwrap().wait();
+        renderer.free_finished();
+        // Only the last one is still needed.
+        assert_eq!(count(), index);
+    }
+    let pixels = texture.read(renderer.metal().unwrap());
+    let pixels = pixels.as_chunks::<4>().0.iter();
+    let (most, _) = difference(pixels.map(|&[r, g, b, a]| [b, g, r, a]).zip(right));
+    assert_eq!(most, 0);
+    // A copy takes its place.
+    writer.send(shot);
+    (renderer.draw(&mut canvas, SIZE, SCALE, texture.target())).unwrap();
+    renderer.metal().unwrap().wait();
+    assert_eq!(count(), 20);
+}
+
+#[test]
+fn a_pool_waits_for_the_window_server() {
+    let decoder = Decoder::new([64, 32], b"420v");
+    let first = decoder.buffer();
+    let (id, surface) = (surface_id(&first), CVPixelBufferGetIOSurface(Some(&first)).unwrap());
+    // As the window server does while it reads.
+    surface.increment_use_count();
+    drop(first);
+    let next: Vec<_> = (0..4).map(|_| decoder.buffer()).collect();
+    assert!(next.iter().all(|buffer| surface_id(buffer) != id));
+    drop(next);
+    surface.decrement_use_count();
+    let next: Vec<_> = (0..5).map(|_| decoder.buffer()).collect();
+    assert!(next.iter().any(|buffer| surface_id(buffer) == id));
 }

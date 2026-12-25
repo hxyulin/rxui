@@ -11,6 +11,7 @@
 //! What all systems share is here: input, content, videos and reports. Each system has a module
 //! with its `State`, which opens the windows and decides when a frame starts.
 mod graphics;
+mod hardware;
 mod input;
 mod keyboard;
 mod renderer;
@@ -25,12 +26,15 @@ mod video;
 
 use crate::{Entity, FrameCounts, View, Window, scene::VideoId, set_waker};
 pub use graphics::{Graphics, GraphicsError, Target};
+pub use hardware::{Refusal, VideoBuffer};
 use input::Input;
 pub use input::TestInput;
 pub use renderer::{Canvas, Renderer};
 use std::{fmt, rc::Rc, time::Duration};
 use system::State;
-pub use system::now;
+#[cfg(target_os = "linux")]
+pub use system::{Colors, Dmabuf, DmabufFormat, DmabufPlane, Matrix};
+pub use system::{Source, now};
 pub use video::{Arrival, Picture, VideoStream, VideoWriter};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 
@@ -266,10 +270,7 @@ impl Host {
         self.videos += 1;
         let id = VideoId(self.videos);
         let wake = waker(self.event_loop.create_proxy());
-        let (stream, writer) = match self.state.video_surfaces() {
-            Some(create) => VideoStream::for_layers(id, create, wake),
-            None => VideoStream::new(id, wake),
-        };
+        let (stream, writer) = self.state.video(id, wake);
         (Rc::new(stream), writer)
     }
     /// Sets what gets reports about each frame.

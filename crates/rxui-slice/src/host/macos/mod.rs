@@ -6,6 +6,7 @@
 //!
 //! The CPU draws into surfaces, which the window server shows without a copy. A video is then a
 //! layer of its own below the content, so a new picture draws nothing.
+mod hardware;
 mod layer;
 mod pacing;
 mod pasteboard;
@@ -16,8 +17,13 @@ mod tests;
 
 use super::{
     Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Refresh, Renderer, Report,
-    Shell, WindowOptions, sleep, time, video, video::Follower, waker,
+    Shell, WindowOptions, sleep, time,
+    video::{Follower, VideoStream, VideoWriter},
+    waker,
 };
+use crate::scene::VideoId;
+pub use hardware::Source;
+pub(super) use hardware::{Buffer, Importer};
 pub use layer::now;
 use layer::{Image, Layer};
 use pacing::{Pace, Start};
@@ -99,11 +105,17 @@ impl State {
             next_start: None,
         })
     }
-    /// Creates the surfaces of a video, if it has a layer of its own.
-    pub fn video_surfaces(&self) -> Option<video::Create> {
+    /// Makes a video, which has a layer of its own if the CPU draws.
+    pub fn video(
+        &self,
+        id: VideoId,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> (VideoStream, VideoWriter) {
         match self.shell.renderer.graphics() {
-            Graphics::Metal => None,
-            Graphics::Cpu => Some(Box::new(Surface::nv12)),
+            Graphics::Metal => VideoStream::for_content(id, Importer::Metal, wake),
+            Graphics::Cpu => {
+                VideoStream::for_layers(id, Box::new(Surface::nv12), Importer::Layer, wake)
+            }
         }
     }
     pub fn take_presented(&mut self) {
@@ -207,8 +219,8 @@ impl State {
             shown.idle += 1;
             return Ok(false);
         }
-        let (surface, arrival) = video.unzip();
-        (shown.layer).show(image.filter(|_| is_new), surface, shown.scale);
+        let (picture, arrival) = video.unzip();
+        (shown.layer).show(image.filter(|_| is_new), picture, shown.scale);
         let commit = now();
         let gpu_seconds = (self.shell.renderer.metal()).map_or(0., |metal| metal.gpu_seconds());
         shown.pace.drew(frame, start, commit, gpu_seconds);
@@ -296,6 +308,7 @@ impl State {
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
         }
+        self.shell.renderer.free_finished();
         // A frame of one window can change values that another one follows.
         for shown in &mut self.windows {
             (shown.input.keyboard).follow_caret(&shown.canvas.window, &shown.native);
