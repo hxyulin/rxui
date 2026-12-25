@@ -265,7 +265,7 @@ itself.
 - A password appears as one bullet for each character, never as text.
 
 An update comes at most ten times a second, with a last one after a movement ends. Changes of the
-focus and of the focused text do not wait. A frame that changes no semantics changes no element.
+focus do not wait, and changes of the focused text wait only if it has more than 5,000 bytes. A frame that changes no semantics changes no element.
 
 A screen reader user will notice these limits:
 
@@ -277,6 +277,7 @@ A screen reader user will notice these limits:
   send no event for them. Reading beyond the visible part of a list does not scroll the view, but
   focusing a control there does.
 - A virtual list or table contains only its mounted rows. Their position and the total are known.
+- The browser's find-in-page also matches the invisible text, and shows no highlight there.
 - Support for `aria-activedescendant` varies between screen readers and browsers.
 
 ## Tab and the page

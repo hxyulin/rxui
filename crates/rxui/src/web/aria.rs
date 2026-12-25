@@ -159,6 +159,21 @@ fn value<'a>(node: &Node, nodes: &impl Fn(NodeId) -> Option<&'a Node>) -> Option
         text
     })
 }
+/// Whether the content of a node is text, which its value has as a whole.
+fn holds_text(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Label
+            | Role::Heading
+            | Role::Link
+            | Role::Status
+            | Role::Alert
+            | Role::ListItem
+            | Role::Cell
+            | Role::ColumnHeader
+            | Role::GenericContainer
+    )
+}
 /// Puts links at their text, so a sentence is read in order.
 fn with_links<'a>(
     text: String,
@@ -210,10 +225,20 @@ pub(super) fn describe<'a>(
     let mut label = node.label().filter(|l| !l.is_empty() && !silent);
     let mut value = value(node, nodes).filter(|_| !silent);
 
+    // A named control does not repeat its text, but `aria-labelledby` can still read it here.
+    let hidden = silent && holds_text(kind) && children.is_empty();
+    if hidden {
+        (label, value) = (node.label(), self::value(node, nodes));
+    }
+    let is_link = |id: &NodeId| nodes(*id).is_some_and(|n| n.role() == R::Link);
+    let linked = value.is_some() && !children.is_empty() && children.iter().all(is_link);
+
     let content = match kind {
         // An input has no content.
         _ if range.is_some() => Vec::new(),
-        R::Label if !children.is_empty() => {
+        _ if linked && holds_text(kind) => {
+            // A heading is named by its text.
+            label = label.filter(|l| Some(*l) != value.as_deref());
             with_links(value.take().unwrap_or_default(), children, nodes)
         }
         // The value is what the content shows.
@@ -228,17 +253,7 @@ pub(super) fn describe<'a>(
         }
         // Text rather than a name: only text can be read in parts, and only a change of text is
         // announced in a live region.
-        R::Label
-        | R::Heading
-        | R::Link
-        | R::Status
-        | R::Alert
-        | R::ListItem
-        | R::Cell
-        | R::ColumnHeader
-        | R::GenericContainer
-            if children.is_empty() =>
-        {
+        _ if holds_text(kind) && children.is_empty() => {
             let value = value.take();
             let text = label.take().map(str::to_owned).or(value);
             let text = text.filter(|t| !t.is_empty());
@@ -294,14 +309,15 @@ pub(super) fn describe<'a>(
             set("aria-atomic", "true".into());
         }
     }
+    if hidden {
+        set("aria-hidden", "true".into());
+    }
     if silent {
         return Description {
             attributes,
             place: place(node, scale),
             clips: node.clips_children(),
-            content: (content.into_iter())
-                .filter(|c| matches!(c, Content::Node(_)))
-                .collect(),
+            content,
             inner: context,
             range: None,
         };
@@ -390,7 +406,8 @@ pub(super) fn describe<'a>(
     if let Some(position) = node.position_in_set() {
         set("aria-posinset", (position + 1).to_string());
         // -1 means that the size is unknown.
-        let size = context.set_size.map_or("-1".into(), |s| s.to_string());
+        let size = node.size_of_set().or(context.set_size);
+        let size = size.map_or("-1".into(), |s| s.to_string());
         set("aria-setsize", size);
     }
     let header_rows = usize::from(node.row_count().is_some());
@@ -453,7 +470,11 @@ pub(super) fn describe<'a>(
     Description {
         range: range.map(number),
         inner: Context {
-            set_size: node.size_of_set().or(context.set_size),
+            // An item has the size of the set it is in, which says nothing about its content.
+            set_size: match node.position_in_set() {
+                Some(_) => None,
+                None => node.size_of_set().or(context.set_size),
+            },
             grid: if kind == R::Table {
                 selectable_table(node)
             } else {
@@ -632,6 +653,23 @@ mod tests {
             shown.content,
             [part("See "), link(2), part(" and "), link(3), part(".")]
         );
+        // Whatever the text is, and without its words as a name or description.
+        for (role, attributes) in [
+            (Role::Status, &["role=status"][..]),
+            (Role::Alert, &["role=alert"]),
+            (Role::ListItem, &["role=listitem"]),
+            (Role::Cell, &["role=cell"]),
+            (Role::Heading, &["role=heading"]),
+        ] {
+            let mut nodes = nodes.clone();
+            nodes.get_mut(&1).unwrap().set_role(role);
+            if role == Role::Heading {
+                nodes.get_mut(&1).unwrap().set_label("See a and b.");
+            }
+            let other = show_in(&nodes, 1, Context::default());
+            assert_eq!(other.content, shown.content);
+            assert_eq!(list(&other), attributes);
+        }
     }
     #[test]
     fn a_named_control_silences_its_text_but_not_controls_in_it() {
@@ -654,7 +692,9 @@ mod tests {
         ]);
         let inner = show_in(&nodes, 1, Context::default()).inner;
         let caption = show_in(&nodes, 2, inner);
-        assert_eq!((list(&caption), caption.content), (vec![], vec![]));
+        // It can still name something else.
+        assert_eq!(list(&caption), ["aria-hidden=true"]);
+        assert_eq!(caption.content, text("main.rs"));
         let close = show_in(&nodes, 3, inner);
         assert_eq!(
             list(&close),
@@ -734,6 +774,12 @@ mod tests {
             list(&item),
             ["role=listitem", "aria-posinset=1", "aria-setsize=50"]
         );
+        // Most standard controls have the size on each item.
+        let (radio, _) = show(node(Role::RadioButton, |n| {
+            n.set_position_in_set(1);
+            n.set_size_of_set(3);
+        }));
+        assert_eq!(radio[2..], ["aria-posinset=2", "aria-setsize=3"]);
     }
     #[test]
     fn places_are_css_pixels_relative_to_the_parent() {

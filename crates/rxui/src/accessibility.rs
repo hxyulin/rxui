@@ -440,18 +440,28 @@ impl AccessKitTree {
         };
         if *key == next && self.scale == scale {
             Due::Never
-        } else if (key.focus, key.link_focus, key.text_revision, key.composing)
-            != (
-                next.focus,
-                next.link_focus,
-                next.text_revision,
-                next.composing,
-            )
+        } else if (key.focus, key.link_focus) != (next.focus, next.link_focus)
+            || self.conceals_text(ui)
         {
             Due::Now
+        } else if (key.text_revision, key.composing) != (next.text_revision, next.composing) {
+            Due::Text
         } else {
             Due::Later
         }
+    }
+    /// Whether text that was published belongs to a field that is a password field now, or gone.
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    fn conceals_text(&self, ui: &Ui) -> bool {
+        let fields = self.runs.keys().chain(self.value_only_revisions.keys());
+        fields.into_iter().any(|id| {
+            let role = self.published(*id).and_then(|id| self.nodes.get(&id));
+            // Selectable labels come and go while a list scrolls.
+            role.is_some_and(|n| !matches!(n.role(), Role::Label | Role::PasswordInput))
+                && ui
+                    .semantic_node(*id)
+                    .is_none_or(|n| n.role == SemanticRole::PasswordInput)
+        })
     }
     fn allocate(&mut self) -> NodeId {
         let id = NodeId(self.next_id);
@@ -1034,7 +1044,9 @@ pub(crate) enum Due {
     /// Nothing has changed.
     Never,
     Later,
-    /// The focus or the focused text has changed.
+    /// The focused text has changed.
+    Text,
+    /// The focus has changed, or text has become a secret.
     Now,
 }
 /// Identity of the window's node.

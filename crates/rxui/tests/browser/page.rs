@@ -35,6 +35,8 @@ mod page {
         Single,
         /// What the accessibility cases look at.
         Controls,
+        /// Standard controls with parts that depend on each other.
+        Parts,
     }
     #[derive(Default)]
     struct Controls {
@@ -46,6 +48,7 @@ mod page {
         /// Refuses new volumes.
         locked: bool,
         removed: bool,
+        reveal: bool,
     }
     impl Page {
         fn controls(&self, cx: &mut ViewContext<'_, Self>) -> Element {
@@ -103,7 +106,7 @@ mod page {
                 .child(
                     text_input(controls.password.clone())
                         .key("password")
-                        .password(true)
+                        .password(!controls.reveal)
                         .accessibility_label("Secret")
                         .on_change(cx.listener(|page, event: &TextChangeEvent, _| {
                             page.controls.password = event.value.clone();
@@ -135,11 +138,34 @@ mod page {
                 )
         }
     }
+    impl Page {
+        fn parts(&self, cx: &mut ViewContext<'_, Self>) -> Element {
+            let undo = link("Undo", cx.listener(|_, _: &LinkEvent, _| {}));
+            column()
+                .fill_width()
+                .padding(10.)
+                .gap(4.)
+                .child(
+                    radio_group()
+                        .options(["Left", "Right"].map(|side| choice(side, side)))
+                        .selected("Left")
+                        .accessibility_label("Side"),
+                )
+                .child(
+                    rich_text([span("Saved. "), undo, span(" now")])
+                        .accessibility_role(SemanticRole::Status),
+                )
+                .child(disclosure(cx, "Details", label("More text")).expanded(true))
+        }
+    }
     impl View for Page {
         fn view(&self, cx: &mut ViewContext<'_, Self>) -> impl IntoElement {
             self.dark.set(cx.theme() == Theme::dark());
             if self.rows == Rows::Controls {
                 return self.controls(cx);
+            }
+            if self.rows == Rows::Parts {
+                return self.parts(cx);
             }
             // The script clicks in the middle of these rows, which are 40 px apart.
             let column = column()
@@ -239,6 +265,7 @@ mod page {
         let rows = match kind {
             "single" => Rows::Single,
             "controls" => Rows::Controls,
+            "parts" => Rows::Parts,
             _ => Rows::All,
         };
         let app = WebCanvas::new("rxui")
@@ -303,6 +330,11 @@ mod page {
     #[wasm_bindgen]
     pub fn save() -> Result<(), JsError> {
         update(|page, _| page.controls.saves += 1)
+    }
+    /// Shows the password as text, or hides it again.
+    #[wasm_bindgen]
+    pub fn reveal(shown: bool) -> Result<(), JsError> {
+        update(|page, _| page.controls.reveal = shown)
     }
     /// Lets the view refuse new volumes.
     #[wasm_bindgen]

@@ -278,12 +278,12 @@ class Check {
     return this.run(() => seen.changes);
   }
   /** Checks that the mirror lies on the canvas. */
-  async aligned() {
-    const [canvas, mirror] = await this.run(() => ["rxui", "rxui-rxui-0"].map((id) => {
-      const { x, y, width, height } = document.getElementById(id).getBoundingClientRect();
-      return [x, y, width, height].map(Math.round);
-    }));
-    equal("place of the mirror", mirror, canvas);
+  async aligned(what) {
+    await this.until(`the mirror on ${what}`, () => {
+      const [canvas, mirror] = ["rxui", "rxui-rxui-0"].map((id) =>
+        document.getElementById(id).getBoundingClientRect());
+      return Math.abs(canvas.x - mirror.x) < 1 && Math.abs(canvas.y - mirror.y) < 1;
+    });
   }
   async notBlank() {
     const picture = (await this.page.locator("#rxui").screenshot()).toString("base64");
@@ -492,7 +492,11 @@ const cases = [
     const at = names.indexOf("Read the ");
     equal("sentence", names.slice(at, at + 3), ["Read the ", "manual", " first."]);
     equal("hidden text field", (await t.tree()).filter((n) => n.role === "textbox").length, 2);
-    await t.aligned();
+    await t.aligned("the canvas");
+    equal("sizes", ...await t.run(() => ["rxui", "rxui-rxui-0"].map((id) => {
+      const { width, height } = document.getElementById(id).getBoundingClientRect();
+      return [width, height];
+    })));
     const item = t.page.getByRole("listitem").nth(2);
     equal("position", await item.evaluate((e) => [e.ariaPosInSet, e.ariaSetSize]), ["3", "50"]);
     // The box of an element is where the canvas shows it.
@@ -500,11 +504,52 @@ const cases = [
     await t.page.mouse.click(box.x + 8, box.y + box.height / 2);
     await t.reads('checkbox "Wrap lines" checked:true');
   }, CONTROLS],
+  ["accessibility: controls made of parts", async (t) => {
+    const right = t.page.getByRole("radio", { name: "Right" });
+    equal("position", await right.evaluate((e) => [e.ariaPosInSet, e.ariaSetSize]), ["2", "2"]);
+    const status = t.page.getByRole("status");
+    equal("status", await status.evaluate((e) => [e.textContent, e.ariaDescription]),
+      ["Saved. Undo now", null]);
+    await t.reads('button "Details" expanded:true');
+    // Its name is a text that the button keeps to itself.
+    await t.reads('group "Details"');
+  }, { hash: "#parts" }],
+  ["accessibility: the mirror follows the canvas", async (t) => {
+    const style = (css) => t.run((css) => {
+      document.getElementById("rxui").style.cssText += css;
+    }, css);
+    await style("margin: 0 auto");
+    await t.page.setViewportSize({ width: 900, height: 400 });
+    await t.aligned("a centred canvas in a wider window");
+    for (const position of ["fixed", "sticky"]) {
+      await style(`position: ${position}; top: 0`);
+      await t.run(() => scrollTo(0, 500));
+      await t.aligned(`a ${position} canvas`);
+      await t.run(() => scrollTo(0, 0));
+      await t.aligned(`a ${position} canvas, scrolled back`);
+    }
+    await style("position: static");
+    await t.run(() => {
+      document.body.style.cssText = "transform: scale(2.5); transform-origin: 10px 0";
+      page.save();
+    });
+    await t.aligned("a scaled canvas");
+    // A scroll container that is not the containing block of the mirror.
+    await t.run(() => {
+      document.body.style.cssText = "";
+      const area = document.createElement("main");
+      area.style.cssText = "height: 200px; overflow: auto";
+      area.append(...document.body.children);
+      document.body.append(area);
+      area.scrollTop = 60;
+    });
+    await t.aligned("a canvas in a scroll container");
+  }, CONTROLS],
   ["accessibility: focus follows Tab", async (t) => {
     await t.run(() => document.getElementById("outside").focus());
     const stops = [
       ["button", "Save", ""],
-      ["checkbox", "Wrap lines", ""],
+      ["checkbox", "Wrap lines", "Wrap lines"],
       ["slider", "Volume", ""],
       ["textbox", "Name", "first text"],
       null,
@@ -559,7 +604,7 @@ const cases = [
     await t.controls(["3", "true", "1", "", "1"]);
     await t.assist("checkbox", "Wrap lines", (e) => e.focus());
     await t.focusOn("rxui");
-    await t.focusReads(["checkbox", "Wrap lines", ""]);
+    await t.focusReads(["checkbox", "Wrap lines", "Wrap lines"]);
     await t.assist("textbox", "Name", (e) => e.focus());
     await t.focusReads(["textbox", "Name", "first text"]);
     await t.press("End");
@@ -582,17 +627,7 @@ const cases = [
     equal("focus on a removed element", await t.focused(), null);
     // Content that the page adds moves both.
     await t.run(() => document.body.prepend(document.createElement("h1"), "Text above"));
-    await t.aligned();
-    // A scroll container that is not the containing block of the mirror.
-    await t.run(() => {
-      const area = document.createElement("main");
-      area.style.cssText = "height: 200px; overflow: auto";
-      area.append(...document.body.children);
-      document.body.append(area);
-      area.scrollTop = 60;
-    });
-    await t.pause(100);
-    await t.aligned();
+    await t.aligned("a canvas that the page moved");
   }, CONTROLS],
   ["accessibility: a password stays in the view", async (t) => {
     await t.assist("textbox", "Secret", (e) => e.focus());
@@ -606,6 +641,24 @@ const cases = [
     equal("focused field", field, ["password", "", "Secret", false, false]);
     for (const text of [await t.page.content(), JSON.stringify(await t.tree())]) {
       if (text.includes("hunter2")) throw new Error("the password is in the page");
+    }
+    const leaks = () => t.run(() => document.documentElement.outerHTML.includes("hunter2"));
+    const frames = () => t.run(() => new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done))));
+    for (const hide of [false, true]) {
+      await t.run(() => { document.getElementById("outside").focus(); page.reveal(true); });
+      await t.reads('textbox "Secret" = hunter2');
+      await t.run(async (hide) => {
+        // This update would make a later one wait.
+        page.save();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        if (hide) document.getElementById("rxui").style.display = "none";
+        page.reveal(false);
+      }, hide);
+      await frames();
+      equal(`leak with a hidden canvas: ${hide}`, await leaks(), false);
+      await t.run(() => { document.getElementById("rxui").style.display = ""; });
+      await t.reads('textbox "Secret" = •••••••');
     }
   }, CONTROLS],
   ["accessibility: scrolling settles on the exact place", async (t) => {

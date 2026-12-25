@@ -20,6 +20,9 @@ use web_sys::{Document, Element, HtmlCanvasElement, HtmlElement, HtmlInputElemen
 /// Shortest time between updates, except when the focus or its text changes. Scrolling and
 /// animation move many elements in each frame, which nobody can follow by ear.
 const PAUSE_MS: f64 = 100.;
+/// The focused text is updated with each key press up to this many bytes. The browser takes
+/// about 0.1 ms for each thousand.
+const LONG_TEXT: usize = 5_000;
 /// Undoes what the style sheets of pages commonly do to all elements. `all: initial` would undo
 /// everything, but makes the style work of a scrolling list three times as long.
 const STYLE: &str = "display:block;position:absolute;box-sizing:border-box;margin:0;padding:0;\
@@ -50,6 +53,8 @@ pub(super) struct Mirror {
     /// Nodes that left their parent in this pass.
     orphans: Vec<NodeId>,
     updated_at: f64,
+    /// Length of the focused text at the last update.
+    text: usize,
     /// The view's focus at the last update.
     pub focus: Option<ElementId>,
     offset: Cell<[f64; 2]>,
@@ -85,6 +90,7 @@ impl Mirror {
             pass: 0,
             orphans: Vec::new(),
             updated_at: f64::NEG_INFINITY,
+            text: 0,
             focus: None,
             offset: Cell::default(),
             claimed: Vec::new(),
@@ -109,14 +115,16 @@ impl Mirror {
         }
         Ok(())
     }
-    /// Hides the mirror while the canvas has no pixels.
-    pub(super) fn show(&self, shown: bool) -> Result<(), JsValue> {
-        let style = self.root.style();
-        let display = if shown { "block" } else { "none" };
-        if style.get_property_value("display")? != display {
-            style.set_property("display", display)?;
+    /// Empties the mirror, while the canvas has no pixels. The next update fills it again.
+    pub(super) fn clear(&mut self, field: &Field) -> Result<(), JsValue> {
+        if self.entries.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.tree.deactivate();
+        self.entries.clear();
+        self.root.set_text_content(None);
+        self.claim("aria-activedescendant", None)?;
+        field.describe(Vec::new())
     }
     /// Brings the page up to date with the prepared view. Returns when to call again if a
     /// change has to wait. `now` waits for nothing.
@@ -130,7 +138,9 @@ impl Mirror {
     ) -> Result<Option<f64>, MirrorError> {
         match self.tree.due(ui, scale) {
             Due::Never => return Ok(None),
-            Due::Later if !now && time < self.updated_at + PAUSE_MS => {
+            Due::Now => {}
+            Due::Text if self.text <= LONG_TEXT => {}
+            _ if !now && time < self.updated_at + PAUSE_MS => {
                 return Ok(Some(self.updated_at + PAUSE_MS));
             }
             _ => {}
@@ -152,7 +162,6 @@ impl Mirror {
             self.root.set_text_content(None);
         }
         applied?;
-        self.align()?;
         Ok(None)
     }
     fn apply(
@@ -372,7 +381,14 @@ impl Mirror {
         // typed. An active descendant would take its place.
         let password = node.is_some_and(|n| n.role() == Role::PasswordInput);
         let mut attributes: Vec<(&'static str, String)> = Vec::new();
+        self.text = 0;
         if let Some(entry) = self.entries.get(&focus).filter(|_| node.is_some()) {
+            let content = entry.shown.content.iter();
+            let length = |c: &Content| match c {
+                Content::Text(text) => text.len(),
+                Content::Node(_) => 0,
+            };
+            self.text = content.map(length).sum();
             let known = entry.shown.attributes.iter();
             attributes.extend(
                 known
@@ -391,9 +407,9 @@ impl Mirror {
     fn name(&self, id: NodeId) -> String {
         format!("{}{}", self.prefix, id.0)
     }
-    /// Puts the mirror over the canvas.
+    /// Puts the mirror over the canvas. Without a change it only reads two positions.
     pub(super) fn align(&self) -> Result<(), JsValue> {
-        // The second pass runs only under a transform, where the distance has another unit.
+        // The second pass corrects what is left if the scale below was rounded.
         for _ in 0..2 {
             let canvas = self.canvas.get_bounding_client_rect();
             let root = self.root.get_bounding_client_rect();
@@ -401,8 +417,20 @@ impl Mirror {
             if off.iter().all(|off| off.abs() < 0.5) {
                 break;
             }
+            // A transform of the page scales the margin too.
+            let scale = |drawn: f64, laid_out: i32| {
+                let scale = drawn / f64::from(laid_out);
+                if scale.is_finite() && scale > 0. {
+                    scale
+                } else {
+                    1.
+                }
+            };
             let [x, y] = self.offset.get();
-            let next = [x + off[0], y + off[1]];
+            let next = [
+                x + off[0] / scale(root.width(), self.root.offset_width()),
+                y + off[1] / scale(root.height(), self.root.offset_height()),
+            ];
             self.offset.set(next);
             let style = self.root.style();
             style.set_property("margin-left", &format!("{}px", next[0]))?;

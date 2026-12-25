@@ -27,8 +27,8 @@ use std::{
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
     AddEventListenerOptions, ClipboardEvent, CssStyleDeclaration, Element, Event, EventTarget,
-    FocusEvent, HtmlCanvasElement, KeyboardEvent, PointerEvent as DomPointerEvent, ResizeObserver,
-    WebGl2RenderingContext, WebGlContextAttributes, WheelEvent, Window, console,
+    FocusEvent, HtmlCanvasElement, KeyboardEvent, Node, PointerEvent as DomPointerEvent,
+    ResizeObserver, WebGl2RenderingContext, WebGlContextAttributes, WheelEvent, Window, console,
 };
 
 /// Longest run of task results before frames and input get their turn, as natively.
@@ -379,8 +379,9 @@ impl WebCanvas {
 
 /// A mounted view.
 ///
-/// Dropping it removes the listeners, restores the canvas `tabindex`, `touch-action`
-/// and `cursor` the host changed, and stops drawing.
+/// Dropping it removes the listeners, restores what the host changed on the canvas, and stops
+/// drawing. That is `tabindex`, `touch-action` and `cursor`, and with accessibility also
+/// `role`, `aria-owns` and `aria-activedescendant`.
 pub struct WebApp<T: View> {
     host: Rc<Host>,
     root: Entity<T>,
@@ -739,14 +740,12 @@ impl Host {
                     }
                 })?;
             }
-            // The canvas and the mirror can be in different scroll containers.
+            // The canvas can be fixed, sticky, or in a scroll container that the mirror is not in.
             self.listen_to(&self.window, "scroll", true, |host, event| {
-                let area = event.target().and_then(|t| t.dyn_into::<Element>().ok());
-                if area.is_some_and(|area| area.contains(Some(&host.canvas)))
-                    && let Some(mirror) = &host.mirror
-                    && let Err(error) = mirror.borrow().align()
-                {
-                    report(&WebError::from(error));
+                // The document itself for the page.
+                let area = event.target().and_then(|t| t.dyn_into::<Node>().ok());
+                if area.is_some_and(|area| area.contains(Some(&host.canvas))) {
+                    host.align();
                 }
             })?;
         }
@@ -1014,25 +1013,40 @@ impl Host {
         if let Some(mirror) = &self.mirror
             && mirror.borrow().focus != schedule.text.session.0
             && let Ok(mut state) = self.state.try_borrow_mut()
-            && state.prepare_input()?
+            // The next frame reports an error.
+            && matches!(state.prepare_input(), Ok(true))
         {
-            self.describe(&mut state, true)?;
+            self.describe(&mut state, true);
         }
         self.field.sync(&schedule.text)?;
         Ok(())
     }
-    /// Updates the mirror from the prepared view, or leaves that for later. `now` does not.
-    fn describe(&self, state: &mut State, now: bool) -> Result<(), WebError> {
+    /// Updates the mirror from the prepared view, or leaves that for later. `now` does not. An
+    /// error is only reported, because the view works without the mirror.
+    fn describe(&self, state: &mut State, now: bool) {
         let Some(mirror) = &self.mirror else {
-            return Ok(());
+            return;
         };
         let mut mirror = mirror.borrow_mut();
-        mirror.show(!state.suspended)?;
-        if !state.suspended && state.ui.is_prepared() {
+        let updated = if state.suspended {
+            mirror.clear(&self.field).map_err(WebError::from)
+        } else if state.ui.is_prepared() {
             let time = self.elapsed_ms();
-            state.mirror_at = mirror.update(&state.ui, state.scale, time, now, &self.field)?;
+            let next = mirror.update(&state.ui, state.scale, time, now, &self.field);
+            next.map(|at| state.mirror_at = at).map_err(WebError::from)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = updated {
+            report(&error);
         }
-        Ok(())
+    }
+    fn align(&self) {
+        if let Some(mirror) = &self.mirror
+            && let Err(error) = mirror.borrow().align()
+        {
+            report(&WebError::from(error));
+        }
     }
     /// Does what assistive technology asks for through an element of the mirror.
     fn assist(&self, name: &str, event: &Event) -> Result<(), WebError> {
@@ -1073,9 +1087,9 @@ impl Host {
             state.show_caret(self.elapsed_ms());
         }
         let schedule = state.finish_input(changed);
-        if changed && state.prepare_input()? {
+        if changed && matches!(state.prepare_input(), Ok(true)) {
             // The answer is read at once.
-            self.describe(&mut state, true)?;
+            self.describe(&mut state, true);
         }
         drop(state);
         self.after_input(schedule)?;
@@ -1099,9 +1113,8 @@ impl Host {
             self.elapsed_ms(),
         );
         if let Ok(schedule) = &mut schedule {
-            if let Err(error) = self.describe(&mut state, false) {
-                report(&error);
-            }
+            self.describe(&mut state, false);
+            self.align();
             schedule.wake = next_wake(schedule.wake, state.mirror_at);
         }
         drop(state);

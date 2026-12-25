@@ -266,8 +266,8 @@ including creation failure and final host teardown.
 
 ## Text scope and performance boundary
 
-Text values and committed directional selections are exposed. This is the desktop; see
-[the web guide](web.md#screen-readers) for browsers. Preedit contributes
+Text values and committed directional selections are exposed. This section applies to
+desktop hosts; the web guide covers [browsers](web.md#screen-readers). Preedit contributes
 to the displayed value; selection publication/actions are suppressed while
 composition is active. Text units follow extended grapheme boundaries, preserving
 combining accents and emoji sequences. AccessKit character lengths are u8 byte
