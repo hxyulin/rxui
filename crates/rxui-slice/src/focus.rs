@@ -7,6 +7,7 @@ use crate::{
     tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
+use std::{cell::Cell, fmt};
 
 /// A key without the text that it writes, which comes with [`Window::text_committed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,8 +28,25 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// F1 is 1.
+    F(u8),
+    /// The key that opens a context menu.
+    Menu,
     /// Any other key.
     Other,
+}
+thread_local! {
+    /// Keys that are held on the keyboard, whichever window gets them.
+    static HELD: Cell<Modifiers> = const { Cell::new(Modifiers {
+        shift: false,
+        control: false,
+        alt: false,
+        meta: false,
+    }) };
+}
+/// Keys that are held during the current event.
+pub(crate) fn held_modifiers() -> Modifiers {
+    HELD.get()
 }
 /// Keys that are held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -125,35 +143,84 @@ pub struct RawKeyEvent {
 impl Key {
     /// The key while the one for shortcuts is held. See [`Modifiers::command`].
     pub fn with_command(self) -> KeyEvent {
-        let modifiers = Modifiers {
-            meta: has_mac_keys(),
-            control: !has_mac_keys(),
-            ..Modifiers::default()
-        };
-        KeyEvent {
-            modifiers,
-            ..self.into()
-        }
+        KeyEvent::from(self).with_command()
     }
     /// The key while Shift is held.
     pub fn with_shift(self) -> KeyEvent {
-        let modifiers = Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        };
-        KeyEvent {
-            modifiers,
-            ..self.into()
-        }
+        KeyEvent::from(self).with_shift()
+    }
+    /// The key while Alt is held, or Option on a Mac.
+    pub fn with_alt(self) -> KeyEvent {
+        KeyEvent::from(self).with_alt()
     }
 }
 impl KeyEvent {
+    /// The same with the key for shortcuts. See [`Modifiers::command`].
+    pub fn with_command(mut self) -> Self {
+        match has_mac_keys() {
+            true => self.modifiers.meta = true,
+            false => self.modifiers.control = true,
+        }
+        self
+    }
+    /// The same with Shift.
+    pub fn with_shift(mut self) -> Self {
+        self.modifiers.shift = true;
+        self
+    }
+    /// The same with Alt, or Option on a Mac.
+    pub fn with_alt(mut self) -> Self {
+        self.modifiers.alt = true;
+        self
+    }
+    /// Whether it is the same key with the same modifiers.
+    pub(crate) fn is_same(self, other: Self) -> bool {
+        (self.key, self.modifiers) == (other.key, other.modifiers)
+    }
     /// Whether the key writes a character into an input.
     fn is_text(&self) -> bool {
         let m = self.modifiers;
         // Option writes special characters on a Mac.
         let is_alt = m.alt && !has_mac_keys();
         matches!(self.key, Key::Char(_)) && !m.control && !m.meta && !is_alt
+    }
+}
+/// The text for a menu: "⇧⌘S" on a Mac, and "Ctrl+Shift+S" elsewhere.
+impl fmt::Display for KeyEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mac = has_mac_keys();
+        let m = self.modifiers;
+        for (is_held, on_mac, name) in [
+            (m.control, "⌃", "Ctrl+"),
+            (m.alt, "⌥", "Alt+"),
+            (m.shift, "⇧", "Shift+"),
+            (m.meta, "⌘", "Super+"),
+        ] {
+            if is_held {
+                f.write_str(if mac { on_mac } else { name })?;
+            }
+        }
+        let (on_mac, name) = match self.key {
+            Key::Char(' ') => ("Space", "Space"),
+            Key::Char(c) => return c.to_uppercase().try_for_each(|c| write!(f, "{c}")),
+            Key::F(n) => return write!(f, "F{n}"),
+            Key::Enter => ("↩", "Enter"),
+            Key::Escape => ("⎋", "Esc"),
+            Key::Tab => ("⇥", "Tab"),
+            Key::Backspace => ("⌫", "Backspace"),
+            Key::Delete => ("⌦", "Delete"),
+            Key::Left => ("←", "Left"),
+            Key::Right => ("→", "Right"),
+            Key::Up => ("↑", "Up"),
+            Key::Down => ("↓", "Down"),
+            Key::Home => ("↖", "Home"),
+            Key::End => ("↘", "End"),
+            Key::PageUp => ("⇞", "Page Up"),
+            Key::PageDown => ("⇟", "Page Down"),
+            Key::Menu => ("Menu", "Menu"),
+            Key::Other => ("?", "?"),
+        };
+        f.write_str(if mac { on_mac } else { name })
     }
 }
 impl From<Key> for KeyEvent {
@@ -306,6 +373,7 @@ impl Window {
         }
         self.tree.note_focus(self.id, new.first().copied());
         self.focus_tooltip(&new, by_key);
+        self.note_commands();
         let old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
             self.tree.set_flag(old, flag::FOCUS, false);
@@ -329,6 +397,10 @@ impl Window {
         if !self.focus.is_empty() && self.focused().is_none() {
             let back = back.and_then(|path| self.focus_target(&path));
             self.set_focus(back, false);
+            // After Escape, the user goes on with keys and has to see where.
+            if let Some(&back) = self.focus.first().filter(|_| self.used_key) {
+                self.tree.set_flag(back, flag::FOCUS, true);
+            }
         }
         if !self.tree.popups.is_empty() {
             self.keep_focus_in_dialog();
@@ -379,6 +451,11 @@ impl Window {
                     Request::Focus(_) => {}
                     Request::Blur => self.set_focus(None, false),
                     Request::Reveal(e, row) => self.reveals.push((e, row)),
+                    Request::Command(id) => {
+                        if self.call_command(id, true).is_none() {
+                            log::debug!("no element around the focus handles the command");
+                        }
+                    }
                 }
             }
         }
@@ -438,8 +515,8 @@ impl Window {
     /// 3. What the key means to a button or an input with the focus. If it means something, the
     ///    key ends here.
     /// 4. `on_key` of the elements around it, from the inside outwards.
-    /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, and Enter for the default
-    ///    button of a dialog.
+    /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, Enter for the default
+    ///    button of a dialog, and the key for a context menu.
     ///
     /// `cx.prevent_default()` ends this after the current step.
     ///
@@ -449,7 +526,9 @@ impl Window {
     pub fn key_pressed(&mut self, event: impl Into<KeyEvent>) -> bool {
         let event = event.into();
         self.dismiss_tooltip();
-        self.modifiers = event.modifiers;
+        self.make_active();
+        self.used_key = true;
+        self.set_modifiers(event.modifiers);
         let path = self.key_path();
         let state = EventState::new(Data::Key(event));
         let focused = self.focused().filter(|e| !self.tree.is_disabled(*e));
@@ -480,6 +559,10 @@ impl Window {
             Key::Enter if modifiers == Modifiers::default() => {
                 self.press_default_button(event.repeat)
             }
+            Key::Menu => self.open_context_menu(&path, None),
+            Key::F(10) if modifiers == Key::F(10).with_shift().modifiers => {
+                self.open_context_menu(&path, None)
+            }
             _ => false,
         }
     }
@@ -491,6 +574,11 @@ impl Window {
             Role::CheckBox | Role::Switch | Role::RadioButton
         )
     }
+    /// Whether Enter goes to the default button of the dialog although a button has the focus,
+    /// because only a press gave it the focus. Then it shows no focus either.
+    fn leaves_enter(&self, e: u32) -> bool {
+        !self.tree.has(e, flag::FOCUS) && self.default_button().is_some()
+    }
     /// Lets the control with the focus use a key. Returns whether it did.
     fn control_key(&mut self, e: u32, path: &[Named], event: KeyEvent) -> bool {
         let is_plain = event.modifiers == Modifiers::default();
@@ -498,7 +586,7 @@ impl Window {
             (_, key @ (Key::Enter | Key::Char(' ')))
                 if is_plain
                     && self.tree.is_pressable(e)
-                    && (key != Key::Enter || self.uses_enter(e)) =>
+                    && (key != Key::Enter || self.uses_enter(e) && !self.leaves_enter(e)) =>
             {
                 On::Click
             }
@@ -516,6 +604,7 @@ impl Window {
     /// Tells which keys are held, without a key event. A press with Shift then selects.
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
+        HELD.set(modifiers);
     }
     /// Whether Enter submits an input now.
     fn submits(&self, e: u32, held: Modifiers) -> bool {
@@ -543,6 +632,9 @@ impl Window {
         for &(e, birth) in path {
             if !self.tree.is_live(e, birth) {
                 continue;
+            }
+            if self.tree.style(e).look.focusable & Look::KEEPS_FOCUS != 0 {
+                return;
             }
             if self.tree.is_focusable(e) {
                 target = Some(e);

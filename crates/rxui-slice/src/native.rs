@@ -3,6 +3,7 @@
 //! A call only leaves a wish. The host fulfills it after the current listener, see
 //! `host/capture.rs`.
 use crate::{
+    focus::Modifiers,
     input::{Data, EventState, Named, On},
     refs::current_place,
     window::Window,
@@ -312,6 +313,10 @@ impl Window {
     pub fn window_changed(&mut self, change: WindowChange) {
         if change == WindowChange::Focus(false) {
             self.dismiss_tooltip();
+            self.set_modifiers(Modifiers::default());
+        }
+        if change == WindowChange::Focus(true) {
+            self.make_active();
         }
         let mut known = self.known();
         match change {

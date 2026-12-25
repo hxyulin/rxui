@@ -92,6 +92,8 @@ pub(crate) fn found_mistake(site: Site, level: log::Level, message: &str) {
 /// The result of a binding.
 #[derive(Clone, Copy, Debug)]
 pub enum Setting {
+    /// Nothing of the element changes.
+    Nothing,
     /// The text is in the buffer.
     Text,
     Width(f32),
@@ -116,7 +118,7 @@ impl Setting {
     pub(crate) fn apply(self, style: &mut Style) {
         use crate::style::{Length, Look};
         match self {
-            Self::Text => {}
+            Self::Text | Self::Nothing => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
             Self::WidthFraction(part) => {
@@ -147,6 +149,7 @@ impl Setting {
 /// the first one follows something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Nothing,
     Text,
     Width,
     Height,

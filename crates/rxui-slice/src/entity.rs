@@ -1,5 +1,6 @@
 //! Views with their state, and what listeners get.
 use crate::{
+    focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
     native::WindowHandle,
@@ -426,6 +427,10 @@ impl<V: 'static> Cx<'_, V> {
         let (task, end) = tasks::spawn_local(self.entity.downgrade(), future, done);
         self.entity.attach(end);
         task
+    }
+    /// Keys that are held now, such as Shift during a click.
+    pub fn modifiers(&self) -> Modifiers {
+        held_modifiers()
     }
     /// Gives the keyboard focus to an element, and scrolls to it. The element can also be one that
     /// the next frame creates.

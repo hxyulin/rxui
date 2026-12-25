@@ -1,7 +1,8 @@
 //! Finds the element under the pointer and gives it events.
 use crate::{
+    commands,
     entity::run_deferred,
-    focus::{KeyEvent, RawKeyEvent},
+    focus::{KeyEvent, Modifiers, RawKeyEvent, has_mac_keys},
     native::{MotionEvent, WindowChange},
     record::{Call, Listener, Site},
     refs::in_window,
@@ -106,6 +107,8 @@ impl Cursor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum On {
     Click,
+    DoubleClick,
+    ContextMenu,
     Down,
     Move,
     Up,
@@ -118,11 +121,16 @@ pub(crate) enum On {
     Submit,
     Motion,
     Window,
+    Command,
 }
 impl On {
+    /// What is disabled ends such an event, also for the elements around it.
+    fn is_for_controls(self) -> bool {
+        matches!(self, Self::Click | Self::DoubleClick | Self::ContextMenu)
+    }
     /// Such a listener does not make an element stop the pointer.
     fn ignores_pointer(self) -> bool {
-        matches!(self, Self::Motion | Self::Window)
+        matches!(self, Self::Motion | Self::Window | Self::Command)
     }
 }
 #[derive(Debug)]
@@ -136,6 +144,7 @@ pub(crate) enum Data {
     RawKey(RawKeyEvent),
     Motion(MotionEvent),
     Window(WindowChange),
+    Command(commands::Call),
     /// The pointer or the focus came, or left.
     Inside(bool),
 }
@@ -146,6 +155,8 @@ pub struct EventState {
     pub(crate) stopped: Cell<bool>,
     pub(crate) prevented: Cell<bool>,
     pub(crate) captured: Cell<bool>,
+    /// A listener got it.
+    pub(crate) heard: Cell<bool>,
     /// Disabled elements get it too, because it ends something that they know.
     reaches_disabled: bool,
     /// Where the element of the running listener is in the window.
@@ -158,6 +169,7 @@ impl EventState {
             stopped: Cell::new(false),
             prevented: Cell::new(false),
             captured: Cell::new(false),
+            heard: Cell::new(false),
             reaches_disabled: false,
             rect: Cell::new([0.; 4]),
         }
@@ -187,6 +199,15 @@ impl EventState {
             ref other => unreachable!("a key listener got {other:?}"),
         }
     }
+    /// Whether this is a shortcut, and counts. Then nothing else uses the key.
+    pub(crate) fn takes(&self, shortcut: KeyEvent) -> bool {
+        let is_it = self.key().is_same(shortcut);
+        if is_it {
+            self.stopped.set(true);
+            self.prevented.set(true);
+        }
+        is_it && !self.key().repeat
+    }
     pub(crate) fn raw_key(&self) -> RawKeyEvent {
         match self.data {
             Data::RawKey(event) => event,
@@ -203,6 +224,12 @@ impl EventState {
         match self.data {
             Data::Window(change) => change,
             ref other => unreachable!("a listener for the window got {other:?}"),
+        }
+    }
+    pub(crate) fn command(&self) -> &commands::Call {
+        match &self.data {
+            Data::Command(call) => call,
+            other => unreachable!("a listener for a command got {other:?}"),
         }
     }
     pub(crate) fn inside(&self) -> bool {
@@ -444,6 +471,7 @@ impl Window {
                 if let Call::View(f) = &listener.call {
                     of_control |= listener.of_control || is_pressable;
                     self.localize(e, event);
+                    event.heard.set(true);
                     self.listen(e, listener.site, || {
                         f(event);
                         run_deferred();
@@ -461,6 +489,7 @@ impl Window {
                 {
                     of_control |= listener.of_control || is_pressable;
                     self.localize(e, event);
+                    event.heard.set(true);
                     self.listen(e, listener.site, || {
                         each.rows.call(n, record, event);
                         run_deferred();
@@ -512,7 +541,7 @@ impl Window {
         // What is disabled still scrolls, and knows whether the pointer is above it.
         let path = match self.enabled(path) {
             _ if on == On::Wheel || event.reaches_disabled => path,
-            enabled if on == On::Click && enabled.len() < path.len() => return,
+            enabled if on.is_for_controls() && enabled.len() < path.len() => return,
             enabled => enabled,
         };
         let down = path.iter().rev().map(|e| (e, true));
@@ -525,8 +554,16 @@ impl Window {
                 return;
             }
             let of_control = self.call(e, on, capture, event);
-            if on == On::Click && of_control && !capture {
+            let ends = match on {
                 // It used the click, like a key that means something to it.
+                On::Click => of_control,
+                // The clicks before it ended there too.
+                On::DoubleClick => of_control || self.is_button(e),
+                // Only one menu opens.
+                On::ContextMenu => event.heard.get(),
+                _ => false,
+            };
+            if ends && !capture {
                 return;
             }
             if event.captured.take() {
@@ -539,6 +576,24 @@ impl Window {
                 self.pointer.captured_by = of_event.or(held);
             }
         }
+    }
+    fn is_button(&self, (e, birth): Named) -> bool {
+        self.tree.is_live(e, birth) && self.tree.is_pressable(e)
+    }
+    /// Tells the closest element that wants to know. Without a position, a key asked for the menu,
+    /// and it opens below the element with the focus. Returns whether an element listens.
+    pub(crate) fn open_context_menu(&mut self, path: &[Named], at: Option<[f32; 2]>) -> bool {
+        let Some(&(first, _)) = path.first() else {
+            return false;
+        };
+        let at = at.unwrap_or_else(|| {
+            let [x, y, _, height] = self.tree.window_rect(first);
+            [x, y + height]
+        });
+        let event = PointerEvent::new(at, None);
+        let state = EventState::new(Data::Pointer(Cell::new(event)));
+        self.dispatch(path, On::ContextMenu, &state);
+        state.heard.get()
     }
     fn target(&self) -> Vec<Named> {
         match self.pointer.captured {
@@ -608,6 +663,11 @@ impl Window {
         if self.pointer.captured.is_none() {
             self.pointer.pressed_at = position;
         }
+        self.make_active();
+        self.used_key = false;
+        if button == PointerButton::Primary {
+            self.press.add(position, self.time);
+        }
         let path = self.target();
         self.dismiss_tooltip();
         self.close_popups_outside(&path);
@@ -622,6 +682,26 @@ impl Window {
         let event = PointerEvent::new(position, Some(button));
         let state = EventState::new(Data::Pointer(Cell::new(event)));
         self.dispatch(&path, On::Down, &state);
+        // On a Mac, this is the second button of a mouse with one.
+        let held = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let is_second = match button {
+            PointerButton::Primary => has_mac_keys() && self.modifiers == held,
+            PointerButton::Secondary => true,
+            PointerButton::Middle => false,
+        };
+        if is_second
+            && !state.prevented.get()
+            && self.open_context_menu(&path, Some(position))
+            && button == PointerButton::Primary
+        {
+            for e in std::mem::take(&mut self.pointer.pressed) {
+                self.tree.set_flag(e, flag::PRESSED, false);
+            }
+            return;
+        }
         if button == PointerButton::Primary && !state.prevented.get() {
             self.focus_by_pointer(&path);
             if let Some(e) = self.focused() {
@@ -659,6 +739,10 @@ impl Window {
         if let Some(at) = common {
             let event = EventState::new(Data::Pointer(Cell::new(event)));
             self.dispatch(&pressed[at..], On::Click, &event);
+            if self.press.count == 2 {
+                let event = EventState::new(Data::None);
+                self.dispatch(&pressed[at..], On::DoubleClick, &event);
+            }
         }
     }
     /// Ends a capture that belongs to a button, and returns its element.

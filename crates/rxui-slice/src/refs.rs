@@ -50,6 +50,8 @@ pub(crate) enum Request {
     Blur,
     /// An element, or one row of a virtual list.
     Reveal(Named, Option<usize>),
+    /// Runs a command by its number.
+    Command(u32),
 }
 thread_local! {
     /// The window whose listener runs now, or zero.
@@ -114,6 +116,14 @@ pub(crate) fn resolve_waiting(window: u16, is_last: bool) {
             !is_last
         });
     });
+}
+/// Asks the window of the current listener, or the one that the user used last.
+pub(crate) fn request_command(id: u32) {
+    let window = match CURRENT.get() {
+        0 => crate::commands::active_window(),
+        window => window,
+    };
+    REQUESTS.with_borrow_mut(|r| r.push((window, Request::Command(id))));
 }
 pub(crate) fn request_blur() {
     REQUESTS.with_borrow_mut(|r| r.push((CURRENT.get(), Request::Blur)));

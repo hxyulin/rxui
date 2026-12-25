@@ -87,7 +87,11 @@ pub struct Window {
     pub(crate) press: Press,
     /// Keys that are held.
     pub(crate) modifiers: Modifiers,
+    /// The user pressed a key after the last press of a button.
+    pub(crate) used_key: bool,
     pub(crate) tooltip: Tooltip,
+    /// Another element can handle commands now, and something shows which are enabled.
+    pub(crate) commands_differ: bool,
     /// The list and the row that assistive technology used last. The row stays.
     pub(crate) kept_row: Option<(Named, RowId)>,
     #[cfg(feature = "accessibility")]
@@ -109,6 +113,7 @@ impl fmt::Debug for Window {
 }
 impl Drop for Window {
     fn drop(&mut self) {
+        self.leave_commands();
         follow::close_queue(self.id);
         for queue in self.tree.homes.list.keys() {
             follow::close_queue(*queue);
@@ -165,7 +170,9 @@ impl Window {
             blink_from: Duration::ZERO,
             press: Press::default(),
             modifiers: Modifiers::default(),
+            used_key: false,
             tooltip: Tooltip::default(),
+            commands_differ: false,
             kept_row: None,
             #[cfg(feature = "accessibility")]
             access: None,
@@ -244,6 +251,7 @@ impl Window {
             || !self.tree.hooks.is_empty()
             || !self.reveals.is_empty()
             || self.tooltip.is_due(self.time)
+            || self.commands_differ
             || has_requests(self.id)
             || !scene.queue.is_empty()
             || scene.rewrite
@@ -268,6 +276,7 @@ impl Window {
         self.run_hooks();
         self.run_requests();
         self.check_focus();
+        self.update_commands();
         self.update_tooltip();
         for round in 0.. {
             self.tree.run_layout(text);

@@ -1127,7 +1127,7 @@ macro_rules! listeners {
         /// Listeners of a view.
         impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
             #[track_caller]
-            fn listen(mut self, on: On, capture: bool, call: Rc<dyn Fn(&EventState)>) -> Self {
+            pub(crate) fn listen(mut self, on: On, capture: bool, call: Rc<dyn Fn(&EventState)>) -> Self {
                 let of_control = self.ui.is_control();
                 self.node().listeners.push(Listener {
                     on,
@@ -1139,13 +1139,14 @@ macro_rules! listeners {
                 self
             }
             #[track_caller]
-            fn listen_click(
+            fn listen_plain(
                 self,
+                on: On,
                 capture: bool,
                 f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
             ) -> Self {
                 let entity = self.ui.entity.clone();
-                self.listen(On::Click, capture, Rc::new(move |event| {
+                self.listen(on, capture, Rc::new(move |event| {
                     entity.update_for(Some(event), |view, cx| f(view, cx));
                 }))
             }
@@ -1156,12 +1157,37 @@ macro_rules! listeners {
             /// it go on to the elements around them.
             #[track_caller]
             pub fn on_click(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
-                self.listen_click(false, f)
+                self.listen_plain(On::Click, false, f)
+            }
+            /// Two clicks followed each other. Both reach [`Self::on_click`] before.
+            ///
+            /// It goes on to the elements around as a click does, but no further than a button.
+            #[track_caller]
+            pub fn on_double_click(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_plain(On::DoubleClick, false, f)
             }
             /// Like [`Self::on_click`], before the elements inside get the event.
             #[track_caller]
             pub fn on_click_capture(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
-                self.listen_click(true, f)
+                self.listen_plain(On::Click, true, f)
+            }
+            /// Runs `f` for exactly this key with exactly these modifiers, such as
+            /// `Key::Char('s').with_command()`. Nothing else then uses the key.
+            ///
+            /// It works while the focus is in this element, at the place of [`Self::on_key`]. A held
+            /// key counts once. If a menu shows the shortcut too, use a [`Command`](crate::Command).
+            #[track_caller]
+            pub fn on_shortcut(
+                self,
+                shortcut: impl Into<KeyEvent>,
+                f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                let (entity, shortcut) = (self.ui.entity.clone(), shortcut.into());
+                self.listen(On::Key, false, Rc::new(move |event| {
+                    if event.takes(shortcut) {
+                        entity.update_for(Some(event), |view, cx| f(view, cx));
+                    }
+                }))
             }
             $($(#[$doc])+
             #[track_caller]
@@ -1178,13 +1204,14 @@ macro_rules! listeners {
         /// Listeners of a row. They get the current row.
         impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
             #[track_caller]
-            fn listen_click(
+            fn listen_plain(
                 self,
+                on: On,
                 capture: bool,
                 f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
             ) -> Self {
                 let call: RowCall<V, T> = Box::new(move |view, row, _, cx| f(view, row, cx));
-                self.ui.listen_row(self.at, On::Click, capture, call);
+                self.ui.listen_row(self.at, on, capture, call);
                 self
             }
             /// The primary button was pressed and released on the element, or a key pressed it.
@@ -1194,7 +1221,14 @@ macro_rules! listeners {
             /// it go on to the elements around them.
             #[track_caller]
             pub fn on_click(self, f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static) -> Self {
-                self.listen_click(false, f)
+                self.listen_plain(On::Click, false, f)
+            }
+            /// Two clicks followed each other. Both reach [`Self::on_click`] before.
+            ///
+            /// It goes on to the elements around as a click does, but no further than a button.
+            #[track_caller]
+            pub fn on_double_click(self, f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_plain(On::DoubleClick, false, f)
             }
             /// Like [`Self::on_click`], before the elements inside get the event.
             #[track_caller]
@@ -1202,7 +1236,23 @@ macro_rules! listeners {
                 self,
                 f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
             ) -> Self {
-                self.listen_click(true, f)
+                self.listen_plain(On::Click, true, f)
+            }
+            /// Runs `f` for exactly this key with exactly these modifiers, while the focus is in the
+            /// row. Nothing else then uses the key.
+            #[track_caller]
+            pub fn on_shortcut(
+                self,
+                shortcut: impl Into<KeyEvent>,
+                f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                let shortcut = shortcut.into();
+                self.ui.listen_row(self.at, On::Key, false, Box::new(move |view, row, event, cx| {
+                    if event.takes(shortcut) {
+                        f(view, row, cx);
+                    }
+                }));
+                self
             }
             $($(#[$doc])+
             #[track_caller]
@@ -1227,6 +1277,11 @@ listeners! {
     on_pointer_move PointerEvent, Move false pointer;
     /// A button was released.
     on_pointer_up PointerEvent, Up false pointer;
+    /// The user asked for a menu: with the second button, with Control and a click on a Mac, or
+    /// with the key for it. Then `position` is below the element with the focus.
+    ///
+    /// Only the closest element with this listener gets it.
+    on_context_menu PointerEvent, ContextMenu false pointer;
     /// The wheel moved. `cx.prevent_default()` stops scrolling.
     on_wheel WheelEvent, Wheel false wheel;
     /// Like [`Self::on_wheel`], before the elements inside get the event.

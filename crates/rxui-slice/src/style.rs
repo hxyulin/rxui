@@ -148,6 +148,8 @@ impl Look {
     pub const INERT: u32 = 32;
     /// Where the number of a cursor starts there, with zero for none.
     pub const CURSOR: u32 = 8;
+    /// A press on it leaves the focus where it is.
+    pub const KEEPS_FOCUS: u32 = 64;
     /// The numbers in [`Self::focusable`] that are not a flag.
     pub const TAKES_FOCUS: u32 = 3;
     /// Whether the element and its content get no input.

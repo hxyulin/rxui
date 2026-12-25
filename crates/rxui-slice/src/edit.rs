@@ -597,20 +597,19 @@ impl Tree {
 pub(crate) struct Press {
     time: Duration,
     position: [f32; 2],
-    count: u32,
+    pub count: u32,
     /// What it selected. Dragging adds whole parts of the same kind.
     range: Range<usize>,
 }
 impl Press {
     /// Notes another press, and tells how many followed each other.
-    pub fn add(&mut self, position: [f32; 2], now: Duration) -> u32 {
+    pub fn add(&mut self, position: [f32; 2], now: Duration) {
         let near = (0..2).all(|a| (self.position[a] - position[a]).abs() < 4.);
         let since = now.saturating_sub(self.time);
         // Without a clock, no two presses belong together.
         let again = near && !since.is_zero() && since < DOUBLE_CLICK;
         self.count = if again { self.count + 1 } else { 1 };
         (self.time, self.position) = (now, position);
-        self.count
     }
 }
 impl Press {
@@ -1107,7 +1106,7 @@ impl Window {
         let Some(at) = self.input_position(e, position) else {
             return;
         };
-        let count = self.press.add(position, self.time);
+        let count = self.press.count;
         let text = self.tree.texts[e as usize].as_str();
         let input = self.tree.input(e).expect("it has a position");
         let range = match input.spec.is_password && count > 1 {

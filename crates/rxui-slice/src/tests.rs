@@ -12,6 +12,7 @@ mod access;
 mod areas;
 mod canvas;
 mod cases;
+mod commands;
 #[path = "../examples/shared/controls.rs"]
 mod controls;
 #[path = "../examples/shared/dashboard.rs"]
