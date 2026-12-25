@@ -7,6 +7,7 @@ use crate::{
     input::{Data, EventState, Named, On},
     refs::{current_place, in_window},
     window::Window,
+    windows::WindowId,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -79,11 +80,10 @@ pub(crate) struct Known {
     pub lock: PointerLock,
     pub is_fullscreen: bool,
 }
-#[derive(Default)]
 pub(crate) struct Shared {
-    /// Names the window. No other window of this thread ever has it, unlike the number of the
-    /// queue, which the next window gets.
-    pub id: u64,
+    /// Names the window. No other window ever has it, unlike the number of the queue, which the
+    /// next window gets.
+    pub id: WindowId,
     /// The title changed to this.
     pub new_title: RefCell<Option<String>>,
     wishes: RefCell<Vec<Wish>>,
@@ -114,7 +114,6 @@ impl Place {
     }
 }
 thread_local! {
-    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
     static WINDOWS: RefCell<Vec<(u16, Weak<Shared>)>> = const { RefCell::new(Vec::new()) };
     /// All windows and movables.
     static PLACES: RefCell<Vec<Weak<Place>>> = const { RefCell::new(Vec::new()) };
@@ -122,8 +121,12 @@ thread_local! {
 /// Makes what a window shares with its handles.
 pub(crate) fn enter(window: u16) -> (Rc<Shared>, Rc<Place>) {
     let shared = Rc::new(Shared {
-        id: NEXT_ID.replace(NEXT_ID.get() + 1),
-        ..Shared::default()
+        id: WindowId::new(),
+        new_title: RefCell::default(),
+        wishes: RefCell::default(),
+        known: Cell::default(),
+        is_waiting: Cell::default(),
+        asked_by: Cell::default(),
     });
     WINDOWS.with_borrow_mut(|all| {
         all.retain(|w| w.0 != window && w.1.strong_count() > 0);

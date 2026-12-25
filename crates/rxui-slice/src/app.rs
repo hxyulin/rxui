@@ -332,7 +332,7 @@ impl Life {
     fn serve_one(&mut self, stage: &mut dyn Stage, request: Request) {
         // The one with this content, if it is still there.
         let mut find = |shared: Weak<Shared>| {
-            let id = WindowId(shared.upgrade()?.id);
+            let id = shared.upgrade()?.id;
             stage.contents().get(id).is_some().then_some(id)
         };
         match request {

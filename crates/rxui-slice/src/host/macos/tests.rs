@@ -566,7 +566,7 @@ fn a_decoder_gets_its_buffers_back_and_nobody_copies() {
         let pixels = decoder.buffer();
         all.insert(surface_id(&pixels));
         let buffer = writer.import(&pixels).unwrap();
-        writer.show(&buffer, Counted(returned.clone()));
+        writer.show(&buffer, Counted(returned.clone())).unwrap();
         pixels
     };
     // A picture that nobody has seen returns at once.
@@ -630,7 +630,7 @@ fn a_picture_of_a_decoder_looks_as_its_copy() {
                     );
                 }
             }
-            writer.show(&writer.import(&pixels).unwrap(), ());
+            writer.show(&writer.import(&pixels).unwrap(), ()).unwrap();
         } else {
             writer.send(shot.clone());
         }
@@ -665,7 +665,9 @@ fn metal_draws_the_memory_of_a_decoder() {
     let count = || returned.load(Ordering::Relaxed);
     for index in 0..20 {
         let pixels = decoder.decode(&shot);
-        writer.show(&writer.import(&pixels).unwrap(), Counted(returned.clone()));
+        writer
+            .show(&writer.import(&pixels).unwrap(), Counted(returned.clone()))
+            .unwrap();
         drop(pixels);
         (renderer.draw(&mut canvas, &mut window, SIZE, SCALE, texture.target())).unwrap();
         renderer.metal().unwrap().wait();
@@ -988,7 +990,7 @@ fn an_element_shows_the_memory_of_a_decoder() {
     for index in 0..5 {
         let pixels = decoder.buffer();
         let buffer = writer.import(&pixels).unwrap();
-        writer.show(&buffer, Counted(returned.clone()));
+        writer.show(&buffer, Counted(returned.clone())).unwrap();
         assert_eq!(cpu.canvas.needs_content(&cpu.window), index == 0);
         cpu.show();
         assert_eq!(cpu.stage.video_frame().unwrap()[2], 171.);

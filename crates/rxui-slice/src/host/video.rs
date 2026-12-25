@@ -172,11 +172,16 @@ impl VideoWriter {
     /// Each window keeps up to three pictures: one that waits, one on the screen, and the one
     /// before it. A decoder needs so many buffers more than it uses itself. With fewer, it has to
     /// wait for the next `keep` to be dropped.
-    pub fn show(&self, buffer: &VideoBuffer, keep: impl Send + 'static) {
+    ///
+    /// # Errors
+    ///
+    /// If a decoder fence fails or times out, drops `keep` and leaves the previous picture queued.
+    pub fn show(&self, buffer: &VideoBuffer, keep: impl Send + 'static) -> Result<(), Refusal> {
         #[cfg(target_os = "linux")]
-        buffer.0.wait_until_written();
+        buffer.0.wait_until_written()?;
         let lent = Arc::new(Lent::new(buffer, keep));
         self.replace(Content::Image(Image::Lent(lent)), 0);
+        Ok(())
     }
     /// Puts a picture into the queue, after some that were lost. Returns the one that it
     /// replaces.
