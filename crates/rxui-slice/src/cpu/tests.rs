@@ -125,6 +125,7 @@ impl Scene {
         }
     }
     fn draw(&self, cpu: &mut Cpu, format: Format) -> Vec<u32> {
+        let all = 0..self.spaces.len() as u32;
         let frame = Frame {
             size: SIZE,
             scale_factor: 1.,
@@ -136,7 +137,7 @@ impl Scene {
             }],
             data: &self.instances,
             spaces: &self.spaces,
-            changed_spaces: &[0..4],
+            changed_spaces: std::slice::from_ref(&all),
             colors: Some(&[]),
             draws: &self.draws,
         };
