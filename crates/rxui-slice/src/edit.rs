@@ -305,10 +305,10 @@ fn clean(text: &str) -> String {
 
 impl Tree {
     pub(crate) fn input(&self, e: u32) -> Option<&Input> {
-        self.extra(e)?.input.as_deref()
+        self.extra(e)?.input()
     }
     pub(crate) fn input_mut(&mut self, e: u32) -> Option<&mut Input> {
-        self.extra_mut(e)?.input.as_deref_mut()
+        self.extra_mut(e)?.input_mut()
     }
     /// Shows an input again after its text, caret or size changed.
     pub(crate) fn touch_input(&mut self, e: u32, is_stale: bool) {
@@ -469,18 +469,24 @@ impl Tree {
             }
         }
     }
-    /// Scrolls an input with several lines. Returns whether it moved.
-    pub(crate) fn scroll_input(&mut self, e: u32, by: f32) -> bool {
+    /// How far an input with several lines is scrolled, and how far it can be.
+    pub(crate) fn input_scroll(&self, e: u32) -> Option<(f32, f32)> {
+        let input = self.input(e).filter(|i| i.spec.area.is_some())?;
         let room = self.room_of(e)[1].max(0.);
         let line = self.style(e).layout.line();
-        let Some(input) = self.input_mut(e).filter(|i| i.spec.area.is_some()) else {
+        let most = (input.lines.count() as f32 * line - room).max(0.);
+        Some((input.scroll, most))
+    }
+    /// Scrolls an input with several lines. Returns whether it moved.
+    pub(crate) fn scroll_input(&mut self, e: u32, by: f32) -> bool {
+        let Some((now, most)) = self.input_scroll(e) else {
             return false;
         };
-        let most = (input.lines.count() as f32 * line - room).max(0.);
-        let new = (input.scroll + by).clamp(0., most);
-        if new == input.scroll {
+        let new = (now + by).clamp(0., most);
+        if new == now {
             return false;
         }
+        let input = self.input_mut(e).expect("it has a position");
         input.scroll = new;
         self.inputs.push(e);
         self.queue_spaces(e);
@@ -491,7 +497,7 @@ impl Tree {
         let room = self.room_of(e)[0];
         let extra = self.extra(e).expect("an input has a state");
         let space = extra.content_space;
-        let input = extra.input.as_deref().expect("an input has a state");
+        let input = extra.input().expect("an input has a state");
         let style = self.style(e);
         let (layout, color) = (style.layout, style.look.color);
         let raster = self.scene.scale_factor * self.scene.table.spaces[space as usize].scale;
@@ -690,7 +696,7 @@ impl Window {
     pub fn caret_rect(&self) -> Option<[f32; 4]> {
         let e = self.focused()?;
         let extra = self.tree.extra(e)?;
-        let caret = extra.input.as_ref()?.caret_box.rect;
+        let caret = extra.input()?.caret_box.rect;
         let space = self
             .tree
             .scene
@@ -893,7 +899,7 @@ impl Window {
             return;
         };
         let site = extra.binds.first().map(|bind| bind.site);
-        if let (Some(input), Some(site)) = (extra.input.as_mut(), site) {
+        if let (Some(input), Some(site)) = (extra.input_mut(), site) {
             input.refused = input.refused.saturating_add(1);
             if input.refused == 3 {
                 crate::record::report(
@@ -1105,7 +1111,7 @@ impl Window {
     /// The position in the text of an input below a place in the window.
     fn input_position(&self, e: u32, at: [f32; 2]) -> Option<Position> {
         let extra = self.tree.extra(e)?;
-        let input = extra.input.as_deref().filter(|i| i.composition.is_none())?;
+        let input = extra.input().filter(|i| i.composition.is_none())?;
         let spaces = &self.tree.scene.table.spaces;
         let space = spaces.get(extra.content_space as usize)?;
         let [x, y] = [0, 1].map(|a| (at[a] - space.offset[a]) / space.scale);

@@ -789,14 +789,15 @@ fn a_video_is_between_what_is_below_and_above() {
     assert_eq!(all(&t), "below□▷amuchlongertext▷");
     t.window.pointer_moved([5., 250.]);
     t.window.wheel([0., 30.]);
-    // Scrolling moves it with its space.
-    assert_eq!(t.frame().instances, 0);
+    // Scrolling moves it with its space, and writes the two scroll bars.
+    assert_eq!(t.frame().instances, 2);
     assert_eq!(video(&t, 4), Some([0., 170., 400., 80.]));
     t.window.wheel([0., 500.]);
     t.frame();
+    // The last box is the scroll bar.
     assert_eq!(
         (video(&t, 4), all(&t)),
-        (None, "below□▷amuchlongertextend".into())
+        (None, "below□▷amuchlongertextend□".into())
     );
     second.set(false);
     t.window.wheel([0., -500.]);

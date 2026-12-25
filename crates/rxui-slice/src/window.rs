@@ -6,17 +6,20 @@ use crate::{
     edit::{Clipboard, Input, InputSpec, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
     focus::{KeyCode, Modifiers},
-    follow::{self, ACCESS, CONDITION, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
+    follow::{
+        self, ACCESS, CONDITION, Follower, Reads, SCOPE, SCROLL, SELECTION, Track, new_birth,
+    },
     input::{Named, Pointer},
     list::{RowId, Step},
     movable::Store,
     native::{self, Place, Shared},
     record::{
-        Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site, Target,
-        is_same_variant,
+        Bound, Content, Fill, NO_PARENT, Node, OwnSpec, Recorder, References, Setting, Shows, Site,
+        Target, is_same_variant,
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
+    scroll::Area,
     select::TextSelection,
     selection::take_found,
     send::FRAME_BUDGET,
@@ -25,7 +28,8 @@ use crate::{
     text::TextEngine,
     tooltip::Tooltip,
     tree::{
-        Condition, Kind, MOST_DEPTH, NONE, Scope, Tree, ViewBind, What, check_depth, scope_follower,
+        Condition, Kind, MOST_DEPTH, NONE, Own, Scope, Tree, ViewBind, What, check_depth,
+        scope_follower,
     },
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
@@ -43,6 +47,8 @@ use std::{
 /// How often content may change a size that other content depends on, in one frame. The next frame
 /// goes on with the rest.
 const MOST_ROUNDS: u32 = 4;
+/// How often a list may find out that it needs other rows.
+const MOST_LIST_ROUNDS: u32 = 64;
 /// In how many frames one element may be in that rest, before its content counts as one that changes
 /// its own size without an end.
 const MOST_RESTS: u8 = 4;
@@ -98,7 +104,9 @@ pub struct Window {
     /// See [`Self::set_tab_leaves`].
     pub(crate) tab_leaves: bool,
     /// Elements, or rows of them, that should be visible after the next layout.
-    pub(crate) reveals: Vec<(Named, Option<usize>)>,
+    pub(crate) reveals: Vec<(Named, Option<RowId>)>,
+    /// A list took rows that left it out of a selection, which others follow.
+    pub(crate) has_new_choice: bool,
     pub(crate) clipboard: Box<dyn Clipboard>,
     pub(crate) time: Duration,
     /// When the caret started to blink.
@@ -193,6 +201,7 @@ impl Window {
             focus: Vec::new(),
             tab_leaves: false,
             reveals: Vec::new(),
+            has_new_choice: false,
             clipboard: Box::<OwnClipboard>::default(),
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
@@ -294,6 +303,12 @@ impl Window {
             || !scene.queue.is_empty()
             || scene.rewrite
             || scene.blinking.is_some()
+            || !scene.bars.is_empty()
+            || !self.tree.new_areas.is_empty()
+            || self
+                .tree
+                .bars_end()
+                .is_some_and(|at| at <= crate::timer::now())
             || !self.tree.inputs.is_empty()
             || scene.moved
             || scene.table.is_stale
@@ -326,18 +341,32 @@ impl Window {
         if self.edge_scroll.is_some() {
             self.run_edge_scroll();
         }
-        for round in 0.. {
+        self.tree.end_bars();
+        // How many of the changed scroll areas have told their handles.
+        let mut told = 0;
+        let mut rounds = 0;
+        for all in 0.. {
+            self.take_handles();
             self.tree.run_layout(text);
             self.tree.place_popups(text);
             // Only marks are left.
             self.tree.run_layout(text);
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
-            if resized.is_empty() && !moved {
+            let changed = self.tree.changed_areas.len();
+            let is_followed = changed > told && {
+                self.tree.publish_areas(told);
+                follow::is_queued(self.id)
+            };
+            told = changed;
+            if resized.is_empty() && !moved && !is_followed {
                 self.rests.clear();
                 break;
             }
-            if round == MOST_ROUNDS {
+            // A list with measured rows needs some rounds until enough of them exist.
+            let is_list = |e: &u32| self.tree.heads[*e as usize].kind == Kind::List;
+            rounds += (is_followed || !resized.iter().all(is_list)) as u32;
+            if rounds > MOST_ROUNDS || all == MOST_LIST_ROUNDS {
                 self.leave_rest(resized);
                 break;
             }
@@ -346,7 +375,7 @@ impl Window {
                 self.run_sized(e);
             }
             self.home = self.id;
-            if !self.tree.arrived.is_empty() {
+            if is_followed || !self.tree.arrived.is_empty() {
                 self.flush();
             }
             self.close_disabled();
@@ -355,6 +384,7 @@ impl Window {
             self.check_focus();
         }
         resolve_waiting(self.id, true);
+        self.tree.settle_areas();
         self.step_motion();
         let scene = &self.tree.scene;
         if scene.moved || scene.table.is_stale || !scene.queue.is_empty() {
@@ -447,6 +477,10 @@ impl Window {
             self.run_queue(&mut queue);
         }
         self.queue = queue;
+        if std::mem::take(&mut self.has_new_choice) {
+            // The second time, those rows are not in it any more.
+            self.flush();
+        }
     }
     fn run_queue(&mut self, queue: &mut Vec<Follower>) {
         // A part can remove others, so parents run first. Bindings run last.
@@ -469,6 +503,7 @@ impl Window {
                     self.run_scope(f.element);
                 }
                 CONDITION => self.run_condition(f.element),
+                SCROLL => self.jump(f.element),
                 _ if self.tree.drawing(f.element).is_some() => {
                     self.tree.scene.grown.push(f.element);
                 }
@@ -726,7 +761,7 @@ impl Window {
             || !binds.is_empty()
             || !node.listeners.is_empty()
             || node.references.is_some()
-            || node.input.is_some();
+            || node.own.is_some();
         if needs_extra {
             let extra = self.tree.need_extra(e);
             extra.key = node.key;
@@ -737,10 +772,14 @@ impl Window {
             self.tree.access.written.insert(e, access);
         }
         self.set_references(e, node.references.take());
-        if let Some(spec) = node.input.take() {
-            let input = Input::new(*spec, self.tree.texts[e as usize].as_str());
-            self.tree.need_extra(e).input = Some(Box::new(input));
-            self.tree.touch_input(e, true);
+        match node.own.take().map(|own| *own) {
+            Some(OwnSpec::Input(spec)) => {
+                let input = Input::new(spec, self.tree.texts[e as usize].as_str());
+                self.tree.need_extra(e).own = Some(Box::new(Own::Input(input)));
+                self.tree.touch_input(e, true);
+            }
+            Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
+            None => {}
         }
         e
     }
@@ -797,13 +836,20 @@ impl Window {
             self.tree.note(popup);
         }
         self.set_references(e, node.references.take());
-        if let (Some(spec), Some(input)) = (node.input.take(), self.tree.input_mut(e)) {
-            let shape = |spec: &InputSpec| (spec.area.map(|area| area.lines), spec.is_password);
-            let is_same = shape(&input.spec) == shape(&spec);
-            input.spec = *spec;
-            if !is_same {
-                self.tree.touch_input(e, true);
+        match node.own.take().map(|own| *own) {
+            Some(OwnSpec::Input(spec)) => {
+                if let Some(input) = self.tree.input_mut(e) {
+                    let shape =
+                        |spec: &InputSpec| (spec.area.map(|area| area.lines), spec.is_password);
+                    let is_same = shape(&input.spec) == shape(&spec);
+                    input.spec = spec;
+                    if !is_same {
+                        self.tree.touch_input(e, true);
+                    }
+                }
             }
+            Some(OwnSpec::Area(spec)) => self.set_area(e, spec),
+            None => {}
         }
     }
 
@@ -1070,6 +1116,10 @@ impl Window {
         let birth = new_birth();
         let me = scope_follower(self.home, e, birth);
         let is_list = self.tree.heads[e as usize].kind == Kind::List;
+        let is_chosen = self
+            .tree
+            .area(e)
+            .is_some_and(|a| a.spec.selection.is_some());
         let mut first_bind = 0;
         let depth = self.tree.depth_of(e);
         let templates: Vec<_> = nodes
@@ -1089,11 +1139,12 @@ impl Window {
                     !is_list || roots == 1,
                     "each kind of row of `ui.list` is one element, not {roots}"
                 );
-                let template = self.template(nodes, first_bind);
+                let template = self.template(nodes, first_bind, is_chosen);
                 first_bind += template.binds.len() as u16;
                 template
             })
             .collect();
+        let by_id = rows.by_id();
         let mut each = Box::new(Each {
             nodes,
             most_binds: templates.iter().map(|t| t.binds.len()).max().unwrap_or(0),
@@ -1102,23 +1153,27 @@ impl Window {
             rows,
             records: Vec::new(),
             order: Vec::new(),
-            by_slot: Vec::new(),
+            by_id,
             signatures: Vec::new(),
             rebound: Default::default(),
             selections: Vec::new(),
+            chosen: None,
             me,
             range: is_list.then_some(0..0),
             kept: Vec::new(),
+            heights: None,
         });
 
         let old = self.tree.need_extra(e).scope.take().map(|s| *s);
         let mut birth = birth;
+        let mut chosen = None;
         if let Some(Scope {
             what: What::Each(mut old),
             birth: old_birth,
             ..
         }) = old
         {
+            chosen = old.chosen.take();
             if each.has_structure_of(&old) {
                 // The same rows go on with the new functions and styles.
                 birth = old_birth;
@@ -1131,13 +1186,15 @@ impl Window {
         }
         let rows = each.rows.clone();
         follow::run(each.me, Follower::NOBODY, Track::Again, || rows.len());
+        self.follow_choice(e, &mut each, chosen);
         self.tree.need_extra(e).scope = Some(Box::new(Scope {
             birth,
             ..Scope::new(What::Each(each), Site::here())
         }));
         self.sync_list(e, false);
     }
-    fn template(&mut self, nodes: &[Node], first_bind: u16) -> Template {
+    /// With `is_chosen`, the rows get another background when the user chooses them.
+    fn template(&mut self, nodes: &[Node], first_bind: u16, is_chosen: bool) -> Template {
         let mut template = Template {
             parts: Vec::with_capacity(nodes.len().max(1)),
             binds: Vec::new(),
@@ -1150,14 +1207,20 @@ impl Window {
                 Some(Content::Row(n)) => Some((n, node.site)),
                 _ => None,
             };
+            let mut style = node.style;
+            style.look.changes |= (is_chosen && node.parent == NO_PARENT) as u32;
             template.parts.push(Part {
                 kind: node.kind,
                 parent: node.parent,
-                style: self.tree.styles.add(&node.style),
+                style: self.tree.styles.add(&style),
                 text: node.text.clone(),
                 needs_extra: content.is_some(),
                 motion: node.references.as_ref().and_then(|r| r.motion.clone()),
                 content,
+                area: match node.own.as_deref() {
+                    Some(OwnSpec::Area(spec)) => Some(Box::new(spec.clone())),
+                    _ => None,
+                },
             });
             for (_, site, _) in &node.binds {
                 template.binds.push(PartBind {
@@ -1181,6 +1244,7 @@ impl Window {
                 needs_extra: false,
                 motion: None,
                 content: None,
+                area: None,
             });
         }
         template
@@ -1192,11 +1256,12 @@ impl Window {
         new.records = std::mem::take(&mut old.records);
         new.kinds = std::mem::take(&mut old.kinds);
         new.order = std::mem::take(&mut old.order);
-        new.by_slot = std::mem::take(&mut old.by_slot);
+        std::mem::swap(&mut new.by_id, &mut old.by_id);
         new.signatures = std::mem::take(&mut old.signatures);
         new.rebound = std::mem::take(&mut old.rebound);
         new.range = old.range.take();
         new.kept = std::mem::take(&mut old.kept);
+        new.heights = old.heights.take();
         // They know the list already, so its rows do not find them again.
         new.selections = std::mem::take(&mut old.selections);
         let pairs = new.templates.iter_mut().zip(&mut old.templates);
@@ -1251,7 +1316,16 @@ impl Window {
                 return;
             };
             let count = rows.len();
-            let range = window.visible_rows(e, &old, count);
+            if !same_rows {
+                let steps = window.sync_heights(e, each);
+                window.check_choice(each, steps.as_deref());
+            }
+            let range = window.visible_rows(e, each, &old, count);
+            let area = window.tree.area_mut(e);
+            if area.is_some_and(|a| std::mem::take(&mut a.has_new_origin)) {
+                window.tree.mark_layout(e);
+                window.tree.note(e);
+            }
             if same_rows && range == old && window.tree.need_extra(e).rows == count as u32 {
                 return;
             }
@@ -1269,28 +1343,27 @@ impl Window {
             each.range = Some(range);
             each.kept = kept;
             window.apply_rows(e, each, &ids);
+            window.sync_choice(each);
         });
     }
-    /// The rows that stay outside of `range`: the one with the keyboard focus, and the one that
-    /// assistive technology used last. Their blocks are not used for other rows.
+    /// The rows that stay outside of `range`, because something in them goes on: see
+    /// [`Self::in_use`]. Their blocks are not used for other rows.
     fn kept_rows(&self, e: u32, each: &Each, range: &Range<usize>) -> Vec<(RowId, usize)> {
-        // A list that has just moved here is not in the focus of this window yet.
-        let focused = self.tree.focused.iter().find_map(|f| {
-            let (mut row, birth) = f.element;
-            if !self.tree.is_live(row, birth) {
-                return None;
-            }
-            while row != NONE && self.tree.links[row as usize].parent != e {
-                row = self.tree.links[row as usize].parent;
-            }
-            (row != NONE).then(|| self.tree.record(row)).flatten()
-        });
-        let focused = focused.map(|record| each.records[record as usize].id);
         let named = (e, self.tree.heads[e as usize].birth);
-        let used = self.kept_row.filter(|k| k.0 == named).map(|k| k.1);
-        let mut kept: Vec<_> = [focused, used.filter(|id| Some(*id) != focused)]
+        let read = self.kept_row.filter(|k| k.0 == named).map(|k| k.1);
+        let mut ids: Vec<_> = self
+            .in_use()
+            .filter_map(|(part, birth)| {
+                let is_live = self.tree.is_live(part, birth);
+                let row = is_live.then(|| self.tree.row_around(part, e)).flatten()?;
+                Some(each.records[self.tree.record(row)? as usize].id)
+            })
+            .chain(read)
+            .collect();
+        ids.sort_unstable_by_key(|id| id.key());
+        ids.dedup();
+        let mut kept: Vec<_> = ids
             .into_iter()
-            .flatten()
             .filter_map(|id| {
                 let record = each.record_of(id);
                 let at = record.and_then(|r| each.order.iter().position(|o| *o == r));
@@ -1303,16 +1376,79 @@ impl Window {
         kept.sort_unstable_by_key(|k| k.1);
         kept
     }
+    /// Brings the heights of the rows up to date, and scrolls so that the first visible row stays
+    /// where it is. Returns the changes of the rows, or none if all can differ.
+    fn sync_heights(&mut self, e: u32, each: &mut Each) -> Option<Vec<Step>> {
+        let (scroll, height) = (self.tree.offset(e)[1], self.tree.one_height(e));
+        // At the start, new rows show. At an end that stays, and after a jump, the offset is known.
+        let is_known = |a: &Area| a.sticks || a.has_jumped;
+        let stays = scroll > 0. && !self.tree.area(e).is_some_and(is_known);
+        // The first visible rows, and how far the offset is from the top of each. Some can go.
+        let mut anchors: Vec<(usize, f64)> = Vec::new();
+        if stays {
+            let count = self.tree.extra(e).map_or(0, |x| x.rows as usize);
+            let first = each.row_at(height, scroll);
+            let known = self.tree.area(e).and_then(|a| a.anchor);
+            let rows = known.into_iter().chain(first..count.min(first + 8));
+            anchors.extend(rows.map(|row| (row, scroll - each.row_top(height, row))));
+        }
+        let rows = each.rows.clone();
+        let steps = rows.sync(&mut each.heights);
+        if each.heights.is_some() && steps.as_ref().is_none_or(|s| !s.is_empty()) {
+            self.tree.mark_layout(e);
+        }
+        let place = match &steps {
+            Some(steps) if steps.is_empty() => return Some(Vec::new()),
+            Some(steps) => anchors.iter().find_map(|&(row, within)| {
+                let row = steps.iter().try_fold(row, |row, step| step.moved(row))?;
+                Some((row, within))
+            }),
+            None => {
+                let shown: Vec<_> = each.places().zip(&each.order).collect();
+                anchors.iter().find_map(|&(row, within)| {
+                    let at = shown.binary_search_by_key(&row, |s| s.0).ok()?;
+                    let id = each.records[*shown[at].1 as usize].id;
+                    Some((rows.position(id, row)?, within))
+                })
+            }
+        };
+        if let Some((row, within)) = place {
+            let to = each.row_top(height, row) + within;
+            self.tree.scroll_with_rows(e, to);
+            if let Some(area) = self.tree.area_mut(e) {
+                area.anchor = Some(row);
+            }
+            self.tree.note_area(e);
+        }
+        steps
+    }
+    /// The elements in which something goes on that would end with them: they have the focus of a
+    /// window, a popup or dialog is open there, or the pointer pressed or captured them.
+    ///
+    /// This is the only rule for what a list keeps. The row that assistive technology used last has
+    /// no element of its own in it.
+    fn in_use(&self) -> impl Iterator<Item = Named> + '_ {
+        let named = |e: u32| (e, self.tree.heads[e as usize].birth);
+        let focused = self.tree.focused.iter().map(|f| f.element);
+        let popups = self.tree.popups.iter().map(move |p| named(p.holder));
+        let blocked = self.tree.blocked.iter().map(|b| b.holder);
+        focused
+            .chain(popups)
+            .chain(blocked)
+            .chain(self.pointer.in_use())
+    }
     /// The rows that should exist. It stays the same while the visible ones are in it.
-    fn visible_rows(&self, e: u32, old: &Range<usize>, count: usize) -> Range<usize> {
-        let height = self.tree.style(e).layout.row_height;
-        let view = self.tree.geometry[e as usize].size[1];
-        let scroll = self.tree.extra(e).map_or(0., |x| x.scroll[1]);
-        let last = count as f32 * height - view;
-        let scroll = scroll.min(last).max(0.);
-        let first = (scroll / height) as usize;
-        let end = ((scroll + view) / height).ceil() as usize;
-        let (first, end) = (first.min(count), end.min(count));
+    fn visible_rows(&self, e: u32, each: &Each, old: &Range<usize>, count: usize) -> Range<usize> {
+        let height = self.tree.one_height(e);
+        let view = f64::from(self.tree.view_of(e)[1]);
+        let last = each.row_top(height, count) - view;
+        let scroll = match self.tree.area(e) {
+            Some(area) if area.sticks => last.max(0.),
+            _ => self.tree.offset(e)[1].min(last).max(0.),
+        };
+        let first = each.row_at(height, scroll).min(count);
+        let end = each.end_of_view(height, scroll + view, old, first);
+        let end = end.clamp(first, count);
         // Assistive technology goes on from the last visible row to the one after it.
         let edge = self.tree.access.queue.is_some() as usize;
         let needed = first.saturating_sub(edge)..(end + edge).min(count);
@@ -1335,7 +1471,7 @@ impl Window {
                     let record = self.add_row(e, each, pulled, id, next);
                     each.order.insert(at, record);
                 }
-                Step::Remove(at) => {
+                Step::Remove(at, _) => {
                     let record = each.order.remove(at);
                     self.remove_row(e, each, record);
                 }
@@ -1436,11 +1572,7 @@ impl Window {
             }
         };
         each.records[record as usize].id = id;
-        let slot = id.slot as usize;
-        if each.by_slot.len() <= slot {
-            each.by_slot.resize(slot + 1, u32::MAX);
-        }
-        each.by_slot[slot] = record;
+        each.by_id.set(id, Some(record));
         each.rows.assign(pulled, record);
 
         let base = each.records[record as usize].base;
@@ -1455,6 +1587,9 @@ impl Window {
             }
             if p.parent == NO_PARENT {
                 self.tree.set_record(part, record);
+            }
+            if let Some(spec) = &p.area {
+                self.set_area(part, (**spec).clone());
             }
         }
         for n in 0..each.templates[kind].binds.len() {
@@ -1475,6 +1610,9 @@ impl Window {
         }
         self.tree.mark_layout(e);
         self.set_row_parts(each, record);
+        if each.chosen.is_some() {
+            self.show_choice(each, record);
+        }
         record
     }
     /// Gives the parts of a row functions with its current data, and runs them.
@@ -1549,7 +1687,7 @@ impl Window {
         if !each.rebound.is_empty() {
             each.rebound.retain(|(r, _), _| *r != record);
         }
-        each.by_slot[id.slot as usize] = u32::MAX;
+        each.by_id.set(id, None);
         each.rows.release(record);
         self.tree.mark_layout(e);
     }
@@ -1605,8 +1743,8 @@ impl Window {
         // Also after a panic, because the selection has noted the list already.
         if result.as_ref().is_none_or(|(_, reads)| reads.selection) {
             for selection in take_found() {
-                let selected = selection.now();
-                each.selections.push((selection, selected));
+                let seen = selection.seen();
+                each.selections.push((selection, seen));
             }
         }
         if let Some((setting, reads)) = result {
@@ -1637,10 +1775,13 @@ impl Window {
         self.with_each(e, |window, each| {
             let mut rows = Vec::new();
             for (selection, last) in &mut each.selections {
-                let old = std::mem::replace(last, selection.now());
-                if old != *last {
-                    rows.extend([old, *last].into_iter().flatten());
-                }
+                let all = || each.order.iter().map(|r| each.records[*r as usize].id);
+                rows.extend(selection.changes(last).unwrap_or_else(|| all().collect()));
+            }
+            // With several changes, a row can be in it more than once.
+            if rows.len() > 2 {
+                rows.sort_unstable_by_key(|id| id.key());
+                rows.dedup();
             }
             for id in rows {
                 let Some(record) = each.record_of(id) else {
@@ -1654,6 +1795,7 @@ impl Window {
                 }
                 window.note_row(each, record);
             }
+            window.sync_choice(each);
         });
     }
 }
@@ -1667,6 +1809,9 @@ fn is_live(tree: &Tree, f: Follower) -> bool {
         };
     }
     let has_place = (f.element as usize) < tree.heads.len();
+    if f.binding == SCROLL {
+        return tree.is_live(f.element, f.birth);
+    }
     let extra = has_place.then(|| tree.extra(f.element)).flatten();
     let scope = extra.and_then(|x| x.scope.as_ref());
     scope.is_some_and(|s| match f.binding {

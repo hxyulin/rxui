@@ -13,6 +13,7 @@ mod animation;
 mod areas;
 mod canvas;
 mod cases;
+mod choosing;
 mod commands;
 #[path = "../examples/shared/controls.rs"]
 mod controls;
@@ -29,6 +30,7 @@ mod edits;
 #[path = "../examples/shared/forms.rs"]
 mod forms;
 mod hazards;
+mod heights;
 mod input;
 mod keys;
 mod layout;
@@ -40,8 +42,10 @@ mod popups;
 mod random;
 mod reactions;
 mod reuse;
+mod scrolling;
 mod select;
 mod setup;
+mod sources;
 mod spaces;
 mod tasks;
 mod tooltips;
@@ -270,11 +274,17 @@ impl<V: View> Test<V> {
         self.window.pointer_pressed(crate::PointerButton::Primary);
         self.window.pointer_released(crate::PointerButton::Primary);
     }
-    /// Compares the screen with a new window of the same view.
+    /// Compares the screen with a new window of the same view. Its pointer is nowhere, so scroll
+    /// bars do not count.
     pub fn compare_with_new(&self, what: &str) {
         let size = self.window.tree.scene.size;
         let new = Self::of(&self.view, size);
-        assert_eq!(self.screen.shown(), new.screen.shown(), "{what}");
+        let shown = |screen: &Screen| {
+            let mut all = screen.shown();
+            all.retain(|s| s.color != crate::bars::COLOR);
+            all
+        };
+        assert_eq!(shown(&self.screen), shown(&new.screen), "{what}");
     }
 }
 

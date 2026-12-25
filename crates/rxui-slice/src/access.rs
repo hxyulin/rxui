@@ -16,6 +16,7 @@ mod action;
 #[cfg(feature = "accessibility")]
 mod describe;
 pub(crate) mod meaning;
+pub(crate) use meaning::Facts;
 #[cfg(feature = "accessibility")]
 pub(crate) mod tree;
 
@@ -379,6 +380,8 @@ impl Placed for kinds::Scroll {}
 impl crate::seal::Sealed for kinds::Scroll {}
 impl Placed for kinds::Area {}
 impl crate::seal::Sealed for kinds::Area {}
+impl Placed for kinds::List {}
+impl crate::seal::Sealed for kinds::List {}
 impl Placed for kinds::Popup {}
 impl crate::seal::Sealed for kinds::Popup {}
 impl Placed for kinds::Dialog {}

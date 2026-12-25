@@ -1,5 +1,6 @@
 //! Finds the element under the pointer and gives it events.
 use crate::{
+    bars::Drag,
     commands,
     drag::{self, Dragged},
     entity::run_deferred,
@@ -10,6 +11,7 @@ use crate::{
     scene::Paint,
     style::Look,
     tree::{Kind, NONE, Tree, flag},
+    wheel::Gesture,
     window::Window,
 };
 use std::cell::Cell;
@@ -43,6 +45,8 @@ pub struct PointerEvent {
     /// The number of the shape at the pointer, if the element is a canvas; see
     /// [`Canvas::target`](crate::Canvas::target).
     pub target: Option<u32>,
+    /// Keys that are held.
+    pub modifiers: Modifiers,
 }
 impl PointerEvent {
     pub(crate) fn new(position: [f32; 2], button: Option<PointerButton>) -> Self {
@@ -52,6 +56,7 @@ impl PointerEvent {
             drag: None,
             button,
             target: None,
+            modifiers: Modifiers::default(),
         }
     }
 }
@@ -63,6 +68,9 @@ pub struct WheelEvent {
     pub position: [f32; 2],
     /// How far the content should move. Positive numbers show what is right and below.
     pub delta: [f32; 2],
+    /// Keys that are held. With Shift, a wheel scrolls sideways, but `delta` is still what the
+    /// wheel did.
+    pub modifiers: Modifiers,
 }
 
 /// The shape of the pointer. See [`crate::Element::cursor`].
@@ -281,9 +289,9 @@ pub(crate) type Named = (u32, u32);
 /// What a pointer did last. It belongs to the window, so a view in two places has it twice.
 #[derive(Default)]
 pub(crate) struct Pointer {
-    position: Option<[f32; 2]>,
+    pub position: Option<[f32; 2]>,
     /// From the element under the pointer to the root.
-    pub(crate) hovered: Vec<Named>,
+    pub hovered: Vec<Named>,
     pub pressed: Vec<Named>,
     /// Buttons that are down, and the elements that got their press.
     pub held: Vec<(PointerButton, Vec<Named>)>,
@@ -296,9 +304,22 @@ pub(crate) struct Pointer {
     pub pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
     pub selecting: Option<Named>,
+    /// The scroll bar that the pointer drags.
+    pub bar: Option<Drag>,
+    pub gesture: Gesture,
 }
 
 impl Pointer {
+    /// The elements that wait for the rest of a press or a drag.
+    pub fn in_use(&self) -> impl Iterator<Item = Named> + '_ {
+        let held = self.held.iter().filter_map(|held| held.1.first());
+        let pressed = self.pressed.first();
+        let bar = self.bar.as_ref().map(|bar| bar.area);
+        let others = [self.captured, self.selecting, bar];
+        held.chain(pressed)
+            .copied()
+            .chain(others.into_iter().flatten())
+    }
     pub fn position(&self) -> Option<[f32; 2]> {
         self.position
     }
@@ -342,7 +363,12 @@ impl Tree {
             }
             _ => own,
         };
-        if let Some(hit) = self.hit_children(e, content) {
+        // Nothing scrolls into the room of the bars.
+        let shows = !head.kind.scrolls() || {
+            let view = self.view_of(e);
+            (0..2).all(|a| own[a] < view[a])
+        };
+        if shows && let Some(hit) = self.hit_children(e, content) {
             return Some(hit);
         }
         (inside && self.is_solid(e)).then_some(e)
@@ -447,10 +473,14 @@ impl Tree {
         path
     }
     pub(crate) fn set_flag(&mut self, (e, birth): Named, flag: u16, on: bool) {
-        if !self.is_live(e, birth) || self.has(e, flag) == on {
+        // One that moved to another window has the flags of its new window.
+        if !self.is_live(e, birth) || self.has(e, flag) == on || !self.is_here(e) {
             return;
         }
         self.heads[e as usize].flags ^= flag;
+        if flag == flag::HOVER && self.heads[e as usize].kind.scrolls() {
+            self.queue_bars(e);
+        }
         let look = &self.style(e).look;
         let shown = match flag {
             flag::HOVER => look.hover_background,
@@ -460,24 +490,6 @@ impl Tree {
         if shown != Paint::NONE {
             self.mark_paint(e);
         }
-    }
-    /// Scrolls as far as possible. Returns whether anything moved.
-    pub(crate) fn scroll_by(&mut self, e: u32, delta: [f32; 2]) -> bool {
-        let size = self.geometry[e as usize].size;
-        let is_list = self.heads[e as usize].kind == Kind::List;
-        let extra = self.need_extra(e);
-        let old = extra.scroll;
-        let most = [0, 1].map(|a| (extra.content_size[a] - size[a]).max(0.));
-        extra.scroll = [0, 1].map(|a| (old[a] + delta[a]).min(most[a]).max(0.));
-        if extra.scroll == old {
-            return false;
-        }
-        self.queue_spaces(e);
-        self.note(e);
-        if is_list {
-            self.resized.push(e);
-        }
-        true
     }
 }
 
@@ -578,25 +590,27 @@ impl Window {
             .rposition(is_disabled)
             .map_or(path, |at| &path[at + 1..])
     }
-    /// Gives an event to the elements of a path, first from the root and then back. Returns the
-    /// element that captured the pointer.
-    pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
-        self.dispatch_part(path, on, event, Reach::All);
+    /// Gives an event to the elements of a path, first from the root and then back. Returns whether
+    /// a control used it or a listener prevented it, so that it means nothing else.
+    pub(crate) fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) -> bool {
+        let is_used = self.dispatch_part(path, on, event, Reach::All);
         self.run_requests();
+        is_used || event.prevented.get()
     }
-    /// Gives an event to some of the elements. The caller runs the requests.
+    /// Gives an event to some of the elements. The caller runs the requests. Returns whether a
+    /// control used it.
     pub(crate) fn dispatch_part(
         &mut self,
         path: &[Named],
         on: On,
         event: &EventState,
         reach: Reach,
-    ) {
+    ) -> bool {
         let focused = path.first().copied();
         // What is disabled still scrolls, and knows whether the pointer is above it.
         let path = match self.enabled(path) {
             _ if on == On::Wheel || event.reaches_disabled => path,
-            enabled if on.is_for_controls() && enabled.len() < path.len() => return,
+            enabled if on.is_for_controls() && enabled.len() < path.len() => return true,
             enabled => enabled,
         };
         let down = path.iter().rev().map(|e| (e, true));
@@ -606,7 +620,7 @@ impl Window {
                 continue;
             }
             if event.stopped.get() {
-                return;
+                return false;
             }
             let of_control = self.call(e, on, capture, event);
             let ends = match on {
@@ -619,7 +633,7 @@ impl Window {
                 _ => false,
             };
             if ends && !capture {
-                return;
+                return true;
             }
             if event.captured.take() {
                 let of_event = match &event.data {
@@ -631,6 +645,7 @@ impl Window {
                 self.pointer.captured_by = of_event.or(held);
             }
         }
+        false
     }
     fn is_button(&self, (e, birth): Named) -> bool {
         self.tree.is_live(e, birth) && self.tree.is_pressable(e)
@@ -660,6 +675,12 @@ impl Window {
     pub fn cursor(&self) -> Cursor {
         if let Some(cursor) = self.drag_cursor() {
             return cursor;
+        }
+        let is_free = self.pointer.captured.is_none();
+        if self.drags_bar()
+            || is_free && (self.pointer.position).is_some_and(|at| self.bar_at(at).is_some())
+        {
+            return Cursor::Arrow;
         }
         let path = self.target();
         let mut found = self.enabled(&path).iter().filter_map(|&(e, birth)| {
@@ -720,7 +741,10 @@ impl Window {
             return;
         }
         self.update_hover();
-        let event = PointerEvent::new(position, None);
+        if self.drags_bar() {
+            return self.drag_bar(position);
+        }
+        let event = self.pointer_event(position, None);
         let path = self.target();
         let state = EventState::new(Data::Pointer(Cell::new(event)));
         self.dispatch(&path, On::Move, &state);
@@ -750,7 +774,14 @@ impl Window {
         let path = self.target();
         self.dismiss_tooltip();
         self.close_popups_outside(&path);
+        if self.drags_bar() {
+            return;
+        }
         if button == PointerButton::Primary {
+            // An element that captured the pointer gets everything.
+            if self.pointer.captured.is_none() && self.press_bar(position) {
+                return;
+            }
             for &e in &path {
                 self.tree.set_flag(e, flag::PRESSED, true);
             }
@@ -759,7 +790,7 @@ impl Window {
         }
         let enabled = self.enabled(&path).to_vec();
         self.pointer.held.push((button, enabled));
-        let event = PointerEvent::new(position, Some(button));
+        let event = self.pointer_event(position, Some(button));
         let state = EventState::new(Data::Pointer(Cell::new(event)));
         self.dispatch(&path, On::Down, &state);
         // On a Mac, this is the second button of a mouse with one.
@@ -801,12 +832,15 @@ impl Window {
         let Some(position) = self.pointer.position else {
             return;
         };
+        if button == PointerButton::Primary && self.release_bar() {
+            return;
+        }
         if button == PointerButton::Primary && self.is_drag_source() {
             self.drop_drag();
             return;
         }
         let path = self.target();
-        let event = PointerEvent::new(position, Some(button));
+        let event = self.pointer_event(position, Some(button));
         self.pointer.held.retain(|held| held.0 != button);
         let data = Data::Pointer(Cell::new(event));
         let state = match self.pointer.captured {
@@ -833,7 +867,9 @@ impl Window {
         let common = pressed.iter().position(|e| hovered.contains(e));
         if let Some(at) = common {
             let event = EventState::new(Data::Pointer(Cell::new(event)));
-            self.dispatch(&pressed[at..], On::Click, &event);
+            if !self.dispatch(&pressed[at..], On::Click, &event) {
+                self.choose_clicked(&pressed[at..], self.modifiers);
+            }
             if self.press.count == 2 {
                 let event = EventState::new(Data::None);
                 self.dispatch(&pressed[at..], On::DoubleClick, &event);
@@ -872,6 +908,7 @@ impl Window {
     /// or the pointer. The elements that got its press get the release, but no click.
     pub fn pointer_cancelled(&mut self, button: PointerButton) {
         if button == PointerButton::Primary {
+            self.release_bar();
             for e in std::mem::take(&mut self.pointer.pressed) {
                 self.tree.set_flag(e, flag::PRESSED, false);
             }
@@ -900,29 +937,14 @@ impl Window {
     /// Tells the elements that got a press that it ended.
     pub(crate) fn release(&mut self, path: &[Named], button: PointerButton) {
         let position = self.pointer.position.unwrap_or(self.pointer.pressed_at);
-        let event = PointerEvent::new(position, Some(button));
+        let event = self.pointer_event(position, Some(button));
         let state = EventState::ending(Data::Pointer(Cell::new(event)));
         self.dispatch(path, On::Up, &state);
     }
-    /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
-    /// listener prevents it. Returns whether something scrolled or a listener prevented it.
-    pub fn wheel(&mut self, delta: [f32; 2]) -> bool {
-        let Some(position) = self.pointer.position else {
-            return false;
-        };
-        self.dismiss_tooltip();
-        let path = self.pointer.hovered.clone();
-        let event = EventState::new(Data::Wheel(WheelEvent { position, delta }));
-        self.dispatch(&path, On::Wheel, &event);
-        if event.prevented.get() {
-            return true;
+    fn pointer_event(&self, position: [f32; 2], button: Option<PointerButton>) -> PointerEvent {
+        PointerEvent {
+            modifiers: self.modifiers,
+            ..PointerEvent::new(position, button)
         }
-        path.iter().any(|&(e, birth)| {
-            self.tree.is_live(e, birth)
-                && match self.tree.heads[e as usize].kind {
-                    Kind::Input => self.tree.scroll_input(e, delta[1]),
-                    kind => kind.scrolls() && self.tree.scroll_by(e, delta),
-                }
-        })
     }
 }

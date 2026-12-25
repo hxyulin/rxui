@@ -537,7 +537,10 @@ impl Tree {
         let base = self.scene.table.spaces[around as usize];
         let window = moved(self.scene.table.window(around), [-at[0], -at[1]]);
         let shift = |by: [f32; 2]| [0, 1].map(|a| base.offset[a] + (at[a] + by[a]) * base.scale);
-        let size = self.geometry[e as usize].size;
+        let size = match self.heads[e as usize].kind.scrolls() {
+            true => self.view_of(e),
+            false => self.geometry[e as usize].size,
+        };
         let corner = shift([0.; 2]);
         let area = [
             corner[0],

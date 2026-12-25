@@ -130,9 +130,9 @@ pub fn combobox<V: 'static>(
                             Some(at) => at.saturating_sub(1),
                             None => 0,
                         });
-                        if let Some((at, row)) = row {
+                        if let Some((_, row)) = row {
                             typing.lit.set(Some(row));
-                            cx.reveal_row(&typing.list, at);
+                            cx.reveal_row(&typing.list, row);
                         }
                     }
                     Key::Enter if typing.open.get() => {
@@ -217,7 +217,7 @@ impl View for Filtered {
                         false => Paint::NONE,
                     })
                     .bind_accessibility_selected(|this, row| this.selection.is_selected(row))
-                    .on_click(|this, row, _| this.selection.select(Some(Row::id(row))))
+                    .on_click(|this, row, _| this.selection.select(row))
                     .show(|ui| {
                         ui.text(|_, row, out| out.push(row)).fill_width();
                     });
