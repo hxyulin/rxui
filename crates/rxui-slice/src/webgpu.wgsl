@@ -152,7 +152,7 @@ struct Fragment {
     out.half_size = half_size;
     out.radii = fitted(shape, rect.zw);
     out.border = border;
-    if kind == GRADIENT || kind == BOX && border > 0.0 {
+    if kind == GRADIENT || (kind == BOX && border > 0.0) {
         out.border_color = paint_color(paints.y);
         out.border_color.a *= space.opacity;
     }

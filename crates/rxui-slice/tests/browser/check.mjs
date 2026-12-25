@@ -328,15 +328,26 @@ const cases = [
     await t.expect("first", "second", 60_003);
   }],
   ["a canvas shows its shapes", async (t) => {
+    // The canvas starts 10 pixels below the top, and a screenshot has 2 pixels for each.
+    const inCanvas = (places) => places.map(([x, y]) => [x * 2, (y + 10) * 2]);
     // In pixels: rectangle, line, arc, polygon, polyline and series.
     const places = [[40, 40], [140, 40], [240, 60], [50, 130], [140, 130], [250, 130]];
-    const drawn = (await t.colors(...places.map((p) => p.map((v) => v * 2))))
-      .map(([red]) => red > 200);
+    const drawn = (await t.colors(...inCanvas(places))).map(([red]) => red > 200);
     equal("shapes", drawn, places.map(() => true));
     // Its end goes down, and the rest stays.
     await t.drawsAfter("a sample", () => t.run(() => page.push_samples()));
-    const series = [[210, 130], [280, 130], [280, 154]].map((p) => p.map((v) => v * 2));
-    equal("series", (await t.colors(...series)).map(([red]) => red > 200), [true, false, true]);
+    const series = [[210, 130], [280, 130], [280, 154]];
+    equal("series", (await t.colors(...inCanvas(series))).map(([red]) => red > 200),
+      [true, false, true]);
+  }, { view: "shapes" }],
+  ["a gradient goes from its first color to its second", async (t) => {
+    // Near the start, in the middle and near the end: to the right, and then down.
+    const colors = await t.colors([4, 10], [100, 10], [196, 10], [210, 0], [210, 10], [210, 19]);
+    // Colors mix in linear light, so half of each is 188.
+    const name = ([red, green, blue]) => green > 8 ? "other"
+      : Math.abs(red - 188) < 12 && Math.abs(blue - 188) < 12 ? "mixed"
+        : red > 235 && blue < 90 ? "red" : blue > 235 && red < 90 ? "blue" : `${red} ${blue}`;
+    equal("colors", colors.map(name), ["red", "mixed", "blue", "red", "mixed", "blue"]);
   }, { view: "shapes" }],
   ["keys and buttons are released when the page loses the focus", async (t) => {
     await t.click(LIST);
