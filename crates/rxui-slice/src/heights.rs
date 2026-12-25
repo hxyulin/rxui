@@ -152,15 +152,51 @@ impl Heights {
         }
         all
     }
+    /// Heights for the rows with these slots. They keep those of `old`, and others get `guess`.
+    pub fn follow(old: Option<Box<Self>>, slots: &[u32], guess: f32) -> Box<Self> {
+        let mut heights = match old {
+            Some(mut old) => {
+                if old.splice(slots, guess) {
+                    return old;
+                }
+                let known = old.by_slot();
+                let height = |slot| known.get(slot).copied().unwrap_or(guess);
+                Self::new(slots.iter().map(|slot| (height(slot), Some(*slot))))
+            }
+            None => Self::new(slots.iter().map(|slot| (guess, Some(*slot)))),
+        };
+        heights.guess = guess;
+        Box::new(heights)
+    }
     /// Brings the slots to `slots`, if only one run of rows differs and it is short. New rows get
     /// the height `guess`. Returns false if it changed nothing.
-    pub fn splice(&mut self, len: usize, slot: impl Fn(usize) -> u32, guess: f32) -> bool {
-        let old = || self.blocks.iter().flat_map(|b| b.slots.iter().copied());
-        let first = old().zip(0..len).take_while(|&(old, at)| old == slot(at));
-        let first = first.count();
-        let most = self.len().min(len) - first;
-        let last = old().rev().zip((0..len).rev()).take(most);
-        let last = last.take_while(|&(old, at)| old == slot(at)).count();
+    pub fn splice(&mut self, slots: &[u32], guess: f32) -> bool {
+        let len = slots.len();
+        // Most blocks are the same, and comparing a whole one is much faster than its rows.
+        let (mut first, mut last) = (0, 0);
+        for block in &self.blocks {
+            let new = &slots[first..];
+            if new.starts_with(&block.slots) {
+                first += block.slots.len();
+                continue;
+            }
+            let pairs = block.slots.iter().zip(new);
+            first += pairs.take_while(|(old, new)| old == new).count();
+            break;
+        }
+        for block in self.blocks.iter().rev() {
+            // A row counts once, at the start or at the end.
+            let most = self.len().min(len) - first - last;
+            let old = &block.slots[block.slots.len().saturating_sub(most)..];
+            let new = &slots[..len - last];
+            if new.ends_with(old) {
+                last += old.len();
+                continue;
+            }
+            let pairs = old.iter().rev().zip(new.iter().rev());
+            last += pairs.take_while(|(old, new)| old == new).count();
+            break;
+        }
         let (gone, new) = (self.len() - first - last, len - first - last);
         // Making all blocks again costs about as much.
         if gone + new > len / 16 + 32 {
@@ -170,7 +206,7 @@ impl Heights {
             self.remove(first);
         }
         for at in first..first + new {
-            self.insert(at, guess, Some(slot(at)));
+            self.insert(at, guess, Some(slots[at]));
         }
         true
     }

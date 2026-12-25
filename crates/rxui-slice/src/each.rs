@@ -199,17 +199,8 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
             let RowId { slot, birth } = source.id(at);
             slot ^ birth
         };
-        let len = source.len();
-        let old = heights.as_deref_mut();
-        if old.is_some_and(|old| old.splice(len, slot, guess)) {
-            return;
-        }
-        let known = heights.take().map(|h| h.by_slot()).unwrap_or_default();
-        let height = |slot| known.get(&slot).copied().unwrap_or(guess);
-        let rows = (0..len).map(slot).map(|slot| (height(slot), Some(slot)));
-        let mut new = Heights::new(rows);
-        new.guess = guess;
-        *heights = Some(Box::new(new));
+        let slots: Vec<_> = (0..source.len()).map(slot).collect();
+        *heights = Some(Heights::follow(heights.take(), &slots, guess));
     }
 }
 impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
