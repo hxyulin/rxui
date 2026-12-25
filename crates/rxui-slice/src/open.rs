@@ -88,10 +88,22 @@ mod tests {
 
     #[test]
     fn an_address_needs_a_scheme() {
-        for url in ["https://example.org", "mailto:a@example.org", "x-my.app+1:open"] {
+        for url in [
+            "https://example.org",
+            "mailto:a@example.org",
+            "x-my.app+1:open",
+        ] {
             assert!(is_url(url), "{url}");
         }
-        for url in ["", "example.org", "/etc/hosts", "1a:b", ":a", "a b:c", "https://a\nb"] {
+        for url in [
+            "",
+            "example.org",
+            "/etc/hosts",
+            "1a:b",
+            ":a",
+            "a b:c",
+            "https://a\nb",
+        ] {
             assert!(!is_url(url), "{url}");
         }
     }

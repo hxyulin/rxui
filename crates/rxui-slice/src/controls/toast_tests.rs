@@ -1,6 +1,6 @@
 //! Messages in the corner: their time, their buttons and what is behind them.
 use super::{Toast, Tone, toasts};
-use crate::{Key, ListValue, Role, Row, RowId, TestUi, Ui, Value, View};
+use crate::{Align, Key, ListValue, Role, Row, RowId, TestUi, Ui, Value, View, theme};
 use std::time::Duration;
 
 struct Page {
@@ -135,4 +135,97 @@ fn a_long_text_wraps() {
     t.settle();
     let text = t.find(long.trim()).rect;
     assert!(text[2] < 340. && text[3] > 60., "{text:?}");
+}
+
+/// Toasts between other elements of a column, with a dialog.
+struct Form {
+    messages: ListValue<Toast>,
+    text: Value<String>,
+    dialog: Value<Option<u32>>,
+    log: Value<String>,
+}
+impl View for Form {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().padding(10.).show(|ui| {
+            ui.label("above");
+            ui.add(toasts(&self.messages))
+                .align_self(Align::Center, Align::Start);
+            ui.label("below");
+            ui.text_input(&self.text).accessibility_label("Name");
+        });
+        ui.dialog(&self.dialog, |this, _, ui| {
+            ui.column().background(theme::RAISED).show(|ui| {
+                ui.text_input(&this.text).accessibility_label("First");
+                ui.text_input(&this.text).accessibility_label("Second");
+            });
+        });
+    }
+}
+fn form() -> TestUi<Form> {
+    let form = Form {
+        messages: ListValue::new(),
+        text: Value::default(),
+        dialog: Value::new(None),
+        log: Value::default(),
+    };
+    TestUi::new(form, [600., 300.])
+}
+fn push(t: &mut TestUi<Form>) {
+    t.update(|form, cx| {
+        let undo = cx.listener(|this: &mut Form, (), _| this.log.set("undo".into()));
+        form.messages.push(Toast::new("Saved").action("Undo", undo));
+    });
+    t.settle();
+}
+#[test]
+fn messages_take_no_room_where_they_are_written() {
+    let mut t = form();
+    let below = t.find("below").rect;
+    assert_eq!(below[1], 30.);
+    push(&mut t);
+    assert_eq!(t.find("below").rect, below);
+    let toast = t.find((Role::Group, "Saved")).rect;
+    assert_eq!([toast[0], toast[1], toast[2]], [120., 25., 360.]);
+}
+#[test]
+fn messages_are_above_a_dialog_and_leave_it_the_focus() {
+    let mut t = form();
+    push(&mut t);
+    t.update(|form, _| form.dialog.set(Some(1)));
+    t.settle();
+    t.click((Role::TextInput, "Second"));
+    let focused = |t: &TestUi<Form>| t.focused().map_or(String::new(), |e| e.name);
+    // Tab stays in the dialog, and a click on the message takes no focus from it.
+    t.key(Key::Tab);
+    assert_eq!(focused(&t), "First");
+    t.key(Key::Tab);
+    assert_eq!(focused(&t), "Second");
+    t.click("Undo");
+    assert_eq!(t.read(|form| form.log.get()), "undo");
+    assert!(!t.has("Saved") && t.has(Role::Dialog));
+    assert_eq!(focused(&t), "Second");
+    // Escape still belongs to the dialog.
+    push(&mut t);
+    t.key(Key::Escape);
+    assert!(t.has("Saved") && !t.has(Role::Dialog));
+}
+#[test]
+fn the_focus_goes_back_when_its_message_goes() {
+    let mut t = form();
+    push(&mut t);
+    let focused = |t: &TestUi<Form>| t.focused().map_or(String::new(), |e| e.name);
+    t.key(Key::Tab);
+    assert_eq!(focused(&t), "Name");
+    t.key(Key::Tab);
+    assert_eq!(focused(&t), "Undo");
+    t.key(Key::Tab.with_shift());
+    assert_eq!(focused(&t), "Name");
+    t.key(Key::Tab.with_shift());
+    assert_eq!(focused(&t), "Dismiss");
+    t.key(Key::Tab);
+    assert_eq!(focused(&t), "Name");
+    t.key(Key::Tab);
+    t.key(Key::Enter);
+    assert!(!t.has("Saved"));
+    assert_eq!(focused(&t), "Name");
 }

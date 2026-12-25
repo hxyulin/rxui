@@ -250,8 +250,8 @@ impl Window {
     fn holder_from(&self, mut at: u32) -> Option<u32> {
         while at != NONE && self.tree.heads[at as usize].kind == Kind::Group {
             let scope = self.tree.extra(at).and_then(|x| x.scope.as_ref());
-            // A dialog belongs to no element.
-            let is_popup = |what: &What| matches!(what, What::Popup(spec) if !spec.is_dialog());
+            // A dialog and an overlay belong to no element.
+            let is_popup = |what: &What| matches!(what, What::Popup(spec) if spec.place.is_some());
             if scope.is_some_and(|scope| is_popup(&scope.what)) {
                 return Some(at);
             }
@@ -296,6 +296,10 @@ impl Window {
             Kind::Scroll => Role::ScrollArea,
             Kind::List if is_selectable(e) => Role::ListBox,
             Kind::List => Role::List,
+            Kind::Popup if self.tree.overlay_around(e).is_some() => match access {
+                Some(_) => Role::Group,
+                None => Role::Container,
+            },
             Kind::Popup => Role::Popup,
             Kind::Dialog => Role::Dialog,
             Kind::Video if access.is_some() => Role::Video,
@@ -392,9 +396,7 @@ impl Window {
         while child != NONE {
             match self.tree.heads[child as usize].kind {
                 Kind::Label => labels.push(child),
-                Kind::Row | Kind::Column | Kind::Wrap | Kind::Stack
-                    if !self.hears_click(child) =>
-                {
+                Kind::Row | Kind::Column | Kind::Wrap | Kind::Stack if !self.hears_click(child) => {
                     self.collect_labels(child, labels);
                 }
                 _ => {}

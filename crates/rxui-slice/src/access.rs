@@ -391,6 +391,8 @@ impl Placed for kinds::List {}
 impl crate::seal::Sealed for kinds::List {}
 impl Placed for kinds::Popup {}
 impl crate::seal::Sealed for kinds::Popup {}
+impl Placed for kinds::Overlay {}
+impl crate::seal::Sealed for kinds::Overlay {}
 impl Placed for kinds::Dialog {}
 impl crate::seal::Sealed for kinds::Dialog {}
 impl Placed for kinds::Control {}

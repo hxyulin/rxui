@@ -174,6 +174,8 @@ pub mod kinds {
         Popup,
         /// Content in the middle of the window, which has to be finished first.
         Dialog,
+        /// Content that is always above everything else.
+        Overlay,
         /// The outermost element of a [`Control`](crate::Control).
         Control
     );

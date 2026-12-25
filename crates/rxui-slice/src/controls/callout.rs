@@ -1,5 +1,5 @@
 //! A message in a page.
-use crate::{Align, Color, Control, Icon, Listener, Role, Text, Ui, theme};
+use crate::{Align, Color, Control, Icon, Listener, Role, StandardText, Text, Ui, theme};
 
 /// What a message is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -114,7 +114,7 @@ impl<V: 'static> Control<V> for Callout {
                         }
                     });
                     if let Some(dismiss) = this.dismiss.clone() {
-                        ui.icon_button(Icon::X, "Dismiss")
+                        ui.icon_button(Icon::X, StandardText::Dismiss)
                             .min_width(16.)
                             .height(16.)
                             .icon_size(12.)

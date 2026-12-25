@@ -1,8 +1,8 @@
 //! Short messages in a corner of the window that go away by themselves.
 use super::callout::Tone;
 use crate::{
-    Align, Control, Cx, Icon, ListValue, Listener, Live, Pose, Role, Row, RowId, Task, Ui, Value,
-    theme,
+    Align, Control, Cx, Icon, ListValue, Listener, Live, Pose, Role, Row, RowId, StandardText,
+    Task, Ui, Value, theme,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -61,12 +61,14 @@ pub struct Toasts {
 /// Shows a list of messages at the bottom right, the last one closest to the corner. The application
 /// adds them with [`ListValue::push`], and this takes them out after their time.
 ///
-/// It belongs at the end of a stack that fills the window. What is behind it still gets the pointer,
-/// except below a message. `ui.add(toasts(..)).align_self(Align::Center, Align::Start)` puts them
-/// at the top. A dialog and its popups cover them.
+/// It can be anywhere in a view, and takes no room there. The messages are above everything in the
+/// window, also above a dialog, as those of [`Ui::overlay`]. What is behind them gets the pointer,
+/// except below a message. `ui.add(toasts(..)).align_self(Align::Center, Align::Start)` puts them at
+/// the top.
 ///
 /// The time stops while the pointer is on a message or the keyboard focus is in it, and starts
-/// again after that. A screen reader reads each new message, and Tab reaches its buttons.
+/// again after that. A screen reader reads each new message. Tab reaches its buttons after the other
+/// elements of the window, but not while a dialog is open.
 ///
 /// ```
 /// use rxui_slice::{ListValue, TestUi, Ui, View, controls::*};
@@ -76,12 +78,10 @@ pub struct Toasts {
 /// }
 /// impl View for Page {
 ///     fn build(&self, ui: &mut Ui<'_, Self>) {
-///         ui.stack().fill_width().fill_height().show(|ui| {
-///             ui.button("Save").on_click(|this, _| {
-///                 this.messages.push(Toast::new("Saved"));
-///             });
-///             ui.add(toasts(&self.messages));
+///         ui.button("Save").on_click(|this, _| {
+///             this.messages.push(Toast::new("Saved"));
 ///         });
+///         ui.add(toasts(&self.messages));
 ///     }
 /// }
 /// let mut t = TestUi::new(Page { messages: ListValue::new() }, [600., 300.]);
@@ -139,41 +139,40 @@ impl<V: 'static> Control<V> for Toasts {
             known: ui.keep("known", Value::default),
             said: ui.keep("said", Value::default),
         };
-        ui.control(scope, |this, ui| {
+        ui.control(scope, |_, ui| {
             ui.on_mount(|this, cx| {
                 let list = this.set.list.clone();
                 list.with(|now| this.say(now));
                 cx.on_change(&list, |this, now, _| this.say(&now));
             });
-            ui.column()
-                .align_self(Align::End, Align::End)
-                .margin(16.)
-                .fill_width()
-                .max_width(360.)
-                .show(|ui| {
-                    // A name and not a text, so that tests do not find each message twice.
-                    ui.block()
-                        .width(1.)
-                        .height(1.)
-                        .accessibility_role(Role::Status)
-                        .accessibility_label(&this.said)
-                        .accessibility_live(Live::Polite);
-                    ui.each(&this.set.list, |ui| {
-                        let away = Pose::FADED.with_offset([0., 8.]);
-                        ui.column()
-                            .fill_width()
-                            .padding_top(8.)
-                            .enter_from(away)
-                            .exit_to(away)
-                            .show(|ui| {
-                                ui.add(|this, row| Card {
-                                    toasts: this.set.clone(),
-                                    toast: row.clone(),
-                                    state: CardState::default(),
-                                });
+            ui.overlay(|this, ui| {
+                // A name and not a text, so that tests do not find each message twice.
+                ui.block()
+                    .width(1.)
+                    .height(1.)
+                    .accessibility_role(Role::Status)
+                    .accessibility_label(&this.said)
+                    .accessibility_live(Live::Polite);
+                ui.each(&this.set.list, |ui| {
+                    let away = Pose::FADED.with_offset([0., 8.]);
+                    ui.column()
+                        .fill_width()
+                        .padding_top(8.)
+                        .enter_from(away)
+                        .exit_to(away)
+                        .show(|ui| {
+                            ui.add(|this, row| Card {
+                                toasts: this.set.clone(),
+                                toast: row.clone(),
+                                state: CardState::default(),
                             });
-                    });
+                        });
                 });
+            })
+            .align_self(Align::End, Align::End)
+            .margin(16.)
+            .fill_width()
+            .max_width(360.);
         });
     }
 }
@@ -252,7 +251,7 @@ impl<V: 'static> Control<V> for Card {
                                 });
                         }
                     });
-                    ui.icon_button(Icon::X, "Dismiss")
+                    ui.icon_button(Icon::X, StandardText::Dismiss)
                         .min_width(16.)
                         .height(16.)
                         .icon_size(12.)

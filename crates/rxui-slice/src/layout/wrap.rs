@@ -59,7 +59,10 @@ impl Tree {
             }
             child = self.next_child(child, e);
         }
-        let mut content = [0f32, style.row_height * lines.len().saturating_sub(1) as f32];
+        let mut content = [
+            0f32,
+            style.row_height * lines.len().saturating_sub(1) as f32,
+        ];
         for line in &lines {
             content = [content[0].max(line.size[0]), content[1] + line.size[1]];
         }

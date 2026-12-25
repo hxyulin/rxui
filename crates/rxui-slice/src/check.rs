@@ -125,8 +125,10 @@ pub(crate) fn check_nodes(nodes: &[Node]) {
             );
         }
         let parent = nodes.get(node.parent as usize).map(|n| n.kind);
-        if matches!(parent, Some(Kind::Row | Kind::Column | Kind::Wrap | Kind::Scroll))
-            && (layout.offset != [0.; 2] || is_bound(Target::Offset))
+        if matches!(
+            parent,
+            Some(Kind::Row | Kind::Column | Kind::Wrap | Kind::Scroll)
+        ) && (layout.offset != [0.; 2] || is_bound(Target::Offset))
         {
             report(
                 node.site,

@@ -17,6 +17,7 @@ use crate::{
     open::Opened,
     scene::{Color, GlyphUpload, Kind as Shape},
     settings::{self, SystemState},
+    standard_text,
     text::{Fit, FontStyle, Glyph, RichText, TextEngine, TextPart},
     timer,
     tree::{Kind, NONE},
@@ -503,6 +504,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         clipboard::use_own();
         menu::forget();
         settings::forget();
+        standard_text::forget();
         app::forget_requests();
         let mut windows = Windows::new();
         let current = windows.open(view, size, 1.);

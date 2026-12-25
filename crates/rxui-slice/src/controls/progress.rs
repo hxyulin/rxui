@@ -1,5 +1,5 @@
 //! How far some work is, and that work goes on.
-use crate::{Binding, Canvas, Color, Control, Cx, Role, Task, Ui, Value, theme};
+use crate::{Binding, Canvas, Color, Control, Cx, Role, StandardText, Task, Ui, Value, theme};
 use std::{f32::consts::TAU, time::Duration};
 
 /// A bar that shows how far some work is, from [`progress`].
@@ -100,7 +100,7 @@ impl<V: 'static> Control<V> for Spinner {
             .width(theme::ICON_SIZE)
             .height(theme::ICON_SIZE)
             .accessibility_role(Role::Progress)
-            .accessibility_label("Loading");
+            .accessibility_label(StandardText::Loading);
         });
     }
 }

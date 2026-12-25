@@ -53,8 +53,10 @@ pub(crate) struct PopupSpec {
     pub open: Openness,
     /// Runs before it closes, and can refuse.
     pub request: Option<CloseRequest>,
-    /// None for a dialog, which covers the window.
+    /// None for a dialog, which covers the window, and for an overlay.
     pub place: Option<Place>,
+    /// It is from [`Ui::overlay`].
+    pub is_overlay: bool,
     /// Color of a dialog behind its content.
     pub backdrop: Color,
     /// A control wrote it.
@@ -66,7 +68,15 @@ impl PopupSpec {
         (self.open.is_open)()
     }
     pub fn is_dialog(&self) -> bool {
-        self.place.is_none()
+        self.place.is_none() && !self.is_overlay
+    }
+    /// Its place among the kinds of popups.
+    pub fn kind(&self) -> u8 {
+        match (self.place, self.is_overlay) {
+            (Some(_), _) => 0,
+            (None, false) => 1,
+            (None, true) => 2,
+        }
     }
 }
 /// A popup that is open.
@@ -109,7 +119,8 @@ impl Tree {
     /// the window, unless a control wrote it. The popup of a control closes with the element that it
     /// is next to, such as the trigger of a select. A view can have a hint beside a disabled button.
     fn is_popup_disabled(&self, holder: u32, spec: &PopupSpec) -> bool {
-        (!spec.is_dialog() || spec.of_control)
+        !spec.is_overlay
+            && (!spec.is_dialog() || spec.of_control)
             && (self.style(holder).look.blocks_input()
                 || self.is_disabled(self.links[holder as usize].parent)
                 || (spec.of_control && !spec.is_dialog() && self.is_disabled(self.anchor(holder))))
@@ -239,6 +250,10 @@ impl Tree {
                 // It belongs to another window.
                 continue;
             }
+            if self.popups[i].spec.is_overlay {
+                self.place_overlay(text, e, holder);
+                continue;
+            }
             let Some(place) = self.popups[i].spec.place else {
                 self.layout(text, e, window);
                 self.set_place(e, [0.; 2]);
@@ -328,6 +343,7 @@ impl<V: 'static> Ui<'_, V> {
             open: open.openness(CORE),
             request: None,
             place: Some(Place::default()),
+            is_overlay: false,
             backdrop: Color::NONE,
             of_control,
             fill,
@@ -519,7 +535,12 @@ impl Window {
     pub(crate) fn close_popups_outside(&mut self, path: &[Named]) {
         let mut outside = Vec::new();
         let tree = &self.tree;
-        for popup in tree.popups.iter().rev().filter(|p| tree.has_popup(p)) {
+        let popups = tree.popups.iter().rev();
+        for popup in popups.filter(|p| tree.has_popup(p) && !p.spec.is_overlay) {
+            // It covers the window, so the press was on an overlay.
+            if popup.spec.is_dialog() {
+                break;
+            }
             let anchor = self.tree.anchor(popup.holder);
             if path.iter().any(|p| p.0 == popup.element || p.0 == anchor) {
                 break;

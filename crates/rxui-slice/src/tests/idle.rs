@@ -193,7 +193,8 @@ fn a_window_rests_again_after_its_controls_were_used() {
             t.click_at(at);
             for key in [Key::Other, Key::Down, Key::Right, Key::Tab, Key::Escape] {
                 t.key(key);
-                was_open |= !t.window().tree.popups.is_empty();
+                let popups = &t.window().tree.popups;
+                was_open |= popups.iter().any(|p| !p.spec.is_overlay);
             }
             t.advance(Duration::from_millis(50));
         }

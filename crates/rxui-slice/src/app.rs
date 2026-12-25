@@ -299,7 +299,9 @@ pub(crate) fn has_requests() -> bool {
 /// For `who` has one window, which belongs to somebody else.
 pub(crate) fn refuse_requests(who: &str) {
     if has_requests() {
-        log::warn!("{who} has no other windows, no dialogs for files, opens no files, and cannot quit");
+        log::warn!(
+            "{who} has no other windows, no dialogs for files, opens no files, and cannot quit"
+        );
         forget_requests();
     }
 }
