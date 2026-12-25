@@ -441,3 +441,30 @@ fn an_input_that_never_accepts_warns_once() {
     assert_eq!((t.read(|this| this.1), t.warnings().len()), (5, 1));
     assert!(t.warnings()[0].message.contains("`on_propose`"));
 }
+
+#[test]
+fn a_page_scrolls_to_the_caret_of_a_long_area() {
+    struct Page(Value<String>);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.scroll().height(100.).show(|ui| {
+                ui.text_area(&self.0).width(200.);
+                ui.block().height(100.);
+            });
+        }
+    }
+    let text = Value::new("line\n".repeat(30));
+    let mut t = TestUi::new(Page(text), [400., 300.]);
+    let y = |t: &mut TestUi<Page>| t.window().caret_rect().unwrap()[1];
+    t.click_at([10., 10.]);
+    for _ in 0..12 {
+        t.key(Key::Down);
+    }
+    assert_eq!(y(&mut t), 81.);
+    // The page can leave the caret, until the user types.
+    t.scroll(Role::TextArea, [0., -200.]);
+    t.settle();
+    assert!(y(&mut t) > 100.);
+    t.write("x");
+    assert_eq!(y(&mut t), 81.);
+}

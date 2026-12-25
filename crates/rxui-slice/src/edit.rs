@@ -95,6 +95,8 @@ pub(crate) struct Input {
     stale: bool,
     /// The caret moved, so it has to be visible.
     follows: bool,
+    /// The user moved the caret, so the areas around the input scroll to it too.
+    reveals: bool,
     /// To the left in one line, and up in several.
     pub scroll: f32,
     /// The lines that are in the scene.
@@ -136,6 +138,7 @@ impl Input {
             lines: Lines::default(),
             stale: true,
             follows: true,
+            reveals: false,
             scroll: 0.,
             written: 0..0,
             has_focus: false,
@@ -434,6 +437,9 @@ impl Tree {
             lines.need(text, &shown, &input.written, &[caret.at]);
             input.lines = lines;
             input.follows = false;
+            // The one line of an input is visible already, or the focus has scrolled to it.
+            let is_area = input.spec.area.is_some();
+            let reveals = std::mem::take(&mut input.reveals) && is_area;
             let has_moved = std::mem::replace(&mut input.scroll, scroll) != scroll;
             self.texts[i] = words;
             if has_moved {
@@ -441,6 +447,11 @@ impl Tree {
             }
             if repaint {
                 self.mark_paint(e);
+            }
+            if reveals {
+                let y = layout.padding[1] + place.line as f32 * layout.line() - scroll;
+                let x = layout.padding[0] + place.x;
+                self.reveal_rect(e, [x, y, 1.5, layout.line()]);
             }
         }
     }
@@ -730,6 +741,9 @@ impl Window {
     /// The input changed, so its caret starts to blink again.
     fn show_caret(&mut self, e: u32, is_stale: bool) {
         self.blink_from = self.time;
+        if let Some(input) = self.tree.input_mut(e) {
+            input.reveals = input.has_focus;
+        }
         self.tree.touch_input(e, is_stale);
     }
     /// Tells an input that it got the focus or lost it.

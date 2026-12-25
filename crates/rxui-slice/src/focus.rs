@@ -242,6 +242,11 @@ impl Tree {
             rect = [0., top, 0., height];
             moved |= self.reveal_in(e, &mut rect);
         }
+        self.reveal_rect(e, rect) || moved
+    }
+    /// Scrolls the areas around an element until a part of it is visible.
+    pub(crate) fn reveal_rect(&mut self, e: u32, mut rect: [f32; 4]) -> bool {
+        let mut moved = false;
         let mut child = e;
         loop {
             let place = self.geometry[child as usize].place;
