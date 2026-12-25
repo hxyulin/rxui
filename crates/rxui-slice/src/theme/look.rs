@@ -103,6 +103,10 @@ pub(crate) fn version() -> u32 {
 pub(crate) fn sizes<R>(f: impl FnOnce(&[f32], u32) -> R) -> R {
     STATE.with_borrow(|s| f(s.look.theme.sizes(), s.look.sizes))
 }
+/// Lets all windows look for a change, such as a new font.
+pub(crate) fn notify() {
+    STATE.with_borrow_mut(|s| s.look.version += 1);
+}
 fn change(f: impl FnOnce(&mut Choice)) {
     // The old themes go last, in case that they are the last clones.
     STATE.with_borrow_mut(|s| {
@@ -130,6 +134,7 @@ pub(crate) fn set_density(density: Density) {
 }
 /// Tells what the system is set to, for [`ThemeMode::System`]. Without a scheme, the theme is the
 /// dark one.
+#[cfg_attr(not(test), expect(dead_code, reason = "the host will call it"))]
 pub(crate) fn set_system(scheme: Option<ColorScheme>, has_high_contrast: bool) {
     change(|c| (c.scheme, c.has_high_contrast) = (scheme, has_high_contrast));
 }

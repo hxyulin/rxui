@@ -3,8 +3,9 @@
 //! cosmic-text shapes words but does not let others keep them. So the cache holds whole
 //! paragraphs, and a changed paragraph is shaped again.
 use super::{
-    TextStyle, attrs, cosmic,
+    Request, TextStyle, attrs, cosmic,
     images::{Face, Images, Pen},
+    request,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::hash::BuildHasher;
@@ -15,8 +16,7 @@ const MAX_LINES: usize = 4096;
 
 struct Entry {
     text: Box<str>,
-    weight: u16,
-    tabular: bool,
+    request: Request,
     line: cosmic::ShapeLine,
     used: u64,
 }
@@ -65,15 +65,16 @@ impl ShapedLines {
     fn line(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
     ) -> u64 {
         self.clock += 1;
-        let key = FxBuildHasher.hash_one((text, style.weight, style.tabular));
+        let request = request(style);
+        let key = FxBuildHasher.hash_one((text, request));
         if let Some(entry) = self.entries.get_mut(&key)
             && *entry.text == *text
-            && (entry.weight, entry.tabular) == (style.weight, style.tabular)
+            && entry.request == request
         {
             entry.used = self.clock;
             return key;
@@ -89,8 +90,7 @@ impl ShapedLines {
             key,
             Entry {
                 text: text.into(),
-                weight: style.weight,
-                tabular: style.tabular,
+                request,
                 line,
                 used: self.clock,
             },
@@ -101,7 +101,7 @@ impl ShapedLines {
     pub fn width(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
     ) -> f32 {
@@ -114,7 +114,7 @@ impl ShapedLines {
     pub fn carets(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
         out: &mut Vec<(usize, f32)>,
@@ -167,7 +167,7 @@ impl ShapedLines {
     pub fn lay_out(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
         width: Option<f32>,
@@ -220,7 +220,7 @@ impl ShapedLines {
 }
 fn shape(
     fonts: &mut cosmic::FontSystem,
-    family: Option<&str>,
+    family: cosmic::Family<'_>,
     text: &str,
     style: &TextStyle,
 ) -> cosmic::ShapeLine {

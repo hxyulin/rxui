@@ -7,9 +7,10 @@
 //!
 //! The arithmetic follows cosmic-text step by step, since layouts must not depend on the path.
 use super::{
-    TextStyle, attrs, cosmic,
+    Request, TextStyle, attrs, cosmic,
     font_rules::{CHARS, FontRules, char_index},
     images::{Face, Images, Pen},
+    request,
 };
 use std::ops::Range;
 
@@ -71,10 +72,7 @@ struct Learned {
     tables: [Table; 2],
 }
 
-/// Weight and tabular digits.
-type Request = (u16, bool);
-
-/// Tables by weight and tabular digits, and the last text.
+/// Tables by family, weight and so on, and the last text.
 #[derive(Debug, Default)]
 pub(super) struct Simple {
     /// `None` if text of this style always needs cosmic-text.
@@ -117,14 +115,14 @@ impl Simple {
     pub fn shape(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
     ) -> Option<Run<'_>> {
         if text.is_empty() || text.len() > MAX_LEN {
             return None;
         }
-        let request = (style.weight, style.tabular);
+        let request = request(style);
         let index = match self.faces.iter().position(|(key, _)| *key == request) {
             Some(index) => index,
             None => {
@@ -165,7 +163,7 @@ impl Simple {
 impl Learned {
     fn new(
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         style: &TextStyle,
     ) -> Option<Self> {
         let attrs = cosmic::AttrsList::new(&attrs(family, style));

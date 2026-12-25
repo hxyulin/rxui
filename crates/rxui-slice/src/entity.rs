@@ -1,5 +1,6 @@
 //! Views with their state, and what listeners get.
 use crate::{
+    engine::{self, InvalidFontError},
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
     native::WindowHandle,
@@ -279,6 +280,19 @@ impl<V: 'static> Cx<'_, V> {
     /// A handle to the view.
     pub fn entity(&self) -> &Entity<V> {
         self.entity
+    }
+    /// Adds a font file while the application runs. All text is measured again, and a
+    /// [`FontFamily`](crate::FontFamily) that waited for its name gets it.
+    ///
+    /// The font stays until the program ends.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file has no font that can be used.
+    pub fn add_font(&mut self, data: impl Into<Vec<u8>>) -> Result<(), InvalidFontError> {
+        engine::add_font(data.into())?;
+        theme::notify();
+        Ok(())
     }
     /// Replaces the themes of the application. All its windows show them in their next frame.
     pub fn set_themes(&mut self, themes: Themes) {

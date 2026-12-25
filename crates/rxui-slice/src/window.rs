@@ -243,7 +243,7 @@ impl Window {
         }
     }
     /// Shows the current theme, density and fonts.
-    fn update_look(&mut self, text: &dyn TextEngine) {
+    fn update_look(&mut self, text: &mut dyn TextEngine) {
         let version = theme::version();
         if self.look.version != version {
             self.look.version = version;

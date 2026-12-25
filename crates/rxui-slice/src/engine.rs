@@ -5,6 +5,7 @@
 //! width. Glyph images are drawn for quarter pixels and kept in two textures.
 mod atlas;
 mod drawn;
+mod families;
 mod images;
 mod shaped;
 mod simple;
@@ -16,9 +17,11 @@ mod font_rules;
 use crate::{
     icon::Icon,
     scene::GlyphUpload,
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    text::{FontFamily, Fit, Glyph, TextEngine, TextStyle},
 };
 use cosmic_text as cosmic;
+use families::Families;
+pub(crate) use families::add_font;
 use images::{Images, Pen};
 use shaped::ShapedLines;
 use simple::Simple;
@@ -44,7 +47,11 @@ const MAX_CUTS: usize = 1024;
 #[derive(Debug)]
 pub struct Engine {
     fonts: cosmic::FontSystem,
-    family: Option<String>,
+    families: Families,
+    /// Counts changes of the fonts.
+    version: u32,
+    /// How many of the fonts that were added later are here.
+    added: usize,
     simple: Simple,
     shaped: ShapedLines,
     images: Images,
@@ -69,7 +76,9 @@ impl Engine {
                 "en-US".into(),
                 cosmic::fontdb::Database::new(),
             ),
-            family: None,
+            families: Families::default(),
+            version: 1,
+            added: 0,
             simple: Simple::default(),
             shaped: ShapedLines::default(),
             images: Images::default(),
@@ -96,20 +105,35 @@ impl Engine {
         db.load_system_fonts();
         self.set_fonts(db);
     }
-    /// Selects the family of all text. Without one, it is the sans-serif of the font database.
-    /// All text has to be measured again.
+    /// Selects the usual family of text. Same as [`Self::font_family`] with
+    /// [`FontFamily::SANS_SERIF`].
     pub fn set_family(&mut self, family: impl Into<String>) {
-        self.family = Some(family.into());
+        self.font_family(FontFamily::SANS_SERIF, [family]);
+    }
+    /// Selects the font of a family by its name. With several names, the first one with a font
+    /// counts, also if that font comes later. All text has to be measured again.
+    ///
+    /// Without this, [`FontFamily::SANS_SERIF`] and [`FontFamily::MONOSPACE`] are the families that
+    /// the system uses itself.
+    pub fn font_family<S: Into<String>>(
+        &mut self,
+        family: FontFamily,
+        names: impl IntoIterator<Item = S>,
+    ) {
+        let names = names.into_iter().map(Into::into).collect();
+        self.families.set(family, names, self.fonts.db());
         self.forget_shaped();
     }
     fn set_fonts(&mut self, db: cosmic::fontdb::Database) {
         self.fonts = cosmic::FontSystem::new_with_locale_and_db("en-US".into(), db);
+        self.families.find(self.fonts.db());
         self.forget_shaped();
     }
     fn forget_shaped(&mut self) {
         self.simple = Simple::default();
         self.shaped = ShapedLines::default();
         self.cuts.clear();
+        self.version += 1;
     }
 
     /// Lays text out, and gives its glyphs to a pen if there is one.
@@ -131,7 +155,7 @@ impl Engine {
             let lines = shaped::paragraphs(&text).count();
             return [0., lines as f32 * style.line_height];
         }
-        let family = self.family.as_deref();
+        let family = self.families.of(style.family);
         let limit = match fit {
             Fit::Line => f32::INFINITY,
             Fit::Wrap(width) | Fit::Ellipsis(width) => width,
@@ -170,7 +194,7 @@ impl Engine {
             }
             Fit::Line | Fit::Wrap(_) => self.shaped.lay_out(
                 &mut self.fonts,
-                self.family.as_deref(),
+                family,
                 &text,
                 style,
                 limit.is_finite().then_some(limit),
@@ -185,7 +209,7 @@ impl Engine {
         let mut key = rustc_hash::FxBuildHasher.build_hasher();
         text.hash(&mut key);
         [style.size, width].map(f32::to_bits).hash(&mut key);
-        (style.weight, style.tabular).hash(&mut key);
+        request(style).hash(&mut key);
         let key = std::hash::Hasher::finish(&key);
         if let Some(cut) = self.cuts.get(&key)
             && *cut.text == *text
@@ -221,7 +245,7 @@ impl Engine {
         shown
     }
     fn natural_width(&mut self, text: &str, style: &TextStyle) -> f32 {
-        let family = self.family.as_deref();
+        let family = self.families.of(style.family);
         match self.simple.shape(&mut self.fonts, family, text, style) {
             Some(run) => run.width(style.size),
             None => self.shaped.width(&mut self.fonts, family, text, style),
@@ -247,15 +271,24 @@ fn blank_line_break(c: char) -> char {
     }
 }
 
+/// What decides the glyphs of a text, apart from its size.
+type Request = (u16, FontFamily, bool, bool);
+fn request(style: &TextStyle) -> Request {
+    (style.weight, style.family, style.italic, style.tabular)
+}
 /// How cosmic-text finds the font of a style.
-fn attrs<'a>(family: Option<&'a str>, style: &TextStyle) -> cosmic::Attrs<'a> {
+fn attrs<'a>(family: cosmic::Family<'a>, style: &TextStyle) -> cosmic::Attrs<'a> {
     let mut features = cosmic::FontFeatures::new();
     if style.tabular {
         features.set(cosmic::FeatureTag::new(b"tnum"), 1);
     }
     cosmic::Attrs::new()
-        .family(family.map_or(cosmic::Family::SansSerif, cosmic::Family::Name))
+        .family(family)
         .weight(cosmic::Weight(style.weight))
+        .style(match style.italic {
+            true => cosmic::Style::Italic,
+            false => cosmic::Style::Normal,
+        })
         .font_features(features)
 }
 
@@ -310,7 +343,7 @@ impl TextEngine for Engine {
         self.lay_out(text, style, fit, Some(pen))
     }
     fn carets(&mut self, text: &str, style: &TextStyle, out: &mut Vec<(usize, f32)>) {
-        let family = self.family.as_deref();
+        let family = self.families.of(style.family);
         if text.is_empty() || !usable(style) || self.fonts.db().is_empty() {
             out.push((0, 0.));
             if !text.is_empty() {
@@ -356,6 +389,15 @@ impl TextEngine for Engine {
     }
     fn generation(&self) -> u32 {
         self.images.generation()
+    }
+    fn fonts(&mut self) -> u32 {
+        if self.added != families::added() {
+            for font in families::added_after(self.added) {
+                self.load_font(font).expect("it was checked before");
+            }
+            self.added = families::added();
+        }
+        self.version
     }
 }
 

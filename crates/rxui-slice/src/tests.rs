@@ -9,6 +9,7 @@ use std::cell::RefCell;
 
 #[cfg(feature = "accessibility")]
 mod access;
+mod buttons;
 mod canvas;
 mod cases;
 #[path = "../examples/shared/controls.rs"]
@@ -211,6 +212,10 @@ impl<V: View> Test<V> {
             "a frame leaves nothing to do"
         );
         counts
+    }
+    /// What the backend has at a place of its buffer.
+    pub fn screen_instance(&self, at: u32) -> Instance {
+        self.screen.buffer[at as usize]
     }
     pub fn text(&mut self) -> String {
         self.frame();

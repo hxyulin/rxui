@@ -36,8 +36,13 @@ impl Default for TextStyle {
     }
 }
 
-/// A font family by number. The application gives it a font with
-/// [`Engine::font_family`](crate::engine::Engine::font_family).
+/// A font family, whose font [`Engine::font_family`](crate::engine::Engine::font_family) selects.
+///
+/// ```
+/// use rxui_slice::FontFamily;
+///
+/// const BRAND: FontFamily = FontFamily::own(0);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontFamily(pub(crate) u16);
 impl FontFamily {
@@ -137,7 +142,7 @@ pub trait TextEngine {
     fn generation(&self) -> u32;
     /// Differs after a font was added or a family got another one, so that all texts have to be
     /// measured again.
-    fn fonts(&self) -> u32 {
+    fn fonts(&mut self) -> u32 {
         0
     }
 }

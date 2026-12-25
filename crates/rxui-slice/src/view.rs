@@ -19,6 +19,7 @@ use crate::{
     scene::{Paint, VideoSource},
     source::hash,
     style::{Align, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole},
+    text::FontFamily,
     theme::{self, Theme},
     tree::Kind,
     value::Source,
@@ -1003,6 +1004,18 @@ macro_rules! text_methods {
                 text_align(align: Align) node { node.style.layout.align = align.code(); }
                 /// Weight of the font, such as 400 or 700.
                 weight(weight: u16) node { node.style.layout.weight = weight.into(); }
+                /// The font. All text has [`FontFamily::SANS_SERIF`] by default.
+                font_family(family: FontFamily) node {
+                    let font = &mut node.style.layout.font;
+                    *font = *font & !u32::from(u16::MAX) | u32::from(family.0);
+                }
+                /// Letters that all have the same width, for code and numbers.
+                monospace() node {
+                    let font = &mut node.style.layout.font;
+                    *font = *font & !u32::from(u16::MAX) | u32::from(FontFamily::MONOSPACE.0);
+                }
+                /// Slanted letters. A font without them is slanted when it is drawn.
+                italic() node { node.style.layout.font |= LayoutStyle::ITALIC; }
                 /// All digits have the same width.
                 tabular() node { node.style.layout.font |= LayoutStyle::TABULAR; }
                 /// Breaks lines instead of cutting the text, if the width is limited.

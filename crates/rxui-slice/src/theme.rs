@@ -15,7 +15,7 @@ pub use generate::ThemeSeed;
 pub use look::{ColorScheme, Density, ThemeMode, Themes};
 #[cfg_attr(not(test), expect(unused_imports, reason = "the host will call it"))]
 pub(crate) use look::set_system;
-pub(crate) use look::{look, set_density, set_theme_mode, set_themes, sizes, version};
+pub(crate) use look::{look, notify, set_density, set_theme_mode, set_themes, sizes, version};
 use std::{
     fmt,
     sync::{Arc, OnceLock},
