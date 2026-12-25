@@ -202,15 +202,19 @@ impl Window {
         }
         self.tell_difference(&old, &new, On::Focus);
     }
-    /// Takes the focus from an element that is gone.
+    /// Takes the focus from an element that is gone. After a popup closed, the focus goes back.
     pub(crate) fn check_focus(&mut self) {
+        let back = self.tree.focus_back.take();
         if !self.focus.is_empty() && self.focused().is_none() {
-            self.set_focus(None, false);
+            let back = back.filter(|&(e, birth)| self.tree.is_live(e, birth));
+            self.set_focus(back.map(|e| e.0), false);
         }
     }
     fn move_focus(&mut self, back: bool) -> bool {
         let from = self.focused().unwrap_or(ROOT);
-        let next = self.tree.next_focus(from, ROOT, back);
+        // In a popup, it stays there.
+        let root = self.tree.popup_around(from).unwrap_or(ROOT);
+        let next = self.tree.next_focus(from, root, back);
         if next.is_some() {
             self.set_focus(next, true);
         }
@@ -275,17 +279,27 @@ impl Window {
             return true;
         }
         match key {
+            Key::Escape => self.close_popup(),
             Key::Tab if !modifiers.command() && !modifiers.alt => self.move_focus(modifiers.shift),
             _ => false,
         }
     }
-    /// Gives the focus to the closest element of a path that can have it.
+    /// Gives the focus to the closest element of a path that can have it. A press in a popup
+    /// takes it only if something there can have it.
     pub(crate) fn focus_by_pointer(&mut self, path: &[Named]) {
-        let live = |&&(e, birth): &&Named| self.tree.is_live(e, birth);
-        let target = path
-            .iter()
-            .filter(live)
-            .find(|e| self.tree.is_focusable(e.0));
-        self.set_focus(target.map(|e| e.0), false);
+        let mut target = None;
+        for &(e, birth) in path {
+            if !self.tree.is_live(e, birth) {
+                continue;
+            }
+            if self.tree.is_focusable(e) {
+                target = Some(e);
+                break;
+            }
+            if self.tree.heads[e as usize].kind == Kind::Popup {
+                return;
+            }
+        }
+        self.set_focus(target, false);
     }
 }

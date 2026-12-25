@@ -20,6 +20,7 @@ mod list;
 #[cfg(target_os = "macos")]
 pub mod metal;
 mod paint;
+mod popup;
 mod record;
 mod refs;
 pub mod scene;
@@ -40,6 +41,7 @@ pub use entity::{Cx, Entity, Handler, WeakEntity};
 pub use focus::{Key, KeyEvent, Modifiers};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
+pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot};
 pub use refs::ElementRef;
 pub use style::{Align, Justify};

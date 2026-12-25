@@ -8,7 +8,7 @@ use crate::{
     scene::{Instance, Kind as Shape, Paint, Space, Write},
     style::Length,
     text::{Fit, Glyph, TextEngine},
-    tree::{Kind, NONE, ROOT, Room, Tree, flag},
+    tree::{Kind, LAYER, NONE, ROOT, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -476,13 +476,7 @@ impl Tree {
                 };
                 self.set_space(space, new, window, &mut changed);
             } else if kind == Kind::Fit {
-                let canvas = self.style(e).layout.canvas;
-                let scale = [0, 1]
-                    .map(|a| size[a] / canvas[a])
-                    .into_iter()
-                    .fold(f32::INFINITY, f32::min);
-                let scale = if scale.is_finite() { scale.max(0.) } else { 0. };
-                let rest = [0, 1].map(|a| (size[a] - canvas[a] * scale) / 2.);
+                let (rest, scale) = self.canvas_place(e, size);
                 let new = Space {
                     offset: snap(shift(rest)),
                     scale: base.scale * scale,
@@ -502,6 +496,14 @@ impl Tree {
             }
         }
         changed
+    }
+    /// Where a scaled canvas starts in its element, and its scale.
+    pub(crate) fn canvas_place(&self, e: u32, size: [f32; 2]) -> ([f32; 2], f32) {
+        let canvas = self.style(e).layout.canvas;
+        let scale = (size[0] / canvas[0]).min(size[1] / canvas[1]);
+        let scale = if scale.is_finite() { scale.max(0.) } else { 0. };
+        let rest = [0, 1].map(|a| (size[a] - canvas[a] * scale) / 2.);
+        (rest, scale)
     }
     fn set_space(&mut self, space: u32, new: Space, window: Rect, changed: &mut Vec<(u32, Rect)>) {
         let raster = new.scale * self.scene.scale_factor;
@@ -574,6 +576,7 @@ impl Tree {
         (self.scene.end, self.scene.unused) = (0, 0);
         self.scene.start_write(0);
         self.write_tree(text, ROOT, self.start_of(0));
+        self.write_tree(text, LAYER, self.start_of(0));
         self.scene.finish_write(self.scene.end);
         self.scene.segments.clear();
         if self.scene.end > 0 {
@@ -822,6 +825,9 @@ impl Tree {
                 }
                 sibling = self.links[sibling as usize].previous;
             }
+            if e == LAYER {
+                return self.last_end(ROOT);
+            }
             e = self.links[e as usize].parent;
             if e == NONE {
                 return None;
@@ -970,6 +976,7 @@ impl Tree {
         }
         let mut rooms = Vec::new();
         collect(self, ROOT, &mut rooms);
+        collect(self, LAYER, &mut rooms);
         let mut last = (0, 0);
         for room in rooms.iter().filter(|r| r.capacity > 0) {
             let segments = &self.scene.segments;

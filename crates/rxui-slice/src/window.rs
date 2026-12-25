@@ -10,7 +10,7 @@ use crate::{
     refs::{ElementRef, has_requests, in_window, take_requests},
     scene::{Draw, Frame, GlyphUpload},
     text::TextEngine,
-    tree::{Kind, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
+    tree::{Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, settle_values},
     view::{View, build},
     words::{Out, Words},
@@ -103,8 +103,10 @@ impl Window {
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
         tree.scene.rewrite = true;
-        tree.geometry[ROOT as usize].limit = size;
-        tree.mark_layout(ROOT);
+        for root in [ROOT, LAYER] {
+            tree.geometry[root as usize].limit = size;
+            tree.mark_layout(root);
+        }
         let mut window = Self {
             tree,
             id,
@@ -148,8 +150,10 @@ impl Window {
             scene.size = size;
             scene.spaces_changed = true;
             self.size.set(size);
-            self.tree.geometry[ROOT as usize].limit = size;
-            self.tree.mark_layout(ROOT);
+            for root in [ROOT, LAYER] {
+                self.tree.geometry[root as usize].limit = size;
+                self.tree.mark_layout(root);
+            }
         }
     }
     /// Sets the colors of the theme, as straight sRGB. This writes only their table.
@@ -202,6 +206,9 @@ impl Window {
         self.run_requests();
         self.check_focus();
         for round in 0.. {
+            self.tree.run_layout(text);
+            self.tree.place_popups(text);
+            // Only marks are left.
             self.tree.run_layout(text);
             let resized = std::mem::take(&mut self.tree.resized);
             let moved = resized.is_empty() && self.run_reveals();
@@ -452,6 +459,7 @@ impl Window {
                     | (Some(What::Build(_)), Some(Content::Build(_)))
                     | (Some(What::Part(_)), Some(Content::Part(_)))
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
+                    | (Some(What::Popup(_)), Some(Content::Popup(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))
             );
             if self.tree.heads[e as usize].kind == node.kind
@@ -563,6 +571,7 @@ impl Window {
             Content::Build(fill) => What::Build(fill),
             Content::Part(fill) => What::Part(fill),
             Content::Sized(fill) => What::Sized(fill),
+            Content::Popup(spec) => What::Popup(spec),
             Content::Each(nodes, rows) => {
                 // The rows go through the scope, because their removal needs it.
                 extra.scope = old;
@@ -572,16 +581,8 @@ impl Window {
         };
         let keep = known && matches!(what, What::Build(_)) && !self.rebuilding;
         let is_sized = matches!(what, What::Sized(_));
-        let mut scope = old.unwrap_or_else(|| {
-            Box::new(Scope {
-                birth: 0,
-                what: What::Part(Rc::new(|_| ())),
-                states: Vec::new(),
-                hooks: Vec::new(),
-                variant: 0,
-                site,
-            })
-        });
+        let mut scope =
+            old.unwrap_or_else(|| Box::new(Scope::new(What::Part(Rc::new(|_| ())), site)));
         scope.what = what;
         let laid_out = !self.tree.geometry[e as usize].limit[0].is_nan();
         self.tree.need_extra(e).scope = Some(scope);
@@ -593,6 +594,11 @@ impl Window {
     /// Runs content and changes the elements. After a panic, the old elements stay.
     pub(crate) fn run_scope(&mut self, e: u32) {
         let window = self.id;
+        let scope = self.tree.extra(e).and_then(|x| x.scope.as_ref());
+        if scope.is_some_and(|s| matches!(s.what, What::Popup(_))) {
+            self.counts.parts += 1;
+            return self.run_popup(e);
+        }
         let Some(mut scope) = self.tree.extra_mut(e).and_then(|x| x.scope.take()) else {
             return;
         };
@@ -610,7 +616,7 @@ impl Window {
             follow::run(me, Follower::NOBODY, track, || match &scope.what {
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) => unreachable!("lists are synchronized"),
+                What::Each(_) | What::Popup(_) => unreachable!("they have functions of their own"),
             });
         }));
         if result.is_err() {
@@ -722,11 +728,7 @@ impl Window {
         follow::run(each.me, Follower::NOBODY, Track::Again, || rows.len());
         self.tree.need_extra(e).scope = Some(Box::new(Scope {
             birth,
-            what: What::Each(each),
-            states: Vec::new(),
-            hooks: Vec::new(),
-            variant: 0,
-            site: Site::here(),
+            ..Scope::new(What::Each(each), Site::here())
         }));
         self.sync_list(e, false);
     }
@@ -952,14 +954,7 @@ impl Window {
                 match &mut extra.scope {
                     Some(scope) => scope.what = what,
                     None => {
-                        extra.scope = Some(Box::new(Scope {
-                            birth: 0,
-                            what,
-                            states: Vec::new(),
-                            hooks: Vec::new(),
-                            variant: 0,
-                            site,
-                        }));
+                        extra.scope = Some(Box::new(Scope::new(what, site)));
                     }
                 }
                 self.run_scope(part);

@@ -6,6 +6,7 @@ use crate::{
     focus::KeyEvent,
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
+    popup::{Place, PopupSpec},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
         Recorder, Run, Setting, Site, Slot, TextSource,
@@ -278,6 +279,25 @@ impl<'a, V: 'static> Ui<'a, V> {
             if condition.get() {
                 entity.peek(|view| f(view, &mut Ui::new(rec, &entity)));
             }
+        })))
+    }
+    /// Shows content next to the element that this is written into, above everything else, while
+    /// `open` is true. A press outside or Escape sets `open` to false.
+    ///
+    /// The content is a column. Keys and other events in it also reach the elements around this
+    /// place.
+    #[track_caller]
+    pub fn popup(
+        &mut self,
+        open: &Value<bool>,
+        place: Place,
+        f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
+    ) -> Element<'_, Self, kinds::Group> {
+        let entity = self.entity.clone();
+        self.group(Content::Popup(Rc::new(PopupSpec {
+            open: open.clone(),
+            place,
+            fill: Rc::new(move |rec| entity.read(|view| f(view, &mut Ui::new(rec, &entity)))),
         })))
     }
     /// Shows content for the state of a value, usually an `Option` or an enum. Another variant

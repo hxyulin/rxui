@@ -5,7 +5,7 @@ use crate::{
     record::{Call, Listener},
     refs::in_window,
     scene::Paint,
-    tree::{Kind, NONE, ROOT, Tree, flag},
+    tree::{Kind, LAYER, NONE, ROOT, Tree, flag},
     window::Window,
 };
 use std::cell::Cell;
@@ -119,7 +119,8 @@ pub(crate) struct Pointer {
 impl Tree {
     /// The topmost element at a position in the window.
     pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {
-        self.hit_in(ROOT, position)
+        let above = self.hit_in(LAYER, position);
+        above.or_else(|| self.hit_in(ROOT, position))
     }
     /// `at` is relative to the content of the parent.
     fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
@@ -143,12 +144,11 @@ impl Tree {
                 [own[0] + scroll[0], own[1] + scroll[1]]
             }
             Kind::Fit => {
-                let canvas = style.layout.canvas;
-                let scale = (g.size[0] / canvas[0]).min(g.size[1] / canvas[1]);
-                if !(scale > 0. && scale.is_finite()) {
+                let (rest, scale) = self.canvas_place(e, g.size);
+                if scale <= 0. {
                     return None;
                 }
-                [0, 1].map(|a| (own[a] - (g.size[a] - canvas[a] * scale) / 2.) / scale)
+                [0, 1].map(|a| (own[a] - rest[a]) / scale)
             }
             _ => own,
         };
@@ -182,12 +182,12 @@ impl Tree {
                     .is_some_and(|each| each.listeners.iter().any(|l| l.0 == part))
             })
     }
-    /// From an element to the root.
+    /// From an element to the root. From a popup, it goes on where the popup was written.
     pub(crate) fn path(&self, mut e: u32) -> Vec<Named> {
         let mut path = Vec::new();
         while e != NONE {
             path.push((e, self.heads[e as usize].birth));
-            e = self.links[e as usize].parent;
+            e = self.event_parent(e);
         }
         path
     }
@@ -328,6 +328,7 @@ impl Window {
             return;
         };
         let path = self.target();
+        self.close_popups_outside(&path);
         if button == PointerButton::Primary {
             for &e in &path {
                 self.tree.set_flag(e, flag::PRESSED, true);

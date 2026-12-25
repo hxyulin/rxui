@@ -3,13 +3,16 @@ use crate::{
     each::Each,
     edit::Input,
     follow::{Follower, new_birth},
+    input::Named,
     paint::Scene,
+    popup::{Popup, PopupSpec},
     record::{Hook, Listener, Run, Site, State},
     refs::ElementRef,
     scene::Paint,
     style::{Length, Style, Styles},
     words::Words,
 };
+use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
@@ -31,6 +34,10 @@ pub(crate) enum Kind {
     Sized,
     /// Rows in and near the visible area.
     List,
+    /// What is above everything else, a tree of its own.
+    Layer,
+    /// Children below each other, next to an anchor.
+    Popup,
     /// The children count as children of its parent.
     Group,
 }
@@ -145,6 +152,7 @@ pub(crate) enum What {
     Build(crate::record::Fill),
     Part(crate::record::Fill),
     Sized(crate::record::SizedFill),
+    Popup(Rc<PopupSpec>),
     Each(Box<Each>),
 }
 /// Content of an element that runs again.
@@ -159,6 +167,19 @@ pub(crate) struct Scope {
         expect(dead_code, reason = "only the check in debug builds reads it")
     )]
     pub site: Site,
+}
+impl Scope {
+    /// Content that has not run yet.
+    pub fn new(what: What, site: Site) -> Self {
+        Self {
+            birth: 0,
+            what,
+            states: Vec::new(),
+            hooks: Vec::new(),
+            variant: 0,
+            site,
+        }
+    }
 }
 /// What only some elements have.
 pub(crate) struct Extra {
@@ -217,12 +238,18 @@ pub(crate) struct Tree {
     pub inputs: Vec<u32>,
     pub scene: Scene,
     /// Functions to call because something appeared or left, in this order.
-    pub hooks: Vec<std::rc::Rc<dyn Fn()>>,
+    pub hooks: Vec<Rc<dyn Fn()>>,
+    /// In the order in which they opened.
+    pub popups: Vec<Popup>,
+    /// What had the focus before a popup that closed.
+    pub focus_back: Option<Named>,
     pub laid_out: u32,
     pub shaped: u32,
 }
 /// The element that contains everything.
 pub(crate) const ROOT: u32 = 0;
+/// The root of the popups.
+pub(crate) const LAYER: u32 = 1;
 impl Tree {
     pub fn new(window: u16) -> Self {
         let mut tree = Self {
@@ -242,13 +269,17 @@ impl Tree {
             inputs: Vec::new(),
             scene: Scene::default(),
             hooks: Vec::new(),
+            popups: Vec::new(),
+            focus_back: None,
             laid_out: 0,
             shaped: 0,
         };
         let mut style = Style::DEFAULT;
         style.layout.size = [Length::new(Length::FILL, 1.); 2];
         let style = tree.styles.add(&style);
+        tree.styles.retain(style, 1);
         tree.create(Kind::Column, style, Words::EMPTY);
+        tree.create(Kind::Layer, style, Words::EMPTY);
         tree
     }
 
@@ -384,8 +415,10 @@ impl Tree {
             }
             if let Some(scope) = &extra.scope {
                 self.queue_hooks(&scope.hooks, &[], true);
-                if let What::Each(each) = &scope.what {
-                    self.drop_template(each);
+                match &scope.what {
+                    What::Each(each) => self.drop_template(each),
+                    What::Popup(_) => self.remove_popup(e),
+                    _ => {}
                 }
             }
         }
@@ -535,11 +568,13 @@ impl Tree {
     }
     fn depth(&self, mut e: u32) -> usize {
         let mut depth = 0;
-        while e != ROOT {
+        loop {
             e = self.links[e as usize].parent;
+            if e == NONE {
+                return depth;
+            }
             depth += 1;
         }
-        depth
     }
     pub fn depth_of(&self, e: u32) -> usize {
         self.depth(e)

@@ -46,13 +46,14 @@ pub struct TextChange {
     /// The whole new text.
     pub value: String,
 }
+type Run<T> = Rc<dyn Fn(&T)>;
 /// The functions of an input.
 #[derive(Clone, Default)]
 pub struct InputSpec {
     /// Writes the value that the input shows.
-    pub(crate) write: Option<Rc<dyn Fn(&str)>>,
+    pub(crate) write: Option<Run<str>>,
     /// Gets each edit instead.
-    pub(crate) change: Option<Rc<dyn Fn(&TextChange)>>,
+    pub(crate) change: Option<Run<TextChange>>,
     pub(crate) placeholder: String,
 }
 /// What one input keeps. Positions are bytes of the text.

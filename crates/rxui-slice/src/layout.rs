@@ -2,7 +2,7 @@
 use crate::{
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
-    tree::{Kind, NONE, ROOT, Tree, flag},
+    tree::{Kind, LAYER, NONE, Tree, flag},
 };
 
 /// The width of an input without another one. Its text does not decide it.
@@ -49,7 +49,7 @@ impl Tree {
                 let before = (self.geometry[i].size, self.has(e, flag::OVERFLOW));
                 self.layout(text, e, limit);
                 let after = (self.geometry[i].size, self.has(e, flag::OVERFLOW));
-                if e != ROOT && (before != after || self.has(e, flag::NATURAL)) {
+                if e > LAYER && (before != after || self.has(e, flag::NATURAL)) {
                     self.mark_layout(self.parent(e));
                 }
             }
@@ -79,7 +79,7 @@ impl Tree {
         }
         let is_new = self.geometry[i].limit[0].is_nan();
         self.geometry[i].limit = limit;
-        self.laid_out += 1;
+        self.laid_out += (e != LAYER) as u32;
         let style = self.style(e).layout;
         let kind = self.heads[i].kind;
         let size = match kind {
@@ -92,10 +92,12 @@ impl Tree {
                 [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
             }
             Kind::Row => self.line(text, e, 0, &style, limit),
-            Kind::Column | Kind::Scroll => self.line(text, e, 1, &style, limit),
+            Kind::Column | Kind::Scroll | Kind::Popup => self.line(text, e, 1, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
             Kind::Stack | Kind::Sized | Kind::Spacer => self.stack(text, e, &style, limit),
+            // Its popups are laid out and placed when everything else is finished.
+            Kind::Layer => limit,
             Kind::Group => unreachable!("a group has no size"),
         };
         let old = std::mem::replace(&mut self.geometry[i].size, size);
@@ -153,7 +155,7 @@ impl Tree {
         }
         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])))
     }
-    fn set_place(&mut self, e: u32, place: [f32; 2]) {
+    pub(crate) fn set_place(&mut self, e: u32, place: [f32; 2]) {
         let old = &mut self.geometry[e as usize].place;
         if *old != place {
             *old = place;

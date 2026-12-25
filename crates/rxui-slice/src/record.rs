@@ -7,6 +7,7 @@ use crate::{
     edit::InputSpec,
     entity::Entity,
     input::{EventState, On},
+    popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
     style::Style,
@@ -103,6 +104,7 @@ pub(crate) enum Content {
     Build(Fill),
     Part(Fill),
     Sized(SizedFill),
+    Popup(Rc<PopupSpec>),
     Each(Rc<Vec<Node>>, Rc<dyn RowSet>),
     /// Number of the part in the [`RowSet`].
     Row(u16),
