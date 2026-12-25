@@ -147,7 +147,7 @@ fn shade(input:Output) -> vec4<f32> {
     if kind==5u { distance=max(abs(input.local.x),abs(input.local.y))-radius; }
     if kind==6u { distance=(abs(input.local.x)+abs(input.local.y)-radius)*0.70710678; }
     let footprint=max(fwidth(input.local),vec2(0.000001));
-    let edge=max(fwidth(distance),0.000001);
+    let edge=max(fwidthFine(distance),0.000001);
     var coverage=select(0.0,1.0,distance<=0.0);
     if input.style.z>0.0 { coverage=clamp(0.5-distance/edge,0.0,1.0); }
     if kind==0u {

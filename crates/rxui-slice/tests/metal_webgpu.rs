@@ -355,6 +355,10 @@ impl Scene {
         }
     }
     fn render(&self) -> Vec<(&'static str, Vec<u8>)> {
+        self.render_near(1000)
+    }
+    /// As [`Self::render`], but one of `few` pixels may differ by two more.
+    fn render_near(&self, few: usize) -> Vec<(&'static str, Vec<u8>)> {
         let screens = screens(self.size);
         let render = |(name, mut screen): (_, Box<dyn Screen>)| {
             self.draw(&mut *screen);
@@ -362,7 +366,7 @@ impl Scene {
         };
         let pictures: Vec<_> = screens.into_iter().map(render).collect();
         for (name, picture) in &pictures[1..] {
-            assert_close(name, picture, "wgpu", &pictures[0].1, 1);
+            assert_near(name, picture, "wgpu", &pictures[0].1, 1, few);
         }
         pictures
     }
@@ -417,6 +421,10 @@ fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
 /// A GPU is up to 1.6 steps away from the exact value in dark colors, and the CPU backend at most
 /// 0.52. So one of 1000 pixels of the CPU may differ by two more from those of a GPU.
 fn assert_close(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8) {
+    assert_near(name, a, other, b, tolerance, 1000);
+}
+/// As [`assert_close`], but one of `few` pixels may differ by two more.
+fn assert_near(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8, few: usize) {
     let (largest, pixels) = difference(a, b);
     let (mut limit, mut rare) = (tolerance, tolerance);
     if name == "CPU" && other != "CPU" {
@@ -428,7 +436,7 @@ fn assert_close(name: &str, a: &[u8], other: &str, b: &[u8], tolerance: u8) {
         |(a, b): &(&[u8; 4], &[u8; 4])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > limit);
     let far = a.iter().zip(b).filter(is_far).count();
     assert!(
-        largest <= rare && far <= a.len() / 1000,
+        largest <= rare && far <= a.len() / few,
         "{name} and {other} differ by {largest} in one of {pixels} pixels, {far} are too far"
     );
 }
@@ -1368,7 +1376,9 @@ fn boxes_and_shadows_look_as_in_0_2() {
         }
         let expected = old.draw(&scene, &shapes, &[]);
         save(&format!("boxes-0.2-{scale}"), &expected, scene.size);
-        for (name, picture) in scene.render() {
+        // An Intel GPU blends dark shadows less exactly: up to one of 361 pixels is two steps away.
+        let few = if ROUNDING == 0 { 1000 } else { 350 };
+        for (name, picture) in scene.render_near(few) {
             save(&format!("boxes-{name}-{scale}"), &picture, scene.size);
             println!("{name} at {scale}: {:?}", difference(&picture, &expected));
             assert_close(name, &picture, "0.2", &expected, 2 + ROUNDING);

@@ -160,8 +160,8 @@ fn shade_fragment_main(input: Output) -> vec4<f32> {
     }
     // Derivatives run outside primitive-dependent control flow. Geometry's final
     // component selects analytic coverage independently of attachment MSAA.
-    let edge_width = max(fwidth(distance), 0.000001);
-    let inner_edge_width = max(fwidth(inner_distance), 0.000001);
+    let edge_width = max(fwidthFine(distance), 0.000001);
+    let inner_edge_width = max(fwidthFine(inner_distance), 0.000001);
     // Bound coverage by the filtered local box. Opposing fringes overlap for
     // subpixel geometry; a single distance threshold otherwise makes thin lines
     // too opaque. The box filter is approximate under rotation/shear, like fwidth.
