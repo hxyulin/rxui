@@ -10,7 +10,18 @@ use std::{fmt, rc::Rc};
 
 /// Names a window of a [`Windows`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct WindowId(pub(crate) u16);
+pub struct WindowId(u64);
+
+impl WindowId {
+    pub(crate) fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(
+            NEXT.try_update(Relaxed, Relaxed, |id| id.checked_add(1))
+                .expect("window IDs exhausted"),
+        )
+    }
+}
 
 /// Windows that share their elements, so that a [`Movable`](crate::Movable) can go from one to
 /// another.
@@ -53,18 +64,18 @@ impl Windows {
     ) -> WindowId {
         self.take_back();
         let window = Window::with_store(content, size, scale_factor, &mut self.store);
-        let id = WindowId(window.id);
+        let id = window.identity;
         self.lent = Some(self.all.len());
         self.all.push(window);
         id
     }
     /// All windows in the order in which they opened.
     pub fn ids(&self) -> impl Iterator<Item = WindowId> {
-        self.all.iter().map(|w| WindowId(w.id))
+        self.all.iter().map(|w| w.identity)
     }
     /// Gives access to a window, or nothing if it is closed.
     pub fn get(&mut self, id: WindowId) -> Option<&mut Window> {
-        let at = self.all.iter().position(|w| w.id == id.0)?;
+        let at = self.all.iter().position(|w| w.identity == id)?;
         if self.lent != Some(at) {
             self.take_back();
             self.all[at].tree.exchange(&mut self.store);
@@ -91,7 +102,7 @@ impl Windows {
         };
         window.close();
         self.take_back();
-        let at = self.all.iter().position(|w| w.id == id.0);
+        let at = self.all.iter().position(|w| w.identity == id);
         // `on_unmount` runs when this is dropped, and can use this thread's windows.
         drop(at.map(|at| self.all.remove(at)));
     }

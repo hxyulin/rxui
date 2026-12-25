@@ -125,8 +125,10 @@ pub(crate) enum Shown<T> {
 pub(crate) trait Pull<T> {
     /// Number of rows. The caller follows it.
     fn len(&self) -> usize;
-    /// Whether nothing changed since the last call.
+    /// Whether nothing changed since [`Self::note_seen`].
     fn is_current(&self) -> bool;
+    /// The list has compared its rows. It does not get here if a function of the source panics.
+    fn note_seen(&self);
     fn id(&self, at: usize) -> RowId;
     fn position(&self, id: RowId, last: usize) -> Option<usize>;
     /// The rows that should exist now, and no others.
@@ -139,7 +141,7 @@ struct Pulls<S: RowSource> {
     known: RefCell<FxHashMap<RowId, Row<S::Item>>>,
     /// The version of `known`.
     pulled: Cell<Option<u64>>,
-    /// The version of the last [`Self::is_current`].
+    /// The version of the last [`Self::note_seen`].
     seen: Cell<Option<u64>>,
 }
 impl<S: RowSource> Pull<S::Item> for Pulls<S> {
@@ -147,8 +149,10 @@ impl<S: RowSource> Pull<S::Item> for Pulls<S> {
         self.rows.with(S::len)
     }
     fn is_current(&self) -> bool {
-        let now = Some(self.rows.0.version.get());
-        self.seen.replace(now) == now
+        self.seen.get() == Some(self.rows.0.version.get())
+    }
+    fn note_seen(&self) {
+        self.seen.set(Some(self.rows.0.version.get()));
     }
     fn id(&self, at: usize) -> RowId {
         RowId::from_key(self.rows.0.source.borrow().key(at))

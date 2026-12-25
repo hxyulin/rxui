@@ -25,6 +25,10 @@ pub enum Refusal {
     /// The description contradicts itself. A picture has an even width and height, and its format
     /// says how many planes it has.
     Invalid,
+    /// The decoder did not finish all planes within one second.
+    Timeout,
+    /// The system could not confirm that the decoder finished writing.
+    Fence,
 }
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -33,6 +37,8 @@ impl fmt::Display for Refusal {
             Self::Format => "the format or the modifier is not known",
             Self::Colors => "the colors of the picture cannot be told",
             Self::Memory => "the memory of the picture cannot be read",
+            Self::Timeout => "the decoder did not finish within one second",
+            Self::Fence => "the decoder fence failed",
             Self::Invalid => "the description of the picture is not valid",
         })
     }
@@ -94,4 +100,47 @@ impl Image {
             Self::Lent(lent) => lent.buffer.0.is_in_use(),
         }
     }
+}
+
+/// Both planes share one budget. Only a readable fence permits publication.
+#[cfg(any(test, all(target_os = "linux", feature = "wgpu")))]
+pub(super) fn wait_planes(
+    elapsed: impl Fn() -> std::time::Duration,
+    mut poll: impl FnMut(usize, std::time::Duration) -> Result<bool, Refusal>,
+) -> Result<(), Refusal> {
+    for plane in 0..2 {
+        let left = std::time::Duration::from_secs(1).saturating_sub(elapsed());
+        if left.is_zero() || !poll(plane, left)? {
+            return Err(Refusal::Timeout);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn both_fences_must_be_ready_before_one_deadline() {
+    use std::{cell::Cell, time::Duration};
+    for first in [Ok(true), Ok(false), Err(Refusal::Fence)] {
+        for second in [Ok(true), Ok(false), Err(Refusal::Fence)] {
+            let time = Cell::new(Duration::ZERO);
+            let result = wait_planes(
+                || time.get(),
+                |i, left| {
+                    assert_eq!(left, Duration::from_millis([1000, 250][i]));
+                    time.set(Duration::from_millis(750));
+                    [first, second][i]
+                },
+            );
+            let expected = match (first, second) {
+                (Ok(true), Ok(true)) => Ok(()),
+                (Ok(false), _) | (Ok(true), Ok(false)) => Err(Refusal::Timeout),
+                _ => Err(Refusal::Fence),
+            };
+            assert_eq!(result, expected);
+        }
+    }
+    assert_eq!(
+        wait_planes(|| Duration::from_secs(1), |_, _| unreachable!()),
+        Err(Refusal::Timeout)
+    );
 }

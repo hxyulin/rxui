@@ -261,6 +261,7 @@ impl Tree {
         let x = self.offset(e)[0];
         if self.set_offset(e, [x, to.max(0.)]) {
             self.overscrolled.push(e);
+            self.layout_waits = true;
             self.note_scrolled(e);
         }
     }
@@ -291,6 +292,7 @@ impl Tree {
         let end = area.main();
         if offset[0] > most[0] || offset[1] > most[1] || area.sticks && offset[end] != most[end] {
             self.overscrolled.push(e);
+            self.layout_waits = true;
         }
         if is_new {
             self.note(e);
@@ -478,6 +480,7 @@ impl Window {
             self.tree.light_bars(e);
         }
         self.tree.overscrolled.push(e);
+        self.tree.layout_waits = true;
         self.tree.note_scrolled(e);
     }
 }

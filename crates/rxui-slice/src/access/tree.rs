@@ -493,7 +493,7 @@ impl Window {
             follow::run(me, selection, track, || asker.ask())
         };
         if let Some(&(birth, known)) = self.tree.access.signatures.get(&e) {
-            let (facts, reads) = run(birth, Track::Signature);
+            let (facts, reads) = run(birth, Track::Signature(known));
             if reads.signature == known {
                 return facts;
             }

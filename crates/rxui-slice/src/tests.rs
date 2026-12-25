@@ -34,6 +34,7 @@ mod page;
 mod popups;
 mod random;
 mod reactions;
+mod reuse;
 mod scrolling;
 mod setup;
 mod sources;
