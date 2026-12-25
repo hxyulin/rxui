@@ -3,7 +3,7 @@ use crate::{
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
     edit::{InputSpec, TextChange},
     entity::{Cx, Entity, Handler},
-    focus::KeyEvent,
+    focus::{KeyEvent, RawKeyEvent},
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
     popup::{Place, PopupSpec},
@@ -825,6 +825,10 @@ listeners! {
     on_key KeyEvent, Key false key;
     /// Like [`Self::on_key`], before the elements inside get the event.
     on_key_capture KeyEvent, Key true key;
+    /// A key went down or up, at its place on the keyboard. This comes before [`Self::on_key`],
+    /// for applications that read held keys, such as a game. `cx.prevent_default()` stops
+    /// everything else that the key does: listeners, text, shortcuts and moving the focus.
+    on_raw_key RawKeyEvent, RawKey false raw_key;
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }

@@ -1,7 +1,7 @@
 //! Finds the element under the pointer and gives it events.
 use crate::{
     entity::run_deferred,
-    focus::KeyEvent,
+    focus::{KeyEvent, RawKeyEvent},
     record::{Call, Listener},
     refs::in_window,
     scene::Paint,
@@ -64,6 +64,7 @@ pub(crate) enum On {
     Wheel,
     Hover,
     Key,
+    RawKey,
     Focus,
 }
 #[derive(Debug)]
@@ -74,6 +75,7 @@ pub(crate) enum Data {
     Pointer(Cell<PointerEvent>),
     Wheel(WheelEvent),
     Key(KeyEvent),
+    RawKey(RawKeyEvent),
     /// The pointer or the focus came, or left.
     Inside(bool),
 }
@@ -110,6 +112,12 @@ impl EventState {
         match self.data {
             Data::Key(event) => event,
             ref other => unreachable!("a key listener got {other:?}"),
+        }
+    }
+    pub(crate) fn raw_key(&self) -> RawKeyEvent {
+        match self.data {
+            Data::RawKey(event) => event,
+            ref other => unreachable!("a listener for raw keys got {other:?}"),
         }
     }
     pub(crate) fn inside(&self) -> bool {

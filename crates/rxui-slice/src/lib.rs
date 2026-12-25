@@ -47,7 +47,7 @@ mod words;
 
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, WeakEntity};
-pub use focus::{Key, KeyEvent, Modifiers};
+pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use input::{PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
 pub use popup::{Place, Side};

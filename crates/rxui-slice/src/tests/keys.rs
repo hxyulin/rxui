@@ -1,7 +1,7 @@
 use super::{Test, layout::Random};
 use crate::{
-    ElementRef, Entity, Key, KeyEvent, ListValue, Modifiers, PointerButton, Ui, Value, View,
-    scene::Paint,
+    ElementRef, Entity, Key, KeyCode, KeyEvent, ListValue, Modifiers, PointerButton, RawKeyEvent,
+    Ui, Value, View, scene::Paint,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -234,4 +234,52 @@ fn moving_the_focus_never_ends_outside_of_the_tree() {
         t.window.key_pressed(Key::Tab);
         assert_eq!(t.window.focused().is_some(), any);
     }
+}
+
+struct Game {
+    log: Log,
+    playing: Value<bool>,
+}
+impl View for Game {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column()
+            .on_raw_key(|this, e, cx| {
+                let log = format!("{:?} {}", e.code, e.pressed);
+                this.log.borrow_mut().push(log);
+                if this.playing.get() {
+                    cx.prevent_default();
+                }
+            })
+            .on_key(|this, e, _| this.log.borrow_mut().push(format!("key {:?}", e.key)))
+            .show(|ui| {
+                ui.button("a");
+            });
+    }
+}
+#[test]
+fn raw_keys_come_first_and_can_replace_the_others() {
+    let (log, playing) = (Log::default(), Value::new(false));
+    let mut t = Test::new(Game {
+        log: log.clone(),
+        playing: playing.clone(),
+    });
+    // What a host does with a key.
+    let mut tab = |pressed| {
+        let raw = RawKeyEvent {
+            code: KeyCode::Tab,
+            pressed,
+            repeat: false,
+        };
+        if !t.window.raw_key(raw) && pressed {
+            t.window.key_pressed(Key::Tab);
+        }
+        (focused(&t).map(str::to_owned), take(&log))
+    };
+    playing.set(true);
+    assert_eq!(tab(true), (None, "Tab true".into()));
+    assert_eq!(tab(false), (None, "Tab false".into()));
+    playing.set(false);
+    assert_eq!(tab(true), (Some("a".into()), "Tab true key Tab".into()));
+    // They also come from the element with the focus.
+    assert_eq!(tab(false).1, "Tab false");
 }
