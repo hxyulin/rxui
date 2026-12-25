@@ -62,6 +62,15 @@ impl Clipboard for PageClipboard {
         true
     }
 }
+/// Opens an address in a new tab, which gets no access to this page.
+pub(crate) fn open_url(url: &str) {
+    let window = web_sys::window();
+    let opened =
+        window.map(|window| window.open_with_url_and_target_and_features(url, "_blank", "noopener"));
+    if !matches!(opened, Some(Ok(_))) {
+        log::warn!("the browser did not open an address");
+    }
+}
 /// Gives the text to `run` now or later.
 pub(crate) fn read_clipboard(run: impl FnOnce(Option<String>) + 'static) {
     if let Some(text) = PageClipboard.read() {

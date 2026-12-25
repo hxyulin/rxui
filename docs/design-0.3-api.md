@@ -175,6 +175,7 @@ create one for a host or a test. All other enums, such as `Side` and `Align`, ar
 | Call | Creates |
 | --- | --- |
 | `ui.row()`, `ui.column()` | Children side by side, or below each other. `.show(\|ui\| ..)` adds the children |
+| `ui.wrap()` | Children side by side, in as many lines as they need, such as tags. `.show(..)` |
 | `ui.stack()` | Children above each other. `.show(..)` |
 | `ui.scroll()` | A column that scrolls. `.show(..)` |
 | `ui.scaled([w, h])` | A picture of a fixed size, scaled to the space. `.show(..)` |
@@ -226,7 +227,8 @@ Each property is a method of the builder. *Live* properties take a value, a `&Va
 | `min_width(n)`, `max_width(n)`, `min_height(n)`, `max_height(n)` | | Limits |
 | `padding(n)`, `padding_x`, `padding_y`, `padding_left`, `padding_top`, `padding_right`, `padding_bottom` | | Space inside |
 | `margin(n)` and the same six | | Space outside |
-| `gap(n)`, `align(Align)`, `justify(Justify)` | | For row, column and scroll: space between children, their place across, and along |
+| `gap(n)`, `align(Align)`, `justify(Justify)` | | For row, column, wrap and scroll: space between children, their place across, and along |
+| `gap_x(n)`, `gap_y(n)` | | For wrap: space between the children of a line, and between lines |
 | `align_self(x, y)` | | The place of this element in its parent |
 | `offset([x, y])` | Yes | The place in a `stack`. Lays out again |
 | `translate([x, y])` | Yes | Moves only the picture. Cheap, for animations |
@@ -583,6 +585,7 @@ To ask before a window closes or the application quits, a view adds
 | Files | |
 | --- | --- |
 | `cx.pick_file(dialog, \|this, path, cx\| ..)`, `pick_files`, `pick_folder`, `save_file` | The dialogs of the system |
+| `cx.open_url("https://..")`, `cx.open_file(path)`, `cx.reveal_file(path)` | Another program opens it, or the file manager shows it |
 | `FileDialog::new().title(..).folder(..).file_name(..).filter(..)` | What they show |
 
 ### Commands and menus
@@ -631,7 +634,7 @@ An `Entity`, a `Value` and the other handles stay on the thread of the windows. 
 | `read(\|state\| ..)`, `update(\|state, cx\| ..)`, `view()` | The state |
 | `open(&entity, size)`, `close(id)`, `windows()`, `switch_to(id)` | Several windows |
 | `picture(scale)` | The pixels of the window |
-| `clipboard()`, `copy(text)`, `file_dialog()`, `choose_files(paths)`, `drop_files(paths, x)`, `choose_menu(title)`, `set_system(state)` | The system, without a real one |
+| `clipboard()`, `copy(text)`, `file_dialog()`, `choose_files(paths)`, `opened()`, `drop_files(paths, x)`, `choose_menu(title)`, `set_system(state)` | The system, without a real one |
 | `request_close()`, `request_quit()`, `has_quit()` | |
 | `window_event(event)`, `wishes()` | What the system reports, and what the view asked of it |
 | `scroll_in(x, phase, delta)` | A step of a touchpad gesture |
@@ -705,9 +708,8 @@ have `on_propose`. [Controls](design-0.3-controls.md#the-ready-made-controls) de
 
 | What | Calls |
 | --- | --- |
-| Layout | `ui.wrap()`, `ui.grid()`, `ui.divider()` |
+| Layout | `ui.grid()`, `ui.divider()` |
 | Pictures from a file | No name yet. `ui.icon` shows an SVG, and `ui.canvas` shows what you draw |
-| Opening an address or a file with another program | No name yet |
 
 The macro `ui!` is a shorter form of the same calls and is not decided. See
 [Templates](design-0.3-templates.md#the-macro).

@@ -429,7 +429,7 @@ impl Window {
         };
         let first = match self.tree.heads[e as usize].kind {
             Kind::Input => e,
-            Kind::Row | Kind::Column | Kind::Stack => self.tree.first_child(e),
+            Kind::Row | Kind::Column | Kind::Wrap | Kind::Stack => self.tree.first_child(e),
             _ => return,
         };
         if first != NONE && self.tree.heads[first as usize].kind == Kind::Input {

@@ -205,6 +205,7 @@ impl Window {
             Kind::Popup if self.tree.tooltip.is_some_and(|t| t.0 == e) => false,
             Kind::Row
             | Kind::Column
+            | Kind::Wrap
             | Kind::Stack
             | Kind::Spacer
             | Kind::Video
@@ -391,7 +392,9 @@ impl Window {
         while child != NONE {
             match self.tree.heads[child as usize].kind {
                 Kind::Label => labels.push(child),
-                Kind::Row | Kind::Column | Kind::Stack if !self.hears_click(child) => {
+                Kind::Row | Kind::Column | Kind::Wrap | Kind::Stack
+                    if !self.hears_click(child) =>
+                {
                     self.collect_labels(child, labels);
                 }
                 _ => {}

@@ -14,6 +14,7 @@ use crate::{
     key::KeyId,
     menu,
     native::Wish,
+    open::Opened,
     scene::{Color, GlyphUpload, Kind as Shape},
     settings::{self, SystemState},
     text::{Fit, FontStyle, Glyph, RichText, TextEngine, TextPart},
@@ -445,6 +446,7 @@ pub struct TestUi<V: 'static, E = FixedText> {
     life: Life,
     /// Dialogs for files that wait for an answer.
     files: Vec<FileRequest>,
+    opened: Vec<Opened>,
     engine: E,
     time: Duration,
     /// Warnings of this thread before the test.
@@ -488,6 +490,9 @@ impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
     fn ask_for_files(&mut self, _: Option<WindowId>, request: FileRequest) {
         self.files.push(request);
     }
+    fn show(&mut self, what: Opened) {
+        self.opened.push(what);
+    }
 }
 impl<V: View, E: TextEngine> TestUi<V, E> {
     /// Uses other texts than [`FixedText`], such as an [`Engine`](crate::engine::Engine) with the
@@ -511,6 +516,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
                 ..Life::default()
             },
             files: Vec::new(),
+            opened: Vec::new(),
             engine,
             time: timer::now(),
             #[cfg(debug_assertions)]
@@ -630,6 +636,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let request = self.files.remove(0);
         (request.answer).send(paths.into_iter().map(Into::into).collect());
         self.settle();
+    }
+    /// What the application gave to other programs so far with [`Cx::open_url`],
+    /// [`Cx::open_file`] and [`Cx::reveal_file`]. A test opens nothing.
+    pub fn opened(&self) -> &[Opened] {
+        &self.opened
     }
     /// The current window as rows of red, green, blue and alpha, drawn with the CPU at this scale.
     /// Alpha is multiplied into the colors.

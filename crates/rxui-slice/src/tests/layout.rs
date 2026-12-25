@@ -552,6 +552,100 @@ fn deep_containers_that_fit_need_little_work() {
     t.compare_with_new("another text");
 }
 
+#[test]
+fn a_wrap_container_starts_a_new_line_where_the_room_ends() {
+    check(
+        |ui| {
+            ui.wrap()
+                .width(110.)
+                .padding(5.)
+                .gap_x(10.)
+                .gap_y(4.)
+                .show(|ui| {
+                    ui.label("first");
+                    ui.label("second");
+                    // 35 + 10 + 42 = 87, and this needs 24 more.
+                    ui.label("ab").height(30.);
+                    ui.label("bottom").align_self(Align::Start, Align::End);
+                    ui.label("whole").fill_width();
+                    ui.label("much wider than a line");
+                    ui.label("z");
+                });
+            ui.label("below");
+        },
+        &[
+            ("first", [5., 5., 35., 20.]),
+            ("second", [50., 5., 42., 20.]),
+            ("ab", [5., 29., 14., 30.]),
+            ("bottom", [29., 39., 42., 20.]),
+            ("whole", [5., 63., 100., 20.]),
+            ("much wider than a line", [5., 87., 154., 20.]),
+            ("z", [5., 111., 7., 20.]),
+            ("below", [0., 136., 35., 20.]),
+        ],
+    );
+}
+#[test]
+fn a_wrap_container_takes_what_a_row_leaves() {
+    check(
+        |ui| {
+            ui.row().width(100.).show(|ui| {
+                ui.label("tags").width(40.);
+                ui.wrap().gap(2.).justify(Justify::End).show(|ui| {
+                    ui.label("abc");
+                    ui.label("abc");
+                    ui.label("abcde");
+                    ui.label("ab");
+                });
+            });
+            // Its widest line decides the width, if the parent does not.
+            ui.wrap()
+                .max_width(60.)
+                .align_self(Align::End, Align::Start)
+                .show(|ui| {
+                    ui.label("12345");
+                    ui.label("67");
+                    ui.label("890");
+                });
+        },
+        &[
+            ("tags", [0., 0., 40., 20.]),
+            ("abc", [47., 0., 21., 20.]),
+            ("abc", [70., 0., 21., 20.]),
+            ("abcde", [40., 22., 35., 20.]),
+            ("ab", [77., 22., 14., 20.]),
+            ("12345", [351., 42., 35., 20.]),
+            ("67", [386., 42., 14., 20.]),
+            ("890", [351., 62., 21., 20.]),
+        ],
+    );
+}
+#[test]
+fn children_can_be_as_high_as_their_line() {
+    let page: fn(&mut Ui<'_, Plain>) = |ui| {
+        ui.wrap().width(100.).show(|ui| {
+            ui.column().width(30.).show(|ui| {
+                ui.label("a").fill_height();
+            });
+            ui.block().width(30.).fill_height();
+            ui.label("b").height(50.);
+            ui.column().width(60.).show(|ui| {
+                ui.label("c");
+            });
+        });
+    };
+    let t = Test::new(Plain(page));
+    let rects = |kind| -> Vec<_> {
+        let all = t.elements().into_iter();
+        all.filter(|e| t.window.tree.heads[*e as usize].kind == kind)
+            .map(|e| t.rect(e))
+            .collect()
+    };
+    let columns = [[0., 0., 30., 50.], [0., 50., 60., 20.]];
+    assert_eq!(rects(Kind::Column)[1..], columns);
+    assert_eq!(rects(Kind::Stack), [[30., 0., 30., 50.]]);
+}
+
 /// Containers of any size, with texts that change.
 struct Changing(Vec<Value<String>>, u64);
 impl View for Changing {
@@ -580,7 +674,7 @@ impl View for Changing {
                     size(if r.below(2) == 0 { label.wrap() } else { label }, r);
                     continue;
                 }
-                let kind = r.below(3);
+                let kind = r.below(4);
                 // The sizes come first, so that each window draws the same numbers.
                 let mut inside = Random(r.0 ^ 77);
                 match kind {
@@ -588,6 +682,8 @@ impl View for Changing {
                     0 => size(ui.row(), r),
                     1 if r.below(4) == 0 => size(ui.column().align(Align::End), r),
                     1 => size(ui.column(), r),
+                    2 if r.below(4) == 0 => size(ui.wrap().align(Align::End), r),
+                    2 => size(ui.wrap().gap_x(3.), r),
                     _ => size(ui.stack(), r),
                 }
                 let last = ui.recorder(crate::seal::CORE).nodes.len() as u32 - 1;
@@ -645,6 +741,8 @@ mod taffy_agrees {
     #[derive(Clone, Debug)]
     struct Spec {
         row: bool,
+        /// With several lines, which only rows have here.
+        wraps: bool,
         size: [Size; 2],
         min: [f32; 2],
         max: Option<[f32; 2]>,
@@ -684,6 +782,8 @@ mod taffy_agrees {
         }
         let inside = [0, 1].map(|a| size[a] != Size::Fit);
         let row = r.below(2) == 0;
+        // Taffy looks for a width where this takes the one that there is.
+        let wraps = row && inside[0] && r.below(2) == 0;
         let count = if is_text { 0 } else { r.below(5) };
         // CSS makes no element smaller than its padding, and this layout does.
         let roomy = size.iter().all(|s| match s {
@@ -705,6 +805,7 @@ mod taffy_agrees {
         });
         Spec {
             row,
+            wraps,
             size,
             min,
             max: limited.then(|| [0, 1].map(|a| min[a] + 12. + r.below(90) as f32)),
@@ -715,7 +816,8 @@ mod taffy_agrees {
             justify: r.below(4),
             text: is_text.then(|| r.below(12) as usize),
             children: (0..count)
-                .map(|_| spec(r, depth - 1, inside, row))
+                // Children that fill have a line of their own here, and share one in CSS.
+                .map(|_| spec(r, depth - 1, if wraps { [false; 2] } else { inside }, row))
                 .collect(),
         }
     }
@@ -750,9 +852,30 @@ mod taffy_agrees {
             .padding(s.padding)
             .margin(s.margin)
     }
+    const JUSTIFY: [Justify; 4] = [
+        Justify::Start,
+        Justify::Center,
+        Justify::End,
+        Justify::SpaceBetween,
+    ];
     fn show(ui: &mut Ui<'_, Tree>, s: &Spec) {
         if let Some(n) = s.text {
             common(ui.label("x".repeat(n)), s);
+            return;
+        }
+        if s.wraps {
+            let line = match s.align {
+                0 => ui.wrap(),
+                n => (ui.wrap()).align([Align::Start, Align::Center, Align::End][n as usize - 1]),
+            };
+            common(line, s)
+                .gap(s.gap)
+                .justify(JUSTIFY[s.justify as usize])
+                .show(|ui| {
+                    for child in &s.children {
+                        show(ui, child);
+                    }
+                });
             return;
         }
         let line = if s.row { ui.row() } else { ui.column() };
@@ -760,12 +883,7 @@ mod taffy_agrees {
             0 => line,
             n => line.align([Align::Start, Align::Center, Align::End][n as usize - 1]),
         };
-        let justify = [
-            Justify::Start,
-            Justify::Center,
-            Justify::End,
-            Justify::SpaceBetween,
-        ][s.justify as usize];
+        let justify = JUSTIFY[s.justify as usize];
         common(line, s).gap(s.gap).justify(justify).show(|ui| {
             for child in &s.children {
                 show(ui, child);
@@ -780,6 +898,11 @@ mod taffy_agrees {
                 true => tf::FlexDirection::Row,
                 false => tf::FlexDirection::Column,
             },
+            flex_wrap: match s.wraps {
+                true => tf::FlexWrap::Wrap,
+                false => tf::FlexWrap::NoWrap,
+            },
+            align_content: tf::AlignContent::FLEX_START,
             // Nothing shrinks by itself.
             flex_shrink: 0.,
             min_size: tf::Size {

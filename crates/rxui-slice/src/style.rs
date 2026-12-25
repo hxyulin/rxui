@@ -267,7 +267,7 @@ pub(crate) struct LayoutStyle {
     pub justify: u32,
     /// [`Align::code`] of this element in each axis, or zero.
     pub align_self: [u32; 2],
-    /// Row height of a virtual list.
+    /// Row height of a virtual list, or the room between the lines of a wrap container.
     pub row_height: f32,
     /// Size of the canvas of `ui.scaled`.
     pub canvas: [f32; 2],

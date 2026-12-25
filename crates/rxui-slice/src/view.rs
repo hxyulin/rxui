@@ -146,6 +146,8 @@ pub mod kinds {
     kinds!(
         /// Children side by side or below each other.
         Line,
+        /// Children side by side, in as many lines as they need.
+        Wrap,
         /// Children above each other.
         Stack,
         /// A decorated area without children.
@@ -215,7 +217,7 @@ macro_rules! constructors {
             let _node = add(self.rec, Kind::$tree);
             #[cfg(debug_assertions)]
             {
-                _node.needs_show = matches!(stringify!($kind), "Line" | "Stack" | "Scroll");
+                _node.needs_show = matches!(stringify!($kind), "Line" | "Wrap" | "Stack" | "Scroll");
             }
             self.element()
         }
@@ -230,6 +232,15 @@ macro_rules! elements {
             row Line Row;
             /// Children below each other.
             column Line Column;
+            /// Children side by side, in as many lines as their widths need, such as tags. A child
+            /// that is too wide for the rest of a line starts the next one. The lines do not share
+            /// columns.
+            ///
+            /// In a row, the container takes at most the width that the others leave. A child with
+            /// [`fill_width`](Element::fill_width) gets a line of its own, and one with
+            /// [`fill_height`](Element::fill_height) is as high as its line. All children exist, so a
+            /// long list needs [`Ui::list`].
+            wrap Wrap Wrap;
             /// Children above each other, each with an alignment and an offset.
             stack Stack Stack;
             /// A decorated area without children.
@@ -1414,6 +1425,24 @@ macro_rules! line_methods {
     )*};
 }
 line_methods!(Line Scroll);
+impl<U: AnyUi> Element<'_, U, kinds::Wrap> {
+    numbers! {
+        /// Room between two children of a line, and between two lines.
+        gap(gap: impl Into<Size>) node {
+            let gap = gap.into().0;
+            (node.style.layout.gap, node.style.layout.row_height) = (gap, gap);
+        }
+        /// Room between two children of a line.
+        gap_x(gap: impl Into<Size>) node { node.style.layout.gap = gap.into().0; }
+        /// Room between two lines.
+        gap_y(gap: impl Into<Size>) node { node.style.layout.row_height = gap.into().0; }
+        /// Place of the children in the height of their line. Without it, containers without a
+        /// height are as high as the line.
+        align(align: Align) node { node.style.layout.align = align.code(); }
+        /// Place of the children along each line.
+        justify(justify: Justify) node { node.style.layout.justify = justify as u32; }
+    }
+}
 macro_rules! parents {
     ($($kind:ident)*) => {$(
         impl<U: AnyUi> Element<'_, U, kinds::$kind> {
@@ -1431,7 +1460,7 @@ macro_rules! parents {
         }
     )*};
 }
-parents!(Line Stack Scroll);
+parents!(Line Wrap Stack Scroll);
 
 macro_rules! listeners {
     ($($(#[$doc:meta])+ $name:ident $event:ty, $on:ident $capture:literal $get:ident;)*) => {
