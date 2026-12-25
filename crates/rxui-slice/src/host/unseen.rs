@@ -1,8 +1,11 @@
-//! Messages and changes from other threads while no window draws.
+//! Messages, changes and what follows from them while no window draws.
 //!
 //! Frames handle them otherwise. But a hidden window draws none, and Wayland does not even tell that
 //! a window is hidden. So this only looks how long something waits.
-use crate::value::{is_written, receive, received};
+use crate::{
+    follow,
+    value::{is_written, receive, received},
+};
 use std::time::Duration;
 
 /// How long something waits for a frame, in seconds.
@@ -15,10 +18,14 @@ pub(super) struct Unseen {
     /// Since when something waits, and the count of [`received`] at that time.
     waits: Option<(f64, u32)>,
 }
+/// Whether a writer, a sender, a timer, or a handler of a change waits.
+fn is_waiting() -> bool {
+    is_written() || follow::has_unseen()
+}
 impl Unseen {
     /// Handles what no frame took in time. Returns when to call this again.
     pub fn turn(&mut self, now: f64) -> Option<f64> {
-        if !is_written() {
+        if !is_waiting() {
             self.waits = None;
             return None;
         }
@@ -32,7 +39,7 @@ impl Unseen {
             return Some(since + PATIENCE);
         }
         receive(BUDGET);
-        self.waits = is_written().then(|| (now, received()));
+        self.waits = is_waiting().then(|| (now, received()));
         self.waits.map(|_| now + PATIENCE)
     }
 }
@@ -40,7 +47,7 @@ impl Unseen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Entity, timer};
+    use crate::{Entity, Value, derive, timer, value::settle_values};
 
     #[test]
     fn messages_wait_for_a_frame_and_then_run_without_one() {
@@ -57,6 +64,23 @@ mod tests {
         sender.send(2).unwrap();
         assert_eq!(unseen.turn(2.05), Some(2.05 + PATIENCE));
         assert_eq!((unseen.turn(2.11), count()), (None, 2));
+        assert_eq!(unseen.turn(3.), None);
+    }
+    /// Such as one that a listener for the lost focus sets while the last window hides.
+    #[test]
+    fn handlers_of_changes_run_without_a_frame() {
+        let (focus, seen) = (Value::new(true), Entity::new(0));
+        let is_lost = derive({
+            let focus = focus.clone();
+            move || !focus.get()
+        });
+        seen.update(|_, cx| cx.on_change(&is_lost, |seen, _, _| *seen += 1));
+        settle_values();
+        let mut unseen = Unseen::default();
+        assert_eq!(unseen.turn(1.), None);
+        focus.set(false);
+        assert_eq!(unseen.turn(2.), Some(2. + PATIENCE));
+        assert_eq!((unseen.turn(2.06), seen.peek(|n| *n)), (None, 1));
         assert_eq!(unseen.turn(3.), None);
     }
     #[test]

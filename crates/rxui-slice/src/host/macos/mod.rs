@@ -9,9 +9,11 @@
 mod fullscreen;
 mod hardware;
 mod layer;
+mod menu;
 pub(super) mod notices;
 mod pacing;
 mod pasteboard;
+mod quit;
 mod stage;
 mod surface;
 #[cfg(test)]
@@ -27,12 +29,18 @@ use super::{
     video::{Maker, VideoStream},
     waker,
 };
-use crate::{MotionEvent, Window, app::Opening, clipboard};
+use crate::{
+    MenuBar, MotionEvent, Window,
+    app::{self, Opening},
+    clipboard,
+};
 use fullscreen::{Step, Watch};
 pub use hardware::Source;
 pub(super) use hardware::{Buffer, Importer};
 pub use layer::now;
 use layer::{Image, Layer};
+use menu::{Choice, Menus};
+use objc2::MainThreadMarker;
 use pacing::{Pace, Start};
 use pasteboard::Pasteboard;
 use std::sync::{Arc, Mutex};
@@ -42,6 +50,7 @@ use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopBuilder},
+    platform::macos::EventLoopBuilderExtMacOS as _,
     window::{CursorGrabMode, Fullscreen, WindowId},
 };
 
@@ -49,6 +58,10 @@ use winit::{
 /// a refresh, and a video often has a picture only for every second one.
 const IDLE_REFRESHES: u32 = 8;
 
+/// Ends what the system could still call.
+pub(super) fn forget() {
+    quit::remove();
+}
 /// Creates what the first frame would create otherwise.
 fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
     if let Some(metal) = renderer.metal() {
@@ -162,14 +175,31 @@ pub(super) struct State {
     presented: Arc<Mutex<Vec<(u64, f64)>>>,
     /// When a waiting change can be drawn, if the display does not call before.
     next_start: Option<f64>,
+    mtm: MainThreadMarker,
+    menus: Menus,
 }
 impl State {
     /// Changes what winit does by default.
-    pub fn prepare(_: &mut EventLoopBuilder<Message>) {}
+    pub fn prepare(builder: &mut EventLoopBuilder<Message>) {
+        // Its "Quit" ends the process without a question.
+        builder.with_default_menu(false);
+    }
     pub fn new(mut shell: Shell, _: &EventLoop<Message>) -> Result<Self, AppError> {
         prepare(&mut shell.renderer)?;
         clipboard::set_clipboard(Pasteboard::general());
+        let mtm = MainThreadMarker::new().ok_or(AppError::Unsupported)?;
+        let wake = waker(shell.proxy.clone());
+        let ask = wake.clone();
+        let can_ask = quit::install(mtm, move || {
+            app::request(app::Request::AskToQuit);
+            ask();
+        });
+        if !can_ask {
+            log::warn!("the Dock and the end of a session quit without a question");
+        }
         Ok(Self {
+            mtm,
+            menus: Menus::new(mtm, wake),
             shell,
             windows: Vec::new(),
             presented: Arc::default(),
@@ -434,6 +464,13 @@ impl Screens for State {
     fn native(&self, at: usize) -> &winit::window::Window {
         &self.windows[at].native
     }
+    fn end(&mut self, event_loop: &ActiveEventLoop) {
+        if quit::is_waiting() {
+            quit::answer(self.mtm, true);
+        } else {
+            event_loop.exit();
+        }
+    }
 }
 impl State {
     /// Releases all keys and the pointer after a panic of a listener.
@@ -500,8 +537,30 @@ impl ApplicationHandler<Message> for State {
     }
 }
 impl State {
+    /// Does what the user chose in the menus, and shows new ones.
+    fn serve_menus(&mut self) {
+        for choice in self.menus.take_chosen() {
+            let mut windows = self.windows.iter().filter(|w| w.input.keyboard.is_active);
+            let window = windows.next().map(|w| w.content);
+            let window = window.map(|id| self.shell.contents.get(id));
+            match (choice, window) {
+                (Choice::Quit, _) => app::request(app::Request::AskToQuit),
+                (Choice::Role(role), Some(window)) => window.choose_role(role),
+                (Choice::Role(_), None) => {}
+                (Choice::Item(item), Some(window)) => {
+                    window.set_time(time());
+                    window.choose(&item);
+                }
+                (Choice::Item(item), None) => item.run(),
+            }
+        }
+        if let Some(menus) = crate::menu::take_new() {
+            self.menus.show(&menus, self.shell.has_shortcuts);
+        }
+    }
     fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
+        self.menus.show(&MenuBar::usual(), self.shell.has_shortcuts);
         life::start(self, event_loop);
     }
     fn message(&mut self, event_loop: &ActiveEventLoop, message: Message) {
@@ -559,8 +618,13 @@ impl State {
         {
             self.shell.contents.get(shown.content).set_time(time());
         }
+        self.serve_menus();
         self.fulfill();
         life::serve(self, event_loop);
+        if quit::is_waiting() && !self.shell.life.is_over && !app::has_requests() {
+            // A view refused.
+            quit::answer(self.mtm, false);
+        }
         let mut result = self.turn();
         // A binding or a mounted view can ask for something too, and the answer can change values.
         if result.is_ok() && (self.fulfill() | life::serve(self, event_loop)) {
@@ -573,6 +637,7 @@ impl State {
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));
+        self.serve_menus();
         life::wake_again(&self.shell);
         self.shell.report(Report::Sleep);
     }

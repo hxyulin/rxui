@@ -228,7 +228,7 @@ impl Contents {
     }
 }
 /// Wakes the UI thread from any thread.
-fn waker(proxy: EventLoopProxy<Message>) -> impl Fn() + Send + Sync + 'static {
+fn waker(proxy: EventLoopProxy<Message>) -> impl Fn() + Clone + Send + Sync + 'static {
     move || {
         proxy.send_event(Message::Wake).ok();
     }
@@ -309,6 +309,7 @@ impl Host {
         state.take_presented();
         // They hold connections of the system.
         video::forget_maker();
+        system::forget();
         clipboard::use_own();
         match state.shell.failure {
             Some(error) => Err(error),

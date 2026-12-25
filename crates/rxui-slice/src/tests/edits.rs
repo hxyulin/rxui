@@ -113,8 +113,9 @@ fn copied_text_goes_to_the_clipboard() {
         fn read(&mut self) -> Option<String> {
             Some(self.0.borrow().clone())
         }
-        fn write(&mut self, text: &str) {
+        fn write(&mut self, text: &str) -> bool {
             text.clone_into(&mut self.0.borrow_mut());
+            true
         }
     }
     let (mut t, value) = field("abcdef");

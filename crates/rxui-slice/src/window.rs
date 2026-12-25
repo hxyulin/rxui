@@ -1,5 +1,6 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
+    windows::WindowId,
     canvas::Canvas,
     each::{Each, Part, PartBind, Pulled, Record, Template},
     edit::{Input, Press},
@@ -124,6 +125,10 @@ impl Window {
     pub fn new<V: View>(view: &Entity<V>, size: [f32; 2], scale_factor: f32) -> Self {
         let store = &mut Store::default();
         Self::with_store(Self::parts(), build(view), size, scale_factor, store)
+    }
+    /// Names it in [`crate::Windows`].
+    pub(crate) fn name(&self) -> WindowId {
+        WindowId(self.native.id)
     }
     /// The number of a new queue, and what the window shares with its handles.
     pub(crate) fn parts() -> (u16, Rc<Shared>, Rc<Place>) {

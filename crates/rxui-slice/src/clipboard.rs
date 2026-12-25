@@ -24,8 +24,9 @@ pub(crate) fn use_own() {
 pub(crate) fn read() -> Option<String> {
     CLIPBOARD.with_borrow_mut(|board| board.read())
 }
-pub(crate) fn write(text: &str) {
-    CLIPBOARD.with_borrow_mut(|board| board.write(text));
+/// Returns whether the clipboard accepted the text.
+pub(crate) fn write(text: &str) -> bool {
+    CLIPBOARD.with_borrow_mut(|board| board.write(text))
 }
 /// Reads now, or in a browser as soon as it permits that.
 fn read_then(run: impl FnOnce(Option<String>) + 'static) {
@@ -36,9 +37,12 @@ fn read_then(run: impl FnOnce(Option<String>) + 'static) {
 }
 
 impl<V: 'static> Cx<'_, V> {
-    /// Copies a text. In a browser, this only works in a listener for a click or a key.
-    pub fn write_clipboard(&mut self, text: &str) {
-        write(text);
+    /// Copies a text. Returns whether the clipboard accepted it.
+    ///
+    /// In a browser, this only works in a listener for a click or a key. There, `true` means that
+    /// the browser got the text. If it refuses the text later, RXUI logs that.
+    pub fn write_clipboard(&mut self, text: &str) -> bool {
+        write(text)
     }
     /// Gives the text of the clipboard to `f` after the current listener, or `None` if there is no
     /// text.

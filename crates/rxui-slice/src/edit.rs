@@ -28,8 +28,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 pub trait Clipboard {
     /// The text that was copied last.
     fn read(&mut self) -> Option<String>;
-    /// Copies a text.
-    fn write(&mut self, text: &str);
+    /// Copies a text. Returns whether the system accepted it.
+    fn write(&mut self, text: &str) -> bool;
 }
 /// A clipboard inside the process, until something sets another one.
 #[derive(Default)]
@@ -38,8 +38,9 @@ impl Clipboard for OwnClipboard {
     fn read(&mut self) -> Option<String> {
         Some(self.0.clone())
     }
-    fn write(&mut self, text: &str) {
+    fn write(&mut self, text: &str) -> bool {
         text.clone_into(&mut self.0);
+        true
     }
 }
 

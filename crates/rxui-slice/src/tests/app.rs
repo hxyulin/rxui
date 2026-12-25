@@ -1,5 +1,6 @@
 //! Windows that open and close while an application runs, and quitting.
 use crate::{
+    Clipboard, Windows, clipboard,
     Cx, Entity, Key, KeyEvent, Movable, TestUi, Ui, Value, View, WindowEvent, WindowHandle,
     WindowOptions,
 };
@@ -11,6 +12,9 @@ type Log = Rc<RefCell<Vec<String>>>;
 struct Page {
     name: &'static str,
     is_changed: Value<bool>,
+    /// The user does not want the changes any more. They stay until the window ends, because
+    /// another window can refuse to quit. An edit would clear this.
+    is_given_up: Value<bool>,
     /// Set by a request that it refused.
     is_asked: Value<Option<bool>>,
     log: Log,
@@ -20,6 +24,7 @@ impl Page {
         Self {
             name,
             is_changed: Value::new(false),
+            is_given_up: Value::new(false),
             is_asked: Value::new(None),
             log: log.clone(),
         }
@@ -28,10 +33,10 @@ impl Page {
         self.log.borrow_mut().push(format!("{} {what}", self.name));
     }
     fn discard(&mut self, cx: &mut Cx<'_, Self>) {
-        self.is_changed.set(false);
+        self.is_given_up.set(true);
         match self.is_asked.update(Option::take) {
             Some(true) => cx.request_quit(),
-            _ => cx.window().unwrap().close(),
+            _ => cx.window().unwrap().request_close(),
         }
     }
 }
@@ -42,7 +47,7 @@ impl View for Page {
             .on_window(|this, event, cx| {
                 if let WindowEvent::CloseRequest { is_quit } = event {
                     this.note(if *is_quit { "quit?" } else { "close?" });
-                    if this.is_changed.get() {
+                    if this.is_changed.get() && !this.is_given_up.get() {
                         cx.prevent_default();
                         this.is_asked.set(Some(*is_quit));
                     }
@@ -98,7 +103,7 @@ fn a_view_refuses_to_close_and_closes_after_a_question() {
     t.key(Key::Char('w').with_command());
     assert_eq!(take(&log), "first close?");
     t.click("Discard");
-    assert_eq!(take(&log), "first ended");
+    assert_eq!(take(&log), "first close?, first ended");
     assert!(t.has_quit());
 }
 #[test]
@@ -122,6 +127,8 @@ fn quitting_asks_one_window_after_the_other_and_closes_all_or_none() {
     t.click("Discard");
     assert_eq!(take(&log), "second quit?, first quit?");
     assert_eq!(t.windows(), [first, second]);
+    let changed = "Changed: true";
+    assert_eq!(t.wishes().title, changed);
     t.select(first);
     assert!(t.wishes().focus);
     t.click("Discard");
@@ -276,11 +283,62 @@ fn a_request_that_causes_itself_ends() {
     assert!(!t.has_quit());
 }
 #[test]
+fn a_view_learns_that_the_clipboard_refused_a_text() {
+    struct Locked;
+    impl Clipboard for Locked {
+        fn read(&mut self) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _: &str) -> bool {
+            false
+        }
+    }
+    let view = Entity::new(());
+    clipboard::set_clipboard(Locked);
+    assert!(!view.update(|(), cx| cx.write_clipboard("text")));
+    clipboard::use_own();
+    assert!(view.update(|(), cx| cx.write_clipboard("text")));
+}
+#[test]
+fn a_closed_window_never_means_a_later_one() {
+    let mut windows = Windows::new();
+    let log = Log::default();
+    let page = |name| Entity::new(Page::new(name, &log));
+    let a = windows.open(&page("a"), [100.; 2], 1.);
+    let handle = windows.get(a).unwrap().handle();
+    let number = windows.get(a).unwrap().id;
+    windows.close(a);
+    let b = windows.open(&page("b"), [100.; 2], 1.);
+    // The queue is the same, which is why the number of it is no name.
+    assert_eq!(windows.get(b).unwrap().id, number);
+    assert_ne!(a, b);
+    assert!(windows.get(a).is_none() && !handle.is_open());
+    windows.close(a);
+    assert_eq!(take(&log), "a ended");
+    assert!(windows.ids().eq([b]));
+    // Late calls through the handle and an old request do nothing either.
+    let mut t = TestUi::new(Page::new("first", &log), [300., 200.]);
+    let old = t.window().handle();
+    t.click("New");
+    old.close();
+    t.settle();
+    assert_eq!(take(&log), "first ended");
+    let second = t.windows()[0];
+    t.select(second);
+    t.click("New");
+    old.close();
+    old.request_close();
+    old.focus();
+    t.settle();
+    assert_eq!((take(&log), t.windows().len()), (String::new(), 2));
+}
+#[test]
 fn a_view_reads_and_writes_the_clipboard() {
     struct Import(Value<String>);
     impl View for Import {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.button("Copy").on_click(|_, cx| cx.write_clipboard("copied"));
+            ui.button("Copy")
+                .on_click(|_, cx| assert!(cx.write_clipboard("copied")));
             ui.button("Import").on_click(|this, cx| {
                 cx.read_clipboard(|this, text, _| this.0.set(text.unwrap()));
                 assert_eq!(this.0.get(), "", "the text comes after the listener");

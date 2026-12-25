@@ -193,6 +193,9 @@ enum Drawn {
     NoRoom,
 }
 
+/// Ends what the system could still call, which is nothing here.
+pub(super) fn forget() {}
+
 pub(super) struct State {
     pub shell: Shell,
     windows: Vec<Shown>,

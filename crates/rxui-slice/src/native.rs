@@ -92,8 +92,9 @@ pub(crate) struct Known {
 }
 #[derive(Default)]
 pub(crate) struct Shared {
-    /// The number of the window.
-    pub window: u16,
+    /// Names the window. No other window of this thread ever has it, unlike the number of the
+    /// queue, which the next window gets.
+    pub id: u64,
     /// The title changed to this.
     pub new_title: RefCell<Option<String>>,
     wishes: RefCell<Vec<Wish>>,
@@ -124,6 +125,7 @@ impl Place {
     }
 }
 thread_local! {
+    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
     static WINDOWS: RefCell<Vec<(u16, Weak<Shared>)>> = const { RefCell::new(Vec::new()) };
     /// All windows and movables.
     static PLACES: RefCell<Vec<Weak<Place>>> = const { RefCell::new(Vec::new()) };
@@ -131,7 +133,7 @@ thread_local! {
 /// Makes what a window shares with its handles.
 pub(crate) fn enter(window: u16) -> (Rc<Shared>, Rc<Place>) {
     let shared = Rc::new(Shared {
-        window,
+        id: NEXT_ID.replace(NEXT_ID.get() + 1),
         ..Shared::default()
     });
     WINDOWS.with_borrow_mut(|all| {

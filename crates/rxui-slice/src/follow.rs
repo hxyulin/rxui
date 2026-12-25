@@ -481,6 +481,11 @@ pub(crate) fn is_queued(window: u16) -> bool {
 pub(crate) fn has_reactions() -> bool {
     has_changes(REACTIONS)
 }
+/// Whether handlers of changes, or derived values that they can follow, wait for [`crate::react`].
+#[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
+pub(crate) fn has_unseen() -> bool {
+    has_changes(DERIVED) || has_reactions() || has_later()
+}
 fn has_later() -> bool {
     LATER.with_borrow(|l| !l.is_empty())
 }

@@ -63,6 +63,14 @@ impl fmt::Debug for MenuItem {
     }
 }
 impl MenuItem {
+    /// Runs the item without a window.
+    #[cfg(all(target_os = "macos", feature = "window"))]
+    pub(crate) fn run(&self) {
+        if let Some(run) = self.run.as_ref().filter(|_| self.is_enabled) {
+            run.call(());
+            run_deferred();
+        }
+    }
     /// An item with this text. It does nothing without [`Self::on_click`].
     pub fn new(title: impl Into<String>) -> Self {
         Self {

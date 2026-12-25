@@ -15,6 +15,10 @@ pub(super) trait Screens {
     fn place(&self, content: ContentId) -> Option<usize>;
     fn close(&mut self, at: usize);
     fn native(&self, at: usize) -> &winit::window::Window;
+    /// The application has quit.
+    fn end(&mut self, event_loop: &ActiveEventLoop) {
+        event_loop.exit();
+    }
 }
 struct Desk<'a, S> {
     screens: &'a mut S,
@@ -77,10 +81,11 @@ pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) ->
         event_loop,
         is_first: life.opened == 0,
     });
-    if life.is_over {
-        event_loop.exit();
-    }
+    let is_over = life.is_over;
     screens.shell().life = life;
+    if is_over {
+        screens.end(event_loop);
+    }
     any
 }
 /// Wakes the thread again if something is left to serve.
