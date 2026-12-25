@@ -1,6 +1,6 @@
 # RXUI 0.3 tools
 
-Part of the [0.3 design](design-0.3.md). Status: agreed.
+Part of the [0.3 design](design-0.3.md). Status: agreed, not built. The counts of a frame are in the core.
 
 0.2 has hot reload (`rxui dev`), an inspector in the window, and a command and MCP server for
 scripts and agents. They stay. Building views once changes what they have to show: a screen that
@@ -20,7 +20,7 @@ records causes from the start, instead of tools finding them later.
   scroll offsets, text selection and `ui.keep` stay. Values are in the entity and stay too.
 - It is a transaction. New followers, listeners and templates are collected first, then replace
   the old ones together. If `build` panics, the old set stays.
-- Listeners and `map` functions come from the new code, because the view was built again. In 0.2,
+- Listeners and computed properties come from the new code, because the view was built again. In 0.2,
   some kept the old code.
 - A template edit is checked first. If it uses a binding that the program does not have, the
   compiler runs. Elements and bindings are matched by their IDs, not by their order.

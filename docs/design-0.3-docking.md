@@ -1,6 +1,7 @@
 # RXUI 0.3 docking
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`. The dock is an example and no
+ready-made control yet.
 
 A panel of a dock is live: it has a focus, a caret, scroll offsets and tasks. In 0.2, a panel that
 moves to another group or window is built again and loses them. In 0.3 a view is built once, so a
@@ -37,7 +38,7 @@ a new index.
 - `ui.keep`, scroll offsets and carets could be matched by key and place.
 - Tasks and subscriptions end and start again, unless the application moves them.
 - What is in a list, a popup or a control needs a key at every level.
-- An input method, a running transition and a pressed button are lost or need code of their own.
+- An input method, a running animation and a pressed button are lost or need code of their own.
 - Building 400 labels costs more than moving them.
 
 This is 0.2 with more to hand over. It is rejected.
@@ -94,6 +95,10 @@ laid out inside. Its text is written into the scene again.
 - Its tasks and subscriptions go on, because it still exists.
 - `keep_hidden: false` ends a panel when another tab is selected, and builds it again later. This is
   a choice of the dock and not of the core.
+
+**Dragging tabs.** A tab is dragged by its header, to another place, group or window. The payload is the name of the
+panel, see [dragging with data](design-0.3-interaction.md#dragging-with-data). An application can also open a
+window while it runs and show the panel there.
 
 **Splitters.** The position of a split is a binding for the width of its first side. A step runs no
 part. It lays out what changed its size.
@@ -159,7 +164,7 @@ shown, without running its function.
 
 **Stored layouts.** `Layout` is plain data with the names of panels. `Dock::set_layout` leaves out
 names that do not exist, ends splits with an empty side, and removes the panels from other areas.
-The prototype has no file format.
+
 
 **Other uses.** A full-screen button shows the same movable in another place. A row of an `each`
 can contain a movable, and then the content survives a move to another list. Reordering inside of
@@ -196,7 +201,7 @@ ranges and movables.
 
 ## What the core has to know
 
-- **The storage of elements belongs to the engine and not to a window.** In the prototype,
+- **The storage of elements belongs to the engine and not to a window.** Here,
   `Windows::get` lends it to one window at a time. The window that had it last keeps it until another
   one needs it. The real core should have it in one place from the start.
 - The roots of a window are `tree.root` and `tree.layer`. They are not the elements 0 and 1.
@@ -214,14 +219,10 @@ ranges and movables.
 
 ## Limits
 
-- A host opens its windows before it runs. Windows for a panel that is torn off have to be open then.
 - The input method starts anew after a move, so the user writes an unfinished word again.
 - A panel that is hidden while it has the focus hears `on_focus(false)` only when something else
   gets the focus.
-- Moving to a window of another `Windows` starts the content anew.
-- Hot reload skips hidden movables.
+- A panel moves only between the windows of one `Windows`. An application has one, but each `Embedded` and each
+  canvas in a browser has its own. There the content starts anew.
 - A handle that is kept inside of its own view keeps the content alive for ever.
-- The slice has no transitions, tasks or subscriptions of its own. The tests use a changing opacity,
-  a thread that writes between `on_mount` and `on_unmount`, and followers of values and lists.
-- Undo in inputs is minimal: no redo, and each typed character is a step.
-- The dock cannot drag a tab by its header.
+- An application has to store the layout itself. The dock has no file format.

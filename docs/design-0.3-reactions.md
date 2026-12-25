@@ -18,22 +18,22 @@ let link = page.update(|this, cx| {
 std::thread::spawn(move || link.send(Message::Lost));
 ```
 
-`Entity::build` does the same in one step, if a field needs something that belongs to the entity:
+`Entity::new_with` does the same in one step, if a field needs something that belongs to the entity:
 
 ```rust,ignore
-let page = Entity::build(|cx| {
+let page = Entity::new_with(|cx| {
     let connected = Value::new(false);
     cx.on_change(&connected, |this: &mut Page, connected, _cx| this.show(connected));
     Page { connected, link: cx.sender(Page::receive) }
 });
 ```
 
-`cx.handler(|this, event, cx| ...)` makes a listener for another view, such as a dialog that a listener
-opens. `ui.handler` makes one for a control. Neither keeps its view, so the view can hold the dialog or the control.
+`cx.listener(|this, event, cx| ...)` makes a listener for another view, such as a dialog that a listener
+opens. `ui.listener` makes one for a control. Neither keeps its view, so the view can hold the dialog or the control.
 
 ## What ends when
 
-**What an entity adds belongs to it.** A handler of `cx.on_change`, a sender and a timer end with their entity.
+**What an entity adds belongs to it.** A reaction from `cx.on_change`, a sender and a timer end with their entity.
 Nothing that calls back keeps the entity. To end something earlier:
 
 | Call | Returns | Ends earlier |
@@ -42,15 +42,15 @@ Nothing that calls back keeps the entity. To end something earlier:
 | `cx.sender(..)` | `Sender` | With its last clone, or `close()` |
 | `cx.after(..)` | `Task`. Dropping it ends the timer | `detach()` leaves it to the entity |
 
-Most handlers are added once in the constructor, so `cx.on_change(..);` is complete. A handler keeps its source. So an
+Most reactions are added once in the constructor, so `cx.on_change(..);` is complete. A reaction keeps its source. So an
 entity that watches documents which close before it keeps a task with each: `open: Vec<(Document, Task)>`.
-Removing the entry ends the handler.
+Removing the entry ends the reaction.
 
-Rejected: a guard from `on_change` that ends the handler when it is dropped. All ten uses in the tests and the two
-in the ported screens would need `.detach()`, and forgetting it would end the handler at once. A timer is
+Rejected: a guard from `on_change` that ends the reaction when it is dropped. All ten uses in the tests and the two
+in the ported screens would need `.detach()`, and forgetting it would end the reaction at once. A timer is
 different. It is often replaced by a new one, and then the old one must not run.
 
-Rejected: a handler that does not keep its source. `cx.on_change(&value.derive(f), ..)` has the only handle to its
+Rejected: a reaction that does not keep its source. `cx.on_change(&value.derive(f), ..)` has the only handle to its
 derived value.
 
 ## Messages from other threads
@@ -71,7 +71,7 @@ runs the function on the UI thread, before the bindings of a frame. A message wa
 | Question | Choice |
 | --- | --- |
 | Messages come faster than frames | A frame handles messages for at most 2 ms, and at least one. The rest waits for the next frame, and input comes between both |
-| Memory | Each sender holds at most 65,536 messages. Then `send` returns the message in `SendError::Full`, and RXUI logs a warning once per flood. `cx.sender_with_limit` sets another number |
+| Memory | Each sender holds at most 65,536 messages. Then `send` returns the message in `SendError::Full`, and RXUI logs a warning once per flood. |
 | One flood delays other senders | Each sender has its own queue, and they take turns. So the loss of a link does not wait behind samples if it has a sender of its own |
 | The window is hidden and draws no frames | If no frame takes the messages for 50 ms, the host handles them without a frame |
 
@@ -90,19 +90,19 @@ Rejected:
 `cx.on_change(&source, |this, new, cx| ...)` runs a function when a value changed. The source can be a
 `Value`, a derived value, a list or a selection.
 
-- **It lives in the entity,** not in a view. A handler in `build` would run once for each place where
+- **It lives in the entity,** not in a view. A reaction in `build` would run once for each place where
   the view is shown, and never while it is not shown. The reset after a lost link has to work in both
   cases. So there is no `ui.on_change`.
 - **It does not run for the first value.** The code that adds it has this value, and can call the same
   function.
-- **Several changes before a frame count as one.** The handler gets the newest value. It also runs if
+- **Several changes before a frame count as one.** The reaction gets the newest value. It also runs if
   the value is back at its start by then. If each change matters, use a sender.
 - **It runs before the bindings** of the frame, after messages and derived values. What it sets shows in
   the same frame.
 - **It gets its own copy of the value,** so it can set the same value, for example to limit it. If the
   copy is expensive, derive the part that matters and react to that.
-- **Loops.** A handler runs at most 100 times in one frame. Then RXUI drops this run, and logs an error
-  with the place of the handler in debug builds. Other handlers go on. The next change starts it again.
+- **Loops.** A reaction runs at most 100 times in one frame. Then RXUI drops this run, and logs an error
+  with the place of the reaction in debug builds. Other reactions go on. The next change starts it again.
 
 ### A hidden panel
 
@@ -111,7 +111,7 @@ A panel can be hidden while its view stays built. Two rules hold for it:
 - **What belongs to the view waits** until the panel is shown again: bindings, parts, conditions of
   `when`, and the content of `switch`, `popup` and `dialog`.
 - **What belongs to the entity never waits:** `cx.sender`, `cx.on_change` and derived values that a
-  handler follows.
+  reaction follows.
 
 So a lost link resets the state also if the panel with the link is hidden. A `ui.on_change` would
 have to wait, because it would belong to the view. This is one more reason why it does not exist.
@@ -133,15 +133,13 @@ There are three ways, each for one purpose:
 - `ui.when(|this| ..., |this, ui| ...)` takes a function like in rows, and no longer a value. The
   content runs again only if the result differs. The condition runs before the content, so content for
   a value that is gone does not run.
-- `value.map(f)` and the type `Map` go away. A `Map` was a closure for one element, which `bind_`
-  does without a clone.
 - The sources of `(&a, &b).derive(f)` can also be lists, derived values and selections, up to four.
 - `switch`, `popup`, `dialog` and `cx.on_change` take a reference to a source, like `each` and `list`.
   A computed one is `&value.derive(f)`. They need no `bind_` form, because they have to know the value
   itself: its variant, its key or how to close it.
 - `derive(f)` stays for sources that are not a fixed number, such as all rows of a list.
-- `value.modify(f)` changes a value in place and compares it with a copy of the old one. `update` always
-  counts as a change and needs no copy.
+- `value.update(f)` changes a value in place and always counts as a change. `set` compares, and does nothing
+  for an equal value.
 
 Rejected: one method that takes a value or a closure. Rust then cannot infer the type of `this`.
 
@@ -156,8 +154,7 @@ number from the start would add 4 bytes for each binding and row.
 
 ## Panics
 
-- A derived value that panics keeps its last result, and an error is logged. This has to be so because
-  `map` is gone: a panic in it only affected one binding.
+- A derived value that panics keeps its last result, and an error is logged. Its followers go on with it.
 - A panic in a function of a sender or of `on_change` goes on like one in a listener. The other messages
   are not lost.
 
@@ -200,7 +197,7 @@ views that never call `notify`.
 - Something would show another result than it does, because `cx.notify()` is missing. This is also found after an
   update outside of a listener.
 - `build` read something that changed, or a function of a row captured it.
-- Handlers of `on_change` run each other in a circle. The message has the places of all of them.
+- Functions of `on_change` run each other in a circle. The message has the places of all of them.
 
 If an entity changes a plain field without `cx.notify()` and then reads the derived value, nobody
 notices the old result.
@@ -229,12 +226,8 @@ Opening costs more because the row with its 160 boxes is recorded before there i
 
 ## Limits
 
-- `Instant` measures the time for messages. It does not exist on `wasm32-unknown-unknown`, so the web
-  host needs another clock before it uses senders.
 - `cx.blur()` needs a window. In a message or a timer it does nothing, and a warning is logged.
-- A handler of a control made with `ui.control` ends when the part around the control runs again.
-- `ui.control` does not give its value to its closure. To read it there without a clone, the content has
-  to be in a `ui.part`. `ui.control(value, |this, ui| ...)` would be better.
+- A reaction of a control made with `ui.control` ends when the part around the control runs again.
 - A hidden window handles messages after 50 ms. This was tested without real windows.
 
 ### Changes of dependencies

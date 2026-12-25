@@ -1,6 +1,6 @@
 # RXUI 0.3 templates and the `ui!` macro
 
-Part of the [0.3 design](design-0.3.md). Status: agreed.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`, without the macro.
 
 A template is the part of a row that is the same each time: kinds, parents, styles, fixed text,
 listeners and the functions that compute what differs. RXUI records it once for each list. A row
@@ -38,7 +38,7 @@ For free Rust code, `ui.part(|this, row, ui| ...)` works in a row too.
 
 A `Value` or a derived value with a vector is no list, because it does not know which item is which.
 `ui.each_by(&self.events, |event| event.id, |ui| ...)` takes a key for each item. A row stays as long as
-the vector has an item with its key. `derive_rows(&self.events, key)` gives the same as a list, for
+the vector has an item with its key. `self.events.derive_list_by(key)` gives the same as a list, for
 `ui.list` and others. Each change compares all items, so a `ListValue` suits long lists better.
 
 ## What is stored

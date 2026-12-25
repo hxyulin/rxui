@@ -1,25 +1,31 @@
 # RXUI 0.3 design
 
-Status: agreed. The slice, the first step below, is complete in `crates/rxui-slice`. The decision to
-replace the core is open.
+Status: agreed and tried. All parts of the core work in `crates/rxui-slice`. The ready-made controls, the tools and the
+move of `rxui` to this core are open.
 
 These parts have a page of their own. "Built" means that it works in the slice and has tests.
 
 | Page | Content | State |
 | --- | --- | --- |
+| [The API](design-0.3-api.md) | All names, with a complete program. Start here | Built |
+| [API decisions](design-0.3-api-changes.md) | Why the names are as they are | |
+| [Reactions](design-0.3-reactions.md) | Messages from threads, `on_change`, `bind_*`, `derive`, `cx.notify()` | Built |
 | [Templates](design-0.3-templates.md) | Storage of rows and the `ui!` macro | Built, without the macro |
-| [Reactions](design-0.3-reactions.md) | Messages from threads, `on_change`, `bind_*`, `derive` | Built |
+| [Interaction](design-0.3-interaction.md) | Scrolling, long lists, tooltips, dragging, undo, tasks, commands, animation | Built |
 | [Dialogs](design-0.3-dialogs.md) | Dialogs, order of keys, variants of rows, `TestUi` | Built |
+| [Style](design-0.3-style.md) | Theme, density, icons, fonts, rich text, shadows | Built |
+| [Application](design-0.3-app.md) | Start, windows, menus, files, embedding | Built for macOS and Linux |
+| [Controls](design-0.3-controls.md) | How a control is written, and the ready-made ones | The way is built, with three controls as examples |
+| [Accessibility](design-0.3-accessibility.md) | Roles, names and actions for screen readers | Built for macOS and Linux |
 | [Canvas](design-0.3-canvas.md) | Own drawing and charts | Built |
 | [Video](design-0.3-video.md) | Pictures of hardware decoders without a copy | Built |
 | [Host input](design-0.3-host-input.md) | Pointer lock, raw keys, fullscreen | Built |
 | [Docking](design-0.3-docking.md) | Live panels that move between windows | Built, on macOS not tried in a visible window |
-| [Web](design-0.3-web.md) | Browsers | Built |
-| [Controls](design-0.3-controls.md) and [interaction](design-0.3-interaction.md) | Ready-made controls, focus, tasks | Three controls tried |
-| [Application](design-0.3-app.md) | Start, windows, menus, embedding | Designed |
-| [Style](design-0.3-style.md) | Theme, density, icons, rich text | Designed |
-| [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Designed |
+| [Backends](design-0.3-backends.md) | CPU, Metal and wgpu, and windows on macOS and Linux | Built |
+| [Web](design-0.3-web.md) | Browsers | Built, without accessibility |
+| [Migration](design-0.3-migration.md) | Moving an application from 0.2 | Proposal |
 | [Tools](design-0.3-tools.md) | Hot reload, inspecting, profiling | Designed |
+| [Other languages](design-0.3-bindings.md) | C++ and Python | Tried |
 
 RXUI 0.3 replaces the parts below the view API: change tracking, layout, text layout, painting
 and the GPU layer. It also changes the API: values that elements follow, an own type for each
@@ -44,39 +50,44 @@ Metal alone needs about 0.27 for a frame.
 
 The targets for changes are for the whole frame.
 
-The complete slice measured these frames without a window, from the changed value to the end of the
-work, with the example `whole_frame`:
+The slice needs this for a frame without a window, from the changed value to the end of the work:
 
 | Test | Target | CPU | Metal | wgpu |
 | --- | ---: | ---: | ---: | ---: |
-| One of 400 labels changes | 0.5 | 0.06 | 0.32 | 0.80 |
-| One of 25,600 labels changes | 0.6 | 0.47 | 0.32 | 0.80 |
-| All 400 labels change | 3 | 6.48 | 2.09 | 2.62 |
-| One of 400 labels changes its size | 0.6 | 0.23 | 0.37 | 0.86 |
+| One of 400 labels changes | 0.5 | 0.06 | 0.31 | 0.64 |
+| One of 25,600 labels changes | 0.6 | 0.39 | 0.31 | 0.64 |
+| All 400 labels change | 3 | 5.43 | 2.04 | 2.36 |
+| One of 400 labels changes its size | 0.6 | 0.20 | 0.37 | 0.69 |
 | A video frame below a HUD that did not change, without the upload | 0.6 | 0.03 | 0.32 | 0.49 |
 
-Metal meets all targets. The CPU does not when all labels change. wgpu itself needs more than the
-targets for one label on macOS.
+Metal meets all targets. The CPU does not when all labels change. wgpu itself needs more than the targets for one
+label on macOS. On Linux it meets them, see [backends](design-0.3-backends.md).
 
-A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. The process needs about
-150 MB less with Metal than with wgpu. One of 25,600 labels that changes its size costs 0.37.
-Its row keeps its size, so the column does not add up all rows again.
+| Other tests | CPU | Metal | wgpu |
+| --- | ---: | ---: | ---: |
+| One of 25,600 labels changes its size | 0.20 | 0.37 | 0.69 |
+| One key in a text input | 0.08 | 0.33 | 0.65 |
+| One arrow key in an open combobox | 0.14 | 0.33 | 0.66 |
+| One key in the filter of 10,000 rows | 2.97 | 2.25 | 2.56 |
+| Insert or remove a row in an `each` with 10,000 rows | 3.90 | 4.17 | 4.34 |
+| A list scrolls by 8 pixels | 3.29 | 0.33 | 0.65 |
+| One number in the dashboard | 0.07 | 0.32 | 0.64 |
+| Creating the dashboard again | 3.23 | 3.38 | 3.74 |
 
-Controls and a dashboard, measured the same way:
+The core alone, with a stand-in for text and without a backend, in thousands of instructions:
 
-| Test | Metal | wgpu |
+| | 400 labels | 25,600 labels |
 | --- | ---: | ---: |
-| One key in a text input | 0.32 | 0.81 |
-| One arrow key in an open combobox | 0.33 | 0.85 |
-| One key in the filter of 10,000 rows | 2.33 | 3.08 |
-| Insert or remove a row in an `each` with 10,000 rows | 5.53 | 5.70 |
-| One number in the dashboard | 0.31 | 0.80 |
-| Creating the dashboard again | 3.11 | 3.69 |
+| Create | 1,682 | 86,869 |
+| One label changes | 9.9 | 10.6 |
+| One label changes its size | 25.5 | 25.6 |
+| All labels change | 696 | 55,880 |
+| All labels change their size | 1,150 | 49,265 |
 
-The dashboard takes one GPU draw when it is drawn completely.
-
-On Linux, wgpu meets the same targets, see [Backends](#backends). Frames in windows there are in
-[Windows on Linux](#windows-on-linux). Images and Windows are not measured yet.
+A row needs 454 bytes of heap with 25,600 rows, and 466 with 6,400. Creating 6,400 rows costs 27 million.
+The dashboard takes one GPU draw when it is drawn completely. The examples `whole_frame`, `core_cost` and
+`control_cost` print these numbers, and [Measuring](#measuring) says how to compare them. Times and memory of
+whole windows are in [frames in 0.3](performance/frames-0.3.md).
 
 Other goals:
 
@@ -102,7 +113,7 @@ visits nothing else. There is a queue for each kind of work:
 
 Some work still grows with the window. At 10,000 rows of `ui.each`, finding the element under the
 pointer costs 0.8 million instructions after each change, because it asks all siblings. Inserting a
-row costs 6.8 million, because all rows after it get a new place. `ui.list` has neither problem, because
+row costs 3.9 million, because all rows after it get a new place. `ui.list` has neither problem, because
 it only has rows near the view. On the CPU, a change among 25,600 visible labels costs 0.4 million.
 
 A clean window costs a few checks of empty queues. Debug builds can compare the result with a
@@ -110,7 +121,7 @@ full pass, as `cx.memo` does today.
 
 ## API
 
-Everything in this chapter is built in the slice. Names can still change.
+This chapter explains the model. [The page about the API](design-0.3-api.md) has all names and rules.
 
 ### Views are built once
 
@@ -145,43 +156,48 @@ impl View for Panel {
   does nothing. It works for text, colors, opacity, places, sizes and the state of controls.
 - **`bind_*`** computes a property with a function of the view: `bind_opacity(|this| ...)`. Each
   property that can follow a value has one. The function follows what it reads, and the element
-  changes only if the result differs. An application that gets its whole state at once can keep one
+  changes only if the result differs. It also runs after `cx.notify()`. An application that gets its whole state at
+  once can keep one
   `Value<Snapshot>` and compute each property from it. All these functions then run for each
   snapshot, which suits hundreds of properties, not tens of thousands.
 - **`each`** follows a `ListValue`, which records inserted, removed, moved and changed rows. Its
   closure runs once and records a [template](design-0.3-templates.md) of a row.
 - **`when(|this| ..., |this, ui| ...)`** adds and removes elements for a condition.
 - **`switch(&value, |this, item, ui| ...)`** does it for an `Option` or an enum, and gives the content
-  to the closure. Another value makes new elements. `switch_by` takes a key, and keeps the elements,
-  the focus and the caret while the key is the same.
+  to the closure. Another value makes new elements. The values themselves are
+  compared, and not their hashes. `switch_by` takes a key, and keeps the elements, the focus and the caret while the
+  key is the same.
 - **`part`** runs a closure again and writes only what differs. Each call finds the element at its
   place, by kind and key. Plain fields, `if`, `for` and recursion work in it. Docking uses a part
   with keys, because its layout is a tree.
 - **`value.derive(f)`** and `(&a, &b).derive(f)` compute a value from others, and followers of the result run only if it differs.
-  **`derive_list`** does so for rows with keys, for filtered, sorted and ranked lists.
+  **`list.derive_list(f)`** does so for rows with keys, for filtered, sorted and ranked lists.
 - **`ui.each_by(&value, key, ...)`** makes rows from a `Vec` in a value, and compares all items after
-  each change. `derive_rows` does so for `ui.list`. A long list is better a `ListValue`.
+  each change. `value.derive_list_by(key)` does so for `ui.list`. A long list is better a `ListValue`.
 - **An input that gets a value** also writes it.
 - **`Value::writer`** returns a handle for other threads. It keeps the newest value and wakes the
   window once per frame, however often the thread writes.
 - **`cx.sender(|this, message, cx| ...)`** returns a handle for other threads that keeps each message.
   **`cx.on_change(&value, |this, new, cx| ...)`** runs code after a value changed, and may set values.
 
-`cx.new` creates state and `Drop` cleans it up. `Entity::build(|cx| ...)` creates a view that needs
+`Entity::new` holds state and `Drop` cleans it up. `Entity::new_with(|cx| ...)` creates a view that needs
 `cx.sender` or `cx.on_change` for its fields. `on_mount` and `on_unmount` run when a view
 appears in a window or leaves it. Elements have no public IDs, because one view can be in two
 places. A reference to an element serves for focus, scrolling and reading its place.
 
 ### What runs again
 
-- A `part` follows each `Value`, entity, theme setting and window size that it reads.
-- RXUI cannot see a change of a plain field. The code that changes it calls `cx.notify()`, and then
-  the parts of that view run. A listener that only sets values causes no part to run.
-- Two mistakes are possible: reading a plain field outside a part, and forgetting `cx.notify()`.
-  Debug builds run bindings, parts and `build` again after a change, and warn with file and line if
-  the result differs.
-- A `Value` that only `build` reads would never update. Debug builds name the element, if the screen
-  would differ. `ui.keep("start", || ...)` reads a value once on purpose.
+- Bindings, conditions, parts, rows and canvases follow each `Value`, entity, theme setting and window size that they
+  read.
+- RXUI cannot see a change of a plain field. The code that changes it calls `cx.notify()`. Then everything runs again
+  that gets the view as `this`, and only what differs changes an element.
+- Three mistakes are possible: reading a plain field or a `Value` directly in `build`, which runs once, capturing it in
+  a function, and forgetting `cx.notify()`. Debug builds run bindings, parts and `build` again after a change, and
+  warn with file and line if the result differs.
+- `ui.keep("start", || ...)` reads a value once on purpose.
+
+A derived value that is read while it computes gives its last result. If values set each other in a circle, RXUI stops
+after 100 runs and reports it. [Reactions](design-0.3-reactions.md) has the rules.
 
 ### Controls with state of their own
 
@@ -189,18 +205,18 @@ A combobox has an open state, a query and a highlight that the application does 
 
 - **`ui.keep(key, init)`** gives what the control keeps, usually a `Value` or a reference to an
   element. It belongs to the placement of the view. It stays when the part around the control runs
-  again, and ends with this part. A control gets the key from its caller.
-- **`ui.control(value, |ui| ...)`** makes a scope in which `this` is `value`. This is a plain struct
+  again, and ends with this part. A control in a loop gets a key with `ui.add_keyed`.
+- **`ui.control(value, |this, ui| ...)`** makes a scope in which `this` is `value`. This is a plain struct
   with the arguments and with what the control keeps. It is made again in each run, so it never
-  has old arguments. A control is a function that uses it.
-- **`ui.handler(|this, event, cx| ...)`** makes a listener of the application's view. The control can
+  has old arguments. The page about [controls](design-0.3-controls.md) has the rest.
+- **`ui.listener(|this, event, cx| ...)`** makes a listener of the application's view. The control can
   call it from its own scope, such as `on_choose`.
 - **Content** of the application inside a control, such as the rows of a popup, is a closure that
   runs with the application's view.
 
 ### Editing text
 
-Without `on_change`, an input writes its value. With `on_change`, an edit is a proposal:
+Without `on_propose`, an input writes its value. With it, an edit is a proposal:
 
 1. The input gives the new text to the listener.
 2. Directly after it, the input reads its value again, also if the value is equal to before.
@@ -211,8 +227,9 @@ So a second key in the same frame edits the accepted text.
 
 ### One view in two places
 
-Values and fields are shared. Focus, caret, hover, scroll offset, theme, density, `ui.keep` and
-running transitions belong to each place. Handles for focus, scrolling and position work as in
+Values and fields are shared. Focus, caret, hover, scroll offset, `ui.keep` and running transitions belong to each
+place. Colors belong to the window, and sizes and fonts to the application. Handles for focus, scrolling and position
+work as in
 0.2: a handle means the place that the current event came from, and a task keeps a weak reference
 to one place.
 
@@ -269,18 +286,15 @@ release its scene too, because it can be written again from the elements.
 
 ```rust,ignore
 ui.button("Save").on_click(|this, cx| this.save(cx));
-ui.text_input(&self.port).on_change(|this, e, _cx| this.port.set(digits(&e.value)));
+ui.text_input(&self.port).on_propose(|this, text, _cx| this.port.set(digits(&text)));
 ```
 
-`cx.listener` goes away for these. Today 74 of 187 listeners in the examples ignore the event,
-and the others have to write its type, because Rust cannot infer it through `cx.listener`.
+`cx.listener` is only for listeners that another view gets.
 
 ### A type for each element
 
-`ui.label`, `ui.button` and `ui.text_input` return builders of their own types. Layout, style
-and pointer methods are in shared traits in the prelude. Methods of one element exist only
-there. Today all 175 or so methods are on `Element`, and `label("x").on_change(...)` compiles
-and panics when it runs.
+`ui.label`, `ui.button` and `ui.text_input` return builders of their own types. Layout, style and pointer methods exist
+for all of them, and methods of one element exist only there. So `label("x").on_propose(...)` does not compile.
 
 The builders are thin wrappers over functions that are not generic, so each view adds little code.
 
@@ -289,7 +303,11 @@ The builders are thin wrappers over functions that are not generic, so each view
 Elements are in arrays with an index and a generation instead of a hash map of large nodes.
 What layout and painting read often is in arrays of its own: parent and children, limits, size,
 place, and the range in the scene. Styles, listeners and semantics are apart. Equal styles are
-stored once.
+stored once. The arrays keep their largest size and do not shrink, so a window that had many elements keeps this
+memory for the next ones.
+
+Elements, parts and views can be nested in 256 levels. A deeper one is a panic with a clear message, because layout
+and drawing recurse. Deep data is better a list of rows with an indent.
 
 ## Layout
 
@@ -311,7 +329,7 @@ Each axis of an element has one of these sizes:
 | None (default) | Text and buttons are as large as their content. Containers follow the rule below |
 | `width(n)` | Fixed |
 | `fill_width()` | All the space that is left, shared by weight with siblings that fill |
-| `shrink()` | Like fit, but at most the space that is left; text wraps or is cut |
+| `shrink_width()` | Like fit, but at most the space that is left; text wraps or is cut |
 | `width_fraction(f)` | A part of the limit |
 
 A container without a size of its own takes the size of its parent. Containers are `row`, `column`,
@@ -319,7 +337,7 @@ A container without a size of its own takes the size of its parent. Containers a
 
 - In a column it takes the width, and in a row it takes the height. Along the direction it is as
   large as its content.
-- In a `stack` or a `fit` it takes both.
+- In a `stack` or a `scaled` it takes both.
 - A text input takes the width, but never the height. It has one line.
 - A single container in a window fills the window.
 - A popup is a column that fits its content. Its containers are as wide as the widest of them, so
@@ -345,9 +363,8 @@ take it. So a separator in a menu is as wide as the widest item, and does not ma
 
 ### Containers
 
-`row`, `column`, `stack`, `wrap`, `grid` with fixed, fit and weighted tracks, `scroll`, and
-overlays that are placed next to an anchor. Custom elements take part through the same interface:
-limits in, size out.
+`row`, `column`, `stack`, `block`, `scroll`, `list`, `scaled`, and overlays that are placed next to an anchor. `wrap`
+and `grid` with fixed, fit and weighted tracks are not built yet.
 
 ### What this replaces
 
@@ -357,7 +374,7 @@ The controls, the examples and one large dashboard application use these parts o
 | --- | ---: | --- |
 | `fill_width`, `fill_height` | 786 | The same names, but siblings share the space |
 | `flex_shrink(0.)` | 278 | Not needed, nothing shrinks by itself |
-| `flex_shrink(1.)` | 23 | `shrink()` |
+| `flex_shrink(1.)` | 23 | `shrink_width()` |
 | `flex_grow(1.)`, `flex_basis(0.)` | 60, 33 | `fill_width()` or `fill_height()` |
 | `flex_grow` with another factor | 14 | `fill` with a weight |
 | `width_percent`, `height_percent` | 16 | `width_fraction`, `height_fraction` |
@@ -366,7 +383,7 @@ The controls, the examples and one large dashboard application use these parts o
 | Alignment, `SPACE_BETWEEN`, baselines | about 150 | The same, with our own types |
 | Automatic margins | 15 | `spacer()`, or alignment of the child |
 | `absolute` with insets | 43 | A child of `stack` with an alignment and an offset |
-| `wrap` | 15 | A container |
+| `wrap` | 15 | A container, not built yet |
 
 Nothing in this list needs CSS rules. Not supported: percentages of a parent that fits its
 content, shrinking by factor, reversed directions, and named grid areas.
@@ -381,7 +398,7 @@ Taffy stays only in tests, as a second opinion for layouts that both can express
 
 ## Text
 
-RXUI contains a trimmed copy of the parts of cosmic-text it uses: shaping of lines, font
+The final core contains a trimmed copy of the parts of cosmic-text it uses: shaping of lines, font
 fallback, bidirectional text and line breaking. These are about 4,900 of 11,800 lines. The copy
 keeps the license notices and lists its changes. The editor parts are not included, because
 RXUI has its own.
@@ -399,6 +416,9 @@ The copy allows us to:
 We then maintain line breaking and fallback ourselves. The tests of cosmic-text for these parts
 come with the copy, and its later fixes are worth reading at each release.
 
+The slice still uses cosmic-text itself for text that is not simple, and has the fast path for short text.
+`App::font_file` maps a font file instead of copying it into memory.
+
 ## Scene
 
 The scene is what the GPU draws. It stays between frames.
@@ -406,7 +426,8 @@ The scene is what the GPU draws. It stays between frames.
 - **Instances:** boxes, glyphs, lines and icons use one format and one shader. They are in
   drawing order in one buffer. Each element owns a range with some spare room.
 - **Tables:** scroll offsets, clips, opacity and colors of the theme are entries that instances
-  refer to by number. Scrolling writes one entry.
+  refer to by number. Scrolling writes one entry. The colors of a running animation are not entries, because the CPU
+  would draw the whole window again. The element gets its new color.
 - **Entries for places** form a tree. A change updates only the entries that depend on it, from the
   outside to the inside, and a frame names the ranges that changed. An element knows if something
   inside of it can have an entry, so moving a plain row searches nothing. One changed opacity costs
@@ -415,7 +436,8 @@ The scene is what the GPU draws. It stays between frames.
   image, a blur, a compositing group or a custom element.
 
 The CPU decides what elements are and where they are. The GPU buffers hold how they look. The CPU
-does not keep a second copy of the instances and never reads them back.
+does not keep a second copy of the instances and never reads them back. A scene for Metal belongs to the backend that
+first drew it.
 
 ### Memory
 
@@ -431,58 +453,38 @@ one there.
 ## Live video and overlays
 
 One kind of application shows live video on the whole screen, with a HUD above it, and reads the
-mouse and keyboard with little delay. It needs these things from the core:
+mouse and keyboard with little delay. The core has these things for it:
 
-- **Video element.** `let (stream, writer) = host.video()` makes a stream, and `ui.video(&stream)` draws the brightness and color planes of a decoder
-  directly. Today such an application needs its own wgpu pipeline and an extra pass per frame.
-  Another thread can give the next frame. It changes no element, layout or scene: RXUI uploads
-  the planes and draws the same list again. With the CPU on macOS and Wayland, the window system
-  shows the picture, and a window can show one video. The log says so for a second one.
-- **A layer of the system.** Without the GPU, the video is a surface of its own below the content, on
-  macOS and on Wayland. See [Windows on Linux](#windows-on-linux).
-- **Frames without a copy.** `writer.import(...)` takes the memory of a hardware decoder, and
-  `writer.show(&buffer, keep)` shows it. This works with the CPU, Metal and wgpu on macOS and Linux.
-  A `Refusal` says why a buffer cannot be shown, and then the application uploads the planes. See
-  [video](design-0.3-video.md).
-- **A container that scales.** `ui.fit([1920., 1080.])` scales its content to the window with one
+- **Video element.** `video::stream()` makes a stream and its writer, and `ui.video(&stream)` draws the planes of a
+  decoder. Another thread can give the next frame. It changes no element, layout or scene.
+- **Frames without a copy.** `writer.import(...)` takes the memory of a hardware decoder, and `writer.show(&buffer,
+  keep)`
+  shows it. Both can fail: a `VideoError` says why, and then the application uploads the planes. The page about
+  [video](design-0.3-video.md) has the systems and limits.
+- **A layer of the system.** With the CPU on macOS and Wayland, the video is a surface of its own below the content.
+  See [backends](design-0.3-backends.md).
+- **A container that scales.** `ui.scaled([1920., 1080.])` scales its content to the window with one
   entry in the scene. Text is drawn at its final size, so a new scale also writes the glyphs, but it
-  runs no view and no layout. Today each size and font size is
-  multiplied by hand, and a new window size evaluates and lays out everything.
-- **Short delay.** A new video frame is drawn at once, with all other changes that wait. On macOS,
-  the display link of the view paces the frames, and not `CAMetalDisplayLink`, which plans each frame
-  of a window 41.5 ms ahead. From an input to the screen it takes 28 to 29 ms at 120 Hz, against 47
-  ms with `CAMetalDisplayLink` and 25 to 28 ms in 0.2. A frame starts as late in a refresh as is
-  safe. The layer waits for the display. Without that, a change is visible 5 to 8 ms earlier, but
-  2 to 4% of the changes were never seen in a recording of the screen, and Metal reports wrong
-  times. This can become an option later.
-- **Layers without Metal.** Core Animation can show an `IOSurface` that the CPU filled, in BGRA or
-  as the two planes of a video. In a recording of the screen, planes appear as soon as an image
-  from Metal, after 13 to 17 ms. BGRA is as fast when each refresh has a change. For single changes
-  this is not measured yet, because the test filled its surface slowly.
-- **A UI thread that never waits.** The UI thread reads input, lays out and writes the scene. It
-  starts a frame only when a scene buffer and a window image are free, and otherwise does it at the
-  next signal. So it never blocks for the GPU or the screen. A thread of its own for drawing is not
-  planned, because a frame should take well below 1 ms there. A backend can move to another thread,
-  so this can change. The slice measures the delay of input.
+  runs no view and no layout.
+- **Short delay.** A new video frame is drawn at once, with all other changes that wait. A frame starts as late in a
+  refresh as is safe. On macOS, it takes 28 to 29 ms from an input to the screen at 120 Hz.
+- **A UI thread that never waits.** It starts a frame only when a scene buffer and a window image are free, and
+  otherwise does it at the next signal.
 - **Independence.** If the video stops, the rest works as before, and an idle window draws
   nothing.
 - **Recovery.** After the GPU device is lost, RXUI creates a new one and writes the scene again
   from the elements. 0.2 ends the application.
 - **Offscreen.** The same content, including video, can be rendered without a window for tests.
 
-In a test with a HUD of about 300 elements over a 1080p video, 0.2 needs 2.5 million instructions
-per video frame although the HUD does not change, and 2.5 more to upload the planes. Drawing the
-planes alone needs 0.2. Scaling the HUD adds 5.6.
-
 ## The other parts
 
 ### A frame
 
 1. Values, parts and `build` of new views run, then layout.
-2. Content that depends on a size runs: rows of `ui.list`, `ui.sized(|size, ui| ...)`, and the
-   overflow menu of a toolbar. Only this content is laid out again.
-3. Step 2 repeats at most four times, as in 0.2. Then the last result is drawn, and the next frame
-   goes on. Debug builds report it.
+2. Content that depends on a size runs: rows of `ui.list` and `ui.sized(|size, ui| ...)`. Only this content is laid
+   out again.
+3. Step 2 repeats at most four times. Then the last result is drawn, and the next frame goes on from there. Debug
+   builds report it. A list with measured rows can take more rounds until its rows fill the view.
 4. The scene gets its changes, and the frame is drawn.
 
 ### State and order
@@ -491,48 +493,50 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 - `set` changes the value at once. Bindings run later, once, before the next layout. So a binding
   never sees half of an update, and ten changes in one frame cost one binding.
 - A frame runs messages of threads first, then derived values, then `on_change`, then parts and
-  bindings. A handler of `on_change` may set values. A binding must not, and debug builds report it.
-  If handlers set values in a circle, RXUI stops after 100 runs and reports it.
-- `update` always counts as a change. `modify` compares afterwards.
-- An entity still has weak references, observers and tasks that end with it.
+  bindings. A reaction may set values. A binding must not, and debug builds report it.
+- `update` always counts as a change, because it has no old value to compare with.
+- Reactions, senders and tasks end with their entity. `Reaction::into_task()` and `Sender::close()` end them earlier.
 - A panic in a binding keeps the old property and is reported. A panic in `build` keeps the old
-  elements if there are any.
+  elements if there are any. A list keeps its rows if a function of the application panics while it changes them.
 
 ### Style and theme
 
 - Styles for hover, pressed, focus and disabled are in the template. A change of state writes the
   scene and does not lay out, because these styles cannot change sizes.
 - Colors of the theme are entries of a table on the GPU. A new theme writes that table.
-- Sizes of the theme are names in styles. A new density or font lays out everything once, and runs no
-  code of a view. The [page about style](design-0.3-style.md) has the names. This is not built yet.
-- The line height is a factor of the font size.
+- Sizes of the theme are names in styles. A new density or font lays out everything once, and runs no code of a view.
+- The theme follows the system, unless the application chooses one. The [page about style](design-0.3-style.md) has
+  the names.
 
 ### Animation
 
-- `value.animate_to(x, spring)` and `.transition(...)` stay. Opacity, offset and scale are table
-  entries, so an animation writes one entry per frame and touches no element. Animated sizes lay
-  out, and the inspector marks them.
-- An element that `when` or `each` removes can stay in the scene until its exit animation ends.
+- All movement is a spring. `value.animate_to(x, spring)` moves a number that anything can follow, and
+  `.transition(spring)` moves the opacity, place and colors of an element without a binding.
+- An element that `when`, a part or `each` removes is gone at once. A picture of it stays until its movement ends.
+- Scale is not animated. [Interaction](design-0.3-interaction.md#animation) has the costs and limits.
 
 ### Lists
 
 - `each` creates all rows and suits up to a few hundred.
-- `ui.list(&rows)` creates only rows in and near the view, and reuses the blocks of rows that
-  leave it. Heights are fixed, or measured when a row appears.
-- When a row is measured, the first visible row stays at its place on the screen.
-- A list follows a `ListValue`, a derived list, or a `RowSource`: a number of rows, a key and a row
-  for each index, and a revision that changes with them. This is for rows that are not in memory,
-  such as a log file, and for trees, which show their expanded nodes as rows.
+- `ui.list(&rows, height, ...)` creates only rows in and near the view, and reuses the blocks of rows that leave it. The
+  height is one number, `RowHeight::by` a function of the data, or `RowHeight::measured`.
+- The first visible row stays at its place on the screen when rows above it change.
+- `.selection(&selection)` chooses rows with the pointer and the keys. `ScrollHandle` reads and sets the offset. Scroll
+  bars are above the content and take no room, unless the application wants them always visible. A gesture of the wheel
+  stays in the area where it began.
+- A list follows a `ListValue`, a derived list, or a `LazyList`. The last one is for rows that are not in memory, such
+  as a log file or the open nodes of a tree. Its `RowSource` gives the number of rows, and a key and a row for each
+  index. `update` tells that it changed.
 
 ### Input, focus and text
 
 - Hit testing reads the arrays of places and clips. Listeners are in the template.
-- Capture and bubbling, pointer capture, raw keyboard, focus scopes, commands and keymaps keep
-  their behavior and tests.
+- Capture and bubbling, pointer capture, raw keyboard, focus scopes, and commands keep
+  their behavior. Sequences of keys and files with keymaps are not built.
 - The control with the focus gets a key before the elements around it. So Enter on a button presses
   the button, and not the default button of the dialog.
-- The text editor, IME and undo stay. Their text layout moves to the trimmed copy.
-- `on_raw_key`, `on_motion` and `on_window` give keys by place, relative motion and changes of the
+- The text editor, input methods and undo stay.
+- `on_raw_key`, `on_raw_motion` and `on_window` give keys by place, relative motion and changes of the
   window to elements. `WindowHandle` locks the pointer, hides the cursor and sets fullscreen. It
   belongs to the place of its view, so it follows a panel to another window. Each request for the
   pointer gets one answer, `Lock(..)` or `LockRefused`. They
@@ -540,15 +544,13 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 
 ### Overlays, docking and windows
 
-- Menus, popovers, dialogs, docking and native menus keep their behavior. Their content is a
-  closure that runs when they open.
+- The content of popups and dialogs is a closure that runs when they open.
 - **A popup is next to the element written before it.** It needs no element around both. If it is
-  the first one, the element around it counts. Later, a popup can also be at the pointer, for
-  context menus.
+  the first one, the element around it counts.
 
   ```rust
   ui.button("File").on_click(|this, _| this.open.set(true));
-  ui.popup(&self.open, Place::default(), |this, ui| ...);
+  ui.popup(&self.open, |this, ui| ...).side(Side::Below);
   ```
 - **`ui.dialog(&option, |this, item, ui| ...)`** is open while the value is `Some`. It keeps the focus
   inside, and `on_close_request` can refuse to close.
@@ -565,16 +567,17 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
   On the GPU, a chart can scroll for the price of a sample. The CPU has to draw it again: 0.25 ms
   for four lines with 2,000 samples each, and 0.7 ms for four charts with eight lines of 5,000
   samples, at a scale of 1. Moving the chart in steps is much cheaper.
-- A program can also draw with a GPU pipeline of its own. This needs the `wgpu` feature.
+- A program with a GPU pipeline of its own can draw into an image and show it like a video. An element that draws
+  with such a pipeline is not built.
 
 ### Accessibility
 
-- Roles and names are in the template, changing ones in the block. The tree for assistive
-  technology is made on first use and then updated from its queue.
+- Roles and names are in the template. The tree for assistive technology is made on first use and then updated from
+  its queue. Before that, no function for a name or a state runs.
 
 ### Tests
 
-- `TestUi` stays, with input, `settle` and rendering. It finds elements by text, role or key, and also
+- `TestUi` has input, `settle` and pictures. It finds elements by text, role or key, and also
   gives the counts of a frame. It can open several windows, shows what the application asked the
   system for, and returns the warnings of debug builds.
 
@@ -590,7 +593,8 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 | `rxui` | Controls, docking, inspector and the public API |
 | `rxui-cli`, `draglet` | As today |
 
-Applications depend on `rxui` only. With the split, a change in a control does
+Applications depend on `rxui` only. The modules `render` and `embed` of the slice are what moves out of the root. With
+the split, a change in a control does
 not compile the core and the text parts again, and state and layout are tested without a GPU.
 
 ## Backends
@@ -602,297 +606,20 @@ nothing about elements.
 | --- | --- | --- |
 | macOS 14 or newer | The CPU, or Metal | The CPU needs much less memory. Metal is better for large windows that change completely, and keeps wgpu out of the program |
 | Linux | The CPU, or wgpu | The CPU needs much less memory and starts faster. wgpu is better for large windows that change completely |
-| Browsers | The CPU, or WebGPU, or WebGL2 | The CPU has the smallest download: 755 KB with Brotli, against 811 KB with WebGPU and 1,432 KB with WebGL2 |
-| Windows | wgpu | One implementation without unsafe code. The CPU is not tried there |
+| Browsers | The CPU, or WebGPU, or WebGL2 | The CPU has the smallest download |
+| Windows | wgpu | One implementation without unsafe code. Nothing is tried there |
 
-An application says whether it wants the GPU, once at its start, for example with
-`App::new().rendering(Rendering::Gpu)`:
+`App::rendering` takes `Rendering::Auto`, `Cpu` or `Gpu`. `Auto` is the CPU. `Gpu` is for windows where much changes all
+the time, such as live charts on a sixth of a large window. The choice belongs to the application and not to a window,
+because the driver keeps its memory once for the whole process. Without a usable GPU, RXUI draws with the CPU.
 
-| Choice | Meaning |
-| --- | --- |
-| `Auto` | The default. RXUI takes what suits the platform. The proposal is the CPU on macOS, on Linux and in browsers |
-| `Cpu` | Little memory and a fast start |
-| `Gpu` | For windows where much changes all the time, such as live charts on a sixth of a large window |
+[Backends](design-0.3-backends.md) has the rule for this choice, the measurements, and how windows get their pictures.
 
-A rule for the choice: multiply the physical pixels that change in a frame by the frames per second.
-Below 25 million the CPU is better, and above 100 million the GPU. Between them, the CPU needs less
-memory and the GPU less time. The [measurements](performance/cpu-and-gpu-0.3.md) have the details.
+## Other languages
 
-The choice belongs to the application and not to a window, because the driver keeps its memory once
-for the whole process. It is a wish: without a usable GPU, RXUI draws with the CPU. An application
-with its own GPU drawing in a window needs `Gpu`. `Auto` does not change the backend while the
-application runs. That can come later without a change of the API.
-
-The slice had a trial backend on wgpu-hal. These are frames on Linux in which one of 400 labels
-changes. Instructions count only the program, because the machines do not count the kernel. CPU time
-includes it.
-
-| | Intel, wgpu-hal | Intel, wgpu | NVIDIA, wgpu-hal | NVIDIA, wgpu |
-| --- | ---: | ---: | ---: | ---: |
-| Million instructions | 0.055 | 0.131 | 0.043 | 0.111 |
-| CPU time in µs | 15 | 31 | 9 | 17 |
-
-RXUI 0.2 needs 1.31 and 1.38 million instructions there. wgpu-hal saves at most 16 µs per frame and
-2.4 MB in the program. It needs about 2,000 lines with 47 `unsafe` blocks, and old computers need
-wgpu for OpenGL anyway. So it is not worth a third backend. If this changes, a backend with upload
-buffers is enough.
-
-The CPU backend on the same computers, against wgpu. No window is part of this. A compositor also has
-to copy the changed pixels of a window that the CPU drew, see [Windows on Linux](#windows-on-linux).
-CPU time is in µs per frame and counts all threads.
-
-| | Intel laptop chip, CPU | Intel, wgpu | AMD desktop chip, CPU | NVIDIA, wgpu |
-| --- | ---: | ---: | ---: | ---: |
-| Memory, 1100x520, MB | 10 | 94 and 36 on the GPU | 10 | 146 |
-| Memory, 3840x2160, MB | 73 | 93 and 69 on the GPU | 74 | 144 |
-| Start to the first frame, ms | 8 to 12 | 36 to 39 | 7 | 119 to 122 |
-| One of 400 labels | 6 | 30 | 2 | 15 |
-| All 400 labels | 394 | 132 | 276 | 96 |
-| List scrolls by 8 pixels, 2200x1040 | 614 | 33 | 268 | 14 |
-| New 1080p picture below a HUD | 3,948 | 244 | 2,124 | 130 |
-| Everything, 1920x1080 | 2,370 | 66 | 1,186 | 10 |
-| Everything, 3840x2160 | 10,882 | 121 | 4,344 | 10 |
-
-The NVIDIA driver does not tell how much memory is on the GPU. A frame of the CPU takes 2.8 ms for
-everything at 3840x2160 on the Intel chip, because four threads share the work.
-
-### Windows without the GPU
-
-A host of the slice on macOS draws with Metal or with the CPU: `Host::new(engine, Graphics::Cpu)`.
-On the CPU it creates no Metal device. The proposal is that `Auto` takes the CPU on macOS.
-
-This is a HUD in a visible window on an M3 Pro at 120 Hz, as medians of two runs of six seconds.
-Both looked the same to a person, also while resizing and scrolling:
-
-| | Video, CPU | Video, Metal | One label per refresh, CPU | One label per refresh, Metal |
-| --- | ---: | ---: | ---: | ---: |
-| Memory while drawing, MB | 78 | 190 | 73 | 177 |
-| CPU time per frame on all cores, ms | 1.50 | 2.73 | 1.14 | 1.76 |
-| UI thread per frame, ms | 0.24 | 0.58 | 0.35 | 0.15 |
-| Input until the frame is handed over, ms | 10.3 | 8.2 | 8.3 | 8.0 |
-| Frames per second | 65 | 68 | 119 | 120 |
-
-No picture was lost. CPU time includes the making of the video, but not the window server or the
-GPU, and energy is not measured. The first frame came after 135 to 154 ms with the CPU and 114 to
-154 ms with Metal, so the CPU does not start faster here. This leaves out the first run of the
-program, which took 345 ms. A window that changes completely in each frame costs much more on the
-CPU, so such an application should ask for the GPU.
-
-- **Surfaces.** The CPU draws into two `IOSurface`s per window, and a third one if the window server
-  still uses both. If none is free, the change waits for the next refresh. A hidden window keeps
-  only the surface that it shows.
-- **Colors.** Surfaces and the Metal layer have the sRGB color space. An opaque pixel differs by at
-  most 2 of 255 between both.
-- **Video.** The video of a window is a layer below the content. The thread of the writer copies a
-  picture into an NV12 surface, and the UI thread only shows it. The HUD is not drawn again. The
-  surface needs the matrix of BT.709 and the transfer function of sRGB. Without them, the window
-  server takes BT.601.
-- **Mixing.** The window server mixes sRGB values, and the backends mix light. So the CPU backend
-  changes the alpha of what is above a video. Black and white below then look the same as in linear
-  light, and values between them come close. These are the largest differences, in steps of 255,
-  for a gray above any other gray:
-
-  | Content above the video | Usual sRGB and alpha | Changed alpha |
-  | --- | ---: | ---: |
-  | Black, half transparent | 61 | 4 |
-  | Dark panel, 90% opaque | 46 | 11 |
-  | White, half transparent | 60 | 18 |
-
-- **Pacing.** The system does not tell when a surface was on the screen. A late frame stays unknown,
-  so a frame keeps 3 ms free before the end of its refresh, and not 2. No refresh is left out to
-  empty a queue, because a newer surface replaces an older one.
-
-Metal does not have the video layer. Its shaders would have to change the alpha after all else is
-mixed, which needs one more pass.
-
-### Windows on Linux
-
-The slice also shows windows on Linux, with `Graphics::Cpu` or `Graphics::Wgpu`. The three examples
-with windows run there with the same reports. Input, popups, the content and the renderer are shared
-with macOS. Surfaces, pacing and the clipboard are not.
-
-- **Surfaces.** On Wayland, the CPU draws into shared memory and tells the compositor what changed.
-  The compositor copies this part once. A window has as many buffers as the compositor keeps: one
-  under GNOME, and two under KWin.
-- **Crates.** `softbuffer` does not fit on Wayland. It always has two buffers, and the UI thread waits
-  until one is free. It has no alpha, and it commits the window itself, so a video could not change
-  together with the content. So the host uses `wayland-client` on the connection of winit. On X11,
-  `softbuffer` does what we need.
-- **Pacing.** The frame callback of the compositor starts the next frame, for wgpu too. An idle window
-  draws nothing, and a minimized one gets no callback. The UI thread never waits for the compositor or
-  the GPU. wgpu therefore uses the present mode `Mailbox`. With `Fifo`, the driver would wait. X11 has
-  no callback, so a timer with the rate of the screen takes its place.
-- **Video.** With the CPU, the video is a surface of its own below the content, and the compositor
-  scales it. A new picture does not draw the HUD again. Both change in one commit.
-- **Formats of a video.** No single way works everywhere:
-
-  | Compositor | NV12 in shared memory | NV12 as a dmabuf | Can be told that it is BT.709 |
-  | --- | --- | --- | --- |
-  | GNOME 46 | Yes, taken as BT.601 | Yes | No |
-  | KWin 6.8 | No | Yes, in rows without tiles | Yes |
-
-  The host uses shared memory if it can, and changes the planes to BT.601 if the compositor cannot be
-  told the matrix. Otherwise it writes the planes into a simple buffer of a graphics card
-  (`/dev/dri/card*`), which needs no driver in the process. KWin on NVIDIA also took such a buffer of
-  another card. If that fails too, the CPU converts the picture. In screenshots, the colors of all
-  ways differ from those of wgpu by at most 2 of 255 for 99% of the pixels.
-- **Clipboard.** GNOME 46 has no protocol for clipboard managers, so `arboard` works there only through
-  X11. `smithay-clipboard` works with the keys of the window. Pasting waits for the program that has
-  the text.
-
-These are windows on two workstations: one with an Intel i7-1360P and GNOME, and one with a Ryzen 9
-9950X3D, NVIDIA graphics and KWin. Each compositor was a separate one with a virtual output. Each load
-ran twice for 7 s with 60 changes per second. CPU time is in ms per second, for the application and
-then for the compositor. With an idle window, both together need at most 4.
-Memory counts half of each buffer that the application shares with the compositor.
-
-| CPU time | Intel, CPU | Intel, wgpu | NVIDIA, CPU | NVIDIA, wgpu |
-| --- | ---: | ---: | ---: | ---: |
-| **1920x1080** | | | | |
-| HUD over 1080p video | 46 + 48 | 46 + 20 | 22 + 29 | 40 + 26 |
-| HUD, one label | 18 + 18 | 24 + 16 | 14 + 31 | 25 + 24 |
-| List scrolls by 8 pixels | 36 + 63 | 25 + 14 | 33 + 49 | 28 + 27 |
-| Controls and dashboard | 18 + 18 | 27 + 18 | 18 + 35 | 29 + 28 |
-| Two small windows | 17 + 18 | 35 + 25 | 15 + 34 | 27 + 28 |
-| **3840x2160** | | | | |
-| HUD over 1080p video | 47 + 46 | 46 + 19 | 18 + 17 | 31 + 17 |
-| HUD, one label | 17 + 18 | 27 + 16 | 9 + 19 | 17 + 15 |
-| List scrolls by 8 pixels | 142 + 287 | 24 + 17 | 130 + 134 | 24 + 22 |
-| Controls and dashboard | 16 + 16 | 26 + 16 | 15 + 32 | 29 + 29 |
-
-| HUD over 1080p video | Intel, CPU | Intel, wgpu | NVIDIA, CPU | NVIDIA, wgpu |
-| --- | ---: | ---: | ---: | ---: |
-| UI thread, µs per frame | 14 | 404 | 21 | 390 |
-| Memory, MB | 17 to 20 | 87 to 90 | 22 to 25 | 120 |
-| GPU memory of the application, MB | 0 | 74 | 0 | 65 |
-| First frame on the screen, ms | 37 | 65 | 33 | 184 |
-| GPU time, application + compositor, ms per second | 0 + 16 | 65 + 6 | unknown | unknown |
-| Memory at 3840x2160, MB | 31 to 34 | 87 to 90 | 59 to 62 | 117 |
-| GPU memory at 3840x2160, MB | 0 | 175 | 0 | 131 |
-
-- **HUD over video.** Both ways keep 60 frames per second. KWin missed no refresh. The CPU leaves the
-  GPU nearly free, which matters next to a video decoder or a game.
-- **Scrolling a large window** is the weak case of the CPU. At 3840x2160 the whole window changes, and
-  the copy in the compositor costs twice as much as the drawing on Intel. This takes 0.43 of a core
-  there, and 29 of 810 changes had no frame of their own. Such an application should ask for `Gpu`.
-- **The compositor needs memory too.** GNOME needs 24 MB more with the CPU at 1920x1080, and 36 MB
-  more at 3840x2160. The memory of KWin was too uneven to compare.
-- **Converting pictures** on the CPU works, but it is expensive. On the machine with KWin, it needs 88
-  ms per second in the application and 33 in the compositor, against 10 to 15 and 10 to 13 with planes.
-
-Some numbers may differ on a real screen. The virtual output of GNOME has no refreshes and takes each
-frame at once, so missed refreshes are unknown there, and a thread changed the values 60 times per
-second. The time from a frame to the screen is that of a virtual output too. A real screen can also
-show the video or a wgpu window directly, without mixing. Another program used the NVIDIA GPU during
-a part of the runs at 3840x2160. Processors run slower when they have little to do, so CPU times below
-about 40 ms can differ by a factor of two between runs.
-
-The host is not tested with a real screen, with screens of different rates, or with an input method.
-Compositors other than these two are not tested either. Old X11 desktops are not measured. A window on
-X11 only ran through Xwayland.
-
-`/dev/udmabuf` would turn shared memory into a dmabuf without a graphics card. It is the cleaner way,
-but the test users could not open it. A hardware decoder can give its dmabuf to the video surface
-without any copy. On the Intel machine, the application then needs 40 ms per second and not 238.
-
-### Shaders
-
-Shaders must not need optional GPU features, such as unpacking half floats, which software
-Vulkan drivers do not have. The wgpu backend runs on all platforms. Tests compare its pixels
-with those of the others.
-
-A custom element that draws with wgpu needs the `wgpu` feature. RXUI then creates the wgpu device
-on top of its own. A small test on Metal did this: wgpu and our own queue used each other's
-buffers. The order of work in one window image is not tested yet.
-
-The workspace forbids unsafe code except in listed places. The Metal backend will be one more, in a
-module of its own.
-
-## Other languages and shared libraries
-
-C++ and Python come after the Rust API works, as experimental packages. 0.3 only has to make
-them possible. The state, layout and drawing always stay on the native side, and a frame does
-not call into Python unless a view or a listener has to run.
-
-- **C++:** a shared library with a C interface, and a header that wraps it in classes. An
-  application can change its compiler or C++ library without a new RXUI.
-- **Python:** a PyO3 module that uses the Rust crate directly. It releases the interpreter lock once
-  per frame, while it waits. Drawing takes about 10 µs, and getting the lock back can take over 5 ms.
-
-Both follow the same model as Rust. In Python:
-
-```python
-class Panel(View):
-    def __init__(self):
-        self.count = Value(0)
-        self.voltage = Value(0.0)
-        self.filter = Value("")
-
-    def build(self, ui):
-        ui.label(self.count.format("Count: {}"))
-        ui.label(self.voltage.format("{:.1f} V"))
-        ui.button("Increase", on_click=self.increase)
-        with ui.row(gap=6):
-            ui.text_input(self.filter)
-```
-
-`voltage.set(3.2)` updates the label without running Python code for the frame. Formats of
-values run natively for this reason.
-
-What this asks of the core:
-
-- A view is a series of calls to functions that are not generic. C and Python call the same
-  ones, and no objects for elements have to cross the border.
-- Elements and their properties are listed in one table, from which the C functions, the C++
-  header and the Python types are generated. The Rust API stays written by hand, and a test
-  compares it with the table.
-- A panic never crosses the C interface. It becomes an error.
-
-Trials of both bindings, on the branch `slice/bindings`, drew the same screen as Rust with the same
-pixels. They work on the core as it is, but each had to build the same layer again. So the real core
-needs these things from the start:
-
-- **A layer below `Ui<V>` without generic types.** It adds, opens and closes an element, sets a
-  property, listens and fills a part. The Rust API is written on top of it.
-- **Listeners without a view.** They get no `&mut V`, and still can ask for `notify()`.
-- **A way to give up a run.** After an error in a callback, the old elements stay. This must not
-  need a panic, so that it works with `panic = "abort"`.
-- **A receiver for errors** that the core only logs today.
-- **Places in the source from outside,** so that warnings name the file of the user.
-- **Formats read at run time.** Rust needs them for translated texts too.
-- **Frames without a window** as a public type, for tests in each language.
-
-| Thousands of instructions | Rust | C++ | Python |
-| --- | ---: | ---: | ---: |
-| Create the screen with 1,000 rows | 6,275 | 6,764 | 7,922 |
-| Change one formatted value | 93 | 93 | 99 |
-| Click with a listener | 120 | 123 | 134 |
-
-The C library is 2.1 MB with Metal and 4.6 MB with wgpu, optimized for size and stripped. A Python
-thread that is always busy delays a frame by about 8 ms, unless the application lowers
-`sys.setswitchinterval`.
-
-Building a description of 400 labels with keys and widths took 27 µs in Rust and 119 µs from
-Python 3.15 through PyO3. So building and `part` in Python are fast enough for clicks and
-typing, and values cover data that changes in each frame.
-
-### Rust applications
-
-Sizes on macOS, all desktop features, measured with 0.2:
-
-| Build | Counter | Gallery | Shared library |
-| --- | ---: | ---: | ---: |
-| Static, release | 11.3 MB | 12.3 MB | |
-| Static, optimized for size | 5.7 MB | 6.2 MB | |
-| Rust `dylib`, release | 0.5 MB | 0.9 MB | 24.2 MB and 1.5 MB for `std` |
-| C interface with four functions, optimized for size | | | 5.7 MB |
-
-A build after an edit took about 0.87 s static and 0.47 s with the `dylib` for the counter, both
-without optimization. Of this, 0.12 to 0.14 s is Cargo when nothing changed.
-
-A Rust `dylib` works only with the exact compiler and features it was built with, and it is
-larger because it exports everything. We may offer it as a `dynamic` feature for development, as
-Bevy does. Applications ship statically linked.
+C++ and Python come after the Rust API works, as experimental packages. 0.3 only has to make them possible. Trials of
+both drew the same screen as Rust with the same pixels. [The page about them](design-0.3-bindings.md) says what they
+need from the core.
 
 ## Measuring
 
@@ -907,47 +634,17 @@ with a live list, edits and a chart, and a HUD over live video with an editor fo
 
 The model holds. Views are built once, and values update them. No code needed `cx.notify()`, and the
 compiler never rejected a borrow. An ordinary message with new values for the HUD runs 83 bindings
-and no part. A new window size runs neither.
-
-They also showed what was missing. All of it is built in the slice now:
-
-| Missing | Solution |
-| --- | --- |
-| No code ran when data arrived from another thread | `cx.sender` and `cx.on_change` |
-| A computed property had to clone each value it read | `bind_*` and `derive`. The dashboard has 9 clones in place of 45 |
-| Only blocks and text could be drawn | `ui.canvas` |
-| `switch` kept the focus and the caret for another item of the same variant | `switch` makes new elements for another value, and `switch_by` takes a key |
-| `switch` and `popup` did not accept a `Derived` | Everything that takes a `Value` takes a `Derived` too |
-| A dialog needed an invisible anchor, did not keep the focus and could not refuse to close | `ui.dialog` with `on_close_request` |
-| A container got Enter before the button that had the focus | The control with the focus comes first, and inputs have `on_submit` |
-| A list had one template for all rows | `ui.variant` |
-| Font size, line height, radius and border width could not follow a value | They can |
-| `update` always counted as a change | `modify` |
-| A label had no alignment for its text | `text_align` |
-| The host had no pointer lock, relative motion, focus loss or fullscreen | [Host input](design-0.3-host-input.md) |
-| A test could not find elements by their text | `TestUi` |
-
-Two mistakes give no warning today, so debug builds should report them: a large part that runs again
-and changes nothing, and a derived value that reads an entity while that entity changes.
+and no part. A new window size runs neither. All that was missing then is built now.
 
 ## Order of work
 
-1. **Slice.** Labels, boxes, buttons, rows, columns, scrolling and values, from state to pixels,
-   on Metal and on wgpu. A small C interface and Python module show that the core permits them.
-   It is a crate that is not published. It measures the tests above, and draws one screen of the
-   dashboard example with its clips, images and overlapping content, and a HUD over live video.
-   It also has the cases that test the model: a combobox, a filtered list, an input that rejects
-   letters, and one view in two windows.
-2. **Decision.** Go on if the slice reaches the targets, or if it is clear what is missing. macOS
-   uses Metal without wgpu, because wgpu alone needs more than the targets for one label.
-3. **Core.** Queues, storage and layout replace those of `rxui`. The tests of 0.2 that do not
-   depend on flexbox have to pass.
-4. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
-5. **Scene and backends.** Metal and wgpu.
-6. **Controls and examples** move to the typed elements and the new layout, one group at a time.
-7. **Migration guide**, tried on two real applications, a dashboard and a HUD over live video,
-   and the release. An application moves all at once on a branch, in two steps: first its plain fields
-   in one part, then values. See [migration](design-0.3-migration.md).
+1. **Slice.** Done. It is a crate that is not published.
+2. **Controls.** The ready-made controls, written only with the public API.
+3. **Decision** of the owner to replace the core of `rxui`.
+4. **Core.** Its parts become the [crates](#crates). The tests of 0.2 that do not depend on flexbox have to pass.
+5. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
+6. **Examples, inspector and hot reload** move to the new core.
+7. **Migration guide**, tried on two real applications, and the release. See [migration](design-0.3-migration.md).
 8. **C++ and Python** packages, marked experimental, in a later 0.3 release.
 
 `main` stays at 0.2 and gets fixes until step 6 is done. `develop` takes them over regularly.
@@ -956,12 +653,10 @@ and changes nothing, and a derived value that reads an entity while that entity 
 
 | Risk | What we do |
 | --- | --- |
-| Overlapping content splits the scene into many draws | Count the draws of the gallery and the dashboard in the slice |
-| Inserting into a long list moves many instances | Spare room per range; measure 10,000 rows |
-| One shader for everything is slower on weak GPUs | Measure on the Intel machine |
-| Two versions for a long time | Each step has to be usable, and the slice can stop the work early |
+| Overlapping content splits the scene into many draws | The dashboard takes one draw. Count those of the gallery when it moves |
+| Two versions for a long time | Each step has to be usable |
 | Different pixels per backend | The wgpu backend is the reference |
-| A plain field is read outside a `part`, or `cx.notify()` is missing | Debug builds compare and warn; the macro reports the first as an error |
+| `build` reads a plain field, or `cx.notify()` is missing | Debug builds compare and warn |
 
 ## Decided on 2026-12-25
 

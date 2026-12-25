@@ -11,12 +11,12 @@ ui.canvas(|this: &Chart, c| {
     for mark in [0., 50., 100.] {
         let y = 10. + (h - 40.) * (1. - mark / 100.);
         c.line([40., y], [w - 10., y], Stroke::new(1., GRID).flat());
-        c.text([34., y], mark, Lettering::new(11., GRAY).align(Align::End, Align::Center));
+        c.text([34., y], mark, TextStyle::new(11., GRAY).align(Align::End, Align::Center));
     }
     c.series(&this.heat, &plot, Stroke::new(1.5, RED));
-    c.with(Transform::offset(w / 2., h / 2.) * Transform::rotation(this.yaw.get()), |c| {
+    c.transformed(Transform::offset([w / 2., h / 2.]) * Transform::rotation(this.yaw.get()), |c| {
         c.arc([0.; 2], 30., 0. ..2., Stroke::new(4., AMBER));
-        c.target(1, |c| c.disk([0.; 2], 4., AMBER));
+        c.target(1, |c| c.fill_circle([0.; 2], 4., AMBER));
     });
 })
 .on_pointer_down(|this, event, _| this.pressed.set(event.target));
@@ -41,7 +41,7 @@ shader and the same draw call.
 | Path | Up to 256 points, a fill and an outline | Distance to the nearest edge, and the even-odd rule |
 | Series | Samples at equal steps, a scale and an offset | Distance to the nearest segment |
 
-A circle, a disk and a ring are boxes with a radius already. Text is glyphs already.
+A filled circle and a ring are boxes with a radius already. Text is glyphs already.
 
 The coverage is the distance in pixels, cut to one pixel around the edge. A line that is thinner
 than a pixel gets paler instead.
@@ -134,7 +134,7 @@ before. At a scale of 1, about 43,000 pixels at the edges of the lines are partl
 the segments, the background and the mixing of these pixels would take about 4 million, even if the
 distances were free. This is an estimate from a profile.
 
-`plot.jump(100)` is the cheap way. A full chart then moves by 100 samples at once, and has free
+`plot.scroll_step(100)` is the cheap way. A full chart then moves by 100 samples at once, and has free
 space at its right until the next jump. The other 99 samples only add to the line.
 
 `plot.from_right()` shows the newest sample of a series that is not full at the right too. Without
@@ -161,13 +161,13 @@ frame on an Apple computer, at a scale of 1 and of 2.
 | One sample | 0.22 / 0.43 | 0.30 / 0.30 | 0.82 / 0.81 |
 | One sample for each line | 0.25 / 0.47 | 0.30 / 0.30 | 1.03 / 1.02 |
 | The same, and the chart scrolls | 8.2 / 18.1 | 0.30 / 0.31 | 1.03 / 1.02 |
-| The same, with `jump(100)` | 0.33 / 0.66 | 0.30 / 0.30 | 1.03 / 1.02 |
+| The same, with `scroll_step(100)` | 0.33 / 0.66 | 0.30 / 0.30 | 1.03 / 1.02 |
 | Another range of values | 8.3 / 18.0 | 0.41 / 0.41 | 0.85 / 0.85 |
 | Four charts scroll | 24.4 / 48.9 | 0.32 / 0.32 | 1.33 / 1.32 |
 | HUD, one arc | 0.14 / 0.29 | 0.30 / 0.30 | 0.79 / 0.79 |
 | HUD, compass and map turn | 1.8 / 4.7 | 0.33 / 0.33 | 0.82 / 0.82 |
 
-The row with `jump(100)` is a mean over 200 frames, so it has two jumps. A frame with a jump costs
+The row with `scroll_step(100)` is a mean over 200 frames, so it has two jumps. A frame with a jump costs
 as much as one that scrolls.
 
 The four charts have the shape of a real dashboard: eight lines of 5,000 samples in a window of 1440
@@ -196,7 +196,7 @@ gives a list of shapes. Only shapes that differ change pixels with the CPU backe
 A property of a single shape that follows a value would need a binding for each shape. That is more
 memory and more ways to write the same thing. Two canvases above each other do the same.
 
-`c.with(Transform::rotation(angle), |c| ...)` transforms the shapes inside. It changes their points,
+`c.transformed(Transform::rotation(angle), |c| ...)` transforms the shapes inside. It changes their points,
 so no table and no shader knows about rotation. The closure runs again for a new angle. This costs
 about 0.03 M instructions for the HUD, without the drawing. So a transform that changes without the
 closure was not built.

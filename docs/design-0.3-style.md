@@ -23,11 +23,11 @@ use rxui::theme;
 
 ui.column().background(theme::SURFACE).border_color(theme::BORDER).show(|ui| {
     ui.label("Connected").color(theme::SUCCESS);
-    ui.label("Channel 4").color(Paint::rgb(0xff8800));
+    ui.label("Channel 4").color(Color::hex(0xff8800));
 });
 ```
 
-`theme::SURFACE` is a constant of the type `Paint`, which every color has. It is the index of an entry in
+`theme::SURFACE` is a constant of the type `Color`, which every color has. It is the index of an entry in
 the table of colors. So a style stays plain numbers, and the backends need no change.
 
 The names are those of 0.2, in capitals: `BACKGROUND`, `SURFACE`, `RAISED`, `CONTROL`, `TEXT`,
@@ -58,16 +58,16 @@ The border of the focus of a list or a scroll area is above its content. Otherwi
 An application gives numbers to its own colors, and each theme has a value for each number:
 
 ```rust,ignore
-const TRACE: Paint = theme::own_color(0);
-const GRID: Paint = theme::own_color(1);
+const TRACE: Color = theme::own_color(0);
+const GRID: Color = theme::own_color(1);
 
-let light = Theme::light().own_colors([Paint::rgb(0x1f6feb), Paint::rgb(0xd0d7de)]);
-let dark = Theme::dark().own_colors([Paint::rgb(0x58a6ff), Paint::rgb(0x30363d)]);
+let light = Theme::light().with_own_colors([Color::hex(0x1f6feb), Color::hex(0xd0d7de)]);
+let dark = Theme::dark().with_own_colors([Color::hex(0x58a6ff), Color::hex(0x30363d)]);
 ```
 
 RXUI reserves the first 64 entries of the table for itself. A missing own color is drawn in magenta, and
 debug builds name its number. A library of controls does not take numbers, because two libraries could
-take the same one. It takes a `Paint` as an argument.
+take the same one. It takes a `Color` as an argument.
 
 **Cost:** 16 bytes for each color and window. A new theme writes this table and nothing else.
 
@@ -278,7 +278,7 @@ ui.label("Score").font_family(BRAND);                    // const BRAND: FontFam
 - `.font_family(family, names)` takes a list of names. The first one that exists is used. An application needs no
   code that chooses a font for each system. A name counts also when its font comes later.
 - A family is a number in the style.
-- A font without an italic face is slanted, as in 0.2. 
+- A font without an italic face is slanted, as in 0.2.
 - `cx.add_font(bytes)` adds a font later. All text is measured again. The font stays until the program ends.
 
 The fast path for simple text works with every family and with italics.
@@ -298,7 +298,7 @@ ui.text(|this, out| {
 ```
 
 `out.bold()` gives a writer. What goes through it is bold. The writers are `bold`, `italic`, `monospace`,
-`underline`, `strikethrough`, `color(paint)` and `link(number)`, and they can be combined:
+`underline`, `strikethrough`, `color(color)` and `link(number)`, and they can be combined:
 `out.bold().color(theme::DANGER)`. All spans of a text have one size.
 
 | | A. Writers in the closure | B. A list of spans, as in 0.2 | C. A row of labels that wraps |
@@ -331,7 +331,7 @@ until the text is drawn.
 
 ```rust,ignore
 ui.column().shadow(theme::POPOVER_SHADOW);
-ui.column().shadow(Shadow::new(Paint::rgba(0, 0, 0, 120)).offset(0., 3.).blur(8.));
+ui.column().shadow(Shadow::new(Color::rgba(0, 0, 0, 120)).offset([0., 3.]).blur(8.));
 ui.label("12 : 7").text_shadow(theme::TEXT_SHADOW);
 ```
 
@@ -403,13 +403,14 @@ ui.row().radii([8., 8., 0., 0.]);                       // from the top left, cl
 - **Corners:** `radii` sets each one.
 - Borders take no room in the layout, unlike in 0.2.
 
-A line as an element, `ui.divider()`, is still the best way between the children of a row or column.
+A line as an element is still the best way between the children of a row or column. It is a `ui.block()` with a
+height of 1. `ui.divider()` is not built yet.
 
 ## Decisions
 
 The owner accepted the proposals of this page:
 
-- `theme::SURFACE`, and not `Paint::SURFACE`.
+- `theme::SURFACE`, and not `Color::SURFACE`.
 - Names of sizes stay in the styles, so a new density runs no view code.
 - Text has 13 points, and controls have one `CONTROL_HEIGHT`.
 - One density counts for all windows. Parts of a window have no theme of their own.

@@ -1,6 +1,6 @@
 # RXUI 0.3 dialogs, keys and tests
 
-Part of the [0.3 design](design-0.3.md). Status: tried in `crates/rxui-slice`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
 
 Two trial applications found gaps in controls and state. Two of them wrote wrong data: an edit went
 into another item, and Enter on a "Discard" button wrote the changes first. This page has a rule for
@@ -184,7 +184,7 @@ assert_eq!(t.read(|page| page.value.get()), "4.1");
 - `write` types like a keyboard, so key listeners see each letter.
 - Each action ends with the frames that follow from it.
 - Texts have a fixed width per letter. `TestUi::with_engine` takes another engine.
-- `open` and `close` add and remove windows, and `select` says which one the other calls mean. So a
+- `open` and `close` add and remove windows, and `switch_to` says which one the other calls mean. So a
   test can move a panel between windows. Each action ends with the frames of all windows.
 - `wishes()` shows what the application asked the window system for, and `window_event` answers. See
   [host input](design-0.3-host-input.md#tests-of-an-application).
