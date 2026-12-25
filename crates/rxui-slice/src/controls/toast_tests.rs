@@ -124,3 +124,15 @@ fn the_application_can_keep_a_message() {
     t.click((Role::Button, "Dismiss"));
     assert_eq!((log(&t).as_str(), t.has("Saved")), ("asked", true));
 }
+#[test]
+fn a_long_text_wraps() {
+    let mut t = page(false);
+    let long = "words ".repeat(40);
+    t.read(|p| {
+        p.messages
+            .push(Toast::new("Failed").description(long.trim()))
+    });
+    t.settle();
+    let text = t.find(long.trim()).rect;
+    assert!(text[2] < 340. && text[3] > 60., "{text:?}");
+}

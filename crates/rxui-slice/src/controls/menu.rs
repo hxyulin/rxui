@@ -309,7 +309,7 @@ impl<V: 'static> Control<V> for Level {
                 .background(theme::RAISED)
                 .border(1.)
                 .border_color(theme::RAISED_BORDER)
-                .focus_border_color(theme::RAISED_BORDER)
+                .focus_border_color(Color::NONE)
                 .shadow(theme::POPOVER_SHADOW)
                 .radius(theme::RADIUS_LARGE)
                 .focusable(true)
@@ -349,10 +349,13 @@ impl<V: 'static> Control<V> for Level {
                         let mut all = entries.iter();
                         all.any(|e| matches!(e, MenuEntry::Item(item) if f(item)))
                     };
-                    let columns = [
-                        has(|item| item.is_checked().is_some()),
-                        has(|item| item.shown_icon().is_some()),
-                    ];
+                    let columns = if has(|i| i.is_checked().is_some() && i.shown_icon().is_some()) {
+                        Columns::Two
+                    } else if has(|i| i.is_checked().is_some() || i.shown_icon().is_some()) {
+                        Columns::One
+                    } else {
+                        Columns::None
+                    };
                     for at in shown(entries) {
                         match &entries[at] {
                             MenuEntry::Separator => {
@@ -370,7 +373,15 @@ impl<V: 'static> Control<V> for Level {
         });
     }
 }
-fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, columns: [bool; 2]) {
+/// The room before the titles.
+#[derive(Clone, Copy, PartialEq)]
+enum Columns {
+    None,
+    /// For check marks or icons, because no item has both.
+    One,
+    Two,
+}
+fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, columns: Columns) {
     let item = match entry {
         MenuEntry::Item(item) => Some(item),
         _ => None,
@@ -422,7 +433,8 @@ fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, colum
         }
     }
     row.show(|ui| {
-        if columns[0] {
+        let has_mark = item.is_some_and(|item| item.is_checked().is_some());
+        if columns == Columns::Two || columns == Columns::One && has_mark {
             let item = item.cloned();
             ui.icon(Icon::CHECK).bind_color(move |_| {
                 match item.as_ref().and_then(MenuItem::is_checked) {
@@ -431,7 +443,7 @@ fn row(ui: &mut Ui<'_, Level>, this: &Level, at: usize, entry: &MenuEntry, colum
                 }
             });
         }
-        if columns[1] {
+        if columns == Columns::Two || columns == Columns::One && !has_mark {
             let icon = item.and_then(MenuItem::shown_icon);
             ui.icon(icon.unwrap_or(Icon::CHECK)).color(match icon {
                 Some(_) => theme::TEXT_MUTED,

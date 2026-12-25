@@ -233,9 +233,12 @@ impl<V: 'static> Control<V> for Card {
                         ui.icon(toast.tone.icon()).color(toast.tone.color());
                     }
                     ui.column().fill_width().gap(4.).show(|ui| {
-                        ui.label(&toast.title).font_weight(500).wrap();
+                        ui.label(&toast.title).font_weight(500).fill_width().wrap();
                         if !toast.description.is_empty() {
-                            ui.label(&toast.description).color(theme::TEXT_MUTED).wrap();
+                            ui.label(&toast.description)
+                                .color(theme::TEXT_MUTED)
+                                .fill_width()
+                                .wrap();
                         }
                         if let Some((title, _)) = &toast.action {
                             ui.button(title)

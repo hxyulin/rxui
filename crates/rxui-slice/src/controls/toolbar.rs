@@ -41,7 +41,7 @@ enum Entry {
 ///             let toggle = ui.listener(|this: &mut Self, (), _| {
 ///                 this.has_grid.update(|has| *has = !*has);
 ///             });
-///             let grid = MenuItem::new("Grid").icon(Icon::GRID_2X2);
+///             let grid = MenuItem::new("Grid").icon(Icon::LAYOUT_GRID);
 ///             bar.item(grid.checked(&self.has_grid).on_click(toggle));
 ///             bar.separator();
 ///             bar.item(MenuItem::new("Export").disabled(true));
@@ -380,6 +380,7 @@ fn measured<'u, 'a>(
         .axes(ScrollAxes::Horizontal)
         .bars(ScrollBars::None)
         .scroll_handle(&slot.handle)
+        .accessibility_role(Role::Container)
 }
 type Button<'u, 'a> = Element<'u, Ui<'a, Scope>, kinds::Button>;
 /// Tells the toolbar about the focus. A press leaves the focus where it is.
