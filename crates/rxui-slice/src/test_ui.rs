@@ -9,6 +9,7 @@ use crate::{
     edit::Press,
     focus::Key,
     menu,
+    settings::{self, SystemState},
     native::Wish,
     scene::{GlyphUpload, Kind as Shape, Paint},
     source::hash,
@@ -399,6 +400,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let before = WARNINGS.with_borrow(Vec::len);
         clipboard::use_own();
         menu::forget();
+        settings::forget();
         let mut windows = Windows::new();
         let current = windows.open(view, size, 1.);
         let mut test = Self {
@@ -537,6 +539,11 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let item = item.unwrap_or_else(|| panic!("the menus have no {title:?}"));
         let was_chosen = self.window().choose(&item);
         assert!(was_chosen, "{title:?} is disabled or has no listener");
+        self.settle();
+    }
+    /// Sets what [`Cx::system`] tells. Each test starts with the default.
+    pub fn set_system(&mut self, state: SystemState) {
+        settings::set(state);
         self.settle();
     }
     /// The text that the application copied last, or that the test gave to [`Self::copy`]. Each

@@ -17,6 +17,7 @@ mod gpu_import;
 mod pacing;
 mod planes;
 mod pointer;
+mod settings;
 mod shm;
 mod stage;
 mod x11;
@@ -235,6 +236,7 @@ impl State {
                 .ok(),
         };
         let seats = display.as_ref().and_then(Seats::new);
+        crate::settings::on_first_use(settings::follow);
         board::set_clipboard(SystemClipboard::new(seats.as_ref()));
         Ok(Self {
             desktop: desktop.map(Rc::new),

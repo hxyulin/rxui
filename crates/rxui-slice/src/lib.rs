@@ -37,6 +37,10 @@ pub mod host;
 mod input;
 mod layout;
 mod list;
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "window")),
+    allow(dead_code, reason = "only macOS shows them")
+)]
 mod menu;
 #[cfg(target_os = "macos")]
 pub mod metal;
@@ -51,6 +55,7 @@ pub mod scene;
 mod selection;
 mod send;
 mod series;
+mod settings;
 mod source;
 mod spaces;
 mod style;
@@ -93,6 +98,7 @@ pub use refs::ElementRef;
 pub use selection::Selection;
 pub use send::{SendError, Sender};
 pub use series::Series;
+pub use settings::{ColorScheme, SystemSettings, SystemState};
 pub use source::{DialogState, OpenState};
 pub use style::{Align, Justify};
 pub use test_ui::{Find, FixedText, TestElement, TestUi, Wishes};

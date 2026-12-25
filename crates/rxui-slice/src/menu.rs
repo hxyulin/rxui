@@ -216,10 +216,6 @@ thread_local! {
     static IS_NEW: Cell<bool> = const { Cell::new(false) };
 }
 /// The menus, if they changed since the last call.
-#[cfg_attr(
-    not(all(target_os = "macos", feature = "window")),
-    allow(dead_code, reason = "only macOS shows them")
-)]
 pub(crate) fn take_new() -> Option<MenuBar> {
     IS_NEW.take().then(|| MENUS.with_borrow(Clone::clone))?
 }

@@ -14,6 +14,7 @@ pub(super) mod notices;
 mod pacing;
 mod pasteboard;
 mod quit;
+mod settings;
 mod stage;
 mod surface;
 #[cfg(test)]
@@ -188,6 +189,7 @@ impl State {
         prepare(&mut shell.renderer)?;
         clipboard::set_clipboard(Pasteboard::general());
         let mtm = MainThreadMarker::new().ok_or(AppError::Unsupported)?;
+        crate::settings::on_first_use(settings::follow);
         let wake = waker(shell.proxy.clone());
         let ask = wake.clone();
         let can_ask = quit::install(mtm, move || {
@@ -599,6 +601,8 @@ impl State {
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 shown.resize(shown.native.inner_size(), *scale_factor);
             }
+            // The colors of the system change with it.
+            WindowEvent::ThemeChanged(_) => crate::settings::set(settings::read()),
             // After `Occluded`, `about_to_wait` asks the system whether the window is visible.
             _ => (shown.input).event(
                 window,

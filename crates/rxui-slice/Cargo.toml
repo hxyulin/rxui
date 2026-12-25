@@ -30,6 +30,7 @@ window = [
     "dep:wayland-client",
     "dep:wayland-protocols",
     "dep:x11rb",
+    "dep:zbus",
     "dep:block2",
     "dep:objc2-app-kit",
     "dep:objc2-core-foundation",
@@ -79,6 +80,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSApplication",
     "NSCell",
     "NSColor",
+    "NSColorSpace",
     "NSEvent",
     "NSMenu",
     "NSMenuItem",
@@ -89,6 +91,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSTextInputContext",
     "NSView",
     "NSWindow",
+    "NSWorkspace",
     "objc2-core-foundation",
     "objc2-quartz-core",
 ], optional = true }
@@ -167,6 +170,8 @@ wayland-client = { version = "0.31.15", optional = true }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 # The state of a window and relative motion on X11, which winit does not tell well. softbuffer uses it too.
 x11rb = { version = "0.14.0", default-features = false, features = ["xinput"], optional = true }
+# The settings of the desktop. The adapter for accessibility already has it.
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2.129", optional = true }

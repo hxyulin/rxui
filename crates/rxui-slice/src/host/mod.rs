@@ -30,7 +30,7 @@ mod unseen;
 mod video;
 
 use crate::{
-    Cx, Entity, FrameCounts, Window, WindowId as ContentId, Windows, app::Life, clipboard, set_waker,
+    Cx, Entity, FrameCounts, Window, WindowId as ContentId, Windows, app::Life, clipboard, set_waker, settings,
 };
 use access::Accessibility;
 pub use app::{App, AppIcon};
@@ -311,6 +311,7 @@ impl Host {
         video::forget_maker();
         system::forget();
         clipboard::use_own();
+        settings::forget();
         match state.shell.failure {
             Some(error) => Err(error),
             None => result.map_err(AppError::EventLoop),
