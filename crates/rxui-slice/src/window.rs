@@ -1,7 +1,7 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     each::{Each, Part, PartBind, Pulled, Record},
-    entity::{Entity, run_deferred},
+    entity::{Entity, defer, run_deferred},
     follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::Pointer,
     list::{RowId, Step},
@@ -73,6 +73,8 @@ impl fmt::Debug for Window {
 impl Drop for Window {
     fn drop(&mut self) {
         follow::close_queue(self.id);
+        self.tree.queue_all_leaving();
+        defer(std::mem::take(&mut self.tree.hooks));
     }
 }
 impl Window {
@@ -157,6 +159,7 @@ impl Window {
         let scene = &self.tree.scene;
         follow::is_queued(self.id)
             || is_written()
+            || !self.tree.hooks.is_empty()
             || !scene.queue.is_empty()
             || scene.rewrite
             || scene.spaces_changed
@@ -171,6 +174,7 @@ impl Window {
         settle_values();
         self.counts.values = follow::take_values_set();
         self.flush();
+        self.run_hooks();
         for round in 0.. {
             self.tree.run_layout(text);
             let resized = std::mem::take(&mut self.tree.resized);
@@ -184,6 +188,7 @@ impl Window {
             for e in resized {
                 self.run_sized(e);
             }
+            self.run_hooks();
         }
         let moved = self.tree.scene.spaces_changed || !self.tree.scene.queue.is_empty();
         if moved {
@@ -274,6 +279,19 @@ impl Window {
         }
         queue.clear();
         self.queue = queue;
+    }
+
+    /// Runs what waits for something that appeared or left, and what follows from it.
+    fn run_hooks(&mut self) {
+        for _ in 0..MOST_ROUNDS {
+            if self.tree.hooks.is_empty() {
+                return;
+            }
+            defer(std::mem::take(&mut self.tree.hooks));
+            settle_values();
+            self.flush();
+        }
+        log::warn!("`on_mount` or `on_unmount` changes again and again what is shown");
     }
 
     /// Runs a binding. A panic is reported, and gives no result.
@@ -498,6 +516,7 @@ impl Window {
                 birth: 0,
                 what: What::Part(Rc::new(|_| ())),
                 states: Vec::new(),
+                hooks: Vec::new(),
                 variant: 0,
                 site,
             })
@@ -541,12 +560,16 @@ impl Window {
         let old_states = std::mem::replace(&mut scope.states, rec.states);
         let other = scope.variant != rec.variant;
         scope.variant = rec.variant;
+        let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());
         self.tree.need_extra(e).scope = Some(scope);
         if other {
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
         }
         self.apply(e, rec.nodes);
+        // What is inside appears first.
+        self.tree.queue_hooks(&old_hooks, &rec.hooks, true);
+        self.tree.queue_hooks(&rec.hooks, &old_hooks, false);
         drop(old_states);
     }
     /// Runs content after the size it depends on changed.
@@ -640,6 +663,7 @@ impl Window {
             birth,
             what: What::Each(each),
             states: Vec::new(),
+            hooks: Vec::new(),
             variant: 0,
             site: Site::here(),
         }));
@@ -871,6 +895,7 @@ impl Window {
                             birth: 0,
                             what,
                             states: Vec::new(),
+                            hooks: Vec::new(),
                             variant: 0,
                             site,
                         }));

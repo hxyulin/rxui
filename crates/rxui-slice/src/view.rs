@@ -5,7 +5,7 @@ use crate::{
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
     record::{
-        Bound, Call, Content, Fill, IntoText, Listener, Node, Prop, Property, Recorder, Run,
+        Bound, Call, Content, Fill, Hook, IntoText, Listener, Node, Prop, Property, Recorder, Run,
         Setting, Site, Slot, TextSource,
     },
     scene::Paint,
@@ -375,6 +375,25 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows content of another view here.
     pub fn insert(&mut self, content: &Slot) {
         (content.0)(self.rec);
+    }
+    /// Runs `f` when this view, or the state of this control, appears in a window. It runs after
+    /// the elements exist, and before they show for the first time.
+    ///
+    /// A view that is shown in two places appears twice.
+    pub fn on_mount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        self.hook(false, f);
+    }
+    /// Runs `f` when this view, or the state of this control, left a window.
+    pub fn on_unmount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        self.hook(true, f);
+    }
+    fn hook(&mut self, leaves: bool, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
+        let entity = self.entity.clone();
+        self.rec.hooks.push(Hook {
+            owner: self.entity.id(),
+            leaves,
+            call: Rc::new(move || entity.update_for(None, |view, cx| f(view, cx))),
+        });
     }
     /// Width and height of the window. A part that calls this follows them.
     pub fn window_size(&self) -> [f32; 2] {

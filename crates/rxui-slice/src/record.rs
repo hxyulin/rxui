@@ -125,6 +125,14 @@ pub(crate) struct State {
     key: (u32, u64, TypeId),
     value: Rc<dyn Any>,
 }
+/// Runs when something appears in a window, or leaves it.
+#[derive(Clone)]
+pub(crate) struct Hook {
+    /// ID of the view or the state of a control.
+    pub owner: u32,
+    pub leaves: bool,
+    pub call: Rc<dyn Fn()>,
+}
 /// Collects elements in the order of the calls, parents before their children.
 pub struct Recorder {
     pub(crate) nodes: Vec<Node>,
@@ -132,6 +140,7 @@ pub struct Recorder {
     /// States of the last run.
     old: Vec<State>,
     pub(crate) states: Vec<State>,
+    pub(crate) hooks: Vec<Hook>,
     pub(crate) window_size: Value<[f32; 2]>,
     /// The content of a different variant shares no elements.
     pub(crate) variant: u64,
@@ -143,6 +152,7 @@ impl Recorder {
             parent: NO_PARENT,
             old: states,
             states: Vec::new(),
+            hooks: Vec::new(),
             window_size,
             variant: 0,
         }

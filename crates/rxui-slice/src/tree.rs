@@ -3,7 +3,7 @@ use crate::{
     each::Each,
     follow::{Follower, new_birth},
     paint::Scene,
-    record::{Listener, Run, Site, State},
+    record::{Hook, Listener, Run, Site, State},
     scene::Paint,
     style::{Length, Style, Styles},
     words::Words,
@@ -139,6 +139,7 @@ pub(crate) struct Scope {
     pub birth: u32,
     pub what: What,
     pub states: Vec<State>,
+    pub hooks: Vec<Hook>,
     pub variant: u64,
     #[cfg_attr(
         not(debug_assertions),
@@ -194,6 +195,8 @@ pub(crate) struct Tree {
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
     pub scene: Scene,
+    /// Functions to call because something appeared or left, in this order.
+    pub hooks: Vec<std::rc::Rc<dyn Fn()>>,
     pub laid_out: u32,
     pub shaped: u32,
 }
@@ -215,6 +218,7 @@ impl Tree {
             probing: false,
             resized: Vec::new(),
             scene: Scene::default(),
+            hooks: Vec::new(),
             laid_out: 0,
             shaped: 0,
         };
@@ -352,12 +356,26 @@ impl Tree {
             self.free_extras.push(head.extra);
             self.scene.free_space(extra.group_space);
             self.scene.free_space(extra.content_space);
-            if let Some(scope) = &extra.scope
-                && let What::Each(each) = &scope.what
-            {
-                self.drop_template(each);
+            if let Some(scope) = &extra.scope {
+                self.queue_hooks(&scope.hooks, &[], true);
+                if let What::Each(each) = &scope.what {
+                    self.drop_template(each);
+                }
             }
         }
+    }
+    /// Queues hooks of one kind whose owner is not in `others`.
+    pub fn queue_hooks(&mut self, hooks: &[Hook], others: &[Hook], leaves: bool) {
+        let some = hooks
+            .iter()
+            .filter(|h| h.leaves == leaves && !others.iter().any(|other| other.owner == h.owner));
+        self.hooks.extend(some.map(|h| h.call.clone()));
+    }
+    /// Queues what has to run because the whole window goes.
+    pub fn queue_all_leaving(&mut self) {
+        let scopes = self.extras.iter().filter_map(|x| x.scope.as_ref());
+        let hooks = scopes.flat_map(|s| &s.hooks).filter(|h| h.leaves);
+        self.hooks.extend(hooks.map(|h| h.call.clone()));
     }
     /// Gives back what a list holds beside its rows.
     pub fn drop_template(&mut self, each: &Each) {
