@@ -6,7 +6,7 @@ use crate::{
     input::EventState,
     key::KeyId,
     list::{ListValue, Row, RowId, Step},
-    record::{Fill, Run, Setting, Site},
+    record::{Fill, Node, Run, Setting, Site, Target},
     scene::Paint,
     selection::Selection,
     view::Ui,
@@ -294,7 +294,7 @@ pub(crate) struct Template {
 /// A list on the screen.
 pub(crate) struct Each {
     /// What was recorded for each template, to compare it with a new one.
-    pub nodes: Rc<Vec<Vec<crate::record::Node>>>,
+    pub nodes: Rc<Vec<Vec<Node>>>,
     pub templates: Vec<Template>,
     /// The template of each record. Empty if there is only one.
     pub kinds: Vec<u8>,
@@ -359,6 +359,11 @@ impl Each {
         let live = record != u32::MAX && self.records[record as usize].id == id;
         live.then_some(record)
     }
+}
+/// What the bindings of one element of a template set.
+pub(crate) fn targets(nodes: &[Node], part: usize) -> impl Iterator<Item = Target> {
+    let node = nodes.get(part);
+    node.into_iter().flat_map(|n| n.binds.iter().map(|b| b.2))
 }
 impl Template {
     fn has_structure_of(&self, other: &Self) -> bool {

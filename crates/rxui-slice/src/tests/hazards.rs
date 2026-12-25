@@ -2,7 +2,7 @@
 use super::{Test, docking::Desk, logged};
 use crate::{
     Entity, Handler, ListValue, Movable, SendError, TestUi, Ui, Value, View, key::KeyId,
-    refs::request_count,
+    refs::request_count, scene::Paint,
 };
 use std::{
     cell::RefCell,
@@ -347,4 +347,42 @@ fn joined_places_differ() {
     seen.dedup();
     // The slices have three values.
     assert_eq!(seen.len(), 4 * 2_000 + 3);
+}
+
+#[test]
+fn rows_get_new_fixed_text_next_to_a_binding() {
+    struct Table(ListValue<u32>, Value<u32>);
+    impl View for Table {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.part(|this, ui| {
+                let n = this.1.get();
+                ui.each(&this.0, move |ui| {
+                    ui.label(format!("width {n}")).bind_width(|_, _| 50.);
+                    ui.label(format!("color {n}"))
+                        .bind_color(|_, _| Paint::theme(1))
+                        .bind_opacity(|_, _| 0.5);
+                    // The number of bindings stays the same, but not what they set.
+                    match n % 2 {
+                        0 => ui.label(format!("fixed {n}")).bind_width(|_, _| 50.),
+                        _ => ui.text(|_, row, out| write!(out, "bound {}", **row)),
+                    };
+                });
+            });
+        }
+    }
+    let shown = Value::new(0);
+    let table = Table(ListValue::new([7]), shown.clone());
+    let mut t = TestUi::new(table, [400., 300.]);
+    for n in [0, 1, 2, 4, 5] {
+        shown.set(n);
+        t.settle();
+        let last = match n % 2 {
+            0 => format!("fixed {n}"),
+            _ => "bound 7".into(),
+        };
+        assert_eq!(
+            t.texts(),
+            [format!("width {n}"), format!("color {n}"), last]
+        );
+    }
 }

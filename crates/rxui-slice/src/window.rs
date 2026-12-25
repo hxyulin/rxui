@@ -1,7 +1,7 @@
 //! The content of one window, and the steps of a frame.
 use crate::{
     canvas::Canvas,
-    each::{Each, Part, PartBind, Pulled, Record, Template},
+    each::{Each, Part, PartBind, Pulled, Record, Template, targets},
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
     focus::KeyCode,
@@ -11,7 +11,7 @@ use crate::{
     movable::Store,
     native::{self, Place, Shared},
     record::{
-        Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site,
+        Bound, Content, Fill, NO_PARENT, Node, Recorder, References, Setting, Shows, Site, Target,
         is_same_variant,
     },
     refs::{has_requests, in_window, resolve_waiting, take_requests},
@@ -1070,11 +1070,14 @@ impl Window {
                 a.reads_selection = b.reads_selection;
             }
             for (part, (a, b)) in new_one.parts.iter().zip(&old_one.parts).enumerate() {
-                if a.style == b.style && a.text.as_bytes() == b.text.as_bytes() {
+                // What a binding wrote is not in the template.
+                if a.style == b.style
+                    && a.text.as_bytes() == b.text.as_bytes()
+                    && targets(&new.nodes[kind], part).eq(targets(&old.nodes[kind], part))
+                {
                     continue;
                 }
-                let node = new.nodes[kind].get(part);
-                let is_bound = node.is_some_and(|n| !n.binds.is_empty());
+                let has_bound_text = targets(&new.nodes[kind], part).any(|t| t == Target::Text);
                 for &record in &new.order {
                     if !new.kinds.is_empty() && usize::from(new.kinds[record as usize]) != kind {
                         continue;
@@ -1082,7 +1085,7 @@ impl Window {
                     let e = new.records[record as usize].base + part as u32;
                     let style = *self.tree.styles.get(a.style);
                     self.tree.set_style(e, &style);
-                    if !is_bound {
+                    if !has_bound_text {
                         self.tree.set_text(e, a.text.as_str());
                     }
                 }
