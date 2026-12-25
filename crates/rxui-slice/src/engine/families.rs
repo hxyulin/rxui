@@ -1,5 +1,8 @@
 //! Which installed or loaded font a [`FontFamily`] stands for.
-use super::cosmic::{self, fontdb::Database};
+use super::{
+    cosmic::{self, fontdb::Database},
+    fonts::has_name,
+};
 use crate::text::FontFamily;
 use std::cell::RefCell;
 
@@ -45,48 +48,78 @@ struct Family {
     /// What the application asked for, the best one first.
     wanted: Vec<String>,
     found: Option<String>,
+    /// Whether `found` is the result of a search.
+    is_known: bool,
+}
+/// A family without a known font.
+pub(super) struct Search {
+    pub family: FontFamily,
+    /// The names that it can have, the best one first.
+    pub names: Vec<String>,
+    /// How many of them the application asked for. The others are those of the system.
+    pub wanted: usize,
+}
+impl Search {
+    /// The first name with a font.
+    pub fn first_in(&self, fonts: &Database) -> Option<String> {
+        let known = |name: &&String| fonts.faces().any(|face| has_name(face, name));
+        let mut found = self.names.iter().find(known).cloned();
+        // The search for the generic family compares all fonts for each word, so it needs a name.
+        if found.is_none() && self.family == FontFamily::MONOSPACE {
+            let face = fonts.faces().find(|face| face.monospaced);
+            found = face.and_then(|face| Some(face.families.first()?.0.clone()));
+        }
+        found
+    }
 }
 /// The families by their numbers.
 #[derive(Debug, Default)]
 pub(super) struct Families(Vec<Family>);
 impl Families {
-    pub fn set(&mut self, family: FontFamily, names: Vec<String>, fonts: &Database) {
+    fn family(&mut self, family: FontFamily) -> &mut Family {
         let at = usize::from(family.0);
         if self.0.len() <= at {
             self.0.resize_with(at + 1, Family::default);
         }
-        self.0[at].wanted = names;
-        self.find(fonts);
+        &mut self.0[at]
     }
-    /// Looks for the families again, because there are other fonts.
-    pub fn find(&mut self, fonts: &Database) {
-        let least = usize::from(FontFamily::MONOSPACE.0) + 1;
-        if self.0.len() < least {
-            self.0.resize_with(least, Family::default);
-        }
-        let first = |mut names: &mut dyn Iterator<Item = &str>| {
-            let known = |name: &&str| {
-                let mut all = fonts.faces().flat_map(|face| &face.families);
-                all.any(|(family, _)| family == name)
-            };
-            (&mut names).find(known).map(str::to_owned)
+    pub fn set(&mut self, family: FontFamily, names: Vec<String>) {
+        *self.family(family) = Family {
+            wanted: names,
+            ..Family::default()
         };
-        for (at, family) in self.0.iter_mut().enumerate() {
-            let wanted = family.wanted.iter().map(String::as_str);
-            let others: &[&str] = match FontFamily(at as u16) {
-                FontFamily::SANS_SERIF => SANS_SERIF,
-                FontFamily::MONOSPACE => MONOSPACE,
-                _ => &[],
-            };
-            family.found = first(&mut wanted.chain(others.iter().copied()));
+    }
+    /// All families are searched again.
+    pub fn forget(&mut self) {
+        for family in &mut self.0 {
+            family.is_known = false;
         }
-        // The search for the generic family compares all fonts for each word, so it needs a name.
-        let mono = &mut self.0[usize::from(FontFamily::MONOSPACE.0)];
-        if mono.found.is_none() {
-            let face = fonts.faces().find(|face| face.monospaced);
-            let name = face.and_then(|face| face.families.first());
-            mono.found = name.map(|(name, _)| name.clone());
+    }
+    /// What has to be searched before [`Self::of`] knows the font of a family.
+    pub fn search(&mut self, family: FontFamily) -> Option<Search> {
+        let entry = self.family(family);
+        if entry.is_known {
+            // Without a font of its own, a family looks like the usual one.
+            let needs_usual = entry.found.is_none() && family != FontFamily::SANS_SERIF;
+            return needs_usual.then(|| self.search(FontFamily::SANS_SERIF))?;
         }
+        let others: &[&str] = match family {
+            FontFamily::SANS_SERIF => SANS_SERIF,
+            FontFamily::MONOSPACE => MONOSPACE,
+            _ => &[],
+        };
+        let mut names = entry.wanted.clone();
+        names.extend(others.iter().copied().map(str::to_owned));
+        Some(Search {
+            family,
+            names,
+            wanted: entry.wanted.len(),
+        })
+    }
+    /// Ends a search with the name that has a font.
+    pub fn found(&mut self, family: FontFamily, name: Option<String>) {
+        let family = self.family(family);
+        (family.found, family.is_known) = (name, true);
     }
     /// How cosmic-text finds the font. An unknown family looks like the usual one.
     pub fn of(&self, family: FontFamily) -> cosmic::Family<'_> {

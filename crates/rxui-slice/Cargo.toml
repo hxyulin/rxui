@@ -280,6 +280,10 @@ name = "controls_window"
 required-features = ["window"]
 
 [[example]]
+name = "first_window"
+required-features = ["window"]
+
+[[example]]
 name = "web_dashboard"
 required-features = ["web"]
 

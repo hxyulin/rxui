@@ -58,18 +58,53 @@ system:
 | wgpu | 250 ms | 37 ms |
 
 "First run" is the first one of a new program file. With the GPU, nearly all of the time is the device
-and the compilation of shaders. `Engine::load_system_fonts` adds about 30 ms, and about 15 ms to the
-first frame, so load a font file if the text needs no others.
+and the compilation of shaders. macOS needs 14 ms only to give the Metal device to a process. The
+pipeline for videos is created with the first video. With wgpu, a new program saves 42 ms before its
+first frame by that.
+
+### The installed fonts
+
+To read all of them takes 8 ms on macOS with 1,009 faces. Then cosmic-text opens each file again for
+each new weight, which takes 4 to 9 ms. So the engine opens only the files of the families that text
+uses, which it finds by their names. All others are read for the first text with a character, a weight
+or a slope that is missing. That text is right in its first frame, and no other text changes.
+
+Milliseconds from the start of `main` to the end of the first frame:
+
+| | Before | After |
+| --- | ---: | ---: |
+| macOS, dashboard with three weights, no window, installed fonts | 40 | 3.1 |
+| The same with one font file (equal instructions) | 2.3 | 2.6 |
+| Linux, small window, CPU | 30 | 21 |
+| Linux, small window, wgpu | 63 | 55 |
+| Linux, small window, CPU, font files not in memory | 163 | 37 |
+| Linux, small window, CPU, with Chinese text | 29 | 28 |
+| The same, font files not in memory | 172 | 165 |
+
+Linux has 521 fonts and a headless compositor. About 14 ms of a window there are the creation of the
+window in winit, and 2 ms the answer of the desktop about its settings.
+
+The first text that needs all fonts makes its frame longer: about 10 ms, or 130 ms if the files are not
+in memory. A thread that reads them from the start would hide this, but every application would pay for
+it.
 
 ## What wgpu costs
 
-One changed label costs 0.82 million instructions with wgpu on Metal, and 0.32 with the Metal backend.
+One changed label costs 0.64 million instructions with wgpu on Metal, and 0.32 with the Metal backend.
 
 | wgpu alone, with waiting for the GPU | |
 | --- | ---: |
 | Submit nothing | 0.15 |
 | A pass that only clears | 0.43 |
-| One write to a buffer, and that pass | 0.72 |
+| One write to a buffer through the queue, and that pass | 0.72 |
 
-So the scene costs about 0.1 on top of a pass and a write. The write costs 0.3, because wgpu
-creates an upload buffer and a second list of commands for it.
+A write through the queue costs 0.3, because wgpu creates an upload buffer and a second list of commands
+for it. So the backend has upload buffers of its own. They are mapped again when the GPU has read them,
+and the frame copies from them in its own list. Browsers still write through the queue.
+
+| Whole frame with wgpu | Queue | Own buffers |
+| --- | ---: | ---: |
+| 400 labels, none changes | 0.47 | 0.47 |
+| 400 labels, one changes | 0.80 | 0.64 |
+| 400 labels, all change | 2.56 | 2.36 |
+| 25,600 labels, all change | 86.5 | 81.6 |

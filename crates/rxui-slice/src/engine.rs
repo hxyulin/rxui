@@ -6,6 +6,7 @@
 mod atlas;
 mod drawn;
 mod families;
+mod fonts;
 mod images;
 mod rich;
 mod shaped;
@@ -21,8 +22,8 @@ use crate::{
     text::{Caret, CaretLine, Fit, FontFamily, FontStyle, Glyph, RichText, TextEngine, TextPart},
 };
 use cosmic_text as cosmic;
-use families::Families;
 pub(crate) use families::add_font;
+use fonts::Fonts;
 use images::{Images, Pen};
 use shaped::ShapedLines;
 use simple::Simple;
@@ -47,8 +48,7 @@ const MAX_CUTS: usize = 1024;
 /// It starts without fonts. Text without a usable font has a height but no glyphs.
 #[derive(Debug)]
 pub struct Engine {
-    fonts: cosmic::FontSystem,
-    families: Families,
+    fonts: Fonts,
     /// Counts changes of the fonts.
     version: u32,
     /// How many of the fonts that were added later are here.
@@ -76,11 +76,7 @@ impl Engine {
     /// Creates an engine without fonts.
     pub fn new() -> Self {
         Self {
-            fonts: cosmic::FontSystem::new_with_locale_and_db(
-                "en-US".into(),
-                cosmic::fontdb::Database::new(),
-            ),
-            families: Families::default(),
+            fonts: Fonts::default(),
             version: 1,
             added: 0,
             simple: Simple::default(),
@@ -117,18 +113,21 @@ impl Engine {
         self.load_source(cosmic::fontdb::Source::File(path.into()))
     }
     fn load_source(&mut self, source: cosmic::fontdb::Source) -> Result<(), InvalidFontError> {
-        let mut db = self.fonts.db().clone();
-        if db.load_font_source(source).is_empty() {
+        if !self.fonts.add(source) {
             return Err(InvalidFontError);
         }
-        self.set_fonts(db);
+        self.forget_shaped();
         Ok(())
     }
-    /// Adds the installed fonts. All text has to be measured again.
+    /// Lets text use the installed fonts. All text has to be measured again.
+    ///
+    /// The fonts are read when a text needs them: the font of a family by the name of its file,
+    /// and all of them for a character or a style that the fonts so far lack. That takes some
+    /// milliseconds once, and more if the system has not read the files since its start. A font of
+    /// the application comes before an installed one with the same family and style.
     pub fn load_system_fonts(&mut self) {
-        let mut db = self.fonts.db().clone();
-        db.load_system_fonts();
-        self.set_fonts(db);
+        self.fonts.add_system();
+        self.forget_shaped();
     }
     /// Selects the usual family of text. Same as [`Self::font_family`] with
     /// [`FontFamily::SANS_SERIF`].
@@ -146,12 +145,7 @@ impl Engine {
         names: impl IntoIterator<Item = S>,
     ) {
         let names = names.into_iter().map(Into::into).collect();
-        self.families.set(family, names, self.fonts.db());
-        self.forget_shaped();
-    }
-    fn set_fonts(&mut self, db: cosmic::fontdb::Database) {
-        self.fonts = cosmic::FontSystem::new_with_locale_and_db("en-US".into(), db);
-        self.families.find(self.fonts.db());
+        self.fonts.families().set(family, names);
         self.forget_shaped();
     }
     fn forget_shaped(&mut self) {
@@ -177,16 +171,15 @@ impl Engine {
             Fit::Wrap(_) => Cow::Borrowed(text),
             Fit::Line | Fit::Ellipsis(_) => one_line(text),
         };
-        if self.fonts.db().is_empty() {
+        if self.fonts.is_empty() {
             let lines = shaped::paragraphs(&text).count();
             return [0., lines as f32 * style.line_height];
         }
-        let family = self.families.of(style.family);
         let limit = match fit {
             Fit::Line => f32::INFINITY,
             Fit::Wrap(width) | Fit::Ellipsis(width) => width,
         };
-        if let Some(run) = self.simple.shape(&mut self.fonts, family, &text, style) {
+        if let Some(run) = self.simple.shape(&mut self.fonts, &text, style) {
             if run.fits(style.size, limit) {
                 if let Some(pen) = &mut pen {
                     run.draw(style, &mut self.images, &mut self.fonts, pen);
@@ -194,15 +187,9 @@ impl Engine {
                 return [run.width(style.size).max(0.), style.line_height];
             }
         } else if let Fit::Ellipsis(width) = fit {
-            let size = self.shaped.lay_out(
-                &mut self.fonts,
-                family,
-                &text,
-                style,
-                None,
-                &mut self.images,
-                None,
-            );
+            let size =
+                self.shaped
+                    .lay_out(&mut self.fonts, &text, style, None, &mut self.images, None);
             if size[0] <= width {
                 return match pen {
                     Some(pen) => self.lay_out(&text, style, Fit::Line, Some(pen)),
@@ -220,7 +207,6 @@ impl Engine {
             }
             Fit::Line | Fit::Wrap(_) => self.shaped.lay_out(
                 &mut self.fonts,
-                family,
                 &text,
                 style,
                 limit.is_finite().then_some(limit),
@@ -281,7 +267,7 @@ impl Engine {
         out: &mut Vec<CaretLine>,
         mut push: impl FnMut(&mut Self, &str, Range<usize>, f32, &mut Vec<CaretLine>),
     ) {
-        let is_usable = usable(style) && !self.fonts.db().is_empty();
+        let is_usable = usable(style) && !self.fonts.is_empty();
         if let Fit::Wrap(width) = fit {
             // As in `aligned_glyphs`.
             let limit = if share > 0. { width + 0.01 } else { width };
@@ -338,7 +324,6 @@ impl Engine {
         limit: f32,
         out: &mut Vec<CaretLine>,
     ) {
-        let family = self.families.of(style.family);
         let mut first = CaretLine {
             range: 0..text.len(),
             carets: Vec::new(),
@@ -347,7 +332,7 @@ impl Engine {
             out.push(first);
             return;
         }
-        let simple = self.simple.shape(&mut self.fonts, family, text, style);
+        let simple = self.simple.shape(&mut self.fonts, text, style);
         let is_simple = simple.is_some_and(|run| {
             run.fits(style.size, limit) && run.carets(text, style.size, &mut first.carets)
         });
@@ -357,16 +342,15 @@ impl Engine {
         }
         let width = limit.is_finite().then_some(limit);
         let start = out.len();
-        (self.shaped).carets(&mut self.fonts, family, text, style, width, out);
+        (self.shaped).carets(&mut self.fonts, text, style, width, out);
         if out.len() == start {
             out.push(first);
         }
     }
     fn natural_width(&mut self, text: &str, style: &FontStyle) -> f32 {
-        let family = self.families.of(style.family);
-        match self.simple.shape(&mut self.fonts, family, text, style) {
+        match self.simple.shape(&mut self.fonts, text, style) {
             Some(run) => run.width(style.size),
-            None => self.shaped.width(&mut self.fonts, family, text, style),
+            None => self.shaped.width(&mut self.fonts, text, style),
         }
     }
 }

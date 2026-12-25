@@ -1,6 +1,7 @@
 //! Text with several styles. cosmic-text shapes it with a style for each part.
 use super::{
-    Engine, attrs, blank_line_break, cosmic,
+    Engine, blank_line_break, cosmic,
+    fonts::Set,
     images::{Face, Pen},
     shaped,
 };
@@ -72,25 +73,28 @@ impl Engine {
             // Paragraphs are parts of the text.
             let first = line.as_ptr() as usize - text.as_ptr() as usize;
             let last = first + line.len();
-            let usual = attrs(self.families.of(style.family), style).metadata(spans.len());
-            let mut list = cosmic::AttrsList::new(&usual);
+            let mut list = cosmic::AttrsList::new(&self.fonts.attrs(style).metadata(spans.len()));
+            let mut faces = Vec::with_capacity(spans.len() + 1);
             let mut start = 0;
             for (n, span) in spans.iter().enumerate() {
                 let range = start.max(first)..span.end().min(last);
                 start = span.end();
+                let style = style_of(style, span);
+                // The face only matters if the paragraph has a part of the span.
+                faces.push(match range.is_empty() {
+                    true => (Set::Few, None),
+                    false => self.fonts.face(&style),
+                });
                 if !range.is_empty() {
-                    let style = style_of(style, span);
-                    let attrs = attrs(self.families.of(style.family), &style).metadata(n);
+                    let attrs = self.fonts.attrs(&style).metadata(n);
                     list.add_span(range.start - first..range.end - first, &attrs);
                 }
             }
-            lines.push(cosmic::ShapeLine::new(
-                &mut self.fonts,
-                line,
-                &list,
-                cosmic::Shaping::Advanced,
-                8,
-            ));
+            faces.push(match start < last {
+                true => self.fonts.face(style),
+                false => (Set::Few, None),
+            });
+            lines.push(self.fonts.shape(line, &list, &faces));
         }
         self.rich.insert(
             key,
@@ -117,7 +121,7 @@ impl Engine {
             Fit::Wrap(_) => (rich.text.into(), rich.spans.into()),
             _ => in_one_line(rich.text, rich.spans),
         };
-        if self.fonts.db().is_empty() {
+        if self.fonts.is_empty() {
             let lines = shaped::paragraphs(&text).count();
             return [0., lines as f32 * style.line_height];
         }

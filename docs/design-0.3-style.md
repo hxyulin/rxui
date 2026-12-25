@@ -270,8 +270,11 @@ ui.label("Unsaved").italic();
 ui.label("Score").font_family(BRAND);                    // const BRAND: FontFamily = FontFamily::own(0);
 ```
 
-- The families of the system are the default. The first `.font(...)` turns the search for system fonts
-  off, as in 0.2, which saves time and memory. `.system_fonts(true)` turns it on again.
+- The families of the system are the default. The first `.font(...)` turns the installed fonts off, as in
+  0.2. `.system_fonts(true)` turns them on again.
+- An installed family is found by the name of its file. All installed fonts are only read for the first text
+  with a character, a weight or a slope that the fonts so far lack. So they cost nothing before that. The
+  text looks the same as if all fonts had been read at the start.
 - `.font_family(family, names)` takes a list of names. The first one that exists is used. An application needs no
   code that chooses a font for each system. A name counts also when its font comes later.
 - A family is a number in the style.

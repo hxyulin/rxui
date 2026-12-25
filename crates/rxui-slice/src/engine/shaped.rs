@@ -3,7 +3,8 @@
 //! cosmic-text shapes words but does not let others keep them. So the cache holds whole
 //! paragraphs, and a changed paragraph is shaped again.
 use super::{
-    Caret, CaretLine, FontStyle, Request, attrs, cosmic,
+    Caret, CaretLine, FontStyle, Request, cosmic,
+    fonts::Fonts,
     images::{Face, Images, Pen},
     request,
 };
@@ -65,13 +66,7 @@ fn has_rtl(text: &str) -> bool {
 }
 
 impl ShapedLines {
-    fn line(
-        &mut self,
-        fonts: &mut cosmic::FontSystem,
-        family: cosmic::Family<'_>,
-        text: &str,
-        style: &FontStyle,
-    ) -> u64 {
+    fn line(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> u64 {
         self.clock += 1;
         let request = request(style);
         let key = FxBuildHasher.hash_one((text, request));
@@ -88,7 +83,7 @@ impl ShapedLines {
             let (_, &mut middle, _) = ages.select_nth_unstable(middle);
             self.entries.retain(|_, e| e.used > middle);
         }
-        let line = shape(fonts, family, text, style);
+        let line = shape(fonts, text, style);
         self.entries.insert(
             key,
             Entry {
@@ -101,14 +96,8 @@ impl ShapedLines {
         key
     }
     /// Width of one line that is not kept.
-    pub fn width(
-        &mut self,
-        fonts: &mut cosmic::FontSystem,
-        family: cosmic::Family<'_>,
-        text: &str,
-        style: &FontStyle,
-    ) -> f32 {
-        let line = shape(fonts, family, text, style);
+    pub fn width(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> f32 {
+        let line = shape(fonts, text, style);
         lay_out(&line, &mut self.scratch, &mut self.laid, text, style, None);
         self.laid.iter().fold(0., |width, line| width.max(line.w))
     }
@@ -117,23 +106,20 @@ impl ShapedLines {
     /// evenly.
     pub fn carets(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
-        family: cosmic::Family<'_>,
+        fonts: &mut Fonts,
         text: &str,
         style: &FontStyle,
         width: Option<f32>,
         out: &mut Vec<CaretLine>,
     ) {
-        let key = self.line(fonts, family, text, style);
+        let key = self.line(fonts, text, style);
         let line = &self.entries[&key].line;
         lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
         push_carets(&self.laid, text, out);
     }
-    #[expect(clippy::too_many_arguments, reason = "parts of one engine")]
     pub fn lay_out(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
-        family: cosmic::Family<'_>,
+        fonts: &mut Fonts,
         text: &str,
         style: &FontStyle,
         width: Option<f32>,
@@ -146,7 +132,7 @@ impl ShapedLines {
                 size[1] += style.line_height;
                 continue;
             }
-            let key = self.line(fonts, family, text, style);
+            let key = self.line(fonts, text, style);
             let line = &self.entries[&key].line;
             lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
             for line in &self.laid {
@@ -244,14 +230,10 @@ fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Ve
         last = edge(1.);
     }
 }
-fn shape(
-    fonts: &mut cosmic::FontSystem,
-    family: cosmic::Family<'_>,
-    text: &str,
-    style: &FontStyle,
-) -> cosmic::ShapeLine {
-    let attrs = cosmic::AttrsList::new(&attrs(family, style));
-    cosmic::ShapeLine::new(fonts, text, &attrs, cosmic::Shaping::Advanced, 8)
+fn shape(fonts: &mut Fonts, text: &str, style: &FontStyle) -> cosmic::ShapeLine {
+    let faces = [fonts.face(style)];
+    let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
+    fonts.shape(text, &attrs, &faces)
 }
 pub(super) fn lay_out(
     line: &cosmic::ShapeLine,

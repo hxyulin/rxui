@@ -7,8 +7,9 @@
 //!
 //! The arithmetic follows cosmic-text step by step, since layouts must not depend on the path.
 use super::{
-    Caret, FontStyle, Request, attrs, cosmic,
+    Caret, FontStyle, Request, cosmic,
     font_rules::{CHARS, FontRules, char_index},
+    fonts::{Fonts, Set},
     images::{Face, Images, Pen},
     request,
 };
@@ -58,6 +59,8 @@ impl Table {
 /// The face of a weight, and what it has learned.
 #[derive(Debug)]
 struct Learned {
+    /// The fonts that have the face.
+    set: Set,
     font: cosmic::fontdb::ID,
     weight: u16,
     italic: bool,
@@ -112,13 +115,7 @@ impl Simple {
         &self.text
     }
     /// Shapes text if it is simple.
-    pub fn shape(
-        &mut self,
-        fonts: &mut cosmic::FontSystem,
-        family: cosmic::Family<'_>,
-        text: &str,
-        style: &FontStyle,
-    ) -> Option<Run<'_>> {
+    pub fn shape(&mut self, fonts: &mut Fonts, text: &str, style: &FontStyle) -> Option<Run<'_>> {
         if text.is_empty() || text.len() > MAX_LEN {
             return None;
         }
@@ -126,7 +123,7 @@ impl Simple {
         let index = match self.faces.iter().position(|(key, _)| *key == request) {
             Some(index) => index,
             None => {
-                let face = Learned::new(fonts, family, style);
+                let face = Learned::new(fonts, style);
                 self.faces.push((request, face.map(Box::new)));
                 self.faces.len() - 1
             }
@@ -161,12 +158,10 @@ impl Simple {
 }
 
 impl Learned {
-    fn new(
-        fonts: &mut cosmic::FontSystem,
-        family: cosmic::Family<'_>,
-        style: &FontStyle,
-    ) -> Option<Self> {
-        let attrs = cosmic::AttrsList::new(&attrs(family, style));
+    fn new(fonts: &mut Fonts, style: &FontStyle) -> Option<Self> {
+        let (set, _) = fonts.face(style);
+        let attrs = cosmic::AttrsList::new(&fonts.attrs(style));
+        let fonts = fonts.set(set);
         let line = cosmic::ShapeLine::new(fonts, " ", &attrs, cosmic::Shaping::Advanced, 8);
         let span = line.spans.into_iter().next()?;
         let glyph = span.words.first()?.glyphs.first()?.clone();
@@ -174,6 +169,7 @@ impl Learned {
         let index = fonts.db().face(glyph.font_id)?.index;
         let features: &[_] = if style.tabular { &[(*b"tnum", 1)] } else { &[] };
         Some(Self {
+            set,
             font: glyph.font_id,
             weight: glyph.font_weight.0,
             italic: glyph
@@ -192,7 +188,7 @@ impl Learned {
     /// entry at the end of the text.
     fn shape(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
+        fonts: &mut Fonts,
         text: &str,
         chars: &[Char],
         glyphs: &mut Vec<Glyph>,
@@ -231,7 +227,7 @@ impl Learned {
     }
     fn word(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
+        fonts: &mut Fonts,
         text: &str,
         chars: &[Char],
         range: Range<usize>,
@@ -263,7 +259,7 @@ impl Learned {
     #[cold]
     fn shape_word(
         &mut self,
-        fonts: &mut cosmic::FontSystem,
+        fonts: &mut Fonts,
         text: &str,
         chars: &[Char],
         range: Range<usize>,
@@ -272,7 +268,7 @@ impl Learned {
     ) -> Option<()> {
         let word = &chars[range.clone()];
         let shaped = cosmic::ShapeWord::new(
-            fonts,
+            fonts.set(self.set),
             text,
             &self.attrs,
             word[0].start as usize..chars[range.end].start as usize,
@@ -381,7 +377,7 @@ impl Run<'_> {
         &self,
         style: &FontStyle,
         images: &mut Images,
-        fonts: &mut cosmic::FontSystem,
+        fonts: &mut Fonts,
         pen: &mut Pen<'_>,
     ) {
         let face = Face {
