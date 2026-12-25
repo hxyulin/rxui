@@ -13,7 +13,9 @@ mod glyphs;
 mod offscreen;
 mod video;
 
-use crate::scene::{Backend, Counts, Draw, Frame, GlyphTexture, Instance, Nv12, Space, VideoId};
+use crate::scene::{
+    Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
+};
 use buffer::SharedBuffer;
 use glyphs::Glyphs;
 use objc2::{
@@ -31,7 +33,7 @@ use objc2_metal::{
 };
 pub use offscreen::OffscreenTexture;
 use rustc_hash::FxHashMap;
-use std::{ffi::c_void, ops::Range, ptr::NonNull};
+use std::{collections::VecDeque, ffi::c_void, ops::Range, ptr::NonNull};
 use video::Video;
 
 type Device = ProtocolObject<dyn MTLDevice>;
@@ -130,8 +132,23 @@ struct Slot {
     tables: Option<SharedBuffer>,
     /// The version of the tables in `tables`.
     version: u64,
-    /// The frame that uses these buffers, until it is known to have ended.
-    running: Option<(u64, Retained<ProtocolObject<dyn MTLCommandBuffer>>)>,
+    /// The last frame that uses these buffers, or zero.
+    frame: u64,
+}
+
+/// What Metal keeps of one window.
+#[derive(Debug, Default)]
+pub struct MetalScene {
+    slots: [Slot; BUFFERS],
+    /// The slot of the last frame. Its instances are complete.
+    newest: usize,
+    /// Whether the slots hold what the core believes. Not at the start and after an error.
+    valid: bool,
+    /// Instances of the last frame.
+    instances: u32,
+    spaces: Vec<Space>,
+    colors: Vec<[f32; 4]>,
+    version: u64,
 }
 
 /// Draws frames with Metal.
@@ -141,24 +158,17 @@ pub struct Metal {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
     pipelines: Vec<Pipelines>,
-    slots: [Slot; BUFFERS],
-    /// The slot of the last frame. Its instances are complete.
-    newest: usize,
-    /// Whether the slots hold what the core believes. Not at the start and after an error.
-    valid: bool,
     error: Option<MetalError>,
-    /// Instances of the last frame.
-    instances: u32,
-    spaces: Vec<Space>,
-    colors: Vec<[f32; 4]>,
-    version: u64,
     glyphs: [Option<Glyphs>; 2],
     glyph_size: u32,
     /// In place of a texture that has no content yet.
     blank: Glyphs,
     videos: FxHashMap<VideoId, Video>,
     frame: u64,
+    /// All frames up to this one have ended.
     finished: u64,
+    /// The frames after `finished`, in the order of their numbers.
+    running: VecDeque<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     gpu_seconds: f64,
     ranges: Vec<Range<u32>>,
 }
@@ -191,20 +201,14 @@ impl Metal {
             queue,
             library,
             pipelines: Vec::new(),
-            slots: Default::default(),
-            newest: 0,
-            valid: false,
             error: None,
-            instances: 0,
-            spaces: Vec::new(),
-            colors: Vec::new(),
-            version: 0,
             glyphs: [None, None],
             glyph_size: 0,
             blank,
             videos: FxHashMap::default(),
             frame: 0,
             finished: 0,
+            running: VecDeque::new(),
             gpu_seconds: 0.,
             ranges: Vec::new(),
         })
@@ -228,25 +232,17 @@ impl Metal {
     }
     /// Waits for all frames. Tests and measurements need it, a window does not.
     pub fn wait(&mut self) {
-        for slot in &self.slots {
-            if let Some((_, commands)) = &slot.running {
-                commands.waitUntilCompleted();
-            }
-        }
-        self.collect();
+        self.wait_for(self.frame);
     }
 
     /// Looks which frames have ended, without waiting.
     fn collect(&mut self) {
-        for slot in &mut self.slots {
-            let Some((frame, commands)) = &slot.running else {
-                continue;
-            };
+        while let Some(commands) = self.running.front() {
             let status = commands.status();
             if status != MTLCommandBufferStatus::Completed
                 && status != MTLCommandBufferStatus::Error
             {
-                continue;
+                break;
             }
             if status == MTLCommandBufferStatus::Error {
                 let error = commands.error();
@@ -254,10 +250,17 @@ impl Metal {
                 self.error = Some(MetalError::Gpu(message.unwrap_or_default()));
             }
             self.gpu_seconds += commands.GPUEndTime() - commands.GPUStartTime();
-            // Frames of one queue end in order.
-            self.finished = self.finished.max(*frame);
-            slot.running = None;
+            self.finished += 1;
+            self.running.pop_front();
         }
+    }
+    /// Waits until a frame and all before it have ended.
+    fn wait_for(&mut self, frame: u64) {
+        let count = frame.saturating_sub(self.finished) as usize;
+        for commands in self.running.iter().take(count) {
+            commands.waitUntilCompleted();
+        }
+        self.collect();
     }
     fn pipelines(&mut self, format: MTLPixelFormat) -> Result<&Pipelines, MetalError> {
         let index = match self.pipelines.iter().position(|p| p.format == format) {
@@ -292,6 +295,7 @@ impl Metal {
 
     fn try_draw(
         &mut self,
+        scene: &mut MetalScene,
         frame: &Frame<'_>,
         target: MetalTarget<'_>,
     ) -> Result<Counts, MetalError> {
@@ -301,26 +305,18 @@ impl Metal {
         }
         check_target(&self.device, frame, &target)?;
         check_frame(frame)?;
-        if !self.valid {
+        if !scene.valid {
             if frame.spaces.is_none() || frame.colors.is_none() {
                 return Err(MetalError::IncompleteFrame);
             }
             // Running frames keep the old buffers and textures alive.
-            for slot in &mut self.slots {
-                slot.instances = None;
-                slot.tables = None;
-                slot.missed.clear();
-            }
-            self.glyphs = [None, None];
-            self.glyph_size = 0;
-            self.instances = 0;
+            *scene = MetalScene::default();
         }
         self.pipelines(target.texture.pixelFormat())?;
-        let next = (self.newest + 1) % BUFFERS;
-        if let Some((_, commands)) = &self.slots[next].running {
+        let next = scene.next();
+        if scene.slots[next].frame > self.finished {
             // The caller did not ask `ready`.
-            commands.waitUntilCompleted();
-            self.collect();
+            self.wait_for(scene.slots[next].frame);
             if let Some(error) = self.error.take() {
                 return Err(error);
             }
@@ -329,31 +325,32 @@ impl Metal {
             bytes: size_of::<Uniforms>() as u64,
             ..Counts::default()
         };
-        self.write_instances(next, frame, &mut counts)?;
-        self.write_tables(next, frame, &mut counts)?;
-        self.write_glyphs(frame, &mut counts)?;
+        self.write_instances(scene, next, frame, &mut counts)?;
+        self.write_tables(scene, next, frame, &mut counts)?;
         let commands = self.queue.commandBuffer().ok_or(MetalError::OutOfMemory)?;
-        self.encode(next, frame, &target, &commands, &mut counts)?;
+        self.encode(scene, next, frame, &target, &commands, &mut counts)?;
         if let Some(drawable) = target.present {
             commands.presentDrawable(drawable);
         }
         commands.commit();
         self.frame += 1;
-        self.slots[next].running = Some((self.frame, commands));
-        self.newest = next;
-        self.instances = frame.instances;
-        self.valid = true;
+        self.running.push_back(commands);
+        scene.slots[next].frame = self.frame;
+        scene.newest = next;
+        scene.instances = frame.instances;
+        scene.valid = true;
         Ok(counts)
     }
 
     /// Brings the instances of a slot up to date.
     fn write_instances(
         &mut self,
+        scene: &mut MetalScene,
         next: usize,
         frame: &Frame<'_>,
         counts: &mut Counts,
     ) -> Result<(), MetalError> {
-        let mut slot = std::mem::take(&mut self.slots[next]);
+        let mut slot = std::mem::take(&mut scene.slots[next]);
         let needed = frame.instances as usize * INSTANCE;
         if slot.instances.as_ref().is_none_or(|b| b.len() < needed) {
             // Room for half as much again, so that a scene that grows by a few instances
@@ -362,19 +359,19 @@ impl Metal {
             let room = room.next_multiple_of(INSTANCE);
             slot.instances = Some(SharedBuffer::new(&self.device, needed.max(room))?);
             slot.missed.clear();
-            slot.missed.push(0..self.instances.min(frame.instances));
+            slot.missed.push(0..scene.instances.min(frame.instances));
         }
         let buffer = slot.instances.as_mut().expect("created above");
         // SAFETY: `try_draw` made sure that the last frame of this slot has ended, and
         // commits the next one after this function.
         let to = unsafe { buffer.bytes_mut() };
-        let newest = self.slots[self.newest].instances.as_ref();
+        let newest = scene.slots[scene.newest].instances.as_ref();
         if let Some(from) = newest.map(SharedBuffer::bytes) {
             let ranges = &mut self.ranges;
             without(&mut slot.missed, frame.writes, ranges);
             for range in ranges.drain(..) {
                 // The newest buffer has no more than this, if an earlier scene was larger.
-                let range = range.start.min(self.instances)..range.end.min(self.instances);
+                let range = range.start.min(scene.instances)..range.end.min(scene.instances);
                 let range = bytes(&range);
                 counts.bytes += range.len() as u64;
                 to[range.clone()].copy_from_slice(&from[range]);
@@ -389,8 +386,8 @@ impl Metal {
             counts.bytes += data.len() as u64;
             counts.instances += write.data.end - write.data.start;
         }
-        self.slots[next] = slot;
-        for (index, slot) in self.slots.iter_mut().enumerate() {
+        scene.slots[next] = slot;
+        for (index, slot) in scene.slots.iter_mut().enumerate() {
             if index != next && slot.instances.is_some() {
                 let writes = frame.writes.iter();
                 slot.missed
@@ -401,27 +398,28 @@ impl Metal {
     }
     fn write_tables(
         &mut self,
+        scene: &mut MetalScene,
         next: usize,
         frame: &Frame<'_>,
         counts: &mut Counts,
     ) -> Result<(), MetalError> {
         if let Some(spaces) = frame.spaces {
-            self.spaces.clear();
-            self.spaces.extend_from_slice(spaces);
+            scene.spaces.clear();
+            scene.spaces.extend_from_slice(spaces);
         }
         if let Some(colors) = frame.colors {
-            self.colors.clear();
-            self.colors.extend_from_slice(colors);
+            scene.colors.clear();
+            scene.colors.extend_from_slice(colors);
         }
         if frame.spaces.is_some() || frame.colors.is_some() {
-            self.version += 1;
+            scene.version += 1;
         }
-        let slot = &mut self.slots[next];
-        if slot.tables.is_some() && slot.version == self.version {
+        let slot = &mut scene.slots[next];
+        if slot.tables.is_some() && slot.version == scene.version {
             return Ok(());
         }
-        let colors: &[u8] = bytemuck::cast_slice(&self.colors);
-        let spaces: &[u8] = bytemuck::cast_slice(&self.spaces);
+        let colors: &[u8] = bytemuck::cast_slice(&scene.colors);
+        let spaces: &[u8] = bytemuck::cast_slice(&scene.spaces);
         let start = colors.len().next_multiple_of(TABLE_ALIGNMENT);
         // Shaders read no table without entries, but Metal wants a valid offset.
         let needed = start + spaces.len().max(size_of::<Space>());
@@ -433,32 +431,34 @@ impl Metal {
         let to = unsafe { buffer.bytes_mut() };
         to[..colors.len()].copy_from_slice(colors);
         to[start..start + spaces.len()].copy_from_slice(spaces);
-        slot.version = self.version;
+        slot.version = scene.version;
         counts.bytes += (colors.len() + spaces.len()) as u64;
         Ok(())
     }
-    fn write_glyphs(&mut self, frame: &Frame<'_>, counts: &mut Counts) -> Result<(), MetalError> {
-        if frame.glyph_texture_size != self.glyph_size {
-            self.glyph_size = frame.glyph_texture_size;
+    fn write_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
+        check_glyphs(size, glyphs)?;
+        if size != self.glyph_size {
+            // Running frames keep the old textures alive.
+            self.glyph_size = size;
             self.glyphs = [None, None];
         }
-        for upload in frame.glyphs {
+        for upload in glyphs {
             let (index, format) = match upload.texture {
                 GlyphTexture::Mask => (0, MTLPixelFormat::R8Unorm),
                 GlyphTexture::Color => (1, MTLPixelFormat::RGBA8Unorm_sRGB),
             };
             let glyphs = match &mut self.glyphs[index] {
                 Some(glyphs) => glyphs,
-                empty => empty.insert(Glyphs::new(&self.device, format, self.glyph_size)?),
+                empty => empty.insert(Glyphs::new(&self.device, format, size)?),
             };
             glyphs.write(&self.device, upload)?;
-            counts.bytes += upload.pixels.len() as u64;
         }
         Ok(())
     }
 
     fn encode(
         &mut self,
+        scene: &MetalScene,
         next: usize,
         frame: &Frame<'_>,
         target: &MetalTarget<'_>,
@@ -468,7 +468,7 @@ impl Metal {
         let format = target.texture.pixelFormat();
         let pipelines = self.pipelines.iter().find(|p| p.format == format);
         let pipelines = pipelines.ok_or(MetalError::InvalidTarget)?;
-        let slot = &self.slots[next];
+        let slot = &scene.slots[next];
         let (Some(instances), Some(tables)) = (&slot.instances, &slot.tables) else {
             return Err(MetalError::IncompleteFrame);
         };
@@ -496,10 +496,10 @@ impl Metal {
             size: frame.size.map(|v| v as f32),
             scale: frame.scale_factor,
             texture: self.glyph_size.max(1) as f32,
-            spaces: self.spaces.len() as u32,
-            colors: self.colors.len() as u32,
+            spaces: scene.spaces.len() as u32,
+            colors: scene.colors.len() as u32,
         };
-        let colors = size_of_val(self.colors.as_slice()).next_multiple_of(TABLE_ALIGNMENT);
+        let colors = size_of_val(scene.colors.as_slice()).next_multiple_of(TABLE_ALIGNMENT);
         let encoder = commands
             .renderCommandEncoderWithDescriptor(&pass)
             .ok_or(MetalError::OutOfMemory)?;
@@ -580,18 +580,38 @@ impl Metal {
     }
 }
 
+impl MetalScene {
+    fn next(&self) -> usize {
+        (self.newest + 1) % BUFFERS
+    }
+}
+
 impl Backend for Metal {
+    type Scene = MetalScene;
     type Target<'a> = MetalTarget<'a>;
     type Error = MetalError;
 
-    fn ready(&mut self) -> bool {
+    fn ready(&mut self, scene: &mut MetalScene) -> bool {
         self.collect();
         // An error is reported by the next `draw`.
-        self.error.is_some() || self.slots[(self.newest + 1) % BUFFERS].running.is_none()
+        self.error.is_some() || scene.slots[scene.next()].frame <= self.finished
     }
-    fn draw(&mut self, frame: &Frame<'_>, target: MetalTarget<'_>) -> Result<Counts, MetalError> {
-        let result = autoreleasepool(|_| self.try_draw(frame, target));
-        self.valid = result.is_ok();
+    fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
+        let result = autoreleasepool(|_| self.write_glyphs(size, glyphs));
+        if result.is_err() {
+            self.glyph_size = 0;
+            self.glyphs = [None, None];
+        }
+        result
+    }
+    fn draw(
+        &mut self,
+        scene: &mut MetalScene,
+        frame: &Frame<'_>,
+        target: MetalTarget<'_>,
+    ) -> Result<Counts, MetalError> {
+        let result = autoreleasepool(|_| self.try_draw(scene, frame, target));
+        scene.valid = result.is_ok();
         result
     }
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), MetalError> {
@@ -672,8 +692,12 @@ fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
         Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
         Draw::Video { .. } => true,
     });
-    let size = frame.glyph_texture_size;
-    let glyphs = frame.glyphs.iter().all(|glyph| {
+    (writes && draws)
+        .then_some(())
+        .ok_or(MetalError::InvalidFrame)
+}
+fn check_glyphs(size: u32, glyphs: &[GlyphUpload]) -> Result<(), MetalError> {
+    let valid = glyphs.iter().all(|glyph| {
         let [x, y, w, h] = glyph.rect;
         let texel = match glyph.texture {
             GlyphTexture::Mask => 1,
@@ -685,7 +709,7 @@ fn check_frame(frame: &Frame<'_>) -> Result<(), MetalError> {
             && y.checked_add(h).is_some_and(|bottom| bottom <= size)
             && glyph.pixels.len() == w as usize * h as usize * texel
     });
-    (writes && draws && glyphs && size <= 16384)
+    (valid && size <= 16384)
         .then_some(())
         .ok_or(MetalError::InvalidFrame)
 }

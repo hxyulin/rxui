@@ -186,6 +186,7 @@ mod measure {
             }
             draws.extend_from_slice(frame.draws);
             let core = usage().0;
+            gpu.set_glyphs(engine);
             gpu.draw(&Frame {
                 draws: &draws,
                 ..frame

@@ -159,11 +159,6 @@ pub struct Frame<'a> {
     pub spaces: Option<&'a [Space]>,
     /// All colors of the theme as straight sRGB, if one changed.
     pub colors: Option<&'a [[f32; 4]]>,
-    /// Side length of each glyph texture. If it differs from the last frame, `glyphs` has the
-    /// whole content again.
-    pub glyph_texture_size: u32,
-    /// New glyph images.
-    pub glyphs: &'a [GlyphUpload],
     /// What to draw, from back to front.
     pub draws: &'a [Draw],
 }
@@ -180,17 +175,39 @@ pub struct Counts {
 }
 
 /// Draws frames into a target, which each backend defines.
+///
+/// One backend serves all windows of a thread. The windows share its glyph textures and videos,
+/// and each has a [`Self::Scene`] of its own. The host does these steps for one window before it
+/// starts with the next, because a window can empty the glyph textures for all:
+///
+/// 1. `Window::frame` writes the scene and draws new glyph images.
+/// 2. [`Self::set_glyphs`] gets these images.
+/// 3. [`Self::draw`] draws the scene.
 pub trait Backend {
+    /// The instances and tables of one window. A new one is empty.
+    type Scene: Default;
     /// A window image or a texture.
     type Target<'a>;
     /// What went wrong.
     type Error: std::error::Error + 'static;
 
     /// Whether [`Self::draw`] can start now without waiting for the GPU.
-    fn ready(&mut self) -> bool;
+    fn ready(&mut self, scene: &mut Self::Scene) -> bool;
+    /// Adds glyph images to the textures. `size` is the side length of each texture. If it
+    /// differs from the last call, `glyphs` has the whole content again.
+    ///
+    /// After an error, the images count as lost, and the next call has to contain all of them.
+    fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), Self::Error>;
     /// Applies the changes and draws. After an error, the changes count as lost, and the next
-    /// frame has to contain everything.
-    fn draw(&mut self, frame: &Frame<'_>, target: Self::Target<'_>) -> Result<Counts, Self::Error>;
+    /// frame of this scene has to contain everything.
+    ///
+    /// An error can come from an earlier frame, also from one of another scene.
+    fn draw(
+        &mut self,
+        scene: &mut Self::Scene,
+        frame: &Frame<'_>,
+        target: Self::Target<'_>,
+    ) -> Result<Counts, Self::Error>;
     /// Replaces the picture of a video. The next [`Self::draw`] shows it.
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), Self::Error>;
 }
