@@ -53,7 +53,7 @@ pub struct InputSpec {
     /// Writes the value that the input shows.
     pub(crate) write: Option<Run<str>>,
     /// Gets each edit instead.
-    pub(crate) change: Option<Run<TextChange>>,
+    pub(crate) change: Option<Rc<dyn Fn(TextChange)>>,
     pub(crate) placeholder: String,
 }
 /// What one input keeps. Positions are bytes of the text.
@@ -422,7 +422,7 @@ impl Window {
         let change = TextChange { value };
         in_window(self.id, || {
             match (&spec.change, &spec.write) {
-                (Some(change_with), _) => change_with(&change),
+                (Some(change_with), _) => change_with(change.clone()),
                 (None, Some(write)) => write(&change.value),
                 (None, None) => {}
             }

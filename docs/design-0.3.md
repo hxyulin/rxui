@@ -73,7 +73,7 @@ full pass, as `cx.memo` does today.
 ## API
 
 Values, `each`, `when`, `part`, builders and listeners were compiled against a prototype or a mock.
-`switch`, `derive`, `ui.state`, `ui.control` and `ui.handler` are only designed, and the slice has to
+`switch`, `derive`, `ui.keep`, `ui.control` and `ui.handler` are only designed, and the slice has to
 prove them. Names can still change.
 
 ### Views are built once
@@ -142,10 +142,12 @@ places. A reference to an element serves for focus, scrolling and reading its pl
 
 A combobox has an open state, a query and a highlight that the application does not care about.
 
-- **`ui.state(key, init)`** gives state that belongs to the placement of the view. It stays when the
-  view is built again, and ends when the element is removed.
-- **`ui.control(state, |ui| ...)`** makes a scope in which `this` is that state. A control is a
-  function that uses it.
+- **`ui.keep(key, init)`** gives what the control keeps, usually a `Value` or a reference to an
+  element. It belongs to the placement of the view. It stays when the part around the control runs
+  again, and ends with this part. A control gets the key from its caller.
+- **`ui.control(value, |ui| ...)`** makes a scope in which `this` is `value`. This is a plain struct
+  with the arguments and with what the control keeps. It is made again in each run, so it never
+  has old arguments. A control is a function that uses it.
 - **`ui.handler(|this, event, cx| ...)`** makes a listener of the application's view. The control can
   call it from its own scope, such as `on_choose`.
 - **Content** of the application inside a control, such as the rows of a popup, is a closure that
@@ -164,7 +166,7 @@ So a second key in the same frame edits the accepted text.
 
 ### One view in two places
 
-Values and fields are shared. Focus, caret, hover, scroll offset, theme, density, `ui.state` and
+Values and fields are shared. Focus, caret, hover, scroll offset, theme, density, `ui.keep` and
 running transitions belong to each place. Handles for focus, scrolling and position work as in
 0.2: a handle means the place that the current event came from, and a task keeps a weak reference
 to one place.

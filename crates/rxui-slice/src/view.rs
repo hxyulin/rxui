@@ -18,7 +18,7 @@ use crate::{
     value::Value,
     words::{Out, Words},
 };
-use std::{fmt, hash::Hash, marker::PhantomData, rc::Rc};
+use std::{any::TypeId, fmt, hash::Hash, marker::PhantomData, rc::Rc};
 
 /// Something that an application shows.
 pub trait View: Sized + 'static {
@@ -383,23 +383,27 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.element()
     }
 
-    /// State that belongs to this place of the view. It stays when the view is built again, and
-    /// ends with the part of the view that uses it.
+    /// Something that belongs to this place of the view, usually a [`Value`] or an
+    /// [`ElementRef`]. `init` runs only the first time. Later runs of the part or the view get a
+    /// clone of the same thing. It ends with the part of the view that uses it.
+    ///
+    /// Controls share the keys of the part that they are in. A control that calls this gets a key
+    /// from its caller.
     ///
     /// # Panics
     /// If the same part uses a key twice for the same type.
-    pub fn state<S: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> S) -> Entity<S> {
-        self.rec.state(self.entity.id(), key, init)
+    pub fn keep<S: Clone + 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> S) -> S {
+        self.rec.keep(self.entity.place().scope, key, init)
     }
-    /// Like [`Self::state`], for a single value.
-    pub fn value<T: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> T) -> Value<T> {
-        self.state(key, || Value::new(init())).peek(Value::clone)
+    /// Creates elements whose listeners and parts get `value` instead of the view.
+    ///
+    /// `value` is made again in each run of the part around it, so it always has the current
+    /// arguments. What has to stay comes from [`Self::keep`].
+    pub fn control<S: 'static>(&mut self, value: S, f: impl FnOnce(&mut Ui<'_, S>)) {
+        let place = self.rec.control(self.entity.place(), TypeId::of::<S>());
+        f(&mut Ui::new(self.rec, &Entity::of_control(value, place)));
     }
-    /// Creates elements whose listeners and parts get `state` instead of the view.
-    pub fn control<S: 'static>(&mut self, state: &Entity<S>, f: impl FnOnce(&mut Ui<'_, S>)) {
-        f(&mut Ui::new(self.rec, state));
-    }
-    /// The view, or the state of a control, that listeners get.
+    /// The view or the control that listeners get.
     pub fn entity(&self) -> &Entity<V> {
         self.entity
     }
@@ -421,21 +425,21 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn insert(&mut self, content: &Slot) {
         (content.0)(self.rec);
     }
-    /// Runs `f` when this view, or the state of this control, appears in a window. It runs after
+    /// Runs `f` when this view or control appears in a window. It runs after
     /// the elements exist, and before they show for the first time.
     ///
     /// A view that is shown in two places appears twice.
     pub fn on_mount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
         self.hook(false, f);
     }
-    /// Runs `f` when this view, or the state of this control, left a window.
+    /// Runs `f` when this view or control left a window.
     pub fn on_unmount(&mut self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
         self.hook(true, f);
     }
     fn hook(&mut self, leaves: bool, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) {
         let entity = self.entity.clone();
         self.rec.hooks.push(Hook {
-            owner: self.entity.id(),
+            owner: self.entity.place().owner,
             leaves,
             call: Rc::new(move || entity.update_for(None, |view, cx| f(view, cx))),
         });
@@ -668,7 +672,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
     }
     /// Gets each edit instead of the value. Directly afterwards, the input shows its value, so
     /// the listener decides what the edit becomes.
-    pub fn on_change(mut self, f: impl Fn(&mut V, &TextChange, &mut Cx<'_, V>) + 'static) -> Self {
+    pub fn on_change(mut self, f: impl Fn(&mut V, TextChange, &mut Cx<'_, V>) + 'static) -> Self {
         let entity = self.ui.entity.clone();
         self.spec().change = Some(Rc::new(move |change| {
             entity.update_for(None, |view, cx| f(view, change, cx));

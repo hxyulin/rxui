@@ -4,7 +4,7 @@
 //! cargo run --release -p rxui-slice --features window --example controls_window
 //! ```
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-use rxui_slice::{Entity, ListValue, TextChange, Ui, Value, View, engine::Engine, scene::Paint};
+use rxui_slice::{Entity, ListValue, Ui, Value, View, engine::Engine, scene::Paint};
 
 #[path = "shared/controls.rs"]
 mod controls;
@@ -41,7 +41,7 @@ impl View for Controls {
                         .padding(6.)
                         .border(1.)
                         .border_color(line)
-                        .on_change(|this, e: &TextChange, _| {
+                        .on_change(|this, e, _| {
                             let digits = e.value.chars().filter(char::is_ascii_digit);
                             this.port.set(digits.take(4).collect());
                         });

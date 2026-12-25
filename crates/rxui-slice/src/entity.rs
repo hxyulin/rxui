@@ -12,12 +12,22 @@ use std::{
 
 struct Inner<V> {
     follow: Follow,
+    place: Place,
     value: RefCell<V>,
 }
 impl<V> Followed for Inner<V> {
     fn follow(&self) -> &Follow {
         &self.follow
     }
+}
+
+/// How `ui.keep` and `ui.on_mount` find something again when a part runs again.
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    /// ID of the view. A control uses that of the view around it.
+    pub scope: u32,
+    /// Differs for each view and control in a part.
+    pub owner: u64,
 }
 
 /// Shared state, usually a view. It ends with its last handle, and `Drop` cleans up.
@@ -41,8 +51,21 @@ impl<V> fmt::Debug for Entity<V> {
 impl<V: 'static> Entity<V> {
     /// Makes an entity.
     pub fn new(value: V) -> Self {
+        let follow = Follow::new();
+        let place = Place {
+            scope: follow.id,
+            owner: follow.id.into(),
+        };
+        Self::with_place(value, follow, place)
+    }
+    /// Makes the state of a control for one run of the part around it.
+    pub(crate) fn of_control(value: V, place: Place) -> Self {
+        Self::with_place(value, Follow::new(), place)
+    }
+    fn with_place(value: V, follow: Follow, place: Place) -> Self {
         Self(Rc::new(Inner {
-            follow: Follow::new(),
+            follow,
+            place,
             value: RefCell::new(value),
         }))
     }
@@ -99,6 +122,9 @@ impl<V: 'static> Entity<V> {
         if self.0.follow.read() {
             request_sweep(self.0.clone());
         }
+    }
+    pub(crate) fn place(&self) -> Place {
+        self.0.place
     }
     pub(crate) fn id(&self) -> u32 {
         self.0.follow.id

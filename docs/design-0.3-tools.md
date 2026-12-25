@@ -17,7 +17,7 @@ records causes from the start, instead of tools finding them later.
 | Fields of a view or of a type in it | As in 0.2 | Yes |
 
 - **Building again** finds each element at its place, by kind and key, as `part` does. So focus,
-  scroll offsets, text selection and `ui.state` stay. Values are in the entity and stay too.
+  scroll offsets, text selection and `ui.keep` stay. Values are in the entity and stay too.
 - It is a transaction. New followers, listeners and templates are collected first, then replace
   the old ones together. If `build` panics, the old set stays.
 - Listeners and `map` functions come from the new code, because the view was built again. In 0.2,
