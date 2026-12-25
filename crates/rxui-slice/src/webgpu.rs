@@ -2,8 +2,13 @@
 //!
 //! wgpu cannot write a buffer that the GPU still reads. So the instances are in one buffer in
 //! GPU memory, and each change goes there through the upload buffers of wgpu.
-use crate::scene::{
-    Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
+use crate::{
+    scene::{
+        Backend, Counts, Draw, Frame, GlyphTexture, GlyphUpload, Instance, Nv12, Space, VideoId,
+    },
+    webgpu_common::{
+        Uniforms, VideoDraw, clear_color, frame_is_valid, glyphs_are_valid, picture_is_valid,
+    },
 };
 use rustc_hash::FxHashMap;
 use std::{
@@ -49,24 +54,6 @@ impl std::fmt::Display for WebGpuError {
 }
 impl std::error::Error for WebGpuError {}
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct Uniforms {
-    size: [f32; 2],
-    scale: f32,
-    texture: f32,
-    spaces: u32,
-    colors: u32,
-    padding: [u32; 2],
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct VideoDraw {
-    rect: [f32; 4],
-    size: [f32; 2],
-    space: u32,
-    padding: u32,
-}
 const VIDEO_DRAW: u64 = size_of::<VideoDraw>() as u64;
 
 #[derive(Debug)]
@@ -311,7 +298,9 @@ impl WebGpu {
         if [texture.width(), texture.height()] != frame.size {
             return Err(WebGpuError::InvalidTarget);
         }
-        check_frame(frame)?;
+        if !frame_is_valid(frame) {
+            return Err(WebGpuError::InvalidFrame);
+        }
         if !scene.valid {
             if frame.spaces.is_none() || frame.colors.is_none() {
                 return Err(WebGpuError::IncompleteFrame);
@@ -444,7 +433,10 @@ impl WebGpu {
     }
     fn write_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), WebGpuError> {
         self.check()?;
-        check_glyphs(size, glyphs, self.device.limits().max_texture_dimension_2d)?;
+        let limit = self.device.limits().max_texture_dimension_2d;
+        if !glyphs_are_valid(size, glyphs, limit) {
+            return Err(WebGpuError::InvalidFrame);
+        }
         if size != self.glyph_size {
             self.glyph_size = size;
             self.glyphs = [None, None];
@@ -506,20 +498,8 @@ impl WebGpu {
         let pipelines = &self.pipelines[pipelines];
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
-            let [r, g, b, a] = frame.background.map(f64::from);
-            let light = |v: f64| {
-                a * if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            let clear = wgpu::Color {
-                r: light(r),
-                g: light(g),
-                b: light(b),
-                a,
-            };
+            let [r, g, b, a] = clear_color(frame.background);
+            let clear = wgpu::Color { r, g, b, a };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("RXUI scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -617,14 +597,7 @@ impl Backend for WebGpu {
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), WebGpuError> {
         self.check()?;
         let [width, height] = picture.size;
-        let limit = self.device.limits().max_texture_dimension_2d;
-        let bytes = width as usize * height as usize;
-        if [width, height]
-            .iter()
-            .any(|&v| v == 0 || !v.is_multiple_of(2) || v > limit)
-            || picture.luma.len() != bytes
-            || picture.chroma.len() != bytes / 2
-        {
+        if !picture_is_valid(picture, self.device.limits().max_texture_dimension_2d) {
             return Err(WebGpuError::InvalidPicture);
         }
         if self
@@ -662,37 +635,6 @@ fn report(reports: &Reports, error: WebGpuError) {
     if last.is_none() || matches!(error, WebGpuError::DeviceLost(_)) {
         *last = Some(error);
     }
-}
-fn check_frame(frame: &Frame<'_>) -> Result<(), WebGpuError> {
-    let writes = frame.writes.iter().all(|write| {
-        let count = write.data.end.checked_sub(write.data.start);
-        let end = count.and_then(|count| write.at.checked_add(count));
-        end.is_some_and(|end| end <= frame.instances) && write.data.end as usize <= frame.data.len()
-    });
-    let draws = frame.draws.iter().all(|draw| match draw {
-        Draw::Instances(range) => range.start <= range.end && range.end <= frame.instances,
-        Draw::Video { .. } => true,
-    });
-    (writes && draws)
-        .then_some(())
-        .ok_or(WebGpuError::InvalidFrame)
-}
-fn check_glyphs(size: u32, glyphs: &[GlyphUpload], limit: u32) -> Result<(), WebGpuError> {
-    let valid = glyphs.iter().all(|glyph| {
-        let [x, y, w, h] = glyph.rect;
-        let texel = match glyph.texture {
-            GlyphTexture::Mask => 1,
-            GlyphTexture::Color => 4,
-        };
-        w > 0
-            && h > 0
-            && x.checked_add(w).is_some_and(|right| right <= size)
-            && y.checked_add(h).is_some_and(|bottom| bottom <= size)
-            && glyph.pixels.len() == w as usize * h as usize * texel
-    });
-    (valid && size <= limit)
-        .then_some(())
-        .ok_or(WebGpuError::InvalidFrame)
 }
 fn create_buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {

@@ -1,0 +1,152 @@
+//! What this process has used so far, and what the examples find on this computer.
+#![allow(unsafe_code)]
+#![allow(dead_code, reason = "not every example needs all of it")]
+use rxui_slice::engine::Engine;
+
+#[cfg(target_os = "macos")]
+mod system {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    pub const COUNTED: &str = "user space and kernel";
+    pub const CPU_CLOCK: i32 = 12;
+    fn words() -> [u64; 128] {
+        // More than `rusage_info_v6` has.
+        let mut words = [0u64; 128];
+        // SAFETY: flavor 6 writes one `rusage_info_v6`, which is smaller than `words`.
+        let result = unsafe { proc_pid_rusage(std::process::id() as i32, 6, words.as_mut_ptr()) };
+        assert_eq!(result, 0, "cannot read the usage of this process");
+        words
+    }
+    pub fn start() {}
+    pub fn instructions() -> u64 {
+        words()[31]
+    }
+    /// The physical footprint, which has the memory of the GPU too.
+    pub fn memory() -> [u64; 2] {
+        [words()[9], 0]
+    }
+}
+#[cfg(target_os = "linux")]
+mod system {
+    use std::{fs::File, io::Read as _, os::fd::FromRawFd as _, sync::OnceLock};
+    unsafe extern "C" {
+        fn syscall(number: i64, ...) -> i64;
+    }
+    pub const COUNTED: &str = "user space only, because the kernel does not permit more";
+    pub const CPU_CLOCK: i32 = 2;
+    static COUNTERS: OnceLock<Vec<File>> = OnceLock::new();
+    /// Counts this thread and all that it starts later. So it has to run first.
+    pub fn start() {
+        const PERF_EVENT_OPEN: i64 = if cfg!(target_arch = "x86_64") {
+            298
+        } else {
+            241
+        };
+        const INSTRUCTIONS: u64 = 1;
+        const INHERIT: u64 = 1 << 1;
+        const NO_KERNEL: u64 = 1 << 5 | 1 << 6;
+        // A processor with two kinds of cores has a counter for each kind. The number of the
+        // counter is in the high half of the event.
+        let kinds: Vec<u64> = (["cpu_core", "cpu_atom"].iter())
+            .filter_map(|kind| {
+                let path = format!("/sys/bus/event_source/devices/{kind}/type");
+                std::fs::read_to_string(path).ok()?.trim().parse().ok()
+            })
+            .collect();
+        let kinds = if kinds.is_empty() { vec![0] } else { kinds };
+        let open = |kind: u64| {
+            // The first version of `perf_event_attr`: type and size, event, and then the flags.
+            let mut attributes = [0u64; 8];
+            attributes[0] = 64 << 32;
+            attributes[1] = INSTRUCTIONS | kind << 32;
+            attributes[5] = INHERIT | NO_KERNEL;
+            // SAFETY: The call reads 64 bytes, and returns a file or -1.
+            let file = unsafe { syscall(PERF_EVENT_OPEN, attributes.as_ptr(), 0, -1, -1, 0) };
+            let error = std::io::Error::last_os_error();
+            assert!(file >= 0, "cannot count instructions: {error}");
+            // SAFETY: The call above opened the file, and nothing else has it.
+            unsafe { File::from_raw_fd(file as i32) }
+        };
+        let files = kinds.into_iter().map(open).collect();
+        COUNTERS.set(files).expect("started once");
+    }
+    pub fn instructions() -> u64 {
+        let read = |mut file: &File| {
+            let mut value = [0; 8];
+            file.read_exact(&mut value)
+                .expect("cannot read the counter");
+            u64::from_ne_bytes(value)
+        };
+        COUNTERS.get().expect("started").iter().map(read).sum()
+    }
+    /// The share of this process in main memory, and what the driver reports for its GPU
+    /// buffers. On an integrated GPU, a part of the second can be in the first too. Drivers
+    /// outside of the kernel tree report nothing.
+    pub fn memory() -> [u64; 2] {
+        let sum = |text: &str, name: &str| -> u64 {
+            (text.lines())
+                .filter_map(|line| line.strip_prefix(name)?.split_once(':'))
+                .filter_map(|(_, value)| {
+                    let mut words = value.split_whitespace();
+                    let number: u64 = words.next()?.parse().ok()?;
+                    Some(match words.next() {
+                        Some("kB" | "KiB") => number << 10,
+                        Some("MiB") => number << 20,
+                        _ => number,
+                    })
+                })
+                .sum()
+        };
+        let main = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+        let mut clients = std::collections::HashMap::new();
+        for file in std::fs::read_dir("/proc/self/fdinfo")
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let text = std::fs::read_to_string(file.path()).unwrap_or_default();
+            let client = text.lines().find(|line| line.starts_with("drm-client-id"));
+            // Two files of one client report the same memory.
+            if let Some(client) = client {
+                clients.insert(client.to_owned(), sum(&text, "drm-resident-"));
+            }
+        }
+        [sum(&main, "Pss"), clients.values().sum()]
+    }
+}
+pub use system::{COUNTED, instructions, memory, start};
+
+/// Microseconds of CPU time on all threads and in the kernel.
+pub fn cpu_time() -> f64 {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
+    }
+    let mut time = [0i64; 2];
+    // SAFETY: The call writes seconds and nanoseconds.
+    let result = unsafe { clock_gettime(system::CPU_CLOCK, &raw mut time) };
+    assert_eq!(result, 0, "cannot read the clock of this process");
+    time[0] as f64 * 1e6 + time[1] as f64 / 1e3
+}
+
+/// An engine with a font of this computer, or the one in `RXUI_SLICE_FONT`. That is a path, a
+/// colon and the name of the family.
+pub fn engine() -> Engine {
+    let chosen = std::env::var("RXUI_SLICE_FONT").ok();
+    let known = [
+        ("/System/Library/Fonts/SFNS.ttf", "System Font"),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "Noto Sans",
+        ),
+        ("/usr/share/fonts/noto/NotoSans-Regular.ttf", "Noto Sans"),
+    ];
+    let mut fonts = (chosen.iter().filter_map(|font| font.split_once(':'))).chain(known);
+    let (font, family) = fonts
+        .find_map(|(path, family)| Some((std::fs::read(path).ok()?, family)))
+        .expect("no known font, set RXUI_SLICE_FONT to `path:family`");
+    let mut engine = Engine::new();
+    engine.load_font(font).unwrap();
+    engine.set_family(family);
+    engine
+}

@@ -1,12 +1,12 @@
-//! Measures the text engine and both backends without a window, on macOS.
+//! Measures the text engine and all backends without a window.
 //!
 //! ```sh
 //! cargo run --release -p rxui-slice --example metal_webgpu
 //! ```
 //!
 //! Each line comes from a process of its own, because memory is measured per process. All
-//! instructions of the process count, on every thread and in the kernel. As in the measurements
-//! of 0.2, each frame waits for the GPU before the next one starts.
+//! instructions of the process count, on every thread, and on macOS also in the kernel. As in
+//! the measurements of 0.2, each frame waits for the GPU before the next one starts.
 //!
 //! - `shape`: text to glyphs, with measuring them first as layout does.
 //! - `write`: what `draw` takes on top of a frame without changes.
@@ -14,22 +14,43 @@
 //! - `wait`: until the GPU is done, including the work of the driver on other threads.
 //! - `busy`: time per frame without changes while the GPU always has another one to draw.
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 fn main() {
     measure::main();
 }
-#[cfg(not(all(target_os = "macos", feature = "wgpu")))]
+#[cfg(not(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+)))]
 fn main() {
-    println!("this example needs macOS and the feature `wgpu`");
+    println!("this example needs macOS or Linux, and the feature `wgpu` or `hal`");
 }
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 #[path = "shared/gpu.rs"]
 mod gpu;
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
+#[path = "shared/usage.rs"]
+mod usage;
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(feature = "hal", feature = "wgpu")
+))]
 mod measure {
-    use super::gpu::{Gpu, usage};
+    use super::{
+        gpu::Gpu,
+        usage::{self, COUNTED, engine, instructions},
+    };
     use rxui_slice::{
         engine::Engine,
         scene::{Draw, Frame, Instance, Kind, Nv12, Paint, Space, VideoId, Write},
@@ -121,14 +142,6 @@ mod measure {
         let row = label / 20 % 26;
         [(label % 20 * 54 + 10) as f32, (row * 19 + 10) as f32]
     }
-    fn engine() -> Engine {
-        let mut engine = Engine::new();
-        let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
-        engine.load_font(font).unwrap();
-        engine.set_family("System Font");
-        engine
-    }
-
     /// Sums of instructions and time per part of a frame.
     #[derive(Default)]
     struct Parts {
@@ -138,11 +151,11 @@ mod measure {
     struct Clock(u64, Instant);
     impl Clock {
         fn start() -> Self {
-            Self(usage().0, Instant::now())
+            Self(instructions(), Instant::now())
         }
         fn end(self, parts: &mut Parts, part: usize) {
             parts.seconds[part] += self.1.elapsed().as_secs_f64();
-            parts.instructions[part] += usage().0 - self.0;
+            parts.instructions[part] += instructions() - self.0;
         }
     }
 
@@ -346,7 +359,7 @@ mod measure {
             .map(|v| v as f64 / frames / 1e6)
             .into_iter())
         .chain(parts.seconds.map(|v| v / frames * 1e6))
-        .chain([busy * 1e6, usage().1 as f64 / 1e6]);
+        .chain([busy * 1e6, usage::memory()[0] as f64 / 1e6]);
         println!(
             "{}",
             numbers.map(|v| v.to_string()).collect::<Vec<_>>().join(" ")
@@ -368,19 +381,19 @@ mod measure {
     }
 
     pub fn main() {
+        usage::start();
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let [index, backend] = &*args {
             return case(index.parse().unwrap(), backend);
         }
         println!(
-            "millions of instructions and microseconds of the calling thread per frame, \
-             \
-             microseconds per frame of a busy GPU without changes, MB of the process\n\
+            "millions of instructions ({COUNTED}) and microseconds of the calling thread per \
+             frame, microseconds per frame of a busy GPU without changes, MB of the process\n\
              {:26} {:6} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} {:>6} | {:>6} {:>6}",
             "", "", "shape", "write", "submit", "wait", "total", "shape", "draw", "busy", "memory"
         );
         for (index, name) in CASES.iter().enumerate() {
-            for backend in ["Metal", "wgpu"] {
+            for backend in Gpu::names() {
                 let [first, draw, wait, first_us, draw_us, _, gpu, memory] = child(index, backend);
                 if *name == "no frame" {
                     println!("{name:26} {backend:6} {gpu:.0} us to create, {memory:.0} MB");
