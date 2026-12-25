@@ -1,25 +1,5 @@
-//! What the backends on wgpu and on wgpu-hal have in common: the data of their shader, and the
-//! checks of a frame.
+//! Checks of what the core gives to a backend.
 use crate::scene::{Draw, Frame, GlyphTexture, GlyphUpload, Nv12};
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct Uniforms {
-    pub size: [f32; 2],
-    pub scale: f32,
-    pub texture: f32,
-    pub spaces: u32,
-    pub colors: u32,
-    pub padding: [u32; 2],
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct VideoDraw {
-    pub rect: [f32; 4],
-    pub size: [f32; 2],
-    pub space: u32,
-    pub padding: u32,
-}
 
 /// Whether all ranges of a frame are inside of their data.
 pub(crate) fn frame_is_valid(frame: &Frame<'_>) -> bool {
@@ -59,16 +39,4 @@ pub(crate) fn picture_is_valid(picture: &Nv12<'_>, limit: u32) -> bool {
         .all(|&v| v != 0 && v.is_multiple_of(2) && v <= limit)
         && picture.luma.len() == bytes
         && picture.chroma.len() == bytes / 2
-}
-/// The background as premultiplied linear light.
-pub(crate) fn clear_color(background: [f32; 4]) -> [f64; 4] {
-    let [r, g, b, a] = background.map(f64::from);
-    let light = |v: f64| {
-        a * if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    [light(r), light(g), light(b), a]
 }

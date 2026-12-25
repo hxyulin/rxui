@@ -1,9 +1,5 @@
 //! Draws the same frames with all backends and with RXUI 0.2, without a window.
 //!
-//! `RXUI_SLICE_GPU` is a part of the name of the GPU for the wgpu-hal backend. With
-//! `RXUI_SLICE_VALIDATE`, that backend uses the validation layers of Vulkan, and each error ends
-//! the tests.
-//!
 //! Set `RXUI_SLICE_IMAGES` to a directory to get the pictures of the comparisons with 0.2.
 #![cfg(feature = "wgpu")]
 
@@ -11,8 +7,6 @@ use rxui_draw::{
     BoxShadow, CornerRadii, FramebufferOptions, GraphicsContext, Painter, Rect, ShapeDraw, Stroke,
     TextBuffer, TextDraw, TextRasterOptions, TextSystem, Transform2D,
 };
-#[cfg(feature = "hal")]
-use rxui_slice::hal::{Hal, HalError, HalOptions, HalScene, HalTexture, Memory};
 #[cfg(target_os = "macos")]
 use rxui_slice::metal::{Metal, MetalError, MetalScene, OffscreenTexture};
 use rxui_slice::{
@@ -81,71 +75,6 @@ impl Screen for MetalScreen {
     fn read(&mut self) -> Vec<u8> {
         self.texture.read(&mut self.metal)
     }
-}
-#[cfg(feature = "hal")]
-struct HalScreen {
-    hal: Hal,
-    scene: HalScene,
-    texture: HalTexture,
-}
-#[cfg(feature = "hal")]
-impl HalScreen {
-    fn new(size: [u32; 2], memory: Memory) -> Self {
-        let mut hal = hal(memory);
-        let texture = HalTexture::new(&mut hal, size).unwrap();
-        Self {
-            hal,
-            scene: HalScene::default(),
-            texture,
-        }
-    }
-    fn try_draw(&mut self, frame: &Frame<'_>) -> Result<Counts, HalError> {
-        let target = self.texture.target();
-        self.hal.draw(&mut self.scene, frame, target)
-    }
-}
-#[cfg(feature = "hal")]
-impl Screen for HalScreen {
-    fn draw(&mut self, frame: &Frame<'_>) -> Counts {
-        self.try_draw(frame).unwrap()
-    }
-    fn glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) {
-        self.hal.set_glyphs(size, glyphs).unwrap();
-    }
-    fn video(&mut self, video: VideoId, picture: &Nv12<'_>) {
-        self.hal.set_video(video, picture).unwrap();
-    }
-    fn read(&mut self) -> Vec<u8> {
-        self.texture.read(&mut self.hal).unwrap()
-    }
-}
-#[cfg(feature = "hal")]
-fn hal(memory: Memory) -> Hal {
-    struct Errors;
-    impl log::Log for Errors {
-        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-            metadata.level() <= log::Level::Warn
-        }
-        fn log(&self, record: &log::Record<'_>) {
-            if self.enabled(record.metadata()) {
-                eprintln!("{} {}: {}", record.level(), record.target(), record.args());
-                if record.level() == log::Level::Error {
-                    std::process::abort();
-                }
-            }
-        }
-        fn flush(&self) {}
-    }
-    let validate = std::env::var_os("RXUI_SLICE_VALIDATE").is_some();
-    if validate && log::set_logger(&Errors).is_ok() {
-        log::set_max_level(log::LevelFilter::Warn);
-    }
-    let options = HalOptions {
-        gpu: std::env::var("RXUI_SLICE_GPU").ok(),
-        memory,
-        validate,
-    };
-    Hal::new(&options).unwrap()
 }
 struct WgpuScreen {
     graphics: GraphicsContext,
@@ -232,19 +161,11 @@ const NAMES: &[&str] = &[
     "wgpu",
     #[cfg(target_os = "macos")]
     "Metal",
-    #[cfg(feature = "hal")]
-    "wgpu-hal",
-    #[cfg(feature = "hal")]
-    "wgpu-hal with uploads",
 ];
 fn new_screen(name: &str, size: [u32; 2]) -> Box<dyn Screen> {
     match name {
         #[cfg(target_os = "macos")]
         "Metal" => Box::new(MetalScreen::new(size)),
-        #[cfg(feature = "hal")]
-        "wgpu-hal" => Box::new(HalScreen::new(size, Memory::Automatic)),
-        #[cfg(feature = "hal")]
-        "wgpu-hal with uploads" => Box::new(HalScreen::new(size, Memory::Upload)),
         _ => Box::new(WgpuScreen::new(size)),
     }
 }
@@ -703,7 +624,7 @@ fn glyphs_survive_a_larger_texture() {
 }
 
 /// A backend and its targets, for tests with several windows.
-#[cfg(any(target_os = "macos", feature = "hal"))]
+#[cfg(target_os = "macos")]
 trait Offscreen: Sized {
     type Gpu: Backend;
     fn gpu() -> Self::Gpu;
@@ -732,22 +653,6 @@ impl Offscreen for OffscreenTexture {
         self.read(gpu)
     }
 }
-#[cfg(feature = "hal")]
-impl Offscreen for HalTexture {
-    type Gpu = Hal;
-    fn gpu() -> Hal {
-        hal(Memory::Automatic)
-    }
-    fn new(gpu: &mut Hal, size: [u32; 2]) -> Self {
-        HalTexture::new(gpu, size).unwrap()
-    }
-    fn draw(&self, gpu: &mut Hal, scene: &mut HalScene, frame: &Frame<'_>) -> Counts {
-        gpu.draw(scene, frame, self.target()).unwrap()
-    }
-    fn read(&self, gpu: &mut Hal) -> Vec<u8> {
-        self.read(gpu).unwrap()
-    }
-}
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -755,14 +660,8 @@ impl Offscreen for HalTexture {
 fn a_replaced_glyph_does_not_change_running_frames_on_metal() {
     a_replaced_glyph_does_not_change_running_frames::<OffscreenTexture>();
 }
-#[cfg(feature = "hal")]
-#[test]
-#[ignore = "requires a native GPU; run with -- --ignored"]
-fn a_replaced_glyph_does_not_change_running_frames_on_wgpu_hal() {
-    a_replaced_glyph_does_not_change_running_frames::<HalTexture>();
-}
 /// An engine that empties its textures puts other glyphs where running frames read theirs.
-#[cfg(any(target_os = "macos", feature = "hal"))]
+#[cfg(target_os = "macos")]
 fn a_replaced_glyph_does_not_change_running_frames<T: Offscreen>() {
     let size = [1024, 1024];
     let mut gpu = T::gpu();
@@ -1086,24 +985,6 @@ fn a_frame_with_everything_restores_the_picture_after_an_error() {
         scene.draw(&mut screen);
         assert!(screen.read() == before);
     }
-    #[cfg(feature = "hal")]
-    for memory in [Memory::Automatic, Memory::Upload] {
-        let mut screen = HalScreen::new(scene.size, memory);
-        let first = screen.try_draw(&scene.unchanged());
-        assert_eq!(first, Err(HalError::IncompleteFrame));
-        scene.draw(&mut screen);
-        let before = screen.read();
-        let frame = Frame {
-            draws: &bad,
-            ..scene.unchanged()
-        };
-        let error = screen.try_draw(&frame);
-        assert_eq!(error, Err(HalError::InvalidFrame));
-        let partial = screen.try_draw(&scene.unchanged());
-        assert_eq!(partial, Err(HalError::IncompleteFrame));
-        scene.draw(&mut screen);
-        assert!(screen.read() == before);
-    }
 }
 
 #[test]
@@ -1124,21 +1005,6 @@ fn ready_does_not_wait() {
         println!("Metal was busy {refused} times of 200");
         screen.metal.wait();
         assert!(screen.metal.ready(&mut screen.scene));
-    }
-    #[cfg(feature = "hal")]
-    {
-        let mut screen = HalScreen::new(scene.size, Memory::Automatic);
-        let mut refused = 0;
-        for _ in 0..200 {
-            if screen.hal.ready(&mut screen.scene) {
-                scene.draw(&mut screen);
-            } else {
-                refused += 1;
-            }
-        }
-        println!("wgpu-hal was busy {refused} times of 200");
-        screen.hal.wait().unwrap();
-        assert!(screen.hal.ready(&mut screen.scene));
     }
     let mut screen = WgpuScreen::new(scene.size);
     let mut refused = 0;

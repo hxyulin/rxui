@@ -3,8 +3,6 @@
 //! `RXUI_SLICE_GPU` is a part of the name of the GPU to use. `RXUI_SLICE_BACKENDS` has the names
 //! of the backends to measure, with commas between them.
 #![allow(dead_code, reason = "not every example needs all of it")]
-#[cfg(feature = "hal")]
-use rxui_slice::hal::{Hal, HalOptions, HalScene, HalTexture, Memory};
 #[cfg(target_os = "macos")]
 use rxui_slice::metal::{Metal, MetalScene, OffscreenTexture};
 #[cfg(feature = "wgpu")]
@@ -21,8 +19,6 @@ pub enum Gpu {
     Metal(Box<(Metal, MetalScene)>, OffscreenTexture),
     #[cfg(feature = "wgpu")]
     Wgpu(Box<(WebGpu, WebGpuScene)>, wgpu::TextureView),
-    #[cfg(feature = "hal")]
-    Hal(Box<(Hal, HalScene)>, HalTexture),
 }
 /// Runs the same code for each backend.
 macro_rules! each {
@@ -35,24 +31,15 @@ macro_rules! each {
             }
             #[cfg(feature = "wgpu")]
             Gpu::Wgpu($pair, $target) => $code,
-            #[cfg(feature = "hal")]
-            Gpu::Hal($pair, $target) => {
-                let $target = $target.target();
-                $code
-            }
         }
     };
 }
 impl Gpu {
-    /// The names of all backends. `hal-up` is `hal` with upload buffers for all changes.
+    /// The names of all backends.
     pub fn names() -> Vec<&'static str> {
         let all = [
             #[cfg(target_os = "macos")]
             "Metal",
-            #[cfg(feature = "hal")]
-            "hal",
-            #[cfg(feature = "hal")]
-            "hal-up",
             #[cfg(feature = "wgpu")]
             "wgpu",
         ];
@@ -71,21 +58,6 @@ impl Gpu {
                 let format = objc2_metal::MTLTexture::pixelFormat(texture.target().texture);
                 metal.prepare(format).unwrap();
                 Self::Metal(Box::new((metal, MetalScene::default())), texture)
-            }
-            #[cfg(feature = "hal")]
-            "hal" | "hal-up" => {
-                let options = HalOptions {
-                    gpu: std::env::var("RXUI_SLICE_GPU").ok(),
-                    memory: match name {
-                        "hal" => Memory::Automatic,
-                        _ => Memory::Upload,
-                    },
-                    validate: false,
-                };
-                let mut hal = Hal::new(&options).unwrap();
-                let texture = HalTexture::new(&mut hal, size).unwrap();
-                hal.prepare(texture.target()).unwrap();
-                Self::Hal(Box::new((hal, HalScene::default())), texture)
             }
             #[cfg(feature = "wgpu")]
             "wgpu" => {
@@ -141,8 +113,6 @@ impl Gpu {
             Self::Metal(gpu, _) => gpu.0.wait(),
             #[cfg(feature = "wgpu")]
             Self::Wgpu(gpu, _) => gpu.0.wait(),
-            #[cfg(feature = "hal")]
-            Self::Hal(gpu, _) => gpu.0.wait().unwrap(),
         }
     }
 }

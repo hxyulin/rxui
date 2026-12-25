@@ -244,12 +244,10 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
 }
 
 /// Several windows with one engine and one backend.
-#[cfg(any(target_os = "macos", feature = "hal"))]
+#[cfg(target_os = "macos")]
 mod shared {
     use super::*;
     use crate::Offscreen;
-    #[cfg(feature = "hal")]
-    use rxui_slice::hal::HalTexture;
     #[cfg(target_os = "macos")]
     use rxui_slice::metal::OffscreenTexture;
     use rxui_slice::{
@@ -305,12 +303,6 @@ mod shared {
     #[ignore = "requires a native GPU; run with -- --ignored"]
     fn windows_share_an_engine_and_its_textures_on_metal() {
         windows_share_an_engine_and_its_textures::<OffscreenTexture>();
-    }
-    #[cfg(feature = "hal")]
-    #[test]
-    #[ignore = "requires a native GPU; run with -- --ignored"]
-    fn windows_share_an_engine_and_its_textures_on_wgpu_hal() {
-        windows_share_an_engine_and_its_textures::<HalTexture>();
     }
     fn windows_share_an_engine_and_its_textures<T: Offscreen>() {
         let views = [panel("Voltage"), panel("Current")];
@@ -368,12 +360,6 @@ mod shared {
     #[ignore = "requires a native GPU; run with -- --ignored"]
     fn a_new_backend_restores_all_windows_on_metal() {
         a_new_backend_restores_all_windows::<OffscreenTexture>();
-    }
-    #[cfg(feature = "hal")]
-    #[test]
-    #[ignore = "requires a native GPU; run with -- --ignored"]
-    fn a_new_backend_restores_all_windows_on_wgpu_hal() {
-        a_new_backend_restores_all_windows::<HalTexture>();
     }
     fn a_new_backend_restores_all_windows<T: Offscreen>() {
         let view = panel("Voltage");
