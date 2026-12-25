@@ -341,7 +341,7 @@ impl View for Readout {
             }
             c.text(
                 [0., 0.],
-                &format!("{number:?}"),
+                format!("{number:?}"),
                 Lettering::new(10., RED).align(Align::Start, Align::Start),
             );
         });

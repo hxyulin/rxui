@@ -53,7 +53,7 @@ them.
   and references add up.
 - **Inserted content is a part of its own.** `ui.content(...)` makes it and `ui.insert(&slot)` shows it. It runs
   only for what it reads itself, and not when the control runs again with the same content.
-- **`ui.handler` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
+- **`ui.keep`, `ui.handler` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
 
 The place contains the line in the source. If hot reload moves a line, the controls of `ui.add` in it start with
 new state.
@@ -118,6 +118,9 @@ A dialog closes only if a control wrote it. A dialog of a view belongs to the wi
 
 **A button with any content:** `.pressable()` on a row, column or stack. It can have the focus, and Enter and
 Space click it. It keeps its look. For assistive technology it is a button, unless it has another role.
+
+With the role of a checkbox, a switch or a radio button, only Space clicks it. Enter goes on, and presses the
+default button of a dialog. The role decides, so a control needs no second setting, and a row of a list works too.
 
 **A click ends at the control that used it.** This is the first element with a click listener that was written
 inside of a control, or that is a `ui.button` or `.pressable()`. All listeners of this one element run.
@@ -275,6 +278,10 @@ check. Now a listener that changed something causes one. If only one listener ra
 warning names it. The check finds what the screen shows wrong. It cannot find a changed field that nothing
 shows, because Rust gives no way to compare a struct of the application. Content that reads the time or
 a random number differs each time too, and gets a warning.
+
+**They also find a `Value` that `build` reads directly and shows.** Nothing follows such a read. If the value
+changes, also from another thread, the check compares the screen once. It warns only if something would look
+different. `ui.keep("start", || self.count.get())` keeps the first state on purpose, and causes no warning.
 
 Tests that count runs turn this off with `window().set_checks(false)`.
 

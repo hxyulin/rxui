@@ -50,7 +50,8 @@ impl<V> PartialEq for Entity<V> {
     }
 }
 impl<V> Eq for Entity<V> {}
-/// By its identity, as in `==`. The state does not matter.
+/// By its identity, as in `==`. The state does not matter, so it can change while the entity is a
+/// key of a map. Clippy cannot know this: allow its lint `mutable_key_type` there.
 impl<V> Hash for Entity<V> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.follow.id.hash(state);

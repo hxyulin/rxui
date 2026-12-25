@@ -4,12 +4,14 @@
 //! Only pixels near a line get a distance.
 use super::{
     area::Area,
-    shape::{BLOCK, Place, pixel},
+    shape::{Place, pixel},
 };
 use crate::scene::{Instance, Kind};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 type Point = [f32; 2];
+/// Pixels of an arc that get their cover at once. A thin one has few in a row.
+const LANES: usize = 4;
 
 /// Edges with room for smooth pixels.
 fn smooth([left, top, right, bottom]: [f32; 4]) -> Area {
@@ -95,30 +97,31 @@ impl Arc {
         }
         bounds
     }
-    /// `arc_coverage` of the shader for pixels of a row, for places from the center. Both sides
-    /// of each condition are cheap, so the compiler can do many pixels at once.
-    fn coverage(&self, x: [f32; BLOCK], y: f32) -> [f32; BLOCK] {
+    /// `arc_coverage` of the shader times `alpha`, for pixels of a row from column `x` on. `y` is
+    /// the place from the center. Both sides of each condition run, so that the compiler can do four at once.
+    fn shares<const FLAT: bool>(&self, x: i32, y: f32, alpha: f32, out: &mut [[u32; LANES]]) {
         let ([mx, my], [ex, ey]) = (self.middle, self.end);
-        let along = x.map(|x| x * mx + y * my);
-        let across = x.map(|x| (mx * y - my * x).abs());
-        let beyond: [f32; BLOCK] = std::array::from_fn(|i| ex * across[i] - ey * along[i]);
-        let ring = x.map(|x| ((x * x + y * y).sqrt() - self.radius).abs());
-        if !self.is_flat {
-            let end = [ex * self.radius, ey * self.radius];
-            return std::array::from_fn(|i| {
-                let e = [along[i] - end[0], across[i] - end[1]];
-                let from_end = (e[0] * e[0] + e[1] * e[1]).sqrt();
-                let distance = if beyond[i] <= 0. { ring[i] } else { from_end };
-                line_coverage(distance, self.width)
-            });
+        let (radius, width) = (self.radius, self.width);
+        let end = [ex * radius, ey * radius];
+        for (block, out) in out.iter_mut().enumerate() {
+            for (i, out) in out.iter_mut().enumerate() {
+                let x = (x + (block * LANES + i) as i32) as f32 + 0.5 - self.center[0];
+                let q = [x * mx + y * my, (mx * y - my * x).abs()];
+                let beyond = ex * q[1] - ey * q[0];
+                let ring = ((x * x + y * y).sqrt() - radius).abs();
+                let share = if FLAT {
+                    let near = (0.5 - beyond).clamp(0., 1.);
+                    let far = if beyond <= 0. { 1. } else { 0. };
+                    let is_near = ex * q[0] + ey * q[1] > 0.;
+                    (if is_near { near } else { far }) * line_coverage(ring, width)
+                } else {
+                    let e = [q[0] - end[0], q[1] - end[1]];
+                    let from_end = (e[0] * e[0] + e[1] * e[1]).sqrt();
+                    line_coverage(if beyond <= 0. { ring } else { from_end }, width)
+                };
+                *out = (share * alpha + 0.5) as u32;
+            }
         }
-        std::array::from_fn(|i| {
-            let near = (0.5 - beyond[i]).clamp(0., 1.);
-            let far = if beyond[i] <= 0. { 1. } else { 0. };
-            let is_near = ex * along[i] + ey * across[i] > 0.;
-            let inside = if is_near { near } else { far };
-            inside * line_coverage(ring[i], self.width)
-        })
     }
 }
 
@@ -511,6 +514,11 @@ impl Field {
         let Area([left, top, right, bottom]) = area;
         let reach = arc.width * 0.5 + 0.5;
         let half = |radius: f32, y: f32| (radius * radius - y * y).max(0.).sqrt();
+        // Each row writes what it reads.
+        let width = (right - left).max(0) as usize;
+        self.shares
+            .resize(width.next_multiple_of(LANES).max(self.shares.len()), 0);
+        let blocks = &mut self.shares;
         for y in top..bottom {
             let cy = y as f32 + 0.5 - arc.center[1];
             let outer = half(arc.radius + reach, cy);
@@ -526,15 +534,13 @@ impl Field {
                 if from >= to {
                     continue;
                 }
-                self.shares.clear();
-                for start in (from..to).step_by(BLOCK) {
-                    let xs: [f32; BLOCK] =
-                        std::array::from_fn(|i| (start + i as i32) as f32 + 0.5 - arc.center[0]);
-                    let shares = (arc.coverage(xs, cy)).map(|v| (v * alpha + 0.5) as u32);
-                    let count = ((to - start) as usize).min(BLOCK);
-                    self.shares.extend_from_slice(&shares[..count]);
+                let count = (to - from) as usize;
+                let blocks = &mut blocks.as_chunks_mut().0[..count.div_ceil(LANES)];
+                match arc.is_flat {
+                    true => arc.shares::<true>(from, cy, alpha, blocks),
+                    false => arc.shares::<false>(from, cy, alpha, blocks),
                 }
-                draw(y, from, Shares::Fill(&self.shares));
+                draw(y, from, Shares::Fill(&blocks.as_flattened()[..count]));
             }
         }
     }

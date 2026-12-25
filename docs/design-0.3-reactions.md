@@ -18,6 +18,19 @@ let link = page.update(|this, cx| {
 std::thread::spawn(move || link.send(Message::Lost));
 ```
 
+`Entity::build` does the same in one step, if a field needs something that belongs to the entity:
+
+```rust,ignore
+let page = Entity::build(|cx| {
+    let connected = Value::new(false);
+    cx.on_change(&connected, |this: &mut Page, connected, _cx| this.show(connected));
+    Page { connected, link: cx.sender(Page::receive) }
+});
+```
+
+`cx.handler(|this, event, cx| ...)` makes a listener for another view, such as a dialog that a listener
+opens. It does not keep its view, so the view can hold the dialog.
+
 ## Messages from other threads
 
 `cx.sender(|this, message, cx| ...)` returns a `Sender<M>`, which is `Send` and `Clone`. Each message

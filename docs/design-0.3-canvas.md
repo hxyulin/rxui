@@ -137,6 +137,10 @@ distances were free. This is an estimate from a profile.
 `plot.jump(100)` is the cheap way. A full chart then moves by 100 samples at once, and has free
 space at its right until the next jump. The other 99 samples only add to the line.
 
+`plot.from_right()` shows the newest sample of a series that is not full at the right too. Without
+it, the line starts at the left. `series.snapshot()` copies a series with the numbers of its samples,
+for example to freeze a chart. A clone is only another handle.
+
 - **Moving pixels** works only if the step is a whole number of pixels, and if nothing behind the
   chart stays in place. Grid lines and a background with a border do stay. So it was not built.
 - **Keeping the coverage of the last frame** and moving it needs a step that is a whole fraction of
@@ -160,8 +164,8 @@ frame on an Apple computer, at a scale of 1 and of 2.
 | The same, with `jump(100)` | 0.33 / 0.66 | 0.30 / 0.30 | 1.03 / 1.02 |
 | Another range of values | 8.3 / 18.0 | 0.41 / 0.41 | 0.85 / 0.85 |
 | Four charts scroll | 24.4 / 48.9 | 0.32 / 0.32 | 1.33 / 1.32 |
-| HUD, one arc | 0.19 / 0.49 | 0.30 / 0.30 | 0.79 / 0.79 |
-| HUD, compass and map turn | 4.9 / 14.2 | 0.33 / 0.33 | 0.82 / 0.82 |
+| HUD, one arc | 0.14 / 0.29 | 0.30 / 0.30 | 0.79 / 0.79 |
+| HUD, compass and map turn | 1.8 / 4.7 | 0.33 / 0.33 | 0.82 / 0.82 |
 
 The row with `jump(100)` is a mean over 200 frames, so it has two jumps. A frame with a jump costs
 as much as one that scrolls.
@@ -176,7 +180,7 @@ reaches 120 frames per second, which leaves 8.3 ms:
 | --- | --- | --- |
 | The chart scrolls | 0.25 / 0.38 ms | 0.46 / 0.59 ms |
 | Four charts scroll | 0.68 / 1.13 ms | 0.57 / 1.39 ms |
-| HUD, compass and map turn | 0.18 / 0.53 ms | 0.15 / 0.16 ms |
+| HUD, compass and map turn | 0.08 / 0.21 ms | 0.15 / 0.16 ms |
 
 So four charts take a seventh of the time at a scale of 2. The CPU column leaves out the way of the
 picture to the screen. This is a fast computer. Slow CPUs and GPUs were not measured.
@@ -209,7 +213,9 @@ the room there is.
 
 `c.target(number, |c| ...)` names shapes. A pointer event of the canvas then has the topmost target
 under the pointer. A line counts as at least 8 pixels wide. Text and series are no targets.
-`plot.sample_at(&series, x)` finds the sample under the pointer.
+`plot.sample_at(&series, x)` finds the sample under the pointer. It does not follow the series,
+because a new sample would then draw the whole canvas again. A canvas that shows the sample calls
+`series.samples()` too. Debug builds warn if the canvas shows an old one.
 
 ## An own GPU pipeline
 

@@ -72,6 +72,7 @@ fn a_listener_gives_a_handler_to_the_view_that_it_makes() {
     dialog.update(|dialog, _| dialog.0.call(6));
 }
 #[test]
+#[expect(clippy::mutable_key_type, reason = "the hash is that of the identity")]
 fn an_entity_is_a_key() {
     let [a, b] = [1, 1].map(Entity::new);
     let names = HashMap::from([(a.clone(), "a"), (b.clone(), "b")]);

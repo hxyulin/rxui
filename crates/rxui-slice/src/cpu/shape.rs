@@ -112,7 +112,9 @@ impl Image {
 }
 
 /// Pixels of a row that get their cover at once.
-pub(super) const BLOCK: usize = 8;
+const BLOCK: usize = 8;
+/// Pixels of a row that get it one by one.
+const FEW: i32 = 3;
 
 /// A box or a shadow in pixels.
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +266,10 @@ impl Shape {
         [fill, border]: [f32; 2],
         out: &mut Vec<[u32; 2]>,
     ) {
+        if to - from <= FEW {
+            // A block would cost more, as for a thin line.
+            return out.extend((from..to).map(|x| self.shares(x, y, [fill, border])));
+        }
         let inner = self.half.map(|v| (v - self.border).max(0.));
         let limit = inner[0].min(inner[1]);
         let radii = self.radii.map(|r| (r - self.border).max(0.).min(limit));
@@ -609,7 +615,8 @@ mod tests {
             let shape = Shape::new(&instance, &place).unwrap();
             let alphas = [1., 0.7];
             for y in -4..32 {
-                let columns = [i % 5 - 4, 34 - i % 3];
+                let start = i % 9 - 4;
+                let columns = [start, start + (i + y).rem_euclid(39)];
                 row.clear();
                 shape.share_row(y, columns, alphas, &mut row);
                 let each = (columns[0]..columns[1]).map(|x| shape.shares(x, y, alphas));
