@@ -155,13 +155,16 @@ impl View for Panel {
   with keys, because its layout is a tree.
 - **`value.derive(f)`** and `(&a, &b).derive(f)` compute a value from others, and followers of the result run only if it differs.
   **`derive_list`** does so for rows with keys, for filtered, sorted and ranked lists.
+- **`ui.each_by(&value, key, ...)`** makes rows from a `Vec` in a value, and compares all items after
+  each change. `derive_rows` does so for `ui.list`. A long list is better a `ListValue`.
 - **An input that gets a value** also writes it.
 - **`Value::writer`** returns a handle for other threads. It keeps the newest value and wakes the
   window once per frame, however often the thread writes.
 - **`cx.sender(|this, message, cx| ...)`** returns a handle for other threads that keeps each message.
   **`cx.on_change(&value, |this, new, cx| ...)`** runs code after a value changed, and may set values.
 
-`cx.new` creates state and `Drop` cleans it up. `on_mount` and `on_unmount` run when a view
+`cx.new` creates state and `Drop` cleans it up. `Entity::build(|cx| ...)` creates a view that needs
+`cx.sender` or `cx.on_change` for its fields. `on_mount` and `on_unmount` run when a view
 appears in a window or leaves it. Elements have no public IDs, because one view can be in two
 places. A reference to an element serves for focus, scrolling and reading its place.
 
@@ -173,6 +176,8 @@ places. A reference to an element serves for focus, scrolling and reading its pl
 - Two mistakes are possible: reading a plain field outside a part, and forgetting `cx.notify()`.
   Debug builds run bindings, parts and `build` again after a change, and warn with file and line if
   the result differs.
+- A `Value` that only `build` reads would never update. Debug builds name the element, if the screen
+  would differ. `ui.keep("start", || ...)` reads a value once on purpose.
 
 ### Controls with state of their own
 

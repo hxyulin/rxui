@@ -4,7 +4,7 @@ use crate::{
         Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep, run_derives,
     },
-    value::{Derived, derive},
+    value::{Derived, Source, derive},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -101,6 +101,37 @@ impl<T> Rows<T> {
         self.first += self.changes.len() as u64 + 1;
         self.changes.clear();
         self.changed.clear();
+    }
+    /// See [`ListValue::replace`].
+    fn replace<K: Hash + Eq>(&mut self, rows: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K)
+    where
+        T: PartialEq,
+    {
+        let mut old: HashMap<K, Row<T>> = HashMap::with_capacity(self.rows.len());
+        for row in std::mem::take(&mut self.rows) {
+            match old.entry(key(&row)) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(row);
+                }
+                std::collections::hash_map::Entry::Occupied(_) => self.free.push(row.id.slot),
+            }
+        }
+        for data in rows {
+            let row = match old.remove(&key(&data)) {
+                Some(row) if *row == data => row,
+                Some(row) => Row {
+                    id: row.id,
+                    data: Rc::new(data),
+                },
+                None => Row {
+                    id: self.new_id(),
+                    data: Rc::new(data),
+                },
+            };
+            self.rows.push(row);
+        }
+        self.free.extend(old.into_values().map(|row| row.id.slot));
+        self.forget();
     }
     fn new_id(&mut self) -> RowId {
         let slot = self.free.pop().unwrap_or_else(|| {
@@ -276,33 +307,7 @@ impl<T: 'static> ListValue<T> {
     where
         T: PartialEq,
     {
-        self.change(|all| {
-            let mut old: HashMap<K, Row<T>> = HashMap::with_capacity(all.rows.len());
-            for row in std::mem::take(&mut all.rows) {
-                match old.entry(key(&row)) {
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(row);
-                    }
-                    std::collections::hash_map::Entry::Occupied(_) => all.free.push(row.id.slot),
-                }
-            }
-            for data in rows {
-                let row = match old.remove(&key(&data)) {
-                    Some(row) if *row == data => row,
-                    Some(row) => Row {
-                        id: row.id,
-                        data: Rc::new(data),
-                    },
-                    None => Row {
-                        id: all.new_id(),
-                        data: Rc::new(data),
-                    },
-                };
-                all.rows.push(row);
-            }
-            all.free.extend(old.into_values().map(|row| row.id.slot));
-            all.forget();
-        });
+        self.change(|all| all.replace(rows, key));
     }
 
     /// Gives the changes since `seen`, or none if all rows have to be compared. `new` gets the
@@ -423,6 +428,76 @@ pub fn derive_list<T: 'static>(
         f,
     });
     list.0.rows.borrow_mut().rows = node.rows();
+    attach_derive(&list.0.follow, &node.slot, node.clone());
+    DerivedList(list)
+}
+
+struct RowsNode<S, T, F> {
+    source: S,
+    list: Weak<Inner<T>>,
+    slot: DeriveSlot,
+    key: F,
+}
+impl<S, T, K, F> RowsNode<S, T, F>
+where
+    S: Source<Item = Vec<T>>,
+    T: Clone + PartialEq + 'static,
+    K: Hash + Eq,
+    F: Fn(&T) -> K,
+{
+    /// Changes the rows, without telling the followers. Returns whether something differs.
+    fn update(&self, list: &Inner<T>) -> bool {
+        // The function can run twice.
+        let differs = Cell::new(false);
+        self.slot.track(|| {
+            self.source.read(|new| {
+                let mut all = list.rows.borrow_mut();
+                let is_same = all.rows.len() == new.len()
+                    && all.rows.iter().zip(new).all(|(old, new)| **old == *new);
+                if !is_same {
+                    all.replace(new.iter().cloned(), &self.key);
+                    differs.set(true);
+                }
+            });
+        });
+        differs.get()
+    }
+}
+impl<S, T, K, F> Derive for RowsNode<S, T, F>
+where
+    S: Source<Item = Vec<T>>,
+    T: Clone + PartialEq + 'static,
+    K: Hash + Eq,
+    F: Fn(&T) -> K,
+{
+    fn run(&self) {
+        if let Some(list) = self.list.upgrade()
+            && self.update(&list)
+        {
+            list.follow.changed();
+        }
+    }
+}
+/// Makes a list from a [`Value`](crate::Value) or a [`Derived`] with a vector. `key` names each
+/// item: a row stays the same row as long as the vector has an item with its key, and only a row
+/// whose item differs runs its bindings again. Of items with equal keys, only the first can stay.
+///
+/// Each change compares and may clone all items. So a [`ListValue`] suits a list that changes
+/// often or has many rows. Call this for a field or in `build`. In a part, each run makes new rows.
+#[track_caller]
+pub fn derive_rows<S: Source<Item = Vec<T>>, T: Clone + PartialEq + 'static, K: Hash + Eq>(
+    source: &S,
+    key: impl Fn(&T) -> K + 'static,
+) -> DerivedList<T> {
+    prepare_queues();
+    let list = ListValue::new([]);
+    let node = Rc::new(RowsNode {
+        source: source.clone(),
+        list: Rc::downgrade(&list.0),
+        slot: DeriveSlot::new(),
+        key,
+    });
+    node.update(&list.0);
     attach_derive(&list.0.follow, &node.slot, node.clone());
     DerivedList(list)
 }

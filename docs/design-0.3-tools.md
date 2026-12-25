@@ -49,7 +49,7 @@ Other pages:
 - **Updates:** a list of frames. Each has its causes and the work that followed. Changed elements
   can flash in the window.
 - **Problems:** those of 0.2, and new ones:
-  - a plain field was read in `build` and has changed since;
+  - a plain field or a value was read in `build` and has changed since;
   - a `part` ran often without a difference;
   - a value is set much more often than frames are drawn;
   - rows are removed and created again because their keys change;

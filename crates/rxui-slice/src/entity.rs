@@ -13,6 +13,7 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     fmt,
+    hash::{Hash, Hasher},
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -49,6 +50,13 @@ impl<V> PartialEq for Entity<V> {
     }
 }
 impl<V> Eq for Entity<V> {}
+/// By its identity, as in `==`. The state does not matter, so it can change while the entity is a
+/// key of a map. Clippy cannot know this: allow its lint `mutable_key_type` there.
+impl<V> Hash for Entity<V> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.follow.id.hash(state);
+    }
+}
 impl<V> fmt::Debug for Entity<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Entity").field(&self.0.follow.id).finish()
@@ -60,6 +68,40 @@ impl<V: 'static> Entity<V> {
         let follow = Follow::new();
         let place = follow.id.into();
         Self::with_place(value, follow, place)
+    }
+    /// Makes an entity whose fields need something that belongs to it, such as a
+    /// [`Sender`](crate::Sender).
+    ///
+    /// ```
+    /// # use rxui_slice::{Entity, Sender, Value};
+    /// struct Link {
+    ///     speed: Value<f32>,
+    ///     sender: Sender<f32>,
+    /// }
+    /// let link = Entity::build(|cx| {
+    ///     let speed = Value::new(0.);
+    ///     cx.on_change(&speed, |_, speed, _| println!("{speed}"));
+    ///     Link {
+    ///         speed,
+    ///         sender: cx.sender(|this: &mut Link, speed, _| this.speed.set(speed)),
+    ///     }
+    /// });
+    /// ```
+    pub fn build(f: impl FnOnce(&mut Setup<V>) -> V) -> Self {
+        Self(Rc::new_cyclic(|entity| {
+            let mut setup = Setup {
+                entity: WeakEntity(entity.clone()),
+                attached: Vec::new(),
+            };
+            let value = f(&mut setup);
+            let follow = Follow::new();
+            Inner {
+                place: follow.id.into(),
+                follow,
+                value: RefCell::new(value),
+                attached: RefCell::new(setup.attached),
+            }
+        }))
     }
     /// Makes the state of a control for its place.
     pub(crate) fn of_control(value: V, place: u64) -> Self {
@@ -177,6 +219,51 @@ impl<V> WeakEntity<V> {
     }
 }
 
+/// What a view can use before it exists, see [`Entity::build`].
+pub struct Setup<V> {
+    entity: WeakEntity<V>,
+    attached: Vec<Box<dyn Attached>>,
+}
+impl<V> fmt::Debug for Setup<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Setup")
+    }
+}
+impl<V: 'static> Setup<V> {
+    /// A handle to the view. It gives nothing until [`Entity::build`] returns.
+    pub fn entity(&self) -> &WeakEntity<V> {
+        &self.entity
+    }
+    /// See [`Cx::sender`].
+    pub fn sender<M: Send + 'static>(
+        &mut self,
+        f: impl Fn(&mut V, M, &mut Cx<'_, V>) + 'static,
+    ) -> Sender<M> {
+        let (sender, end) = send::sender(self.entity.clone(), send::LIMIT, f);
+        self.attached.push(Box::new(end));
+        sender
+    }
+    /// See [`Cx::on_change`].
+    #[track_caller]
+    pub fn on_change<S: Source>(
+        &mut self,
+        source: &S,
+        f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
+    ) where
+        S::Item: ToOwned,
+    {
+        let handler = react::on_change(self.entity.clone(), source, f);
+        self.attached.push(Box::new(handler));
+    }
+    /// See [`Cx::handler`].
+    pub fn handler<E: 'static>(
+        &self,
+        f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
+    ) -> Handler<E> {
+        Handler::weak(self.entity.clone(), f)
+    }
+}
+
 /// What a listener can do beside changing its view.
 #[derive(Debug)]
 pub struct Cx<'a, V> {
@@ -195,6 +282,16 @@ impl<V: 'static> Cx<'_, V> {
     /// Makes an entity.
     pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {
         Entity::new(value)
+    }
+    /// Makes a listener of this view for another one, such as a dialog that this listener opens.
+    ///
+    /// It does not keep this view, and does nothing after its end. So this view can hold the
+    /// other one. [`Ui::handler`](crate::Ui::handler) makes one for a control.
+    pub fn handler<E: 'static>(
+        &self,
+        f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
+    ) -> Handler<E> {
+        Handler::weak(self.entity.downgrade(), f)
     }
     /// Runs `f` for each message that another thread sends. This happens before the bindings of a
     /// frame, or without a frame if the window is hidden.
@@ -351,6 +448,16 @@ impl<E: 'static> Handler<E> {
         let entity = entity.clone();
         Self(Rc::new(move |event| {
             entity.update_for(None, |view, cx| f(view, event, cx));
+        }))
+    }
+    fn weak<V: 'static>(
+        entity: WeakEntity<V>,
+        f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
+    ) -> Self {
+        Self(Rc::new(move |event| {
+            if let Some(entity) = entity.upgrade() {
+                entity.update_for(None, |view, cx| f(view, event, cx));
+            }
         }))
     }
     /// Runs the listener directly after the current one. So both views may be the same.

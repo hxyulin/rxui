@@ -1,5 +1,6 @@
 //! Keys and the element that gets them.
 use crate::{
+    access::Role,
     input::{Data, EventState, Named, On, Reach},
     refs::{Request, take_requests},
     style::Look,
@@ -178,7 +179,8 @@ impl Tree {
             _ => false,
         }
     }
-    /// Whether Enter and Space click an element, and a click that it uses ends there.
+    /// Whether Space clicks an element, and a click that it uses ends there. See also
+    /// [`Window::uses_enter`].
     pub(crate) fn is_pressable(&self, e: u32) -> bool {
         self.heads[e as usize].kind == Kind::Button
             || self.style(e).look.focusable & Look::PRESSABLE != 0
@@ -473,11 +475,25 @@ impl Window {
             _ => false,
         }
     }
+    /// Whether Enter clicks a pressable element too. It does not change what a form contains, so
+    /// that it can press the default button from there.
+    fn uses_enter(&self, e: u32) -> bool {
+        !matches!(
+            self.role(e),
+            Role::CheckBox | Role::Switch | Role::RadioButton
+        )
+    }
     /// Lets the control with the focus use a key. Returns whether it did.
     fn control_key(&mut self, e: u32, path: &[Named], event: KeyEvent) -> bool {
         let is_plain = event.modifiers == Modifiers::default();
         let on = match (self.tree.heads[e as usize].kind, event.key) {
-            (_, Key::Enter | Key::Char(' ')) if is_plain && self.tree.is_pressable(e) => On::Click,
+            (_, key @ (Key::Enter | Key::Char(' ')))
+                if is_plain
+                    && self.tree.is_pressable(e)
+                    && (key != Key::Enter || self.uses_enter(e)) =>
+            {
+                On::Click
+            }
             (Kind::Input, Key::Enter) if is_plain && self.submits(e) => On::Submit,
             (Kind::Input, _) => return self.input_key(event, false),
             _ => return false,

@@ -111,7 +111,8 @@ around it get them.**
 
 | Control | Keys of step 3 |
 | --- | --- |
-| Button | Enter and Space |
+| Button, and an element with `.pressable()` | Enter and Space |
+| The same with the role of a checkbox, a switch or a radio button | Space |
 | Input | Text, Backspace, Delete, Left, Right, Home, End, and the shortcuts for the clipboard and "select all". Enter, if it has `on_submit` |
 
 - `on_submit` runs for Enter in an input. Without it, Enter goes on.

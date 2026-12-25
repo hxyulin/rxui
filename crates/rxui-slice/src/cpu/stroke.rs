@@ -10,6 +10,8 @@ use crate::scene::{Instance, Kind};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 type Point = [f32; 2];
+/// Pixels of an arc that get their cover at once. A thin one has few in a row.
+const LANES: usize = 4;
 
 /// Edges with room for smooth pixels.
 fn smooth([left, top, right, bottom]: [f32; 4]) -> Area {
@@ -95,27 +97,31 @@ impl Arc {
         }
         bounds
     }
-    /// `arc_coverage` of the shader, for a place from the center.
-    fn coverage(&self, [x, y]: Point) -> f32 {
+    /// `arc_coverage` of the shader times `alpha`, for pixels of a row from column `x` on. `y` is
+    /// the place from the center. Both sides of each condition run, so that the compiler can do four at once.
+    fn shares<const FLAT: bool>(&self, x: i32, y: f32, alpha: f32, out: &mut [[u32; LANES]]) {
         let ([mx, my], [ex, ey]) = (self.middle, self.end);
-        let q = [x * mx + y * my, (mx * y - my * x).abs()];
-        let beyond = ex * q[1] - ey * q[0];
-        let ring = ((x * x + y * y).sqrt() - self.radius).abs();
-        if !self.is_flat {
-            let distance = match beyond <= 0. {
-                true => ring,
-                false => {
-                    let e = [q[0] - ex * self.radius, q[1] - ey * self.radius];
-                    (e[0] * e[0] + e[1] * e[1]).sqrt()
-                }
-            };
-            return line_coverage(distance, self.width);
+        let (radius, width) = (self.radius, self.width);
+        let end = [ex * radius, ey * radius];
+        for (block, out) in out.iter_mut().enumerate() {
+            for (i, out) in out.iter_mut().enumerate() {
+                let x = (x + (block * LANES + i) as i32) as f32 + 0.5 - self.center[0];
+                let q = [x * mx + y * my, (mx * y - my * x).abs()];
+                let beyond = ex * q[1] - ey * q[0];
+                let ring = ((x * x + y * y).sqrt() - radius).abs();
+                let share = if FLAT {
+                    let near = (0.5 - beyond).clamp(0., 1.);
+                    let far = if beyond <= 0. { 1. } else { 0. };
+                    let is_near = ex * q[0] + ey * q[1] > 0.;
+                    (if is_near { near } else { far }) * line_coverage(ring, width)
+                } else {
+                    let e = [q[0] - end[0], q[1] - end[1]];
+                    let from_end = (e[0] * e[0] + e[1] * e[1]).sqrt();
+                    line_coverage(if beyond <= 0. { ring } else { from_end }, width)
+                };
+                *out = (share * alpha + 0.5) as u32;
+            }
         }
-        let inside = match ex * q[0] + ey * q[1] > 0. {
-            true => (0.5 - beyond).clamp(0., 1.),
-            false => f32::from(u8::from(beyond <= 0.)),
-        };
-        inside * line_coverage(ring, self.width)
     }
 }
 
@@ -508,6 +514,11 @@ impl Field {
         let Area([left, top, right, bottom]) = area;
         let reach = arc.width * 0.5 + 0.5;
         let half = |radius: f32, y: f32| (radius * radius - y * y).max(0.).sqrt();
+        // Each row writes what it reads.
+        let width = (right - left).max(0) as usize;
+        self.shares
+            .resize(width.next_multiple_of(LANES).max(self.shares.len()), 0);
+        let blocks = &mut self.shares;
         for y in top..bottom {
             let cy = y as f32 + 0.5 - arc.center[1];
             let outer = half(arc.radius + reach, cy);
@@ -523,12 +534,13 @@ impl Field {
                 if from >= to {
                     continue;
                 }
-                self.shares.clear();
-                self.shares.extend((from..to).map(|x| {
-                    let place = [x as f32 + 0.5 - arc.center[0], cy];
-                    (arc.coverage(place) * alpha + 0.5) as u32
-                }));
-                draw(y, from, Shares::Fill(&self.shares));
+                let count = (to - from) as usize;
+                let blocks = &mut blocks.as_chunks_mut().0[..count.div_ceil(LANES)];
+                match arc.is_flat {
+                    true => arc.shares::<true>(from, cy, alpha, blocks),
+                    false => arc.shares::<false>(from, cy, alpha, blocks),
+                }
+                draw(y, from, Shares::Fill(&blocks.as_flattened()[..count]));
             }
         }
     }

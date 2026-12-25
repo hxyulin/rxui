@@ -154,19 +154,30 @@ pub struct Plot {
     values: [f32; 2],
     samples: Option<Range<f64>>,
     jump: u32,
+    from_right: bool,
 }
 impl Plot {
     /// Left, top, width and height, and the values at the bottom and the top. What is outside of
     /// the area is cut.
     ///
     /// The whole size of the series fills the width, with the oldest sample at the left. So new
-    /// samples come at the right until the series is full, and then the line scrolls.
+    /// samples come at the right until the series is full, and then the line scrolls. See also
+    /// [`Self::from_right`].
     pub fn new(area: [f32; 4], values: Range<f32>) -> Self {
         Self {
             area,
             values: [values.start, values.end],
             samples: None,
             jump: 1,
+            from_right: false,
+        }
+    }
+    /// Shows the newest sample of a series that is not full at the right, too. The line then
+    /// scrolls from its first sample on.
+    pub fn from_right(self) -> Self {
+        Self {
+            from_right: true,
+            ..self
         }
     }
     /// Shows this range of samples from the left to the right, by the numbers of
@@ -197,9 +208,15 @@ impl Plot {
         ]
     }
     /// The number of the sample that is nearest to a horizontal place, if the series has it.
+    ///
+    /// A canvas that calls this does not follow the series, because a new sample would then draw
+    /// all of it again. Call [`Series::samples`] too if the canvas should show another sample
+    /// after the series moved. Debug builds warn if it would.
     pub fn sample_at(&self, series: &Series, x: f32) -> Option<u64> {
         let [left, step, ..] = self.scale(series);
         let sample = f64::from((x - self.area[0] - left) / step).round();
+        #[cfg(debug_assertions)]
+        series.read_loosely();
         let known = series.known();
         let number = self.start(series) + sample;
         (step > 0. && number >= 0. && known.contains(&(number as u64))).then_some(number as u64)
@@ -209,9 +226,14 @@ impl Plot {
         if let Some(samples) = &self.samples {
             return samples.start.floor();
         }
-        let origin = series.origin();
-        let gone = series.known().start - origin;
-        (origin + gone.next_multiple_of(self.jump.into())) as f64
+        let (origin, known) = (series.origin(), series.known());
+        let jump = u64::from(self.jump);
+        // Places without a sample at the left.
+        let missing = series.size() as u64 - (known.end - known.start);
+        if self.from_right && missing > 0 {
+            return origin as f64 - (missing / jump * jump) as f64;
+        }
+        (origin + (known.start - origin).next_multiple_of(jump)) as f64
     }
     /// The entry of the scene with the state of the series.
     fn head(&self, series: &Series) -> Instance {

@@ -36,6 +36,11 @@ An element of a row has the same listeners as any other element. They get the ro
 If rows differ in structure, `ui.when(|this, row| ..., |ui| ...)` adds a template inside the row.
 For free Rust code, `ui.part(|this, row, ui| ...)` works in a row too.
 
+A `Value` or a derived value with a vector is no list, because it does not know which item is which.
+`ui.each_by(&self.events, |event| event.id, |ui| ...)` takes a key for each item. A row stays as long as
+the vector has an item with its key. `derive_rows(&self.events, key)` gives the same as a list, for
+`ui.list` and others. Each change compares all items, so a `ListValue` suits long lists better.
+
 ## What is stored
 
 ```text

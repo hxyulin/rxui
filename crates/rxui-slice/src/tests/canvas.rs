@@ -100,7 +100,10 @@ fn a_sample_writes_two_entries_and_runs_nothing() {
     for i in 0..100 {
         line.push(i as f32 / 100.);
         let counts = test.frame();
-        assert_eq!((counts.parts, counts.bindings, counts.laid_out), (0, 0, 0));
+        assert_eq!(
+            (counts.canvases, counts.bindings, counts.laid_out),
+            (0, 0, 0)
+        );
         assert_eq!((counts.instances, counts.draws), (2, 1), "{i}");
         check(&test);
     }
@@ -120,7 +123,7 @@ fn a_value_draws_the_canvas_again() {
     assert_eq!((counts.instances, draws.get()), (0, before));
     color.set(Paint::rgba(0, 9, 0, 255));
     let counts = test.frame();
-    assert_eq!((counts.parts, counts.laid_out), (1, 0));
+    assert_eq!((counts.canvases, counts.parts, counts.laid_out), (1, 0, 0));
     assert_eq!(draws.get(), before + 1);
     test.compare_with_new("another color");
     // A new size does too, and a move of the element does not.
@@ -321,4 +324,93 @@ fn a_full_series_changes_all_columns_only_when_it_jumps() {
         // Each sample has three columns, and both ends of the line can change.
         assert_eq!(columns > 40, i % 10 == 0, "{i}: {columns}");
     }
+}
+
+/// Shows the newest sample of a line below another one.
+struct Readout {
+    line: Series,
+    follows: bool,
+}
+impl View for Readout {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.canvas(|this, c| {
+            let plot = Plot::new([0., 0., 100., 10.], 0. ..1.);
+            let number = plot.sample_at(&this.line, 100.);
+            if this.follows {
+                this.line.samples();
+            }
+            c.text(
+                [0., 0.],
+                format!("{number:?}"),
+                Lettering::new(10., RED).align(Align::Start, Align::Start),
+            );
+        });
+    }
+}
+#[cfg(debug_assertions)]
+#[test]
+fn debug_builds_find_a_canvas_with_an_old_sample() {
+    for follows in [false, true] {
+        let line = Series::new(5);
+        line.extend([0.; 5]);
+        let mut test = Test::new(Readout {
+            line: line.clone(),
+            follows,
+        });
+        logged();
+        // No listener runs, and nothing follows the series.
+        line.push(1.);
+        assert!(test.window.needs_frame());
+        test.frame();
+        let found = logged();
+        assert_eq!(found.len(), usize::from(!follows), "{found:#?}");
+        assert!(
+            found
+                .iter()
+                .all(|l| l.contains("sample_at") && l.contains("canvas.rs:"))
+        );
+        let shown = if follows { "Some(5)" } else { "Some(4)" };
+        assert_eq!(test.screen.text(), shown);
+    }
+}
+
+#[test]
+fn a_snapshot_stays_as_it_is() {
+    let line = Series::new(4);
+    line.extend([1., 2., 3., 4., 5.]);
+    let old = line.snapshot();
+    line.push(6.);
+    assert_eq!((line.samples(), line.get(5)), (2..6, Some(6.)));
+    assert_eq!(
+        (old.samples(), old.get(1), old.get(5)),
+        (1..5, Some(2.), None)
+    );
+    assert!(old != line);
+    old.push(7.);
+    assert_eq!((old.get(5), line.get(5)), (Some(7.), Some(6.)));
+}
+#[test]
+fn a_line_can_start_at_the_right() {
+    let line = Series::new(11);
+    let left = Plot::new([10., 0., 100., 10.], 0. ..1.);
+    let right = left.clone().from_right();
+    let x = |plot: &Plot, n| plot.point(&line, n, 0.)[0];
+    line.extend([0.; 3]);
+    assert_eq!((x(&left, 0), x(&left, 2)), (10., 30.));
+    assert_eq!((x(&right, 0), x(&right, 2)), (90., 110.));
+    assert_eq!(right.sample_at(&line, 101.), Some(1));
+    assert_eq!(right.sample_at(&line, 50.), None);
+    // With jumps, there is room at the right for some new ones.
+    let jumping = right.clone().jump(5);
+    assert_eq!(x(&jumping, 2), 80.);
+    // Nothing moves when it becomes full, and both are the same then.
+    line.extend([0.; 8]);
+    for plot in [&left, &right, &jumping] {
+        assert_eq!((x(plot, 0), x(plot, 10)), (10., 110.));
+    }
+    line.push(0.);
+    assert_eq!((x(&right, 11), x(&jumping, 11)), (110., 70.));
+    line.clear();
+    line.push(0.);
+    assert_eq!((x(&left, 12), x(&right, 12)), (10., 110.));
 }

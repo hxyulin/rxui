@@ -32,6 +32,8 @@ pub(crate) struct Checks {
     at: u32,
     /// Listeners that ran since then, up to two, and whether they changed anything.
     listened: Cell<Listened>,
+    /// The state of [`follow::loose_changes`] at the last check.
+    loose: u32,
     reported: HashSet<Site>,
 }
 #[derive(Clone, Copy, Default)]
@@ -49,6 +51,7 @@ impl Default for Checks {
             idle_runs: HashMap::new(),
             at: 0,
             listened: Cell::default(),
+            loose: follow::loose_changes(),
             reported: HashSet::new(),
         }
     }
@@ -69,23 +72,34 @@ impl Checks {
             });
         }
     }
-    /// Whether a listener of this window can have changed something that nothing follows. Without
-    /// a frame, nobody would look.
+    /// Whether something can have changed that nothing follows, by a listener of this window or
+    /// because a build has read it. Without a frame, nobody would look.
     pub fn is_needed(&self) -> bool {
-        self.on && !matches!(self.listened.get(), Listened::None)
+        self.on
+            && (self.loose != follow::loose_changes()
+                || !matches!(self.listened.get(), Listened::None))
     }
     pub fn take_expected(&mut self) -> bool {
         std::mem::take(&mut self.expects_change)
     }
 }
-const PLAIN: &str = "a plain field changed, but nothing follows it here. Make it a `Value`, or \
-                     read it in `ui.part`";
+const PLAIN: &str = "a plain field or a value that `build` read changed, but nothing follows it \
+                     here. Bind a `Value`, or read it in `ui.part`. For the first state only, use \
+                     `ui.keep`";
+const CONDITION: &str = "the condition of a part would give another result now, but nothing follows \
+                         the plain field that changed. Make it a `Value`";
+const DRAWN: &str = "a canvas would draw something else now. `Plot::sample_at` does not follow its \
+                     series, but `Series::samples` does. Call `cx.notify()` after changing a plain \
+                     field";
 const FORGOTTEN: &str =
     "a part would give another result now. Call `cx.notify()` after changing a plain field";
 
 fn quietly<R>(f: impl FnOnce() -> R) -> Option<R> {
+    quietly_as(Track::Off, f)
+}
+fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
     // The real run has reported a panic already.
-    let run = || follow::run(Follower::NOBODY, Follower::NOBODY, Track::Off, f).0;
+    let run = || follow::run(Follower::NOBODY, Follower::NOBODY, track, f).0;
     catch_unwind(AssertUnwindSafe(run)).ok()
 }
 
@@ -120,11 +134,13 @@ impl Window {
         // What waits for the next frame differs for a good reason.
         if self.checks.at == now {
             self.checks.listened.take();
+            self.checks.loose = follow::loose_changes();
         }
         if !self.checks.on || self.checks.at == now || follow::is_queued(self.id) {
             return;
         }
         self.checks.at = now;
+        self.checks.loose = follow::loose_changes();
         let listened = self.checks.listened.take();
         let mut found = Vec::new();
         for e in 0..self.tree.heads.len() as u32 {
@@ -151,9 +167,9 @@ impl Window {
             }
             if let What::Canvas(draw, drawing) = &scope.what {
                 let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
-                let done = quietly(|| draw(&mut canvas));
+                let done = quietly_as(Track::Signature, || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
-                    found.push((scope.site, FORGOTTEN));
+                    found.push((scope.site, DRAWN));
                 }
                 continue;
             }
@@ -166,11 +182,15 @@ impl Window {
             let differs = |c: &Condition| quietly(|| (c.run)()).is_some_and(|new| new != c.is_met);
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
-                _ if scope.condition.as_deref().is_some_and(differs) => PLAIN,
+                _ if scope.condition.as_deref().is_some_and(differs) => CONDITION,
                 _ => FORGOTTEN,
             };
             let size = self.tree.geometry[e as usize].size;
-            let done = quietly(|| match &scope.what {
+            let track = match scope.what {
+                What::Build(_) => Track::Build,
+                _ => Track::Off,
+            };
+            let done = quietly_as(track, || match &scope.what {
                 What::Part(_) if scope.condition.as_ref().is_some_and(|c| !(c.run)()) => {}
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),

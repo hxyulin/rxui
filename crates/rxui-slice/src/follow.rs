@@ -59,6 +59,9 @@ struct Current {
     read_selection: Cell<bool>,
     signature: Cell<u32>,
     level: Cell<u32>,
+    /// A view is built.
+    #[cfg(debug_assertions)]
+    builds: Cell<bool>,
 }
 
 thread_local! {
@@ -66,6 +69,8 @@ thread_local! {
         active: Cell::new(false), register: Cell::new(false), fresh: Cell::new(false),
         me: Cell::new(Follower::NOBODY), list: Cell::new(Follower::NOBODY),
         read_selection: Cell::new(false), signature: Cell::new(0), level: Cell::new(0),
+        #[cfg(debug_assertions)]
+        builds: Cell::new(false),
     } };
     static QUEUES: RefCell<Vec<Option<Vec<Follower>>>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u32> = const { Cell::new(1) };
@@ -75,6 +80,9 @@ thread_local! {
     static VALUES_SET: Cell<u32> = const { Cell::new(0) };
     /// Increases with each change of state, for the check in debug builds.
     static TOUCHED: Cell<u32> = const { Cell::new(0) };
+    /// Increases when something changes that was read, but not followed.
+    #[cfg(debug_assertions)]
+    static LOOSE: Cell<u32> = const { Cell::new(0) };
     static SWEEPS: RefCell<Vec<Rc<dyn Followed>>> = const { RefCell::new(Vec::new()) };
     static DERIVES: RefCell<Vec<DeriveEntry>> = const { RefCell::new(Vec::new()) };
     static FREE_DERIVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
@@ -104,6 +112,11 @@ pub(crate) fn touch() {
 pub(crate) fn touched() -> u32 {
     TOUCHED.get()
 }
+/// Increases with each change of something that a build or a canvas read and does not follow.
+#[cfg(debug_assertions)]
+pub(crate) fn loose_changes() -> u32 {
+    LOOSE.get()
+}
 pub(crate) fn take_values_set() -> u32 {
     VALUES_SET.replace(0)
 }
@@ -121,6 +134,8 @@ pub(crate) struct Reads {
 pub(crate) enum Track {
     /// Reads are not noted anywhere.
     Off,
+    /// The same for the build of a view. Debug builds look again after a change of what it read.
+    Build,
     /// Only the signature is computed.
     Signature,
     /// Registers a follower that has never been registered before.
@@ -137,6 +152,16 @@ pub(crate) fn run<R>(
     track: Track,
     f: impl FnOnce() -> R,
 ) -> (R, Reads) {
+    #[cfg(debug_assertions)]
+    struct Builds(bool);
+    #[cfg(debug_assertions)]
+    impl Drop for Builds {
+        fn drop(&mut self) {
+            CURRENT.with(|c| c.builds.set(self.0));
+        }
+    }
+    #[cfg(debug_assertions)]
+    let _builds = Builds(CURRENT.with(|c| c.builds.replace(matches!(track, Track::Build))));
     struct Restore([bool; 4], Follower, Follower, u32, u32);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -155,7 +180,8 @@ pub(crate) fn run<R>(
     let restore = CURRENT.with(|c| {
         Restore(
             [
-                c.active.replace(!matches!(track, Track::Off)),
+                c.active
+                    .replace(!matches!(track, Track::Off | Track::Build)),
                 c.register
                     .replace(matches!(track, Track::Fresh | Track::Again)),
                 c.fresh.replace(matches!(track, Track::Fresh)),
@@ -208,6 +234,9 @@ pub(crate) struct Follow {
     queued: Cell<u32>,
     first: Cell<Follower>,
     rest: Cell<Option<Box<Rest>>>,
+    /// Something read it that does not follow it.
+    #[cfg(debug_assertions)]
+    is_loose: Cell<bool>,
 }
 impl Follow {
     pub fn new() -> Self {
@@ -216,6 +245,15 @@ impl Follow {
             queued: Cell::new(0),
             first: Cell::new(Follower::NOBODY),
             rest: Cell::new(None),
+            #[cfg(debug_assertions)]
+            is_loose: Cell::new(false),
+        }
+    }
+    /// Notes a read by something that does not follow it, unless that is a listener.
+    #[cfg(debug_assertions)]
+    pub fn read_loosely(&self) {
+        if CURRENT.with(|c| c.active.get() || c.builds.get()) {
+            self.is_loose.set(true);
         }
     }
     pub fn set_owner(&self, owner: Rc<dyn Any>) {
@@ -227,6 +265,10 @@ impl Follow {
     #[inline]
     #[must_use]
     pub fn read(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if CURRENT.with(|c| c.builds.get()) {
+            self.is_loose.set(true);
+        }
         CURRENT.with(|c| {
             c.active.get() && {
                 c.signature
@@ -298,6 +340,10 @@ impl Follow {
     /// Queues all followers, once per epoch.
     pub fn changed(&self) {
         touch();
+        #[cfg(debug_assertions)]
+        if self.is_loose.take() {
+            LOOSE.set(LOOSE.get().wrapping_add(1));
+        }
         #[cfg(target_arch = "wasm32")]
         crate::value::wake();
         let epoch = EPOCH.get();

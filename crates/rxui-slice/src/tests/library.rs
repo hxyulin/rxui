@@ -75,12 +75,15 @@ fn a_checkbox_follows_the_pointer_and_the_keys() {
     );
     assert!(t.key(Key::Char(' ')));
     assert!(!on.get());
-    assert!(t.key(Key::Enter));
+    // Enter is for the default button of a dialog.
+    assert!(!t.key(Key::Enter));
+    assert!(!on.get());
+    assert!(t.key(Key::Char(' ')));
     assert!(on.get());
     // A held key does not press again.
     t.key(KeyEvent {
         repeat: true,
-        ..Key::Enter.into()
+        ..Key::Char(' ').into()
     });
     assert!(on.get());
     // The click ended at the checkbox.
