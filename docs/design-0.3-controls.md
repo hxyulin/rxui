@@ -1,8 +1,8 @@
 # RXUI 0.3 controls
 
-Part of the [0.3 design](design-0.3.md). Status: the way to write a control is built and tested in
-`crates/rxui-slice`. The [ready-made controls](#the-ready-made-controls) are a proposal, except for the
-checkbox, the select and the split in `examples/shared/forms.rs`. These three use only the public API.
+Part of the [0.3 design](design-0.3.md). Status: the way to write a control and most of the
+[ready-made controls](#the-ready-made-controls) are built and tested in `crates/rxui-slice`. The table, the
+tree, the toolbar, menus and toasts are a proposal here.
 
 ## How a control is written
 
@@ -142,59 +142,52 @@ inside of a control, or that is a `ui.button` or `.pressable()`. All listeners o
 | Control | Role and state |
 | --- | --- |
 | Checkbox, switch, radio | Role, `checked`, and the label inside as the name |
-| Slider, number field, split | Role, number, range and step, and an action to set the number |
+| Slider, number field, split | Role, number, range and step, and an action to set the number. The number field is a text input for assistive technology |
+| Radio, segmented, tabs | The group has the focus and tells the active option. Each option has its role and state |
 | Select, combobox, menu | Role and value. The popup next to the trigger says whether it is open. `selected` and `active` on each entry |
 | Table, tree | Role, number of rows, `selected`, level and order |
 
 `accessibility_label` after `ui.add` names the first element of the control. So a select has the trigger as its
-first element and the popup beside it, without a row around both. A split names its bar with a setting,
-because the bar is inside.
+first element and the popup beside it, without a row around both. A split and a number field have a setting
+`label`, because the bar and the input are inside. A label directly before a number field names it too.
 
 **Tests** find a control by role, text or key, as a user does. `Find::role(Role::CheckBox)` needs the role that
 the control sets. `t.click`, `t.key` and `t.drag(what, by)` then work for ready-made and own controls alike.
 
 ## Three controls
 
-`examples/shared/forms.rs` has a checkbox, a select and a split. `src/tests/library.rs` tests them with
-pointer and keys, refusing, disabled, rows, dialogs, small windows and a move between two windows.
+These are in `src/controls`. `src/tests/library.rs` tests them with pointer and keys, refusing, disabled,
+rows, dialogs, small windows and a move between two windows.
 
-**A checkbox** is the simple case. Its struct has a `Binding<bool>` and a label:
+**A switch** is the simple case. Its struct has a `Binding<bool>` and a label. This is it without its look:
 
 ```rust,ignore
-impl<V: 'static> Control<V> for Checkbox {
+impl<V: 'static> Control<V> for Switch {
     fn show(self, ui: &mut Ui<'_, V>) {
         ui.control(self, |this, ui| {
             ui.row()
                 .gap(8.)
-                .align(Align::Center)
                 .pressable()
                 .on_click(|this, _| this.on.propose(!this.on.get()))
-                .accessibility_role(Role::CheckBox)
-                .accessibility_label(&this.label)
+                .accessibility_role(Role::Switch)
                 .bind_accessibility_checked(|this| this.on.get())
                 .show(|ui| {
                     ui.stack()
-                        .width(16.)
+                        .width(28.)
                         .height(16.)
-                        .border(1.)
-                        .border_color(BORDER)
-                        .radius(3.)
-                        .accessibility_hidden(true)
-                        .bind_background(|this| if this.on.get() { ACCENT } else { INPUT })
-                        .show(|ui| {
-                            // A color changes only this label. An opacity costs a little for each
-                            // element with one in the window.
-                            ui.label("✓")
-                                .font_size(11.)
-                                .align_self(Align::Center, Align::Center)
-                                .bind_color(|this| if this.on.get() { TEXT } else { Color::NONE });
-                        });
-                    ui.label(&this.label).color(TEXT);
+                        .bind_background(|this| match this.on.get() {
+                            true => theme::ACCENT,
+                            false => theme::INPUT,
+                        })
+                        .show(|ui| { /* the knob */ });
+                    ui.label(&this.label);
                 });
         });
     }
 }
 ```
+
+The label inside is also its name for assistive technology.
 
 **A select** has a popup. The focus stays at the trigger, so the popup needs no key listener. `ui.keep` holds
 whether it is open, the lit row, the typed letters and the task of `cx.after` that forgets them. So typing
@@ -220,20 +213,37 @@ ui.add(
 Heap in the core for each one, from 2,000 in one window with a stand-in for text. The example `control_cost`
 measures it.
 
-| | Bytes | Thousands of instructions to create |
-| --- | ---: | ---: |
-| Label | 101 | 3.0 |
-| Button with a listener | 338 | 3.6 |
-| Checkbox | 1,932 | 15.4 |
-| Select, closed, three options | 2,929 | 22 |
-| Split with two labels | 4,432 | 44 |
+The last two columns are thousands of instructions. The last one is a frame after the value of one control
+changed.
 
-Roles and names are about a fifth of a checkbox and less than a tenth of a split. A pane of a split is a part of its
-own.
+| | Bytes | Create | One change |
+| --- | ---: | ---: | ---: |
+| Label | 101 | 3.0 | |
+| Button with a listener | 338 | 3.6 | |
+| Checkbox | 1,724 | 14.1 | 14.7 |
+| Switch | 1,764 | 13.8 | 17.8 |
+| Disclosure | 1,285 | 9.9 | 13.2 |
+| Radio, three options | 7,147 | 52 | 20.6 |
+| Segmented, three options | 5,475 | 40 | 22.2 |
+| Tabs, three pages | 8,799 | 89 | 17.7 |
+| Select, closed, three options | 2,961 | 20.5 | 10.7 |
+| Combobox, closed | 3,398 | 21.4 | 17.6 |
+| Slider | 1,966 | 14.9 | 13.6 |
+| Progress | 817 | 7.6 | 12.4 |
+| Number field | 3,629 | 32 | 15.1 |
+| Text input | 1,063 | 9.0 | 15.3 |
+| Text input in a field | 1,803 | 19.2 | 15.3 |
+| Callout | 884 | 13.6 | |
+| Split with two labels | 4,395 | 43 | 20.2 |
+
+A change runs only the bindings of its control. A pane of a split is a part of its own.
 
 **A mark should change its color and not its opacity.** Each element with a changing opacity has an entry in a
 table, and one change goes through the whole table. With 10,000 checkboxes in one window, a click cost 4,800
-thousand instructions with an opacity, and 12.5 thousand with a color.
+thousand instructions with an opacity, and 14.7 thousand with a color.
+
+**It should not add or remove an icon either.** Everything after it in the scene then moves. With 2,000
+checkboxes, a click cost 865 thousand instructions with an icon that comes and goes.
 
 ### In rows
 
@@ -257,11 +267,14 @@ popup. So what has to stay belongs to the item. For properties of the control, s
 | `ui.list` with | Memory | Create | A click | Scroll by 3 pixels | Scroll by a page |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Only a text | 42 KB | 292 | | 14.9 | 233 |
-| A checkbox in a part | 184 KB | 1,225 | 12.5 | 14.6 | 972 |
+| A checkbox in a part | 175 KB | 1,180 | 14.4 | 26.1 | 942 |
 | The same elements in the template | 86 KB | 711 | 12.9 | 14.5 | 545 |
 
+The checkbox costs more for a scroll by 3 pixels, because the room for the border of its focus is outside of
+its place in the layout. The core then looks at each such row.
+
 So a checkbox in each row of `ui.list` is fine today. With `ui.each`, all 10,000 rows exist. The checkbox then
-takes 3.0 KB per row, and its elements in the template take 0.4 KB.
+takes 2.8 KB per row, and its elements in the template take 0.4 KB.
 
 **Why the control is not in the template.** The template could contain the control once for all rows, with a
 `Binding` that reads the row. This was worked through on the code and is not built, for three reasons:
@@ -310,7 +323,10 @@ ui.list(&self.rows, 28., |ui| ...).selection(&self.chosen);
 | Missing | Until then |
 | --- | --- |
 | A select that is as wide as its longest option | A fixed width |
-| Holding a button down repeats it | `cx.after` in the control |
+| Holding a button down repeats it | `cx.after` in the control, as the number field does |
+| `focusable` that follows a value | A group has the focus instead of its options, see [below](#one-tab-stop-for-several-options) |
+| A role for a number field | It is a text input with a number |
+| The mistake of a `field` at the input inside of a number field | It is at the group around the input |
 
 **Debug builds check for a forgotten `cx.notify()`.** They run bindings and parts again and compare the result with
 the screen. If a listener changed a plain field and nothing else happened, there was no next frame, and so no
@@ -327,25 +343,53 @@ Tests that count runs turn this off with `window().set_checks(false)`.
 
 ## The ready-made controls
 
-All take a binding for their value. "Keeps" is what `ui.keep` holds.
+They are in `controls`, and an application writes `use rxui_slice::controls::*`. All take a binding for their
+value. "Keeps" is what `ui.keep` holds.
 
 | Control | Call | Notes |
 | --- | --- | --- |
 | Button | `ui.button("Save").primary().leading_icon(Icon::SAVE)` | Part of the core. Kinds: usual, `primary`, `quiet`, `danger` |
 | Checkbox, switch | `checkbox(&on, "Wrap")`, `switch(&on, "Wi-Fi")` | `checkbox(&some_checked, ..)` also takes `Checked`, for "mixed" |
-| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")` | One Tab stop. Arrow keys choose |
-| Slider | `slider(&gain).range(0., 1.).step(0.1)` | `on_commit`. Without a step it is continuous |
+| Radio, segmented | `radio(&unit).option(Unit::Deg, "Degrees")` | One Tab stop. Arrow keys choose. `.disable(value)` for one option, `.in_row()` for a radio |
+| Slider | `slider(&gain).range(0., 1.).step(0.1)` | `on_commit`. Without a step it is continuous. Any type of number |
 | Select | `select(&size).option(..)` | Searches by typing. Keeps open, lit row and typed letters |
-| Combobox | `combobox(&items, \|item, out\| ..)` with `on_choose` | Items are a list. Filters with the matcher of 0.2. `.items_from(&results)` turns the filter off for own search. Keeps query and lit row |
-| Number field | `number_field(&size).range(6., 72.).step(0.5)` | Writes at Enter or when the focus leaves. Keeps the draft |
-| Tabs | `tabs(&page).tab(Page::Log, "Log")` | Only the strip. The content is `ui.switch(&page, ..)` beside it |
-| Split | `split_row(&position, first, second).min(120., 240.)` | Position in pixels or as a fraction. `on_commit` |
-| Table | See below | |
-| Tree | `tree(&nodes, \|ui\| ..)` | A list over the open nodes. The application has `TreeState`, with open nodes and selection |
-| Toolbar | `toolbar(\|bar\| { bar.item(..); })` | What does not fit goes into a menu. One Tab stop |
-| Menu | `ui.menu(&open, &menu)`, `ui.context_menu(..)` | The model of 0.2 stays, for native menus too. A context menu is at the pointer |
-| Toasts | `toasts(&self.toasts)` | A list of the application. One control in the corner of a window. Time stops under the pointer |
-| Field, callout | `field("Size", ..)`, `callout(Tone::Danger, "..")` | Containers with fixed content |
+| Combobox | `combobox(&items, \|item\| item.name.clone())` with `on_choose` | Items are a `ListValue` or a derived list. `.value(&text)` shows the choice. Keeps query and lit row |
+| Number field | `number_field(&size).range(6., 72.).step(0.5)` | Writes at Enter or when the focus leaves. A held button repeats. `on_commit`. Keeps the draft |
+| Tabs | `tabs(&page).tab(Page::Log, "Log")` | Only the strip. The content is `ui.switch(&page, ..)` beside it. `.on_close(..)` adds buttons |
+| Disclosure | `disclosure(&open, "Advanced")` | Only the header. The content is `ui.when(..)` below it |
+| Split | `split_row(&position, first, second).min(120., 240.)`, `split_column(..)` | Position in pixels or as a fraction. `on_commit` |
+| Field | `field("Name", \|ui\| { ui.text_input(&self.name); }).help("..").error(&mistake)` | Names and describes the control. `.beside(80.)` puts the label at the left |
+| Callout | `callout(Tone::Danger, "..").title("..").action("Retry", listener)` | `.on_dismiss(..)` adds a button to close it |
+| Progress, spinner | `progress(&part)`, `spinner()` | From 0 to 1. A spinner draws ten times per second |
+| Table | See below | Not built |
+| Tree | `tree(&nodes, \|ui\| ..)` | Not built. A list over the open nodes. The application has `TreeState`, with open nodes and selection |
+| Toolbar | `toolbar(\|bar\| { bar.item(..); })` | Not built. What does not fit goes into a menu. One Tab stop |
+| Menu | `ui.menu(&open, &menu)`, `ui.context_menu(..)` | Not built. The model of 0.2 stays, for native menus too. A context menu is at the pointer |
+| Toasts | `toasts(&self.toasts)` | Not built. A list of the application. One control in the corner of a window. Time stops under the pointer |
+
+Three calls differ from the first proposal:
+
+- **The label of a combobox is a function that returns a `String`.** It was `|item, out|`. The search needs the
+  text, and an application cannot read an `Out`.
+- **`.items_from(&results)` is not there.** `.matcher(PassthroughMatcher)` turns the filter off, and
+  `.on_query(..)` tells what to search for.
+- **A `field` takes its content as a function.** So it works for inputs, which are methods of `Ui`, and it can
+  set the mistake at the first element of its content.
+
+A badge, a key cap and a separator are a few lines of `Ui`, so they are no controls.
+
+### One Tab stop for several options
+
+The group of a radio, a segmented control or tabs has the focus, and its options have none. `focusable` cannot
+follow a value, so moving the focus between options would run a part for each choice. Instead, the active option
+draws the border of the focus itself. The group names itself with `accessibility_controls` and the option has
+`bind_accessibility_active`, so a screen reader reads the option.
+
+### Only the public API
+
+The example `control_pictures` compiles the sources of `src/controls` as its own code. So it does not build if
+a control uses something that an application cannot use, a method included. It also draws all controls in all
+themes. `cargo test` builds it.
 
 Options use the type of the application, such as an enum, and not a `Key` as in 0.2. So the application needs no
 conversion, and a missing case is visible in a `match`.
@@ -386,6 +430,7 @@ closure.
 - Controls that keep the value of the application by themselves. `ui.keep` in the application does this.
 - Date and color pickers, trees with several columns, and tables with groups of columns.
 - Validation. An input has `on_propose`, and `field(..).error(&value)` shows the text.
+- A combobox that always shows its results. A `ui.list` with a filter does this.
 
 ## Decisions
 

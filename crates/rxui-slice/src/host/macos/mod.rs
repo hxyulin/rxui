@@ -29,7 +29,7 @@ use super::{
     drag::is_drop,
     guarded,
     life::{self, Screens},
-    sleep, time,
+    places, sleep, time,
     video::{Maker, VideoStream},
     waker,
 };
@@ -49,7 +49,7 @@ use pacing::{Pace, Start};
 use pasteboard::Pasteboard;
 use std::sync::{Arc, Mutex};
 pub(super) use surface::Surface;
-pub(super) use wheel::wheel_step;
+pub(super) use wheel::wheel_phase;
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
@@ -106,6 +106,12 @@ impl Native for System<'_> {
     }
 }
 
+/// Of the frame, in the units of the desktop.
+fn position(native: &winit::window::Window) -> Option<[f64; 2]> {
+    let position = native.outer_position().ok()?;
+    Some([position.x, position.y].map(|v| f64::from(v) / native.scale_factor()))
+}
+
 struct Shown {
     content: ContentId,
     canvas: WindowCanvas,
@@ -126,6 +132,8 @@ struct Shown {
     /// Refreshes without a change.
     idle: u32,
     input: Input,
+    /// What the title bar was told, see [`life::color_title`].
+    title_scheme: Option<crate::ColorScheme>,
 }
 impl Shown {
     fn needs_frame(&self, window: &Window) -> bool {
@@ -144,6 +152,7 @@ impl Shown {
         if let Some(title) = window.take_title() {
             self.native.set_title(&title);
         }
+        life::color_title(window, &self.native, &mut self.title_scheme);
         let system = &mut System(&self.native);
         self.input.fulfill(window, system, now())
     }
@@ -233,7 +242,20 @@ impl State {
     fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
         let attributes = life::attributes(&self.shell, event_loop, &opening);
         let options = opening.options.clone();
+        let chosen = attributes.position;
+        let is_free = !options.is_fullscreen && !attributes.maximized;
         let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
+        if is_free {
+            // winit opens the content there, and not the frame. Without a place, it takes the middle.
+            let place = chosen.or_else(|| {
+                let others = (self.windows.iter()).filter_map(|shown| position(&shown.native));
+                let others: Vec<_> = others.collect();
+                Some(places::desktop(places::beside(position(&native)?, &others)))
+            });
+            if let Some(place) = place {
+                native.set_outer_position(place);
+            }
+        }
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let wake = waker(self.shell.proxy.clone());
         let layer = match self.shell.renderer.metal() {
@@ -266,7 +288,9 @@ impl State {
             refresh: None,
             idle: 0,
             input,
+            title_scheme: None,
         };
+        life::color_title(window, &shown.native, &mut shown.title_scheme);
         self.shell.opened += 1;
         shown.resize(size, scale);
         self.windows.push(shown);
@@ -469,10 +493,7 @@ impl Screens for State {
         &self.windows[at].native
     }
     fn position(&self, at: usize) -> Option<[f64; 2]> {
-        let native = &self.windows[at].native;
-        let scale = native.scale_factor();
-        let position = native.outer_position().ok()?;
-        Some([position.x, position.y].map(|v| f64::from(v) / scale))
+        position(&self.windows[at].native)
     }
     fn end(&mut self, event_loop: &ActiveEventLoop) {
         if quit::is_waiting() {

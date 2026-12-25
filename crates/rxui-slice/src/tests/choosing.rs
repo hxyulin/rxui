@@ -1,12 +1,11 @@
 //! Lists in which the user chooses rows, and the keys of scroll areas.
-use super::{
-    forms::{checkbox, select},
-    layout::Random,
-};
+use super::layout::Random;
 use crate::{
     AnySelection, DerivedList, Find, Key, KeyEvent, ListValue, Modifiers, MultiSelection, Role,
     Row, RowHeight, RowId, RowUi, ScrollHandle, Selection, TestUi, Ui, Value, View,
-    focus::has_mac_keys, scene::Color,
+    controls::{checkbox, select},
+    focus::has_mac_keys,
+    scene::Color,
 };
 
 const SHIFT: Modifiers = Modifiers {

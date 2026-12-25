@@ -23,7 +23,7 @@ fn rounded_clip_coverage(fragment_position: vec2<f32>) -> f32 {
         let radius = select(top, bottom, point.y > 0.0);
         let q = abs(point) - clip.offset_half.zw + vec2(radius);
         let distance = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-        let width = max(fwidth(distance), 0.000001);
+        let width = max(fwidthFine(distance), 0.000001);
         // Minimum is the intersection of filtered coverages; coincident boundaries
         // remain idempotent rather than becoming darker with every nested scope.
         coverage = min(coverage, clamp(0.5 - distance / width, 0.0, 1.0));

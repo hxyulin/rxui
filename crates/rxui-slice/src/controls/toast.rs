@@ -1,5 +1,5 @@
 //! Short messages in a corner of the window that go away by themselves.
-use super::tone::Tone;
+use super::callout::Tone;
 use crate::{
     Align, Control, Cx, Icon, ListValue, Listener, Live, Pose, Role, Row, RowId, Task, Ui, Value,
     theme,

@@ -1,7 +1,7 @@
 //! A touchpad above a long list, and above an area with both axes that contains another list.
 use super::{Check, Checks};
 use rxui_slice::{
-    Canvas, Entity, ListValue, ScrollAxes, ScrollHandle, Ui, Value, View, derive, theme,
+    Canvas, Entity, ListValue, ScrollAxes, ScrollHandle, Ui, Value, View, WheelPhase, derive, theme,
 };
 use std::{
     collections::BTreeMap,
@@ -16,58 +16,15 @@ const ENOUGH: usize = 4;
 /// Of the large area.
 const SHEET: [f32; 2] = [1500., 1300.];
 
-/// What the system tells about a step. [`rxui_slice::WheelEvent`] does not have it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    not(all(target_os = "macos", feature = "window")),
-    allow(dead_code, reason = "only macOS tells the phases")
-)]
-pub enum Phase {
-    /// The wheel of a mouse has no phases.
-    None,
-    Began,
-    Changed,
-    Ended,
-    Momentum,
-    MomentumEnded,
-}
-impl Phase {
-    fn name(self) -> &'static str {
-        match self {
-            Self::None => "no phase",
-            Self::Began => "began",
-            Self::Changed => "changed",
-            Self::Ended => "ended",
-            Self::Momentum => "momentum",
-            Self::MomentumEnded => "momentum ended",
-        }
+fn name(phase: WheelPhase) -> &'static str {
+    match phase {
+        WheelPhase::Began => "began",
+        WheelPhase::Changed => "changed",
+        WheelPhase::Ended => "ended",
+        WheelPhase::Momentum => "momentum",
+        WheelPhase::MomentumEnded => "momentum ended",
+        _ => "no phase",
     }
-}
-/// The phase of the event that the listener handles now.
-#[cfg(all(target_os = "macos", feature = "window"))]
-fn phase() -> Phase {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSEventPhase, NSEventType};
-    let event = MainThreadMarker::new()
-        .and_then(|thread| NSApplication::sharedApplication(thread).currentEvent())
-        .filter(|event| event.r#type() == NSEventType::ScrollWheel);
-    let Some(event) = event else {
-        return Phase::None;
-    };
-    let (fingers, momentum) = (event.phase(), event.momentumPhase());
-    let ends = NSEventPhase::Ended | NSEventPhase::Cancelled;
-    match () {
-        () if momentum.intersects(ends) => Phase::MomentumEnded,
-        () if !momentum.is_empty() => Phase::Momentum,
-        () if fingers.intersects(ends) => Phase::Ended,
-        () if fingers.intersects(NSEventPhase::Began | NSEventPhase::MayBegin) => Phase::Began,
-        () if !fingers.is_empty() => Phase::Changed,
-        () => Phase::None,
-    }
-}
-#[cfg(not(all(target_os = "macos", feature = "window")))]
-fn phase() -> Phase {
-    Phase::None
 }
 
 struct Gesture {
@@ -87,7 +44,7 @@ pub struct Scrolling {
     list: ScrollHandle,
     sheet: ScrollHandle,
     small: ScrollHandle,
-    phases: Value<BTreeMap<Phase, usize>>,
+    phases: Value<BTreeMap<WheelPhase, usize>>,
     gesture: Option<Gesture>,
     last: Option<Instant>,
     momentum: Check,
@@ -162,18 +119,19 @@ impl Scrolling {
         let mut text = String::new();
         for (phase, count) in self.phases.get() {
             let comma = if text.is_empty() { "" } else { ", " };
-            write!(text, "{comma}{} {count}", phase.name()).expect("a String takes everything");
+            write!(text, "{comma}{} {count}", name(phase)).expect("a String takes everything");
         }
         text
     }
     /// A step of the wheel, before anything moves.
-    pub fn step(&mut self, phase: Phase, is_above_small: bool) {
+    pub fn step(&mut self, phase: WheelPhase, is_above_small: bool) {
         self.phases
             .update(|all| *all.entry(phase).or_default() += 1);
-        if phase == Phase::Momentum {
+        if phase == WheelPhase::Momentum {
             self.momentum.see("the system sent momentum");
         }
-        let is_new = phase == Phase::Began || self.last.is_none_or(|last| last.elapsed() > PAUSE);
+        let is_new =
+            phase == WheelPhase::Began || self.last.is_none_or(|last| last.elapsed() > PAUSE);
         self.last = Some(Instant::now());
         let (sheet, small) = (self.sheet.offset(), self.small.offset()[1]);
         if sheet.iter().all(|by| *by > 40.) {
@@ -241,7 +199,7 @@ impl View for Scrolling {
                 .accessibility_label("Long list")
                 .width(170.)
                 .fill_height()
-                .on_wheel(|this, _, _| this.step(phase(), false));
+                .on_wheel(|this, event, _| this.step(event.phase, false));
                 ui.scroll()
                     .axes(ScrollAxes::Both)
                     .scroll_handle(&self.sheet)
@@ -250,7 +208,7 @@ impl View for Scrolling {
                     .fill_height()
                     .border(1.)
                     .border_color(theme::DIVIDER)
-                    .on_wheel(|this, _, _| this.step(phase(), false))
+                    .on_wheel(|this, event, _| this.step(event.phase, false))
                     .show(|ui| {
                         ui.stack().width(SHEET[0]).height(SHEET[1]).show(|ui| {
                             ui.canvas(|_, c| grid(c)).fill_width().fill_height();
@@ -272,8 +230,8 @@ impl View for Scrolling {
                             .background(theme::RAISED)
                             .border(1.)
                             .border_color(theme::BORDER)
-                            .on_wheel(|this, _, cx| {
-                                this.step(phase(), true);
+                            .on_wheel(|this, event, cx| {
+                                this.step(event.phase, true);
                                 // The large area around it counts each step once.
                                 cx.stop_propagation();
                             });

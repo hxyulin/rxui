@@ -1261,7 +1261,7 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
 macro_rules! input_methods {
     ($($kind:ident)*) => {$(
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {
-    fn spec(&mut self) -> &mut InputSpec {
+    pub(crate) fn spec(&mut self) -> &mut InputSpec {
         match self.node().own.as_deref_mut() {
             Some(OwnSpec::Input(spec)) => spec,
             _ => unreachable!("an input has its functions"),

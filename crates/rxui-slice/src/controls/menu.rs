@@ -301,17 +301,26 @@ impl<V: 'static> Control<V> for Level {
                     cx.focus(&this.here.element);
                 }
             });
-            ui.scroll()
-                .reference(&this.here.element)
-                .min_width(160.)
+            // The border is around the area with the focus, so the focus does not change it.
+            let around = ui
+                .column()
                 .max_width(400.)
-                .padding(PADDING)
                 .background(theme::RAISED)
                 .border(1.)
                 .border_color(theme::RAISED_BORDER)
-                .focus_border_color(Color::NONE)
                 .shadow(theme::POPOVER_SHADOW)
-                .radius(theme::RADIUS_LARGE)
+                .radius(theme::RADIUS_LARGE);
+            around.show(|ui| level(ui, this));
+        });
+    }
+}
+fn level(ui: &mut Ui<'_, Level>, this: &Level) {
+    ui.scroll()
+                .fill_width()
+                .reference(&this.here.element)
+                .min_width(160.)
+                .padding(PADDING)
+                .focus_border_color(Color::NONE)
                 .focusable(true)
                 .accessibility_role(Role::Menu)
                 .accessibility_label(this.menu.title())
@@ -370,8 +379,6 @@ impl<V: 'static> Control<V> for Level {
                         }
                     }
                 });
-        });
-    }
 }
 /// The room before the titles.
 #[derive(Clone, Copy, PartialEq)]

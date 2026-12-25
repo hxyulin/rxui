@@ -1,12 +1,10 @@
 //! Controls that use only the public interface, as an application uses them.
-use super::{
-    forms::{SplitPosition, checkbox, select, split_row},
-    keys::shift,
-    logged,
-};
+use super::{keys::shift, logged};
 use crate::{
     Binding, Checked, Content, Control, Cursor, ElementRef, Entity, Find, Key, KeyEvent, ListValue,
-    Movable, PointerButton, Role, Task, TestUi, Ui, Value, View, Windows, scene::Color,
+    Movable, PointerButton, Role, Task, TestUi, Ui, Value, View, Windows,
+    controls::{SplitPosition, checkbox, select, split_row},
+    scene::Color,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

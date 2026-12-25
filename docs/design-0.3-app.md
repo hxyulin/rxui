@@ -43,8 +43,8 @@ open. An application that opens no window waits for one.
 | --- | --- |
 | `new(id)` | The ID of the application. Linux finds the `.desktop` file by it, and saved places of windows belong to it |
 | `icon(AppIcon)` | The icon of windows on X11. macOS takes the one of the bundle, and Wayland the one of the `.desktop` file |
-| `font`, `font_file`, `font_family`, `system_fonts` | The first font turns the search for installed fonts off. `font_file` maps a file instead of copying it |
-| `rendering(Rendering)` | `Auto`, `Cpu` or `Gpu`. `Auto` is the CPU. `Gpu` without a usable GPU falls back to the CPU and logs it |
+| `font`, `font_file`, `font_family`, `system_fonts` | Installed fonts are read only when a text needs them. The first own font turns them off on purpose, see [Fonts](design-0.3-style.md#fonts). `font_file` maps a file instead of copying it |
+| `rendering(Rendering)` | `Auto`, `Cpu` or `Gpu`. `Auto` is the CPU. `Gpu` without a usable GPU falls back to the CPU and logs it. `cx.rendering()` tells which one the application really uses |
 | `shortcuts(false)` | No keys for closing and quitting, see [Shortcuts](#shortcuts) |
 | `keep_running(true)` | The application goes on without windows. By default it quits with the last one, also on macOS |
 | `host()` | For measurements and tests with real windows. An application does not need it |
@@ -58,9 +58,13 @@ open. An application that opens no window waits for one.
 | `fullscreen` | At the start. `WindowHandle::set_fullscreen` changes it later |
 | `frame(false)` | No title bar and border. `WindowHandle::drag` moves such a window |
 | `always_on_top(true)` | Above other windows. Wayland does not allow it |
-| `saved_as(name)` | Opens the window where the last one with this name closed |
+| `position([x, y])` | The place at the start, in logical pixels from the top left corner of the main screen. A place outside of all screens moves into the closest one. Wayland does not allow it |
+| `saved_as(name)` | Opens the window where the last one with this name closed. A saved place counts more than `position` |
 | `theme` | A window with colors of its own |
 | `background` | Replaces the background of the theme |
+
+**Without a position,** macOS puts a new window a little below and beside the last one, so it does not cover
+it exactly. On X11 the window manager chooses the place, and on Wayland the desktop.
 
 **Saved places.** A small text file has a line for each window. It is in `Application Support` on macOS and
 in `$XDG_STATE_HOME` on Linux. RXUI writes it when a window closes, so a crash saves nothing. A window comes
@@ -116,7 +120,8 @@ ui.dialog(&self.question, |_, _, ui| {
 ```
 
 `request.is_quit()` and `request.window()` tell what should close. `request.repeat()` asks all again after
-the decision.
+the decision. A request does not tell whether the menu, the Dock, a key or the end of the session caused it.
+The question to the user is the same for all of them.
 
 | Call | Asks the views | Use |
 | --- | --- | --- |
@@ -178,6 +183,26 @@ cx.set_menus(MenuBar::standard().menu(file));
 
 The Dock and the end of a session call `applicationShouldTerminate:`. winit 0.30 has no such method, so the
 host adds it to the class of its delegate.
+
+## Files that the system opens
+
+RXUI does not support this on macOS yet. The Finder does not pass a file as an argument of the program. It sends
+an event, for "Open with", a double click on a document and a file that is dropped on the Dock icon. winit 0.30
+has no method for this event, and RXUI adds none. So:
+
+- If the application does not run, macOS starts it, and the application does not hear about the file.
+- If it runs, macOS brings it to the front and starts no second instance. The application does not hear about
+  the file here either.
+- macOS may tell the user that the application cannot open the file.
+
+An application should not declare document types in its bundle before RXUI supports them. The class of the
+delegate could get `application:openURLs:` as it got `applicationShouldTerminate:`. The files should then come
+to a function at `App`, also those from before the first window.
+
+On Linux, the desktop starts the program again with the path as an argument. This is a new process. RXUI does
+not connect it with the one that runs.
+
+This section comes from the source of winit and RXUI. Nobody tried it with a bundle.
 
 ## Shortcuts
 

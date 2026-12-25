@@ -4,7 +4,7 @@ use super::{
     drag::Files,
     keyboard::Keyboard,
 };
-use crate::{Cursor, PointerButton, Window};
+use crate::{Cursor, PointerButton, WheelPhase, Window};
 use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     window::CursorIcon,
@@ -24,45 +24,14 @@ pub enum TestInput {
     Wheel([f32; 2]),
 }
 
-/// What a step of the wheel means for its gesture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WheelStep {
-    /// Fingers came to a touchpad.
-    Start,
-    /// Any other step. A wheel with notches has only these, so its gesture ends with the time.
-    Move,
-    /// The fingers left, and the system can go on with the movement.
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux leaves that to the application")
-    )]
-    Leave,
-    End,
-}
-impl From<TouchPhase> for WheelStep {
-    /// For systems that do not go on after the fingers left. X11 always tells `Moved`.
-    fn from(phase: TouchPhase) -> Self {
-        match phase {
-            TouchPhase::Started => Self::Start,
-            TouchPhase::Moved => Self::Move,
-            TouchPhase::Ended | TouchPhase::Cancelled => Self::End,
-        }
-    }
-}
-/// Moves what is below the pointer, or what the gesture moved before.
-fn wheel(window: &mut Window, step: WheelStep, delta: [f32; 2]) {
-    if step == WheelStep::Start {
-        window.end_wheel();
-        window.wheel_held(true);
-    }
-    // The system tells the phases with steps that move nothing.
-    if delta != [0.; 2] {
-        window.wheel(delta);
-    }
-    match step {
-        WheelStep::Leave => window.wheel_held(false),
-        WheelStep::End => window.end_wheel(),
-        WheelStep::Start | WheelStep::Move => {}
+/// For systems that do not go on after the fingers left. X11 always tells `Moved`, and Wayland does
+/// it for a wheel with notches.
+pub(super) fn phase_of(phase: TouchPhase, has_notches: bool) -> WheelPhase {
+    match phase {
+        TouchPhase::Moved if has_notches => WheelPhase::None,
+        TouchPhase::Started => WheelPhase::Began,
+        TouchPhase::Moved => WheelPhase::Changed,
+        TouchPhase::Ended | TouchPhase::Cancelled => WheelPhase::Ended,
     }
 }
 
@@ -200,15 +169,16 @@ impl Input {
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
+                let has_notches = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => [-x * WHEEL_STEP, -y * WHEEL_STEP],
                     MouseScrollDelta::PixelDelta(by) => [by.x, by.y].map(|v| -v as f32 / scale),
                 };
                 #[cfg(target_os = "macos")]
-                let step = super::system::wheel_step(*phase);
+                let phase = super::system::wheel_phase(phase_of(*phase, has_notches));
                 #[cfg(target_os = "linux")]
-                let step = WheelStep::from(*phase);
-                wheel(window, step, delta);
+                let phase = phase_of(*phase, has_notches);
+                window.wheel_in(phase, delta);
             }
             _ => {}
         }
@@ -244,36 +214,36 @@ mod tests {
     }
     #[test]
     fn a_gesture_of_a_touchpad_moves_one_area() {
-        use WheelStep::{End, Leave, Move, Start};
+        use WheelPhase::{Began, Changed, Ended, Momentum, MomentumEnded, None};
         let page = Entity::new(Page::default());
         let mut window = Window::new(&page, [200., 200.], 1.);
         let mut engine = engine();
         window.frame(&mut engine);
         window.pointer_moved([50., 50.]);
         let mut time = 1.;
-        let mut step = |after: f64, step, by| {
+        let mut step = |after: f64, phase, by| {
             time += after;
             window.set_time(std::time::Duration::from_secs_f64(time));
-            wheel(&mut window, step, [0., by]);
+            window.wheel_in(phase, [0., by]);
             window.frame(&mut engine);
             page.read(|p| [&p.outer, &p.inner].map(|handle| handle.offset()[1]))
         };
-        step(0., Start, 0.);
-        assert_eq!(step(0.01, Move, 60.), [0., 40.]);
+        step(0., Began, 0.);
+        assert_eq!(step(0.01, Changed, 60.), [0., 40.]);
         // The fingers rest, and then go on.
-        assert_eq!(step(2., Move, 30.), [0., 40.]);
+        assert_eq!(step(2., Changed, 30.), [0., 40.]);
         // The momentum belongs to the same area.
-        step(0.01, Leave, 0.);
-        assert_eq!(step(0.02, Move, 30.), [0., 40.]);
-        step(0.01, End, 0.);
+        step(0.01, Ended, 0.);
+        assert_eq!(step(0.02, Momentum, 30.), [0., 40.]);
+        step(0.01, MomentumEnded, 0.);
         // The next gesture chooses again, also soon after the last one.
-        step(0.01, Start, 0.);
-        assert_eq!(step(0.01, Move, 30.), [30., 40.]);
-        step(0.01, End, 0.);
+        step(0.01, Began, 0.);
+        assert_eq!(step(0.01, Changed, 30.), [30., 40.]);
+        step(0.01, MomentumEnded, 0.);
         // A wheel with notches has no phases, so the time decides.
-        assert_eq!(step(0.01, Move, -10.), [30., 30.]);
-        assert_eq!(step(0.1, Move, 30.), [30., 40.]);
-        assert_eq!(step(0.1, Move, 30.), [30., 40.]);
-        assert_eq!(step(0.2, Move, 30.), [60., 40.]);
+        assert_eq!(step(0.01, None, -10.), [30., 30.]);
+        assert_eq!(step(0.1, None, 30.), [30., 40.]);
+        assert_eq!(step(0.1, None, 30.), [30., 40.]);
+        assert_eq!(step(0.2, None, 30.), [60., 40.]);
     }
 }

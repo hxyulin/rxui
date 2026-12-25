@@ -61,14 +61,47 @@ impl PointerEvent {
         }
     }
 }
-/// The wheel or a touchpad moved.
+/// Where a step of the wheel is in the gesture of a touchpad. An application needs it to zoom or pan
+/// by itself, for example to go back to a limit when the fingers leave.
+///
+/// | System | What it tells |
+/// | --- | --- |
+/// | macOS, touchpad | All of them |
+/// | Wayland, touchpad | `Began`, `Changed` and `Ended`. The system sends no momentum |
+/// | Browser, finger on the screen | `Began`, `Changed` and `Ended` |
+/// | X11, a browser with a touchpad, and each wheel with notches | Only `None` |
+///
+/// Without phases, a pause of 150 ms is a good end of a gesture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum WheelPhase {
+    /// The system tells nothing about a gesture.
+    #[default]
+    None,
+    /// Fingers came to the touchpad.
+    Began,
+    /// The fingers are there.
+    Changed,
+    /// The fingers left. On macOS, momentum can follow, but the system does not tell whether it
+    /// will.
+    Ended,
+    /// The system goes on with the movement after the fingers left.
+    Momentum,
+    /// The momentum is over, by itself or because fingers came back.
+    MomentumEnded,
+}
+/// The wheel or a touchpad moved, or a gesture on a touchpad began or ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct WheelEvent {
     /// Logical pixels from the top left of the window.
     pub position: [f32; 2],
-    /// How far the content should move. Positive numbers show what is right and below.
+    /// How far the content should move. Positive numbers show what is right and below. Both are
+    /// often zero when a gesture begins or ends.
     pub delta: [f32; 2],
+    /// Where this is in the gesture. The event goes to what is below the pointer now, which is not
+    /// always where the gesture began.
+    pub phase: WheelPhase,
     /// Keys that are held. With Shift, a wheel scrolls sideways, but `delta` is still what the
     /// wheel did.
     pub modifiers: Modifiers,

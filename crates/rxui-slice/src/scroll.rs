@@ -459,20 +459,31 @@ impl Window {
         });
         self.tree.new_areas.push((e, me.birth));
     }
-    /// Gives new areas their handles. Areas that these replace are gone by now.
+    /// Gives new areas their handles, and inputs their selected range. Areas that these replace are
+    /// gone by now. Returns whether there was an input.
     #[inline]
-    pub(crate) fn take_handles(&mut self) {
-        if !self.tree.new_areas.is_empty() {
-            self.take_handles_now();
-        }
+    pub(crate) fn take_handles(&mut self) -> bool {
+        !self.tree.new_areas.is_empty() && self.take_handles_now()
     }
     #[inline(never)]
-    fn take_handles_now(&mut self) {
-        for (e, birth) in std::mem::take(&mut self.tree.new_areas) {
-            if self.tree.is_live(e, birth) {
-                self.jump(e);
+    fn take_handles_now(&mut self) -> bool {
+        let mut has_range = false;
+        // An input that takes a new range comes a second time, and then agrees.
+        while !self.tree.new_areas.is_empty() {
+            for (e, birth) in std::mem::take(&mut self.tree.new_areas) {
+                if !self.tree.is_live(e, birth) {
+                    continue;
+                }
+                match self.tree.input(e).is_some() {
+                    true => {
+                        self.sync_range(e);
+                        has_range = true;
+                    }
+                    false => self.jump(e),
+                }
             }
         }
+        has_range
     }
     /// Takes the handle of an area if it is free, and does what it asks for.
     pub(crate) fn jump(&mut self, e: u32) {

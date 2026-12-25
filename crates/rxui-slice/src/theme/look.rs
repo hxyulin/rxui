@@ -13,6 +13,9 @@ pub enum ThemeMode {
     Light,
     /// Always dark.
     Dark,
+    /// Always the one with high contrast, for a setting of the application. [`Self::System`] already
+    /// follows a user who chose more contrast for the whole system.
+    HighContrast,
 }
 /// How much room controls and text take. It counts for all windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -30,7 +33,7 @@ pub struct Themes {
     pub light: Theme,
     /// For a dark system, or one that does not tell.
     pub dark: Theme,
-    /// For [`ThemeMode::System`] if the user wants more contrast.
+    /// For [`ThemeMode::HighContrast`], and for [`ThemeMode::System`] if the user wants more contrast.
     pub high_contrast: Theme,
 }
 impl Default for Themes {
@@ -56,6 +59,7 @@ impl Choice {
     fn theme(&self) -> Theme {
         let themes = &self.themes;
         let theme = match (self.mode, self.scheme) {
+            (ThemeMode::HighContrast, _) => &themes.high_contrast,
             (ThemeMode::System, _) if self.has_high_contrast => &themes.high_contrast,
             (ThemeMode::Light, _) | (ThemeMode::System, Some(ColorScheme::Light)) => &themes.light,
             _ => &themes.dark,
@@ -87,6 +91,13 @@ thread_local! {
 }
 pub(crate) fn look() -> Look {
     STATE.with_borrow(|s| s.look.clone())
+}
+/// Whether the application chose a light or a dark theme. None if it follows the system.
+pub(crate) fn chosen_scheme() -> Option<ColorScheme> {
+    STATE.with_borrow(|s| match s.choice.mode {
+        ThemeMode::System => None,
+        _ => Some(s.look.theme.scheme()),
+    })
 }
 /// The number that differs after each change of the look.
 pub(crate) fn version() -> u32 {

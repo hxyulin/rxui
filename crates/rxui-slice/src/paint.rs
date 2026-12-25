@@ -821,6 +821,12 @@ impl Tree {
             }
             () => self.shown_color(e, BACKGROUND, look.background),
         };
+        let background = match background {
+            theme::ACCENT if self.looks_disabled(e) => theme::DISABLED_ACCENT,
+            // A mark on an accent, such as the knob of a switch.
+            theme::ACCENT_TEXT if self.looks_disabled(e) => theme::DISABLED_ACCENT_TEXT,
+            background => background,
+        };
         let has_focus = head.flags & flag::FOCUS != 0
             && !self.has_links(e)
             && !(head.kind.scrolls() && self.has_ring_above(e));
@@ -988,7 +994,10 @@ impl Tree {
             let height = size[1] - layout.padding[1] - layout.padding[3];
             at[1] += (height - got[1]) / 2.;
         }
-        let color = self.shown_color(e, TEXT, look.color);
+        let color = match self.shown_color(e, TEXT, look.color) {
+            theme::ACCENT_TEXT if self.looks_disabled(e) => theme::DISABLED_ACCENT_TEXT,
+            color => color,
+        };
         if has_icons {
             if aligned {
                 got[0] = room;

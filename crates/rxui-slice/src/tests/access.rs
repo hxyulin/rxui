@@ -1587,3 +1587,55 @@ fn a_list_with_many_chosen_rows_tells_the_active_one() {
     }
     assert_eq!(t.reader().focus().label().as_deref(), Some("row 2"));
 }
+
+struct Units(Value<u32>);
+impl View for Units {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let unit = crate::controls::radio(&self.0);
+        ui.add(unit.option(1, "Degrees").option(2, "Radians"))
+            .accessibility_label("Unit");
+    }
+}
+#[test]
+fn a_group_of_options_tells_the_active_one() {
+    let mut t = Test::new(Units(Value::new(1)));
+    t.start();
+    t.window.key_pressed(Key::Tab);
+    t.frame();
+    assert_eq!(t.reader().focus().label().as_deref(), Some("Degrees"));
+    t.window.key_pressed(Key::Down);
+    t.frame();
+    let active = t.reader().focus();
+    assert_eq!(active.label().as_deref(), Some("Radians"));
+    assert_eq!(active.role(), Native::RadioButton);
+    assert_eq!(active.toggled(), Some(Toggled::True));
+    t.compare_access("the second option");
+}
+
+#[test]
+fn a_new_title_reaches_the_root() {
+    struct Plain;
+    impl View for Plain {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label("text");
+        }
+    }
+    let title = Value::new("one".to_owned());
+    let options = crate::WindowOptions::new(&title);
+    let opening = crate::app::Opening::new(options, &Entity::new(Plain));
+    let mut windows = Windows::default();
+    let id = opening.open(&mut windows, [200., 100.], 1.);
+    let mut engine = crate::test_ui::FixedText::default();
+    windows.get(id).unwrap().frame(&mut engine);
+    let mut reader = Tree::new(windows.get(id).unwrap().start_accessibility("one"), true);
+    title.set("two".into());
+    windows.get(id).unwrap().frame(&mut engine);
+    windows.get(id).unwrap().accessibility_update();
+    let window = windows.get(id).unwrap();
+    assert_eq!(window.take_title().as_deref(), Some("two"));
+    // No frame has to follow.
+    let update = window.accessibility_update().expect("the name is new");
+    reader.update_and_process_changes(update, &mut Announced::default());
+    assert_eq!(reader.state().root().label().as_deref(), Some("two"));
+    assert!(window.accessibility_update().is_none());
+}

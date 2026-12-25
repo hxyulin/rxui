@@ -1,32 +1,27 @@
 //! The themes, the density, and the system that switches to dark.
 use super::{Check, Checks, open_settings};
 use rxui_slice::{
-    Align, ColorScheme, Cx, Density, Entity, Icon, TextRole, Theme, ThemeMode, Themes, Ui, Value,
-    View, theme,
+    Align, ColorScheme, Cx, Density, Entity, Icon, TextRole, ThemeMode, Ui, Value, View, theme,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Look {
-    System,
-    Light,
-    Dark,
-    HighContrast,
-}
-impl Look {
-    const ALL: [Self; 4] = [Self::System, Self::Light, Self::Dark, Self::HighContrast];
-    fn name(self) -> &'static str {
-        match self {
-            Self::System => "System",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-            Self::HighContrast => "High contrast",
-        }
+const MODES: [ThemeMode; 4] = [
+    ThemeMode::System,
+    ThemeMode::Light,
+    ThemeMode::Dark,
+    ThemeMode::HighContrast,
+];
+fn name(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::System => "System",
+        ThemeMode::Light => "Light",
+        ThemeMode::Dark => "Dark",
+        ThemeMode::HighContrast => "High contrast",
     }
 }
 pub struct Looks {
-    look: Value<Look>,
+    mode: Value<ThemeMode>,
     density: Value<Density>,
-    tried: Vec<Look>,
+    tried: Vec<ThemeMode>,
     name: Value<String>,
     colors: Check,
     sizes: Check,
@@ -36,7 +31,7 @@ pub struct Looks {
 impl Looks {
     pub fn new(checks: &Checks) -> Entity<Self> {
         let page = Self {
-            look: Value::new(Look::System),
+            mode: Value::new(ThemeMode::System),
             density: Value::new(Density::Balanced),
             tried: Vec::new(),
             name: Value::new("Channel 4".into()),
@@ -52,13 +47,13 @@ impl Looks {
                 "system",
                 "Press “System”, then “Settings”. Switch the Mac between light and dark there. This window follows at once.",
             ),
-            title: checks.judged("title", "With “System”, the title bar has the colors of the window."),
+            title: checks.judged("title", "The title bar has the colors of the window, also with “Light” and “Dark”."),
         };
         let page = Entity::new(page);
         page.update(|_, cx| {
             let scheme = cx.system().color_scheme;
             cx.on_change(&scheme, |this: &mut Self, scheme, _| {
-                if this.look.get() == Look::System {
+                if this.mode.get() == ThemeMode::System {
                     this.system.see(match scheme {
                         Some(ColorScheme::Dark) => "the system became dark",
                         _ => "the system became light",
@@ -73,13 +68,13 @@ impl Looks {
             .map(Check::clone)
             .to_vec()
     }
-    fn choose(&mut self, look: Look, cx: &mut Cx<'_, Self>) {
-        self.look.set(look);
-        set(look, cx);
-        if look != Look::System && !self.tried.contains(&look) {
-            self.tried.push(look);
+    fn choose(&mut self, mode: ThemeMode, cx: &mut Cx<'_, Self>) {
+        self.mode.set(mode);
+        cx.set_theme_mode(mode);
+        if mode != ThemeMode::System && !self.tried.contains(&mode) {
+            self.tried.push(mode);
         }
-        if self.tried.len() == Look::ALL.len() - 1 {
+        if self.tried.len() == MODES.len() - 1 {
             self.colors.see("all three were visible");
         }
     }
@@ -90,21 +85,6 @@ impl Looks {
             self.sizes.see("the small sizes were visible");
         }
     }
-}
-fn set(look: Look, cx: &mut Cx<'_, Looks>) {
-    // High contrast has no mode of its own, because it follows the system.
-    cx.set_themes(match look {
-        Look::HighContrast => Themes {
-            light: Theme::high_contrast(),
-            ..Themes::default()
-        },
-        _ => Themes::default(),
-    });
-    cx.set_theme_mode(match look {
-        Look::System => ThemeMode::System,
-        Look::Dark => ThemeMode::Dark,
-        Look::Light | Look::HighContrast => ThemeMode::Light,
-    });
 }
 fn samples(ui: &mut Ui<'_, Looks>, name: &Value<String>) {
     ui.row().gap(16.).align(Align::End).show(|ui| {
@@ -167,17 +147,17 @@ fn samples(ui: &mut Ui<'_, Looks>, name: &Value<String>) {
 impl View for Looks {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.on_unmount(|_, cx| {
-            set(Look::System, cx);
+            cx.set_theme_mode(ThemeMode::System);
             cx.set_density(Density::Balanced);
         });
         ui.column().fill_width().fill_height().gap(18.).show(|ui| {
             ui.row().gap(6.).show(|ui| {
-                for look in Look::ALL {
-                    let color = self.look.derive(move |now| chosen(*now == look));
-                    ui.button(look.name())
-                        .key(look)
+                for mode in MODES {
+                    let color = self.mode.derive(move |now| chosen(*now == mode));
+                    ui.button(name(mode))
+                        .key(mode)
                         .border_color(color)
-                        .on_click(move |this, cx| this.choose(look, cx));
+                        .on_click(move |this, cx| this.choose(mode, cx));
                 }
                 ui.button("Settings")
                     .quiet()

@@ -419,6 +419,10 @@ come with the copy, and its later fixes are worth reading at each release.
 The slice still uses cosmic-text itself for text that is not simple, and has the fast path for short text.
 `App::font_file` maps a font file instead of copying it into memory.
 
+Installed fonts are read only when a text needs them. The first `App::font` still turns them off. This is on
+purpose: otherwise text without a family would have the font of the system. `App::system_fonts(true)` turns them
+on again.
+
 ## Scene
 
 The scene is what the GPU draws. It stays between frames.
@@ -520,6 +524,7 @@ mouse and keyboard with little delay. The core has these things for it:
 - `each` creates all rows and suits up to a few hundred.
 - `ui.list(&rows, height, ...)` creates only rows in and near the view, and reuses the blocks of rows that leave it. The
   height is one number, `RowHeight::by` a function of the data, or `RowHeight::measured`.
+- Row heights follow the density.
 - The first visible row stays at its place on the screen when rows above it change.
 - `.selection(&selection)` chooses rows with the pointer and the keys. `ScrollHandle` reads and sets the offset. Scroll
   bars are above the content and take no room, unless the application wants them always visible. A gesture of the wheel
