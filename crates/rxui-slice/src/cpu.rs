@@ -144,7 +144,7 @@ impl Cpu {
         self.stock.videos.entry(video).or_default().put_below(size);
     }
     #[cfg(test)]
-    pub fn video_count(&self) -> usize {
+    pub(crate) fn video_count(&self) -> usize {
         self.stock.videos.len()
     }
     fn try_draw(
