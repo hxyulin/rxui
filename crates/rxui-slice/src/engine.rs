@@ -348,6 +348,9 @@ impl TextEngine for Engine {
     fn upload_again(&mut self) {
         self.images.upload_again();
     }
+    fn take_missing(&mut self) -> bool {
+        self.images.take_missing()
+    }
     fn generation(&self) -> u32 {
         self.images.generation()
     }
