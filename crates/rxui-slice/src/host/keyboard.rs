@@ -3,7 +3,7 @@ use crate::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent, Window};
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime, KeyEvent as NativeKey, WindowEvent},
-    keyboard::{KeyCode as Place, Key as LogicalKey, ModifiersState, NamedKey, PhysicalKey},
+    keyboard::{Key as LogicalKey, KeyCode as Place, ModifiersState, NamedKey, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
@@ -78,7 +78,10 @@ impl Keyboard {
             pressed: press.is_down,
             repeat: press.repeat,
         };
-        let known = self.down.iter().position(|(place, _)| *place == press.place);
+        let known = self
+            .down
+            .iter()
+            .position(|(place, _)| *place == press.place);
         match (press.is_down, known) {
             (true, None) if press.repeat => return,
             (true, None) => self.down.push((press.place, raw.code)),

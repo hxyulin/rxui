@@ -27,8 +27,8 @@ use super::{
     time, video,
     video::Follower,
 };
+use crate::PointerLock;
 use clipboard::{Seats, SystemClipboard};
-use crate::{MotionEvent, PointerLock};
 use desktop::{Desktop, X11Window};
 use display::Display;
 use pacing::{Pace, Start};
@@ -46,6 +46,8 @@ use winit::{
 
 /// Seconds until the next try if the GPU or the compositor has no room for a frame.
 const RETRY: f64 = 0.002;
+/// Seconds until the next look for a motion that has to be there.
+const MOTION_RETRY: f64 = 0.0005;
 
 /// Seconds on the clock of the compositor.
 pub fn now() -> f64 {
@@ -185,6 +187,8 @@ pub(super) struct State {
     x11: Option<x11::Connection>,
     /// On X11.
     desktop: Option<Rc<Desktop>>,
+    /// winit got a motion, but our connection did not yet.
+    waits_for_motion: bool,
     /// When a waiting change can be drawn, if nothing wakes the thread before.
     next_start: Option<f64>,
 }
@@ -213,6 +217,7 @@ impl State {
             seats: display.as_ref().and_then(Seats::new),
             display,
             x11,
+            waits_for_motion: false,
             next_start: None,
         })
     }
@@ -542,6 +547,23 @@ impl State {
             self.pointer_news(news);
         }
     }
+    /// Does the same on X11.
+    fn take_motion(&mut self) {
+        let is_confined = |w: &Shown| w.input.capture.lock() == PointerLock::Confined;
+        let Some(desktop) = self.desktop.clone() else {
+            return;
+        };
+        let mut found = false;
+        // A listener can end the lock.
+        while self.windows.iter().any(is_confined)
+            && let Some(motion) = desktop.motion()
+        {
+            found = true;
+            self.pointer_news(News::Motion(motion));
+        }
+        // The two connections can get the same motion one after the other.
+        self.waits_for_motion = !found && self.windows.iter().any(is_confined);
+    }
     fn pointer_news(&mut self, news: News) {
         for shown in &mut self.windows {
             let window = &mut shown.canvas.window;
@@ -589,13 +611,19 @@ impl ApplicationHandler<Message> for State {
             state.shell.report(Report::Wake);
             state.take_presented();
             state.take_pointer();
+            if state.waits_for_motion {
+                state.take_motion();
+                state.waits_for_motion = false;
+            }
         });
     }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         guarded(self, Self::let_go, |state| state.start(event_loop));
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
-        guarded(self, Self::let_go, |state| state.message(event_loop, message));
+        guarded(self, Self::let_go, |state| {
+            state.message(event_loop, message)
+        });
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         guarded(self, Self::let_go, |state| {
@@ -603,15 +631,9 @@ impl ApplicationHandler<Message> for State {
         });
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        // On Wayland, the host has a mouse of its own, which knows the time.
-        if let (None, DeviceEvent::MouseMotion { delta }) = (&self.display, event) {
-            let motion = MotionEvent {
-                delta: delta.into(),
-                time: now(),
-            };
-            guarded(self, Self::let_go, |state| {
-                state.pointer_news(News::Motion(motion));
-            });
+        // This only wakes the thread, see `desktop.rs`. On Wayland, `new_events` looks.
+        if let DeviceEvent::MouseMotion { .. } = event {
+            guarded(self, Self::let_go, Self::take_motion);
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -689,6 +711,9 @@ impl State {
         // A binding or a mounted view can ask for something too, and the answer can change values.
         if result.is_ok() && self.fulfill() {
             result = self.turn();
+        }
+        if self.waits_for_motion {
+            self.start_at(now() + MOTION_RETRY);
         }
         self.shell.check(event_loop, result);
         let windows = self.windows.iter().map(|w| (&w.input, &w.canvas.window));

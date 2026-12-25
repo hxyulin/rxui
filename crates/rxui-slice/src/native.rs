@@ -40,8 +40,7 @@ pub struct MotionEvent {
     /// To the right and down. On Linux, these are steps of the mouse without acceleration. On
     /// macOS, these are points with the acceleration of the system.
     pub delta: [f64; 2],
-    /// Seconds on the clock of `host::now`. It is the time when the mouse moved. On X11, it is
-    /// the time when the application got the event.
+    /// When the mouse moved, in seconds on the clock of `host::now`. X11 gives whole milliseconds.
     pub time: f64,
 }
 /// Something about the window changed, whoever caused it.

@@ -329,9 +329,11 @@ impl View for Moving {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column().on_raw_key(raw("around")).show(|ui| {
             for name in ["a", "b"] {
-                ui.button(name).on_raw_key(raw(name)).on_window(move |this: &mut Self, e, _| {
-                    this.log.borrow_mut().push(format!("{name} {e:?}"));
-                });
+                ui.button(name)
+                    .on_raw_key(raw(name))
+                    .on_window(move |this: &mut Self, e, _| {
+                        this.log.borrow_mut().push(format!("{name} {e:?}"));
+                    });
             }
         });
     }

@@ -122,7 +122,11 @@ impl Bench {
     fn key(&mut self, place: Place, is_down: bool, repeat: bool) {
         let press = Press {
             place: PhysicalKey::Code(place),
-            key: if place == Place::KeyW { Key::Char('w') } else { Key::Other },
+            key: if place == Place::KeyW {
+                Key::Char('w')
+            } else {
+                Key::Other
+            },
             is_down,
             repeat,
             text: (place == Place::KeyW).then(|| "w".into()),
@@ -170,7 +174,10 @@ fn a_key_counts_from_its_press_until_its_release() {
     b.key(Place::KeyW, true, false);
     b.key(Place::KeyW, true, true);
     b.key(Place::KeyW, false, false);
-    assert_eq!(b.take(), "Char('W') down, Char('W') down again, Char('W') up");
+    assert_eq!(
+        b.take(),
+        "Char('W') down, Char('W') down again, Char('W') up"
+    );
     // These were pressed in another window.
     b.key(Place::KeyA, true, true);
     b.key(Place::KeyA, false, false);
@@ -299,7 +306,10 @@ fn a_panic_of_a_listener_leaves_nothing_held() {
     // The panic comes from an event, from a release, and from the end of the lock.
     for (panics_at, rest) in [
         ("motion 7", END),
-        ("Char('W') up", "[unlock], [cursor true], Char('W') up, release, Lock(Off)"),
+        (
+            "Char('W') up",
+            "[unlock], [cursor true], Char('W') up, release, Lock(Off)",
+        ),
         ("Lock(Off)", END),
     ] {
         let mut b = Bench::new();

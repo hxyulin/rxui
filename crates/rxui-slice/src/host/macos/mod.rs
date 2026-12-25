@@ -195,7 +195,7 @@ impl State {
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
         window.set_colors(options.background, &options.colors);
-        window.set_clipboard(Pasteboard);
+        window.set_clipboard(Pasteboard::general());
         let mut input = Input::new(true);
         if options.is_fullscreen {
             input.capture.fullscreen_started(now());
@@ -414,7 +414,9 @@ impl ApplicationHandler<Message> for State {
         guarded(self, Self::let_go, |state| state.start(event_loop));
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
-        guarded(self, Self::let_go, |state| state.message(event_loop, message));
+        guarded(self, Self::let_go, |state| {
+            state.message(event_loop, message)
+        });
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         guarded(self, Self::let_go, |state| {

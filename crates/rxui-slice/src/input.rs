@@ -242,20 +242,20 @@ impl Tree {
             || head.kind.scrolls()
             || look.background != Paint::NONE
             || look.hover_background != Paint::NONE
-            || (self.extra(e))
-                .is_some_and(|x| x.listeners.iter().any(|l| !l.on.ignores_pointer()))
+            || (self.extra(e)).is_some_and(|x| x.listeners.iter().any(|l| !l.on.ignores_pointer()))
             || self.row_of(e).is_some_and(|(list, _, part)| {
-                self.each(list)
-                    .is_some_and(|each| {
-                        let mut own = each.listeners.iter().filter(|l| l.0 == part);
-                        own.any(|l| !l.1.on.ignores_pointer())
-                    })
+                self.each(list).is_some_and(|each| {
+                    let mut own = each.listeners.iter().filter(|l| l.0 == part);
+                    own.any(|l| !l.1.on.ignores_pointer())
+                })
             })
     }
     /// All elements with a listener for an event.
     pub(crate) fn listening(&self, on: On) -> Vec<Named> {
         let listens = |e: u32| {
-            let own = self.extra(e).is_some_and(|x| x.listeners.iter().any(|l| l.on == on));
+            let own = self
+                .extra(e)
+                .is_some_and(|x| x.listeners.iter().any(|l| l.on == on));
             own || self.row_of(e).is_some_and(|(list, _, part)| {
                 (self.each(list))
                     .is_some_and(|each| each.listeners.iter().any(|l| l.0 == part && l.1.on == on))
@@ -535,10 +535,11 @@ impl Window {
             return;
         };
         let mut path = held.remove(at).1;
-        if let Some((e, birth)) = captured.filter(|&(e, birth)| self.tree.is_live(e, birth)) {
-            if !path.contains(&(e, birth)) {
-                path = self.tree.path(e);
-            }
+        if let Some((e, birth)) = captured
+            && self.tree.is_live(e, birth)
+            && !path.contains(&(e, birth))
+        {
+            path = self.tree.path(e);
         }
         let position = self.pointer.position.unwrap_or(self.pointer.pressed_at);
         let event = PointerEvent::new(position, Some(button));

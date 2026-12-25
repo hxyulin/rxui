@@ -5,10 +5,7 @@
 //! ends for any reason, and after a panic of a listener. It gives the pointer back to the system
 //! before it calls any listener.
 use super::input::Input;
-use crate::{
-    MotionEvent, PointerLock, RawKeyEvent, Window, WindowChange,
-    native::Wish,
-};
+use crate::{MotionEvent, PointerLock, RawKeyEvent, Window, WindowChange, native::Wish};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Seconds until the host looks at the window itself, if the system does not tell the end of a
@@ -112,10 +109,12 @@ impl Capture {
         ends.min_by(f64::total_cmp)
     }
     /// Whether the system did not tell the end of a change in time.
+    #[cfg(any(target_os = "macos", test))]
     pub fn is_overdue(&self, now: f64) -> bool {
         self.fullscreen.until.is_some_and(|until| until <= now)
     }
     /// The system started to change fullscreen.
+    #[cfg(any(target_os = "macos", test))]
     pub fn fullscreen_started(&mut self, now: f64) {
         self.fullscreen.started(now);
     }

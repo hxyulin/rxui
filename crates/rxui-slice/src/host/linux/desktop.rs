@@ -1,8 +1,12 @@
-//! The window manager on X11.
+//! The window manager and the mouse on X11, on a connection of its own.
 //!
-//! winit only knows the changes of fullscreen that it asked for itself. So the host asks and looks
-//! on a connection of its own.
-use crate::{PointerLock, host::capture::Native};
+//! winit only knows the changes of fullscreen that it asked for itself. While it confines the
+//! pointer, the server sends it each motion twice, because it is the client with the grab. It does
+//! not give the time either, so nothing could tell the copies apart. This connection has no grab.
+use crate::{
+    MotionEvent, PointerLock,
+    host::{capture::Native, now},
+};
 use std::{rc::Rc, sync::Arc};
 use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
@@ -10,11 +14,45 @@ use winit::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::xproto::{Atom, AtomEnum, ClientMessageEvent, ConnectionExt, EventMask},
+    protocol::{
+        Event,
+        xinput::{self, ConnectionExt as _, RawMotionEvent, XIEventMask},
+        xproto::{Atom, AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask},
+    },
     rust_connection::RustConnection,
 };
 
 type Error = Box<dyn std::error::Error>;
+
+/// Each device that moves the pointer, and not again the mice behind it.
+const ALL_MASTER_DEVICES: u16 = 1;
+
+/// The steps to the right and down, without acceleration.
+fn delta(event: &RawMotionEvent) -> [f64; 2] {
+    let mut delta = [0.; 2];
+    let words = event.valuator_mask.iter().enumerate();
+    let axes = words.flat_map(|(at, word)| {
+        (0..32)
+            .filter(move |bit| word & 1 << bit != 0)
+            .map(move |bit| at * 32 + bit)
+    });
+    for (axis, value) in axes.zip(&event.axisvalues_raw) {
+        if let Some(delta) = delta.get_mut(axis) {
+            *delta = f64::from(value.integral) + f64::from(value.frac) / 2f64.powi(32);
+        }
+    }
+    delta
+}
+/// Seconds on the clock of [`now`]. The server counts milliseconds on the same clock, and starts
+/// again after 49 days. A time that cannot be right becomes the time of arrival.
+fn seconds(time: u32, now: f64) -> f64 {
+    let age = ((now * 1e3) as u64 as u32).wrapping_sub(time);
+    if age < 1000 {
+        now - f64::from(age) / 1e3
+    } else {
+        now
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct Desktop {
@@ -29,12 +67,43 @@ impl Desktop {
         let atom = |name: &[u8]| -> Result<Atom, Error> {
             Ok(connection.intern_atom(false, name)?.reply()?.atom)
         };
+        connection.xinput_xi_query_version(2, 2)?.reply()?;
         Ok(Self {
             state: atom(b"_NET_WM_STATE")?,
             fullscreen: atom(b"_NET_WM_STATE_FULLSCREEN")?,
             root: connection.setup().roots[screen].root,
             connection,
         })
+    }
+    /// Starts or ends the events for [`Self::motion`].
+    fn follow_motion(&self, is_on: bool) -> Result<(), Error> {
+        let mask = match is_on {
+            true => XIEventMask::RAW_MOTION,
+            false => XIEventMask::default(),
+        };
+        let masks = [xinput::EventMask {
+            deviceid: ALL_MASTER_DEVICES,
+            mask: vec![mask],
+        }];
+        (self.connection.xinput_xi_select_events(self.root, &masks)?).check()?;
+        // These are from before.
+        while self.connection.poll_for_event()?.is_some() {}
+        Ok(())
+    }
+    /// The next motion that has arrived. It never waits.
+    pub fn motion(&self) -> Option<MotionEvent> {
+        loop {
+            let event = self.connection.poll_for_event();
+            let event = event.inspect_err(|error| log::error!("no motion from X11: {error}"));
+            if let Event::XinputRawMotion(event) = event.ok()?? {
+                let delta = delta(&event);
+                // A wheel has axes too.
+                if delta != [0.; 2] {
+                    let time = seconds(event.time, now());
+                    return Some(MotionEvent { delta, time });
+                }
+            }
+        }
     }
     fn is_fullscreen(&self, window: u32) -> Result<bool, Error> {
         let kind = AtomEnum::ATOM;
@@ -85,12 +154,21 @@ impl X11Window {
 }
 impl Native for X11Window {
     fn lock(&mut self, _: bool) -> Result<PointerLock, String> {
+        let (desktop, _) = (self.desktop.as_ref()).ok_or("the mouse cannot be followed")?;
+        desktop
+            .follow_motion(true)
+            .map_err(|error| error.to_string())?;
         // X11 has no lock. Relative motion comes from the device, so it does not stop at the edge.
         let result = self.native.set_cursor_grab(CursorGrabMode::Confined);
         result.map_err(|error| error.to_string())?;
         Ok(PointerLock::Confined)
     }
     fn unlock(&mut self) {
+        if let Some((desktop, _)) = &self.desktop
+            && let Err(error) = desktop.follow_motion(false)
+        {
+            log::warn!("the mouse is still followed: {error}");
+        }
         if let Err(error) = self.native.set_cursor_grab(CursorGrabMode::None) {
             log::error!("the pointer stays confined: {error}");
         }
@@ -104,5 +182,34 @@ impl Native for X11Window {
         {
             log::warn!("fullscreen did not change: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use x11rb::protocol::xinput::Fp3232;
+
+    #[test]
+    fn axes_that_did_not_move_are_left_out() {
+        let value = |integral, frac| Fp3232 { integral, frac };
+        let mut event = RawMotionEvent {
+            valuator_mask: vec![0b11],
+            axisvalues_raw: vec![value(-2, 1 << 31), value(3, 0)],
+            ..RawMotionEvent::default()
+        };
+        assert_eq!(delta(&event), [-1.5, 3.]);
+        // Down, and the wheel.
+        event.valuator_mask = vec![0b1010];
+        assert_eq!(delta(&event), [0., -1.5]);
+    }
+    #[test]
+    fn the_server_starts_to_count_again() {
+        assert_eq!(seconds(99_990, 100.), 99.99);
+        let wrap = f64::from(u32::MAX) / 1e3;
+        assert!((seconds(u32::MAX - 9, wrap + 0.01) - wrap).abs() < 0.011);
+        assert_eq!(seconds(5, 100.), 100.);
+        // The clock of the server was read later.
+        assert_eq!(seconds(100_001, 100.), 100.);
     }
 }
