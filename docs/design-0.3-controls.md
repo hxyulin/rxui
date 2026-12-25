@@ -1,22 +1,28 @@
 # RXUI 0.3 controls
 
-Part of the [0.3 design](design-0.3.md). Status: proposal. Three controls on this page were built with
-only the public API of `crates/rxui-slice`, with the branches for dialogs and reactions. Their tests
-showed [what is missing](#what-the-public-api-lacks).
+Part of the [0.3 design](design-0.3.md). Status: the way to write a control is built and tested in
+`crates/rxui-slice`. The [ready-made controls](#the-ready-made-controls) are a proposal, except for the
+checkbox, the select and the split in `examples/shared/forms.rs`. These three use only the public API.
 
 ## How a control is written
 
 ```rust,ignore
 ui.add(checkbox(&self.wrap, "Wrap lines"));
 ui.add(slider(&self.gain).range(-12., 12.).step(0.5)).width(160.).disabled(&self.locked);
+for axis in &self.axes {
+    ui.add_keyed(axis.id, slider(&axis.gain));
+}
 ```
 
 - **A control is a struct with its settings.** A function such as `slider(...)` makes it, and methods
   change optional settings. It does not know the view.
 - **`Control` is a trait with one method,** `show(self, ui)`. It creates the elements with `ui.control`,
   and `ui.keep` holds what the control remembers.
-- **`ui.add(control)`** shows it and returns the builder of its outermost element. So width, margin, key,
-  `disabled` and listeners work for every control, and no control has to repeat them.
+- **`ui.add(control)`** shows it and returns the builder of its first element, the outermost one. So width,
+  margin, key, `disabled`, listeners and the name for assistive technology work for every control, and no
+  control has to repeat them.
+- **`ui.control(value, |this, ui| ...)`** creates elements whose listeners and parts get `value`, usually the
+  struct of the control with what it keeps. The closure gets it too.
 - **RXUI and applications use the same way.** The ready-made controls use only the public API. An
   application can copy one and change it.
 - **A plain function is enough** for a piece without optional settings: `fn reading(ui, name, value)`.
@@ -29,6 +35,28 @@ pub trait Control<V: 'static> {
 
 Labels, buttons, inputs, containers, lists and popups stay methods of `Ui`, because the core knows
 them.
+
+### The rules
+
+- **A control has a place.** It comes from the place of the control around it and the line of `ui.add`. Keys of
+  `ui.keep` belong to this place, so two selects side by side need none.
+- **In a loop,** `ui.add` tells controls apart by their order. `ui.add_keyed(key, control)` lets the state follow
+  the key. `.key()` after `ui.add` comes too late for that, and only names the element.
+- **Mistakes are reported** once as an error with their place, and everything is still shown. A second control
+  with the same key, or a second `ui.keep` with the same key and type, gets a state of its own by order. A
+  control that creates no element gets an empty one.
+- **What a control starts lives as long as its place:** senders, tasks and `cx.on_change` from `on_mount`. The
+  struct is replaced when the part around the control runs again, and they then get the new one. A plain field
+  that the control changed itself is lost then. Such state belongs into `ui.keep`.
+- **What the application sets wins.** A width after `ui.add` replaces the width that the control set or bound.
+  This is also true for `disabled`, so a control that disables itself does it on an element inside. Listeners
+  and references add up.
+- **Inserted content is a part of its own.** `ui.content(...)` makes it and `ui.insert(&slot)` shows it. It runs
+  only for what it reads itself, and not when the control runs again with the same content.
+- **`ui.handler` and `ui.content` take `&self`,** so they work inside of `ui.add(...)`.
+
+The place contains the line in the source. If hot reload moves a line, the controls of `ui.add` in it start with
+new state.
 
 | Not chosen | Why |
 | --- | --- |
@@ -51,11 +79,12 @@ ui.add(checkbox(&self.shared, "Share")
 ```
 
 The rule is the one of text inputs. Without `on_change`, the control writes its value. With it, the
-control only proposes, and shows its value again. A `Derived` cannot be written, so it needs `on_change`,
-and debug builds warn without it.
+control only proposes, and shows its value again. A `Derived` cannot be written, so it needs `on_change`.
+Without it, a proposal is reported as an error.
 
-Inside of the control there are two methods: `binding.get()` and `binding.propose(new)`. So the rule exists
-once, and each own control follows it.
+`Binding` is public. `binding.get()` and `binding.propose(new)` contain the rule, so each own control follows
+it. An `on_change` runs directly after the current listener. So `get` can still have the old value after
+`propose`, and **`binding.commit(&handler)`** calls a handler with the value after all answers.
 
 Drags have two moments. `on_change` runs for each step, and **`on_commit`** runs once at the end or after a
 key. Escape during a drag proposes the value from its start and commits nothing. These two replace the
@@ -81,69 +110,60 @@ only if a key gave the focus.
 ## Disabled, accessibility and tests
 
 **Disabled** comes from `disabled(&value)` on the control or on any element around it. A control needs no code
-for it. It gets no input, looks paler, and Tab leaves it out. An open popup in it closes.
+for it. It gets no input, looks paler, and Tab leaves it out.
 
-**Accessibility.** A control sets the role and the state of its outermost element, with the methods of the
+An open popup in it closes, and so does one next to the trigger of a control. `on_close_request` still runs, but
+cannot refuse. If the popup follows a derived value that nobody sets, it is hidden until the control is usable.
+A dialog closes only if a control wrote it. A dialog of a view belongs to the window.
+
+**A button with any content:** `.pressable()` on a row, column or stack. It can have the focus, and Enter and
+Space click it. It keeps its look. For assistive technology it is a button, unless it has another role.
+
+**A click ends at the control that used it.** This is the first element with a click listener that was written
+inside of a control, or that is a `ui.button` or `.pressable()`. All listeners of this one element run.
+
+- A row that selects itself no longer gets clicks on a button or a checkbox in it. Before, each of them
+  needed `cx.stop_propagation()`.
+- Other elements of a view with `on_click` still let a click go on.
+- A button without `on_click` lets it go on too.
+- `on_click_capture` runs before all this and gets each click.
+
+**Accessibility.** A control sets the role and the state with the methods of the
 [page about accessibility](design-0.3-accessibility.md):
 
 | Control | Role and state |
 | --- | --- |
 | Checkbox, switch, radio | Role, `checked`, and the label inside as the name |
 | Slider, number field, split | Role, number, range and step, and an action to set the number |
-| Select, combobox, menu | Role, open or closed, and which row is lit while the focus stays outside |
+| Select, combobox, menu | Role and value. The popup next to the trigger says whether it is open. `selected` and `active` on each entry |
 | Table, tree | Role, number of rows, `selected`, level and order |
 
-The field around a control gives its name. A control without a visible text needs
-`accessibility_label`, and debug builds warn.
+`accessibility_label` after `ui.add` names the first element of the control. So a select has the trigger as its
+first element and the popup beside it, without a row around both. A split names its bar with a setting,
+because the bar is inside.
 
 **Tests** find a control by role, text or key, as a user does. `Find::role(Role::CheckBox)` needs the role that
-the control sets. `t.click`, `t.key` and `t.drag` then work for ready-made and own controls alike.
+the control sets. `t.click`, `t.key` and `t.drag(what, by)` then work for ready-made and own controls alike.
 
 ## Three controls
 
-This is the code that was tested. A small `Add` trait stands in for the real `ui.add`, and `Binding` is defined
-as above. The select and the split take a key for `ui.keep`, which gap 3 below makes unnecessary.
+`examples/shared/forms.rs` has a checkbox, a select and a split. `src/tests/library.rs` tests them with
+pointer and keys, refusing, disabled, rows, dialogs, small windows and a move between two windows.
 
-### Simple: a checkbox
+**A checkbox** is the simple case. Its struct has a `Binding<bool>` and a label:
 
 ```rust,ignore
-pub struct Checkbox {
-    on: Binding<bool>,
-    label: String,
-}
-pub fn checkbox(on: impl Into<Binding<bool>>, label: &str) -> Checkbox {
-    Checkbox {
-        on: on.into(),
-        label: label.to_owned(),
-    }
-}
-impl Checkbox {
-    pub fn on_change(mut self, f: Handler<bool>) -> Self {
-        self.on.on_change(f);
-        self
-    }
-    fn toggle(&self) {
-        self.on.propose(!self.on.get());
-    }
-}
 impl<V: 'static> Control<V> for Checkbox {
     fn show(self, ui: &mut Ui<'_, V>) {
-        let label = self.label.clone();
-        ui.control(self, |ui| {
+        ui.control(self, |this, ui| {
             ui.row()
                 .gap(8.)
                 .align(Align::Center)
-                .focusable(true)
-                .on_click(|this, cx| {
-                    this.toggle();
-                    cx.stop_propagation();
-                })
-                .on_key(|this, e, cx| {
-                    if is_press(e) {
-                        this.toggle();
-                        cx.prevent_default();
-                    }
-                })
+                .pressable()
+                .on_click(|this, _| this.on.propose(!this.on.get()))
+                .accessibility_role(Role::CheckBox)
+                .accessibility_label(&this.label)
+                .bind_accessibility_checked(|this| this.on.get())
                 .show(|ui| {
                     ui.stack()
                         .width(16.)
@@ -151,460 +171,112 @@ impl<V: 'static> Control<V> for Checkbox {
                         .border(1.)
                         .border_color(BORDER)
                         .radius(3.)
+                        .accessibility_hidden(true)
                         .bind_background(|this| if this.on.get() { ACCENT } else { INPUT })
                         .show(|ui| {
+                            // A color changes only this label. An opacity costs a little for each
+                            // element with one in the window.
                             ui.label("✓")
                                 .font_size(11.)
                                 .align_self(Align::Center, Align::Center)
-                                .bind_opacity(|this| if this.on.get() { 1. } else { 0. });
+                                .bind_color(|this| if this.on.get() { TEXT } else { Paint::NONE });
                         });
-                    ui.label(&*label).color(TEXT);
+                    ui.label(&this.label).color(TEXT);
                 });
         });
     }
 }
-fn is_press(e: &KeyEvent) -> bool {
-    !e.repeat && matches!(e.key, Key::Enter | Key::Char(' '))
-}
 ```
 
-### With a popup: a select
+**A select** has a popup. The focus stays at the trigger, so the popup needs no key listener. `ui.keep` holds
+whether it is open, the lit row, the typed letters and the task of `cx.after` that forgets them. So typing
+"me" finds "Mega".
 
-The focus stays at the trigger. The popup needs no key listener of its own.
-
-<details>
-<summary>The code, 210 lines</summary>
+**A split** has children of the application. A drag runs one binding for each step and no content. A new size of
+the window runs neither pane.
 
 ```rust,ignore
-pub struct Select<T: 'static> {
-    key: String,
-    chosen: Binding<T>,
-    options: Vec<(T, String)>,
-    placeholder: String,
-}
-pub fn select<T: Clone + PartialEq + 'static>(
-    key: &str,
-    chosen: impl Into<Binding<T>>,
-) -> Select<T> {
-    Select {
-        key: key.to_owned(),
-        chosen: chosen.into(),
-        options: Vec::new(),
-        placeholder: String::new(),
-    }
-}
-impl<T: Clone + PartialEq + 'static> Select<T> {
-    pub fn option(mut self, value: T, label: &str) -> Self {
-        self.options.push((value, label.to_owned()));
-        self
-    }
-    pub fn placeholder(mut self, text: &str) -> Self {
-        self.placeholder = text.to_owned();
-        self
-    }
-    pub fn on_change(mut self, f: Handler<T>) -> Self {
-        self.chosen.on_change(f);
-        self
-    }
-}
-#[derive(Clone, Default)]
-struct SelectState {
-    open: Value<bool>,
-    lit: Value<usize>,
-}
-struct SelectScope<T: 'static> {
-    set: Select<T>,
-    state: SelectState,
-    rows: Vec<ElementRef>,
-}
-impl<T: Clone + PartialEq + 'static> SelectScope<T> {
-    fn chosen(&self) -> Option<usize> {
-        let now = self.set.chosen.get();
-        self.set.options.iter().position(|o| o.0 == now)
-    }
-    fn open(&self) {
-        self.state.lit.set(self.chosen().unwrap_or(0));
-        self.state.open.set(true);
-    }
-    fn choose(&self, at: usize) {
-        self.state.open.set(false);
-        if let Some(option) = self.set.options.get(at) {
-            self.set.chosen.propose(option.0.clone());
-        }
-    }
-    fn starting_with(&self, c: char, from: usize) -> Option<usize> {
-        let n = self.set.options.len();
-        (1..=n)
-            .map(|i| (from + i) % n)
-            .find(|i| self.set.options[*i].1.to_lowercase().starts_with(c))
-    }
-    /// Returns the row to show, or none if the key means nothing here.
-    fn key(&mut self, e: &KeyEvent) -> Option<usize> {
-        let (last, lit) = (self.set.options.len().checked_sub(1)?, self.state.lit.get());
-        if !self.state.open.get() {
-            match e.key {
-                Key::Up | Key::Down | Key::Enter | Key::Char(' ') => self.open(),
-                Key::Char(c) => {
-                    let next = self.starting_with(c, self.chosen().unwrap_or(last))?;
-                    self.choose(next);
-                    return Some(next);
-                }
-                _ => return None,
-            }
-            return Some(self.state.lit.get());
-        }
-        let next = match e.key {
-            Key::Down => (lit + 1).min(last),
-            Key::Up => lit.saturating_sub(1),
-            Key::Home => 0,
-            Key::End => last,
-            Key::Enter | Key::Char(' ') => {
-                self.choose(lit);
-                lit
-            }
-            Key::Char(c) => self.starting_with(c, lit)?,
-            _ => return None,
-        };
-        self.state.lit.set(next);
-        Some(next)
-    }
-}
-impl<V: 'static, T: Clone + PartialEq + 'static> Control<V> for Select<T> {
-    fn show(self, ui: &mut Ui<'_, V>) {
-        let state = ui.keep(&self.key, SelectState::default);
-        let rows = self.options.iter().map(|_| ElementRef::new()).collect();
-        let open = state.open.clone();
-        ui.control(
-            SelectScope {
-                set: self,
-                state,
-                rows,
-            },
-            |ui| {
-                ui.row().show(|ui| {
-                    ui.row()
-                        .fill_width()
-                        .paddings([10., 4., 8., 4.])
-                        .gap(8.)
-                        .align(Align::Center)
-                        .background(INPUT)
-                        .border(1.)
-                        .border_color(BORDER)
-                        .radius(4.)
-                        .focusable(true)
-                        .on_click(|this, cx| {
-                            match this.state.open.get() {
-                                true => this.state.open.set(false),
-                                false => this.open(),
-                            }
-                            cx.stop_propagation();
-                        })
-                        .on_focus(|this, inside, _| {
-                            if !inside {
-                                this.state.open.set(false);
-                            }
-                        })
-                        .on_key(|this, e, cx| {
-                            let m = e.modifiers;
-                            if m.control
-                                || m.meta
-                                || m.alt
-                                || (e.repeat
-                                    && is_press(&KeyEvent {
-                                        repeat: false,
-                                        ..*e
-                                    }))
-                            {
-                                return;
-                            }
-                            if let Some(row) = this.key(e) {
-                                if this.state.open.get() {
-                                    cx.reveal(&this.rows[row]);
-                                }
-                                cx.prevent_default();
-                            }
-                        })
-                        .show(|ui| {
-                            ui.text(|this, out| {
-                                let at = this.chosen();
-                                out.push(
-                                    at.map_or(&this.set.placeholder, |i| &this.set.options[i].1),
-                                )
-                            })
-                            .bind_color(|this| if this.chosen().is_some() { TEXT } else { MUTED })
-                            .fill_width();
-                            ui.label("▾").color(MUTED);
-                        });
-                    let place = Place {
-                        gap: 4.,
-                        match_width: true,
-                        ..Place::default()
-                    };
-                    ui.popup(&open, place, |this, ui| {
-                        ui.scroll()
-                            .max_height(240.)
-                            .padding(4.)
-                            .background(PANEL)
-                            .border(1.)
-                            .border_color(BORDER)
-                            .radius(6.)
-                            .show(|ui| {
-                                for (i, (_, label)) in this.set.options.iter().enumerate() {
-                                    ui.row()
-                                        .key(i)
-                                        .reference(&this.rows[i])
-                                        .paddings([6., 4., 8., 4.])
-                                        .gap(6.)
-                                        .radius(4.)
-                                        .bind_background(move |this| {
-                                            if this.state.lit.get() == i {
-                                                LIT
-                                            } else {
-                                                Paint::NONE
-                                            }
-                                        })
-                                        .on_hover(move |this, inside, _| {
-                                            if *inside {
-                                                this.state.lit.set(i);
-                                            }
-                                        })
-                                        .on_click(move |this, cx| {
-                                            this.choose(i);
-                                            cx.stop_propagation();
-                                        })
-                                        .show(|ui| {
-                                            ui.label("✓").bind_opacity(move |this| {
-                                                if this.chosen() == Some(i) { 1. } else { 0. }
-                                            });
-                                            ui.label(&**label).color(TEXT);
-                                        });
-                                }
-                            });
-                    });
-                });
-            },
-        );
-    }
-}
+ui.add(
+    split_row(
+        &self.sidebar,
+        ui.content(|this, ui| this.show_files(ui)),
+        ui.content(|this, ui| this.show_editor(ui)),
+    )
+    .min(120., 240.)
+    .on_commit(ui.handler(|this, at, _| this.store(at))),
+);
 ```
-
-</details>
-
-### With children: a split
-
-The panes are content of the application, made with `ui.content(...)`. A drag runs one binding, and no
-content.
-
-```rust,ignore
-let files = ui.content(|this, ui| this.show_files(ui));
-let editor = ui.content(|this, ui| this.show_editor(ui));
-ui.add(split_row("main", &self.sidebar, files, editor).min(120., 240.));
-```
-
-<details>
-<summary>The code, 138 lines</summary>
-
-```rust,ignore
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SplitPosition {
-    Fraction(f32),
-    Pixels(f32),
-}
-const BAR: f32 = 8.;
-/// Two panes side by side. The bar changes the width of the first.
-pub struct SplitRow {
-    key: String,
-    position: Binding<SplitPosition>,
-    min: [f32; 2],
-    commit: Option<Handler<SplitPosition>>,
-    panes: [Slot; 2],
-}
-pub fn split_row(
-    key: &str,
-    position: impl Into<Binding<SplitPosition>>,
-    first: Slot,
-    second: Slot,
-) -> SplitRow {
-    SplitRow {
-        key: key.to_owned(),
-        position: position.into(),
-        min: [40.; 2],
-        commit: None,
-        panes: [first, second],
-    }
-}
-impl SplitRow {
-    pub fn min(mut self, first: f32, second: f32) -> Self {
-        self.min = [first, second];
-        self
-    }
-    pub fn on_change(mut self, f: Handler<SplitPosition>) -> Self {
-        self.position.on_change(f);
-        self
-    }
-    /// Runs once at the end of a drag, and after a key.
-    pub fn on_commit(mut self, f: Handler<SplitPosition>) -> Self {
-        self.commit = Some(f);
-        self
-    }
-    fn first(&self, room: f32) -> f32 {
-        let wanted = match self.position.get() {
-            SplitPosition::Fraction(f) => room * f,
-            SplitPosition::Pixels(p) => p,
-        };
-        wanted.min(room - self.min[1]).max(self.min[0]).round()
-    }
-    fn move_to(&self, first: f32, room: f32) {
-        let first = first.min(room - self.min[1]).max(self.min[0]);
-        self.position.propose(match self.position.get() {
-            SplitPosition::Fraction(_) => SplitPosition::Fraction(first / room),
-            SplitPosition::Pixels(_) => SplitPosition::Pixels(first),
-        });
-    }
-    fn commit(&self) {
-        if let Some(commit) = &self.commit {
-            commit.call(self.position.get());
-        }
-    }
-}
-struct SplitScope {
-    set: SplitRow,
-    /// The position when the bar was pressed, and the width then.
-    held: Value<Option<(SplitPosition, f32)>>,
-}
-impl<V: 'static> Control<V> for SplitRow {
-    fn show(self, ui: &mut Ui<'_, V>) {
-        let held = ui.keep(&self.key, Value::default);
-        ui.control(SplitScope { set: self, held }, |ui| {
-            ui.sized(|this, size, ui| {
-                let room = (size[0] - BAR).max(0.);
-                ui.row().fill_width().fill_height().clip().show(|ui| {
-                    ui.stack()
-                        .bind_width(move |this| this.set.first(room))
-                        .fill_height()
-                        .clip()
-                        .show(|ui| ui.insert(&this.set.panes[0]));
-                    ui.stack()
-                        .width(BAR)
-                        .fill_height()
-                        .focusable(true)
-                        .on_pointer_down(move |this, _, cx| {
-                            let at = (this.set.position.get(), this.set.first(room));
-                            this.held.set(Some(at));
-                            cx.capture_pointer();
-                        })
-                        .on_pointer_move(move |this, e, _| {
-                            if let (Some((_, first)), Some(drag)) = (this.held.get(), e.drag) {
-                                this.set.move_to(first + drag[0], room);
-                            }
-                        })
-                        .on_pointer_up(|this, _, _| {
-                            if this.held.get().is_some() {
-                                this.held.set(None);
-                                this.set.commit();
-                            }
-                        })
-                        .on_key(move |this, e, cx| {
-                            let first = this.set.first(room);
-                            match (e.key, this.held.get()) {
-                                (Key::Escape, Some((before, _))) => {
-                                    this.held.set(None);
-                                    this.set.position.propose(before);
-                                }
-                                (Key::Left | Key::Right, None) => {
-                                    let by = if e.key == Key::Left { -16. } else { 16. };
-                                    this.set.move_to(first + by, room);
-                                    this.set.commit();
-                                }
-                                _ => return,
-                            }
-                            cx.prevent_default();
-                        })
-                        .show(|ui| {
-                            ui.block()
-                                .width(1.)
-                                .fill_height()
-                                .align_self(Align::Center, Align::Start)
-                                .bind_background(|this| {
-                                    if this.held.get().is_some() {
-                                        ACCENT
-                                    } else {
-                                        BORDER
-                                    }
-                                });
-                        });
-                    ui.stack()
-                        .fill_width()
-                        .fill_height()
-                        .clip()
-                        .show(|ui| ui.insert(&this.set.panes[1]));
-                });
-            });
-        });
-    }
-}
-```
-
-</details>
 
 ### Cost
 
-Heap in the core for each one, from 2,000 in one window with the texts of tests:
+Heap in the core for each one, from 2,000 in one window with a stand-in for text. The example `control_cost`
+measures it. "Before" is the first version of these controls, without roles and with the workarounds that this
+page listed. The last column was measured with marks that change their opacity.
 
-| | Bytes |
-| --- | ---: |
-| Label | 104 |
-| Button with a listener | 364 |
-| Checkbox | 1,633 |
-| Select, closed, three options | 2,799 |
-| Split with two labels | 3,208 |
+| | Bytes before | Bytes now | Without roles and names |
+| --- | ---: | ---: | ---: |
+| Label | 104 | 104 | |
+| Button with a listener | 364 | 355 | |
+| Checkbox | 1,633 | 1,975 | 1,605 |
+| Select, closed, three options | 2,799 | 2,946 | 2,429 |
+| Split with two labels | 3,208 | 4,433 | 4,062 |
 
-This is fine for forms, and a closed popup has no elements. A checkbox in each of 10,000 rows of `ui.each`
-would take 16 MB. `ui.list` creates only rows near the view, so it can have one in each row today.
+The split probably grew because each pane is a part of its own now.
 
-## What the public API lacks
+**A mark should change its color and not its opacity.** Each element with a changing opacity has an entry in a
+table, and one change goes through the whole table. With 10,000 checkboxes in one window, a click cost 4,800
+thousand instructions with an opacity, and 12.5 thousand with a color.
 
-17 tests cover pointer, keys, refusing, disabled, rows, cancelling and small windows. 11 pass. The other six
-show the gaps 2, 3, 5, 7, 9 and 12. "Test" means that a test showed the gap, and "Code" that the control could
-not be written as intended.
+### In rows
 
-**Without these, controls are wrong or cannot be written:**
+A template of a list cannot contain `ui.add`. A control in a row needs `ui.part`, which each row then has:
 
-| | Missing | Found by | Proposal |
-| ---: | --- | --- | --- |
-| 1 | `ui.add` that returns a builder. Methods of `Element` always change the last element, so nothing can change the outermost one after its content | Code | A builder that knows its element |
-| 2 | A sender that `on_mount` of a control made ends when the part around the control runs again, because the control's struct is made again. Tasks and `cx.on_change` would end too | Test | They belong to the place of the control, and call its newest struct. The branch for reactions found this too |
-| 3 | Keys of `ui.keep` are shared by all controls of a part. Two selects with one key panic, and nothing is shown | Test | Each control has keys of its own, found by its place. In a loop, `ui.add_keyed(key, control)` |
-| 4 | `ui.handler` and `ui.content` borrow `ui` mutably, so they do not compile inside of `ui.add(...)` | Compiler | Both take `&self`. They change nothing |
-| 5 | A popup stays open and usable when its control becomes disabled | Test | The core closes it |
-| 6 | A row template has no `ui.add` and no `ui.control`. A checkbox in a row needs `ui.part`, which each row then stores | Test | First accept this. Later, `Control` for rows |
-| 7 | Content that a control inserts runs again with the control. A split with a minimum size needs `ui.sized`, so each new window width runs both panes completely | Test | Inserted content is a part of its own. It runs again only for what it reads |
-| 8 | A row that acts as a button. `focusable` with `on_click` gets no Enter and no Space, and `ui.button` has only a text | Code | `ui.pressable().show(...)`, a button with content |
-| 9 | Roles and states | Test | Done. `TestUi` finds elements by the role and name that they really have, and reads their states. `bind_accessibility_active` names the lit row of a popup while the focus is elsewhere, see [the lit entry](design-0.3-accessibility.md#the-lit-entry) |
+```rust,ignore
+ui.list(&self.rows, 20., |ui| {
+    ui.row().show(|ui| {
+        ui.part(|_, item, ui| { ui.add(checkbox(&item.on, "on")); });
+        ui.text(|_, item, out| out.push(&item.name));
+    });
+});
+```
 
-**Without these, controls are worse than in 0.2:**
+10,000 rows in a window with 26 visible rows. The numbers are thousands of instructions:
 
-| | Missing | Proposal |
-| ---: | --- | --- |
-| 10 | A clock. Typing "me" in a select should search for "me", and a held button should repeat | `cx.after`, see [tasks](design-0.3-interaction.md#tasks) |
-| 11 | The shape of the cursor above the bar of a split | `cursor` |
-| 12 | A label above a button takes its click, as a test showed. So a mark or an icon cannot lie on a button | `pointer_events(false)` |
-| 13 | Names for colors and sizes, and icons. The controls use constants, "✓" and "▾" | Pages about theme and icons |
-| 14 | `Binding`. Each control library would write its own | Public in `rxui` |
-| 15 | `t.drag(from, to)` in `TestUi`. The tests had to use the window | Add it |
-| 16 | The struct of a control inside of its own `ui.control` closure. The checkbox has to clone its label for it | `ui.control(value, \|this, ui\| ...)` |
-| 17 | The width of a select that fits its longest option | A container that measures hidden children |
+| `ui.list` with | Memory | Create | A click | Scroll by 3 pixels | Scroll by a page |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Only a text | 40 KB | 270 | | 15.5 | 225 |
+| A checkbox in a part | 185 KB | 1,136 | 12.4 | 14.3 | 910 |
+| The same elements in the template | 85 KB | 657 | 12.7 | 14.2 | 515 |
 
-Two points are no gaps, but traps:
+So a checkbox in each row of `ui.list` is fine today. With `ui.each`, all 10,000 rows exist. The checkbox then
+takes 3.0 KB per row, and its elements in the template take 0.4 KB.
 
-- **A click goes on to the elements around a control.** The first version of the checkbox also clicked the
-  row around it. `cx.stop_propagation()` ends this. `ui.button` lets clicks go on too. The proposal is that a click
-  ends at the control that used it, as a key does by the rule for [keys](design-0.3-dialogs.md).
-- **Debug builds run content twice to check it.** Tests that count runs have to turn this off with
-  `window().set_checks(false)`.
+To add a control to a template, three things are missing:
 
-These worked without a change: `ui.control`, capture with `e.drag`, Escape during a drag, `match_width`, the
-focus with a popup, and disabling from outside.
+1. A `Binding` that gets its value from the row, such as `checkbox(|item| &item.on, ..)`.
+2. `ui.control` for a row: one struct in the template for all rows, whose functions also get the row.
+3. A place for `ui.keep` in each row, and a rule for when it ends.
+
+The third is the hard one, because a template stores nothing for a row. Controls without `ui.keep`, such as a
+checkbox, could come first.
+
+## What is still missing
+
+| Missing | Until then |
+| --- | --- |
+| Names for colors and sizes, and icons | Constants, "✓" and "▾". See the pages about style |
+| Controls in the template of a row | `ui.part`, see [above](#in-rows) |
+| A select that is as wide as its longest option | A fixed width |
+| Holding a button down repeats it | `cx.after` in the control |
+
+**Debug builds check for a forgotten `cx.notify()`.** They run bindings and parts again and compare the result with
+the screen. If a listener changed a plain field and nothing else happened, there was no next frame, and so no
+check. Now a listener that changed something causes one. If only one listener ran since the last check, the
+warning names it. The check finds what the screen shows wrong. It cannot find a changed field that nothing
+shows, because Rust gives no way to compare a struct of the application. Content that reads the time or
+a random number differs each time too, and gets a warning.
+
+Tests that count runs turn this off with `window().set_checks(false)`.
 
 ## The ready-made controls
 
@@ -667,9 +339,11 @@ closure.
 - Date and color pickers, trees with several columns, and tables with groups of columns.
 - Validation. An input has `on_change`, and `field(..).error(&value)` shows the text.
 
-## Decisions for the owner
+## Decisions
 
-| | Question | Recommended |
+The first seven are built as recommended.
+
+| | Question | Answer |
 | ---: | --- | --- |
 | 1 | `ui.add(slider(..))` for all, or `ui.slider(..)` for ready-made controls? | `ui.add` for all |
 | 2 | Is a control a struct with a trait, and a function only for simple pieces? | Yes |
@@ -677,5 +351,5 @@ closure.
 | 4 | `on_commit` in place of the phases of 0.2? | Yes |
 | 5 | Is a copy the answer to "I need another look inside"? | Yes, no names for parts |
 | 6 | Does a click end at the control that used it, also for `ui.button`? | Yes. It changes a rule of 0.2 |
-| 7 | Which gaps come before the first ready-made control? | 1 to 5, 7 and 8. They change how each control is written |
-| 8 | May the first release need `ui.part` for a control in a row? | Yes, if a checkbox in a long list is measured first |
+| 7 | Is a button with content an element of its own? | No. `.pressable()` works on each container |
+| 8 | May the first release need `ui.part` for a control in a row? | Recommended: yes, with the numbers [above](#in-rows) |

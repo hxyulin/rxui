@@ -332,7 +332,8 @@ fn sleep<'a>(
     start: Option<f64>,
 ) {
     let now = now();
-    let timer = crate::timer::next();
+    // One that is due waits for a frame, or for `Unseen`. Waking for it again would only spin.
+    let timer = crate::timer::next().filter(|_| !crate::timer::is_due());
     let start = start.map(Duration::from_secs_f64);
     let mut next = [start, timer].into_iter().flatten().min();
     for (input, window) in windows {

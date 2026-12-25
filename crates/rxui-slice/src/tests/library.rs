@@ -10,8 +10,9 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+type Fill = Box<dyn Fn(&mut Ui<'_, Page>)>;
 /// A view with a function in place of a type.
-struct Page(Box<dyn Fn(&mut Ui<'_, Self>)>);
+struct Page(Fill);
 impl View for Page {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         (self.0)(ui);
@@ -66,9 +67,12 @@ fn a_checkbox_follows_the_pointer_and_the_keys() {
                 });
         }
     });
-    assert!(!t.has("✓"));
+    assert_eq!(t.find(Role::CheckBox).checked, Some(Checked::No));
     t.click("Wrap");
-    assert_eq!((on.get(), t.has("✓")), (true, true));
+    assert_eq!(
+        (on.get(), t.find(Role::CheckBox).checked),
+        (true, Some(Checked::Yes))
+    );
     assert!(t.key(Key::Char(' ')));
     assert!(!on.get());
     assert!(t.key(Key::Enter));
@@ -140,10 +144,16 @@ fn an_application_can_refuse() {
         }
     });
     t.click("Share");
-    assert_eq!((on.get(), t.has("✓")), (false, false));
+    assert_eq!(
+        (on.get(), t.find(Role::CheckBox).checked),
+        (false, Some(Checked::No))
+    );
     may.set(true);
     t.click("Share");
-    assert_eq!((on.get(), t.has("✓")), (true, true));
+    assert_eq!(
+        (on.get(), t.find(Role::CheckBox).checked),
+        (true, Some(Checked::Yes))
+    );
 }
 
 #[test]
@@ -152,9 +162,9 @@ fn a_derived_value_needs_a_listener() {
     let mut t = page({
         let number = number.clone();
         move |ui| {
-            ui.add(checkbox(&number.derive(|n| *n > 1), "fixed"));
+            ui.add(checkbox(number.derive(|n| *n > 1), "fixed"));
             let set = number.clone();
-            let large = checkbox(&number.derive(|n| *n > 1), "large");
+            let large = checkbox(number.derive(|n| *n > 1), "large");
             ui.add(large.on_change(ui.handler(move |_, on, _| set.set(if on { 5 } else { 0 }))));
         }
     });

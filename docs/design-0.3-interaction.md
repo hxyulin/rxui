@@ -1,7 +1,7 @@
 # RXUI 0.3 interaction
 
-Part of the [0.3 design](design-0.3.md). Status: proposal. Nothing on this page is built, except where
-it says so.
+Part of the [0.3 design](design-0.3.md). Status: proposal. `cursor`, `pointer_events` and
+`cx.after` are built in `crates/rxui-slice`. Nothing else on this page is.
 
 This page covers scrolling, tooltips, the cursor, selectable text, dragging, undo, larger text inputs and
 tasks. Each part has a sample, its cost and what is left out. [Controls](design-0.3-controls.md) are on
@@ -157,14 +157,17 @@ ui.label("4.2 V").pointer_events(false);
 ui.column().inert(&self.is_lesson).show(|ui| ...);
 ```
 
+`cursor` and `pointer_events` are built, and `inert` is not.
+
 - **Cursor.** The innermost element under the pointer that has one decides. While an element has captured
-  the pointer, it decides. Inputs and selectable text have the text cursor.
-- **`pointer_events(false)`** lets the pointer through, for an element and all in it. Labels stop the
-  pointer today. A label above a button takes its click, which a test of this page showed.
+  the pointer, it decides. Inputs have the text cursor. `Window::cursor()` gives the shape to a host and
+  to tests, and the hosts for macOS, Linux and browsers show it.
+- **`pointer_events(false)`** lets the pointer through, for an element and all in it. Without it, a label
+  above a button takes its click.
 - **`inert`** blocks input like `disabled`, but does not look paler and is not announced as disabled.
   An application uses it for content behind a lesson or an overlay.
 
-**Cost.** Two numbers in the style, which equal elements share.
+**Cost.** Bits of a number that each style has already. Equal elements share a style.
 
 **Left out:** cursors from images. Pinch comes when an application needs it.
 
@@ -298,8 +301,8 @@ self.hide = Some(cx.after(Duration::from_secs(5), |this, _| this.note.set(None))
 | `cx.spawn(future, done)` | Asynchronous work on another thread |
 | `cx.spawn_blocking(work, done)` | Files, and long computations |
 | `cx.spawn_local(future, done)` | Futures that are not `Send`, for browsers |
-| `cx.after(time, f)` | One call later. New |
-| `cx.sender(f)` | Many messages, from threads that live long |
+| `cx.after(time, f)` | One call later. Built |
+| `cx.sender(f)` | Many messages, from threads that live long. Built |
 
 - All but the sender return a `Task`. Dropping it cancels: `done` does not run. A blocking job that runs
   already goes on, but its result is dropped. `task.detach()` keeps it until the entity ends.
@@ -307,7 +310,9 @@ self.hide = Some(cx.after(Duration::from_secs(5), |this, _| this.note.set(None))
 - `done` runs at the place of messages, before the bindings of a frame. It uses the queue and the limit of
   2 ms of [messages](design-0.3-reactions.md).
 - `cx.after` replaces deadlines in `view`. Tooltips, toasts, held buttons and search by typing need it. In
-  tests, `t.advance(time)` moves this clock.
+  tests, `t.advance(time)` moves this clock and runs each timer at its own time.
+- A timer belongs to its entity. In a control, it gets the newest struct. It runs while the window is
+  hidden too. A browser may delay it there.
 - An application can still bring its own executor.
 
 **Cost.** One entry for each running task. Threads start with the first task.
@@ -327,5 +332,5 @@ self.hide = Some(cx.after(Duration::from_secs(5), |this, _| this.note.set(None))
 | 7 | Are drags between windows part of 0.3.0? | Together with docking, not before |
 | 8 | Does a task report a panic as `Err`, so that a file needs `Ok(Ok(..))`? | Yes, as in 0.2 |
 
-For the [order](design-0.3-migration.md#order): `cx.after`, `tooltip`, `cursor`, `pointer_events` and
-`inert` should come first. The first controls need them.
+For the [order](design-0.3-migration.md#order): `tooltip` and `inert` should come next. The first controls
+need them.

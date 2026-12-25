@@ -53,10 +53,12 @@ impl<V: 'static> Control<V> for Checkbox {
                         .accessibility_hidden(true)
                         .bind_background(|this| if this.on.get() { ACCENT } else { INPUT })
                         .show(|ui| {
+                            // A color changes only this label. An opacity costs a little for each
+                            // element with one in the window.
                             ui.label("✓")
                                 .font_size(11.)
                                 .align_self(Align::Center, Align::Center)
-                                .bind_opacity(|this| if this.on.get() { 1. } else { 0. });
+                                .bind_color(|this| if this.on.get() { TEXT } else { Paint::NONE });
                         });
                     ui.label(&this.label).color(TEXT);
                 });
@@ -277,8 +279,13 @@ fn option<T: Clone + PartialEq>(
         .bind_accessibility_selected(move |this| this.chosen() == Some(i))
         .bind_accessibility_active(move |this| this.state.lit.get() == i)
         .show(|ui| {
-            ui.label("✓")
-                .bind_opacity(move |this| if this.chosen() == Some(i) { 1. } else { 0. });
+            ui.label("✓").bind_color(move |this| {
+                if this.chosen() == Some(i) {
+                    TEXT
+                } else {
+                    Paint::NONE
+                }
+            });
             ui.label(label).color(TEXT);
         });
 }
