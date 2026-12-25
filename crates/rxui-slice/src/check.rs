@@ -96,9 +96,10 @@ impl Window {
         self.checks.at = now;
         let mut found = Vec::new();
         for e in 0..self.tree.heads.len() as u32 {
-            if self.tree.heads[e as usize].birth == 0 {
+            if self.tree.heads[e as usize].birth == 0 || !self.tree.is_here(e) {
                 continue;
             }
+            self.home = self.tree.queue_of(e);
             let Some(extra) = self.tree.extra(e) else {
                 continue;
             };
@@ -124,6 +125,9 @@ impl Window {
                 }
                 continue;
             }
+            if let What::Movable(_) = scope.what {
+                continue;
+            }
             let mut rec = self.recorder(scope.states.clone());
             rec.last_variant = scope.variant;
             // `cx.notify()` runs the content of a part again, but not its condition.
@@ -138,7 +142,7 @@ impl Window {
                 What::Part(_) if scope.condition.as_ref().is_some_and(|c| !(c.run)()) => {}
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) | What::Popup(_) | What::Canvas(..) => {}
+                What::Each(_) | What::Popup(_) | What::Canvas(..) | What::Movable(_) => {}
             });
             if let What::Each(each) = &scope.what {
                 self.check_rows(each, &mut found);
@@ -148,6 +152,7 @@ impl Window {
                 found.push((site, message));
             }
         }
+        self.home = self.id;
         for (site, message) in found {
             if self.checks.reported.insert(site) {
                 log::warn!("{site}: {message}");

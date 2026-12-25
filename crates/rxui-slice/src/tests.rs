@@ -3,7 +3,7 @@ pub(crate) use crate::test_ui::FixedText as FakeText;
 use crate::{
     Entity, FrameCounts, View, Window,
     scene::{Draw, Frame, Instance, Kind as Shape, Paint, Space},
-    tree::{Kind, LAYER, NONE, ROOT},
+    tree::{Kind, NONE},
 };
 use std::cell::RefCell;
 
@@ -15,6 +15,9 @@ mod controls;
 mod dashboard;
 mod dialogs;
 mod disabled;
+#[path = "../examples/shared/dock.rs"]
+mod dock;
+mod docking;
 mod edits;
 mod input;
 mod keys;
@@ -190,8 +193,8 @@ impl<V: View> Test<V> {
             }
         }
         let mut all = Vec::new();
-        collect(&self.window, ROOT, &mut all);
-        collect(&self.window, LAYER, &mut all);
+        collect(&self.window, self.window.tree.root, &mut all);
+        collect(&self.window, self.window.tree.layer, &mut all);
         all
     }
     pub fn find(&self, text: &str) -> u32 {

@@ -7,6 +7,7 @@ use crate::{
     edit::InputSpec,
     entity::Place,
     input::{EventState, On},
+    movable::Movable,
     popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
@@ -50,6 +51,8 @@ pub enum Setting {
     Text,
     Width(f32),
     Height(f32),
+    WidthFraction(f32),
+    HeightFraction(f32),
     Background(Paint),
     Color(Paint),
     BorderColor(Paint),
@@ -70,6 +73,12 @@ impl Setting {
             Self::Text => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
+            Self::WidthFraction(part) => {
+                style.layout.size[0] = Length::new(Length::FRACTION, part);
+            }
+            Self::HeightFraction(part) => {
+                style.layout.size[1] = Length::new(Length::FRACTION, part);
+            }
             Self::Background(paint) => style.look.background = paint,
             Self::Color(paint) => style.look.color = paint,
             Self::BorderColor(paint) => style.look.border_color = paint,
@@ -120,6 +129,7 @@ pub(crate) enum Content {
     Popup(Rc<PopupSpec>),
     /// The nodes of each template, and the functions of all.
     Each(Rc<Vec<Vec<Node>>>, Rc<dyn RowSet>),
+    Movable(Movable),
     /// Number of the part in the [`RowSet`].
     Row(u16),
 }

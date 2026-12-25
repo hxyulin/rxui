@@ -3,7 +3,7 @@ use crate::{
     input::{Data, EventState, Named, On, Reach},
     refs::{Request, take_requests},
     style::Look,
-    tree::{Kind, NONE, ROOT, Tree, flag},
+    tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
 
@@ -289,6 +289,10 @@ impl Window {
         if new == self.focus {
             return;
         }
+        if e.is_some() {
+            self.drop_waiting_focus();
+        }
+        self.tree.note_focus(self.id, new.first().copied());
         let old = std::mem::replace(&mut self.focus, new.clone());
         if let Some(&old) = old.first() {
             self.tree.set_flag(old, flag::FOCUS, false);
@@ -307,6 +311,7 @@ impl Window {
     /// Takes the focus from an element that is gone. After a popup closed, the focus goes back. An
     /// open dialog always has it.
     pub(crate) fn check_focus(&mut self) {
+        self.settle_moves();
         let back = self.tree.focus_back.take();
         if !self.focus.is_empty() && self.focused().is_none() {
             let back = back.and_then(|path| self.focus_target(&path));
@@ -317,10 +322,10 @@ impl Window {
         }
     }
     fn move_focus(&mut self, back: bool) -> bool {
-        let from = self.focused().unwrap_or(ROOT);
+        let from = self.focused().unwrap_or(self.tree.root);
         // In a popup, it stays there.
-        let root = self.tree.popup_around(from).unwrap_or(ROOT);
-        let wraps = !self.tab_leaves || root != ROOT;
+        let root = self.tree.popup_around(from).unwrap_or(self.tree.root);
+        let wraps = !self.tab_leaves || root != self.tree.root;
         let next = self.tree.next_focus(from, root, back, wraps);
         if next.is_some() || !wraps {
             self.set_focus(next, next.is_some());
@@ -336,7 +341,8 @@ impl Window {
     /// Tab came from outside to the first element, or with `back` to the last one. Returns
     /// whether there is one.
     pub fn focus_from_outside(&mut self, back: bool) -> bool {
-        let next = self.tree.next_focus(ROOT, ROOT, back, false);
+        let root = self.tree.root;
+        let next = self.tree.next_focus(root, root, back, false);
         if next.is_some() {
             self.set_focus(next, true);
         }
@@ -381,7 +387,7 @@ impl Window {
         if !self.focus.is_empty() {
             return self.focus.clone();
         }
-        let first = self.tree.first_child(ROOT);
+        let first = self.tree.first_child(self.tree.root);
         if first == NONE {
             return Vec::new();
         }
