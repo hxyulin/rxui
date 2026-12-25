@@ -295,6 +295,9 @@ pub(crate) struct Tree {
     pub layout_queue: Vec<Vec<u32>>,
     /// Something was added to that queue, or to `overscrolled`, since the last layout.
     pub layout_waits: bool,
+    /// A layout that was taken over is computed again.
+    #[cfg(test)]
+    pub is_checking: bool,
     /// The axes in which a parent asks for the natural size now.
     pub probing: [bool; 2],
     /// Only for elements that stretch in a parent that fits its content.
@@ -348,6 +351,8 @@ impl Tree {
             styles: Styles::default(),
             layout_queue: Vec::new(),
             layout_waits: false,
+            #[cfg(test)]
+            is_checking: false,
             probing: [false; 2],
             fitted: FxHashMap::default(),
             resized: Vec::new(),
