@@ -13,6 +13,8 @@ mod paint;
 mod scene;
 mod shape;
 mod simd;
+#[cfg(test)]
+mod tests;
 mod video;
 
 use crate::{
