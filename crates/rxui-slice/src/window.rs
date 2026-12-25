@@ -58,6 +58,7 @@ pub struct FrameCounts {
 pub struct Window {
     pub(crate) tree: Tree,
     pub(crate) id: u16,
+    pub(crate) identity: crate::WindowId,
     /// The queue for what the running content follows: that of the window or of a movable.
     pub(crate) home: u16,
     pub(crate) size: Value<[f32; 2]>,
@@ -141,6 +142,7 @@ impl Window {
         let mut window = Self {
             tree,
             id,
+            identity: crate::WindowId::new(),
             home: id,
             size: Value::new(size),
             background: [0., 0., 0., 1.],
