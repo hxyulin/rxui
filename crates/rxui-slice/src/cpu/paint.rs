@@ -4,13 +4,14 @@ use super::{
     area::Area,
     kernel,
     light::{Ink, Light, ONE, part, share},
+    ready::Ready,
     scene::{CpuScene, Found},
     series::Near,
     shape::{CornerKey, Corners, Image, Shape, kind, space},
     stroke::{Field, Shares},
     video::{VideoPlace, VideoRows},
 };
-use crate::scene::{Kind, VideoId};
+use crate::scene::{Color, Kind, VideoId};
 
 /// Rows of a target.
 pub(super) struct Canvas<'a> {
@@ -29,6 +30,7 @@ impl Canvas<'_> {
         &mut self.pixels[start + left as usize..start + right as usize]
     }
     /// The pixels from one on. Those below it are `stride` apart.
+    #[inline]
     pub fn column(&mut self, x: i32, y: i32) -> &mut [u32] {
         let start = (y - self.top) as usize * self.stride + x as usize;
         &mut self.pixels[start..]
@@ -54,6 +56,8 @@ const TABLES: usize = 24;
 struct GlyphTable {
     ink: Ink,
     under: u32,
+    /// No other table of the same painter ever has it.
+    number: u32,
     pixels: Box<[u32; 256]>,
 }
 /// The cover of the pixels in a corner.
@@ -73,6 +77,9 @@ pub(super) struct Painter {
     next_corner: usize,
     hits: Vec<Hit>,
     tables: Vec<GlyphTable>,
+    /// How many tables there were.
+    table_count: u32,
+    ready: Ready,
     /// The table of the last glyph, and the one to replace next.
     last: usize,
     next: usize,
@@ -100,6 +107,7 @@ impl Painter {
     }
     fn paint_part(&mut self, scene: &CpuScene, stock: &Stock, area: Area, canvas: &mut Canvas<'_>) {
         let light = &stock.light;
+        self.ready.follow(stock.uploads);
         let mut hits = std::mem::take(&mut self.hits);
         hits.clear();
         let mut is_hidden = false;
@@ -123,6 +131,10 @@ impl Painter {
         }
         for (at, hit) in hits.iter().enumerate() {
             match hit {
+                // Most entries are glyphs, so they take the shortest way.
+                Hit::Instance(i, area) if kind(&scene.instances[*i]) == Kind::Glyph => {
+                    self.glyph(scene, stock, *i, *area, canvas);
+                }
                 Hit::Instance(i, area) => {
                     if let Some(Hit::Instance(next, own)) = hits.get(at + 1)
                         && is_shadow(scene, *i)
@@ -168,32 +180,11 @@ impl Painter {
         let instance = &scene.instances[index];
         // An instance with an area has a place.
         let place = &scene.places[space(instance)];
-        let ink = |paint| {
-            let ink = light.ink(paint, &scene.inks);
-            Ink {
-                light: canvas.ordered(ink.light),
-                alpha: part(ink.alpha, share(place.opacity)),
-            }
-        };
+        let ink = |paint| ink_of(scene, light, paint, place.opacity, canvas);
         let fill = ink(instance.color);
         match kind(instance) {
             Kind::Empty => {}
-            Kind::Glyph => {
-                let image = Image::new(instance, place);
-                let at = [instance.shape[0], instance.shape[1]];
-                if image.exact {
-                    self.glyph(stock, &image, at, fill, area, canvas);
-                } else if !glyphs.mask.is_empty() {
-                    let texels = Texels::new(&glyphs.mask, glyphs.size, &image, instance.shape);
-                    for y in area.0[1]..area.0[3] {
-                        for (x, pixel) in (area.0[0]..).zip(canvas.row(y, area.0[0], area.0[2])) {
-                            let [cover] = texels.at(x, y, |[v]| [u32::from(v) * 257]);
-                            let share = part(fill.alpha, cover + cover / 65535);
-                            *pixel = light.mix(*pixel, &fill.light, share);
-                        }
-                    }
-                }
-            }
+            Kind::Glyph => self.glyph(scene, stock, index, area, canvas),
             Kind::ColorGlyph => {
                 if glyphs.color.is_empty() {
                     return;
@@ -518,45 +509,91 @@ impl Painter {
         let middle = Area([start, top.max(rows[0]), end, bottom.min(rows[1])]);
         even(light, fill, fill.alpha, middle, canvas);
     }
-    /// A glyph image with one texel per pixel.
+    #[inline(never)]
     fn glyph(
         &mut self,
+        scene: &CpuScene,
         stock: &Stock,
-        image: &Image,
-        at: [f32; 2],
-        ink: Ink,
+        index: usize,
         area: Area,
         canvas: &mut Canvas<'_>,
     ) {
         let Stock { light, glyphs, .. } = stock;
+        let instance = &scene.instances[index];
+        let place = &scene.places[space(instance)];
+        let ink = ink_of(scene, light, instance.color, place.opacity, canvas);
+        let image = Image::new(instance, place);
         if glyphs.mask.is_empty() || ink.alpha == 0 {
             return;
         }
+        if !image.exact {
+            let texels = Texels::new(&glyphs.mask, glyphs.size, &image, instance.shape);
+            for y in area.0[1]..area.0[3] {
+                for (x, pixel) in (area.0[0]..).zip(canvas.row(y, area.0[0], area.0[2])) {
+                    let [cover] = texels.at(x, y, |[v]| [u32::from(v) * 257]);
+                    let share = part(ink.alpha, cover + cover / 65535);
+                    *pixel = light.mix(*pixel, &ink.light, share);
+                }
+            }
+            return;
+        }
+        let at = [instance.shape[0], instance.shape[1]];
         let Area([left, top, right, bottom]) = area;
-        let [x, y] = [0, 1].map(|i| at[i] as i32 - image.low[i] as i32);
-        let side = glyphs.size as i32;
+        let [first_x, first_y] = at.map(|v| v as usize);
+        let whole = image.size.map(|v| v as usize);
         // The texture has no more texels than this.
-        let inside = [left + x, top + y].iter().all(|v| *v >= 0);
-        if !(inside && right + x <= side && bottom + y <= side) {
+        if at.iter().any(|v| *v < 0.)
+            || first_x + whole[0] > glyphs.size
+            || first_y + whole[1] > glyphs.size
+        {
             return;
         }
         let table = self.table(light, ink, area, canvas);
-        let width = (right - left) as usize;
-        let covers = glyphs.mask[((top + y) * side + left + x) as usize..].chunks(glyphs.size);
+        let size = [right - left, bottom - top].map(|v| v as usize);
+        // An area can cut the image.
+        let [skip_x, skip_y] = [left - image.low[0] as i32, top - image.low[1] as i32];
+        let [skip_x, skip_y] = [skip_x, skip_y].map(|v| v as usize);
+        let cover = &glyphs.mask[first_y * glyphs.size + first_x..];
         let stride = canvas.stride;
-        let rows = canvas.column(left, top).chunks_mut(stride);
-        for (row, cover) in rows.zip(covers).take((bottom - top) as usize) {
-            kernel::glyph_row(light, &mut row[..width], &cover[..width], &ink, table);
+        // The last row ends with the glyph.
+        let pixels = &mut canvas.column(left, top)[..(size[1] - 1) * stride + size[0]];
+        let skipped = skip_y * glyphs.size + skip_x;
+        let mut ready = None;
+        if let Some((under, at)) = table {
+            let table = &self.tables[at];
+            let texels = [first_x, first_y, whole[0], whole[1]].map(|v| v as u16);
+            let table = (table.number, &*table.pixels);
+            let all = self.ready.get(table, texels, (cover, glyphs.size));
+            ready = all.map(|all| (under, &all[skip_y * whole[0] + skip_x..]));
+        }
+        let mut row = 0;
+        while row < size[1] {
+            if let Some((under, all)) = ready {
+                let (pixels, all) = (&mut pixels[row * stride..], &all[row * whole[0]..]);
+                let done = kernel::ready_rows(pixels, stride, all, whole[0], size[0], under);
+                row += done;
+                if row == size[1] {
+                    break;
+                }
+                // After two other rows, the next one is hardly better.
+                ready = ready.filter(|_| done > 0);
+            }
+            // It has something else below it, such as the end of the glyph before.
+            let cover = &cover[skipped + row * glyphs.size..];
+            let table = table.map(|(under, at)| (under, &*self.tables[at].pixels));
+            let pixels = &mut pixels[row * stride..][..size[0]];
+            kernel::glyph_row(light, pixels, &cover[..size[0]], &ink, table);
+            row += 1;
         }
     }
-    /// The table for a glyph whose background has one color, if that is so.
+    /// The background of a glyph if it has one color, and the place of the table for it.
     fn table(
         &mut self,
         light: &Light,
         ink: Ink,
         area: Area,
         canvas: &mut Canvas<'_>,
-    ) -> Option<(u32, &[u32; 256])> {
+    ) -> Option<(u32, usize)> {
         let Area([left, top, right, bottom]) = area;
         let first = canvas.row(top, left, right);
         let under = first[0];
@@ -574,9 +611,11 @@ impl Painter {
                     return None;
                 }
                 let pixel = |cover| light.mix(under, &ink.light, glyph_share(&ink, cover as u8));
+                self.table_count += 1;
                 let table = GlyphTable {
                     ink,
                     under,
+                    number: self.table_count,
                     pixels: Box::new(std::array::from_fn(pixel)),
                 };
                 if self.tables.len() < TABLES {
@@ -589,7 +628,16 @@ impl Painter {
                 }
             }
         }
-        Some((under, &self.tables[self.last].pixels))
+        Some((under, self.last))
+    }
+}
+/// A color in the order of the target, with the opacity of a space.
+#[inline]
+fn ink_of(scene: &CpuScene, light: &Light, paint: Color, opacity: f32, canvas: &Canvas<'_>) -> Ink {
+    let ink = light.ink(paint, &scene.inks);
+    Ink {
+        light: canvas.ordered(ink.light),
+        alpha: part(ink.alpha, share(opacity)),
     }
 }
 /// A color of a gradient. The colors mix after they were multiplied with their alpha.

@@ -58,7 +58,7 @@ fn a_changed_run_of_slots_keeps_the_other_heights() {
         let end = (at + r.below(20) as usize).min(slots.len());
         let new = (0..r.below(20)).map(|i| 10_000 + step * 20 + i);
         slots.splice(at..end, new);
-        assert!(heights.splice(slots.len(), |at| slots[at], 7.));
+        assert!(heights.splice(&slots, 7.));
         assert_eq!(heights.len(), slots.len());
         for (at, slot) in slots.iter().enumerate() {
             let height = if *slot < 10_000 {
@@ -69,7 +69,8 @@ fn a_changed_run_of_slots_keeps_the_other_heights() {
             assert_eq!(heights.height(at), height, "step {step} row {at}");
         }
     }
-    assert!(!heights.splice(2000, |at| at as u32 + 90_000, 7.));
+    let others: Vec<_> = (90_000..92_000).collect();
+    assert!(!heights.splice(&others, 7.));
 }
 
 const VIEW: f32 = 100.;

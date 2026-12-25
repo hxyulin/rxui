@@ -16,7 +16,7 @@ impl Area {
     pub(super) fn of_size(size: [u32; 2]) -> Self {
         Self([0, 0, size[0] as i32, size[1] as i32])
     }
-    fn checked(self) -> Self {
+    pub(super) fn checked(self) -> Self {
         if self.is_empty() { Self::NONE } else { self }
     }
     /// Whether it has no pixels.

@@ -308,6 +308,14 @@ impl Node {
         }
     }
 }
+/// Adds to a list that has at most `few` items in most elements. The first `push` would make room
+/// for four.
+pub(crate) fn push_few<T>(list: &mut Vec<T>, few: usize, item: T) {
+    if list.is_empty() {
+        list.reserve_exact(few);
+    }
+    list.push(item);
+}
 /// What few elements have.
 #[derive(Clone, Default)]
 pub(crate) struct References {

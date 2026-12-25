@@ -9,6 +9,7 @@
 use crate::{
     scene::{Color, Space},
     settings,
+    spaces::space_flag,
     style::Look,
     timer,
     tree::{Kind, NONE, Own, Scope, Tree, What, flag},
@@ -602,6 +603,7 @@ impl Tree {
         let copy = self.create(kind, style, self.texts[i].clone());
         self.geometry[copy as usize] = self.geometry[i];
         self.heads[copy as usize].flags |= self.heads[i].flags & flag::OVERFLOW;
+        self.heads[copy as usize].spaces |= self.heads[i].spaces & space_flag::FAR_OUT;
         if let Some(old) = self.extra(e) {
             let (scroll, rows) = (old.scroll, old.rows);
             let own = old.own.as_deref().map(|own| match own {

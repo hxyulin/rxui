@@ -38,6 +38,9 @@ pub(crate) mod space_flag {
     pub const QUEUED: u8 = 1 << 1;
     /// What is directly inside its space was computed in this update.
     pub const DONE: u8 = 1 << 2;
+    /// Something inside is further outside of the element than [`crate::tree::NEAR`]. This belongs to
+    /// [`crate::tree::flag::OVERFLOW`], where no bit is free.
+    pub const FAR_OUT: u8 = 1 << 3;
 }
 
 struct Entry {
@@ -697,7 +700,8 @@ impl Tree {
             }
             let flags = tree.heads[e as usize].spaces;
             assert!(!has_any || flags & space_flag::INSIDE != 0, "{what:?}");
-            assert_eq!(flags & !space_flag::INSIDE, 0, "{what:?}");
+            let others = !(space_flag::INSIDE | space_flag::FAR_OUT);
+            assert_eq!(flags & others, 0, "{what:?}");
             has_any
         }
         let [w, h] = self.scene.size;

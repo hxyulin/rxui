@@ -522,16 +522,20 @@ impl Tree {
     /// Whether an element, or something inside it, can be in the window.
     #[inline]
     fn is_near(&self, e: u32, spot: Spot) -> bool {
+        let mut more = 0.;
         if self.heads[e as usize].kind == Kind::Group || self.has(e, flag::OVERFLOW) {
-            return true;
+            more = self.outside(e);
+            if more == f32::INFINITY {
+                return true;
+            }
         }
         let size = self.geometry[e as usize].size;
         // A shadow ends after three standard deviations, each half of its blur.
         let look = &self.style(e).look;
-        let mut more = 0.;
         if look.shadow_color != Color::NONE {
             let [x, y] = look.shadow_offset;
-            more = (look.shadow * 1.5 + look.shadow_spread).max(0.) + x.abs().max(y.abs());
+            let shadow = (look.shadow * 1.5 + look.shadow_spread).max(0.) + x.abs().max(y.abs());
+            more = more.max(shadow);
         }
         let rect = [
             spot.at[0] - more,
@@ -703,9 +707,9 @@ impl Tree {
                     (true, true) if group == NONE && content == NONE => {
                         let size = self.geometry[child as usize].size;
                         let [x, y] = spot.at;
-                        let known = contains(same, [x, y, x + size[0], y + size[1]])
-                            && !self.has(child, flag::OVERFLOW)
-                            && self.heads[child as usize].kind != Kind::Group;
+                        let by = self.outside(child);
+                        let all = [x - by, y - by, x + size[0] + by, y + size[1] + by];
+                        let known = contains(same, all);
                         if !known {
                             self.refresh_children(text, child, spot, same);
                         }
@@ -1290,8 +1294,53 @@ impl Tree {
                 }
             }
         }
+        /// Left, top, right and bottom of what an element and its content can cover, from its place
+        /// on. None if a space moves some of it.
+        fn check_outside(tree: &Tree, e: u32) -> Option<Rect> {
+            let head = &tree.heads[e as usize];
+            let mut all = match head.kind {
+                Kind::Group => [f32::INFINITY, f32::INFINITY, 0., 0.],
+                _ => {
+                    let [w, h] = tree.geometry[e as usize].size;
+                    [0., 0., w, h]
+                }
+            };
+            let mut is_known = tree.style(e).look.grouped == 0;
+            let mut child = tree.links[e as usize].first;
+            while child != NONE {
+                match check_outside(tree, child) {
+                    Some(own) => {
+                        let own = crate::spaces::moved(own, tree.geometry[child as usize].place);
+                        all = [
+                            all[0].min(own[0]),
+                            all[1].min(own[1]),
+                            all[2].max(own[2]),
+                            all[3].max(own[3]),
+                        ];
+                    }
+                    None => is_known = false,
+                }
+                child = tree.links[child as usize].next;
+            }
+            let [w, h] = tree.geometry[e as usize].size;
+            if tree.style(e).look.clip != 0 || head.kind.has_space() {
+                return (tree.style(e).look.grouped == 0).then_some([0., 0., w, h]);
+            }
+            // Rounding in sums of sizes does not count. Nothing outside of the window is visible.
+            let by = tree.outside(e) + 0.02;
+            let is_free = by == f32::INFINITY || e == tree.root || e == tree.layer;
+            let is_right = is_free || contains([-by, -by, w + by, h + by], all);
+            let text = &tree.texts[e as usize];
+            assert!(
+                is_right,
+                "{:?} {text:?}: {all:?} in {w}x{h}, {by}",
+                head.kind
+            );
+            is_known.then_some(all)
+        }
         for root in [self.root, self.layer] {
             check(self, root, self.start_of(0));
+            check_outside(self, root);
         }
         let mut rooms = Vec::new();
         collect(self, self.root, &mut rooms);

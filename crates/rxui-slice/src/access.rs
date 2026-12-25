@@ -25,7 +25,7 @@ use crate::{
     entity::Cx,
     follow::Follower,
     list::Row,
-    record::{Node, Prop, PropOf, Setting, Site, Text, TextSource},
+    record::{Node, Prop, PropOf, Setting, Site, Text, TextSource, push_few},
     refs::{ElementRef, in_window},
     tree::{Kind, NONE, Tree},
     view::{AnyUi, Element, RowUi, Ui, kinds},
@@ -420,7 +420,7 @@ impl<U: AnyUi, K: Placed> Element<'_, U, K> {
     }
     #[track_caller]
     fn fact(mut self, fact: FactRun) -> Self {
-        self.access().facts.push((fact, Site::here()));
+        push_few(&mut self.access().facts, 2, (fact, Site::here()));
         self
     }
     /// What the element is. Without this, its kind decides.

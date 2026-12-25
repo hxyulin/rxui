@@ -194,12 +194,17 @@ impl Learned {
         glyphs: &mut Vec<Glyph>,
         words: &mut Vec<(u16, bool)>,
     ) -> Option<()> {
+        let mut breaks = (!has_plain_breaks(chars)).then(|| unicode_linebreak::linebreaks(text));
         let mut start = 0;
-        for (end, _) in unicode_linebreak::linebreaks(text) {
-            let mut next = start;
-            while chars[next].start < end as u16 {
-                next += 1;
-            }
+        while start + 1 < chars.len() {
+            let next = match &mut breaks {
+                None => plain_break(chars, start),
+                Some(breaks) => {
+                    let (end, _) = breaks.next()?;
+                    let after = chars[start..].iter().position(|c| c.start >= end as u16)?;
+                    start + after
+                }
+            };
             let (last, following) = (chars[next - 1].index, chars[next].index);
             // cosmic-text does not end a word between punctuation that the font joins.
             if following != END
@@ -323,6 +328,32 @@ impl Learned {
     }
 }
 
+/// Whether a text breaks only after spaces, so that the rules of Unicode need not be asked. This is so
+/// for letters and digits of ASCII, for a full stop or a comma that follows one, and for a minus
+/// before a digit. `chars` ends with an entry for the end of the text.
+fn has_plain_breaks(chars: &[Char]) -> bool {
+    let mut before = b' ';
+    chars[..chars.len() - 1]
+        .iter()
+        .zip(&chars[1..])
+        .all(|(c, next)| {
+            let [c, next] = [c, next].map(|c| c.index.wrapping_add(b' '));
+            let is_plain = match c {
+                b' ' => true,
+                b'.' | b',' => before != b' ',
+                b'-' => before == b' ' && next.is_ascii_digit(),
+                _ => c.is_ascii_alphanumeric(),
+            };
+            before = c;
+            is_plain
+        })
+}
+/// The first place after `start` where such a text can break, or its end.
+fn plain_break(chars: &[Char], start: usize) -> usize {
+    let is_break = |c: &[Char]| c[0].index == SPACE && c[1].index != SPACE;
+    let after = chars[start..].windows(2).position(is_break);
+    after.map_or(chars.len() - 1, |after| start + after + 1)
+}
 /// Whether a character selects the font's rules for the Latin script.
 fn is_latin(index: u8) -> bool {
     // Letters of ASCII, and of Latin-1 apart from the micro sign, multiplication and division.
@@ -389,11 +420,54 @@ impl Run<'_> {
         let ascent = (style.size * self.face.ascent).max(0.);
         let descent = (style.size * self.face.descent).max(0.);
         let baseline = (style.line_height - (ascent + descent)) / 2. + ascent;
+        let mut line = images.line(face, baseline, pen.scale);
         let mut x = pen.start_of_line(self.width(style.size));
         for glyph in self.glyphs {
-            let position = [x + style.size * glyph.offset, baseline];
-            images.draw(fonts, face, glyph.id, position, pen);
+            let left = x + style.size * glyph.offset;
+            images.draw_in_line(fonts, &mut line, glyph.id, left, pen.out);
             x += style.size * glyph.advance;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_breaks_as_unicode_says() {
+        const LETTERS: [char; 7] = ['a', 'B', '1', '.', ',', '-', ' '];
+        let mut plain = 0;
+        for length in 1..=6 {
+            for mut number in 0..LETTERS.len().pow(length) {
+                let mut text = String::new();
+                for _ in 0..length {
+                    text.push(LETTERS[number % LETTERS.len()]);
+                    number /= LETTERS.len();
+                }
+                let ends = text.char_indices().map(|(at, c)| (char_index(c), at));
+                let mut chars: Vec<_> = ends
+                    .map(|(index, at)| Char {
+                        index: index.unwrap(),
+                        start: at as u16,
+                    })
+                    .collect();
+                chars.push(Char {
+                    index: END,
+                    start: text.len() as u16,
+                });
+                if !has_plain_breaks(&chars) {
+                    continue;
+                }
+                plain += 1;
+                let mut start = 0;
+                for (end, _) in unicode_linebreak::linebreaks(&text) {
+                    start = plain_break(&chars, start);
+                    assert_eq!(start, end, "{text:?}");
+                }
+                assert_eq!(start, text.len(), "{text:?}");
+            }
+        }
+        assert!(plain > 10_000);
     }
 }

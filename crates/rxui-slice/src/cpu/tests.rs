@@ -187,6 +187,57 @@ fn all_processors_draw_the_same_pixels() {
     assert_eq!(sum, 0xb682_f7dd_0fee_a752, "{sum:#x}");
 }
 
+/// Few images again and again, above one color and above several, cut and whole, also after their
+/// texture changed.
+#[test]
+fn repeated_glyphs_have_the_same_pixels() {
+    let r = &mut Random(3);
+    let mut cpu = cpu(r);
+    let all = [0., 0., 300., 200.];
+    let mut sum = 0xcbf2_9ce4_8422_2325u64;
+    for step in 0..12u8 {
+        let texels = [(); 9].map(|()| [r.below(40), r.below(40), 1 + r.below(12), 1 + r.below(20)]);
+        let inks = [r.paint(), r.paint()];
+        let mut instances = Vec::new();
+        for i in 0..300 {
+            // Every tenth one is a box, so glyphs also meet the edges of boxes.
+            let mut instance = random_instance(r);
+            let kind = if i % 10 == 0 { Kind::Box } else { Kind::Glyph };
+            instance.space_kind = Instance::pack(r.below(4) / 3, kind);
+            if kind == Kind::Glyph {
+                let texels = texels[r.below(9) as usize].map(|v| v as f32);
+                let at = [r.below(310), r.below(210)].map(|v| v as f32 - 10.);
+                instance.rect = [at[0], at[1], texels[2], texels[3]];
+                instance.shape = texels;
+                instance.color = inks[r.below(2) as usize];
+            }
+            instances.push(instance);
+        }
+        let mut scene = Scene {
+            instances,
+            spaces: vec![
+                space([0.; 2], 1., 1., all),
+                space([10., 5.], 1., 0.5, [20., 20., 200., 150.]),
+            ],
+            draws: vec![Draw::Instances(0..300)],
+            background: [0.1, 0.2, 0.3, 1.],
+        };
+        if step % 4 == 3 {
+            scene.background[3] = 0.5;
+        }
+        for byte in (scene.draw(&mut cpu, Format::Rgba).iter()).flat_map(|p| p.to_ne_bytes()) {
+            sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+        }
+        let upload = GlyphUpload {
+            texture: GlyphTexture::Mask,
+            rect: [u32::from(step), 8, 32, 32],
+            pixels: (0..32 * 32).map(|_| r.below(256) as u8).collect(),
+        };
+        cpu.set_glyphs(64, &[upload]).unwrap();
+    }
+    assert_eq!(sum, 0x42fb_be84_242a_854c, "{sum:#x}");
+}
+
 /// Many small and large changes to a scene with all kinds of instances.
 #[test]
 fn a_changed_scene_has_the_pixels_of_a_new_one() {

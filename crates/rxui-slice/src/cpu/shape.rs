@@ -106,7 +106,9 @@ impl Image {
         let [x, y] = self.low;
         let [w, h] = self.size;
         if self.exact {
-            return Area::new([x, y, x + w, y + h]);
+            // They are whole, so this needs less than the general way. The size is that of texels.
+            let [x, y] = [x, y].map(|v| v.clamp(-Area::FAR, Area::FAR) as i32);
+            return Area([x, y, x.saturating_add(w as i32), y.saturating_add(h as i32)]).checked();
         }
         Area::new([pixel(x), pixel(y), pixel(x + w), pixel(y + h)])
     }

@@ -10,6 +10,7 @@ mod area;
 mod kernel;
 mod light;
 mod paint;
+mod ready;
 mod scene;
 mod series;
 mod shape;
@@ -107,13 +108,13 @@ struct Stock {
     glyphs: Glyphs,
     videos: FxHashMap<VideoId, Picture>,
     series: Mutex<SeriesLines>,
+    /// Counts the uploads of glyphs.
+    uploads: u64,
 }
 /// Draws frames with the CPU.
 #[derive(Debug)]
 pub struct Cpu {
     stock: Stock,
-    /// Counts the uploads of glyphs.
-    uploads: u64,
     /// One for each thread that draws, and the first for this one.
     painters: Vec<Painter>,
 }
@@ -131,8 +132,8 @@ impl Cpu {
                 glyphs: Glyphs::default(),
                 videos: FxHashMap::default(),
                 series: Mutex::default(),
+                uploads: 0,
             },
-            uploads: 0,
             painters: (0..threads()).map(|_| Painter::default()).collect(),
         }
     }
@@ -175,7 +176,7 @@ impl Cpu {
         if !frame_is_valid(frame) {
             return Err(CpuError::InvalidFrame);
         }
-        scene.update(frame, self.uploads, &self.stock.videos)?;
+        scene.update(frame, self.stock.uploads, &self.stock.videos)?;
         let mut canvas = Canvas {
             pixels,
             stride: stride / 4,
@@ -280,13 +281,16 @@ impl Canvas<'_> {
                     Some(frames) => frames.iter().flatten().copied().collect(),
                     None => vec![whole],
                 };
-                let is_replaced = |area: Area| {
-                    let shift = scene.shift.as_ref();
-                    shift.is_some_and(|s| s.area.contains(area))
-                        || scene.damage.areas.iter().any(|d| d.contains(area))
-                };
-                for area in missed.into_iter().filter(|a| !is_replaced(*a)) {
-                    self.copy(newest, area, [0; 2]);
+                let is_moved =
+                    |area: &Area| (scene.shift.as_ref()).is_some_and(|s| s.area.contains(*area));
+                for area in missed.into_iter().filter(|a| !is_moved(a)) {
+                    // This frame draws the largest of these parts again. A number that changes in
+                    // each frame has nearly the same place in all.
+                    let drawn = (scene.damage.areas.iter()).map(|d| d.and(area));
+                    let drawn = drawn.max_by_key(|a| a.pixels()).unwrap_or_default();
+                    for rest in area.without(drawn) {
+                        self.copy(newest, rest, [0; 2]);
+                    }
                 }
             }
         }
@@ -346,7 +350,7 @@ impl Backend for Cpu {
             };
         }
         for upload in glyphs {
-            self.uploads += 1;
+            self.stock.uploads += 1;
             let (texels, bytes) = match upload.texture {
                 GlyphTexture::Mask => (&mut self.stock.glyphs.mask, 1),
                 GlyphTexture::Color => (&mut self.stock.glyphs.color, 4),

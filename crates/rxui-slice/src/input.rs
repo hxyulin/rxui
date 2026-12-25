@@ -390,10 +390,10 @@ impl Tree {
         let style = self.style(e);
         let move_by = style.look.translate;
         let own = [0, 1].map(|a| at[a] - g.place[a] - move_by[a]);
-        let inside = (0..2).all(|a| own[a] >= 0. && own[a] < g.size[a]);
+        let within = |by: f32| (0..2).all(|a| own[a] >= -by && own[a] < g.size[a] + by);
+        let inside = within(0.);
         let cuts = style.look.clip != 0 || head.kind.has_space();
-        let open = head.flags & flag::OVERFLOW != 0 || head.kind == Kind::Group;
-        if !inside && (cuts || !open) {
+        if !inside && (cuts || !within(self.outside(e))) {
             return None;
         }
         let content = match head.kind {
@@ -424,12 +424,13 @@ impl Tree {
         let mut child = self.links[e as usize].last;
         while child != NONE {
             // Most of many siblings are somewhere else. One with a space can have moved.
-            let (head, g) = (&self.heads[child as usize], &self.geometry[child as usize]);
-            let is_inside = (0..2).all(|a| at[a] >= g.place[a] && at[a] - g.place[a] < g.size[a]);
-            let is_plain = head.flags & flag::OVERFLOW == 0
-                && head.kind != Kind::Group
-                && self.extra(child).is_none();
-            if (is_inside || !is_plain)
+            let g = &self.geometry[child as usize];
+            let by = self.outside(child);
+            let is_inside = (0..2).all(|a| {
+                let own = at[a] - g.place[a];
+                own >= -by && own < g.size[a] + by
+            });
+            if (is_inside || self.extra(child).is_some())
                 && let Some(hit) = self.hit_in(child, at)
             {
                 return Some(hit);

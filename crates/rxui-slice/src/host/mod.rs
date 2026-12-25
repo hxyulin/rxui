@@ -309,8 +309,12 @@ impl Host {
     ///
     /// Fails if the first window cannot open, or if drawing fails again and again.
     pub fn run(self, start: impl FnOnce(&mut Cx<'_, ()>) + 'static) -> Result<(), AppError> {
+        self.run_boxed(Box::new(start))
+    }
+    /// Without a type of the application, this is compiled with the crate and not with each program.
+    fn run_boxed(self, start: Start) -> Result<(), AppError> {
         let mut state = self.state;
-        state.shell.start = Some(Box::new(start));
+        state.shell.start = Some(start);
         let result = self.event_loop.run_app(&mut state);
         state.take_presented();
         // They hold connections of the system.

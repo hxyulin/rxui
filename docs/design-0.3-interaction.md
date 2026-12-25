@@ -11,8 +11,8 @@ window that rests with an open tooltip, a selection or a finished animation asks
 
 ## Scrolling
 
-`examples/scroll_cost.rs` measures the costs in this section. All numbers are thousands of instructions for the
-event and its whole frame in the core, with 100,000 rows.
+`examples/scroll_cost.rs` measures the costs in this section. All numbers are thousands of instructions on an M5
+Max, at `dfe152e` with one codegen unit, for the event and its whole frame in the core, with 100,000 rows.
 
 ### The offset
 
@@ -122,16 +122,17 @@ ui.list(&self.messages, RowHeight::measured(40.), |ui| ...);            // 40 un
 
 | | One height | `by` | `measured` |
 | --- | ---: | ---: | ---: |
-| Bytes for each row | 0.5 | 4.8 | 8.8 |
-| Create | 400 to 1,500 | 9,300 | 6,400 |
-| Scroll by 3 pixels | 17 | 21 | 22 |
-| Scroll by a page | 154 | 116 | 171 |
-| To the end and back | 163 | 188 | 418 |
-| Insert at the start | 397 | 487 | 632 |
-| Another width | 30 | 99 | 225 |
+| Bytes for each row | 0.6 | 4.8 | 8.9 |
+| Create | 250 | 14,700 | 12,700 |
+| Scroll by 3 pixels | 18 | 21 | 22 |
+| Scroll by a page | 150 | 114 | 197 |
+| To the end and back | 158 | 186 | 452 |
+| Insert at the start | 395 | 486 | 653 |
+| Insert at the end | 36 | 134 | 273 |
+| Another width | 32 | 100 | 263 |
 
-The first number for creating varies from run to run. The rows of `by` are higher on average, so a page has fewer
-of them. The heights are in blocks with sums.
+The first window of a program costs about 1,500 more to create, once. The rows of `by` are higher on average, so
+a page has fewer of them. The heights are in blocks with sums.
 
 ### Staying at the end
 
@@ -171,7 +172,7 @@ ui.list(&lines, 19., |ui| ...);
   need all rows.
 
 **Cost.** With one height, a source costs as much as a list in memory, and creating it costs 280. With measured
-heights, an update of 100,000 rows costs 4,300 to 4,600.
+heights, an update of 100,000 rows costs 3,700 to 4,000.
 
 **Assistive technology** learns the number of all rows and the place of each visible one. It can scroll an area
 and a list by a step.

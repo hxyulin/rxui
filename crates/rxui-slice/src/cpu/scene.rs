@@ -268,9 +268,13 @@ impl CpuScene {
         }
         for at in instances.start / CHUNK..=(instances.end - 1) / CHUNK {
             let range = at * CHUNK..((at + 1) * CHUNK).min(self.instances.len());
+            let mut all = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
             // What draws nothing has no area.
-            let areas = self.areas[range].iter();
-            self.chunks[at] = areas.fold(Area::NONE, |all, area| all.around(*area));
+            for Area([l, t, r, b]) in self.areas[range].iter().filter(|a| a.0[2] > a.0[0]) {
+                let [left, top, right, bottom] = all;
+                all = [left.min(*l), top.min(*t), right.max(*r), bottom.max(*b)];
+            }
+            self.chunks[at] = Area(all).checked();
         }
     }
     /// Takes a frame, and collects where it differs from the last one.
@@ -323,12 +327,13 @@ impl CpuScene {
             let mut gone_moves = false;
             let mut numbers = Vec::new();
             for (i, new) in (write.at as usize..).zip(data) {
-                let old = self.instances[i];
+                let old = &self.instances[i];
                 let is_glyph = matches!(kind(new), Kind::Glyph | Kind::ColorGlyph);
                 // The same texels can have another image after an upload.
-                if old == *new && !(is_glyph && new_glyphs) {
+                if is_same(old, new) && !(is_glyph && new_glyphs) {
                     continue;
                 }
+                let old = *old;
                 any = true;
                 if kind(new) == Kind::Empty && kind(&old) == Kind::Empty {
                     // Unused, or numbers for the shape before it.
@@ -336,20 +341,26 @@ impl CpuScene {
                     numbers.push((i, old));
                     continue;
                 }
-                let area = self.area_of(new);
+                let mut area = self.area_of(new);
                 let before = std::mem::replace(&mut self.areas[i], area);
                 self.instances[i] = *new;
-                let moves = moves(self, &old);
                 self.note_home(i, &mut known);
-                if moves != gone_moves || !is_near(gone, before) {
+                if is_glyph && shift.is_none() && before.meets(area) {
+                    // Often another letter at the same place.
+                    area = area.around(before);
+                    if !join(&mut come, area) {
+                        damage.add(std::mem::replace(&mut come, area));
+                    }
+                    continue;
+                }
+                let moves = moves(self, &old);
+                if moves != gone_moves || !join(&mut gone, before) {
                     left(&mut damage, gone, gone_moves);
-                    (gone, gone_moves) = (Area::NONE, moves);
+                    (gone, gone_moves) = (before, moves);
                 }
-                gone = gone.around(before);
-                if !is_near(come, area) {
-                    damage.add(std::mem::take(&mut come));
+                if !join(&mut come, area) {
+                    damage.add(std::mem::replace(&mut come, area));
                 }
-                come = come.around(area);
             }
             if any {
                 left(&mut damage, gone, gone_moves);
@@ -434,10 +445,9 @@ impl CpuScene {
                 _ => continue,
             };
             for area in areas {
-                if !is_near(changed, area) {
-                    damage.add(std::mem::take(&mut changed));
+                if !join(&mut changed, area) {
+                    damage.add(std::mem::replace(&mut changed, area));
                 }
-                changed = changed.around(area);
             }
         }
         damage.add(changed);
@@ -633,8 +643,20 @@ pub(super) enum Found<'a> {
     Video(VideoId, &'a VideoPlace),
 }
 
-fn is_near(a: Area, b: Area) -> bool {
-    a.around(b).pixels() <= a.pixels() + b.pixels() + 200
+/// Makes an area larger by another one, if that adds few pixels. Returns whether it did.
+#[inline]
+fn join(area: &mut Area, other: Area) -> bool {
+    let both = area.around(other);
+    let is_near = both.pixels() <= area.pixels() + other.pixels() + 200;
+    if is_near {
+        *area = both;
+    }
+    is_near
+}
+/// Whether two instances have the same bytes, which is faster than to compare the numbers.
+#[inline]
+fn is_same(a: &Instance, b: &Instance) -> bool {
+    bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
 }
 /// Whether all pixels of an area get the same from an instance.
 fn is_flat(instance: &Instance, place: &Place, area: Area) -> bool {
