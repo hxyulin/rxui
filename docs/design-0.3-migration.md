@@ -9,14 +9,15 @@ sections are for looking up.
 
 ## Summary
 
-- **All parts of the core that the two applications use are built.** The ready-made controls are
+- **The core and the ready-made controls are built.** A few parts that the two applications use are
   [missing](#what-is-missing).
 - **About 12,000 of the 57,600 lines of `rxui` can move almost unchanged.** These files hardly mention
   elements, views or layout. The rest changes with the core.
 - **Each application should move all at once, on a branch, in two passes.** The first pass translates
   and keeps plain fields. The second pass turns fields that change often into values.
 - **One window at a time works, but helps neither application.** Both have one window.
-- **The HUD can start now.** The dashboard needs the controls.
+- **Both can start now.** The HUD needs pictures from a file before it can be finished. The dashboard needs opening files
+  with other programs, and a dock.
 - **One difference is silent.** In 0.2, each listener and each `update` marks its view as changed. In 0.3,
   code that changes a plain field has to call `cx.notify()`. Debug builds warn if the call is missing.
 
@@ -62,15 +63,15 @@ are rounded, first the dashboard and then the HUD.
 | Pointer, keys, focus | 2,220 | 1,550 / 410 | Built, without pinch | Nothing |
 | Drag and drop | 630 | 40 / 0 | Built. Files not on Wayland | Nothing |
 | Scrolling and lists | 1,770 | 240 / 0 | Built | Table of row heights |
-| Tree | 630 | 240 / 0 | `RowSource` built, the control not | Expansion and keys, about half |
+| Tree | 630 | 240 / 0 | Built | Expansion and keys, about half |
 | List view | 560 | 10 / 0 | Built as `ui.list` with `.selection(..)` | Nothing |
-| Splits and scroll areas | 510 | 80 / 0 | Scroll areas built. The split is an example | Nothing |
-| Tabs, table, toolbar | 1,890 | 90 / 0 | Designed | Nothing |
-| Select, combobox, slider, checkbox, switch, radio, segmented, number field | 2,820 | 280 / 0 | Designed. Checkbox and select are examples | Matching of search text |
-| Small controls, callouts, toasts | 860 | 10 / 0 | Designed | Nothing |
+| Splits and scroll areas | 510 | 80 / 0 | Built | Nothing |
+| Tabs, table, toolbar | 1,890 | 90 / 0 | Built | Nothing |
+| Select, combobox, slider, checkbox, switch, radio, segmented, number field | 2,820 | 280 / 0 | Built | Matching of search text |
+| Small controls, callouts, toasts | 860 | 10 / 0 | Built | Nothing |
 | Tooltip and hover card | 440 | 90 / 0 | Built | Nothing |
-| Popups and dialogs | 990 | 250 / 0 | Built. A place at the pointer is missing | Order of dialog buttons |
-| Menus | 1,690 | 70 / 0 | Built for the system, designed for windows | Model and native menus |
+| Popups and dialogs | 990 | 250 / 0 | Built | Order of dialog buttons |
+| Menus | 1,690 | 70 / 0 | Built | Model and native menus |
 | Commands and keymaps | 1,170 | 120 / 0 | Commands built. Files with keymaps are left out | Registry and matching of keys |
 | Docking | 2,820 | 290 / 0 | Moving a live panel built. The dock above it is an example | Tree, workspace and native drag |
 | Theme | 1,720 | 1,540 / 70 | Built | Almost all data and rules |
@@ -97,12 +98,11 @@ of 0.2. So most of them have to be translated like an application, with the same
 
 | Part | Needed by | State |
 | --- | --- | --- |
-| The ready-made controls, with splits, tabs, tables and trees | Dashboard, about 650 uses | [Designed](design-0.3-controls.md#the-ready-made-controls) |
-| Menus in a window, and a popup at the pointer | Dashboard | [Designed](design-0.3-controls.md#the-ready-made-controls) |
+| A dock above `ui.movable` | Dashboard, 290 uses | An example |
 | Opening and showing files with other programs | Dashboard | Move the module |
 | `ui.wrap()` and `ui.grid()` | Dashboard, 15 uses | Named |
 | Inspector and hot reload | Development | [Designed](design-0.3-tools.md) |
-| Images | HUD, 20 uses | Named |
+| Images | HUD, 20 uses | Not designed |
 
 Neither application needs pinch, an own editor that takes an input method, or a host for Windows.
 
@@ -110,7 +110,7 @@ Neither application needs pinch, an own editor that takes an input method, or a 
 
 | Way | Works | Cost | For these applications |
 | --- | --- | --- | --- |
-| **A. All at once, in two passes** | Yes, tried with one example | A branch that lives until the controls exist | Recommended |
+| **A. All at once, in two passes** | Yes, tried with one example | A branch that lives until the application runs | Recommended |
 | B. One window at a time, both versions in one process | Yes, tried on macOS | 0.4 to 0.9 MB, 14 MB of memory, and a new hook in 0.2 | No use, because both have one window |
 | C. One panel at a time, as a picture in a window of 0.2 | Estimated only | 500 to 800 lines of a bridge that is thrown away | Rejected |
 | D. The builders of 0.2 as a layer above the core of 0.3 | Not tried | 186 methods of `Element`, and the layout rules of CSS | Rejected |
@@ -191,8 +191,8 @@ the same speed, and its result does not have to be thrown away.
 1. The slice becomes `rxui`. This is a decision of the owner.
 2. **The HUD can move.** It uses the canvas, the input of the host, `cx.sender`, video, own fonts and `App`. A text
    above video has `theme::TEXT_SHADOW`, which somebody has to judge with a real video.
-3. Checkbox, switch, radio, segmented, slider and select. **The dashboard can start** with its simple pages.
-4. Tabs, splits, tables, trees, the combobox, the toolbar and menus. **The dashboard can run fully.**
+3. Images. **The HUD can run fully.**
+4. Opening files with other programs, a dock and `ui.wrap()`. **The dashboard can run fully.** Its pages can start before.
 5. Inspector and `rxui dev`.
 6. What neither application uses. It can come after 0.3.0.
 
@@ -201,7 +201,7 @@ the same speed, and its result does not have to be thrown away.
 The rules were tried on an early state of 0.3 with `dashboard_window.rs`, an example with a filter, a list, four
 charts, a table, a
 popup, a split and a slider. The result had the same content and numbers. 321 lines became 454. About 90 of
-the new lines are a slider and a split, which 0.3 has to bring.
+the new lines are a slider and a split, which 0.3 now has.
 
 "Tool" means that a program could do it from the syntax and types alone. A tool is worth writing only for
 the dashboard, where the first five rows cover about 4,000 places.
@@ -398,9 +398,8 @@ version is possible, but nobody asked for it. A higher one brings nothing today.
 
 ## What is not known
 
-- The dashboard itself was not translated. The largest step tried is one example.
-- Layout differences in a large application are the largest unknown. A page with many nested splits should
-  be translated early.
+- The dashboard as a whole was not translated, only single pages with simulated data.
+- Layout differences in a large application are the largest unknown.
 - The speed of pass one was measured for one page. A view with everything in one part can behave
   differently.
 - The counts say how often a part is used, not how hard it is to replace.

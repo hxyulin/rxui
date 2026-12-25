@@ -429,6 +429,9 @@ ui.add(
   changes it: up, down, and then none. The application sorts with `derive_list`. The table does not sort by itself.
   `.on_propose(..)` gets the wish instead, and `.unsorted()` turns it off for one column.
 - `column_with(.., |ui| ...)` takes elements for a cell. They are in the template of the row.
+- **For a cell in one color or in a monospace font, use `column_with` and a `ui.text(..)` with `.color(..)` or
+  `.monospace()`.** `out.color(..)` and `out.monospace()` are for several styles in one text. Such a text costs about
+  four times as much when a row appears.
 - `selection` takes a `Selection` or a `MultiSelection`, see [above](#a-list-with-a-selection).
 - `on_open` runs after a double click, and after Enter if there is a selection.
 - `search_by(|row| ..)` selects a row by typing. It looks at all rows, and finds nothing in a `LazyList`.

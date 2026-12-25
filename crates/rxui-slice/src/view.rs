@@ -883,6 +883,10 @@ impl<'u, U: AnyUi, K> Element<'u, U, K> {
     #[track_caller]
     pub fn border(mut self, width: impl Into<Prop<Size>>) -> Self {
         let width: Prop<Size> = width.into();
+        #[cfg(debug_assertions)]
+        {
+            self.node().has_border = true;
+        }
         if matches!(width.0, PropOf::Bound(_)) {
             self.node().style.look.changes |= 1;
         }

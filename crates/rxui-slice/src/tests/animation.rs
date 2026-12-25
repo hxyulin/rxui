@@ -418,3 +418,14 @@ fn random_changes_leave_nothing_behind() {
     let lost = live.filter(|(e, _)| !tree.is_here(*e as u32)).count();
     assert_eq!(lost, 0);
 }
+
+#[test]
+fn an_animation_starts_before_the_time_passes() {
+    let mut t = page();
+    // Nothing shows this change before the time passes.
+    t.read(|page| page.shown.set(true));
+    t.advance(Duration::from_secs(2));
+    let shown = t.picture(1.).pixels;
+    t.advance(Duration::from_secs(2));
+    assert!(shown == t.picture(1.).pixels, "it still moves");
+}

@@ -141,6 +141,7 @@ pub(crate) fn check_nodes(nodes: &[Node]) {
         if has_color
             && !matches!(node.kind, Kind::Button | Kind::Input)
             && look.borders == [0.; 4]
+            && !node.has_border
             && !is_bound(Target::Border)
         {
             report(node.site, "`border_color` shows nothing without a `border`");
@@ -273,7 +274,7 @@ impl Window {
             self.checks.listened.take();
             self.checks.loose = follow::loose_changes();
         }
-        let waits = follow::is_queued(self.id) || !self.tree.resized.is_empty();
+        let waits = self.has_queued() || !self.tree.resized.is_empty();
         if !self.checks.on || self.checks.at == now || waits {
             return;
         }

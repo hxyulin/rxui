@@ -2,7 +2,7 @@
 use super::testing::{Log, page};
 use super::{Toast, TreeState, Width, menu, table, toasts, toolbar, tree};
 use crate::{
-    Align, Find, Key, ListValue, Menu, MenuItem, Role, Selection, TestUi, Ui, Value, View,
+    Align, Entity, Find, Key, ListValue, Menu, MenuItem, Role, Selection, TestUi, Ui, Value, View,
 };
 
 struct Channel {
@@ -274,4 +274,35 @@ fn a_check_mark_runs_no_part_again() {
         t.find((Role::MenuItem, "Grid")).checked,
         Some(crate::Checked::Yes)
     );
+}
+
+struct Dialog {
+    rows: ListValue<u32>,
+    is_open: Value<Option<()>>,
+}
+impl View for Dialog {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.dialog(&self.is_open, |this, (), ui| {
+            ui.column().width(500.).show(|ui| {
+                ui.add(
+                    table(&this.rows, 20.).column("a", "A", Width::fill(80.), |_, row, out| {
+                        write!(out, "{}", **row)
+                    }),
+                )
+                .height(100.);
+            });
+        });
+    }
+}
+#[test]
+fn a_table_has_its_width_in_the_first_frame() {
+    let view = Entity::new(Dialog {
+        rows: (0..5).collect(),
+        is_open: Value::default(),
+    });
+    let mut t = TestUi::of(&view, [800., 600.]);
+    view.read(|v| v.is_open.set(Some(())));
+    t.frame();
+    assert_eq!(t.find(Role::Table).rect[2], 500.);
+    assert_eq!(t.warnings(), []);
 }

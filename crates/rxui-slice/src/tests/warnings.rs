@@ -38,6 +38,8 @@ fn a_border_color_needs_a_border() {
         ui.block().border_color(red).width(9.);
         ui.block().border_color(red).border(1.);
         ui.block().border_color(red).border_bottom(1.);
+        // As in `border(if is_own { 1. } else { 0. })`.
+        ui.block().border_color(red).border(0.);
         ui.block().border_color(red).bind_border(|_| 0.);
         ui.button("a").danger();
     });
