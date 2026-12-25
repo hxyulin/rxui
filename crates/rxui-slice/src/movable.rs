@@ -585,6 +585,11 @@ impl Window {
     /// Gives the focus of this window to an element that had it in another place.
     fn take_focus_along(&mut self, (e, birth): Named, root: u32) {
         if !self.tree.is_live(e, birth) || !self.tree.is_here(e) {
+            // It was in a popup that closed while nobody saw it.
+            let back = self.tree.focus_back.take();
+            if let Some(back) = back.and_then(|path| self.focus_target(&path)) {
+                self.set_focus(Some(back), false);
+            }
             return;
         }
         self.drop_waiting_focus();

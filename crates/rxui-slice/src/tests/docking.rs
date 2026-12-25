@@ -776,6 +776,402 @@ fn a_row_moves_to_another_list_and_to_full_screen() {
     assert!(desk.on(id).text_committed("!"));
     assert_eq!(a.peek(|e| e.text.get()), "abc!");
 }
+/// A page with an input, a menu and a dialog. The dialog has an input, a button and a menu.
+struct Page {
+    name: Value<String>,
+    note: Value<String>,
+    dialog: Value<Option<u32>>,
+    menu: Value<bool>,
+    inner: Value<bool>,
+    input: ElementRef,
+    log: Log,
+}
+impl View for Page {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        self.log.borrow_mut().push("build".into());
+        ui.column().show(|ui| {
+            ui.text_input(&self.name).width(80.).reference(&self.input);
+            ui.popup(&self.menu, Place::default(), |_, ui| {
+                ui.label("menu");
+            });
+            ui.dialog(&self.dialog, |this, _, ui| {
+                ui.column()
+                    .on_focus(|this, on, _| this.log.borrow_mut().push(format!("dialog {on}")))
+                    .show(|ui| {
+                        ui.text_input(&this.note).width(80.);
+                        ui.button("ok");
+                        ui.popup(&this.inner, Place::default(), |_, ui| {
+                            ui.label("inner");
+                        });
+                    });
+            });
+        });
+    }
+}
+/// A window with an input and a dialog of its own, which can show a page in two places or in its
+/// dialog.
+struct Around {
+    page: Movable,
+    /// 0 for nowhere, and 3 for the dialog.
+    place: Value<u32>,
+    own: Value<String>,
+    input: ElementRef,
+    dialog: Value<Option<u32>>,
+    clicks: Value<u32>,
+}
+impl View for Around {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        let page = |ui: &mut Ui<'_, Self>, place| {
+            let here = self.place.map(move |p| *p == place);
+            ui.when(here, |this, ui| {
+                ui.movable(&this.page);
+            });
+        };
+        ui.column().show(|ui| {
+            ui.text_input(&self.own).width(80.).reference(&self.input);
+            ui.button("count")
+                .on_click(|this, _| this.clicks.update(|c| *c += 1));
+            page(ui, 1);
+            page(ui, 2);
+            ui.dialog(&self.dialog, |this, _, ui| {
+                ui.button("front");
+                let here = this.place.map(|p| *p == 3);
+                ui.when(here, |this, ui| {
+                    ui.movable(&this.page);
+                });
+            });
+        });
+    }
+}
+struct Pages {
+    desk: Desk,
+    ids: [WindowId; 2],
+    around: [Entity<Around>; 2],
+    page: Entity<Page>,
+    log: Log,
+}
+impl Pages {
+    /// The first window shows the page.
+    fn new() -> Self {
+        let log = Log::default();
+        let page = Entity::new(Page {
+            name: Value::new("name".into()),
+            note: Value::new("note".into()),
+            dialog: Value::new(None),
+            menu: Value::new(false),
+            inner: Value::new(false),
+            input: ElementRef::new(),
+            log: log.clone(),
+        });
+        let movable = Movable::new(&page);
+        let around = [1, 0].map(|place| {
+            Entity::new(Around {
+                page: movable.clone(),
+                place: Value::new(place),
+                own: Value::new("own".into()),
+                input: ElementRef::new(),
+                dialog: Value::new(None),
+                clicks: Value::new(0),
+            })
+        });
+        let mut desk = Desk::default();
+        let ids = [0, 1].map(|i| desk.open(&around[i], [320., 240.], 1. + i as f32));
+        desk.frames(false);
+        assert_eq!(take(&log), "build");
+        Self {
+            desk,
+            ids,
+            around,
+            page,
+            log,
+        }
+    }
+    fn place(&self, window: usize, place: u32) {
+        self.around[window].peek(|a| a.place.set(place));
+    }
+    fn go(&mut self, step: Step) -> usize {
+        let window = match step {
+            Step::Inside => {
+                self.place(0, 2);
+                0
+            }
+            Step::OldFirst | Step::NewFirst => {
+                self.place(0, 0);
+                self.place(1, 1);
+                1
+            }
+        };
+        self.draw(matches!(step, Step::NewFirst));
+        window
+    }
+    fn draw(&mut self, backwards: bool) {
+        self.desk.frames(backwards);
+        self.desk.check_screens("pages");
+        for id in self.ids {
+            check_popups(&mut self.desk, id);
+        }
+    }
+    /// The text of the input with the focus.
+    fn focused(&mut self, window: usize) -> String {
+        let window = self.desk.on(self.ids[window]);
+        let e = window.focused();
+        e.map_or("none".into(), |e| {
+            window.tree.texts[e as usize].as_str().into()
+        })
+    }
+    fn key(&mut self, window: usize, key: Key) -> bool {
+        let used = self.desk.on(self.ids[window]).key_pressed(key);
+        self.draw(false);
+        used
+    }
+    /// The labels and buttons in the popups of a window, from back to front.
+    fn popups(&mut self, window: usize) -> String {
+        let window = self.desk.on(self.ids[window]);
+        let tree = &window.tree;
+        let mut all = Vec::new();
+        for popup in tree.popups.iter().filter(|p| tree.has_popup(p)) {
+            let mut inside = vec![popup.element];
+            while let Some(e) = inside.pop() {
+                let text = tree.texts[e as usize].as_str();
+                if !text.is_empty() && tree.heads[e as usize].kind != Kind::Input {
+                    all.push(text.to_owned());
+                    break;
+                }
+                let mut child = tree.links[e as usize].last;
+                while child != NONE {
+                    inside.push(child);
+                    child = tree.links[child as usize].previous;
+                }
+            }
+        }
+        all.join(" ")
+    }
+}
+/// The layer of a window has its popups in the order of the list, which contains those of all.
+fn check_popups(desk: &mut Desk, id: WindowId) {
+    let window = desk.on(id);
+    let tree = &window.tree;
+    let listed = tree.popups.iter().filter(|p| tree.has_popup(p));
+    let listed: Vec<_> = listed.map(|p| p.element).collect();
+    let mut shown = Vec::new();
+    let mut child = tree.links[tree.layer as usize].first;
+    while child != NONE {
+        shown.push(child);
+        child = tree.links[child as usize].next;
+    }
+    assert_eq!(shown, listed);
+}
+#[test]
+fn an_open_dialog_moves_along_and_keeps_the_focus() {
+    for step in STEPS {
+        let mut t = Pages::new();
+        let input = t.page.peek(|p| p.input.clone());
+        t.page.update(|_, cx| cx.focus(&input));
+        t.draw(false);
+        t.page.peek(|p| p.dialog.set(Some(1)));
+        t.draw(false);
+        assert_eq!(t.focused(0), "note");
+        t.desk.on(t.ids[0]).key_pressed(Key::Home);
+        assert_eq!(take(&t.log), "dialog true");
+        let at = t.go(step);
+        // Nothing in the dialog hears about the move.
+        assert_eq!(take(&t.log), "", "{step:?}");
+        assert_eq!(t.focused(at), "note");
+        assert_eq!(t.desk.on(t.ids[at]).selection(), Some((0, 0)));
+        // It covers its new window, and only that one.
+        for window in [0, 1] {
+            t.desk.click(t.ids[window], "count");
+            t.draw(false);
+            let clicks = t.around[window].peek(|a| a.clicks.get());
+            assert_eq!(clicks, u32::from(window != at), "{step:?}");
+        }
+        t.key(at, Key::Tab);
+        assert_eq!(t.focused(at), "ok");
+        t.key(at, Key::Tab);
+        assert_eq!(t.focused(at), "note", "{step:?}");
+        assert!(t.key(at, Key::Escape));
+        assert_eq!(t.page.peek(|p| p.dialog.get()), None);
+        assert_eq!(t.focused(at), "name", "{step:?}");
+    }
+}
+#[test]
+fn a_dialog_that_moved_gives_the_focus_to_its_new_window() {
+    let mut t = Pages::new();
+    for around in &t.around {
+        let input = around.peek(|a| a.input.clone());
+        around.update(|_, cx| cx.focus(&input));
+    }
+    t.around[1].peek(|a| a.own.set("second".into()));
+    t.draw(false);
+    t.page.peek(|p| p.dialog.set(Some(1)));
+    t.draw(false);
+    assert_eq!(
+        (t.focused(0), t.focused(1)),
+        ("note".into(), "second".into())
+    );
+    t.go(Step::OldFirst);
+    assert_eq!(t.focused(1), "note");
+    // What had the focus before is in the old window.
+    t.key(1, Key::Escape);
+    assert_eq!(t.focused(1), "second");
+}
+#[test]
+fn a_dialog_waits_while_its_movable_is_hidden() {
+    for (closes, other_focus) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut t = Pages::new();
+        let input = t.page.peek(|p| p.input.clone());
+        t.page.update(|_, cx| cx.focus(&input));
+        t.draw(false);
+        t.page.peek(|p| p.dialog.set(Some(1)));
+        t.draw(false);
+        t.place(0, 0);
+        t.draw(false);
+        // The window can be used, and has nothing to close.
+        assert_eq!((t.popups(0), t.focused(0)), (String::new(), "none".into()));
+        assert!(!t.key(0, Key::Escape));
+        assert!(t.page.peek(|p| p.dialog.get()).is_some());
+        if other_focus {
+            t.desk.click(t.ids[0], "count");
+            t.draw(false);
+            assert_eq!(t.around[0].peek(|a| a.clicks.get()), 1);
+            let input = t.around[0].peek(|a| a.input.clone());
+            t.around[0].update(|_, cx| cx.focus(&input));
+            t.draw(false);
+            assert_eq!(t.focused(0), "own");
+        }
+        if closes {
+            t.page.peek(|p| p.dialog.set(None));
+            // Whether it is open is a derived value, which asks for a frame. That does nothing.
+            let counts = t.desk.frame(t.ids[0]);
+            assert_eq!((counts.bindings, counts.parts, counts.laid_out), (0, 0, 0));
+        }
+        t.place(1, 2);
+        t.draw(false);
+        assert_eq!(take(&t.log).matches("build").count(), 0);
+        if !closes {
+            assert_eq!((t.popups(1), t.focused(1)), ("ok".into(), "note".into()));
+            t.key(1, Key::Escape);
+        }
+        assert_eq!(t.popups(1), "");
+        // A dialog gives the focus back. One that closed unseen can only do that if nothing else got
+        // the focus in between.
+        let expected = if closes && other_focus {
+            "none"
+        } else {
+            "name"
+        };
+        assert_eq!(t.focused(1), expected, "{closes} {other_focus}");
+    }
+}
+#[test]
+fn popups_are_in_order_after_a_move() {
+    let mut t = Pages::new();
+    let (dialog, menu, inner) = t
+        .page
+        .peek(|p| (p.dialog.clone(), p.menu.clone(), p.inner.clone()));
+    let front = t.around[1].peek(|a| a.dialog.clone());
+    // The menu opens last, but it is behind the dialog of the window.
+    front.set(Some(1));
+    t.draw(false);
+    menu.set(true);
+    t.draw(false);
+    t.go(Step::OldFirst);
+    assert_eq!(
+        (t.popups(0), t.popups(1)),
+        (String::new(), "menu front".into())
+    );
+    // In the dialog, it is above it.
+    t.place(1, 3);
+    t.draw(false);
+    assert_eq!(t.popups(1), "front menu");
+    t.place(1, 0);
+    t.place(0, 1);
+    t.draw(true);
+    assert_eq!((t.popups(0), t.popups(1)), ("menu".into(), "front".into()));
+    // A dialog goes to the front with what is open in it. The menu of its page does not.
+    dialog.set(Some(1));
+    t.draw(false);
+    inner.set(true);
+    t.draw(false);
+    assert_eq!(t.popups(0), "menu ok inner");
+    t.go(Step::NewFirst);
+    assert_eq!(t.popups(1), "menu front ok inner");
+    // Each Escape closes the one in front.
+    for left in ["menu front ok", "menu front", "menu"] {
+        t.key(1, Key::Escape);
+        assert_eq!(t.popups(1), left);
+    }
+    assert_eq!(t.popups(0), "");
+}
+#[test]
+fn a_focus_that_arrives_behind_a_dialog_waits_for_it() {
+    let mut t = Pages::new();
+    let input = t.page.peek(|p| p.input.clone());
+    t.page.update(|_, cx| cx.focus(&input));
+    t.around[1].peek(|a| a.dialog.set(Some(1)));
+    t.draw(false);
+    t.go(Step::OldFirst);
+    assert_ne!(t.focused(1), "name");
+    t.key(1, Key::Escape);
+    assert_eq!(t.focused(1), "name");
+}
+/// Rows of two kinds.
+struct Kinds(ListValue<u32>);
+impl View for Kinds {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.list(&self.0, 20., |ui| {
+            ui.variant(
+                |row| *row % 2 == 1,
+                |ui| {
+                    ui.row().show(|ui| {
+                        ui.label("odd");
+                        ui.text(|_, v, out| out.push(&v.to_string()));
+                    });
+                },
+            );
+            ui.text(|_, v, out| out.push(&v.to_string()));
+        });
+    }
+}
+#[test]
+fn rows_of_several_kinds_move_and_change_while_hidden() {
+    let rows = ListValue::new([1, 2, 3]);
+    let kinds = Movable::new(&Entity::new(Kinds(rows.clone())));
+    let places = [1, 0].map(Value::new);
+    let mut desk = Desk::default();
+    let ids = [0, 1].map(|i| {
+        let room = Room {
+            content: kinds.clone(),
+            place: places[i].clone(),
+        };
+        desk.open(&Entity::new(room), [320., 240.], 1. + i as f32)
+    });
+    desk.frames(false);
+    assert_eq!(desk.text(ids[0]), "odd1 2 odd3");
+    places[0].set(0);
+    places[1].set(2);
+    desk.frames(true);
+    desk.check_screens("moved");
+    assert_eq!(
+        (desk.text(ids[0]), desk.text(ids[1])),
+        (String::new(), "odd1 2 odd3".into())
+    );
+    // A row gets another kind while it is hidden, and while it is shown.
+    places[1].set(0);
+    desk.frames(false);
+    rows.set(0, 4);
+    rows.push(5);
+    assert!(!ids.iter().any(|id| desk.on(*id).needs_frame()));
+    places[0].set(1);
+    desk.frames(false);
+    desk.check_screens("shown again");
+    assert_eq!(desk.text(ids[0]), "4 2 odd3 odd5");
+    rows.set(1, 7);
+    desk.frames(false);
+    desk.check_screens("changed");
+    assert_eq!(desk.text(ids[0]), "4 odd7 odd3 odd5");
+}
+
 /// What the storage of all windows contains.
 fn usage(desk: &mut Desk) -> Vec<(&'static str, usize)> {
     let ids: Vec<_> = desk.windows.ids().collect();
@@ -804,7 +1200,12 @@ fn usage(desk: &mut Desk) -> Vec<(&'static str, usize)> {
 }
 #[test]
 fn random_moves_leave_nothing_behind() {
-    struct Small(Value<u32>, ListValue<Value<u32>>, Value<bool>);
+    struct Small(
+        Value<u32>,
+        ListValue<Value<u32>>,
+        Value<bool>,
+        Value<Option<u32>>,
+    );
     impl View for Small {
         fn build(&self, ui: &mut Ui<'_, Self>) {
             ui.column().show(|ui| {
@@ -818,7 +1219,19 @@ fn random_moves_leave_nothing_behind() {
                     ui.label(&this.0);
                     ui.video(VideoId(2)).height(4.);
                 });
+                ui.dialog(&self.3, |this, _, ui| {
+                    ui.text_input(this.0.map(|v| v.to_string())).width(40.);
+                    ui.popup(&this.2, Place::default(), |this, ui| {
+                        ui.label(&this.0);
+                    });
+                });
                 ui.list(&self.1, 20., |ui| {
+                    ui.variant(
+                        |v| v.get() % 3 == 0,
+                        |ui| {
+                            ui.text(|_, v, out| out.push(&v.get().to_string()));
+                        },
+                    );
                     ui.row().show(|ui| {
                         ui.text(|_, v, out| out.push(&v.get().to_string()));
                     });
@@ -832,8 +1245,13 @@ fn random_moves_leave_nothing_behind() {
         let dock = Rc::new(Dock::default());
         let panels = names.map(|name| {
             let lines = ListValue::new((0..30).map(Value::new));
-            let small = Small(Value::new(1), lines, Value::new(false));
-            let values = (small.0.clone(), small.1.clone(), small.2.clone());
+            let small = Small(Value::new(1), lines, Value::new(false), Value::new(None));
+            let values = (
+                small.0.clone(),
+                small.1.clone(),
+                small.2.clone(),
+                small.3.clone(),
+            );
             dock.add(name, name, &Entity::new(small), name != "f");
             values
         });
@@ -850,7 +1268,8 @@ fn random_moves_leave_nothing_behind() {
         let reset = |desk: &mut Desk| {
             // Each panel is visible once without rows, so its list starts again at the top.
             // It also takes the changes that waited for it.
-            for (number, lines, open) in &panels {
+            for (number, lines, open, dialog) in &panels {
+                dialog.set(None);
                 open.set(false);
                 number.set(1);
                 while !lines.is_empty() {
@@ -868,7 +1287,7 @@ fn random_moves_leave_nothing_behind() {
             }
             // The number of rows that a list prepares depends on the size it had before.
             desk.frames(false);
-            for (_, lines, _) in &panels {
+            for (_, lines, _, _) in &panels {
                 for i in 0..30 {
                     lines.push(Value::new(i));
                 }
@@ -889,9 +1308,9 @@ fn random_moves_leave_nothing_behind() {
             for _ in 0..=r.below(3) {
                 let some = |r: &mut Random| r.below(6) as usize;
                 let (panel, other) = (names[some(r)], names[some(r)]);
-                let (number, lines, open) = &panels[some(r)];
+                let (number, lines, open, dialog) = &panels[some(r)];
                 let id = ids[r.below(2) as usize];
-                match r.below(12) {
+                match r.below(15) {
                     0 => {
                         dock.move_panel(panel, Target::Tab(other, some(r)));
                     }
@@ -919,6 +1338,10 @@ fn random_moves_leave_nothing_behind() {
                             window.pointer_released(PointerButton::Primary);
                         }
                     }
+                    11 | 12 => dialog.update(|d| *d = d.is_none().then_some(1)),
+                    13 => {
+                        desk.on(id).key_pressed(Key::Escape);
+                    }
                     _ => {
                         let mut window = desk.on(id);
                         window.key_pressed(Key::Tab);
@@ -928,6 +1351,7 @@ fn random_moves_leave_nothing_behind() {
             }
             desk.frames(r.below(2) == 0);
             desk.check_screens(&format!("seed {seed}, step {step}"));
+            ids.iter().for_each(|id| check_popups(&mut desk, *id));
         }
         for id in ids {
             desk.on(id).pointer_released(PointerButton::Primary);
