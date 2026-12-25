@@ -10,6 +10,9 @@ use objc2_metal::{MTLDevice, MTLPixelFormat};
 pub(super) struct Glyphs {
     current: Atlas,
     spare: Vec<Atlas>,
+    // Untouched bytes outside this box are zero even in a fresh buffer.
+    used: Option<[usize; 4]>,
+    frames_since_write: usize,
     size: u32,
     format: MTLPixelFormat,
 }
@@ -51,6 +54,8 @@ impl Glyphs {
         Ok(Self {
             current: Atlas::new(device, format, size)?,
             spare: Vec::new(),
+            used: None,
+            frames_since_write: 0,
             size,
             format,
         })
@@ -60,6 +65,13 @@ impl Glyphs {
     }
     pub fn submitted(&mut self, frame: u64) {
         self.current.last_read = frame;
+        if !self.spare.is_empty() {
+            self.frames_since_write += 1;
+            // Let the command buffers own any remaining in-flight references.
+            if self.frames_since_write > super::BUFFERS {
+                self.spare.clear();
+            }
+        }
     }
 
     fn rotate(&mut self, device: &Device, finished: u64) -> Result<(), MetalError> {
@@ -67,7 +79,7 @@ impl Glyphs {
             self.spare.swap_remove(at)
         } else {
             let mut new = Atlas::new(device, self.format, self.size)?;
-            new.dirty = Some([0, 0, new.stride, self.size as usize]);
+            new.dirty = self.used;
             new
         };
         if let Some([left, top, right, bottom]) = next.dirty.take() {
@@ -100,11 +112,16 @@ impl Glyphs {
         let [x, y, width, height] = upload.rect.map(|v| v as usize);
         let row = upload.pixels.len() / height;
         let left = x * (row / width);
-        for atlas in &mut self.spare {
-            atlas.dirty = Some(match atlas.dirty {
+        self.frames_since_write = 0;
+        let include = |bounds: Option<[usize; 4]>| {
+            Some(match bounds {
                 None => [left, y, left + row, y + height],
                 Some([l, t, r, b]) => [l.min(left), t.min(y), r.max(left + row), b.max(y + height)],
-            });
+            })
+        };
+        self.used = include(self.used);
+        for atlas in &mut self.spare {
+            atlas.dirty = include(atlas.dirty);
         }
         let stride = self.current.stride;
         let start = y * stride + left;
@@ -117,5 +134,47 @@ impl Glyphs {
             to[..row].copy_from_slice(from);
         }
         Ok(())
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU"]
+fn sparse_rotation_releases_spares_after_a_burst() {
+    use crate::scene::GlyphTexture;
+    let metal = super::Metal::new().unwrap();
+    for (format, texture, texel) in [
+        (MTLPixelFormat::R8Unorm, GlyphTexture::Mask, 1),
+        (MTLPixelFormat::RGBA8Unorm_sRGB, GlyphTexture::Color, 4),
+    ] {
+        let mut glyphs = Glyphs::new(metal.device(), format, 4096).unwrap();
+        let bytes = |glyphs: &Glyphs| {
+            glyphs.current.buffer.len() + glyphs.spare.iter().map(|a| a.buffer.len()).sum::<usize>()
+        };
+        let single = bytes(&glyphs);
+        let mut upload = GlyphUpload {
+            texture,
+            rect: [16, 32, 16, 16],
+            pixels: vec![1; 256 * texel],
+        };
+        for frame in 1..=3 {
+            glyphs.write(metal.device(), 0, &upload).unwrap();
+            // A second upload before the draw uses the same buffer.
+            glyphs.write(metal.device(), 0, &upload).unwrap();
+            assert_eq!(bytes(&glyphs), frame as usize * single);
+            glyphs.submitted(frame);
+            upload.rect[0] += 16;
+        }
+        let start = 32 * glyphs.current.stride + 16 * texel;
+        assert!(
+            glyphs.current.buffer.bytes()[start..start + 48 * texel]
+                .iter()
+                .all(|v| *v == 1)
+        );
+        let peak = bytes(&glyphs);
+        for frame in 4..=6 {
+            glyphs.submitted(frame);
+        }
+        assert_eq!(bytes(&glyphs), single);
+        println!("{texture:?} peak {peak}, idle {single} bytes");
     }
 }

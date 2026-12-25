@@ -231,4 +231,7 @@ own pipeline has two ways:
 A Metal scene belongs to the backend that first drew it. A different backend needs a fresh scene.
 When an upload reaches a busy glyph atlas, Metal rotates to a free buffer.
 It copies the rectangle covering missed uploads before writing the new glyphs.
-Each texture keeps at most three buffers in its pool. Submitted commands retain any displaced buffers.
+A fresh buffer copies only the bounds of past uploads. Each texture pools up to three buffers
+during a burst and releases spares after three more submissions without uploads.
+Submitted commands retain any displaced buffers. A public frame may sample any texel,
+including empty space that the engine will use later. An atlas reset flag alone cannot protect it.
