@@ -131,6 +131,7 @@ pub(crate) enum Fact {
     Active(bool),
     Expanded(bool),
     Number(f64),
+    Level(u32),
     Invalid(bool),
     Hidden(bool),
 }
@@ -544,6 +545,7 @@ pub(crate) enum RowFact<V, T> {
     Bool(RowGet<V, T, bool>, fn(bool) -> Fact),
     Checked(RowGet<V, T, Checked>),
     Number(RowGet<V, T, f32>),
+    Level(RowGet<V, T, u32>),
 }
 impl<V, T> RowFact<V, T> {
     pub fn run(&self, view: &V, row: &Row<T>, out: &mut Out) -> Fact {
@@ -555,6 +557,7 @@ impl<V, T> RowFact<V, T> {
             Self::Bool(f, make) => make(f(view, row)),
             Self::Checked(f) => Fact::Checked(f(view, row)),
             Self::Number(f) => Fact::Number(f64::from(f(view, row))),
+            Self::Level(f) => Fact::Level(f(view, row)),
         }
     }
 }
@@ -652,6 +655,11 @@ macro_rules! bindings {
             ) -> Self {
                 self.access().range = Some([least, most, step].map(f64::from));
                 self.row_fact(RowFact::Number(Box::new(f)))
+            }
+            /// See [`Self::accessibility_level`].
+            #[track_caller]
+            pub fn bind_accessibility_level(self, f: impl Fn(&V, &Row<T>) -> u32 + 'static) -> Self {
+                self.row_fact(RowFact::Level(Box::new(f)))
             }
         }
     };

@@ -27,6 +27,7 @@ pub(crate) struct Facts {
     pub active: bool,
     pub expanded: Option<bool>,
     pub number: Option<f64>,
+    pub level: Option<u32>,
     pub is_invalid: bool,
     pub is_hidden: bool,
     pub tooltip: Option<String>,
@@ -68,6 +69,7 @@ impl Asker {
                 Fact::Active(active) => all.active = active,
                 Fact::Expanded(is_open) => all.expanded = Some(is_open),
                 Fact::Number(number) => all.number = Some(number),
+                Fact::Level(level) => all.level = Some(level),
                 Fact::Invalid(is_invalid) => all.is_invalid = is_invalid,
                 Fact::Hidden(is_hidden) => all.is_hidden = is_hidden,
             }
