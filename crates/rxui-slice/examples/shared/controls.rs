@@ -1,4 +1,5 @@
 //! Controls and views that test the model. They use only the public interface.
+#![allow(dead_code, reason = "each example uses only some of them")]
 use rxui_slice::{
     Align, DerivedList, ElementRef, Entity, Handler, Key, KeyEvent, ListValue, Place, Row, RowId,
     TextChange, Ui, Value, View, derive, derive_list, scene::Paint,

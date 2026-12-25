@@ -333,15 +333,15 @@ impl Tree {
         }
     }
     /// Where an element is without its own group space: the space, and its place there.
-    fn outer(&self, mut e: u32) -> (u32, [f32; 2]) {
+    fn outer(&self, e: u32) -> (u32, [f32; 2]) {
+        let place = self.geometry[e as usize].place;
+        let (space, at) = self.content_of(self.links[e as usize].parent);
+        (space, [at[0] + place[0], at[1] + place[1]])
+    }
+    /// Where the content of an element starts: the space, and the place there.
+    fn content_of(&self, mut e: u32) -> (u32, [f32; 2]) {
         let mut at = [0.; 2];
-        loop {
-            let place = self.geometry[e as usize].place;
-            at = [at[0] + place[0], at[1] + place[1]];
-            e = self.links[e as usize].parent;
-            if e == NONE {
-                return (0, at);
-            }
+        while e != NONE {
             let [group, content] = self.spaces_of(e);
             if content != NONE {
                 return (content, at);
@@ -349,11 +349,16 @@ impl Tree {
             if group != NONE {
                 return (group, at);
             }
+            let place = self.geometry[e as usize].place;
+            at = [at[0] + place[0], at[1] + place[1]];
+            e = self.links[e as usize].parent;
         }
+        (0, at)
     }
-    /// Where a queued element is. None if a parent is not in the scene, or is written anyway.
-    fn spot(&self, e: u32) -> Option<Spot> {
-        let mut parent = self.links[e as usize].parent;
+    /// Where the content of an element is. None if the element is not in the scene, or is
+    /// written anyway.
+    fn content_spot(&self, e: u32) -> Option<Spot> {
+        let mut parent = e;
         while parent != NONE {
             let head = &self.heads[parent as usize];
             let shown = head.kind == Kind::Group || head.flags & flag::WRITTEN != 0;
@@ -362,11 +367,7 @@ impl Tree {
             }
             parent = self.links[parent as usize].parent;
         }
-        let group = self.spaces_of(e)[0];
-        if group != NONE {
-            return Some(self.start_of(group));
-        }
-        let (space, at) = self.outer(e);
+        let (space, at) = self.content_of(e);
         Some(Spot {
             at,
             ..self.start_of(space)
@@ -619,6 +620,8 @@ impl Tree {
                 )
             });
         }
+        // Often many neighbours moved, and what is around them stays where it is.
+        let mut last = (NONE, None);
         for &e in &queue {
             let flags = self.heads[e as usize].flags;
             if flags & (flag::PAINT | flag::MOVED | flag::FRESH) == 0
@@ -626,7 +629,11 @@ impl Tree {
             {
                 continue;
             }
-            let Some(spot) = self.spot(e) else {
+            let parent = self.links[e as usize].parent;
+            if last.0 != parent || parent == NONE {
+                last = (parent, self.content_spot(parent));
+            }
+            let Some(spot) = last.1.map(|around| self.child_spot(e, around)) else {
                 // What is not in the scene is written when its parent enters.
                 self.heads[e as usize].flags &= !(flag::PAINT | flag::MOVED);
                 continue;
@@ -957,6 +964,13 @@ impl Tree {
                     ..shape
                 });
             }
+        } else if look.changes != 0
+            || look.hover_background != Paint::NONE
+            || look.pressed_background != Paint::NONE
+            || self.is_focusable(e)
+        {
+            // An element that gets its box later would need a new room, which cuts the draw list.
+            self.scene.data.push(Instance::default());
         }
         if head.kind == Kind::Input {
             return self.write_input(text, e, first);

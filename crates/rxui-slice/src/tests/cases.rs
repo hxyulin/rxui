@@ -2,6 +2,7 @@
 use super::{
     Test,
     controls::{Filtered, combobox, stepper},
+    dashboard::{Dashboard, wave},
     keys::{focused, shift},
 };
 use crate::{ElementRef, Key, ListValue, PointerButton, Row, Ui, Value, View, scene::Paint};
@@ -258,4 +259,40 @@ fn a_control_can_have_its_own_value_or_one_of_the_application() {
     more.set(true);
     volume.set(-5);
     assert_eq!(t.text(), "- + -5 - + 0 - + 1 more");
+}
+
+#[test]
+fn a_dashboard_needs_few_draws() {
+    let mut t = Test::of(&crate::Entity::new(Dashboard::new(200)), [1280., 900.]);
+    let (number, line, tab, services) = t.view.peek(|v| {
+        let number = v.cards[2].number.clone();
+        (number, v.line.clone(), v.tab.clone(), v.services.clone())
+    });
+    number.set(99.9);
+    let frame = t.frame();
+    assert_eq!((frame.bindings, frame.parts, frame.laid_out), (1, 0, 0));
+    assert_eq!(frame.draws, 1);
+    let mut most = 0;
+    for i in 0..300 {
+        number.set(10f64.powi(i % 9));
+        line.set(wave(96, i as usize));
+        let row = services.get(i as usize * 7 % 200).unwrap();
+        row.state.set(i as usize % 3);
+        row.load.set(10f64.powi(i % 5));
+        if i % 10 == 0 {
+            tab.set((i / 10) as usize % 4);
+        }
+        if i % 25 == 0 {
+            services.select(Some(Row::id(&row)));
+            t.window.pointer_moved([600., 700. + i as f32 / 4.]);
+            t.window.wheel([0., 100.]);
+        }
+        most = most.max(t.frame().draws);
+    }
+    assert!(most <= 24, "{most} draws");
+    // Only the pointer and the offset differ from a new window.
+    tab.set(1);
+    t.window.pointer_left();
+    t.frame();
+    t.compare_with_new("dashboard");
 }

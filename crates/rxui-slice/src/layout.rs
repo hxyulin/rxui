@@ -237,18 +237,11 @@ impl Tree {
         if scrolls {
             inner[main] = f32::INFINITY;
         }
-        let filling = match exact[cross] {
-            Some(_) => Filling::None,
-            None => self.filling(e, cross, main),
-        };
         let least = (style.min[cross] - padding[cross]).max(0.);
-        // If all children fill a parent that fits its content, their natural size decides.
-        if filling == Filling::All && inner[cross].is_finite() {
-            let natural = self.natural(text, e, cross, inner);
-            inner[cross] = inner[cross].min(natural.max(least));
-        }
-        // If only some do, the others decide, and those that fill are laid out after them.
-        let waits = filling == Filling::Some;
+        // Known when the first child that fills the parent across the direction is found. Those
+        // before it do not depend on it.
+        let mut filling = Filling::None;
+        let mut waits = false;
         let mut waiting = Vec::new();
 
         // Children with a size of their own.
@@ -261,6 +254,18 @@ impl Tree {
             let layout = &self.style(child).layout;
             let margin = sides(&layout.margin);
             let length = layout.size[main];
+            let (min, max) = (layout.min[main], layout.max[main]);
+            let unknown = exact[cross].is_none() && filling == Filling::None;
+            if unknown && self.fills(child, cross, main) {
+                filling = self.filling(e, cross, main);
+                // If only some fill it, the others decide, and those are laid out after them.
+                waits = filling == Filling::Some;
+                // If all do, their natural size decides.
+                if filling == Filling::All && inner[cross].is_finite() {
+                    let natural = self.natural(text, e, cross, inner);
+                    inner[cross] = inner[cross].min(natural.max(least));
+                }
+            }
             count += 1;
             used += margin[main];
             let waits = waits && self.fills(child, cross, main);
@@ -271,8 +276,8 @@ impl Tree {
                         Length::FILL => length.value.max(0.),
                         _ => -1.,
                     },
-                    min: layout.min[main],
-                    max: layout.max[main].max(layout.min[main]),
+                    min,
+                    max: max.max(min),
                     size: 0.,
                     done: false,
                     waits,

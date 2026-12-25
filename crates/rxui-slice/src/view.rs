@@ -524,14 +524,28 @@ impl<U: Surface, K> Element<'_, U, K> {
         width f32, Width;
         /// A fixed height.
         height f32, Height;
-        /// Fill color.
-        background Paint, Background;
         /// Color of the text.
         color Paint, Color;
-        /// Color of the border, which also needs [`Self::border`].
-        border_color Paint, BorderColor;
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
+    }
+    /// Fill color.
+    #[track_caller]
+    pub fn background(self, value: impl Property<Paint>) -> Self {
+        self.box_color(value.prop(), Setting::Background)
+    }
+    /// Color of the border, which also needs [`Self::border`].
+    #[track_caller]
+    pub fn border_color(self, value: impl Property<Paint>) -> Self {
+        self.box_color(value.prop(), Setting::BorderColor)
+    }
+    #[track_caller]
+    fn box_color(mut self, prop: Prop<Paint>, make: fn(Paint) -> Setting) -> Self {
+        if matches!(prop, Prop::Bound(_)) {
+            self.node().style.look.changes = 1;
+        }
+        set(self.ui, prop, make);
+        self
     }
     /// Multiplies the alpha of the element and its content. A change writes only one entry.
     #[track_caller]
@@ -785,7 +799,8 @@ impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
     }
     /// The fill color for each row.
     #[track_caller]
-    pub fn bind_background(self, f: fn(&V, &Row<T>) -> Paint) -> Self {
+    pub fn bind_background(mut self, f: fn(&V, &Row<T>) -> Paint) -> Self {
+        self.node().style.look.changes = 1;
         self.ui
             .bind_row(RowBind::Paint(f, Setting::Background), Site::here());
         self

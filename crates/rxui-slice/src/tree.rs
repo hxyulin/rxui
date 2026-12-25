@@ -166,10 +166,6 @@ pub(crate) struct Scope {
     pub states: Vec<State>,
     pub hooks: Vec<Hook>,
     pub variant: u64,
-    #[cfg_attr(
-        not(debug_assertions),
-        expect(dead_code, reason = "only the check in debug builds reads it")
-    )]
     pub site: Site,
 }
 impl Scope {

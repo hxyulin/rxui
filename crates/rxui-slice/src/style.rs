@@ -125,6 +125,9 @@ pub(crate) struct Look {
     pub focusable: u32,
     /// The stream of a video.
     pub video: u32,
+    /// The fill color or the border follows something, so a box keeps its place while it is
+    /// invisible.
+    pub changes: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -170,6 +173,7 @@ impl Style {
             clip: 0,
             focusable: 0,
             video: 0,
+            changes: 0,
         },
     };
 }
@@ -206,10 +210,12 @@ impl Hash for Key {
 struct WordHasher(u64);
 impl Hasher for WordHasher {
     fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word))
+        // Words of a fixed size are much faster than chunks whose last one can be shorter. A
+        // style has only fields of four bytes.
+        let (words, rest) = bytes.as_chunks::<4>();
+        debug_assert!(rest.is_empty());
+        for word in words {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(u32::from_le_bytes(*word)))
                 .wrapping_mul(0x517c_c1b7_2722_0a95);
         }
     }

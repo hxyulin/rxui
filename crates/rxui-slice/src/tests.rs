@@ -10,6 +10,8 @@ use std::cell::RefCell;
 mod cases;
 #[path = "../examples/shared/controls.rs"]
 mod controls;
+#[path = "../examples/shared/dashboard.rs"]
+mod dashboard;
 mod edits;
 mod input;
 mod keys;

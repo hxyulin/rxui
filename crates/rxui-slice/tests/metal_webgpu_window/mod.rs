@@ -1,6 +1,11 @@
 //! From values to pixels: a window that changes has to look like a new one, on each backend.
-use super::{ARABIC, COLOR, FAMILY, SOURCE_SANS, Screen, assert_close, save, screens};
-use rxui_slice::{Entity, ListValue, Ui, Value, View, Window, engine::Engine, scene::Paint};
+use super::{ARABIC, COLOR, FAMILY, Plain, SOURCE_SANS, Screen, assert_close, save};
+use rxui_slice::{
+    Align, Entity, Key, ListValue, Place, Ui, Value, View, Window,
+    engine::Engine,
+    scene::{Paint, VideoId},
+};
+use std::time::Duration;
 
 const SIZE: [f32; 2] = [360., 300.];
 const COLORS: [[f32; 4]; 3] = [
@@ -15,6 +20,8 @@ struct Panel {
     fade: Value<f32>,
     width: Value<f32>,
     rows: ListValue<Value<String>>,
+    typed: Value<String>,
+    popup: Value<bool>,
 }
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
@@ -41,6 +48,43 @@ impl View for Panel {
                 .height(7.3)
                 .radius(3.)
                 .background(accent);
+            ui.row().gap(6.).show(|ui| {
+                ui.text_input(&self.typed)
+                    .width(90.)
+                    .placeholder("type")
+                    .border(1.)
+                    .border_color(accent)
+                    .color(text);
+                // The label is above the video.
+                ui.stack()
+                    .width(70.)
+                    .height(32.)
+                    .background(surface)
+                    .show(|ui| {
+                        ui.video(VideoId(1));
+                        ui.label("live").color(text);
+                    });
+                ui.stack().show(|ui| {
+                    ui.label("anchor").color(text);
+                    let place = Place {
+                        gap: 3.,
+                        align: Align::Center,
+                        ..Place::default()
+                    };
+                    ui.popup(&self.popup, place, move |this, ui| {
+                        ui.column()
+                            .padding(5.)
+                            .radius(4.)
+                            .background(surface)
+                            .shadow(4., Paint::rgba(0, 0, 0, 160))
+                            .show(|ui| {
+                                ui.label(&this.title).color(text);
+                                ui.block().fill_width().height(1.).background(accent);
+                                ui.label("in a popup").color(text);
+                            });
+                    });
+                });
+            });
             ui.scroll().height(150.).width(300.).show(|ui| {
                 ui.each(&self.rows, |ui| {
                     ui.row()
@@ -84,6 +128,13 @@ fn below(state: &mut u32, n: u32) -> u32 {
 }
 
 type Screens = Vec<(&'static str, Box<dyn Screen>)>;
+fn screens(size: [u32; 2]) -> Screens {
+    let mut screens = super::screens(size);
+    for (_, screen) in &mut screens {
+        screen.video(VideoId(1), &Plain::new([64, 32], [120, 90, 160]).nv12());
+    }
+    screens
+}
 fn show(window: &mut Window, engine: &mut Engine, screens: &mut Screens) {
     window.frame(engine);
     let frame = window.scene();
@@ -114,10 +165,26 @@ fn a_changed_window_has_the_pixels_of_a_new_one() {
             fade: Value::new(0.6),
             width: Value::new(40.),
             rows: ListValue::new((0..30).map(|_| row(r))),
+            typed: Value::default(),
+            popup: Value::new(false),
         });
         let (mut old, mut text, mut old_screens) =
             (window(&view, scale), engine(), screens(physical));
         for step in 0..60 {
+            match below(r, 8) {
+                0 => view.read(|v| v.popup.update(|open| *open = !*open)),
+                1 => {
+                    old.text_committed(names[below(r, 6) as usize]);
+                }
+                2 => {
+                    old.composition_changed("ab", 1);
+                }
+                3 => old.set_time(Duration::from_millis(step * 170)),
+                n => {
+                    let keys = [Key::Tab, Key::Left, Key::Backspace, Key::Home];
+                    old.key_pressed(keys[n as usize - 4]);
+                }
+            }
             for _ in 0..=below(r, 3) {
                 view.read(|v| {
                     let count = v.rows.len() as u32;
