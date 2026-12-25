@@ -9,11 +9,12 @@ use crate::{
     lines::{
         Lines, Place, Position, Shape as Shaped, paragraph_end, paragraph_start, paragraphs_away,
     },
+    paint::color_selected,
     refs::in_window,
-    scene::{Instance, Kind as Shape, Paint},
+    scene::{Instance, Kind as Shape},
     style::{Align, LayoutStyle, Length},
     text::TextEngine,
-    timer,
+    theme, timer,
     tree::{Tree, flag},
     window::Window,
     words::Words,
@@ -21,8 +22,6 @@ use crate::{
 use std::{borrow::Cow, ops::Range, rc::Rc, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(crate) const SELECTION: Paint = Paint::rgba(64, 110, 190, 160);
-const PLACEHOLDER: Paint = Paint::rgba(150, 150, 158, 255);
 /// The caret is visible and hidden for this long.
 const BLINK: Duration = Duration::from_millis(530);
 /// Presses that follow each other within this time select a word, and then everything.
@@ -520,14 +519,16 @@ impl Tree {
         let mut bars = Vec::new();
         let selection = input.selection();
         let written = &input.written;
+        let mut selected = Vec::new();
         if input.has_focus && !selection.is_empty() && input.composition.is_none() {
             let selection =
                 input.to_shown(own, selection.start)..input.to_shown(own, selection.end);
             let line_break = layout.font_size / 4.;
             (input.lines).bars(&selection, written.clone(), line_break, &mut bars);
             for (line, from, to) in bars.drain(..) {
-                all.push(bar(from, to, top(line), layout.line(), SELECTION));
+                selected.push(bar(from, to, top(line), layout.line(), theme::SELECTION));
             }
+            all.extend_from_slice(&selected);
         }
         let shape = input.shape(&layout, room);
         let mut glyphs = Vec::new();
@@ -547,7 +548,7 @@ impl Tree {
             let from = all.len();
             let placeholder = &*input.spec.placeholder;
             if !placeholder.is_empty() {
-                let size = write(placeholder, 0., PLACEHOLDER, &mut all);
+                let size = write(placeholder, 0., theme::TEXT_MUTED, &mut all);
                 if input.spec.area.is_none() {
                     // The space starts at the caret, which is where the text would be.
                     let by = size[0].min(room.max(0.)) * Align::share(layout.align);
@@ -573,12 +574,13 @@ impl Tree {
                 let glyphs = all.split_off(from).into_iter();
                 all.extend(glyphs.filter(|g| g.rect[1] < high && g.rect[1] + g.rect[3] > low));
             }
+            color_selected(&mut all[from..], &selected);
         }
         if !composed.is_empty() {
             input.lines.bars(&composed, written.clone(), 0., &mut bars);
             for (line, from, to) in bars.drain(..) {
                 let y = top(line) + layout.line() - 2.;
-                all.push(bar(from, to, y, 1., style.look.color));
+                all.push(bar(from, to, y, 1., theme::PREEDIT));
             }
         }
         let caret = Position {
@@ -587,7 +589,7 @@ impl Tree {
         };
         let place = input.lines.place(caret).unwrap_or_default();
         let (x, y) = (place.x, top(place.line) + 1.);
-        let caret_box = bar(x, x + 1.5, y, layout.line() - 2., style.look.color);
+        let caret_box = bar(x, x + 1.5, y, layout.line() - 2., theme::CARET);
         self.scene.data.extend(all);
         self.shaped += 1;
         let slot = self.scene.data.len() - first;

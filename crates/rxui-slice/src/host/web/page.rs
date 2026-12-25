@@ -12,13 +12,13 @@ use super::{
     unseen::Unseen,
 };
 use crate::{
-    Cursor, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, Rendering, View,
-    Window as Content, app,
+    Cursor, Density, Entity, Key, KeyEvent, Modifiers, MotionEvent, RawKeyEvent, Rendering,
+    ThemeMode, Themes, View, Window as Content, app,
     clipboard::set_clipboard,
     close,
     engine::Engine,
     focus::{has_mac_keys, set_mac_keys},
-    timer,
+    theme, timer,
     value::set_waker,
 };
 use std::{
@@ -125,7 +125,7 @@ pub struct WebCanvas {
     fonts: Vec<Vec<u8>>,
     family: Option<String>,
     rendering: Rendering,
-    background: [f32; 4],
+    background: Option<[f32; 4]>,
     colors: Vec<[f32; 4]>,
     is_above: bool,
 }
@@ -137,7 +137,7 @@ impl WebCanvas {
             fonts: Vec::new(),
             family: None,
             rendering: Rendering::Auto,
-            background: [0., 0., 0., 1.],
+            background: None,
             colors: Vec::new(),
             is_above: false,
         }
@@ -157,12 +157,29 @@ impl WebCanvas {
         self.rendering = rendering;
         self
     }
-    /// Sets the straight sRGB color behind everything.
-    pub fn background(mut self, color: [f32; 4]) -> Self {
-        self.background = color;
+    /// The themes of all canvases, instead of those of RXUI.
+    pub fn themes(self, themes: Themes) -> Self {
+        theme::set_themes(themes);
         self
     }
-    /// Sets the colors of the theme as straight sRGB.
+    /// Chooses among the themes. By default, they follow the browser. See
+    /// [`Cx::set_theme_mode`](crate::Cx::set_theme_mode) for a change later.
+    pub fn theme_mode(self, mode: ThemeMode) -> Self {
+        theme::set_theme_mode(mode);
+        self
+    }
+    /// How much room text and controls take. See [`Cx::set_density`](crate::Cx::set_density) for a
+    /// change later.
+    pub fn density(self, density: Density) -> Self {
+        theme::set_density(density);
+        self
+    }
+    /// Sets the straight sRGB color behind everything. By default, it is that of the theme.
+    pub fn background(mut self, color: [f32; 4]) -> Self {
+        self.background = Some(color);
+        self
+    }
+    /// Replaces the first colors of the theme, as straight sRGB.
     pub fn colors(mut self, colors: impl Into<Vec<[f32; 4]>>) -> Self {
         self.colors = colors.into();
         self
@@ -203,11 +220,12 @@ impl WebCanvas {
         }
         let wants_gpu = self.rendering == Rendering::Gpu && !self.is_above;
         let (renderer, output) = output(&element, engine, wants_gpu, self.is_above).await?;
+        // Before the first window, which asks for the theme.
+        settings::prepare();
         let mut content = Content::new(&root(), [0.; 2], 1.);
         content.set_colors(self.background, &self.colors);
         content.set_tab_leaves(true);
         set_clipboard(PageClipboard);
-        settings::prepare();
         let native = PageWindow {
             document,
             element: element.clone(),

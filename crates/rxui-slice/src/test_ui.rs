@@ -2,8 +2,8 @@
 #[cfg(debug_assertions)]
 use crate::record::WARNINGS;
 use crate::{
-    Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, PointerLock,
-    RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowId, Windows,
+    Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, Icon, KeyEvent, PointerButton,
+    PointerLock, RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowId, Windows,
     app::{self, Life, Opening, Stage},
     clipboard,
     edit::Press,
@@ -15,7 +15,7 @@ use crate::{
     native::Wish,
     scene::{GlyphUpload, Kind as Shape, Paint},
     settings::{self, SystemState},
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    text::{Fit, Glyph, RichText, TextEngine, TextPart, TextStyle},
     timer,
     tree::{Kind, NONE},
 };
@@ -112,6 +112,59 @@ impl TextEngine for FixedText {
         out: &mut Vec<Glyph>,
     ) -> [f32; 2] {
         Self::lay_out(text, style, Fit::Wrap(width), share, out)
+    }
+    fn rich_glyphs(
+        &mut self,
+        text: &RichText<'_>,
+        _: f32,
+        out: &mut Vec<Glyph>,
+        parts: &mut Vec<TextPart>,
+    ) -> [f32; 2] {
+        let RichText { style, fit, .. } = text;
+        let first = out.len();
+        // Each character has a glyph this way.
+        let solid: String = text.text.chars().map(|_| 'x').collect();
+        let mut places = Vec::new();
+        let share = text.share.unwrap_or(0.);
+        let size = Self::lay_out(&solid, style, *fit, share, &mut places);
+        for ((at, c), place) in text.text.char_indices().zip(places) {
+            let span = text.spans.iter().take_while(|s| s.end() <= at).count();
+            let [x, y, width, height] = place.rect;
+            if c != ' ' {
+                let texels = [c as u32 as f32, 0., 1., 1.];
+                out.push(Glyph { texels, ..place });
+            }
+            let glyphs = out.len() - first;
+            match parts.last_mut() {
+                Some(last) if last.span == span && last.rect[1] == y => {
+                    last.rect[2] = x + width - last.rect[0];
+                    last.glyphs = glyphs;
+                }
+                _ => parts.push(TextPart {
+                    span,
+                    rect: [x, y, width, height],
+                    baseline: y + style.size,
+                    glyphs,
+                }),
+            }
+        }
+        size
+    }
+    fn icon(&mut self, icon: Icon, size: f32, _: f32) -> Option<Glyph> {
+        Some(Glyph {
+            rect: [0., 0., size, size],
+            // The tests of this crate see a character of the private area.
+            texels: [(0xe000 + Icon::code(Some(icon))) as f32, 0., 1., 1.],
+            kind: Shape::Glyph,
+        })
+    }
+    fn shadow(&mut self, glyph: &Glyph, blur: f32, spread: f32) -> Option<Glyph> {
+        let more = blur * 1.5 + spread;
+        let [x, y, width, height] = glyph.rect;
+        Some(Glyph {
+            rect: [x - more, y - more, width + more * 2., height + more * 2.],
+            ..*glyph
+        })
     }
     fn texture_size(&self) -> u32 {
         1
@@ -584,7 +637,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let id = self.current;
         let engine = &mut self.engine;
         let window = self.windows.get(id).expect("the window is open");
-        let size = window.size.get();
+        let size = window.around.size.get();
         window.resize(size, scale);
         let physical = window.physical_size();
         let pixels = embed::picture(window, engine);
@@ -919,6 +972,9 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         };
         let mut all = self.visible();
         all.retain(|e| {
+            if !self.shown().is_shown(*e) {
+                return false;
+            }
             let role = self.shown().role(*e);
             let is_named_kind = matches!(
                 role,
@@ -946,6 +1002,25 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.window().press = Press::default();
         self.press_and_release();
         self.settle();
+    }
+    /// Clicks on a link of a text. The number is the one that [`Out::link`](crate::Out::link) got.
+    ///
+    /// # Panics
+    /// As [`Self::click`], and if the text does not show the link.
+    #[track_caller]
+    pub fn click_link(&mut self, what: impl Into<Find>, link: u32) {
+        let what = what.into();
+        let e = self.one(&what);
+        let places = self.shown().tree.link_places.get(&e);
+        let place = places.and_then(|p| p.iter().find(|p| p.0 == link));
+        let Some(&(_, [x, y, width, height])) = place else {
+            panic!("{what:?} shows no link {link}");
+        };
+        let (at, scale) = self.shown().tree.window_place(e);
+        self.click_at([
+            at[0] + (x + width / 2.) * scale,
+            at[1] + (y + height / 2.) * scale,
+        ]);
     }
     /// Clicks twice in the middle of the visible part of an element, within a tenth of a second.
     ///

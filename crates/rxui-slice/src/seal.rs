@@ -43,7 +43,7 @@
 //! assert_eq!(shown(&value), 1.);
 //! ```
 use crate::{
-    DerivedList, ListValue, MultiSelection, RowUi, Rows, Selection, Ui,
+    DerivedList, Gradient, Icon, ListValue, MultiSelection, RowUi, Rows, Selection, Size, Ui,
     scene::Paint,
     value::{Derived, Value},
 };
@@ -67,6 +67,10 @@ impl Sealed for f32 {}
 impl Sealed for [f32; 2] {}
 impl Sealed for Paint {}
 impl Sealed for bool {}
+impl Sealed for Size {}
+impl Sealed for Gradient {}
+impl Sealed for Icon {}
+impl Sealed for Option<Icon> {}
 
 /// An argument that only this crate has. A method with it is not for applications.
 #[derive(Clone, Copy, Debug)]

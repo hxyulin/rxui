@@ -3,8 +3,9 @@
 //! cosmic-text shapes words but does not let others keep them. So the cache holds whole
 //! paragraphs, and a changed paragraph is shaped again.
 use super::{
-    Caret, CaretLine, TextStyle, attrs, cosmic,
+    Caret, CaretLine, Request, TextStyle, attrs, cosmic,
     images::{Face, Images, Pen},
+    request,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::{hash::BuildHasher, ops::Range};
@@ -15,8 +16,7 @@ const MAX_LINES: usize = 4096;
 
 struct Entry {
     text: Box<str>,
-    weight: u16,
-    tabular: bool,
+    request: Request,
     line: cosmic::ShapeLine,
     used: u64,
 }
@@ -68,15 +68,16 @@ impl ShapedLines {
     fn line(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
     ) -> u64 {
         self.clock += 1;
-        let key = FxBuildHasher.hash_one((text, style.weight, style.tabular));
+        let request = request(style);
+        let key = FxBuildHasher.hash_one((text, request));
         if let Some(entry) = self.entries.get_mut(&key)
             && *entry.text == *text
-            && (entry.weight, entry.tabular) == (style.weight, style.tabular)
+            && entry.request == request
         {
             entry.used = self.clock;
             return key;
@@ -92,8 +93,7 @@ impl ShapedLines {
             key,
             Entry {
                 text: text.into(),
-                weight: style.weight,
-                tabular: style.tabular,
+                request,
                 line,
                 used: self.clock,
             },
@@ -104,7 +104,7 @@ impl ShapedLines {
     pub fn width(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
     ) -> f32 {
@@ -118,7 +118,7 @@ impl ShapedLines {
     pub fn carets(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
         width: Option<f32>,
@@ -127,26 +127,13 @@ impl ShapedLines {
         let key = self.line(fonts, family, text, style);
         let line = &self.entries[&key].line;
         lay_out(line, &mut self.scratch, &mut self.laid, text, style, width);
-        // The spaces where a line breaks belong to it, but have no glyphs.
-        let first = |line: &cosmic::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
-        let mut start = 0;
-        for (n, line) in self.laid.iter().enumerate() {
-            let next = self.laid[n + 1..].iter().find_map(first);
-            let end = next.unwrap_or(text.len()).max(start);
-            let mut carets = Vec::new();
-            line_carets(line, &text[start..end], start, &mut carets);
-            out.push(CaretLine {
-                range: start..end,
-                carets,
-            });
-            start = end;
-        }
+        push_carets(&self.laid, text, out);
     }
     #[expect(clippy::too_many_arguments, reason = "parts of one engine")]
     pub fn lay_out(
         &mut self,
         fonts: &mut cosmic::FontSystem,
-        family: Option<&str>,
+        family: cosmic::Family<'_>,
         text: &str,
         style: &TextStyle,
         width: Option<f32>,
@@ -176,14 +163,7 @@ impl ShapedLines {
                         None => 0.,
                     };
                     for glyph in &line.glyphs {
-                        let face = Face {
-                            font: glyph.font_id,
-                            weight: glyph.font_weight.0,
-                            italic: glyph
-                                .cache_key_flags
-                                .contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
-                            size: (glyph.font_size * pen.scale).to_bits(),
-                        };
+                        let face = Face::of(glyph, pen.scale);
                         let position = [
                             start + glyph.x + glyph.font_size * glyph.x_offset,
                             baseline + glyph.y - glyph.font_size * glyph.y_offset,
@@ -195,6 +175,23 @@ impl ShapedLines {
             }
         }
         size
+    }
+}
+/// Appends the lines of a paragraph without the carets at their ends.
+pub(super) fn push_carets(laid: &[cosmic::LayoutLine], text: &str, out: &mut Vec<CaretLine>) {
+    // The spaces where a line breaks belong to it, but have no glyphs.
+    let first = |line: &cosmic::LayoutLine| line.glyphs.iter().map(|g| g.start).min();
+    let mut start = 0;
+    for (n, line) in laid.iter().enumerate() {
+        let next = laid[n + 1..].iter().find_map(first);
+        let end = next.unwrap_or(text.len()).max(start);
+        let mut carets = Vec::new();
+        line_carets(line, &text[start..end], start, &mut carets);
+        out.push(CaretLine {
+            range: start..end,
+            carets,
+        });
+        start = end;
     }
 }
 /// Appends the places of the characters in one line, whose first byte is `first`.
@@ -249,14 +246,14 @@ fn line_carets(line: &cosmic::LayoutLine, text: &str, first: usize, out: &mut Ve
 }
 fn shape(
     fonts: &mut cosmic::FontSystem,
-    family: Option<&str>,
+    family: cosmic::Family<'_>,
     text: &str,
     style: &TextStyle,
 ) -> cosmic::ShapeLine {
     let attrs = cosmic::AttrsList::new(&attrs(family, style));
     cosmic::ShapeLine::new(fonts, text, &attrs, cosmic::Shaping::Advanced, 8)
 }
-fn lay_out(
+pub(super) fn lay_out(
     line: &cosmic::ShapeLine,
     scratch: &mut cosmic::ShapeBuffer,
     laid: &mut Vec<cosmic::LayoutLine>,

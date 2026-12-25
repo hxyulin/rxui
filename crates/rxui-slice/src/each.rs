@@ -5,6 +5,7 @@ use crate::{
     entity::{Cx, Entity},
     follow::Follower,
     heights::{Height, Heights},
+    icon::Icon,
     input::EventState,
     key::KeyId,
     list::{Row, RowId, Step},
@@ -12,6 +13,7 @@ use crate::{
     rows::{Pull, Shown, outward},
     scene::Paint,
     selection::{Choice, Seen},
+    style::Size,
     view::Ui,
     words::{Out, Words},
 };
@@ -81,6 +83,8 @@ pub(crate) enum RowBind<V, T> {
     Text(RowText<V, T>),
     Number(RowGet<V, T, f32>, fn(f32) -> Setting),
     Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
+    Size(RowGet<V, T, Size>, fn(Size) -> Setting),
+    Icon(RowGet<V, T, Option<Icon>>, fn(Option<Icon>) -> Setting),
     Bool(RowGet<V, T, bool>, fn(bool) -> Setting),
     Pair(RowGet<V, T, [f32; 2]>, fn([f32; 2]) -> Setting),
     Shared(Run),
@@ -174,7 +178,8 @@ impl<V: 'static, T: 'static> TypedRows<V, T> {
     /// The height of a new row, and its slot if the list has to find it again.
     fn height_of(&self, row: &Row<T>) -> (f32, Option<u32>) {
         match &self.height {
-            Height::One(height) => (*height, None),
+            // The style of the list has it.
+            Height::One(height) => (height.0, None),
             Height::By(f) => {
                 let height = f(row);
                 assert!(
@@ -371,6 +376,8 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             }
             RowBind::Number(f, make) => make(f(view, row)),
             RowBind::Paint(f, make) => make(f(view, row)),
+            RowBind::Size(f, make) => make(f(view, row)),
+            RowBind::Icon(f, make) => make(f(view, row)),
             RowBind::Bool(f, make) => make(f(view, row)),
             RowBind::Pair(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),

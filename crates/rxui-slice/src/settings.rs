@@ -104,6 +104,10 @@ pub fn set_system(state: SystemState) {
     let value = store(true, |store| store.state.clone());
     value.set(state);
 }
+/// All settings as one value, after the system had time to answer.
+pub(crate) fn value() -> Value<SystemState> {
+    store(true, |store| store.state.clone())
+}
 /// Whether movements should end at once. A movement does not wait for the system to answer. It ends
 /// when the answer comes.
 pub(crate) fn reduces_motion() -> bool {

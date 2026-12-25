@@ -14,9 +14,10 @@ use crate::{
     popup::{Blocked, Popup, PopupSpec},
     record::{Fill, Hook, Listener, References, Run, Site, State, Variant},
     refs::ElementRef,
-    scene::Paint,
+    rich::Span,
     scroll::Area,
     style::{Align, Justify, Length, Style, Styles},
+    theme::{self, Theme},
     words::Words,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -62,19 +63,21 @@ impl Kind {
         let mut style = Style::DEFAULT;
         let fill = [Length::new(Length::FILL, 1.); 2];
         match self {
-            Self::Button => {
-                style.layout.padding = [12., 4., 12., 4.];
-                style.look.radius = 6.;
-                style.look.background = Paint::rgba(62, 62, 68, 255);
-                style.look.hover_background = Paint::rgba(76, 76, 84, 255);
-                style.look.pressed_background = Paint::rgba(48, 48, 54, 255);
-            }
-            Self::Input => {
-                style.layout.padding = [6., 4., 6., 4.];
-                style.look.radius = 4.;
-                style.look.border = 1.;
-                style.look.border_color = Paint::rgba(90, 90, 98, 255);
-                style.look.background = Paint::rgba(28, 28, 32, 255);
+            Self::Button | Self::Input => {
+                let (padding, look) = match self {
+                    Self::Button => (theme::CONTROL_PADDING.0, [theme::CONTROL, theme::BORDER]),
+                    _ => (theme::INPUT_PADDING.0, [theme::INPUT, theme::INPUT_BORDER]),
+                };
+                style.layout.padding = [padding, 0., padding, 0.];
+                style.layout.size[1].value = theme::CONTROL_HEIGHT.0;
+                style.look.radii = [theme::RADIUS.0; 4];
+                style.look.borders = [1.; 4];
+                [style.look.background, style.look.border_color] = look;
+                if self == Self::Button {
+                    style.layout.weight = 500;
+                    style.look.hover_background = theme::CONTROL_HOVER;
+                    style.look.pressed_background = theme::CONTROL_PRESSED;
+                }
             }
             // A spacer only takes room along its row or column.
             Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List | Self::Canvas => {
@@ -324,6 +327,10 @@ pub(crate) struct Tree {
     pub extras: Vec<Extra>,
     pub free_extras: Vec<u32>,
     pub styles: Styles,
+    /// The theme of this window.
+    pub theme: Theme,
+    /// The versions of the sizes and of the fonts of the layout.
+    pub versions: [u32; 2],
     /// Elements to lay out, by depth.
     pub layout_queue: Vec<Vec<u32>>,
     /// Something was added to that queue, or to `overscrolled`, since the last layout.
@@ -337,6 +344,10 @@ pub(crate) struct Tree {
     pub probing: [bool; 2],
     /// Only for elements that stretch in a parent that fits its content.
     pub fitted: FxHashMap<u32, Fitted>,
+    /// Where the links of texts were drawn, from the top left of the element.
+    pub link_places: FxHashMap<u32, Vec<(u32, [f32; 4])>>,
+    /// The link that has the focus in the element that has it. Each window has its own.
+    pub focused_link: Option<u32>,
     /// Elements whose size decides their content and has changed.
     pub resized: Vec<u32>,
     /// Scroll areas whose offset was too large within one of the limits of a layout.
@@ -411,6 +422,8 @@ impl Tree {
             extras: Vec::new(),
             free_extras: Vec::new(),
             styles: Styles::default(),
+            theme: Theme::default(),
+            versions: [0; 2],
             layout_queue: Vec::new(),
             layout_waits: false,
             differing: 0,
@@ -418,6 +431,8 @@ impl Tree {
             is_checking: false,
             probing: [false; 2],
             fitted: FxHashMap::default(),
+            link_places: FxHashMap::default(),
+            focused_link: None,
             resized: Vec::new(),
             overscrolled: Vec::new(),
             changed_areas: Vec::new(),
@@ -635,6 +650,9 @@ impl Tree {
         if head.flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
             self.fitted.remove(&e);
         }
+        if !self.link_places.is_empty() {
+            self.link_places.remove(&e);
+        }
         self.access.forget(e);
         if !self.motions.is_empty() {
             self.motions.remove(&e);
@@ -775,8 +793,13 @@ impl Tree {
         }
     }
 
+    /// The style of an element with the sizes of the theme.
     pub fn style(&self, e: u32) -> &Style {
         self.styles.get(self.heads[e as usize].style)
+    }
+    /// The style to start from for [`Self::set_style`], which has the names of sizes.
+    pub fn named_style(&self, e: u32) -> &Style {
+        self.styles.named(self.heads[e as usize].style)
     }
     pub fn has(&self, e: u32, flags: u16) -> bool {
         self.heads[e as usize].flags & flags != 0
@@ -898,15 +921,34 @@ impl Tree {
         }
     }
 
+    pub fn set_rich(&mut self, e: u32, text: &str, spans: &[Span]) {
+        if spans.is_empty() {
+            self.set_text(e, text);
+        } else {
+            self.set_spans(e, text, spans);
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn set_spans(&mut self, e: u32, text: &str, spans: &[Span]) {
+        let old = &self.texts[e as usize];
+        if old.as_bytes() != text.as_bytes() || old.spans() != spans {
+            self.replace_text(e, text, Words::with_spans(text, spans));
+        }
+    }
+    /// Sets a text without spans.
     pub fn set_text(&mut self, e: u32, text: &str) {
         let old = &self.texts[e as usize];
-        if old.as_bytes() == text.as_bytes() {
-            return;
+        if old.as_bytes() != text.as_bytes() || old.is_rich() {
+            self.replace_text(e, text, Words::new(text));
         }
+    }
+    #[inline(always)]
+    fn replace_text(&mut self, e: u32, text: &str, words: Words) {
         if self.heads[e as usize].kind == Kind::Input {
             self.move_carets(e, text);
         }
-        self.texts[e as usize] = Words::new(text);
+        self.texts[e as usize] = words;
         self.note(e);
         self.mark_paint(e);
         if self.has(e, flag::STEADY) {
@@ -922,6 +964,7 @@ impl Tree {
     /// Gives an element another style, and marks what depends on the difference.
     pub fn set_style(&mut self, e: u32, style: &Style) {
         let new = self.styles.add(style);
+        let style = &{ *self.styles.get(new) };
         let old = std::mem::replace(&mut self.heads[e as usize].style, new);
         if new == old {
             self.styles.release(new);

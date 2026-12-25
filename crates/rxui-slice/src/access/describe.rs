@@ -51,6 +51,7 @@ fn native(role: Role) -> Native {
         Role::Form => Native::Form,
         Role::Heading => HEADING,
         Role::Label => Native::Label,
+        Role::Link => Native::Link,
         Role::Image => Native::Image,
         Role::Video => Native::Video,
         Role::Canvas => Native::Canvas,
@@ -320,9 +321,13 @@ impl Window {
             node.add_action(Action::SetValue);
         }
         let layout = &self.tree.style(e).layout;
-        let scroll = match input.spec.area {
-            Some(_) => [0., input.scroll],
-            None => [input.scroll, 0.],
+        let (scroll, top) = match input.spec.area {
+            Some(_) => ([0., input.scroll], layout.padding[1]),
+            // One line is in the middle.
+            None => {
+                let height = self.tree.geometry[e as usize].size[1];
+                ([input.scroll, 0.], (height - layout.line()) / 2.)
+            }
         };
         let mut runs = Vec::new();
         let mut ends = [None; 2];
@@ -345,7 +350,7 @@ impl Window {
             let (line, count) = lines.place_of(first).unwrap_or((index, 1));
             let at = [
                 layout.padding[0] - scroll[0],
-                layout.padding[1] - scroll[1] + line as f32 * layout.line(),
+                top - scroll[1] + line as f32 * layout.line(),
             ];
             let height = count as f32 * layout.line();
             // The place of a line break is the end of the line.

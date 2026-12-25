@@ -256,28 +256,89 @@ impl Painter {
                 let Some(shape) = Shape::new(instance, place) else {
                     return;
                 };
-                if let Some(plain) = shape.plain() {
-                    // The corners that are weaker than the rest get their color afterwards.
-                    let weak = shape.weak_corners().filter(|[x, y]| area.has(*x, *y));
-                    let weak: Vec<_> = weak
-                        .map(|[x, y]| (x, y, canvas.row(y, x, x + 1)[0]))
-                        .collect();
-                    even(light, &fill, fill.alpha, plain.and(area), canvas);
-                    for (x, y, under) in weak {
-                        let share = part(fill.alpha, ONE / 4 * 3);
-                        canvas.row(y, x, x + 1)[0] = light.mix(under, &fill.light, share);
-                    }
-                } else if let Some(corners) = shape.corners() {
-                    let border = ink(instance.border_color);
-                    self.cornered(light, &corners, [&fill, &border], area, canvas);
-                } else if shape.is_shadow {
-                    self.shadow(light, &shape, &fill, area, canvas);
-                } else {
-                    let border = ink(instance.border_color);
-                    self.rounded(light, &shape, [&fill, &border], area, canvas);
+                let border = match shape.border > 0. && !shape.is_shadow {
+                    true => ink(instance.border_color),
+                    false => fill,
+                };
+                self.shape(light, &shape, [&fill, &border], area, canvas);
+            }
+            Kind::Gradient => {
+                if let Some(shape) = Shape::new(instance, place) {
+                    let inks = [fill, ink(instance.border_color)];
+                    let axis = usize::from(instance.border <= 0.);
+                    self.gradient(light, &shape, inks, axis, area, canvas);
                 }
             }
         }
+    }
+    fn shape(
+        &mut self,
+        light: &Light,
+        shape: &Shape,
+        [fill, border]: [&Ink; 2],
+        area: Area,
+        canvas: &mut Canvas<'_>,
+    ) {
+        if let Some(plain) = shape.plain() {
+            // The corners that are weaker than the rest get their color afterwards.
+            let weak = shape.weak_corners().filter(|[x, y]| area.has(*x, *y));
+            let weak: Vec<_> = weak
+                .map(|[x, y]| (x, y, canvas.row(y, x, x + 1)[0]))
+                .collect();
+            even(light, fill, fill.alpha, plain.and(area), canvas);
+            for (x, y, under) in weak {
+                let share = part(fill.alpha, ONE / 4 * 3);
+                canvas.row(y, x, x + 1)[0] = light.mix(under, &fill.light, share);
+            }
+        } else if let Some(corners) = shape.corners() {
+            self.cornered(light, &corners, [fill, border], area, canvas);
+        } else if shape.is_shadow {
+            self.shadow(light, shape, fill, area, canvas);
+        } else {
+            self.rounded(light, shape, [fill, border], area, canvas);
+        }
+    }
+    /// Draws each row or column of a box with its own color. `axis` is 1 for a gradient that goes
+    /// down.
+    fn gradient(
+        &mut self,
+        light: &Light,
+        shape: &Shape,
+        inks: [Ink; 2],
+        axis: usize,
+        area: Area,
+        canvas: &mut Canvas<'_>,
+    ) {
+        let area = area.and(shape.area());
+        if area.is_empty() {
+            return;
+        }
+        let lines = |painter: &mut Self, area: Area, canvas: &mut Canvas<'_>| {
+            for line in area.0[axis]..area.0[axis + 2] {
+                let ink = between(inks, shape.part(axis, line));
+                let mut own = area;
+                (own.0[axis], own.0[axis + 2]) = (line, line + 1);
+                painter.shape(light, shape, [&ink; 2], own, canvas);
+            }
+        };
+        // Rows that hide what is below them are the same if the colors change to the right.
+        let is_same = axis == 0 && inks.iter().all(|ink| ink.alpha == ONE);
+        let same = shape.flat().and(area);
+        if !is_same || same.is_empty() || same.0[3] - same.0[1] < 2 {
+            return lines(self, area, canvas);
+        }
+        let Area([left, top, right, bottom]) = same;
+        for other in area.without(same) {
+            lines(self, other, canvas);
+        }
+        lines(self, Area([left, top, right, top + 1]), canvas);
+        let mut row = std::mem::take(&mut self.shares);
+        row.clear();
+        row.extend_from_slice(canvas.row(top, left, right));
+        for y in top + 1..bottom {
+            canvas.row(y, left, right).copy_from_slice(&row);
+        }
+        self.shares = row;
     }
     /// The place of the table for a corner.
     fn corner(&mut self, corners: &Corners, far: [bool; 2]) -> usize {
@@ -529,6 +590,19 @@ impl Painter {
             }
         }
         Some((under, &self.tables[self.last].pixels))
+    }
+}
+/// A color of a gradient. The colors mix after they were multiplied with their alpha.
+fn between([a, b]: [Ink; 2], part: f32) -> Ink {
+    let [from, to] = [a.alpha as f32 * (1. - part), b.alpha as f32 * part];
+    let alpha = from + to;
+    if alpha <= 0. {
+        return Ink { alpha: 0, ..a };
+    }
+    let light = |i: usize| (a.light[i] as f32 * from + b.light[i] as f32 * to) / alpha;
+    Ink {
+        light: std::array::from_fn(|i| (light(i) + 0.5) as u32),
+        alpha: (alpha + 0.5) as u32,
     }
 }
 /// The share of a pixel that a texel covers.

@@ -1,13 +1,35 @@
 //! Text of elements, and the buffer that bindings write into.
+use crate::rich::Span;
 use std::fmt::{self, Write};
 
 const INLINE: usize = 22;
 
 /// Text of an element. Up to 22 bytes are inside, longer text is on the heap.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Words {
     Inline(u8, [u8; INLINE]),
     Heap(Box<str>),
+    Rich(Box<Rich>),
+}
+/// A text with several styles. What is after the last span has the style of the element.
+#[derive(Clone, Debug)]
+pub struct Rich {
+    text: Box<str>,
+    spans: Box<[Span]>,
+}
+impl Clone for Words {
+    // Lists copy short texts often, so that is inlined.
+    #[inline]
+    fn clone(&self) -> Self {
+        #[cold]
+        fn from_heap(words: &Words) -> Words {
+            Words::with_spans(words.as_str(), words.spans())
+        }
+        match self {
+            Self::Inline(len, bytes) => Self::Inline(*len, *bytes),
+            _ => from_heap(self),
+        }
+    }
 }
 impl Words {
     pub const EMPTY: Self = Self::Inline(0, [0; INLINE]);
@@ -19,10 +41,36 @@ impl Words {
         bytes[..text.len()].copy_from_slice(text.as_bytes());
         Self::Inline(text.len() as u8, bytes)
     }
+    /// A text with several styles, or a usual one without spans.
+    #[inline]
+    pub fn with_spans(text: &str, spans: &[Span]) -> Self {
+        #[cold]
+        fn rich(text: &str, spans: &[Span]) -> Words {
+            let (text, spans) = (text.into(), spans.into());
+            Words::Rich(Box::new(Rich { text, spans }))
+        }
+        if spans.is_empty() {
+            Self::new(text)
+        } else {
+            rich(text, spans)
+        }
+    }
+    #[inline]
+    pub fn spans(&self) -> &[Span] {
+        match self {
+            Self::Rich(rich) => &rich.spans,
+            _ => &[],
+        }
+    }
+    #[inline]
+    pub const fn is_rich(&self) -> bool {
+        matches!(self, Self::Rich(_))
+    }
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Inline(len, bytes) => &bytes[..*len as usize],
             Self::Heap(text) => text.as_bytes(),
+            Self::Rich(rich) => rich.text.as_bytes(),
         }
     }
     pub fn as_str(&self) -> &str {
@@ -31,7 +79,11 @@ impl Words {
                 std::str::from_utf8(self.as_bytes()).expect("the bytes come from a str")
             }
             Self::Heap(text) => text,
+            Self::Rich(rich) => &rich.text,
         }
+    }
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.as_bytes() == other.as_bytes() && self.spans() == other.spans()
     }
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Inline(0, _))
@@ -39,15 +91,20 @@ impl Words {
 }
 
 /// The text that a binding writes.
+///
+/// [`Out::bold`] and the other styles give a writer for a part of the text.
 #[derive(Debug, Default)]
-pub struct Out(String);
+pub struct Out {
+    text: String,
+    pub(crate) spans: Vec<Span>,
+}
 impl Out {
     /// Appends a text.
     ///
     /// # Errors
     /// Never fails. The result has the type of `write!`, so that both can end a binding.
     pub fn push(&mut self, text: &str) -> fmt::Result {
-        self.0.push_str(text);
+        self.text.push_str(text);
         Ok(())
     }
     /// Appends a number with up to three decimals, faster than `write!` and with the same text.
@@ -60,7 +117,7 @@ impl Out {
             1 => 10.,
             2 => 100.,
             3 => 1000.,
-            _ => return write!(self.0, "{value:.decimals$}"),
+            _ => return write!(self.text, "{value:.decimals$}"),
         };
         let scaled = value.abs() * power;
         let rounded = (scaled + 0.5).floor();
@@ -70,7 +127,7 @@ impl Out {
             && (scaled - scaled.floor() - 0.5).abs() >= 1e-6
             && !(value.is_sign_negative() && rounded == 0.);
         if !simple {
-            return write!(self.0, "{value:.decimals$}");
+            return write!(self.text, "{value:.decimals$}");
         }
         let mut rest = rounded as u32;
         let mut digits = [b'0'; 12];
@@ -93,18 +150,22 @@ impl Out {
             }
         }
         if value < 0. {
-            self.0.push('-');
+            self.text.push('-');
         }
         for digit in &digits[at..] {
-            self.0.push(*digit as char);
+            self.text.push(*digit as char);
         }
         Ok(())
     }
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.text.clear();
+        self.spans.clear();
     }
     pub(crate) fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+    pub(crate) fn words(&self) -> Words {
+        Words::with_spans(&self.text, &self.spans)
     }
 }
 impl Write for Out {

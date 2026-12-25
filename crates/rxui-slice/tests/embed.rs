@@ -1,10 +1,11 @@
 //! Views inside of another program, without a window.
 use rxui_slice::{
-    Entity, PointerButton, TestUi, Ui, Value, View,
+    Entity, PointerButton, TestUi, Theme, Ui, Value, View,
     cpu::{CpuTarget, Format},
     embed::{Embedded, Painter},
     engine::Engine,
     scene::Paint,
+    theme,
 };
 use std::time::Duration;
 
@@ -48,8 +49,8 @@ fn a_test_sees_the_picture_that_a_program_gets() {
     assert!(!panel.needs_frame());
     assert_eq!(pixels[..4], [0; 4], "nothing is behind the elements");
 
-    // A window has black behind everything.
-    panel.set_background([0., 0., 0., 1.], &[]);
+    // A window has a color of the theme behind everything.
+    panel.set_background(Theme::dark().color(theme::BACKGROUND), &[]);
     assert!(panel.needs_frame());
     panel.draw(&mut painter, target(&mut pixels, 200)).unwrap();
     let mut ui = TestUi::with_engine(&entity, [100., 50.], engine());
@@ -69,7 +70,7 @@ fn a_target_of_another_size_fails_until_the_next_right_one() {
     assert!(panel.needs_frame());
     let mut pixels = vec![0; 100 * 50 * 4];
     panel.draw(&mut painter, target(&mut pixels, 100)).unwrap();
-    assert_eq!(pixels[(12 * 100 + 12) * 4..][..4], [0, 0, 255, 255]);
+    assert_eq!(pixels[(20 * 100 + 20) * 4..][..4], [0, 0, 255, 255]);
 }
 
 #[test]

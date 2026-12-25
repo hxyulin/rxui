@@ -16,7 +16,7 @@ use crate::{
     paint::Scene,
     places::Places,
     popup::{Blocked, Popup},
-    record::Fill,
+    record::{Around, Fill},
     style::Styles,
     tree::{Extra, Fitted, Geometry, Head, Kind, Link, NONE, Room, Scope, Tree, What, flag},
     value::Value,
@@ -97,8 +97,10 @@ pub(crate) struct Home {
     pub root: u32,
     /// The window that shows it, or zero.
     pub window: u16,
-    /// The size of that window, for `ui.window_size`.
-    pub size: Value<[f32; 2]>,
+    /// The size and the theme of that window.
+    pub around: Around,
+    /// Those of [`Tree::versions`] when it was laid out last.
+    pub versions: [u32; 2],
     movable: Weak<Inner>,
     /// For the handles of the panel, see [`crate::WindowHandle`].
     place: Rc<Place>,
@@ -172,6 +174,7 @@ pub(crate) struct Store {
     free_extras: Vec<u32>,
     styles: Styles,
     fitted: FxHashMap<u32, Fitted>,
+    link_places: FxHashMap<u32, Vec<(u32, [f32; 4])>>,
     popups: Vec<Popup>,
     blocked: Vec<Blocked>,
     homes: Homes,
@@ -197,6 +200,7 @@ impl Tree {
         swap(&mut self.free_extras, &mut store.free_extras);
         swap(&mut self.styles, &mut store.styles);
         swap(&mut self.fitted, &mut store.fitted);
+        swap(&mut self.link_places, &mut store.link_places);
         swap(&mut self.popups, &mut store.popups);
         swap(&mut self.blocked, &mut store.blocked);
         swap(&mut self.homes, &mut store.homes);
@@ -393,6 +397,16 @@ impl Tree {
             // It can have changed in another window, and what is around it is new.
             self.note_children(e);
         }
+        // Others can be inside.
+        let (window, versions) = (self.window, self.versions);
+        let homes = self.homes.list.values_mut();
+        let old = homes.filter(|h| h.window == window && h.versions != versions);
+        let old: Vec<_> = old.map(|h| ((h.versions = versions), h.root).1).collect();
+        for root in old {
+            for part in self.roots_in(root) {
+                self.mark_all(part);
+            }
+        }
         self.mark_layout(holder);
         self.rehomed = true;
     }
@@ -426,11 +440,12 @@ impl Tree {
             // It can have scrolled just before it left.
             Kind::List => self.resized.push(e),
             Kind::Movable => {
-                let size = self.scene.size;
+                let (size, theme) = (self.scene.size, self.theme.clone());
                 if let Some((queue, home)) = self.homes.of_root(e) {
                     home.window = window;
                     home.place.move_to(window);
-                    home.size.set(size);
+                    home.around.size.set(size);
+                    home.around.theme.set(theme);
                     self.arrived.push(queue);
                 }
             }
@@ -521,7 +536,11 @@ impl Window {
         let home = Home {
             root,
             window: 0,
-            size: Value::new(self.tree.scene.size),
+            around: Around {
+                size: Value::new(self.tree.scene.size),
+                theme: Value::new(self.tree.theme.clone()),
+            },
+            versions: self.tree.versions,
             movable: Rc::downgrade(&movable.0),
             place: new_place(queue),
         };
@@ -538,10 +557,10 @@ impl Window {
         self.run_scope(root);
         self.home = around;
     }
-    /// The size that parts of the running content follow.
-    pub(crate) fn size_value(&self) -> Value<[f32; 2]> {
+    /// What parts of the running content can follow.
+    pub(crate) fn around(&self) -> &Around {
         let home = self.tree.homes.list.get(&self.home);
-        home.map_or(&self.size, |h| &h.size).clone()
+        home.map_or(&self.around, |h| &h.around)
     }
 
     /// Does what waits from the time in which other windows worked.

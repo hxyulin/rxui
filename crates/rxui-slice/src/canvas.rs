@@ -3,7 +3,9 @@ use crate::{
     scene::{Instance, Kind, Paint},
     series::Series,
     style::Align,
-    text::{Fit, Glyph, TextEngine, TextStyle},
+    text::{Fit, FontFamily, Glyph, TextEngine, TextStyle},
+    theme::Theme,
+    value::Value,
 };
 use std::{
     f32::consts::PI,
@@ -54,6 +56,8 @@ pub struct Lettering {
     color: Paint,
     weight: u16,
     tabular: bool,
+    family: FontFamily,
+    italic: bool,
     align: [Align; 2],
 }
 impl Lettering {
@@ -64,6 +68,8 @@ impl Lettering {
             color,
             weight: 400,
             tabular: false,
+            family: FontFamily::SANS_SERIF,
+            italic: false,
             align: [Align::Start; 2],
         }
     }
@@ -78,6 +84,17 @@ impl Lettering {
     /// Weight of the font, such as 400 or 700.
     pub const fn weight(self, weight: u16) -> Self {
         Self { weight, ..self }
+    }
+    /// Another font.
+    pub const fn font_family(self, family: FontFamily) -> Self {
+        Self { family, ..self }
+    }
+    /// Slants the text.
+    pub const fn italic(self) -> Self {
+        Self {
+            italic: true,
+            ..self
+        }
     }
     /// All digits have the same width.
     pub const fn tabular(self) -> Self {
@@ -307,6 +324,7 @@ pub(crate) struct Drawing {
 /// not finite is left out.
 pub struct Canvas {
     size: [f32; 2],
+    theme: Value<Theme>,
     transform: Transform,
     pub(crate) drawing: Drawing,
 }
@@ -340,9 +358,10 @@ fn around(points: impl IntoIterator<Item = Point>, more: f32) -> [f32; 4] {
     ]
 }
 impl Canvas {
-    pub(crate) fn new(size: [f32; 2]) -> Self {
+    pub(crate) fn new(size: [f32; 2], theme: Value<Theme>) -> Self {
         Self {
             size,
+            theme,
             transform: Transform::NONE,
             drawing: Drawing::default(),
         }
@@ -350,6 +369,11 @@ impl Canvas {
     /// Width and height of the element. The closure runs again if they change.
     pub fn size(&self) -> [f32; 2] {
         self.size
+    }
+    /// The theme of the window, for calculations. A canvas that calls this draws again with another
+    /// one. A color by its name, such as [`theme::TEXT`](crate::theme::TEXT), does not need it.
+    pub fn theme(&self) -> Theme {
+        self.theme.get()
     }
     fn add(&mut self, kind: Kind, instance: Instance) {
         let space_kind = Instance::pack(0, kind);
@@ -722,6 +746,8 @@ impl Drawing {
                         line_height: (style.size * 1.25).ceil(),
                         weight: style.weight,
                         tabular: style.tabular,
+                        family: style.family,
+                        italic: style.italic,
                     };
                     let text = &self.text[text.start as usize..text.end as usize];
                     glyphs.clear();

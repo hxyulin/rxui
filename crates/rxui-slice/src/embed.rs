@@ -179,7 +179,7 @@ impl<B: Backend> Embedded<B> {
             drawn_by: None,
         }
     }
-    /// Sets the straight sRGB color behind everything, and the colors of the theme.
+    /// Sets the straight sRGB color behind everything, and replaces the first colors of the theme.
     pub fn set_background(&mut self, color: [f32; 4], colors: &[[f32; 4]]) {
         self.window.set_colors(color, colors);
         self.drawn_by = None;

@@ -78,9 +78,10 @@ impl Light {
     /// The color of a paint, in the order red, green, blue.
     pub fn ink(&self, paint: Paint, theme: &[Ink]) -> Ink {
         if paint.0 >> 31 != 0 {
+            // Easy to see.
             let none = Ink {
-                light: [0, 0, 0, 65535],
-                alpha: 0,
+                light: [65535, 0, 65535, 65535],
+                alpha: ONE,
             };
             return *theme.get((paint.0 & 0x7fff_ffff) as usize).unwrap_or(&none);
         }

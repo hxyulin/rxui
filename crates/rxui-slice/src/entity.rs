@@ -1,5 +1,6 @@
 //! Views with their state, and what listeners get.
 use crate::{
+    engine::{self, InvalidFontError},
     focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
@@ -10,6 +11,7 @@ use crate::{
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
     tasks::{self, TaskResult},
+    theme::{self, Density, ThemeMode, Themes},
     timer::{self, Task},
     value::Source,
 };
@@ -315,6 +317,32 @@ impl<V: 'static> Cx<'_, V> {
     /// A handle to the view.
     pub fn entity(&self) -> &Entity<V> {
         self.entity
+    }
+    /// Adds a font file while the application runs. All text is measured again, and a
+    /// [`FontFamily`](crate::FontFamily) that waited for its name gets it.
+    ///
+    /// The font stays until the program ends.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file has no font that can be used.
+    pub fn add_font(&mut self, data: impl Into<Vec<u8>>) -> Result<(), InvalidFontError> {
+        engine::add_font(data.into())?;
+        theme::notify();
+        Ok(())
+    }
+    /// Replaces the themes of the application. All its windows show them in their next frame.
+    pub fn set_themes(&mut self, themes: Themes) {
+        theme::set_themes(themes);
+    }
+    /// Chooses the theme for the whole application: light, dark, or as the system is set.
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) {
+        theme::set_theme_mode(mode);
+    }
+    /// Changes the sizes of text and controls in all windows. Focus, scroll offsets and everything
+    /// else stay.
+    pub fn set_density(&mut self, density: Density) {
+        theme::set_density(density);
     }
     /// Makes an entity.
     pub fn new_entity<T: 'static>(&mut self, value: T) -> Entity<T> {

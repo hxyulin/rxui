@@ -1,23 +1,24 @@
 //! Heights of the rows of a list, when they differ.
-use crate::{each::Each, tree::Tree};
+use crate::{each::Each, style::Size, tree::Tree};
 use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
 
 /// Computes the height of a row from its data.
 pub(crate) type HeightOf<T> = Rc<dyn Fn(&T) -> f32>;
 pub(crate) enum Height<T> {
-    One(f32),
+    One(Size),
     By(HeightOf<T>),
     Measured(f32),
 }
-/// The height of the rows of [`Ui::list`](crate::Ui::list). A number is the height of all rows,
-/// and the fastest: a list with 100,000 rows then needs no memory for them.
+/// The height of the rows of [`Ui::list`](crate::Ui::list). A number, or a name such as
+/// [`theme::ROW_HEIGHT`](crate::theme::ROW_HEIGHT), is the height of all rows. It is the fastest: a
+/// list with 100,000 rows then needs no memory for them.
 ///
 /// The others need 4 to 8 bytes for each row of the list.
 pub struct RowHeight<T>(pub(crate) Height<T>);
 impl<T> fmt::Debug for RowHeight<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Height::One(height) => write!(f, "RowHeight({height})"),
+            Height::One(height) => write!(f, "RowHeight({height:?})"),
             Height::By(_) => f.write_str("RowHeight::by"),
             Height::Measured(guess) => write!(f, "RowHeight::measured({guess})"),
         }
@@ -28,9 +29,17 @@ impl<T> From<f32> for RowHeight<T> {
     /// If the height is not a positive number.
     #[track_caller]
     fn from(height: f32) -> Self {
+        Size::new(height).into()
+    }
+}
+impl<T> From<Size> for RowHeight<T> {
+    /// # Panics
+    /// If the height is not a positive number.
+    #[track_caller]
+    fn from(height: Size) -> Self {
         assert!(
-            is_height(height),
-            "the height of a row is positive, not {height}"
+            height.number().is_some() || is_height(height.0),
+            "the height of a row is positive, not {height:?}"
         );
         Self(Height::One(height))
     }
@@ -64,11 +73,12 @@ impl<T> RowHeight<T> {
         Self(Height::Measured(guess))
     }
     /// What a list counts before it knows more.
-    pub(crate) fn guess(&self) -> f32 {
+    pub(crate) fn guess(&self) -> Size {
         match self.0 {
-            Height::One(height) | Height::Measured(height) => height,
+            Height::One(height) => height,
+            Height::Measured(height) => Size::new(height),
             // Accessibility actions scroll by a line, which this replaces.
-            Height::By(_) => 1.,
+            Height::By(_) => Size::new(1.),
         }
     }
 }

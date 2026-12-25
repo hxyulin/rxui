@@ -2,7 +2,7 @@
 //! move, also to another window. It only uses what every application can use.
 #![allow(dead_code, reason = "each user of this file needs another part")]
 use rxui_slice::{
-    Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, scene::Paint,
+    Derived, DragEvent, Entity, Justify, Movable, Ui, Value, View, derive, scene::Paint, theme,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -388,7 +388,7 @@ impl DockArea {
                             false => side.fill_width().bind_height_fraction(position),
                         }
                         .show(|ui| self.show(&children[0], first, ui));
-                        let bar = ui.block().background(Paint::rgba(60, 60, 66, 255));
+                        let bar = ui.block().background(theme::DIVIDER);
                         match is_row {
                             true => bar.width(4.).fill_height(),
                             false => bar.fill_width().height(4.),
@@ -438,7 +438,7 @@ impl DockArea {
                     let name = panel.clone();
                     let visible = visible.clone();
                     let color = move |_: &Self| match visible.with(|v| v.as_ref() == Some(&name)) {
-                        true => Paint::rgba(76, 76, 84, 255),
+                        true => theme::ROW_SELECTED,
                         false => Paint::NONE,
                     };
                     let name = panel.clone();
@@ -452,7 +452,13 @@ impl DockArea {
                                 let (dock, panel) = (this.dock.clone(), panel.clone());
                                 let title = title.clone();
                                 cx.start_drag(Dragged { dock, panel }, move |_, ui| {
-                                    ui.label(&title).background(Paint::rgba(76, 76, 84, 255));
+                                    ui.label(&title)
+                                        .padding(theme::ROW_PADDING)
+                                        .radius(theme::RADIUS)
+                                        .background(theme::RAISED)
+                                        .border(1.)
+                                        .border_color(theme::RAISED_BORDER)
+                                        .shadow(theme::POPOVER_SHADOW);
                                 });
                             }
                         })
@@ -519,7 +525,11 @@ fn show_place(side: Option<Side>, ui: &mut Ui<'_, DockArea>) {
         _ => line,
     };
     line.show(|ui| {
-        let room = ui.block().background(Paint::rgba(90, 140, 240, 70));
+        let room = ui
+            .block()
+            .background(theme::ACCENT_SUBTLE)
+            .border(1.)
+            .border_color(theme::ACCENT);
         match (side, is_row) {
             (None, _) => room.fill_width().fill_height(),
             (_, true) => room.width_fraction(0.5).fill_height(),

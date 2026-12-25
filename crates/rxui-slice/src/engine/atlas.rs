@@ -85,6 +85,16 @@ impl Atlas {
         self.used = [self.used[0].max(right), self.used[1].max(bottom)];
         Some([left + 1, top + 1])
     }
+    /// The coverage of an image: its texels, or the alpha of its colors.
+    pub fn coverage(&self, [x, y, w, h]: [usize; 4]) -> Vec<u8> {
+        let stride = self.size as usize * self.texel;
+        let row = |row| {
+            let start = (y + row) * stride + x * self.texel;
+            let texels = self.texels[start..][..w * self.texel].chunks_exact(self.texel);
+            texels.map(|t| t[t.len() - 1])
+        };
+        (0..h).flat_map(row).collect()
+    }
     /// Makes the texture larger. All images stay where they are.
     pub fn grow(&mut self, size: u32) {
         let old = std::mem::replace(&mut self.size, size);

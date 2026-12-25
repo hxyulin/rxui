@@ -269,7 +269,7 @@ impl Tree {
         limit[main] = before.max(after);
         limit[cross] = (window[cross] - EDGE * 2.).max(0.);
         if place.match_width {
-            let mut style = *self.style(e);
+            let mut style = *self.named_style(e);
             style.layout.min[0] = anchor[2].min(window[0] - EDGE * 2.).max(0.);
             self.set_style(e, &style);
         }
@@ -355,7 +355,7 @@ impl Window {
                 let popup = &self.tree.popups[at];
                 let element = popup.element;
                 if spec.is_dialog() {
-                    let mut style = *self.tree.style(element);
+                    let mut style = *self.tree.named_style(element);
                     style.look.background = spec.backdrop;
                     self.tree.set_style(element, &style);
                 }

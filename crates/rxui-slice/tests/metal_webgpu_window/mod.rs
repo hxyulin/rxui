@@ -37,7 +37,7 @@ impl View for Panel {
                 .gap(8.)
                 .radius(6.)
                 .background(surface)
-                .shadow(3., Paint::rgba(0, 0, 0, 160))
+                .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 160)).blur(6.))
                 .show(|ui| {
                     ui.label(&self.title).font_size(18.).color(text);
                     ui.button("Press").padding(4.).radius(4.).background(accent);
@@ -84,7 +84,7 @@ impl View for Panel {
                             .padding(5.)
                             .radius(4.)
                             .background(surface)
-                            .shadow(4., Paint::rgba(0, 0, 0, 160))
+                            .shadow(rxui_slice::Shadow::new(Paint::rgba(0, 0, 0, 160)).blur(8.))
                             .show(|ui| {
                                 ui.label(&this.title).color(text);
                                 ui.block().fill_width().height(1.).background(accent);
@@ -433,7 +433,7 @@ mod shared {
                 size: 400. + step as f32 * 0.25,
                 line_height: 500.,
                 weight: 400,
-                tabular: false,
+                ..TextStyle::default()
             };
             text.glyphs("MW", &style, Fit::Line, 1., &mut out);
             if text.generation() > 0 {

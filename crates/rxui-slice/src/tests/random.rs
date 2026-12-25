@@ -32,10 +32,12 @@ impl View for Everything {
                 |this| this.open.get(),
                 |this, ui| {
                     ui.label(&this.title).background(Paint::theme(3));
-                    ui.row().shadow(2., Paint::theme(4)).show(|ui| {
-                        ui.label("inside");
-                        ui.label(&this.width);
-                    });
+                    ui.row()
+                        .shadow(crate::Shadow::new(Paint::theme(4)).blur(4.))
+                        .show(|ui| {
+                            ui.label("inside");
+                            ui.label(&this.width);
+                        });
                 },
             );
             ui.stack().show(|ui| {

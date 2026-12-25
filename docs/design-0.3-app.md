@@ -1,7 +1,7 @@
 # RXUI 0.3 application
 
 Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice` for macOS, Linux and, where
-it applies, browsers. Themes and density at `App` belong to the [page about style](design-0.3-style.md).
+it applies, browsers. `themes`, `theme_mode` and `density` at `App` belong to the [page about style](design-0.3-style.md).
 [What was checked](#what-was-checked) lists the proof, and what nobody has tried.
 
 This page covers the type `App`, windows that open and close while it runs, closing and quitting, menus,
@@ -59,7 +59,8 @@ open. An application that opens no window waits for one.
 | `frame(false)` | No title bar and border. `WindowHandle::drag` moves such a window |
 | `always_on_top(true)` | Above other windows. Wayland does not allow it |
 | `saved_as(name)` | Opens the window where the last one with this name closed |
-| `background`, `colors` | Until themes set them |
+| `theme` | A window with colors of its own |
+| `background`, `colors` | Replace the background and the first colors of the theme |
 
 **Saved places.** A small text file has a line for each window. It is in `Application Support` on macOS and
 in `$XDG_STATE_HOME` on Linux. RXUI writes it when a window closes, so a crash saves nothing. A window comes
@@ -242,7 +243,7 @@ if cx.system().color_scheme.get() == Some(ColorScheme::Dark) { ... }
 | `accent_color` | An `Option` with a color |
 
 Each one is a `Derived`, so parts, bindings and `cx.on_change` follow it. RXUI reads the settings at the
-first use, and an application without one pays nothing. `TestUi::set_system` sets them.
+first use. The theme is such a use, unless the application chooses one with `App::theme_mode`. `TestUi::set_system` sets them.
 
 macOS tells changes by notifications. Linux tells them through the settings portal, and the first use waits
 for it for 100 ms at most. Animations need the wish for less motion too, but they do not wait. So the first
@@ -250,7 +251,7 @@ one can still move. A browser tells them by media queries, but not transparency 
 the accent color.
 
 With `reduce_motion`, animations of RXUI end at once, and a running one jumps to its end. An application
-does nothing for it. The theme will use the other settings.
+does nothing for it. The theme follows light, dark and high contrast.
 
 ## RXUI in another program
 

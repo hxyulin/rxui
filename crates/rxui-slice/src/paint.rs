@@ -6,11 +6,13 @@
 //! written again.
 use crate::{
     animation::{BACKGROUND, BORDER, TEXT},
+    icon::Icon,
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
-    style::Align,
-    text::{Glyph, TextEngine},
-    tree::{Kind, NONE, Room, Tree, flag},
+    style::{Align, Look},
+    text::{Glyph, RichText, TextEngine},
+    theme,
+    tree::{Head, Kind, NONE, Room, Tree, flag},
     words::Words,
 };
 use std::ops::Range;
@@ -30,7 +32,7 @@ pub(crate) struct Spot {
     /// Left and top of the element in the space.
     pub at: [f32; 2],
     window: Rect,
-    raster: f32,
+    pub raster: f32,
 }
 impl Spot {
     /// Moves the edges of a rectangle, given as left, top, width and height, to whole pixels.
@@ -473,6 +475,10 @@ impl Tree {
                 // It can have left the window in this frame, and its room is no longer its own.
                 if flags & flag::WRITTEN != 0 {
                     self.write_again(text, e, spot);
+                    if self.heads[e as usize].kind.scrolls() {
+                        // They have the border of the focus.
+                        self.queue_bars(e);
+                    }
                 }
             }
             if self.scene.segments.len() > MOST_SEGMENTS {
@@ -520,8 +526,13 @@ impl Tree {
             return true;
         }
         let size = self.geometry[e as usize].size;
-        // A shadow ends after three standard deviations.
-        let more = self.style(e).look.shadow * 3.;
+        // A shadow ends after three standard deviations, each half of its blur.
+        let look = &self.style(e).look;
+        let mut more = 0.;
+        if look.shadow_color != Paint::NONE {
+            let [x, y] = look.shadow_offset;
+            more = (look.shadow * 1.5 + look.shadow_spread).max(0.) + x.abs().max(y.abs());
+        }
         let rect = [
             spot.at[0] - more,
             spot.at[1] - more,
@@ -772,6 +783,24 @@ impl Tree {
     fn write_element(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
         let i = e as usize;
         let head = self.heads[i];
+        // Most elements are texts without a box, and a frame can have thousands of them.
+        if head.kind == Kind::Label
+            && self.styles.get(head.style).look.changes == Look::BARE
+            && head.flags & flag::FOCUS == 0
+            && !self.has_colors_in_motion()
+            && !self.texts[i].is_rich()
+        {
+            if !Words::is_empty(&self.texts[i]) {
+                self.write_words::<true>(text, e, head, self.geometry[i].size, spot);
+            }
+            return;
+        }
+        self.write_any(text, e, spot);
+    }
+    #[inline(never)]
+    fn write_any(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
+        let i = e as usize;
+        let head = self.heads[i];
         if head.kind == Kind::Group {
             return;
         }
@@ -780,10 +809,7 @@ impl Tree {
         let look = &style.look;
         let size = self.geometry[i].size;
         let raster = spot.raster;
-        let snap = |v: f32| match raster > 0. {
-            true => (v * raster).round() / raster,
-            false => v,
-        };
+        let snap = snap_to(raster);
         let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
             () if !reacts => self.shown_color(e, BACKGROUND, look.background),
@@ -795,47 +821,30 @@ impl Tree {
             }
             () => self.shown_color(e, BACKGROUND, look.background),
         };
-        let (border, border_color) = match head.flags & flag::FOCUS != 0 {
-            true => (look.border.max(2.), look.focus_border),
-            false => (look.border, self.shown_color(e, BORDER, look.border_color)),
-        };
-        let has_border = border > 0. && border_color != Paint::NONE;
-        let has_shadow = look.shadow_color != Paint::NONE;
-        if has_shadow || has_border || background != Paint::NONE {
-            let [x, y] = spot.at.map(snap);
-            let rect = [
-                x,
-                y,
-                snap(spot.at[0] + size[0]) - x,
-                snap(spot.at[1] + size[1]) - y,
-            ];
-            let radius = look.radius.min(rect[2] / 2.).min(rect[3] / 2.).max(0.);
-            let shape = Instance {
-                rect,
-                shape: [radius; 4],
-                ..Instance::default()
-            };
-            if has_shadow {
-                self.scene.data.push(Instance {
-                    color: look.shadow_color,
-                    border: look.shadow,
-                    space_kind: Instance::pack(spot.space, Shape::Shadow),
-                    ..shape
-                });
-            }
-            if has_border || background != Paint::NONE {
-                self.scene.data.push(Instance {
-                    color: background,
-                    border_color,
-                    border: if has_border { border } else { 0. },
-                    space_kind: Instance::pack(spot.space, Shape::Box),
-                    ..shape
-                });
-            }
-        } else if look.changes != 0
+        let has_focus = head.flags & flag::FOCUS != 0
+            && !self.has_links(e)
+            && !(head.kind.scrolls() && self.has_ring_above(e));
+        let border_color = self.shown_color(e, BORDER, look.border_color);
+        let has_box = background != Paint::NONE
+            || look.borders[0] > 0.
+            || look.shadow_color != Paint::NONE
+            || has_focus
+            || look.changes & Look::SIDES != 0;
+        if has_box
+            && push_box(
+                &mut self.scene.data,
+                look,
+                spot,
+                size,
+                background,
+                border_color,
+                has_focus,
+            )
+        {
+        } else if look.changes & !Look::BARE != 0
             || look.hover_background != Paint::NONE
             || look.pressed_background != Paint::NONE
-            || self.takes_focus(e)
+            || self.gets_focus_border(e)
         {
             // An element that gets its box later would need a new room, which cuts the draw list.
             self.scene.data.push(Instance::default());
@@ -878,18 +887,79 @@ impl Tree {
             }
             return;
         }
-        let words = &self.texts[i];
-        if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {
+        if !matches!(head.kind, Kind::Label | Kind::Button) {
             return;
         }
-        let layout = &style.layout;
-        let (room, fit, aligned) = Self::text_fit(layout, size[0]);
+        let words = &self.texts[i];
+        let is_plain = style.layout.icons == [0; 2]
+            && look.changes & Look::TEXT_SHADOW == 0
+            && !words.is_rich();
+        if !is_plain {
+            self.write_decorated(text, e, spot);
+        } else if !Words::is_empty(words) {
+            self.write_words::<true>(text, e, head, size, spot);
+        }
+    }
+    /// The text of an element with icons, several styles or a shadow.
+    #[cold]
+    #[inline(never)]
+    fn write_decorated(&mut self, text: &mut dyn TextEngine, e: u32, spot: Spot) {
+        if self.has_links(e) {
+            // Room for the mark of the link that has the focus.
+            self.scene.data.push(Instance::default());
+        }
+        let i = e as usize;
+        self.write_words::<false>(text, e, self.heads[i], self.geometry[i].size, spot);
+    }
+    /// Appends the text of an element. A plain one skips all code for others, because a frame can
+    /// have thousands of them.
+    #[inline(always)]
+    fn write_words<const PLAIN: bool>(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        head: Head,
+        size: [f32; 2],
+        spot: Spot,
+    ) {
+        let style = self.styles.get(head.style);
+        let (look, layout) = (&style.look, &style.layout);
+        let words = &self.texts[e as usize];
+        let has_icons = !PLAIN && layout.icons != [0; 2];
+        if !PLAIN && Words::is_empty(words) && !has_icons {
+            return;
+        }
+        let raster = spot.raster;
+        let snap = snap_to(raster);
+        let icons = match has_icons {
+            true => layout.icon_room(!Words::is_empty(words)),
+            false => [0.; 2],
+        };
+        let (room, fit, aligned) = Self::text_fit(layout, size[0] - icons[0] - icons[1]);
+        let text_shadow = (!PLAIN && look.changes & Look::TEXT_SHADOW != 0).then_some((
+            look.shadow_color,
+            look.shadow_offset,
+            [look.shadow, look.shadow_spread],
+        ));
+        let letters = self.scene.data.len();
         let mut glyphs = std::mem::take(&mut self.scene.glyphs);
         glyphs.clear();
         self.shaped += 1;
-        let (words, font) = (words.as_str(), layout.text());
+        let (words, spans, font) = (words.as_str(), words.spans(), layout.text());
+        let mut parts = Vec::new();
         // A button without an alignment moves all lines of its text together.
-        let got = match aligned {
+        let mut got = match aligned {
+            _ if !PLAIN && words.is_empty() => [0.; 2],
+            _ if !PLAIN && !spans.is_empty() => {
+                let rich = RichText {
+                    text: words,
+                    spans,
+                    style: font,
+                    fit,
+                    share: aligned.then(|| Align::share(layout.align)),
+                };
+                text.rich_glyphs(&rich, raster, &mut glyphs, &mut parts)
+            }
             true => {
                 let share = Align::share(layout.align);
                 text.aligned_glyphs(words, &font, room, share, raster, &mut glyphs)
@@ -908,27 +978,267 @@ impl Tree {
             };
             at[0] += ((room - got[0]) * share).max(0.);
         }
+        // How much higher than the first line an icon is.
+        let mut higher = 0.;
+        if has_icons {
+            higher = layout.icon_size - got[1].min(font.line_height);
+            got[1] += higher.max(0.);
+        }
         if head.kind == Kind::Button {
             let height = size[1] - layout.padding[1] - layout.padding[3];
             at[1] += (height - got[1]) / 2.;
         }
-        let [x, y] = at.map(snap);
         let color = self.shown_color(e, TEXT, look.color);
-        if !self.selected.is_empty() && head.kind == Kind::Label {
-            // The places of the letters contain the alignment.
-            let left = snap(spot.at[0] + layout.padding[0]);
-            let mut data = std::mem::take(&mut self.scene.data);
-            self.write_selected(text, e, [left, y], spot.space, &mut data);
-            self.scene.data = data;
+        if has_icons {
+            if aligned {
+                got[0] = room;
+            }
+            let lefts = [
+                at[0],
+                at[0] + icons[0] + got[0] + icons[1] - layout.icon_size,
+            ];
+            let y = snap(at[1] + (-higher).max(0.) / 2.);
+            for (code, left) in layout.icons.into_iter().zip(lefts) {
+                let icon = Icon::from_code(code);
+                if let Some(g) = icon.and_then(|icon| text.icon(icon, layout.icon_size, raster)) {
+                    self.scene.data.push(Instance {
+                        rect: [snap(left) + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
+                        shape: g.texels,
+                        color,
+                        space_kind: Instance::pack(spot.space, g.kind),
+                        ..Instance::default()
+                    });
+                }
+            }
+            at = [at[0] + icons[0], at[1] + higher.max(0.) / 2.];
         }
-        self.scene.data.extend(glyphs.iter().map(|g| Instance {
-            rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
-            shape: g.texels,
-            color,
-            space_kind: Instance::pack(spot.space, g.kind),
-            ..Instance::default()
-        }));
+        let [x, y] = at.map(snap);
+        let bars = match self.selected.is_empty() || head.kind != Kind::Label {
+            true => 0..0,
+            false => {
+                // The places of the letters contain the alignment.
+                let left = snap(spot.at[0] + layout.padding[0]);
+                let first = self.scene.data.len();
+                let mut data = std::mem::take(&mut self.scene.data);
+                self.write_selected(text, e, [left, y], spot.space, &mut data);
+                self.scene.data = data;
+                first..self.scene.data.len()
+            }
+        };
+        if !PLAIN && !parts.is_empty() {
+            self.write_rich(e, &glyphs, &parts, spot, [x, y]);
+        } else {
+            self.scene.data.extend(glyphs.iter().map(|g| Instance {
+                rect: [x + g.rect[0], y + g.rect[1], g.rect[2], g.rect[3]],
+                shape: g.texels,
+                color,
+                space_kind: Instance::pack(spot.space, g.kind),
+                ..Instance::default()
+            }));
+        }
+        if !bars.is_empty() {
+            let (before, letters) = self.scene.data.split_at_mut(bars.end);
+            color_selected(letters, &before[bars.start..]);
+        }
         self.scene.glyphs = glyphs;
+        if let Some((color, offset, size)) = text_shadow {
+            self.add_text_shadow(text, letters, spot, color, offset.map(snap), size);
+        }
+    }
+    /// Puts the shadows of all letters, icons and lines below them. They start at `first`.
+    #[cold]
+    fn add_text_shadow(
+        &mut self,
+        text: &mut dyn TextEngine,
+        first: usize,
+        spot: Spot,
+        color: Paint,
+        [x, y]: [f32; 2],
+        [blur, spread]: [f32; 2],
+    ) {
+        let mut shadows = Vec::new();
+        for letter in &self.scene.data[first..] {
+            let kind = letter.space_kind >> 24;
+            let [left, top, width, height] = letter.rect;
+            if kind == Shape::Box as u32 && letter.color != Paint::NONE {
+                shadows.push(Instance {
+                    rect: [
+                        left + x - spread,
+                        top + y - spread,
+                        width + spread * 2.,
+                        height + spread * 2.,
+                    ],
+                    shape: [spread.max(0.); 4],
+                    color,
+                    border: blur / 2.,
+                    space_kind: Instance::pack(spot.space, Shape::Shadow),
+                    ..Instance::default()
+                });
+            }
+            let glyph = Glyph {
+                rect: letter.rect,
+                texels: letter.shape,
+                kind: match kind {
+                    kind if kind == Shape::Glyph as u32 => Shape::Glyph,
+                    kind if kind == Shape::ColorGlyph as u32 => Shape::ColorGlyph,
+                    _ => continue,
+                },
+            };
+            if let Some(shadow) = text.shadow(&glyph, blur, spread) {
+                let [left, top, width, height] = shadow.rect;
+                shadows.push(Instance {
+                    rect: [left + x, top + y, width, height],
+                    shape: shadow.texels,
+                    color,
+                    space_kind: Instance::pack(spot.space, shadow.kind),
+                    ..Instance::default()
+                });
+            }
+        }
+        self.scene.data.splice(first..first, shadows);
+    }
+}
+/// Appends the shadow, the fill and the border of an element. Returns whether it has any.
+#[inline(never)]
+fn push_box(
+    data: &mut Vec<Instance>,
+    look: &Look,
+    spot: Spot,
+    size: [f32; 2],
+    background: Paint,
+    border_color: Paint,
+    has_focus: bool,
+) -> bool {
+    let snap = snap_to(spot.raster);
+    let gradient = match look.changes & (Look::DOWN | Look::RIGHT) {
+        direction if direction != 0 && background == look.background => direction,
+        _ => 0,
+    };
+    let (border, border_color) = match has_focus {
+        true => (look.borders[0].max(2.), look.focus_border),
+        false if look.changes & Look::SIDES != 0 => (0., border_color),
+        false => (look.borders[0], border_color),
+    };
+    let has_border = border > 0. && border_color != Paint::NONE;
+    let has_sides = look.changes & Look::SIDES != 0 && !has_border;
+    let has_shadow = look.shadow_color != Paint::NONE && look.changes & Look::TEXT_SHADOW == 0;
+    if !(has_shadow || has_sides || has_border || background != Paint::NONE) {
+        return false;
+    }
+    let [x, y] = spot.at.map(snap);
+    let rect = [
+        x,
+        y,
+        snap(spot.at[0] + size[0]) - x,
+        snap(spot.at[1] + size[1]) - y,
+    ];
+    let most = (rect[2] / 2.).min(rect[3] / 2.);
+    let shape = Instance {
+        rect,
+        shape: look.radii.map(|r| r.min(most).max(0.)),
+        ..Instance::default()
+    };
+    if has_shadow {
+        let by = look.shadow_spread;
+        let [left, top] = [0, 1].map(|a| rect[a] + look.shadow_offset[a] - by);
+        let [width, height] = [2, 3].map(|a| (rect[a] + by * 2.).max(0.));
+        data.push(Instance {
+            rect: [left, top, width, height],
+            // Square corners stay square.
+            shape: shape
+                .shape
+                .map(|r| if r > 0. { (r + by).max(0.) } else { 0. }),
+            color: look.shadow_color,
+            border: look.shadow / 2.,
+            space_kind: Instance::pack(spot.space, Shape::Shadow),
+            ..Instance::default()
+        });
+    }
+    if gradient != 0 {
+        data.push(Instance {
+            color: background,
+            border_color: look.background_end,
+            border: if gradient == Look::RIGHT { 1. } else { 0. },
+            space_kind: Instance::pack(spot.space, Shape::Gradient),
+            ..shape
+        });
+    }
+    let background = if gradient != 0 {
+        Paint::NONE
+    } else {
+        background
+    };
+    if has_border || background != Paint::NONE {
+        data.push(Instance {
+            color: background,
+            border_color,
+            border: if has_border { border } else { 0. },
+            space_kind: Instance::pack(spot.space, Shape::Box),
+            ..shape
+        });
+    }
+    if has_sides {
+        push_sides(data, look, &shape, spot, snap);
+    }
+    true
+}
+/// Gives the letters above the marks of a selection the color for selected text.
+pub(crate) fn color_selected(letters: &mut [Instance], marks: &[Instance]) {
+    if marks.is_empty() {
+        return;
+    }
+    let glyphs = letters.iter_mut();
+    for glyph in glyphs.filter(|g| g.space_kind >> 24 == Shape::Glyph as u32) {
+        let [x, y] = [0, 1].map(|a| glyph.rect[a] + glyph.rect[a + 2] / 2.);
+        let is_over = |mark: &Instance| {
+            let [left, top, width, height] = mark.rect;
+            x >= left && x < left + width && y >= top && y < top + height
+        };
+        if marks.iter().any(is_over) {
+            glyph.color = theme::SELECTION_TEXT;
+        }
+    }
+}
+/// Puts a place on a whole pixel.
+fn snap_to(raster: f32) -> impl Fn(f32) -> f32 + Copy {
+    move |v| match raster > 0. {
+        true => (v * raster).round() / raster,
+        false => v,
+    }
+}
+/// Adds a thin box for each side with a border. It ends where a round corner starts.
+#[cold]
+fn push_sides(
+    data: &mut Vec<Instance>,
+    look: &Look,
+    shape: &Instance,
+    spot: Spot,
+    snap: impl Fn(f32) -> f32,
+) {
+    let [x, y, width, height] = shape.rect;
+    let [left, top, right, bottom] = look.borders.map(|b| snap(b).max(0.));
+    for (side, wide) in [left, top, right, bottom].into_iter().enumerate() {
+        if wide <= 0. {
+            continue;
+        }
+        let [mut start, mut end] = Look::ends(side).map(|corner| shape.shape[corner]);
+        let is_upright = side % 2 == 0;
+        if is_upright {
+            // A corner belongs to the other side, so a border that is half transparent is even.
+            (start, end) = (start.max(top), end.max(bottom));
+        }
+        let rect = match side {
+            0 => [x, y + start, wide, height - start - end],
+            1 => [x + start, y, width - start - end, wide],
+            2 => [x + width - wide, y + start, wide, height - start - end],
+            _ => [x + start, y + height - wide, width - start - end, wide],
+        };
+        data.push(Instance {
+            rect,
+            color: look.border_color,
+            space_kind: Instance::pack(spot.space, Shape::Box),
+            ..Instance::default()
+        });
     }
 }
 

@@ -203,7 +203,7 @@ fn a_selection_has_a_bar_for_each_line_and_direction() {
         let mut bars: Vec<[f32; 4]> = Vec::new();
         for i in frame.data {
             if i.space_kind == crate::scene::Instance::pack(0, Shape::Box)
-                && i.color == crate::edit::SELECTION
+                && i.color == crate::theme::SELECTION
             {
                 bars.push(i.rect);
             }

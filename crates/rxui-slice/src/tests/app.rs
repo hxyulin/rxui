@@ -88,7 +88,7 @@ fn a_listener_opens_a_window_with_a_title_that_follows() {
     assert_eq!(t.current(), first);
     t.select(second);
     assert_eq!(t.wishes().title, "Changed: false");
-    assert_eq!(t.window().size.get(), [300., 200.]);
+    assert_eq!(t.window().around.size.get(), [300., 200.]);
     t.update(|page, _| page.is_changed.set(true));
     assert_eq!(t.wishes().title, "Changed: true");
 }

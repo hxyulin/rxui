@@ -85,6 +85,9 @@ pub enum Kind {
     /// Then the entries of the ring follow.
     /// A sample of [`GAP`] or more is missing.
     Series = 8,
+    /// A rounded box with a gradient from `color` to `border_color`. It goes down, or to the right
+    /// if `border` is more than 0. The colors mix in linear light, premultiplied with their alpha.
+    Gradient = 9,
 }
 /// The smallest value of a [`Kind::Series`] that means that there is no sample.
 pub const GAP: f32 = 1e30;
@@ -103,6 +106,10 @@ impl Paint {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self(r as u32 | (g as u32) << 8 | (b as u32) << 16 | ((a >> 1) as u32) << 24)
     }
+    /// An opaque color from its sRGB bytes, such as `0xff8800`.
+    pub const fn rgb(color: u32) -> Self {
+        Self::rgba((color >> 16) as u8, (color >> 8) as u8, color as u8, 255)
+    }
     /// The straight sRGB color, for a theme.
     pub(crate) fn straight(self, theme: &[[f32; 4]]) -> [f32; 4] {
         if self.0 >> 31 != 0 {
@@ -112,9 +119,23 @@ impl Paint {
         let part = |shift: u32, most: u32| (self.0 >> shift & most) as f32 / most as f32;
         [part(0, 255), part(8, 255), part(16, 255), part(24, 127)]
     }
-    /// A color of the theme.
+    /// A color of the theme. [`theme`](crate::theme) has names for them.
     pub const fn theme(index: u32) -> Self {
         Self(1 << 31 | index)
+    }
+    /// The number of a color of the theme.
+    pub(crate) const fn theme_index(self) -> Option<u32> {
+        if self.0 >> 31 == 1 {
+            Some(self.0 & !(1 << 31))
+        } else {
+            None
+        }
+    }
+    /// Straight sRGB of a color that is not one of the theme.
+    pub(crate) fn srgb(self) -> [f32; 4] {
+        let [r, g, b, a] = self.0.to_le_bytes();
+        let [r, g, b] = [r, g, b].map(|v| f32::from(v) / 255.);
+        [r, g, b, f32::from(a) / 127.]
     }
 }
 

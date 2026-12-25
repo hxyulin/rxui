@@ -12,6 +12,7 @@ use crate::{
     follow,
     native::{self, Place, Shared, WindowHandle},
     record::{Fill, IntoText, TextSource},
+    theme::Theme,
     value::{Derived, derive},
     view::{View, build},
     windows::{WindowId, Windows},
@@ -82,7 +83,8 @@ pub struct WindowOptions {
         allow(dead_code, reason = "only windows of a system have a place")
     )]
     pub(crate) saved_as: Option<String>,
-    pub(crate) background: [f32; 4],
+    pub(crate) background: Option<[f32; 4]>,
+    pub(crate) theme: Option<Theme>,
     pub(crate) colors: Vec<[f32; 4]>,
     #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
     pub(crate) video: Option<Rc<VideoStream>>,
@@ -101,7 +103,8 @@ impl WindowOptions {
             has_frame: true,
             is_on_top: false,
             saved_as: None,
-            background: [0., 0., 0., 1.],
+            background: None,
+            theme: None,
             colors: Vec::new(),
             #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
             video: None,
@@ -156,12 +159,19 @@ impl WindowOptions {
         self.saved_as = Some(name.replace(char::is_control, " "));
         self
     }
-    /// The straight sRGB color behind everything.
-    pub fn background(mut self, color: [f32; 4]) -> Self {
-        self.background = color;
+    /// Colors of its own for this window, for example a dark window of a light application. The sizes
+    /// stay those of the application.
+    pub fn theme(mut self, theme: Theme) -> Self {
+        self.theme = Some(theme);
         self
     }
-    /// The colors of the theme as straight sRGB.
+    /// The straight sRGB color behind everything. By default, it is
+    /// [`theme::BACKGROUND`](crate::theme::BACKGROUND).
+    pub fn background(mut self, color: [f32; 4]) -> Self {
+        self.background = Some(color);
+        self
+    }
+    /// Replaces the first colors of the theme, as straight sRGB.
     pub fn colors(mut self, colors: impl Into<Vec<[f32; 4]>>) -> Self {
         self.colors = colors.into();
         self
@@ -204,6 +214,7 @@ impl Opening {
         let parts = (id, self.shared.clone(), self.place.clone());
         let opened = windows.open_with(parts, self.content.clone(), size, scale);
         let window = windows.get(opened).expect("it opened now");
+        window.set_theme(self.options.theme.clone());
         window.set_colors(self.options.background, &self.options.colors);
         if let Title::Live(title) = &self.options.title {
             window.title = Some(follow_title(title, &self.shared));

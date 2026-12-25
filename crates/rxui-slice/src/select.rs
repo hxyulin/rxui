@@ -5,12 +5,13 @@
 //! there needs the text engine, which the next frame has.
 use crate::{
     clipboard,
-    edit::{SELECTION, unit_around},
+    edit::unit_around,
     input::{Named, On},
     lines::bars_of_line,
     scene::{Instance, Kind as Shape},
     style::{Align, LayoutStyle, Length, Look},
-    text::{CaretLine, Fit, TextEngine},
+    text::{CaretLine, Fit, RichText, TextEngine},
+    theme,
     tree::{Kind, NONE, Tree},
     window::Window,
     words::Words,
@@ -89,7 +90,7 @@ impl Tree {
         // Room for rounding in the sum of the text and its padding.
         const SLACK: f32 = 0.01;
         let limited = layout.size[0].kind != Length::FIT || layout.max[0].is_finite();
-        let fit = match (layout.wrap != 0, limited) {
+        let fit = match (layout.wraps(), limited) {
             (_, false) => Fit::Line,
             (true, true) => Fit::Wrap(room + SLACK),
             (false, true) => Fit::Ellipsis(room + SLACK),
@@ -100,17 +101,34 @@ impl Tree {
     /// The lines of a label with the places of their letters, from the top left inside its padding.
     fn label_lines(&self, engine: &mut dyn TextEngine, e: u32) -> Vec<CaretLine> {
         let layout = &self.style(e).layout;
-        let (room, fit, aligned) = Self::text_fit(layout, self.geometry[e as usize].size[0]);
-        let (text, font) = (self.texts[e as usize].as_str(), layout.text());
+        let words = &self.texts[e as usize];
+        let icons = layout.icon_room(!words.is_empty());
+        let width = self.geometry[e as usize].size[0] - icons[0] - icons[1];
+        let (room, fit, aligned) = Self::text_fit(layout, width);
         let share = Align::share(layout.align);
         let mut lines = Vec::new();
-        if aligned {
-            engine.caret_lines(text, &font, Fit::Wrap(room), share, &mut lines);
-            return lines;
+        let rich = RichText {
+            text: words.as_str(),
+            spans: words.spans(),
+            style: layout.text(),
+            fit: if aligned { Fit::Wrap(room) } else { fit },
+            share: aligned.then_some(share),
+        };
+        let mut by = icons[0];
+        if rich.spans.is_empty() {
+            let share = rich.share.unwrap_or(0.);
+            engine.caret_lines(rich.text, &rich.style, rich.fit, share, &mut lines);
+        } else {
+            engine.rich_caret_lines(&rich, &mut lines);
         }
-        engine.caret_lines(text, &font, fit, 0., &mut lines);
-        if layout.align > 1 {
-            let by = ((room - engine.measure(text, &font, fit)[0]) * share).max(0.);
+        if !aligned && layout.align > 1 {
+            let size = match rich.spans.is_empty() {
+                true => engine.measure(rich.text, &rich.style, fit),
+                false => engine.measure_rich(&rich),
+            };
+            by += ((room - size[0]) * share).max(0.);
+        }
+        if by != 0. {
             for caret in lines.iter_mut().flat_map(|l| &mut l.carets) {
                 (caret.x, caret.end) = (caret.x + by, caret.end + by);
             }
@@ -123,7 +141,12 @@ impl Tree {
         let layout = &self.style(e).layout;
         let [x, y] = [0, 1].map(|a| (at[a] - place[a]) / scale - layout.padding[a]);
         let lines = self.label_lines(engine, e);
-        let number = (y / layout.line()).max(0.) as usize;
+        // A larger icon moves the first line down.
+        let lower = match layout.icons != [0; 2] {
+            true => (layout.icon_size - layout.line()).max(0.) / 2.,
+            false => 0.,
+        };
+        let number = ((y - lower) / layout.line()).max(0.) as usize;
         let Some(line) = lines.get(number.min(lines.len().saturating_sub(1))) else {
             return 0;
         };
@@ -207,7 +230,7 @@ impl Tree {
             bars_of_line(line, range, extra, |from, to| {
                 out.push(Instance {
                     rect: [at[0] + from, y, to - from, layout.line()],
-                    color: SELECTION,
+                    color: theme::SELECTION,
                     space_kind: Instance::pack(space, Shape::Box),
                     ..Instance::default()
                 });

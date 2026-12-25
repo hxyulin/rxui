@@ -452,7 +452,7 @@ fn sizes_of_text_and_borders_follow_values() {
     assert_eq!(t.rect(t.find("size"))[2..], [40., 40.]);
     let e = t.find("size");
     let look = t.window.tree.style(e).look;
-    assert_eq!((look.radius, look.border), (20., 20.));
+    assert_eq!((look.radii[0], look.borders[0]), (20., 20.));
     t.compare_with_new("another size");
 }
 

@@ -31,7 +31,7 @@ struct Video {
     uint space;
 };
 constant uint BOX = 1, SHADOW = 2, GLYPH = 3, COLOR_GLYPH = 4;
-constant uint LINE = 5, ARC = 6, PATH = 7, SERIES = 8;
+constant uint LINE = 5, ARC = 6, PATH = 7, SERIES = 8, GRADIENT = 9;
 // Numbers of an instance, and those that belong to the shape before it.
 constant uint WORDS = 12, DATA = 11;
 constant float GAP = 1e30;
@@ -41,7 +41,8 @@ float3 linear_from_srgb(float3 c) {
 }
 // Straight linear color of a paint.
 float4 paint_color(uint paint, constant Uniforms &frame, constant float4 *colors) {
-    float4 color = 0.0;
+    // A color that the table lacks is easy to see.
+    float4 color = float4(1.0, 0.0, 1.0, 1.0);
     if (paint >> 31 != 0) {
         uint index = paint & 0x7fffffff;
         if (index < frame.colors) color = colors[index];
@@ -109,7 +110,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     const device Instance &instance = instances[index];
     uint kind = instance.space_kind >> 24;
     uint space_index = instance.space_kind & 0xffffff;
-    if (kind == 0 || kind > SERIES || space_index >= frame.spaces) return out;
+    if (kind == 0 || kind > GRADIENT || space_index >= frame.spaces) return out;
     Space space = spaces[space_index];
     float2 corner = float2(vertex_index & 1, vertex_index >> 1);
     float pixels = space.scale * frame.scale;
@@ -118,7 +119,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     out.kind = kind;
     out.color = paint_color(instance.color, frame, colors);
     out.color.a *= space.opacity;
-    if (kind >= LINE) {
+    if (kind >= LINE && kind != GRADIENT) {
         float4 shape = instance.shape;
         const device float *numbers = (const device float *)instances;
         if (kind >= PATH && !is_complete(numbers, index, kind, shape, frame.instances)) return out;
@@ -145,7 +146,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
         }
         return out;
     }
-    if (kind >= GLYPH) {
+    if (kind >= GLYPH && kind != GRADIENT) {
         float2 size = rect.zw * pixels;
         // An image with one texel per pixel belongs on whole pixels. Half a pixel goes down.
         // The small offset keeps all glyphs of a text on the same side.
@@ -169,7 +170,7 @@ vertex Fragment instance_vertex(uint vertex_index [[vertex_id]], uint index [[in
     out.half_size = half_size;
     out.radii = fitted(instance.shape, rect.zw);
     out.border = instance.border;
-    if (kind == BOX && instance.border > 0.0) {
+    if (kind == GRADIENT || (kind == BOX && instance.border > 0.0)) {
         out.border_color = paint_color(instance.border_color, frame, colors);
         out.border_color.a *= space.opacity;
     }
@@ -333,7 +334,7 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
                                   const device float *numbers [[buffer(0)]],
                                   texture2d<float> mask [[texture(0)]],
                                   texture2d<float> color_glyphs [[texture(1)]]) {
-    if (in.kind >= LINE) return canvas_color(in, numbers);
+    if (in.kind >= LINE && in.kind != GRADIENT) return canvas_color(in, numbers);
     constexpr sampler linear_sampler(filter::linear, address::clamp_to_edge);
     if (in.kind == GLYPH) {
         return premultiplied(in.color, mask.sample(linear_sampler, in.local, level(0)).r);
@@ -346,6 +347,11 @@ fragment float4 instance_fragment(Fragment in [[stage_in]],
                              shadow_coverage(in.local, in.half_size, in.radii, in.border));
     }
     float outer = box_coverage(in.local, in.half_size, in.radii);
+    if (in.kind == GRADIENT) {
+        float2 part = saturate(in.local / in.half_size * 0.5 + 0.5);
+        return mix(premultiplied(in.color, 1.0), premultiplied(in.border_color, 1.0),
+                   in.border > 0.0 ? part.x : part.y) * outer;
+    }
     float4 fill = premultiplied(in.color, outer);
     if (in.kind == SHADOW || in.border <= 0.0) return fill;
     float2 inner_size = max(in.half_size - in.border, 0.0);

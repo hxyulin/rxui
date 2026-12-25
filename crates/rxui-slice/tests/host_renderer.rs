@@ -246,6 +246,7 @@ fn elements_show_streams(rendering: Rendering) {
     });
     let (mut canvas, mut target) = (Canvas::new(None), Memory::new(&mut renderer));
     let mut window = Window::new(&view, SIZE.map(|v| v as f32), 1.);
+    window.set_colors([0., 0., 0., 1.], &[]);
     let mut look = |canvas: &mut Canvas, window: &mut Window, renderer: &mut Renderer| {
         // One that `recover` replaced has no memory for the old target.
         if canvas.size() == [0; 2] {

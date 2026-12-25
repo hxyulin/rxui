@@ -16,7 +16,7 @@ mod dashboard;
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use rxui_slice::{
-        Entity, Rendering,
+        Entity, Rendering, ThemeMode,
         web::{WebCanvas, log_panics},
     };
     log_panics();
@@ -26,6 +26,7 @@ fn main() {
         .font(include_bytes!(
             "../../rxui/tests/fonts/SourceSans3-Regular.otf"
         ))
+        .theme_mode(ThemeMode::Dark)
         .background([0.09, 0.1, 0.13, 1.])
         .rendering(match has("gpu") {
             true => Rendering::Gpu,

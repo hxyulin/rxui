@@ -268,7 +268,8 @@ impl Window {
         let own = self.element_id(e);
         let birth = self.tree.heads[e as usize].birth;
         let kind = self.tree.heads[e as usize].kind;
-        let facts = self.read_facts(e);
+        let mut facts = self.read_facts(e);
+        self.add_links(e, &mut facts.items);
         let mut node = self.element_node(e, &facts);
         let was_active = match facts.active {
             true => !tree.active.insert(own),

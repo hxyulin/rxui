@@ -1,6 +1,6 @@
 //! Positions and sizes far outside of the window, on the CPU backend.
 use rxui_slice::{
-    Entity, FixedText, Plot, Series, Stroke, Transform, Ui, Value, View, Window,
+    Entity, FixedText, Plot, Series, Shadow, Stroke, Transform, Ui, Value, View, Window,
     cpu::{Cpu, CpuTarget, Format},
     scene::{Backend, Paint},
     text::TextEngine,
@@ -41,7 +41,7 @@ impl View for Far {
                 .bind_width(of(3, 30.))
                 .bind_height(of(4, 8.))
                 .background(BLUE)
-                .shadow(4., RED)
+                .shadow(Shadow::new(RED).blur(8.))
                 .bind_translate(move |this| [x(this), y(this)]);
             let (x, y) = (of(5, 3.), of(6, 0.));
             ui.row()

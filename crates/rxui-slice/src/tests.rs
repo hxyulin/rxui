@@ -12,6 +12,8 @@ mod access;
 mod animation;
 mod app;
 mod areas;
+mod boxes;
+mod buttons;
 mod canvas;
 mod cases;
 mod choosing;
@@ -32,11 +34,13 @@ mod edits;
 mod forms;
 mod hazards;
 mod heights;
+mod icons;
 mod input;
 mod keys;
 mod layout;
 mod library;
 mod lists;
+mod look;
 mod page;
 mod places;
 mod popups;
@@ -48,6 +52,7 @@ mod select;
 mod setup;
 mod sources;
 mod spaces;
+mod spans;
 mod tasks;
 mod tooltips;
 mod traps;
@@ -227,6 +232,10 @@ impl<V: View> Test<V> {
         );
         counts
     }
+    /// What the backend has at a place of its buffer.
+    pub fn screen_instance(&self, at: u32) -> Instance {
+        self.screen.buffer[at as usize]
+    }
     pub fn text(&mut self) -> String {
         self.frame();
         self.screen.text()
@@ -282,10 +291,11 @@ impl<V: View> Test<V> {
         let new = Self::of(&self.view, size);
         let shown = |screen: &Screen| {
             let mut all = screen.shown();
-            all.retain(|s| s.color != crate::bars::COLOR);
+            all.retain(|s| s.color != crate::theme::SCROLL_BAR);
             all
         };
         assert_eq!(shown(&self.screen), shown(&new.screen), "{what}");
+        assert_eq!(self.screen.colors, new.screen.colors, "{what}");
     }
 }
 

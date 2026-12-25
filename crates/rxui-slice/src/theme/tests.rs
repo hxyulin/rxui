@@ -1,0 +1,112 @@
+use super::*;
+use crate::ColorScheme;
+
+/// Contrast of a text color on what is behind it, with the surface below that.
+fn on(theme: &Theme, text: Paint, fill: Paint, under: Paint) -> f32 {
+    let of = |name| {
+        let [r, g, b, a] = theme.color(name);
+        [decode(r), decode(g), decode(b), a]
+    };
+    contrast(of(text), over(of(fill), of(under)))
+}
+fn check_contrast(theme: &Theme, what: &str) {
+    for under in [BACKGROUND, SURFACE, RAISED] {
+        for (text, faint) in [
+            (FOCUS, ACCENT_SUBTLE),
+            (DANGER, DANGER_SUBTLE),
+            (WARNING, WARNING_SUBTLE),
+            (SUCCESS, SUCCESS_SUBTLE),
+        ] {
+            for fill in [under, faint] {
+                let got = on(theme, text, fill, under);
+                assert!(got >= 4.49, "{what}: {text:?} on {fill:?} is {got}");
+            }
+        }
+        assert!(on(theme, TEXT, ROW_HOVER, under) >= 7., "{what}");
+        assert!(on(theme, TEXT_MUTED, under, under) >= 4.49, "{what}");
+    }
+    for (text, fill) in [
+        (ACCENT_TEXT, ACCENT),
+        (ACCENT_TEXT, ACCENT_HOVER),
+        (ACCENT_TEXT, ACCENT_PRESSED),
+        (SELECTION_TEXT, SELECTION),
+        (TEXT, ROW_SELECTED),
+        (TEXT, ROW_SELECTED_INACTIVE),
+        (TEXT, CONTROL),
+        (TEXT, INPUT),
+    ] {
+        let got = on(theme, text, fill, SURFACE);
+        assert!(got >= 4.49, "{what}: {text:?} on {fill:?} is {got}");
+    }
+}
+
+#[test]
+fn all_themes_are_complete_and_readable() {
+    let mut themes = vec![
+        ("light".to_owned(), Theme::light()),
+        ("dark".to_owned(), Theme::dark()),
+        ("high contrast".to_owned(), Theme::high_contrast()),
+    ];
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        for accent in [
+            0x3a6fe5, 0x10a37f, 0xffc600, 0xf74f9e, 0x8c8c8c, 0xffffff, 0,
+        ] {
+            let theme = Theme::generate(ThemeSeed::new(scheme, Paint::rgb(accent)));
+            assert_eq!(theme.is_dark(), scheme == ColorScheme::Dark);
+            themes.push((format!("{scheme:?} {accent:06x}"), theme));
+        }
+    }
+    for (what, theme) in &themes {
+        for (name, paint) in COLORS {
+            assert_ne!(theme.color(*paint), MAGENTA, "{what} has no {name}");
+        }
+        check_contrast(theme, what);
+    }
+}
+#[test]
+fn the_names_have_the_numbers_of_the_table() {
+    assert!(COLORS.len() <= RESERVED as usize);
+    for (n, (_, paint)) in COLORS.iter().enumerate() {
+        assert_eq!(paint.theme_index(), Some(n as u32));
+    }
+    assert_eq!(own_color(0).theme_index(), Some(64));
+    assert_eq!(Theme::dark().color(own_color(3)), MAGENTA);
+    let theme = Theme::dark().own_colors([Paint::rgb(0xff0000), DANGER]);
+    assert_eq!(theme.color(own_color(0)), [1., 0., 0., 1.]);
+    assert_eq!(theme.color(own_color(1)), theme.color(DANGER));
+    assert_eq!(theme.table().len(), 66);
+}
+#[test]
+fn a_theme_can_change_sizes_and_shadows() {
+    let ring = Shadow::new(Paint::rgb(0xffffff)).spread(1.);
+    let theme = Theme::dark()
+        .with_size(RADIUS, 0.)
+        .with_shadow(POPOVER_SHADOW, ring);
+    for density in [Density::Balanced, Density::Compact] {
+        let theme = theme.clone().in_density(density);
+        let sizes = [RADIUS, POPOVER_BLUR, POPOVER_Y, POPOVER_SPREAD].map(|s| theme.size(s));
+        assert_eq!(sizes, [0., 0., 0., 1.]);
+    }
+    let compact = theme.in_density(Density::Compact);
+    assert_eq!((compact.size(BODY), compact.size(3.)), (12., 3.));
+    assert_eq!(compact.color(POPOVER_SHADOW_COLOR), [1.; 4]);
+    // The themes of RXUI have the same sizes, so a switch changes only colors.
+    let sizes = [Theme::light(), Theme::dark(), Theme::high_contrast()].map(|t| t.0.sizes);
+    assert!(sizes.iter().all(|s| *s == sizes[0]));
+}
+#[test]
+fn the_mode_and_the_system_choose_the_theme() {
+    let now = || look().theme;
+    assert_eq!(now(), Theme::dark());
+    set_system(Some(ColorScheme::Light), false);
+    assert_eq!(now(), Theme::light());
+    set_system(Some(ColorScheme::Light), true);
+    assert_eq!(now(), Theme::high_contrast());
+    let before = version();
+    set_theme_mode(ThemeMode::Dark);
+    assert_eq!((now(), version()), (Theme::dark(), before + 1));
+    // Nothing differs, so no window does anything.
+    set_system(None, false);
+    set_theme_mode(ThemeMode::System);
+    assert_eq!(version(), before + 1);
+}

@@ -2,7 +2,7 @@
 use super::{Test, logged};
 use crate::{
     DragEvent, Element, Find, ListValue, Modifiers, PointerButton, Pose, RowHeight, ScrollAxes,
-    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, bars, scene::Paint, timer,
+    ScrollBars, ScrollHandle, Spring, TestUi, Ui, Value, View, scene::Paint, theme, timer,
     tree::Kind, view::kinds,
 };
 use std::time::Duration;
@@ -62,7 +62,7 @@ fn log(count: u32, stays: bool) -> (Test<Log>, ScrollHandle, ListValue<u32>) {
 /// The visible bars.
 fn shown_bars<V: View>(t: &Test<V>) -> Vec<[f32; 4]> {
     let all = t.screen.shown().into_iter();
-    let bars = all.filter(|s| [bars::COLOR, bars::HELD].contains(&s.color));
+    let bars = all.filter(|s| [theme::SCROLL_BAR, theme::SCROLL_BAR_HELD].contains(&s.color));
     bars.map(|s| s.rect).collect()
 }
 

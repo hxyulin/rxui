@@ -6,13 +6,14 @@ use crate::{
     each::Each,
     follow::{self, Follower, Track, touched},
     record::{Bound, Content, NO_PARENT, Node, Setting, Site, found_mistake},
+    scene::Paint,
     tree::{NONE, What},
     window::Window,
     words::Out,
 };
 use log::Level;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
 };
@@ -80,6 +81,10 @@ impl Checks {
             && (self.loose != follow::loose_changes()
                 || !matches!(self.listened.get(), Listened::None))
     }
+    /// Takes everything as it is now, because a mistake was reported already.
+    pub fn skip(&mut self) {
+        self.at = touched();
+    }
     pub fn take_expected(&mut self) -> bool {
         std::mem::take(&mut self.expects_change)
     }
@@ -104,7 +109,28 @@ fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
     catch_unwind(AssertUnwindSafe(run)).ok()
 }
 
+thread_local! {
+    /// Numbers of colors without a value that were reported already.
+    static MISSING: RefCell<HashSet<u32>> = RefCell::default();
+}
 impl Window {
+    /// Reports colors of the theme that have no value, once for each number.
+    pub(crate) fn check_colors(&self, count: usize) {
+        use crate::{scene::Kind, theme};
+        // The entries after a shape are numbers, and have the kind of an empty one.
+        let shown = self.tree.scene.data.iter();
+        let shown = shown.filter(|i| i.space_kind >> 24 != Kind::Empty as u32);
+        let used = shown.flat_map(|i| [i.color, i.border_color]);
+        for at in used.filter_map(Paint::theme_index) {
+            if at as usize >= count && MISSING.with_borrow_mut(|m| m.insert(at)) {
+                let name = match theme::COLORS.len() <= at as usize && at >= theme::RESERVED {
+                    true => format!("`theme::own_color({})`", at - theme::RESERVED),
+                    false => format!("the color {at}"),
+                };
+                log::warn!("the theme has no value for {name}, so it is magenta");
+            }
+        }
+    }
     /// Turns the check of debug builds on or off. It costs as much as building everything.
     /// A release build has no check, and this does nothing there.
     pub fn set_checks(&mut self, on: bool) {
@@ -138,7 +164,8 @@ impl Window {
             self.checks.listened.take();
             self.checks.loose = follow::loose_changes();
         }
-        if !self.checks.on || self.checks.at == now || follow::is_queued(self.id) {
+        let waits = follow::is_queued(self.id) || !self.tree.resized.is_empty();
+        if !self.checks.on || self.checks.at == now || waits {
             return;
         }
         self.checks.at = now;
@@ -170,7 +197,8 @@ impl Window {
                 continue;
             }
             if let What::Canvas(draw, drawing) = &scope.what {
-                let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
+                let size = self.tree.geometry[e as usize].size;
+                let mut canvas = Canvas::new(size, self.around().theme.clone());
                 let done = quietly_as(Track::Signature(0), || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));
@@ -225,9 +253,10 @@ impl Window {
     /// Whether an element has a property already.
     fn shows(&self, e: u32, setting: Setting, out: &Out) -> bool {
         if let Setting::Text = setting {
-            return self.tree.texts[e as usize].as_str() == out.as_str();
+            let words = &self.tree.texts[e as usize];
+            return words.as_str() == out.as_str() && words.spans() == out.spans;
         }
-        let now = self.tree.style(e);
+        let now = self.tree.named_style(e);
         let mut style = *now;
         setting.apply(&mut style);
         style == *now
@@ -323,12 +352,12 @@ impl Window {
             if e == NONE || self.tree.heads[e as usize].kind != node.kind {
                 return Some(node.site);
             }
-            let (mut style, mut text) = (node.style, node.text.as_str().to_owned());
+            let (mut style, mut text) = (node.style, node.text.clone());
             for (bound, ..) in &node.binds {
                 let mut out = Out::default();
                 if let Bound::View(run) = bound {
                     match quietly(|| run.run(&mut out))? {
-                        Setting::Text => text = out.as_str().to_owned(),
+                        Setting::Text => text = out.words(),
                         setting => setting.apply(&mut style),
                     }
                 }
@@ -344,8 +373,8 @@ impl Window {
                 }
                 _ => true,
             };
-            if style != *self.tree.style(e)
-                || text != self.tree.texts[e as usize].as_str()
+            if style != *self.tree.named_style(e)
+                || !text.is_same(&self.tree.texts[e as usize])
                 || extra.and_then(|x| x.key) != node.key
                 || !same_rows
             {
@@ -367,6 +396,6 @@ fn same_template(a: &[Node], b: &[Node]) -> bool {
             a.kind == b.kind
                 && a.parent == b.parent
                 && a.style == b.style
-                && a.text.as_str() == b.text.as_str()
+                && a.text.is_same(&b.text)
         })
 }

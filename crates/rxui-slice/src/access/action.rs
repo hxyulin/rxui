@@ -78,6 +78,10 @@ impl Window {
     fn item_action(&mut self, e: u32, key: u32, action: Action) -> bool {
         match action {
             Action::ScrollIntoView => self.show_element(e),
+            Action::Click if self.tree.has_links(e) => {
+                self.open_link(e, key);
+                true
+            }
             Action::Click if !self.tree.is_disabled(e) => {
                 let Some(press) = self.access_of(e).and_then(|a| a.press.clone()) else {
                     return false;

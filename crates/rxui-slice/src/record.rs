@@ -8,6 +8,7 @@ use crate::{
     each::RowSet,
     edit::InputSpec,
     entity::Entity,
+    icon::Icon,
     input::{EventState, On},
     key::KeyId,
     movable::Movable,
@@ -16,7 +17,8 @@ use crate::{
     scene::Paint,
     scroll::AreaSpec,
     seal::Sealed,
-    style::Style,
+    style::{Look, Size, Style},
+    theme::Theme,
     tree::Kind,
     value::{Derived, Value},
     words::{Out, Words},
@@ -100,8 +102,8 @@ pub enum Setting {
     Nothing,
     /// The text is in the buffer.
     Text,
-    Width(f32),
-    Height(f32),
+    Width(Size),
+    Height(Size),
     WidthFraction(f32),
     HeightFraction(f32),
     Background(Paint),
@@ -112,40 +114,52 @@ pub enum Setting {
     Offset([f32; 2]),
     Disabled(bool),
     Inert(bool),
-    FontSize(f32),
+    FontSize(Size),
     LineHeight(f32),
-    Radius(f32),
-    Border(f32),
+    Radius(Size),
+    Border(Size),
+    LeadingIcon(Option<Icon>),
+    TrailingIcon(Option<Icon>),
+    IconSize(Size),
 }
 impl Setting {
     /// Writes everything but the text.
     pub(crate) fn apply(self, style: &mut Style) {
-        use crate::style::{Length, Look};
+        use crate::style::{Length, clean};
         match self {
             Self::Text | Self::Nothing => {}
-            Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
-            Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
+            Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w.0),
+            Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h.0),
             Self::WidthFraction(part) => {
-                style.layout.size[0] = Length::new(Length::FRACTION, part);
+                style.layout.size[0] = Length::new(Length::FRACTION, clean(part));
             }
             Self::HeightFraction(part) => {
-                style.layout.size[1] = Length::new(Length::FRACTION, part);
+                style.layout.size[1] = Length::new(Length::FRACTION, clean(part));
             }
-            Self::Background(paint) => style.look.background = paint,
+            Self::Background(paint) => {
+                style.look.background = paint;
+                style.look.changes &= !(Look::DOWN | Look::RIGHT);
+            }
             Self::Color(paint) => style.look.color = paint,
             Self::BorderColor(paint) => style.look.border_color = paint,
-            Self::Opacity(opacity) => style.look.opacity = opacity,
-            Self::Translate(by) => style.look.translate = by,
-            Self::Offset(offset) => style.layout.offset = offset,
+            Self::Opacity(opacity) => style.look.opacity = clean(opacity),
+            Self::Translate(by) => style.look.translate = by.map(clean),
+            Self::Offset(offset) => style.layout.offset = offset.map(clean),
             Self::Disabled(disabled) => style.look.disabled = disabled.into(),
             Self::Inert(is_inert) => {
                 let look = &mut style.look;
                 look.focusable = (look.focusable & !Look::INERT) | (is_inert as u32 * Look::INERT);
             }
-            Self::FontSize(size) => style.layout.font_size = size,
-            Self::LineHeight(factor) => style.layout.line_height = factor,
-            Self::Radius(radius) => style.look.radius = radius,
-            Self::Border(width) => style.look.border = width,
+            Self::FontSize(size) => style.layout.font_size = size.0,
+            Self::LineHeight(factor) => style.layout.line_height = clean(factor),
+            Self::Radius(radius) => style.look.radii = [radius.0; 4],
+            Self::Border(width) => {
+                style.look.borders = [width.0; 4];
+                style.look.changes &= !Look::SIDES;
+            }
+            Self::LeadingIcon(icon) => style.layout.icons[0] = Icon::code(icon),
+            Self::TrailingIcon(icon) => style.layout.icons[1] = Icon::code(icon),
+            Self::IconSize(size) => style.layout.icon_size = size.0,
         }
     }
 }
@@ -169,6 +183,9 @@ pub enum Target {
     LineHeight,
     Radius,
     Border,
+    LeadingIcon,
+    TrailingIcon,
+    IconSize,
 }
 #[expect(non_upper_case_globals, reason = "they have the names of settings")]
 impl Target {
@@ -278,6 +295,16 @@ pub(crate) struct Node {
 }
 impl Node {
     /// Drops the functions for a property that gets another one, or a fixed value.
+    /// Reports a look that cannot be drawn as it was written.
+    #[cfg(debug_assertions)]
+    pub fn check_look(&self) {
+        if self.style.look.cuts_corner() {
+            report(
+                self.site,
+                "a border on some sides does not follow round corners. It ends where they start",
+            );
+        }
+    }
     pub fn unbind(&mut self, target: Target) {
         if !self.binds.is_empty() {
             // Those of a row are numbered.
@@ -381,6 +408,12 @@ pub(crate) fn is_same_variant(a: &Option<Variant>, b: &Option<Variant>) -> bool 
         (a, b) => a.is_none() && b.is_none(),
     }
 }
+/// What parts can read of the window that shows them.
+#[derive(Clone)]
+pub(crate) struct Around {
+    pub size: Value<[f32; 2]>,
+    pub theme: Value<Theme>,
+}
 /// Collects elements in the order of the calls, parents before their children.
 pub struct Recorder {
     pub(crate) nodes: Vec<Node>,
@@ -390,7 +423,7 @@ pub struct Recorder {
     pub(crate) undo: Undo,
     /// The element of the last control of `ui.add`, if only its order tells it apart from others.
     pub(crate) repeated: Option<u32>,
-    pub(crate) window_size: Value<[f32; 2]>,
+    pub(crate) around: Around,
     /// The queue of the window or the movable that gets the content.
     pub(crate) home: u16,
     /// The content of a different variant shares no elements.
@@ -399,7 +432,7 @@ pub struct Recorder {
     pub(crate) last_variant: Option<Variant>,
 }
 impl Recorder {
-    pub(crate) fn new(states: Vec<State>, window_size: Value<[f32; 2]>, home: u16) -> Self {
+    pub(crate) fn new(states: Vec<State>, around: Around, home: u16) -> Self {
         Self {
             nodes: Vec::new(),
             parent: NO_PARENT,
@@ -410,7 +443,7 @@ impl Recorder {
             hooks: Vec::new(),
             undo: Undo::default(),
             repeated: None,
-            window_size,
+            around,
             home,
             variant: None,
             last_variant: None,
@@ -436,6 +469,11 @@ impl Recorder {
     }
     #[track_caller]
     pub(crate) fn add(&mut self, kind: Kind, text: Words) -> &mut Node {
+        if self.nodes.len() == self.nodes.capacity() && self.nodes.len() >= 64 {
+            // A growing list is copied, and a node is large. The list lives only until its elements
+            // exist, so fewer copies are worth the room.
+            self.nodes.reserve(self.nodes.len() * 3);
+        }
         self.nodes.push(Node {
             kind,
             parent: self.parent,
@@ -476,7 +514,7 @@ impl Recorder {
     }
     /// A recorder for the template of a list.
     pub(crate) fn template(&self) -> Self {
-        Self::new(Vec::new(), self.window_size.clone(), self.home)
+        Self::new(Vec::new(), self.around.clone(), self.home)
     }
     /// The states of this run, for the next one.
     pub(crate) fn take_states(&mut self) -> Vec<State> {
@@ -599,12 +637,52 @@ pub trait Property<T>: Sealed {
     /// Converts it.
     fn prop(self) -> Prop<T>;
 }
+/// What fills a box: a color, a value with one, or a [`Gradient`](crate::Gradient).
+pub trait Background: Sealed {
+    /// Converts it.
+    #[doc(hidden)]
+    fn fill(self) -> Filled;
+}
+#[doc(hidden)]
+#[expect(missing_debug_implementations, reason = "a function has none")]
+pub enum Filled {
+    Color(Prop<Paint>),
+    Gradient(crate::Gradient),
+}
+impl<T: Property<Paint> + Sealed> Background for T {
+    fn fill(self) -> Filled {
+        Filled::Color(self.prop())
+    }
+}
+impl Background for crate::Gradient {
+    fn fill(self) -> Filled {
+        Filled::Gradient(self)
+    }
+}
 macro_rules! fixed {
     ($($t:ty),*) => {$(impl Property<$t> for $t {
         fn prop(self) -> Prop<$t> { Prop::Fixed(self) }
     })*};
 }
-fixed!(f32, [f32; 2], Paint, bool);
+fixed!(f32, [f32; 2], Paint, bool, Size, Option<Icon>);
+/// Some properties also take another type that converts, such as a number for a size.
+macro_rules! converted {
+    ($from:ty, $to:ty: $($source:ty)*) => {
+        impl Property<$to> for $from {
+            fn prop(self) -> Prop<$to> {
+                Prop::Fixed(self.into())
+            }
+        }
+        $(impl Property<$to> for $source {
+            fn prop(self) -> Prop<$to> {
+                let value = self.clone();
+                Prop::Bound(Rc::new(move || value.get().into()))
+            }
+        })*
+    };
+}
+converted!(f32, Size: &Value<f32> Value<f32> &Derived<f32> Derived<f32>);
+converted!(Icon, Option<Icon>: &Value<Icon> Value<Icon> &Derived<Icon> Derived<Icon>);
 impl<T: Clone + 'static> Property<T> for &Value<T> {
     fn prop(self) -> Prop<T> {
         let value = self.clone();

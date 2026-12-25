@@ -1,19 +1,20 @@
 # RXUI 0.3 style
 
-Part of the [0.3 design](design-0.3.md). Status: a design. Some claims were tried in throwaway code, see
-[What was tried](#what-was-tried). Nothing here is in `crates/rxui-slice`.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
 
 This page covers the theme, density, icons, fonts, text with several styles, shadows, gradients and
-borders. It ends with [the decisions for the owner](#decisions-for-the-owner).
+borders. `examples/style_pictures.rs` draws all of it with the CPU and with Metal. In light, dark, high contrast
+and compact, the two pictures differ by at most 3 of 255.
 
 ## Summary
 
 - **One idea carries most of the page:** a style can hold a number or a name of the theme, for colors and
   for sizes. A new theme changes the table behind the names. It runs no view code.
-- **The data comes from 0.2:** its 36 colors, its sizes, its icons, its presets and `Theme::generate`.
-- **New concepts:** `Size`, `Theme`, `Icon`, `FontFamily`, `Shadow` and `TextRole`. Four of them exist in
-  0.2.
-- **No new shader** is needed for icons, fonts, spans or text shadows. A gradient needs one.
+- **The data comes from 0.2:** its 36 colors, its sizes, its icons, its presets and `Theme::generate`. The colors
+  of scroll bars are new.
+- **New concepts:** `Size`, `Theme`, `Icon`, `FontFamily`, `Shadow`, `Gradient` and `TextRole`.
+- **One new kind of box** for the backends: the gradient. Icons and shadows of text are glyphs for them.
+- **Buttons, inputs, tooltips, chosen rows and scroll bars** have the look of the theme without any code.
 
 ## Colors
 
@@ -21,24 +22,36 @@ borders. It ends with [the decisions for the owner](#decisions-for-the-owner).
 use rxui::theme;
 
 ui.column().background(theme::SURFACE).border_color(theme::BORDER).show(|ui| {
-    ui.text("Connected").color(theme::SUCCESS);
-    ui.text("Channel 4").color(Paint::rgb(0xff8800));
+    ui.label("Connected").color(theme::SUCCESS);
+    ui.label("Channel 4").color(Paint::rgb(0xff8800));
 });
 ```
 
-`theme::SURFACE` is a constant of the type `Paint`, which the slice has. It is the index of an entry in
+`theme::SURFACE` is a constant of the type `Paint`, which every color has. It is the index of an entry in
 the table of colors. So a style stays plain numbers, and the backends need no change.
 
 The names are those of 0.2, in capitals: `BACKGROUND`, `SURFACE`, `RAISED`, `CONTROL`, `TEXT`,
 `TEXT_MUTED`, `DIVIDER`, `ACCENT`, `DANGER`, `WARNING`, `SUCCESS` and so on. Users of 0.2 replace
 `ThemeColor::Surface` by `theme::SURFACE`.
 
-| | `theme::SURFACE` | `Paint::SURFACE` |
-| --- | --- | --- |
-| For | Colors and sizes are in one place. `theme::` in an editor lists all names | No import for colors |
-| Against | One more module | Sizes need a second place, and own colors look different |
+Some names say where RXUI itself uses them:
 
-**Recommended: `theme::SURFACE`.**
+| Names | Used by |
+| --- | --- |
+| `CONTROL`, `CONTROL_HOVER`, `CONTROL_PRESSED`, `BORDER` | Buttons |
+| `INPUT`, `INPUT_BORDER`, `CARET`, `PREEDIT`, `TEXT_MUTED` | Inputs, and their placeholder |
+| `FOCUS` | The border of what has the keyboard focus, and links |
+| `SELECTION`, `SELECTION_TEXT` | Selected text in inputs and labels |
+| `ROW_SELECTED`, `ROW_SELECTED_INACTIVE` | Chosen rows of a list with the focus, and without it |
+| `SCROLL_BAR`, `SCROLL_BAR_HELD` | The thumb of a scroll bar |
+| `RAISED`, `RAISED_BORDER`, `POPOVER_SHADOW` | Tooltips |
+| `SCRIM` | The window behind a dialog |
+
+Popups, dialogs, hover cards and previews of a drag show only what the application puts into them. They have no
+background of their own.
+
+The border of the focus of a list or a scroll area is above its content. Otherwise the rows would cover it. With
+`ScrollBars::None` it is below the content, as for other elements.
 
 ### Own colors
 
@@ -48,29 +61,24 @@ An application gives numbers to its own colors, and each theme has a value for e
 const TRACE: Paint = theme::own_color(0);
 const GRID: Paint = theme::own_color(1);
 
-let light = Theme::light().own_colors([rgb(0x1f6feb), rgb(0xd0d7de)]);
-let dark = Theme::dark().own_colors([rgb(0x58a6ff), rgb(0x30363d)]);
+let light = Theme::light().own_colors([Paint::rgb(0x1f6feb), Paint::rgb(0xd0d7de)]);
+let dark = Theme::dark().own_colors([Paint::rgb(0x58a6ff), Paint::rgb(0x30363d)]);
 ```
 
 RXUI reserves the first 64 entries of the table for itself. A missing own color is drawn in magenta, and
 debug builds name its number. A library of controls does not take numbers, because two libraries could
 take the same one. It takes a `Paint` as an argument.
 
-Names as text, like `define_color("trace", ...)` in 0.2, avoid the numbers. They need a lookup and can be
-misspelled. Neither application uses them.
-
 **Cost:** 16 bytes for each color and window. A new theme writes this table and nothing else.
 
 ## Sizes and density
-
-This is the largest change in the page. Today a button of the slice has fixed paddings, and an
-application would have to set the height and the padding of each control.
 
 ```rust,ignore
 ui.button("Start");                                    // height, padding and radius of the theme
 ui.button("Start").height(36.);                        // an own height
 ui.row().height(theme::ROW_HEIGHT).gap(8.);            // a size of the theme
-ui.text("3 errors").font_size(theme::CAPTION);
+ui.list(&self.files, theme::ROW_HEIGHT, |ui| ...);     // the rows follow the density
+ui.label("3 errors").font_size(theme::CAPTION);
 ```
 
 A method that takes a number takes `Size`: a number or a name of the theme. Numbers are written as
@@ -95,34 +103,59 @@ density. They are not names of the theme.
 
 **The height of a control that fits its content is at least `CONTROL_HEIGHT`.** Its text is in the
 middle. So a button with two lines grows, and `.height(20.)` replaces the whole rule. An application
-never has to remove a padding first.
+never has to remove a padding first. `.control_height()` gives another element the same rule.
 
 ### How it is stored
 
-| | A. Names stay in the style | B. Names become numbers while a view is built |
-| --- | --- | --- |
-| A new density | Replaces the numbers of each distinct style, then lays out once | Runs all views and parts again, then lays out once |
-| Bindings and lists | Not touched | Bindings with sizes need to follow the theme |
-| Memory | 200 bytes more for each distinct style | None |
-| Code | Each change of a style must start from the version with names | Simple |
+Names stay in the style, so a new density runs no view code. A name is a NaN with a number in its low bits, and
+a style stays plain numbers. The core keeps each distinct style twice: with names, and with numbers for layout
+and painting. A window has tens of distinct styles and thousands of elements. A new density replaces the numbers
+of each distinct style, and lays out once. A list keeps its first visible row.
 
-**Recommended: A.** A name is a NaN with a number in its low bits, so a style stays plain numbers. The
-core keeps each distinct style twice: with names, and with numbers for layout and painting. A window has
-tens of distinct styles and thousands of elements.
+The code of the core has two rules:
 
-The trial changed the density of a window with rows of two labels and a button. Then it compared each
-place and glyph with those of a new window. They were equal, also after the way back.
+- **A change of a style starts from the version with names.** Otherwise a name becomes a number and does not
+  follow the density.
+- **Each number of an application goes through `clean`.** A NaN with the bits of a name would change with the
+  theme. `clean` turns every NaN into the usual one. A test gives NaNs with several bit patterns to all methods
+  and bindings. This costs nothing that can be measured.
 
-| Thousand instructions | Create the window | New density | Styles |
-| --- | ---: | ---: | ---: |
-| 100 rows and 20 buttons | 13,700 | 1,100 | 6 |
-| 6,400 rows without a virtual list | 44,000 | 27,500 | 6 |
+A NaN is not equal to itself, so styles are compared by their bytes.
 
-A change of one label costs the same as before: 10,200 instructions, or 27,200 with a new width. To
-create or change everything costs up to 5% more in the trial. The reason is not known.
+A random test changes the theme, the density, texts, rows and popups. After each step it compares every place and
+glyph with those of a new window.
 
-There is one trap. A NaN is not equal to itself, so styles must be compared by their bytes. The trial
-first compared numbers, and nine tests of the slice failed.
+**Numbers that do not follow the density:** those that code calculates, such as `RowHeight::by`. Read
+`ui.theme()` there.
+
+### What it costs
+
+The first trial cost up to 5% more when everything was created or changed. There were three reasons:
+
+- Code for icons, spans and shadows stood in the functions that write plain text. It is now in functions of its
+  own, and each distinct style has a flag for a text that draws only letters.
+- The copy of a short text was no longer a part of its caller.
+- A recorded element grew from 376 to 424 bytes. The list of them is copied when it grows, so it now
+  grows in larger steps.
+
+These are thousands of instructions of `examples/core_cost.rs`, the middle of three runs. "Before" is the crate
+without this page.
+
+| | Before | With style |
+| --- | ---: | ---: |
+| Create 400 labels | 1,681 | 1,679 |
+| Create 25,600 labels | 87,225 | 86,874 |
+| Change one of 400 | 10.0 | 10.0 |
+| Change one of 400, with a new width | 25.7 | 25.6 |
+| Change all 400 | 712 | 696 |
+| Create 100 rows | 624 | 627 |
+| Create 6,400 rows | 26,812 | 26,928 |
+| Remove 6,400 rows | 3,078 | 3,130 |
+| Bytes for each of 100 rows | 1,504 | 1,518 |
+| Bytes for each of 6,400 rows | 466 | 466 |
+
+The first list of a process varies by some percent from run to run. Removing rows costs 1.7% more, and the reason is
+not known.
 
 ### Which windows share a theme
 
@@ -131,8 +164,10 @@ Docking moves elements between windows, so all windows of a thread share their s
 - **Sizes and fonts belong to the application.**
 - **Colors belong to a window.** One window can be dark while the others are light.
 
-Left out are themes for a part of a window, which 0.2 has as `Element::theme`. Neither application uses
-them. A part with other colors can use own colors.
+`WindowOptions::theme` gives a window colors of its own. Left out are themes for a part of a window, which 0.2 has as
+`Element::theme`. A part with other colors can use own colors.
+
+The sizes come from the theme of the application, also in a window with a theme of its own.
 
 ### Themes
 
@@ -144,24 +179,50 @@ App::new()
 // In a listener:
 cx.set_theme_mode(ThemeMode::Dark);          // or System, Light
 cx.set_density(Density::Balanced);
+cx.set_themes(themes);
+
+// One window with colors of its own:
+cx.open_window(WindowOptions::new("Preview").theme(Theme::dark()), &preview);
 ```
 
+Without a choice, the theme follows the system: light, dark or high contrast. A system that does not tell gets the
+dark theme. On Linux, the first window waits for the answer for 100 ms at most. With `theme_mode(ThemeMode::Dark)`,
+RXUI does not ask.
+
 `Themes::default()` has the three presets of 0.2. `Theme::generate(seed)` makes a theme from an accent
-color, as in 0.2. A theme is plain data. So hot reload and other languages can load it from a file.
+color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values. RXUI does not follow the accent
+color of the system. The title bar follows the system too, also when the application chose a theme.
 
 Code that needs a value reads `ui.theme()`: `ui.theme().is_dark()`, `ui.theme().color(theme::TEXT)`,
 `ui.theme().size(theme::ROW_HEIGHT)`. A part or a canvas that reads it runs again with a new theme.
-Calculations such as "two rows high" need this too, because a name cannot be multiplied.
+Calculations such as "two rows high" need this too, because a name cannot be multiplied. A theme with the same
+sizes writes only the table of colors.
 
 ### Text roles
 
 ```rust,ignore
-ui.text("Connections").text_role(TextRole::Heading);
+ui.label("Connections").text_role(TextRole::Heading);
 ```
 
-This sets the size and the weight together. Both are names of the theme, so it costs nothing else. A
+This sets the size and the weight together. The size is a name of the theme. Headings have the weight 600. A
 screen reader also hears a heading. The roles are those of 0.2: caption, body, subheading, heading and
 title.
+
+## Buttons and inputs
+
+```rust,ignore
+ui.button("Cancel");
+ui.button("Save").primary();
+ui.button("Details").quiet();
+ui.button("Delete").danger();
+```
+
+A button has the look of the theme by default, with colors for the pointer, a press, the focus and a disabled
+one. `primary` is for the most important button, `quiet` has no box, and `danger` is for what destroys something.
+An application that sets a color replaces only that color.
+
+Something disabled gets an opacity of 0.4, in all themes. In the light theme it is paler than in 0.2. A disabled
+`primary` button in high contrast is hard to read.
 
 ## Icons
 
@@ -171,17 +232,16 @@ ui.icon(Icon::TRIANGLE_ALERT).size(20.).color(theme::WARNING);
 ui.button("Save").leading_icon(Icon::SAVE);
 ui.icon_button(Icon::X, "Close");                       // the text is for screen readers
 
-thread_local! {
-    static PROBE: Icon = Icon::from_svg_path([24., 24.], "M4 12h16M12 4v16").unwrap().stroke();
-}
+static PROBE: LazyLock<Icon> =
+    LazyLock::new(|| Icon::from_svg_path([24., 24.], "M4 12h16M12 4v16").unwrap());
 ```
 
 - The 56 icons of 0.2 and its parser for SVG paths move unchanged.
 - An icon has the color of the text around it, and the size `ICON_SIZE`.
-- `Icon` is a small number. Paths of own icons are in a list of the thread, and equal paths share one
-  entry. The list only grows, so own icons belong into constants and not into a binding.
+- `Icon` is a small number. Paths of own icons are in a list of the program, and equal paths share one
+  entry. The list only grows, so make each icon once.
 - `leading_icon` and `trailing_icon` are part of the style of a button or label, and need no element.
-  They can be bound: `.leading_icon(this.is_open.map(...))`.
+  They can be bound with a value, or with `bind_leading_icon`.
 
 **Drawing:** the core draws the path into the texture for glyphs, at its physical size. Then an icon is
 one glyph for all backends. It starts on a whole pixel. Drawing took 113,000 to 132,000 instructions or
@@ -189,6 +249,9 @@ one glyph for all backends. It starts on a whole pixel. Drawing took 113,000 to 
 as many as three digits of 14 points. The library for it, `zeno`, is already below `swash`.
 
 At a scale of 1, a thin horizontal line can lie between two rows of pixels and look soft, as in 0.2.
+
+**Limits:** a canvas cannot draw icons or shadows of text yet. An icon that finds no room in the texture is
+missing until the next frame that writes everything.
 
 **Left out:** SVG files with several colors. They are pictures, and an application can draw them into
 one.
@@ -199,23 +262,23 @@ one.
 App::new()
     .font(include_bytes!("Inter.ttf"))
     .font(include_bytes!("JetBrainsMono.ttf"))
-    .font_family(FontFamily::SANS_SERIF, "Inter")
-    .font_family(FontFamily::MONOSPACE, "JetBrains Mono");
+    .font_family(FontFamily::SANS_SERIF, ["Inter"])
+    .font_family(FontFamily::MONOSPACE, ["JetBrains Mono"]);
 
-ui.text("0x7f00").monospace();
-ui.text("Unsaved").italic();
-ui.text("Score").font_family(BRAND);                    // const BRAND: FontFamily = FontFamily::own(0);
+ui.label("0x7f00").monospace();
+ui.label("Unsaved").italic();
+ui.label("Score").font_family(BRAND);                    // const BRAND: FontFamily = FontFamily::own(0);
 ```
 
 - The families of the system are the default. The first `.font(...)` turns the search for system fonts
   off, as in 0.2, which saves time and memory. `.system_fonts(true)` turns it on again.
-- `.font_family(family, names)` also takes a list. The first one that exists is used. This replaces the
-  code of the dashboard that chooses a font for each system.
-- A family is a number in the style. Family and italics need 8 bytes for each distinct style.
-- A font without an italic face is slanted, as in 0.2. The engine of the slice can do this already.
-- `cx.add_font(bytes)` adds a font later. All text is measured again.
+- `.font_family(family, names)` takes a list of names. The first one that exists is used. An application needs no
+  code that chooses a font for each system. A name counts also when its font comes later.
+- A family is a number in the style.
+- A font without an italic face is slanted, as in 0.2. 
+- `cx.add_font(bytes)` adds a font later. All text is measured again. The font stays until the program ends.
 
-The fast path for simple text needs a table for each family. This was not tried.
+The fast path for simple text works with every family and with italics.
 
 ## Text with several styles
 
@@ -241,19 +304,23 @@ ui.text(|this, out| {
 | Breaks lines like a text | Yes | Yes | No |
 | New concepts | Methods of `Out` | `span()`, `rich_text()`, `Span` | None |
 
-**Recommended: A.**
+RXUI has A. The table says why.
 
 **Storage:** a text without spans is stored as before, and its place still has 24 bytes. A text with
 spans is on the heap, with 12 bytes for each span. A text that did not change gives no work.
 
 **Drawing:** cosmic-text takes styles for ranges, and each glyph tells its span. That gives the color,
 because a glyph in the scene has a color of its own. A line below or through the text is a thin box. In
-the trial, a text with four spans took 222,000 instructions to shape, and 191,000 without spans. Such a
+a trial, a text with four spans took 222,000 instructions to shape, and 191,000 without spans. Such a
 text never uses the fast path. So bold text in each cell of a table should be a label of its own.
 
 **Links:** each link is reached with Tab, and opens with Enter or a click. It has the accent color and a
 line below it. Screen readers get it as a link. It has the number that the application gave it, so a text
-that changes does not move the numbers. In 0.2 they were counted.
+that changes does not move the numbers. In 0.2 they were counted. A click opens a link only if the press did not
+select text. Rows get their row in `on_link`.
+
+**Limits:** links open only in labels, and not in buttons. A link of a text far outside of the window has no place
+until the text is drawn.
 
 **Left out:** other sizes inside a line, pictures inside a text, and Markdown.
 
@@ -262,43 +329,38 @@ that changes does not move the numbers. In 0.2 they were counted.
 ```rust,ignore
 ui.column().shadow(theme::POPOVER_SHADOW);
 ui.column().shadow(Shadow::new(Paint::rgba(0, 0, 0, 120)).offset(0., 3.).blur(8.));
-ui.text("12 : 7").text_shadow(theme::TEXT_SHADOW);
+ui.label("12 : 7").text_shadow(theme::TEXT_SHADOW);
 ```
 
-`Shadow` has an offset, a blur as in CSS, a spread and a color. It is one type for boxes and for text.
-Popups, dialogs and dragged tabs use `POPOVER_SHADOW` and `MODAL_SHADOW`. A theme can replace these, for
+`Shadow` has an offset, a blur as in CSS, a spread and a color. It is one type for boxes and for text. An
+element has one shadow, so `text_shadow` replaces `shadow`. Inputs have no shadow of text. A theme can replace these, for
 example by a hard ring with a spread of 1 and no blur.
 
 **Boxes:** the backends have this shadow already. The offset and the spread only move and grow its box.
-They need 12 bytes for each distinct style. Several shadows on one box are left out. 0.2 permits them,
-and neither application needs them.
+Several shadows on one box are left out.
 
 ### Text above video
 
 A sharp copy of the text, as in 0.2, does not make it readable. The copy lies at one side, and the other
-sides of each letter touch the video. This is white text of 14 points on a white picture. The numbers are
-the contrast directly beside the letters, and the usual minimum is 3 for large text and
-4.5 for small text.
+sides of each letter touch the video. `examples/style_pictures.rs` draws white text above a white picture and above a
+busy one with many small boxes of random colors. The numbers are the contrast of white with the pixels directly
+beside the letters: the middle and the worst 5%. The usual minimum is 3 for large text and 4.5 for small text.
 
-| Below the text | Middle | Worst 5% |
-| --- | ---: | ---: |
-| Nothing | 1.0 | 1.0 |
-| Sharp copy, 2 lower, black 78%, as in the HUD today | 1.0 | 1.0 |
-| Blur 2, black | 1.3 | 1.1 |
-| Blur 4, black | 1.2 | 1.1 |
-| Spread 1 and blur 2, black | 2.1 | 1.6 |
-| **Spread 2 and blur 2, black** | **6.2** | **4.1** |
-| Box behind the text, black 60% | 2.3 | 2.3 |
-| Box behind the text, black 80% | 4.2 | 4.2 |
-| Box behind the text, black 90% | 7.0 | 7.0 |
+| Below the text | White, 14 points | White, 32 points | Busy, 14 points | Busy, 32 points |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing | 1.0 / 1.0 | 1.0 / 1.0 | 3.5 / 1.4 | 3.5 / 1.3 |
+| Sharp copy, 2 lower, black 78% | 1.0 / 1.0 | 1.0 / 1.0 | 3.9 / 1.6 | 4.1 / 1.3 |
+| **`TEXT_SHADOW`: spread 2 and blur 2, black** | **7.3 / 3.7** | **6.2 / 4.4** | **15.1 / 6.6** | **13.3 / 6.5** |
+| Box behind the text, black 80% | 4.2 / 4.2 | 4.2 / 4.2 | 10.6 / 5.7 | 10.6 / 5.1 |
 
 RXUI mixes in linear light. Therefore half transparent black is a weaker cover than in a browser. The
-numbers for 32 points are a little better. The rows with 80% and 90% are calculated.
+worst places of small text on white stay below 4.5, with the shadow and with the box. A box with black 90% reaches 7.0
+by calculation. Nobody has looked at it on a real video yet.
 
 So `TEXT_SHADOW` is black with a spread of 2 and a blur of 2. It looks like an outline with soft edges. A
 box with at least 80% costs less, and is the better choice for text that changes often.
 
-**Drawing:** the core widens and blurs the picture of each glyph, and keeps the result in the texture for
+**Drawing:** the engine for text widens and blurs the picture of each glyph, and keeps the result in the texture for
 glyphs. Then a shadow is a second glyph below the first one, on all backends. The shadows of a whole text
 come before its letters, so no shadow covers a letter.
 
@@ -315,12 +377,12 @@ ui.column().background(Gradient::down(top, bottom));
 ui.column().background(Gradient::right(theme::SURFACE, theme::RAISED));
 ```
 
-A gradient has two colors and goes down or to the right. The only one in the two applications is of this
-kind. It is one new kind of box that uses the field for the color of the border as its second color. A
+A gradient has two colors and goes down or to the right. It is one new kind of box that uses the field for the color of the border as its second color. A
 border on the same element is a second box. Colors mix in linear light with premultiplied alpha.
 
-The CPU backend calculates one color for each row or column, so a gradient down costs little more than a
-plain box. This was not tried. The shaders and the CPU backend each need the new kind.
+All backends draw it: CPU, Metal, wgpu and WebGL2. The CPU calculates one color for each row or column. A half
+transparent gradient to the right is drawn column by column there, which is slower. While a transition changes the
+background, a gradient shows as a plain color.
 
 **Left out:** more colors, angles, and round gradients. A canvas can draw several boxes.
 
@@ -335,35 +397,22 @@ ui.row().radii([8., 8., 0., 0.]);                       // from the top left, cl
   color. The core draws a thin box for each side.
 - **Sides with a radius:** a border on some sides ends at the straight part of the side. It does not
   follow the round corner. 0.2 does follow it. Debug builds report this combination.
-- **Corners:** a box in the scene has four radii already. Only the style needs them.
-- Both need 12 bytes for each distinct style.
-- Borders take no room in the layout, as in the slice today. In 0.2 they did.
+- **Corners:** `radii` sets each one.
+- Borders take no room in the layout, unlike in 0.2.
 
 A line as an element, `ui.divider()`, is still the best way between the children of a row or column.
 
-## What was tried
+## Decisions
 
-All code is throwaway code on a copy of the slice, on an M3 Pro.
+The owner accepted the proposals of this page:
 
-| Claim | Result |
-| --- | --- |
-| Names of sizes in styles, a new density, height of controls | Built. Equal to a new window. All 164 tests of the core pass |
-| `.height(28.)` still compiles when the method takes a `Size` | Yes, with Rust 1.98.1 and 1.100.1 |
-| Icons with `zeno` | All 56 drawn at 14, 16, 28 and 32 pixels |
-| Spans with cosmic-text, 24 bytes for a text | Yes. The writers of `Out` are not built |
-| Shadows of text | Calculated from real glyphs of three digits. Not drawn in RXUI, and not seen on a real video |
-| Gradients, borders of one side, several radii, links, families | Not tried |
+- `theme::SURFACE`, and not `Paint::SURFACE`.
+- Names of sizes stay in the styles, so a new density runs no view code.
+- Text has 13 points, and controls have one `CONTROL_HEIGHT`.
+- One density counts for all windows. Parts of a window have no theme of their own.
+- Spans come from writers in the closure of a text.
+- These are left out: gradients with angles or more colors, several shadows, and borders on some sides that follow
+  round corners.
 
-## Decisions for the owner
-
-1. **Names:** `theme::SURFACE` as proposed, or `Paint::SURFACE`?
-2. **Sizes:** should names stay in the styles (A)? Then a new density runs no view code. It costs a rule
-   for the code of the core, and up to 5% when everything changes at once.
-3. **Default size of text:** 0.2 has 13 points and the slice has 14. The proposal is 13.
-4. **Height of controls:** one `CONTROL_HEIGHT` instead of paddings above and below?
-5. **One density for all windows, and no themes for parts of a window.** Is this acceptable?
-6. **Spans** through writers in the text closure, or a list as in 0.2?
-7. **Text above video:** is an outline with soft edges the right look? Someone has to see it on a real
-   picture first.
-8. **Left out:** gradients with angles or more colors, several shadows, and one-sided borders that follow
-   round corners. Is each of them unneeded in 0.3.0?
+One thing is open: whether an outline with soft edges is the right look above a real video. Someone has to look at
+it.

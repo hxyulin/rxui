@@ -1,6 +1,7 @@
 //! Glyph images: draws them, keeps them in the textures, and places them on the pixel grid.
-use super::{atlas::Atlas, cosmic};
+use super::{atlas::Atlas, cosmic, drawn};
 use crate::{
+    icon::Icon,
     scene::{GlyphTexture, GlyphUpload, Kind},
     text::Glyph,
 };
@@ -40,6 +41,17 @@ pub(super) struct Face {
     /// Bits of the font size in physical pixels.
     pub size: u32,
 }
+impl Face {
+    pub fn of(glyph: &cosmic::LayoutGlyph, scale: f32) -> Self {
+        let flags = glyph.cache_key_flags;
+        Self {
+            font: glyph.font_id,
+            weight: glyph.font_weight.0,
+            italic: flags.contains(cosmic::CacheKeyFlags::FAKE_ITALIC),
+            size: (glyph.font_size * scale).to_bits(),
+        }
+    }
+}
 
 /// A place in a texture, and the place of the image next to the origin of the glyph.
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +78,11 @@ pub(super) struct Images {
     last: Option<(Face, u32)>,
     /// By face, glyph and phase. `None` for a glyph without an image.
     images: FxHashMap<u64, Option<Image>>,
+    /// By icon and size in physical pixels.
+    icons: FxHashMap<(Icon, u32), Option<Image>>,
+    /// By the image that has the shadow, with whether it is in the texture for colors, its place in the texture, and by blur and spread in
+    /// 64ths of a texel.
+    shadows: FxHashMap<(bool, [u16; 2], [u32; 2]), Option<Image>>,
     raster: Raster,
     /// Those of `images` that had no room. They get another chance after the next upload.
     without_room: Vec<u64>,
@@ -102,6 +119,8 @@ impl Images {
             faces: FxHashMap::default(),
             last: None,
             images: FxHashMap::default(),
+            icons: FxHashMap::default(),
+            shadows: FxHashMap::default(),
             raster: Raster::default(),
             without_room: Vec::new(),
             is_missing: false,
@@ -212,17 +231,89 @@ impl Images {
         let key = key(index, glyph, px | py << 2);
         let image = image.unwrap_or_else(|NoRoom| {
             self.without_room.push(key);
-            self.is_missing = true;
-            if !std::mem::replace(&mut self.has_warned, true) {
-                log::warn!(
-                    "a glyph is not shown, because the glyphs of one frame need more than a \
-                     texture of {LAST_SIZE} by {LAST_SIZE} pixels"
-                );
-            }
-            None
+            self.miss()
         });
         self.images.insert(key, image);
         image
+    }
+    /// Notes that an image had no room. What it belongs to is written again in the next frame.
+    fn miss<T>(&mut self) -> Option<T> {
+        self.is_missing = true;
+        if !std::mem::replace(&mut self.has_warned, true) {
+            log::warn!(
+                "a glyph is not shown, because the glyphs of one frame need more than a texture of \
+                 {LAST_SIZE} by {LAST_SIZE} pixels"
+            );
+        }
+        None
+    }
+    pub fn icon(&mut self, icon: Icon, size: f32, scale: f32) -> Option<Glyph> {
+        let pixels = (size * scale).round().max(1.);
+        let drawn = pixels.min(MAX_RASTER);
+        let key = (icon, drawn as u32);
+        let image = match self.icons.get(&key) {
+            Some(image) => *image,
+            None => {
+                let image = drawn::icon(icon, drawn);
+                match self.store(&image, None) {
+                    Ok(image) => *self.icons.entry(key).insert_entry(image).get(),
+                    Err(NoRoom) => return self.miss(),
+                }
+            }
+        }?;
+        let texel = pixels / drawn / scale;
+        let texels = image.texels.map(f32::from);
+        Some(Glyph {
+            rect: [
+                f32::from(image.left) * texel,
+                f32::from(image.top) * texel,
+                texels[2] * texel,
+                texels[3] * texel,
+            ],
+            texels,
+            kind: image.kind,
+        })
+    }
+    /// The shadow of an image that is in a texture.
+    pub fn shadow(&mut self, glyph: &Glyph, blur: f32, spread: f32) -> Option<Glyph> {
+        let [x, y, width, height] = glyph.texels.map(|v| v as usize);
+        let texel = glyph.rect[2] / glyph.texels[2];
+        let steps = [blur, spread].map(|v| (v.max(0.) / texel * 64.).round() as u32);
+        let key = (glyph.kind == Kind::ColorGlyph, [x as u16, y as u16], steps);
+        let image = match self.shadows.get(&key) {
+            Some(image) => *image,
+            None => {
+                let atlas = match glyph.kind {
+                    Kind::ColorGlyph => &self.color,
+                    _ => &self.mask,
+                };
+                let texels = atlas.coverage([x, y, width, height]);
+                let [blur, spread] = steps.map(|v| v as f32 / 64.);
+                let image = drawn::shadow(&texels, [width, height], blur / 2., spread);
+                let generation = self.generation;
+                let image = match image.map_or(Ok(None), |image| self.store(&image, None)) {
+                    Ok(image) => image,
+                    Err(NoRoom) => return self.miss(),
+                };
+                if self.generation != generation {
+                    // The glyph is gone too, so the whole frame is written again.
+                    return None;
+                }
+                self.shadows.insert(key, image);
+                image
+            }
+        }?;
+        let texels = image.texels.map(f32::from);
+        Some(Glyph {
+            rect: [
+                glyph.rect[0] + f32::from(image.left) * texel,
+                glyph.rect[1] + f32::from(image.top) * texel,
+                texels[2] * texel,
+                texels[3] * texel,
+            ],
+            texels,
+            kind: image.kind,
+        })
     }
     fn store(
         &mut self,
@@ -255,6 +346,8 @@ impl Images {
                 self.mask.clear();
                 self.color.clear();
                 self.images.clear();
+                self.icons.clear();
+                self.shadows.clear();
                 self.faces.clear();
                 self.without_room.clear();
                 self.last = None;

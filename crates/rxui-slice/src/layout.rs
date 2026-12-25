@@ -2,7 +2,7 @@
 use crate::{
     heights::Heights,
     style::{Align, Justify, LayoutStyle, Length},
-    text::{Fit, TextEngine},
+    text::{Fit, RichText, TextEngine},
     tree::{Fitted, Kind, Link, NONE, Tree, flag},
 };
 use std::cell::Cell;
@@ -54,6 +54,56 @@ fn less(limit: [f32; 2], sides: [f32; 2]) -> [f32; 2] {
 }
 
 impl Tree {
+    /// Lays out and writes everything in this window again, after sizes or fonts changed.
+    pub fn lay_out_all(&mut self) {
+        for root in [self.root, self.layer] {
+            self.mark_all(root);
+            // Those inside have the flag already, and follow from here.
+            self.heads[root as usize].flags &= !flag::LAYOUT;
+            self.mark_layout(root);
+            self.note_all(root);
+        }
+        self.scene.rewrite = true;
+        self.scene.table.all_changed = true;
+        self.scene.table.is_stale = true;
+    }
+    /// Marks an element and what is inside for the layout. What is around it has to be marked too.
+    pub fn mark_all(&mut self, e: u32) {
+        match self.heads[e as usize].kind {
+            // It has no layout.
+            Kind::Group => {}
+            kind => {
+                self.heads[e as usize].flags |= flag::LAYOUT;
+                match kind {
+                    Kind::Input => self.touch_input(e, true),
+                    // Other rows can be visible.
+                    Kind::List => {
+                        self.resized.push(e);
+                        self.keep_rows(e);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut child = self.links[e as usize].first;
+        while child != NONE {
+            self.mark_all(child);
+            child = self.links[child as usize].next;
+        }
+    }
+    /// Keeps the same rows of a list at the top after their height changed.
+    fn keep_rows(&mut self, e: u32) {
+        let new = self.one_height(e);
+        let count = self.extra(e).map_or(0, |x| x.rows);
+        let has_one = self.each(e).is_some_and(|each| each.heights.is_none());
+        let size = f64::from(self.geometry[e as usize].size[1]);
+        // Rows of different heights keep the first visible one themselves.
+        let content = self.area(e).map_or(0., |area| area.content[1]);
+        if has_one && content > size {
+            let old = content / f64::from(count);
+            self.scroll_with_rows(e, self.offset(e)[1] / old * new);
+        }
+    }
     /// Lays out what is marked, starting inside. A parent follows only if a size changed.
     pub fn run_layout(&mut self, text: &mut dyn TextEngine) {
         if !std::mem::take(&mut self.layout_waits) {
@@ -161,6 +211,10 @@ impl Tree {
                 *size = Length::new(Length::FILL, 1.);
             }
         }
+        // The least height of a control, which any other height replaces.
+        if style.size[1].kind == Length::FIT {
+            style.min[1] = style.min[1].max(style.size[1].value);
+        }
         let kind = self.heads[i].kind;
         let asks = self.asks_children(e);
         let size = match kind {
@@ -175,8 +229,8 @@ impl Tree {
                     Some(area) => self.area_size(text, e, area, &style, exact, INPUT_WIDTH),
                     None => {
                         self.heads[i].flags |= flag::STEADY;
-                        let padding = style.padding[1] + style.padding[3];
-                        let natural = [INPUT_WIDTH, style.line() + padding];
+                        let padding = sides(&style.padding);
+                        let natural = [INPUT_WIDTH, style.line() + padding[1]];
                         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a])))
                     }
                 }
@@ -348,27 +402,59 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        let padding = sides(&style.padding);
+        let mut padding = sides(&style.padding);
         let exact = Self::exact(style, limit);
+        let has_icons = style.icons != [0; 2];
+        if has_icons {
+            let is_empty = self.texts[e as usize].is_empty();
+            padding[0] += style.icon_room(!is_empty).iter().sum::<f32>();
+        }
         let most = match style.size[0].kind {
             Length::SHRINK => limit[0].min(style.max[0]),
             _ => style.max[0],
         };
         let room = (exact[0].unwrap_or(most) - padding[0]).max(0.);
-        let wraps = style.wrap != 0 && room.is_finite();
-        let mut content = [0., style.line()];
+        let wraps = style.wraps() && room.is_finite();
+        let line = style.line();
+        let mut content = [0., line];
         if wraps || exact[0].is_none() {
             let fit = match wraps {
                 true => Fit::Wrap(room),
                 false => Fit::Line,
             };
             self.shaped += 1;
-            content = text.measure(self.texts[e as usize].as_str(), &style.text(), fit);
+            let text_style = style.text();
+            let words = &self.texts[e as usize];
+            let (words, spans) = (words.as_str(), words.spans());
+            content = match spans.is_empty() {
+                true => text.measure(words, &text_style, fit),
+                false => text.measure_rich(&RichText {
+                    text: words,
+                    spans,
+                    style: text_style,
+                    fit,
+                    share: None,
+                }),
+            };
             content[0] = content[0].min(room);
+        }
+        if has_icons {
+            let text = if self.texts[e as usize].is_empty() {
+                0.
+            } else {
+                content[1]
+            };
+            // An icon is in the middle of the first line.
+            content[1] = text + (style.icon_size - line.min(text)).max(0.);
         }
         let fixed = style.size[0].kind == Length::FIXED || !self.has(e, flag::NATURAL[0]);
         if exact[0].is_some() && !wraps && fixed {
             self.heads[e as usize].flags |= flag::STEADY;
+        }
+        // Further lines have the same room around them as a single one.
+        let more = content[1] - line;
+        if more > 0. && exact[1].is_none() && style.size[1].kind == Length::FIT {
+            content[1] = content[1].max(style.size[1].value + more - padding[1]);
         }
         [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])))
     }

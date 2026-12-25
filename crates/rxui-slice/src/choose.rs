@@ -9,14 +9,12 @@ use crate::{
     record::{NO_PARENT, Node, Target},
     scene::Paint,
     selection::{Choice, RowSelection, Seen},
+    theme,
     tree::{Kind, NONE, flag},
     view::{Element, Ui, kinds},
     window::Window,
 };
 use rustc_hash::FxHashSet;
-
-/// The background of a selected row. It is transparent, so that texts of all colors stay readable.
-const SELECTED: Paint = Paint::rgba(64, 110, 190, 110);
 
 /// The selection of a list on the screen.
 pub(crate) struct Chosen {
@@ -48,7 +46,9 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::List> {
     ///   called [`Cx::prevent_default`](crate::Cx::prevent_default).
     /// - The list can have the keyboard focus. Up, Down, Page Up, Page Down, Home and End move the
     ///   choice, and the chosen row scrolls into view.
-    /// - A chosen row gets a background, unless the template sets one with `bind_background`.
+    /// - A chosen row gets [`theme::ROW_SELECTED`](crate::theme::ROW_SELECTED) as its background, or
+    ///   [`theme::ROW_SELECTED_INACTIVE`](crate::theme::ROW_SELECTED_INACTIVE) while the list does
+    ///   not have the focus, unless the template sets one with `bind_background`.
     ///   Assistive technology hears that it is selected.
     /// - When the chosen row leaves the list, the next one is chosen, or the last one. This also
     ///   counts for a row that a filter hides. So two lists with different rows of the same source
@@ -116,6 +116,16 @@ impl Window {
             self.show_choice(each, record);
         }
     }
+    /// A list got the focus, or lost it.
+    #[cold]
+    pub(crate) fn show_choice_again(&mut self, list: u32) {
+        self.with_each(list, |window, each| {
+            if let Some(chosen) = &mut each.chosen {
+                chosen.is_new = true;
+                window.sync_choice(each);
+            }
+        });
+    }
     /// Gives a row the look that it has with the selection of its list.
     pub(crate) fn show_choice(&mut self, each: &Each, record: u32) {
         let Some(chosen) = &each.chosen else {
@@ -129,11 +139,14 @@ impl Window {
             let own = self
                 .tree
                 .styles
-                .get(each.templates[kind].parts[0].style)
+                .named(each.templates[kind].parts[0].style)
                 .look;
-            let mut style = *self.tree.style(e);
+            let mut style = *self.tree.named_style(e);
             (style.look.background, style.look.hover_background) = match is_chosen {
-                true => (SELECTED, Paint::NONE),
+                true if self.focused() == Some(each.me.element) => {
+                    (theme::ROW_SELECTED, Paint::NONE)
+                }
+                true => (theme::ROW_SELECTED_INACTIVE, Paint::NONE),
                 false => (own.background, own.hover_background),
             };
             self.tree.set_style(e, &style);

@@ -49,6 +49,8 @@ pub enum Role {
     Form,
     Heading,
     Label,
+    /// A part of a text that opens something.
+    Link,
     Image,
     Video,
     /// Something drawn, with items inside.
@@ -369,6 +371,8 @@ impl crate::seal::Sealed for kinds::Stack {}
 impl Placed for kinds::Block {}
 impl crate::seal::Sealed for kinds::Block {}
 impl Placed for kinds::Label {}
+impl Placed for kinds::Icon {}
+impl crate::seal::Sealed for kinds::Icon {}
 impl crate::seal::Sealed for kinds::Label {}
 impl Placed for kinds::Button {}
 impl crate::seal::Sealed for kinds::Button {}

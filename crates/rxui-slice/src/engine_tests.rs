@@ -18,7 +18,7 @@ fn style(size: f32) -> TextStyle {
         size,
         line_height: 20.,
         weight: 400,
-        tabular: false,
+        ..TextStyle::default()
     }
 }
 fn glyphs(engine: &mut Engine, text: &str, style: &TextStyle, fit: Fit) -> ([f32; 2], Vec<Glyph>) {
@@ -57,7 +57,7 @@ fn the_table_gives_the_glyphs_of_the_shaper() {
                 images,
                 ..
             } = &mut engine;
-            let family = Some("Source Sans 3");
+            let family = cosmic::Family::Name("Source Sans 3");
             let size = shaped.lay_out(fonts, family, text, &style, None, images, Some(&mut pen));
             assert_eq!(table, (size, out), "{text:?}");
         }
@@ -408,6 +408,209 @@ fn odd_input_gives_no_glyphs() {
         ([0., 40.], vec![])
     );
     assert_eq!(empty.load_font(vec![1, 2, 3]), Err(InvalidFontError));
+}
+#[test]
+fn an_icon_is_drawn_once_for_each_size_and_lies_in_its_square() {
+    let mut engine = Engine::new();
+    for icon in Icon::built_in().flat_map(|icon| [icon, icon.fill()]) {
+        for (size, scale) in [(16., 2.), (14., 1.25), (700., 1.)] {
+            let Some(glyph) = engine.icon(icon, size, scale) else {
+                // Lines without an area have nothing to fill.
+                assert!(icon != icon.stroke(), "{icon:?} is invisible");
+                continue;
+            };
+            let [x, y, w, h] = glyph.rect;
+            assert!(
+                x >= 0. && y >= 0. && x + w <= size + 0.5 && y + h <= size + 0.5,
+                "{icon:?} {:?}",
+                glyph.rect
+            );
+            assert!(icon != icon.stroke() || w.max(h) > size / 8., "{icon:?}");
+        }
+    }
+    // The large ones filled the texture, which may have been emptied.
+    engine.icon(Icon::X, 16., 2.);
+    engine.take_uploads();
+    let again = engine.icon(Icon::X, 16., 2.);
+    assert!(again.is_some() && engine.take_uploads().is_empty());
+    for (size, scale) in [(0., 1.), (f32::NAN, 1.), (9., 0.), (9., f32::INFINITY)] {
+        assert_eq!(engine.icon(Icon::X, size, scale), None);
+    }
+}
+
+#[test]
+fn families_and_italics_have_tables_of_their_own() {
+    let mut engine = engine();
+    let brand = FontFamily::own(0);
+    let waits = FontFamily::own(1);
+    engine.font_family(brand, ["Not there", "Noto Sans Arabic"]);
+    engine.font_family(waits, ["Test Mono"]);
+    let text = "12.5 AV To";
+    let of = |family, italic| TextStyle {
+        family,
+        italic,
+        ..style(14.)
+    };
+    let sans = of(FontFamily::SANS_SERIF, false);
+    let slanted = of(FontFamily::SANS_SERIF, true);
+    let first = glyphs(&mut engine, text, &sans, Fit::Line);
+    let italic = glyphs(&mut engine, text, &slanted, Fit::Line);
+    assert_eq!(*engine.simple.text(), *text, "the table was not used");
+    // The same advances, but other images.
+    assert_eq!(first.0, italic.0);
+    assert_ne!(first.1, italic.1);
+    // An unknown family looks like the usual one, and all stay apart.
+    let unknown = of(waits, false);
+    assert_eq!(glyphs(&mut engine, text, &unknown, Fit::Line), first);
+    let other = glyphs(&mut engine, "\u{627}12", &of(brand, false), Fit::Line);
+    let usual = glyphs(&mut engine, "\u{627}12", &sans, Fit::Line);
+    assert_ne!(other, usual);
+    for _ in 0..2 {
+        assert_eq!(glyphs(&mut engine, text, &slanted, Fit::Line), italic);
+        assert_eq!(glyphs(&mut engine, text, &sans, Fit::Line), first);
+        assert_eq!(
+            glyphs(&mut engine, "\u{627}12", &of(brand, false), Fit::Line),
+            other
+        );
+    }
+}
+/// The tables of several fonts of the system give the same as the shaper.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_fonts_of_the_system_are_found_and_use_tables() {
+    let mut engine = Engine::new();
+    engine.load_system_fonts();
+    let mono = TextStyle {
+        family: FontFamily::MONOSPACE,
+        ..style(14.)
+    };
+    for text in ["iiii", "0x7f", "WWWW"] {
+        let size = engine.measure(text, &mono, Fit::Line);
+        assert_eq!(*engine.simple.text(), *text, "the table was not used");
+        assert_eq!(size, engine.measure("mmmm", &mono, Fit::Line));
+    }
+    let wide = engine.measure("WWWW", &style(14.), Fit::Line)[0];
+    assert!(wide > engine.measure("iiii", &style(14.), Fit::Line)[0]);
+}
+#[test]
+fn a_font_that_comes_later_counts_for_all_engines() {
+    let (mut one, mut two) = (Engine::new(), Engine::new());
+    let before = one.fonts();
+    assert_eq!(one.measure("abc", &style(14.), Fit::Line)[0], 0.);
+    assert!(add_font(vec![1, 2, 3]).is_err());
+    assert_eq!(one.fonts(), before);
+    add_font(SOURCE_SANS.to_vec()).unwrap();
+    for engine in [&mut one, &mut two, &mut Engine::new()] {
+        let now = engine.fonts();
+        assert_ne!(now, before);
+        assert_eq!(engine.fonts(), now);
+        assert!(engine.measure("abc", &style(14.), Fit::Line)[0] > 0.);
+    }
+}
+#[test]
+fn a_window_measures_again_after_a_new_font() {
+    struct Hello;
+    impl crate::View for Hello {
+        fn build(&self, ui: &mut crate::Ui<'_, Self>) {
+            ui.row().show(|ui| {
+                ui.label("hello").monospace().italic();
+                ui.button("go");
+            });
+        }
+    }
+    let view = crate::Entity::new(Hello);
+    let mut window = crate::Window::new(&view, [200., 100.], 1.);
+    let mut engine = Engine::new();
+    window.frame(&mut engine);
+    let count = window.scene().instances;
+    view.update(|_, cx| cx.add_font(SOURCE_SANS).unwrap());
+    assert!(window.needs_frame());
+    window.frame(&mut engine);
+    assert!(window.scene().instances >= count + 7);
+    assert!(!window.needs_frame());
+}
+
+/// A text with spans, from pairs of a text and whether it is bold.
+fn rich(parts: &[(&str, bool)]) -> crate::words::Words {
+    let mut out = crate::Out::default();
+    for (text, bold) in parts {
+        match bold {
+            true => out.bold().push(text).unwrap(),
+            false => out.push(text).unwrap(),
+        }
+    }
+    out.words()
+}
+fn rich_glyphs(
+    engine: &mut Engine,
+    words: &crate::words::Words,
+    style: TextStyle,
+    fit: Fit,
+) -> ([f32; 2], Vec<Glyph>, Vec<TextPart>) {
+    let (mut glyphs, mut parts) = (Vec::new(), Vec::new());
+    let text = RichText {
+        text: words.as_str(),
+        spans: words.spans(),
+        style,
+        fit,
+        share: None,
+    };
+    let size = engine.rich_glyphs(&text, 2., &mut glyphs, &mut parts);
+    assert_eq!(size, engine.measure_rich(&text));
+    assert_eq!(parts.last().map_or(0, |p| p.glyphs), glyphs.len());
+    (size, glyphs, parts)
+}
+#[test]
+fn spans_that_change_no_letters_give_the_glyphs_of_plain_text() {
+    let mut engine = engine();
+    let text = "A longer text with several words, and \u{627}\u{644}\u{633} too\nsecond\n\nlast";
+    let mut out = crate::Out::default();
+    out.push(&text[..9]).unwrap();
+    out.link(1).push(&text[9..20]).unwrap();
+    out.underline().push(&text[20..60]).unwrap();
+    out.push(&text[60..]).unwrap();
+    for fit in [
+        Fit::Line,
+        Fit::Wrap(120.),
+        Fit::Ellipsis(150.),
+        Fit::Ellipsis(2000.),
+    ] {
+        let mut plain = Vec::new();
+        let size = engine.glyphs(text, &style(14.), fit, 2., &mut plain);
+        let (own, mut glyphs, _) = rich_glyphs(&mut engine, &out.words(), style(14.), fit);
+        assert!((own[0] - size[0]).abs() < 1., "{fit:?}: {own:?} {size:?}");
+        assert_eq!(own[1], size[1], "{fit:?}");
+        assert_eq!(glyphs.len(), plain.len(), "{fit:?}");
+        // Parts of one word can be shaped in another order.
+        let order = |g: &Glyph| (g.rect[1] as i32 / 20, (g.rect[0] * 64.) as i32);
+        glyphs.sort_by_key(order);
+        plain.sort_by_key(order);
+        for (a, b) in glyphs.iter().zip(&plain) {
+            assert!((a.rect[0] - b.rect[0]).abs() <= 0.51, "{fit:?} {a:?} {b:?}");
+        }
+    }
+}
+#[test]
+fn parts_lie_side_by_side_and_an_ellipsis_keeps_the_spans() {
+    let mut engine = engine();
+    let words = rich(&[("one ", false), ("two", true), (" three", false)]);
+    let (size, _, parts) = rich_glyphs(&mut engine, &words, style(14.), Fit::Line);
+    let spans: Vec<_> = parts.iter().map(|p| p.span).collect();
+    assert_eq!(spans, [0, 1, 2]);
+    for pair in parts.windows(2) {
+        let end = pair[0].rect[0] + pair[0].rect[2];
+        assert!((end - pair[1].rect[0]).abs() < 0.01, "{pair:?}");
+    }
+    // Any width shows as much as fits.
+    for width in 0..size[0] as u32 {
+        let fit = Fit::Ellipsis(width as f32);
+        let (cut, ..) = rich_glyphs(&mut engine, &words, style(14.), fit);
+        assert!(cut[0] <= width as f32 + 0.3, "{cut:?} {width}");
+        assert!(
+            cut[0] == 0. || cut[0] > width as f32 - 14.,
+            "{cut:?} {width}"
+        );
+    }
 }
 /// Each line has another size, so the lines share no image.
 struct Headlines(crate::Value<u32>);

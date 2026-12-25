@@ -1,6 +1,6 @@
 //! What an application writes: views and builders of elements.
 use crate::{
-    access::RowFact,
+    access::{Role, RowFact},
     canvas::Canvas,
     close,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
@@ -8,20 +8,24 @@ use crate::{
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
     heights::RowHeight,
+    icon::Icon,
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
     key::KeyId,
     list::{ListSource, Row, derive_rows},
     movable::Movable,
     native::{MotionEvent, WindowEvent},
     record::{
-        Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, OfView, OwnSpec,
-        Prop, Property, Recorder, Run, Setting, Shows, Site, Slot, Target, TextSource, report,
+        Background, Bound, Call, Content, Fill, Filled, Hook, InputText, IntoText, Listener, Node,
+        OfView, OwnSpec, Prop, Property, Recorder, Run, Setting, Shows, Site, Slot, Target,
+        TextSource, report,
     },
     refs::ElementRef,
     rows::{ListRows, Shown},
     scene::{Paint, VideoSource},
     seal::{CORE, Core, Sealed},
-    style::{Align, Justify, Length, Look},
+    style::{Align, Gradient, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
+    text::FontFamily,
+    theme::{self, Theme},
     tree::Kind,
     value::Source,
     words::{Out, Words},
@@ -147,6 +151,8 @@ pub mod kinds {
         Block,
         /// A text.
         Label,
+        /// A picture in one color.
+        Icon,
         /// A text that can be pressed.
         Button,
         /// A text that can be edited.
@@ -210,6 +216,8 @@ macro_rules! constructors {
         }
     )*};
 }
+/// Room above and below the lines of a text area.
+const AREA_PADDING: f32 = 4.;
 macro_rules! elements {
     () => {
         constructors! {
@@ -238,11 +246,44 @@ macro_rules! elements {
             add_text(self, Kind::Button, text.text());
             self.element()
         }
+        /// A picture in one color, which is [`theme::TEXT`] by default. Without
+        /// [`accessibility_label`](Element::accessibility_label), it is a decoration that a screen
+        /// reader leaves out.
+        #[track_caller]
+        pub fn icon(
+            &mut self,
+            icon: impl Property<Option<Icon>>,
+        ) -> Element<'_, Self, kinds::Icon> {
+            add(self.rec, Kind::Label);
+            let element = self.element();
+            set(
+                element.ui,
+                element.at,
+                icon.prop(),
+                Setting::LeadingIcon,
+                Target::LeadingIcon,
+            );
+            element
+        }
+        /// A [quiet](Element::quiet) square button with an icon. The name is for screen readers.
+        #[track_caller]
+        pub fn icon_button(
+            &mut self,
+            icon: impl Property<Option<Icon>>,
+            name: impl IntoText,
+        ) -> Element<'_, Self, kinds::Button> {
+            add(self.rec, Kind::Button);
+            let mut button: Element<'_, Self, kinds::Button> = self.element();
+            let layout = &mut button.node().style.layout;
+            layout.padding = [0.; 4];
+            layout.min[0] = theme::CONTROL_HEIGHT.0;
+            button.quiet().leading_icon(icon).accessibility_label(name)
+        }
         /// Children above each other on a canvas of a fixed size, which is scaled to the room
         /// there is. A new scale lays out nothing.
         #[track_caller]
         pub fn fit(&mut self, canvas: [f32; 2]) -> Element<'_, Self, kinds::Stack> {
-            add(self.rec, Kind::Fit).style.layout.canvas = canvas;
+            add(self.rec, Kind::Fit).style.layout.canvas = canvas.map(clean);
             self.element()
         }
         /// The current picture of a stream. It takes the room that is left, and the picture keeps
@@ -378,7 +419,10 @@ impl<'a, V: 'static> Ui<'a, V> {
             submits_with_enter: false,
         });
         add_text(self, Kind::Input, text);
-        self.rec.last().own = Some(Box::new(OwnSpec::Input(spec)));
+        let node = self.rec.last();
+        node.own = Some(Box::new(OwnSpec::Input(spec)));
+        // One line is in the middle of the height. Several need room above and below.
+        [node.style.layout.padding[1], node.style.layout.padding[3]] = [AREA_PADDING; 2];
         self.element()
     }
     /// Runs `f` again when a value, a view or a list that it reads changes, or after
@@ -454,7 +498,7 @@ impl<'a, V: 'static> Ui<'a, V> {
         let guess = row_height.guess();
         let content = self.template(list.shown(), row_height, f);
         let node = add(self.rec, Kind::List);
-        node.style.layout.row_height = guess;
+        node.style.layout.row_height = guess.0;
         node.content = Some(content);
         self.element()
     }
@@ -638,7 +682,13 @@ impl<'a, V: 'static> Ui<'a, V> {
     }
     /// Width and height of the window. A part that calls this follows them.
     pub fn window_size(&self) -> [f32; 2] {
-        self.rec.window_size.get()
+        self.rec.around.size.get()
+    }
+    /// The theme of the window, for calculations: `ui.theme().size(theme::ROW_HEIGHT) * 2.`. A part
+    /// that calls this runs again with another theme or density. A property does not need it, because
+    /// it takes the names.
+    pub fn theme(&self) -> Theme {
+        self.rec.around.theme.get()
     }
 }
 pub(crate) fn build<V: View>(view: &Entity<V>) -> Fill {
@@ -803,9 +853,9 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     }
     properties! {
         /// A fixed width.
-        width f32, Width;
+        width Size, Width;
         /// A fixed height.
-        height f32, Height;
+        height Size, Height;
         /// A part of the limit, from 0 to 1.
         width_fraction f32, WidthFraction;
         /// A part of the limit, from 0 to 1.
@@ -815,22 +865,32 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         /// Moves the element from its place in a stack, which lays the stack out again.
         offset [f32; 2], Offset;
         /// Radius of the corners.
-        radius f32, Radius;
+        radius Size, Radius;
     }
     /// Width of the border, inside the element.
     #[track_caller]
-    pub fn border(mut self, width: impl Property<f32>) -> Self {
+    pub fn border(mut self, width: impl Property<Size>) -> Self {
         let width = width.prop();
         if matches!(width, Prop::Bound(_)) {
-            self.node().style.look.changes = 1;
+            self.node().style.look.changes |= 1;
         }
         set(self.ui, self.at, width, Setting::Border, Target::Border);
         self
     }
-    /// Fill color.
+    /// Fill color, or a [`Gradient`].
     #[track_caller]
-    pub fn background(self, value: impl Property<Paint>) -> Self {
-        self.box_color(value.prop(), Setting::Background, Target::Background)
+    pub fn background(mut self, fill: impl Background) -> Self {
+        match fill.fill() {
+            Filled::Color(color) => self.box_color(color, Setting::Background, Target::Background),
+            Filled::Gradient(Gradient { colors, direction }) => {
+                let node = self.node();
+                node.unbind(Target::Background);
+                let look = &mut node.style.look;
+                [look.background, look.background_end] = colors;
+                look.changes = look.changes & !(Look::DOWN | Look::RIGHT) | direction;
+                self
+            }
+        }
     }
     /// Color of the border, which also needs [`Self::border`].
     #[track_caller]
@@ -840,7 +900,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     #[track_caller]
     fn box_color(mut self, prop: Prop<Paint>, make: fn(Paint) -> Setting, target: Target) -> Self {
         if matches!(prop, Prop::Bound(_)) {
-            self.node().style.look.changes = 1;
+            self.node().style.look.changes |= 1;
         }
         set(self.ui, self.at, prop, make, target);
         self
@@ -980,12 +1040,12 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         /// Like [`Self::fill_width`], with a part of the room that grows with `weight`.
         fill_width_weight(weight: f32) node {
             node.unbind(Target::Width);
-            node.style.layout.size[0] = Length::new(Length::FILL, weight);
+            node.style.layout.size[0] = Length::new(Length::FILL, clean(weight));
         }
         /// Like [`Self::fill_height`], with a part of the room that grows with `weight`.
         fill_height_weight(weight: f32) node {
             node.unbind(Target::Height);
-            node.style.layout.size[1] = Length::new(Length::FILL, weight);
+            node.style.layout.size[1] = Length::new(Length::FILL, clean(weight));
         }
         /// As wide as the content, but at most as wide as the room that is left.
         shrink() node {
@@ -994,32 +1054,55 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         shrink_height() node {
             node.unbind(Target::Height); node.style.layout.size[1] = Length::new(Length::SHRINK, 0.); }
         /// The smallest width. It wins over the largest one.
-        min_width(width: f32) node { node.style.layout.min[0] = width; }
+        min_width(width: impl Into<Size>) node { node.style.layout.min[0] = width.into().0; }
         /// The smallest height. It wins over the largest one.
-        min_height(height: f32) node { node.style.layout.min[1] = height; }
+        min_height(height: impl Into<Size>) node { node.style.layout.min[1] = height.into().0; }
         /// The largest width.
-        max_width(width: f32) node { node.style.layout.max[0] = width; }
+        max_width(width: impl Into<Size>) node { node.style.layout.max[0] = width.into().0; }
         /// The largest height.
-        max_height(height: f32) node { node.style.layout.max[1] = height; }
+        max_height(height: impl Into<Size>) node { node.style.layout.max[1] = height.into().0; }
         /// Room around the element.
-        margin(all: f32) node { node.style.layout.margin = [all; 4]; }
+        margin(all: impl Into<Size>) node { node.style.layout.margin = [all.into().0; 4]; }
         /// Room around the element: left, top, right and bottom.
-        margins(sides: [f32; 4]) node { node.style.layout.margin = sides; }
+        margins(sides: [impl Into<Size>; 4]) node {
+            node.style.layout.margin = sides.map(|s| s.into().0); }
         /// Room inside the element.
-        padding(all: f32) node { node.style.layout.padding = [all; 4]; }
+        padding(all: impl Into<Size>) node { node.style.layout.padding = [all.into().0; 4]; }
         /// Room inside the element: left, top, right and bottom.
-        paddings(sides: [f32; 4]) node { node.style.layout.padding = sides; }
+        paddings(sides: [impl Into<Size>; 4]) node {
+            node.style.layout.padding = sides.map(|s| s.into().0); }
+        /// As high as the content, but at least [`theme::CONTROL_HEIGHT`], as buttons and inputs
+        /// are. [`Self::height`] and other sizes replace this rule.
+        control_height() node {
+            node.unbind(Target::Height);
+            node.style.layout.size[1] = Length::new(Length::FIT, theme::CONTROL_HEIGHT.0);
+        }
         /// Place in the room that a parent has, horizontally and vertically. A row or column
         /// only uses the one across its direction. A container without a size then fits its
         /// content.
         align_self(x: Align, y: Align) node {
             node.style.layout.align_self = [x.code(), y.code()];
         }
-        /// A shadow with the standard deviation `blur`.
-        shadow(blur: f32, color: Paint) node {
-            node.style.look.shadow = blur;
-            node.style.look.shadow_color = color;
+        /// A shadow below the box of the element, such as [`theme::POPOVER_SHADOW`]. An element
+        /// has one shadow, so this replaces that of its text.
+        shadow(shadow: Shadow) node {
+            node.style.look.set_shadow(shadow);
+            node.style.look.changes &= !Look::TEXT_SHADOW;
         }
+        /// A border only at the top, beside those of other sides. All have one color.
+        ///
+        /// Such a border ends where a round corner starts. Debug builds report that.
+        border_top(width: impl Into<Size>) node { node.style.look.border_side(1, width.into()); }
+        /// A border at the right, like [`Self::border_top`].
+        border_right(width: impl Into<Size>) node { node.style.look.border_side(2, width.into()); }
+        /// A border at the bottom, like [`Self::border_top`].
+        border_bottom(width: impl Into<Size>) node { node.style.look.border_side(3, width.into()); }
+        /// A border at the left, like [`Self::border_top`].
+        border_left(width: impl Into<Size>) node { node.style.look.border_side(0, width.into()); }
+        /// Radii of the corners, from the top left clockwise.
+        radii(corners: [impl Into<Size>; 4]) node {
+            node.unbind(Target::Radius);
+            node.style.look.radii = corners.map(|c| c.into().0); }
         /// Fill color under the pointer.
         hover_background(color: Paint) node { node.style.look.hover_background = color; }
         /// Fill color while pressed.
@@ -1036,7 +1119,7 @@ macro_rules! text_methods {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             properties! {
                 /// Size of the font.
-                font_size f32, FontSize;
+                font_size Size, FontSize;
                 /// Distance between lines, as a factor of the font size. The distance is a
                 /// whole number of logical pixels.
                 line_height f32, LineHeight;
@@ -1047,15 +1130,86 @@ macro_rules! text_methods {
                 text_align(align: Align) node { node.style.layout.align = align.code(); }
                 /// Weight of the font, such as 400 or 700.
                 weight(weight: u16) node { node.style.layout.weight = weight.into(); }
+                /// The font. All text has [`FontFamily::SANS_SERIF`] by default.
+                font_family(family: FontFamily) node {
+                    let font = &mut node.style.layout.font;
+                    *font = *font & !u32::from(u16::MAX) | u32::from(family.0);
+                }
+                /// Letters that all have the same width, for code and numbers.
+                monospace() node {
+                    let font = &mut node.style.layout.font;
+                    *font = *font & !u32::from(u16::MAX) | u32::from(FontFamily::MONOSPACE.0);
+                }
+                /// Slanted letters. A font without them is slanted when it is drawn.
+                italic() node { node.style.layout.font |= LayoutStyle::ITALIC; }
                 /// All digits have the same width.
-                tabular() node { node.style.layout.tabular = 1; }
+                tabular() node { node.style.layout.font |= LayoutStyle::TABULAR; }
                 /// Breaks lines instead of cutting the text, if the width is limited.
-                wrap() node { node.style.layout.wrap = 1; }
+                wrap() node { node.style.layout.font |= LayoutStyle::WRAP; }
             }
         }
     )*};
 }
 text_methods!(Label Button Input TextArea);
+impl<U: Surface> Element<'_, U, kinds::Label> {
+    /// Sets size and weight for what the text is. A screen reader hears that a subheading, a
+    /// heading or a title is a heading.
+    pub fn text_role(mut self, role: TextRole) -> Self {
+        let layout = &mut self.node().style.layout;
+        layout.font_size = role.size().0;
+        layout.weight = if role.is_heading() { 600 } else { 400 };
+        match role.is_heading() {
+            true => self.accessibility_role(Role::Heading),
+            false => self,
+        }
+    }
+}
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Label> {
+    /// A link of the text was clicked, or opened with Enter. `f` gets the number that
+    /// [`Out::link`] got. The elements around the label get no click then.
+    ///
+    /// ```
+    /// # use rxui_slice::{Ui, Value, View};
+    /// struct Saved {
+    ///     path: Value<String>,
+    ///     is_open: Value<bool>,
+    /// }
+    /// const OPEN: u32 = 0;
+    /// impl View for Saved {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.text(|this, out| {
+    ///             out.push("Saved to ")?;
+    ///             out.monospace().push(&this.path.get())?;
+    ///             out.push(". ")?;
+    ///             out.link(OPEN).push("Open the folder")
+    ///         })
+    ///         .on_link(|this, link, _| this.is_open.set(link == OPEN));
+    ///     }
+    /// }
+    /// ```
+    #[track_caller]
+    pub fn on_link(self, f: impl Fn(&mut V, u32, &mut Cx<'_, V>) + 'static) -> Self {
+        let entity = self.ui.entity.clone();
+        self.listen(
+            On::Link,
+            false,
+            Rc::new(move |event| {
+                entity.update_for(Some(event), |view, cx| f(view, event.link(), cx));
+            }),
+        )
+    }
+}
+impl<V: 'static, T: 'static> Element<'_, RowUi<'_, V, T>, kinds::Label> {
+    /// A link of the text was clicked, or opened with Enter. `f` gets the number that
+    /// [`Out::link`] got. The elements around the label get no click then.
+    #[track_caller]
+    pub fn on_link(self, f: impl Fn(&mut V, &Row<T>, u32, &mut Cx<'_, V>) + 'static) -> Self {
+        let call: RowCall<V, T> =
+            Box::new(move |view, row, event, cx| f(view, row, event.link(), cx));
+        self.ui.listen_row(self.at, On::Link, false, call);
+        self
+    }
+}
 impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
     /// The view or the control that listeners get.
     pub(crate) fn view(&self) -> &Entity<V> {
@@ -1140,6 +1294,51 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::TextArea> {
     }
 }
 impl<U: Surface> Element<'_, U, kinds::Button> {
+    fn kind_of_button(mut self, colors: [Paint; 5], weight: u32) -> Self {
+        let style = &mut self.node().style;
+        [
+            style.look.background,
+            style.look.border_color,
+            style.look.color,
+            style.look.hover_background,
+            style.look.pressed_background,
+        ] = colors;
+        style.layout.weight = weight;
+        self
+    }
+    /// The most important action of a window or a dialog, filled with [`theme::ACCENT`].
+    pub fn primary(self) -> Self {
+        let colors = [
+            theme::ACCENT,
+            Paint::NONE,
+            theme::ACCENT_TEXT,
+            theme::ACCENT_HOVER,
+            theme::ACCENT_PRESSED,
+        ];
+        self.kind_of_button(colors, 500)
+    }
+    /// A button without a box until the pointer is there, for example in a toolbar.
+    pub fn quiet(self) -> Self {
+        let colors = [
+            Paint::NONE,
+            Paint::NONE,
+            theme::TEXT_MUTED,
+            theme::ROW_HOVER,
+            theme::CONTROL_PRESSED,
+        ];
+        self.kind_of_button(colors, 400)
+    }
+    /// An action that destroys something, in the color [`theme::DANGER`].
+    pub fn danger(self) -> Self {
+        let colors = [
+            theme::CONTROL,
+            theme::DANGER,
+            theme::DANGER,
+            theme::DANGER_SUBTLE,
+            theme::DANGER_SUBTLE,
+        ];
+        self.kind_of_button(colors, 500)
+    }
     /// Enter presses this button if nothing else in the dialog around it uses the key.
     pub fn default_button(mut self) -> Self {
         self.node().style.look.focusable |= Look::DEFAULT_BUTTON;
@@ -1151,7 +1350,7 @@ macro_rules! line_methods {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             numbers! {
                 /// Room between two children.
-                gap(gap: f32) node { node.style.layout.gap = gap; }
+                gap(gap: impl Into<Size>) node { node.style.layout.gap = gap.into().0; }
                 /// Place of the children across the direction. Containers without a size then
                 /// fit their content instead of filling the parent.
                 align(align: Align) node { node.style.layout.align = align.code(); }
@@ -1374,6 +1573,38 @@ listeners! {
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
+/// Bindings whose functions can give another type, such as a number for a size.
+macro_rules! converted_bindings {
+    ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
+        /// Properties that a function of the view computes. It runs again when a value that it
+        /// reads changes.
+        impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
+            $($(#[$doc])+
+            #[track_caller]
+            pub fn $name<S: Into<$t>>(self, f: impl Fn(&V) -> S + 'static) -> Self {
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
+                let run: Run = Rc::new(OfView {
+                    entity: self.ui.entity.clone(),
+                    f: move |view: &V, _: &mut Out| Setting::$setting(f(view).into()),
+                });
+                self.ui.bind(CORE, self.at, run, SiteOf(Site::here()), Target::$setting);
+                self
+            })*
+        }
+        /// Properties that a function computes for each row.
+        impl<V: 'static, T: 'static $(, $k)?> Element<'_, RowUi<'_, V, T>, $kind> {
+            $($(#[$doc])+
+            #[track_caller]
+            pub fn $name<S: Into<$t>>(self, f: impl Fn(&V, &Row<T>) -> S + 'static) -> Self {
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
+                let f = Box::new(move |view: &V, row: &Row<T>| f(view, row).into());
+                let bind = RowBind::$row(f, Setting::$setting);
+                self.ui.bind_row(self.at, bind, Site::here(), Target::$setting);
+                self
+            })*
+        }
+    };
+}
 macro_rules! bindings {
     ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
         /// Properties that a function of the view computes. It runs again when a value that it
@@ -1382,7 +1613,7 @@ macro_rules! bindings {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
-                $(self.ui.rec.nodes[self.at as usize].style.look.$mark = 1;)?
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let run: Run = Rc::new(OfView {
                     entity: self.ui.entity.clone(),
                     f: move |view: &V, _: &mut Out| Setting::$setting(f(view)),
@@ -1396,7 +1627,7 @@ macro_rules! bindings {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V, &Row<T>) -> $t + 'static) -> Self {
-                $(self.ui.rec.nodes[self.at as usize].style.look.$mark = 1;)?
+                $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
                 let bind = RowBind::$row(Box::new(f), Setting::$setting);
                 self.ui.bind_row(self.at, bind, Site::here(), Target::$setting);
                 self
@@ -1406,10 +1637,6 @@ macro_rules! bindings {
 }
 bindings! {
     [K] K;
-    /// See [`Self::width`].
-    bind_width f32, Number Width;
-    /// See [`Self::height`].
-    bind_height f32, Number Height;
     /// See [`Self::width_fraction`].
     bind_width_fraction f32, Number WidthFraction;
     /// See [`Self::height_fraction`].
@@ -1418,10 +1645,6 @@ bindings! {
     bind_color Paint, Paint Color;
     /// See [`Self::offset`].
     bind_offset [f32; 2], Pair Offset;
-    /// See [`Self::radius`].
-    bind_radius f32, Number Radius;
-    /// See [`Self::border`].
-    bind_border f32, Number Border changes;
     /// See [`Self::background`].
     bind_background Paint, Paint Background changes;
     /// See [`Self::border_color`].
@@ -1435,16 +1658,81 @@ bindings! {
     /// See [`Self::inert`].
     bind_inert bool, Bool Inert;
 }
+converted_bindings! {
+    [K] K;
+    /// See [`Self::width`].
+    bind_width Size, Size Width;
+    /// See [`Self::height`].
+    bind_height Size, Size Height;
+    /// See [`Self::radius`].
+    bind_radius Size, Size Radius;
+    /// See [`Self::border`].
+    bind_border Size, Size Border changes;
+}
 macro_rules! text_bindings {
-    ($($kind:ident)*) => {$(bindings! {
+    ($($kind:ident)*) => {$(converted_bindings! {
         [] kinds::$kind;
         /// See [`Self::font_size`].
-        bind_font_size f32, Number FontSize;
+        bind_font_size Size, Size FontSize;
+    }
+    bindings! {
+        [] kinds::$kind;
         /// See [`Self::line_height`].
         bind_line_height f32, Number LineHeight;
     })*};
 }
 text_bindings!(Label Button Input TextArea);
+macro_rules! icons {
+    ($($kind:ident)*) => {$(
+        impl<U: Surface> Element<'_, U, kinds::$kind> {
+            properties! {
+                /// An icon before the text, in its color. `None` takes no room.
+                leading_icon Option<Icon>, LeadingIcon;
+                /// An icon after the text, in its color. `None` takes no room.
+                trailing_icon Option<Icon>, TrailingIcon;
+                /// Width and height of the icons, [`theme::ICON_SIZE`] by default.
+                icon_size Size, IconSize;
+            }
+        }
+        converted_bindings! {
+            [] kinds::$kind;
+            /// See [`Self::leading_icon`].
+            bind_leading_icon Option<Icon>, Icon LeadingIcon;
+            /// See [`Self::trailing_icon`].
+            bind_trailing_icon Option<Icon>, Icon TrailingIcon;
+        }
+    )*};
+}
+icons!(Label Button);
+macro_rules! text_shadows {
+    ($($kind:ident)*) => {$(
+        impl<U: Surface> Element<'_, U, kinds::$kind> {
+            /// A shadow of the letters and icons, such as [`theme::TEXT_SHADOW`] above a picture. It
+            /// replaces the shadow of the box.
+            ///
+            /// Each letter needs a second image. Many texts whose size changes fill the texture
+            /// for them, so a dark box behind the text is better there.
+            pub fn text_shadow(mut self, shadow: Shadow) -> Self {
+                let look = &mut self.node().style.look;
+                look.set_shadow(shadow);
+                look.changes |= Look::TEXT_SHADOW;
+                self
+            }
+        }
+    )*};
+}
+text_shadows!(Label Button);
+impl<U: Surface> Element<'_, U, kinds::Icon> {
+    properties! {
+        /// Width and height, [`theme::ICON_SIZE`] by default.
+        size Size, IconSize;
+    }
+}
+converted_bindings! {
+    [] kinds::Icon;
+    /// The icon, instead of that of [`Ui::icon`].
+    bind_icon Option<Icon>, Icon LeadingIcon;
+}
 impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].
     #[track_caller]

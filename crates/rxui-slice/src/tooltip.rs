@@ -7,8 +7,8 @@ use crate::{
     input::Named,
     popup::{Place, Side},
     record::Fill,
-    scene::Paint,
-    style::Look,
+    style::{LayoutStyle, Look},
+    theme,
     tree::{Kind, NONE, Scope, Tree, What},
     window::Window,
     words::Words,
@@ -156,14 +156,12 @@ impl Window {
             let style = &mut rec.add(Kind::Label, Words::new(&text)).style;
             style.layout.padding = [8., 4., 8., 5.];
             style.layout.max[0] = MAX_WIDTH;
-            style.layout.wrap = 1;
-            style.layout.font_size = 13.;
-            style.look.background = Paint::rgba(58, 58, 64, 255);
-            style.look.border_color = Paint::rgba(84, 84, 92, 255);
-            style.look.border = 1.;
-            style.look.radius = 5.;
-            style.look.shadow = 6.;
-            style.look.shadow_color = Paint::rgba(0, 0, 0, 90);
+            style.layout.font |= LayoutStyle::WRAP;
+            style.look.background = theme::RAISED;
+            style.look.border_color = theme::RAISED_BORDER;
+            style.look.borders = [1.; 4];
+            style.look.radii = [theme::RADIUS.0; 4];
+            style.look.set_shadow(theme::POPOVER_SHADOW);
         });
         let mut style = Kind::Popup.style();
         style.look.focusable = Look::NO_POINTER;

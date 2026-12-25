@@ -14,9 +14,6 @@ use crate::{
 };
 use std::rc::Rc;
 
-/// Darkens what is behind a dialog.
-const BACKDROP: Paint = Paint::rgba(0, 0, 0, 120);
-
 impl<V: 'static> Ui<'_, V> {
     /// Shows a dialog in the middle of the window while a value is `Some`.
     ///
@@ -72,7 +69,7 @@ impl<V: 'static> Ui<'_, V> {
             open,
             request: None,
             place: None,
-            backdrop: BACKDROP,
+            backdrop: crate::theme::SCRIM,
             of_control,
             fill: Rc::new(move |rec| {
                 item.read(|item| {

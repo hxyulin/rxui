@@ -1,6 +1,6 @@
 //! What belongs to the whole application.
 use super::{AppError, Host};
-use crate::{Cx, app::Rendering, engine::Engine};
+use crate::{Cx, Density, FontFamily, ThemeMode, Themes, app::Rendering, engine::Engine, theme};
 use std::{borrow::Cow, fmt, path::PathBuf};
 
 /// The icon of all windows on X11, as rows of red, green, blue and alpha with 8 bits.
@@ -55,7 +55,7 @@ pub struct App {
     id: String,
     icon: Option<AppIcon>,
     fonts: Vec<Font>,
-    family: Option<String>,
+    families: Vec<(FontFamily, Vec<String>)>,
     has_system_fonts: Option<bool>,
     rendering: Rendering,
     has_shortcuts: bool,
@@ -80,7 +80,7 @@ impl App {
             id: id.into(),
             icon: None,
             fonts: Vec::new(),
-            family: None,
+            families: Vec::new(),
             has_system_fonts: None,
             rendering: Rendering::Auto,
             has_shortcuts: true,
@@ -104,9 +104,32 @@ impl App {
         self.fonts.push(Font::File(path.into()));
         self
     }
-    /// Selects the family of all text.
-    pub fn font_family(mut self, family: impl Into<String>) -> Self {
-        self.family = Some(family.into());
+    /// Selects the font of a family by its name. [`FontFamily::SANS_SERIF`] is the usual one of all
+    /// text. With several names, the first one with a font counts.
+    pub fn font_family<S: Into<String>>(
+        mut self,
+        family: FontFamily,
+        names: impl IntoIterator<Item = S>,
+    ) -> Self {
+        let names = names.into_iter().map(Into::into).collect();
+        self.families.push((family, names));
+        self
+    }
+    /// The themes of all windows, instead of those of RXUI.
+    pub fn themes(self, themes: Themes) -> Self {
+        theme::set_themes(themes);
+        self
+    }
+    /// Chooses among the themes. By default, they follow the system. See
+    /// [`Cx::set_theme_mode`] for a change while the application runs.
+    pub fn theme_mode(self, mode: ThemeMode) -> Self {
+        theme::set_theme_mode(mode);
+        self
+    }
+    /// How much room text and controls take. See [`Cx::set_density`] for a change while the
+    /// application runs.
+    pub fn density(self, density: Density) -> Self {
+        theme::set_density(density);
         self
     }
     /// Whether text can use the installed fonts. Without [`Self::font`], it does.
@@ -164,8 +187,8 @@ impl App {
             };
             loaded.map_err(|_| AppError::InvalidFont(at))?;
         }
-        if let Some(family) = self.family.take() {
-            engine.set_family(family);
+        for (family, names) in std::mem::take(&mut self.families) {
+            engine.font_family(family, names);
         }
         let mut host = match self.rendering {
             Rendering::Gpu => Host::with_gpu(engine),

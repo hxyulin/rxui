@@ -385,12 +385,21 @@ fn boxed(rect: [f32; 4], radius: f32, color: Paint, space: u32) -> Instance {
         ..Instance::default()
     }
 }
+/// Down, or to the right if `right` is 1. The second color is half transparent.
+fn gradient(rect: [f32; 4], radius: f32, right: f32, space: u32) -> Instance {
+    Instance {
+        border_color: Paint::theme(1),
+        border: right,
+        space_kind: Instance::pack(space, Kind::Gradient),
+        ..boxed(rect, radius, Paint::rgba(40, 90, 220, 255), space)
+    }
+}
 fn style(size: f32) -> TextStyle {
     TextStyle {
         size,
         line_height: (size * 1.4).round(),
         weight: 400,
-        tabular: false,
+        ..TextStyle::default()
     }
 }
 fn difference(a: &[u8], b: &[u8]) -> (u8, usize) {
@@ -466,6 +475,12 @@ fn mixed(engine: &mut Engine, scale: f32) -> Scene {
         },
         boxed([0., 0., 60., 30.], 5., Paint::rgba(90, 200, 90, 255), 1),
         boxed([10., 90., 90., 0.4], 0., Paint::rgba(255, 255, 255, 255), 0),
+        gradient([210., 20., 60., 80.], 0., 0., 0),
+        gradient([280.3, 20.6, 100.5, 40.], 8., 1., 0),
+        gradient([280., 70., 100., 30.], 15., 0., 0),
+        gradient([60., 0., 30., 30.], 4., 1., 1),
+        // The table has no such color.
+        boxed([210., 110., 20., 20.], 0., Paint::theme(9), 0),
     ];
     scene.text(engine, "Boxes, 12.5 V", &style(14.), [30., 30.]);
     let mut glyphs = Vec::new();
@@ -498,6 +513,10 @@ fn all_backends_draw_the_same() {
             println!("scale {scale}, {name}: largest and number {found:?}");
         }
         assert_eq!(pixel(&pictures[0].1, 400, [399, 299]), [26, 31, 38, 255]);
+        let missing = [220., 120.].map(|v| (v * scale) as u32);
+        if missing[0] < 400 {
+            assert_eq!(pixel(&pictures[0].1, 400, missing), [255, 0, 255, 255]);
+        }
     }
 }
 
@@ -1385,6 +1404,7 @@ fn compare_text(name: &str, fonts: &[&[u8]], family: &str, lines: &[Line], toler
                 line_height,
                 weight,
                 tabular,
+                ..TextStyle::default()
             };
             scene.text(&mut engine, text, &style, [x, y]);
             let mut style = rxui_draw::TextStyle::new()
