@@ -721,6 +721,36 @@ A Rust `dylib` works only with the exact compiler and features it was built with
 larger because it exports everything. We may offer it as a `dynamic` feature for development, as
 Bevy does. Applications ship statically linked.
 
+## What two applications showed
+
+Two real screens were built again with the slice, outside of this repository: a page of a dashboard
+with a live list, edits and a chart, and a HUD over live video with an editor for its layout.
+
+The model holds. Views are built once, and values update them. No code needed `cx.notify()`, and the
+compiler never rejected a borrow. An ordinary message with new values for the HUD runs 83 bindings
+and no part. A new window size runs neither.
+
+The proposals below are not decided and not built. Both applications needed the first four.
+
+| Missing | Proposal |
+| --- | --- |
+| No code runs when data arrives from another thread, and a writer keeps only the newest value | `cx.sender(\|this, message, cx\| ...)` keeps each message. `ui.on_change(&value, \|this, value, cx\| ...)` runs before the bindings of the frame and may set values |
+| A computed property has to clone each value it reads | Bindings that get the view, as rows have: `bind_disabled(\|this\| ...)`. `value.derive(f)` and `(&a, &b).derive(f)` |
+| Only blocks and text can be drawn | `ui.canvas(\|this, c\| ...)` with lines, arcs, circles, polygons and text. It follows what it reads and never lays out. A buffer of points stays on the GPU, and its scale is separate, so a new sample uploads only itself |
+| `switch` keeps the elements, the focus and the caret for another item of the same variant | `ui.switch_by(&value, key, ...)` |
+| `switch` and `popup` do not accept a `Derived` | Everything that takes a `Value` takes a `Derived` too |
+| A dialog needs an invisible anchor, does not keep the focus and cannot refuse to close | `ui.dialog(&option, \|this, item, ui\| ...)`, open while the value is `Some`, with `on_close_request` |
+| A container gets Enter before the button that has the focus | Buttons use Enter and Space first, and inputs have `on_submit` |
+| A list has one template for all rows | One template for each variant of a row |
+| Font size, line height, radius and border width cannot follow a value | They can. The line height is a factor of the font size |
+| `update` always counts as a change | `value.modify(f)` compares afterwards |
+| A label has no alignment for its text | `text_align` |
+| The host has no pointer lock, relative motion, focus loss or fullscreen | Part of the host from the start |
+| A test cannot find elements by their text | `TestUi`, from the start |
+
+Two mistakes give no warning today, so debug builds should report them: a large part that runs again
+and changes nothing, and a derived value that reads an entity while that entity changes.
+
 ## Order of work
 
 1. **Slice.** Labels, boxes, buttons, rows, columns, scrolling and values, from state to pixels,
