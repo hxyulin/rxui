@@ -12,7 +12,7 @@ use crate::{
         Recorder, Run, Setting, Site, Slot, TextSource,
     },
     refs::ElementRef,
-    scene::Paint,
+    scene::{Paint, VideoId},
     style::{Align, Justify, Length},
     tree::Kind,
     value::Value,
@@ -199,6 +199,13 @@ macro_rules! elements {
         #[track_caller]
         pub fn fit(&mut self, canvas: [f32; 2]) -> Element<'_, Self, kinds::Stack> {
             add(self.rec, Kind::Fit).style.layout.canvas = canvas;
+            self.element()
+        }
+        /// The current picture of a stream, which the backend has. It takes the room that is
+        /// left, and the picture keeps its aspect in it. A new picture runs nothing here.
+        #[track_caller]
+        pub fn video(&mut self, video: VideoId) -> Element<'_, Self, kinds::Block> {
+            add(self.rec, Kind::Video).style.look.video = video.0;
             self.element()
         }
         fn element<K>(&mut self) -> Element<'_, Self, K> {

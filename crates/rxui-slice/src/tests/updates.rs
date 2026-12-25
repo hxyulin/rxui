@@ -1,5 +1,8 @@
-use super::{Test, logged};
-use crate::{Cx, Entity, Handler, Ui, Value, Values, View, derive, scene::Paint};
+use super::{Test, VIDEO, logged};
+use crate::{
+    Cx, Entity, Handler, Ui, Value, Values, View, derive,
+    scene::{Paint, VideoId},
+};
 use std::{
     cell::{Cell, RefCell},
     fmt::Write,
@@ -595,6 +598,66 @@ fn one_label_among_many_costs_one_binding() {
     );
     // The old text had five digits, whose room is cleared.
     assert_eq!(frame.instances, 5);
+}
+#[test]
+fn a_video_is_between_what_is_below_and_above() {
+    struct Player(Value<f32>, Value<String>, Value<bool>);
+    impl View for Player {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.fit([200., 100.]).height(200.).show(|ui| {
+                ui.label("below");
+                ui.video(VideoId(3)).margin(10.).background(Paint::theme(1));
+                ui.label(&self.1).offset(self.0.map(|x| [*x, 0.]));
+            });
+            ui.scroll().fill_width().height(100.).show(|ui| {
+                ui.when(&self.2, |_, ui| {
+                    ui.video(VideoId(4)).height(80.);
+                });
+                ui.block().height(200.);
+                ui.label("end");
+            });
+        }
+    }
+    let (x, text, second) = (
+        Value::new(0.),
+        Value::new("hud".to_owned()),
+        Value::new(false),
+    );
+    let mut t = Test::new(Player(x.clone(), text.clone(), second.clone()));
+    let all = |t: &Test<Player>| -> String { t.screen.shown().iter().map(|s| s.glyph).collect() };
+    assert_eq!(all(&t), "below□▷hud");
+    let video = |t: &Test<Player>, n| {
+        let mut shown = t.screen.shown().into_iter();
+        shown.find(|s| s.kind == VIDEO + n).map(|s| s.rect)
+    };
+    // The canvas is scaled by 2.
+    assert_eq!(video(&t, 3), Some([20., 20., 360., 160.]));
+    let quiet = t.frame();
+    assert_eq!((quiet.instances, quiet.draws), (0, 3));
+    // A text that needs a new place in the buffer stays above the video.
+    text.set("a much longer text".into());
+    x.set(5.);
+    t.frame();
+    assert_eq!(all(&t), "below□▷amuchlongertext");
+    second.set(true);
+    t.frame();
+    assert_eq!(video(&t, 4), Some([0., 200., 400., 80.]));
+    assert_eq!(all(&t), "below□▷amuchlongertext▷");
+    t.window.pointer_moved([5., 250.]);
+    t.window.wheel([0., 30.]);
+    // Scrolling moves it with its space.
+    assert_eq!(t.frame().instances, 0);
+    assert_eq!(video(&t, 4), Some([0., 170., 400., 80.]));
+    t.window.wheel([0., 500.]);
+    t.frame();
+    assert_eq!(
+        (video(&t, 4), all(&t)),
+        (None, "below□▷amuchlongertextend".into())
+    );
+    second.set(false);
+    t.window.wheel([0., -500.]);
+    t.frame();
+    t.compare_with_new("without the second one");
 }
 #[test]
 fn a_moved_glyph_texture_writes_everything_again() {

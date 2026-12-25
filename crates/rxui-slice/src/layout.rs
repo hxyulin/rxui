@@ -95,7 +95,9 @@ impl Tree {
             Kind::Column | Kind::Scroll | Kind::Popup => self.line(text, e, 1, &style, limit),
             Kind::Fit => self.canvas(text, e, &style, limit),
             Kind::List => self.rows(text, e, &style, limit),
-            Kind::Stack | Kind::Sized | Kind::Spacer => self.stack(text, e, &style, limit),
+            Kind::Stack | Kind::Sized | Kind::Spacer | Kind::Video => {
+                self.stack(text, e, &style, limit)
+            }
             // Its popups are laid out and placed when everything else is finished.
             Kind::Layer => limit,
             Kind::Group => unreachable!("a group has no size"),
@@ -108,6 +110,12 @@ impl Tree {
                 false => self.mark_moved(e),
             }
             self.scene.spaces_changed = true;
+        } else if self.has(e, flag::OVERFLOW)
+            && flags & flag::OVERFLOW == 0
+            && !self.has(e, flag::WRITTEN)
+        {
+            // Its content can reach into the window now.
+            self.mark_moved(e);
         }
         if old != size && kind == Kind::Input {
             self.touch_input(e, false);

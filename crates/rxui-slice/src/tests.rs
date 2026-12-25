@@ -91,6 +91,8 @@ pub(crate) struct Screen {
     colors: Vec<[f32; 4]>,
     draws: Vec<Draw>,
 }
+/// The kind of the first video in [`Shown`].
+pub(crate) const VIDEO: u32 = 1000;
 /// Something visible, in logical pixels of the window.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shown {
@@ -135,8 +137,24 @@ impl Screen {
     pub fn shown(&self) -> Vec<Shown> {
         let mut shown = Vec::new();
         for draw in &self.draws {
-            let Draw::Instances(range) = draw else {
-                panic!("unexpected {draw:?}")
+            let range = match draw {
+                Draw::Instances(range) => range,
+                Draw::Video { video, rect, space } => {
+                    let space = &self.spaces[*space as usize];
+                    let [x, y] = [0, 1].map(|a| space.offset[a] + rect[a] * space.scale);
+                    let [w, h] = [rect[2] * space.scale, rect[3] * space.scale];
+                    let [left, top, right, bottom] = space.clip;
+                    if x < right && y < bottom && x + w > left && y + h > top {
+                        shown.push(Shown {
+                            kind: VIDEO + video.0,
+                            rect: [x, y, w, h].map(|v| (v * 64.).round() / 64.),
+                            glyph: '▷',
+                            color: Paint::NONE,
+                            opacity: space.opacity,
+                        });
+                    }
+                    continue;
+                }
             };
             for i in &self.buffer[range.start as usize..range.end as usize] {
                 let kind = i.space_kind >> 24;

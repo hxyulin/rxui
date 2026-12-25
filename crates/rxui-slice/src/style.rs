@@ -123,6 +123,8 @@ pub(crate) struct Look {
     pub clip: u32,
     /// Whether it can have the keyboard focus: 0 if its kind can, 1 for yes and 2 for no.
     pub focusable: u32,
+    /// The stream of a video.
+    pub video: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -167,6 +169,7 @@ impl Style {
             grouped: 0,
             clip: 0,
             focusable: 0,
+            video: 0,
         },
     };
 }

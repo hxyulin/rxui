@@ -5,7 +5,7 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
-    scene::{Instance, Kind as Shape, Paint, Space, Write},
+    scene::{Draw, Instance, Kind as Shape, Paint, Space, VideoId, Write},
     style::Length,
     text::{Fit, Glyph, TextEngine},
     tree::{Kind, LAYER, NONE, ROOT, Room, Tree, flag},
@@ -73,6 +73,13 @@ struct Spot {
     raster: f32,
 }
 
+/// A video in the scene. An instance that draws nothing keeps its place in the order.
+struct Video {
+    element: u32,
+    /// Number of that instance among those of the element.
+    slot: u32,
+    draw: Draw,
+}
 /// What the backend has, without the instances themselves.
 #[derive(Default)]
 pub(crate) struct Scene {
@@ -97,6 +104,8 @@ pub(crate) struct Scene {
     /// The table differs from the one that was read last.
     pub send_spaces: bool,
     pub rewrite: bool,
+    /// Elements that show a video.
+    videos: Vec<Video>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
     pub blinking: Option<u32>,
     pub size: [f32; 2],
@@ -640,6 +649,34 @@ impl Tree {
         self.scene.queue = queue;
     }
 
+    /// The draw list: all segments, cut where a video is.
+    pub fn draws(&mut self, out: &mut Vec<Draw>) {
+        out.clear();
+        let heads = &self.heads;
+        self.scene.videos.retain(|v| {
+            let head = &heads[v.element as usize];
+            head.kind == Kind::Video && head.flags & flag::WRITTEN != 0
+        });
+        let place = |v: &Video| self.rooms[v.element as usize].at + v.slot;
+        for segment in &self.scene.segments {
+            let mut start = segment.start;
+            let inside = self
+                .scene
+                .videos
+                .iter()
+                .filter(|v| segment.contains(&place(v)));
+            let mut inside: Vec<_> = inside.collect();
+            inside.sort_unstable_by_key(|v| place(v));
+            for video in inside {
+                let at = place(video);
+                out.push(Draw::Instances(start..at));
+                out.push(video.draw.clone());
+                start = at + 1;
+            }
+            out.push(Draw::Instances(start..segment.end));
+        }
+        out.retain(|d| !matches!(d, Draw::Instances(range) if range.is_empty()));
+    }
     /// Whether an element, or something inside it, can be in the window.
     fn is_near(&self, e: u32, spot: Spot) -> bool {
         if self.heads[e as usize].kind == Kind::Group || self.has(e, flag::OVERFLOW) {
@@ -784,7 +821,11 @@ impl Tree {
         if group && self.spaces_of(e)[1] != NONE {
             return;
         }
-        self.refresh_children(text, e, spot, overlap(old, spot.window));
+        let same = overlap(old, spot.window);
+        self.refresh_children(text, e, spot, same);
+        if owner == NONE {
+            self.refresh_children(text, LAYER, spot, same);
+        }
     }
     fn refresh_children(&mut self, text: &mut dyn TextEngine, e: u32, inside: Spot, same: Rect) {
         let mut child = self.links[e as usize].first;
@@ -920,6 +961,28 @@ impl Tree {
         if head.kind == Kind::Input {
             return self.write_input(text, e, first);
         }
+        if head.kind == Kind::Video {
+            let slot = (self.scene.data.len() - first) as u32;
+            let [x, y] = spot.at.map(snap);
+            let draw = Draw::Video {
+                video: VideoId(look.video),
+                rect: [
+                    x,
+                    y,
+                    snap(spot.at[0] + size[0]) - x,
+                    snap(spot.at[1] + size[1]) - y,
+                ],
+                space: spot.space,
+            };
+            self.scene.data.push(Instance::default());
+            self.scene.videos.retain(|v| v.element != e);
+            self.scene.videos.push(Video {
+                element: e,
+                slot,
+                draw,
+            });
+            return;
+        }
         let words = &self.texts[i];
         if !matches!(head.kind, Kind::Label | Kind::Button) || Words::is_empty(words) {
             return;
@@ -973,6 +1036,21 @@ impl Tree {
                 collect(tree, child, all);
                 child = tree.links[child as usize].next;
             }
+        }
+        fn check(tree: &Tree, e: u32, spot: Spot) {
+            if tree.is_near(e, spot) {
+                let (kind, text) = (tree.heads[e as usize].kind, &tree.texts[e as usize]);
+                assert!(tree.has(e, flag::WRITTEN), "{kind:?} {text:?} is missing");
+                let inside = tree.inside(e, spot);
+                let mut child = tree.links[e as usize].first;
+                while child != NONE {
+                    check(tree, child, tree.child_spot(child, inside));
+                    child = tree.links[child as usize].next;
+                }
+            }
+        }
+        for root in [ROOT, LAYER] {
+            check(self, root, self.start_of(0));
         }
         let mut rooms = Vec::new();
         collect(self, ROOT, &mut rooms);

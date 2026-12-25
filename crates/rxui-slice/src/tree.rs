@@ -27,6 +27,8 @@ pub(crate) enum Kind {
     /// Text in one line that can be edited.
     Input,
     Spacer,
+    /// The current picture of a stream.
+    Video,
     Scroll,
     /// A canvas that is scaled.
     Fit,
@@ -61,7 +63,9 @@ impl Kind {
                 style.look.background = Paint::rgba(28, 28, 32, 255);
             }
             // A spacer only takes room along its row or column.
-            Self::Spacer | Self::Fit | Self::Sized | Self::List => style.layout.size = fill,
+            Self::Spacer | Self::Video | Self::Fit | Self::Sized | Self::List => {
+                style.layout.size = fill
+            }
             _ => {}
         }
         style

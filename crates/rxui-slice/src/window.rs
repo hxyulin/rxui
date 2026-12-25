@@ -237,10 +237,7 @@ impl Window {
         }
         self.uploads = text.take_uploads();
         self.texture_size = text.texture_size();
-        let scene = &self.tree.scene;
-        self.draws.clear();
-        let segments = scene.segments.iter().filter(|s| !s.is_empty());
-        self.draws.extend(segments.cloned().map(Draw::Instances));
+        self.tree.draws(&mut self.draws);
         let id = self.id;
         let tree = &self.tree;
         follow::sweep(id, |f| is_live(tree, f));
