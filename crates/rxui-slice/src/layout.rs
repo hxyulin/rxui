@@ -2,7 +2,7 @@
 use crate::{
     style::{Align, Justify, LayoutStyle, Length},
     text::{Fit, TextEngine},
-    tree::{Kind, LAYER, NONE, Tree, flag},
+    tree::{Fitted, Kind, LAYER, NONE, ROOT, Tree, flag},
 };
 
 /// The width of an input without another one. Its text does not decide it.
@@ -28,6 +28,15 @@ struct Flexible {
     waits: bool,
 }
 
+/// In which axes a parent gives its size to containers without a size of their own.
+#[derive(Clone, Copy)]
+struct Stretch {
+    /// The size of the parent is known before that of the children.
+    now: [bool; 2],
+    /// Also where the children decide the size of the parent first.
+    all: [bool; 2],
+}
+
 fn sides(sides: &[f32; 4]) -> [f32; 2] {
     [sides[0] + sides[2], sides[1] + sides[3]]
 }
@@ -46,43 +55,88 @@ impl Tree {
                 if !self.has(e, flag::LAYOUT) || limit[0].is_nan() {
                     continue;
                 }
-                let before = (self.geometry[i].size, self.has(e, flag::OVERFLOW));
+                let natural = |tree: &Self, others: [u16; 2]| {
+                    (0..2).any(|a| tree.has(e, flag::NATURAL[a]) && tree.has(e, others[a]))
+                };
+                if natural(self, flag::STRETCHED) {
+                    // Its size hides whether the parent has to change. The parent lays it out.
+                    self.mark_layout(self.parent(e));
+                    continue;
+                }
+                let state = |tree: &Self| {
+                    let flags = flag::OVERFLOW | flag::LIMITED[0] | flag::LIMITED[1];
+                    (tree.geometry[i].size, tree.heads[i].flags & flags)
+                };
+                let before = state(self);
                 self.layout(text, e, limit);
-                let after = (self.geometry[i].size, self.has(e, flag::OVERFLOW));
-                if e > LAYER && (before != after || self.has(e, flag::NATURAL)) {
+                let after = state(self);
+                // Without a limit that matters, the size is the natural one.
+                let hides = natural(self, flag::LIMITED);
+                if e > LAYER && (before != after || hides) {
                     self.mark_layout(self.parent(e));
                 }
             }
         }
     }
-    /// Asks for the size without a limit in an axis. Changes inside then reach the parent, even
-    /// if the element gets a fixed size afterwards.
-    fn probe(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
-        let probing = std::mem::replace(&mut self.probing, true);
+    /// Asks for the natural size in some axes. Changes inside then reach the parent, even if the
+    /// element gets another size afterwards.
+    fn probe(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        limit: [f32; 2],
+        axes: [bool; 2],
+    ) -> [f32; 2] {
+        let old = self.probing;
+        self.probing = [0, 1].map(|a| old[a] || axes[a]);
         let size = self.layout(text, e, limit);
-        self.probing = probing;
+        self.probing = old;
         size
     }
     /// Lays out an element within a limit, unless nothing changed.
     pub fn layout(&mut self, text: &mut dyn TextEngine, e: u32, limit: [f32; 2]) -> [f32; 2] {
         let i = e as usize;
         let flags = self.heads[i].flags;
+        let old = self.geometry[i].limit;
+        // A limit that nothing depends on may differ.
+        let same = |a: usize| {
+            old[a] == limit[a]
+                || !old[a].is_nan() && flags & (flag::LIMITED[a] | flag::STRETCHED[a]) == 0
+        };
         let known = flags & flag::LAYOUT == 0
-            && self.geometry[i].limit == limit
-            && (!self.probing || flags & flag::NATURAL != 0);
+            && same(0)
+            && same(1)
+            && (0..2).all(|a| !self.probing[a] || flags & flag::NATURAL[a] != 0);
         if known {
+            self.geometry[i].limit = limit;
             return self.geometry[i].size;
         }
-        self.heads[i].flags &= !(flag::LAYOUT | flag::OVERFLOW | flag::STEADY);
-        if self.probing {
-            self.heads[i].flags |= flag::NATURAL;
+        if flags & flag::LAYOUT != 0 && flags & (flag::NATURAL[0] | flag::NATURAL[1]) != 0 {
+            self.fitted.remove(&e);
+        }
+        const LIMITED: u16 = flag::LIMITED[0] | flag::LIMITED[1];
+        self.heads[i].flags &= !(flag::LAYOUT | flag::OVERFLOW | flag::STEADY | LIMITED);
+        for (probing, flag) in self.probing.into_iter().zip(flag::NATURAL) {
+            if probing {
+                self.heads[i].flags |= flag;
+            }
         }
         let is_new = self.geometry[i].limit[0].is_nan();
         self.geometry[i].limit = limit;
         self.laid_out += (e != LAYER) as u32;
-        let style = self.style(e).layout;
+        let mut style = self.style(e).layout;
+        let own = style.size.map(|s| s.kind);
+        for (size, stretched) in style.size.iter_mut().zip(flag::STRETCHED) {
+            if flags & stretched != 0 {
+                *size = Length::new(Length::FILL, 1.);
+            }
+        }
         let kind = self.heads[i].kind;
         let size = match kind {
+            // A window gives everything to a container that is alone in it.
+            Kind::Column if e == ROOT && self.has_one_child(e) => {
+                self.stack(text, e, &style, limit)
+            }
             Kind::Label | Kind::Button => self.text_size(text, e, &style, limit),
             Kind::Input => {
                 self.heads[i].flags |= flag::STEADY;
@@ -102,6 +156,14 @@ impl Tree {
             Kind::Layer => limit,
             Kind::Group => unreachable!("a group has no size"),
         };
+        for (axis, flag) in flag::LIMITED.into_iter().enumerate() {
+            match own[axis] {
+                Length::FIXED => self.heads[i].flags &= !flag,
+                // The children have set it.
+                Length::FIT if kind != Kind::List && (kind != Kind::Scroll || axis == 0) => {}
+                _ => self.heads[i].flags |= flag,
+            }
+        }
         let old = std::mem::replace(&mut self.geometry[i].size, size);
         if old != size {
             match self.has(e, flag::WRITTEN) {
@@ -157,7 +219,7 @@ impl Tree {
             content = text.measure(self.texts[e as usize].as_str(), &style.text(), fit);
             content[0] = content[0].min(room);
         }
-        let fixed = style.size[0].kind == Length::FIXED || !self.has(e, flag::NATURAL);
+        let fixed = style.size[0].kind == Length::FIXED || !self.has(e, flag::NATURAL[0]);
         if exact[0].is_some() && !wraps && fixed {
             self.heads[e as usize].flags |= flag::STEADY;
         }
@@ -169,6 +231,107 @@ impl Tree {
             *old = place;
             self.scene.spaces_changed = true;
             self.mark_moved(e);
+        }
+    }
+    fn has_one_child(&self, e: u32) -> bool {
+        let first = self.first_child(e);
+        first != NONE && self.next_child(first, e) == NONE
+    }
+    /// The axes in which a child takes the size of its parent, if the parent gives it in `axes`.
+    fn stretches(&self, child: u32, axes: [bool; 2]) -> [bool; 2] {
+        let may = match self.heads[child as usize].kind {
+            Kind::Row | Kind::Column | Kind::Stack | Kind::Scroll | Kind::List => axes,
+            // One line of text needs no more height.
+            Kind::Input => [axes[0], false],
+            _ => return [false; 2],
+        };
+        let style = &self.style(child).layout;
+        [0, 1].map(|a| may[a] && style.size[a].kind == Length::FIT && style.align_self[a] == 0)
+    }
+    /// Lets a child take its limit as its size in some axes. `limit` is the next one.
+    fn set_stretched(&mut self, child: u32, axes: [bool; 2], limit: [f32; 2]) {
+        let i = child as usize;
+        let flags = self.heads[i].flags;
+        let was = flag::STRETCHED.map(|f| flags & f != 0);
+        if was == axes {
+            return;
+        }
+        for (flag, on) in flag::STRETCHED.into_iter().zip(axes) {
+            match on {
+                true => self.heads[i].flags |= flag,
+                false => self.heads[i].flags &= !flag,
+            }
+        }
+        let g = &mut self.geometry[i];
+        let free = |a: usize| flags & flag::LIMITED[a] == 0;
+        let same = (0..2).all(|a| match (was[a], axes[a]) {
+            (true, true) => g.limit[a] == limit[a],
+            // It has this size already, so nothing inside changes.
+            (false, true) => free(a) && g.size[a] == limit[a],
+            (true, false) => false,
+            (false, false) => g.limit[a] == limit[a] || free(a),
+        });
+        // Without a known limit, it is laid out in any case.
+        let known = same && flags & flag::LAYOUT == 0 && !g.limit[0].is_nan();
+        g.limit = if known { limit } else { [f32::NAN; 2] };
+    }
+    /// Lays out a child. Where the parent does not know its own size yet, a child that stretches
+    /// first gets the size of its content, and [`Self::finish`] makes it larger.
+    fn child(
+        &mut self,
+        text: &mut dyn TextEngine,
+        child: u32,
+        limit: [f32; 2],
+        probe: [bool; 2],
+        stretch: Stretch,
+    ) -> [f32; 2] {
+        let now = self.stretches(child, stretch.now);
+        let all = match stretch.now == stretch.all {
+            true => now,
+            false => self.stretches(child, stretch.all),
+        };
+        if now == all {
+            self.set_stretched(child, now, limit);
+            return self.probe(text, child, limit, probe);
+        }
+        let flags = self.heads[child as usize].flags;
+        if flags & flag::LAYOUT == 0
+            && let Some(fitted) = self.fitted.get_mut(&child)
+            && fitted.stretched == now
+            && (0..2)
+                .all(|a| fitted.limit[a] == limit[a] || !now[a] && flags & flag::LIMITED[a] == 0)
+        {
+            fitted.limit = limit;
+            return fitted.size;
+        }
+        self.set_stretched(child, now, limit);
+        let size = self.probe(
+            text,
+            child,
+            limit,
+            [0, 1].map(|a| probe[a] || all[a] && !now[a]),
+        );
+        let fitted = Fitted {
+            limit,
+            stretched: now,
+            size,
+        };
+        self.fitted.insert(child, fitted);
+        size
+    }
+    /// Notes whether a child depends on the limit of this element.
+    fn note_limited(&mut self, e: u32, child: u32, main: Option<usize>) {
+        let head = self.heads[child as usize];
+        let size = self.style(child).layout.size;
+        for (a, flag) in flag::LIMITED.into_iter().enumerate() {
+            let limited = match size[a].kind {
+                Length::FIXED => false,
+                Length::FIT => head.flags & flag != 0,
+                _ => head.kind != Kind::Spacer || main.is_none_or(|main| main == a),
+            };
+            if limited {
+                self.heads[e as usize].flags |= flag;
+            }
         }
     }
     /// Notes whether a child, or something inside it, is outside of `size`.
@@ -237,6 +400,12 @@ impl Tree {
         if scrolls {
             inner[main] = f32::INFINITY;
         }
+        let mut stretch = Stretch {
+            now: [false; 2],
+            all: [false; 2],
+        };
+        stretch.all[cross] = style.align == 0;
+        stretch.now[cross] = stretch.all[cross] && exact[cross].is_some();
         let least = (style.min[cross] - padding[cross]).max(0.);
         // Known when the first child that fills the parent across the direction is found. Those
         // before it do not depend on it.
@@ -262,7 +431,7 @@ impl Tree {
                 waits = filling == Filling::Some;
                 // If all do, their natural size decides.
                 if filling == Filling::All && inner[cross].is_finite() {
-                    let natural = self.natural(text, e, cross, inner);
+                    let natural = self.natural(text, e, cross, inner, stretch);
                     inner[cross] = inner[cross].min(natural.max(least));
                 }
             }
@@ -288,10 +457,9 @@ impl Tree {
                 let open = inner[cross].is_infinite() && self.fills(child, cross, main);
                 late |= open;
                 let limit = self.limit_for(child, inner, margin, cross);
-                let size = match open {
-                    true => self.probe(text, child, limit),
-                    false => self.layout(text, child, limit),
-                };
+                let mut probe = [false; 2];
+                probe[cross] = open;
+                let size = self.child(text, child, limit, probe, stretch);
                 used += size[main];
                 across = across.max(size[cross] + margin[cross]);
             }
@@ -311,10 +479,9 @@ impl Tree {
             let margin = sides(&self.style(child).layout.margin);
             let limit = self.limit_for(child, inner, margin, cross);
             // The size within this limit counts, so a change of it matters after the last layout.
-            used += match late || limit[cross].is_infinite() {
-                true => self.probe(text, child, limit),
-                false => self.layout(text, child, limit),
-            }[main];
+            let mut probe = [false; 2];
+            probe[cross] = late || limit[cross].is_infinite();
+            used += self.child(text, child, limit, probe, stretch)[main];
         }
         let mut fills = false;
         if !flexible.is_empty() {
@@ -323,13 +490,21 @@ impl Tree {
             let least = exact[main]
                 .is_none()
                 .then(|| style.min[main] - padding[main] - used);
-            let (sum, most, open) = self.share(text, &mut flexible, main, inner, left, least);
+            let (sum, most, open) =
+                self.share(text, &mut flexible, main, inner, left, least, stretch);
             used += sum;
             across = across.max(most);
             late |= open;
             fills = exact[main].is_some() && flexible.iter().any(|f| f.weight >= 0.);
         }
 
+        let across_all =
+            exact[cross].unwrap_or_else(|| style.clamp(cross, across + padding[cross]));
+        if late || stretch.now != stretch.all {
+            let mut room = [0.; 2];
+            room[cross] = (across_all - padding[cross]).max(0.);
+            used += self.finish(text, e, [late; 2], Some(main), room, stretch);
+        }
         let mut content = [0.; 2];
         content[main] = match fills {
             true => inner[main].max(used),
@@ -344,9 +519,6 @@ impl Tree {
             self.set_content_size(e, content, size);
         }
         let room = less(size, padding);
-        if late {
-            self.fill_late(text, e, cross, main, room);
-        }
 
         // Places never change a size.
         let free = (room[main] - used).max(0.);
@@ -368,7 +540,7 @@ impl Tree {
             let (margin, both) = (layout.margin, sides(&layout.margin));
             let align = match layout.align_self[cross] {
                 0 => style.align,
-                own => own - 1,
+                own => own,
             };
             let own = self.geometry[child as usize].size;
             let free = (room[cross] - own[cross] - both[cross]).max(0.);
@@ -376,6 +548,7 @@ impl Tree {
             place[main] = at + margin[main];
             place[cross] = style.padding[cross] + margin[cross] + free * Align::share(align);
             self.set_place(child, place);
+            self.note_limited(e, child, Some(main));
             if !scrolls {
                 self.note_overflow(e, child, size);
             }
@@ -386,22 +559,32 @@ impl Tree {
     }
     /// The size of the content in an axis that all children fill, for an axis across the
     /// direction.
-    fn natural(&mut self, text: &mut dyn TextEngine, e: u32, axis: usize, inner: [f32; 2]) -> f32 {
+    fn natural(
+        &mut self,
+        text: &mut dyn TextEngine,
+        e: u32,
+        axis: usize,
+        inner: [f32; 2],
+        stretch: Stretch,
+    ) -> f32 {
         let mut most = 0f32;
         let mut child = self.first_child(e);
         while child != NONE {
             let margin = sides(&self.style(child).layout.margin);
             let mut limit = less(inner, margin);
             limit[axis] = f32::INFINITY;
-            most = most.max(self.probe(text, child, limit)[axis] + margin[axis]);
+            let mut probe = [false; 2];
+            probe[axis] = true;
+            most = most.max(self.child(text, child, limit, probe, stretch)[axis] + margin[axis]);
             child = self.next_child(child, e);
         }
         most
     }
     /// Lays out children that shrink, and then those that fill. Returns the sum of the sizes in
-    /// the direction, the largest one across it with its margin, and whether a child needs
-    /// [`Self::fill_late`]. With `least`, the parent fits its content: children that fill share
+    /// the direction, the largest one across it with its margin, and whether a child that fills
+    /// needs [`Self::finish`]. With `least`, the parent fits its content: children that fill share
     /// only what they need, or this much.
+    #[expect(clippy::too_many_arguments, reason = "the locals of one caller")]
     fn share(
         &mut self,
         text: &mut dyn TextEngine,
@@ -410,6 +593,7 @@ impl Tree {
         inner: [f32; 2],
         left: f32,
         least: Option<f32>,
+        stretch: Stretch,
     ) -> (f32, f32, bool) {
         let mut left = left.max(0.);
         let (mut sum, mut across, mut late) = (0., 0f32, false);
@@ -424,11 +608,10 @@ impl Tree {
             let open = open || f.waits && !all_wait;
             late |= open;
             // Several children that shrink can be laid out twice, and the first size counts.
-            let probe = open || f.weight < 0. && several;
-            let got = match probe {
-                true => tree.probe(text, e, limit),
-                false => tree.layout(text, e, limit),
-            };
+            let mut probe = [false; 2];
+            probe[1 - main] = open;
+            probe[main] = f.weight < 0. && several;
+            let got = tree.child(text, e, limit, probe, stretch);
             if !f.waits {
                 across = across.max(got[1 - main] + margin[1 - main]);
             }
@@ -474,7 +657,10 @@ impl Tree {
                 let margin = sides(&self.style(f.element).layout.margin);
                 let mut limit = self.limit_for(f.element, inner, margin, 1 - main);
                 limit[main] = f32::INFINITY;
-                most = most.max(self.probe(text, f.element, limit)[main] / f.weight);
+                let mut probe = [false; 2];
+                probe[main] = true;
+                most =
+                    most.max(self.child(text, f.element, limit, probe, stretch)[main] / f.weight);
                 weights += f.weight;
             }
             left = left.min((most * weights).max(least - shrunk));
@@ -516,25 +702,46 @@ impl Tree {
         }
         (sum, across, late)
     }
-    /// Children that fill an axis without a limit get the size that the others gave the parent.
-    fn fill_late(
+    /// Gives children the size of the parent, which is known now: those that stretch, and in the
+    /// axes `late` those that fill. Only the axes of `room` that need it are read. Returns how
+    /// much longer the children that stretch became along `main`.
+    fn finish(
         &mut self,
         text: &mut dyn TextEngine,
         e: u32,
-        axis: usize,
-        main: usize,
+        late: [bool; 2],
+        main: Option<usize>,
         room: [f32; 2],
-    ) {
+        stretch: Stretch,
+    ) -> f32 {
+        let mut more = 0.;
         let mut child = self.first_child(e);
         while child != NONE {
-            if self.fills(child, axis, main) {
+            let fills = [0, 1]
+                .map(|a| late[a] && main != Some(a) && self.fills(child, a, main.unwrap_or(a)));
+            let all = self.stretches(child, stretch.all);
+            let waits = all != self.stretches(child, stretch.now);
+            if waits || fills != [false; 2] {
                 let margin = sides(&self.style(child).layout.margin);
-                let mut limit = self.geometry[child as usize].limit;
-                limit[axis] = (room[axis] - margin[axis]).max(0.);
-                self.layout(text, child, limit);
+                let g = &self.geometry[child as usize];
+                let (mut limit, before) = match self.fitted.get(&child) {
+                    Some(fitted) if waits => (fitted.limit, fitted.size),
+                    _ => (g.limit, g.size),
+                };
+                for a in 0..2 {
+                    if fills[a] || all[a] && !stretch.now[a] {
+                        limit[a] = (room[a] - margin[a]).max(0.);
+                    }
+                }
+                self.set_stretched(child, all, limit);
+                let size = self.layout(text, child, limit);
+                if let (true, Some(main)) = (waits, main) {
+                    more += size[main] - before[main];
+                }
             }
             child = self.next_child(child, e);
         }
+        more
     }
 
     /// Children above each other.
@@ -551,13 +758,17 @@ impl Tree {
             [0, 1].map(|a| exact[a].unwrap_or(limit[a].min(style.max[a]))),
             padding,
         );
+        let stretch = Stretch {
+            now: exact.map(|e| e.is_some()),
+            all: [true; 2],
+        };
         let mut others_decide = [false; 2];
         for axis in 0..2 {
             // There is no direction in a stack, so each axis is like one across it.
             if exact[axis].is_none() {
                 match self.filling(e, axis, axis) {
                     Filling::All if inner[axis].is_finite() => {
-                        let size = self.natural(text, e, axis, inner);
+                        let size = self.natural(text, e, axis, inner, stretch);
                         let least = style.min[axis] - padding[axis];
                         inner[axis] = inner[axis].min(size.max(least));
                     }
@@ -566,18 +777,18 @@ impl Tree {
                 }
             }
         }
-        let content = self.stack_children(text, e, inner, others_decide);
+        let content = self.stack_children(text, e, inner, others_decide, stretch);
         let size =
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, content[a] + padding[a])));
         let room = less(size, padding);
-        for (axis, inner) in inner.iter().enumerate() {
-            if inner.is_infinite() || others_decide[axis] {
-                self.fill_late(text, e, axis, axis, room);
-            }
+        let late = [0, 1].map(|a| inner[a].is_infinite() || others_decide[a]);
+        if late != [false; 2] || stretch.now != stretch.all {
+            self.finish(text, e, late, None, room, stretch);
         }
         self.place_stack(e, style, room);
         let mut child = self.first_child(e);
         while child != NONE {
+            self.note_limited(e, child, None);
             self.note_overflow(e, child, size);
             child = self.next_child(child, e);
         }
@@ -591,6 +802,7 @@ impl Tree {
         e: u32,
         inner: [f32; 2],
         others_decide: [bool; 2],
+        stretch: Stretch,
     ) -> [f32; 2] {
         let mut content = [0f32; 2];
         let mixed = others_decide != [false; 2];
@@ -602,12 +814,10 @@ impl Tree {
                     let margin = sides(&self.style(child).layout.margin);
                     let around = [0, 1].map(|a| if waits[a] { content[a] } else { inner[a] });
                     let limit = less(around, margin);
-                    let open = (0..2).any(|a| limit[a].is_infinite() && self.fills(child, a, a));
-                    let open = open || waits[0] != waits[1];
-                    let size = match open {
-                        true => self.probe(text, child, limit),
-                        false => self.layout(text, child, limit),
-                    };
+                    let open = [0, 1].map(|a| {
+                        waits[0] != waits[1] || limit[a].is_infinite() && self.fills(child, a, a)
+                    });
+                    let size = self.child(text, child, limit, open, stretch);
                     for a in (0..2).filter(|a| !waits[*a]) {
                         content[a] = content[a].max(size[a] + margin[a]);
                     }
@@ -628,7 +838,7 @@ impl Tree {
             let place = [0, 1].map(|a| {
                 let margins = layout.margin[a] + layout.margin[a + 2];
                 let free = room[a] - own[a] - margins;
-                let share = Align::share(layout.align_self[a].saturating_sub(1));
+                let share = Align::share(layout.align_self[a]);
                 style.padding[a] + layout.margin[a] + free * share + layout.offset[a]
             });
             self.set_place(child, place);
@@ -643,7 +853,11 @@ impl Tree {
         style: &LayoutStyle,
         limit: [f32; 2],
     ) -> [f32; 2] {
-        self.stack_children(text, e, style.canvas, [false; 2]);
+        let stretch = Stretch {
+            now: [true; 2],
+            all: [true; 2],
+        };
+        self.stack_children(text, e, style.canvas, [false; 2], stretch);
         self.place_stack(
             e,
             &LayoutStyle {
@@ -671,7 +885,9 @@ impl Tree {
             [0, 1].map(|a| exact[a].unwrap_or_else(|| style.clamp(a, natural[a]).min(limit[a])));
         let mut child = self.first_child(e);
         while child != NONE {
-            self.layout(text, child, [size[0], style.row_height]);
+            let limit = [size[0], style.row_height];
+            self.set_stretched(child, self.stretches(child, [true; 2]), limit);
+            self.layout(text, child, limit);
             // The number of a row can be too large for an exact `f32`, its place can be too.
             self.set_place(child, [0., (row as f64 * style.row_height as f64) as f32]);
             row += 1;

@@ -634,9 +634,10 @@ impl<U: Surface, K> Element<'_, U, K> {
         /// Room inside the element: left, top, right and bottom.
         paddings(sides: [f32; 4]) node { node.style.layout.padding = sides; }
         /// Place in the room that a parent has, horizontally and vertically. A row or column
-        /// only uses the one across its direction.
+        /// only uses the one across its direction. A container without a size then fits its
+        /// content.
         align_self(x: Align, y: Align) node {
-            node.style.layout.align_self = [x as u32 + 1, y as u32 + 1];
+            node.style.layout.align_self = [x.code(), y.code()];
         }
         /// Width of the border, inside the element.
         border(width: f32) node { node.style.look.border = width; }
@@ -703,8 +704,9 @@ macro_rules! line_methods {
             numbers! {
                 /// Room between two children.
                 gap(gap: f32) node { node.style.layout.gap = gap; }
-                /// Place of the children across the direction.
-                align(align: Align) node { node.style.layout.align = align as u32; }
+                /// Place of the children across the direction. Containers without a size then
+                /// fit their content instead of filling the parent.
+                align(align: Align) node { node.style.layout.align = align.code(); }
                 /// Place of the children along the direction.
                 justify(justify: Justify) node { node.style.layout.justify = justify as u32; }
             }
