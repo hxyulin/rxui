@@ -322,6 +322,12 @@ impl Window {
         self.check();
         counts
     }
+    /// Turns the check of debug builds on or off. A release build has no check, so this does nothing
+    /// there.
+    #[cfg(not(debug_assertions))]
+    pub fn set_checks(&mut self, on: bool) {
+        let _ = on;
+    }
     /// Keeps what depends on a size for the next frame.
     #[cold]
     fn leave_rest(&mut self, mut resized: Vec<u32>) {

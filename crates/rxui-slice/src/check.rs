@@ -106,6 +106,7 @@ fn quietly_as<R>(track: Track, f: impl FnOnce() -> R) -> Option<R> {
 
 impl Window {
     /// Turns the check of debug builds on or off. It costs as much as building everything.
+    /// A release build has no check, and this does nothing there.
     pub fn set_checks(&mut self, on: bool) {
         self.checks.on = on;
     }

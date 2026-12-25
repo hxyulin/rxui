@@ -4,7 +4,7 @@ use rxui_slice::{
     RawKeyEvent, Role, TestUi, Ui, Value, View, WindowChange, WindowHandle, WindowId,
     engine::Engine, scene::Paint, unlock_pointer,
 };
-use std::{panic::catch_unwind, time::Duration};
+use std::{fmt::Write, panic::catch_unwind, time::Duration};
 
 struct Names {
     names: ListValue<String>,
@@ -408,4 +408,18 @@ fn warnings_have_the_place_in_the_code() {
     assert!(warning.message.contains("a plain field"));
     // Another test of the same thread starts without it.
     assert_eq!(TestUi::new(Plain(0), [9., 9.]).warnings(), []);
+}
+
+/// The method has to exist in release builds too, where nothing is checked.
+#[test]
+fn checks_can_be_turned_off_in_each_build() {
+    struct Page(u32);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.text(|this, out| write!(out, "{}", this.0));
+        }
+    }
+    let mut t = TestUi::new(Page(1), [100., 100.]);
+    t.window().set_checks(false);
+    assert_eq!(t.texts(), ["1"]);
 }
