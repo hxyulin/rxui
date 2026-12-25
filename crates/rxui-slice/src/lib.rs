@@ -7,6 +7,7 @@
 //! special programs:
 //!
 //! - [`theme`] has the names of colors and sizes, and [`video`] has streams of pictures.
+//! - [`controls`] has the ready-made controls.
 //! - [`embed`] shows a view in a program with windows of its own.
 //! - [`render`] has the fonts and the backends, for `embed` and for backends of your own.
 #![cfg_attr(
@@ -31,6 +32,7 @@ mod choose;
 mod clipboard;
 mod close;
 mod commands;
+pub mod controls;
 mod cpu;
 mod dialog;
 mod drag;
