@@ -3,7 +3,9 @@
 use crate::record::WARNINGS;
 use crate::{
     Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, PointerLock,
-    RawKeyEvent, Role, View, Warning, Window, WindowChange, WindowId, Windows,
+    RawKeyEvent, Role, View, Warning, Window, WindowEvent, WindowHandle, WindowId, Windows,
+    app::{self, Life, Opening, Stage},
+    clipboard,
     edit::Press,
     focus::Key,
     native::Wish,
@@ -307,6 +309,12 @@ pub struct Wishes {
     pub cursor_hidden: bool,
     /// The shape of the pointer at its last position.
     pub cursor: Cursor,
+    /// It wants to be in front with the keyboard, because of
+    /// [`WindowHandle::focus`](crate::WindowHandle::focus) or because it refused to quit. The answer
+    /// is [`WindowEvent::Focus`].
+    pub focus: bool,
+    /// The text in the title bar. It is empty for a window that the test opened itself.
+    pub title: String,
 }
 
 /// A view in a window without a screen, for tests.
@@ -331,8 +339,8 @@ pub struct Wishes {
 /// assert!(t.has("1 clicks"));
 /// ```
 ///
-/// Tests can [open](Self::open) several windows. All methods mean the current one, which
-/// [`Self::select`] changes.
+/// Tests can [open](Self::open) several windows, and the application can too. All methods mean the
+/// current one, which [`Self::select`] changes.
 #[derive(Debug)]
 pub struct TestUi<V: 'static, E = FixedText> {
     view: Entity<V>,
@@ -340,6 +348,7 @@ pub struct TestUi<V: 'static, E = FixedText> {
     windows: Windows,
     current: WindowId,
     wishes: Vec<(WindowId, Wishes)>,
+    life: Life,
     engine: E,
     time: Duration,
     /// Warnings of this thread before the test.
@@ -356,12 +365,38 @@ impl<V: View> TestUi<V> {
         Self::with_engine(view, size, FixedText::default())
     }
 }
+impl<V: View, E: TextEngine> Stage for TestUi<V, E> {
+    fn contents(&mut self) -> &mut Windows {
+        &mut self.windows
+    }
+    fn open(&mut self, opening: Opening) {
+        let (size, title) = (opening.options.size, opening.options.title.get());
+        let is_fullscreen = opening.options.is_fullscreen;
+        let id = opening.open(&mut self.windows, size, 1.);
+        self.prepare(id);
+        let wishes = self.wishes_of(id);
+        (wishes.title, wishes.fullscreen) = (title, is_fullscreen);
+    }
+    fn close(&mut self, id: WindowId) {
+        self.windows.close(id);
+        self.wishes.retain(|w| w.0 != id);
+        if self.current == id
+            && let Some(other) = self.windows.ids().next()
+        {
+            self.current = other;
+        }
+    }
+    fn bring_to_front(&mut self, id: WindowId) {
+        self.wishes_of(id).focus = true;
+    }
+}
 impl<V: View, E: TextEngine> TestUi<V, E> {
     /// Uses other texts than [`FixedText`], such as an [`Engine`](crate::engine::Engine) with the
     /// fonts of the application.
     pub fn with_engine(view: &Entity<V>, size: [f32; 2], engine: E) -> Self {
         #[cfg(debug_assertions)]
         let before = WARNINGS.with_borrow(Vec::len);
+        clipboard::use_own();
         let mut windows = Windows::new();
         let current = windows.open(view, size, 1.);
         let mut test = Self {
@@ -369,13 +404,16 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             windows,
             current,
             wishes: Vec::new(),
+            life: Life {
+                opened: 1,
+                ..Life::default()
+            },
             engine,
             time: timer::now(),
             #[cfg(debug_assertions)]
             before,
         };
-        let time = test.time;
-        test.window().set_time(time);
+        test.prepare(current);
         test.settle();
         test
     }
@@ -419,26 +457,81 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// ```
     pub fn open<W: View>(&mut self, view: &Entity<W>, size: [f32; 2]) -> WindowId {
         let id = self.windows.open(view, size, 1.);
-        let time = self.time;
-        self.on(id).set_time(time);
+        self.life.opened += 1;
+        self.prepare(id);
         self.settle();
         id
     }
-    /// Closes a window. If it was the current one, the first of the others is it now.
+    fn prepare(&mut self, id: WindowId) {
+        let time = self.time;
+        self.on(id).set_time(time);
+        self.on(id).set_shortcuts(true);
+    }
+    /// Closes a window without asking its views. If it was the current one, the first of the others
+    /// is it now. Without another one, the application [quits](Self::has_quit).
     ///
     /// # Panics
-    /// If it is closed already, or if it is the last one.
+    /// If it is closed already.
     #[track_caller]
     pub fn close(&mut self, id: WindowId) {
         assert!(self.windows.ids().any(|w| w == id), "the window is closed");
-        let other = self.windows.ids().find(|w| *w != id);
-        let other = other.expect("a test needs a window");
-        self.windows.close(id);
-        self.wishes.retain(|w| w.0 != id);
-        if self.current == id {
-            self.current = other;
-        }
+        Stage::close(self, id);
         self.settle();
+    }
+    /// Uses the button in the title bar of the current window. Returns whether the window closed,
+    /// which means that no view refused.
+    ///
+    /// ```
+    /// use rxui_slice::{TestUi, Ui, Value, View, WindowEvent};
+    ///
+    /// struct Note(Value<String>);
+    /// impl View for Note {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.column()
+    ///             .on_window(|this, event, cx| {
+    ///                 if let WindowEvent::CloseRequest { .. } = event
+    ///                     && !this.0.with(String::is_empty)
+    ///                 {
+    ///                     cx.prevent_default();
+    ///                 }
+    ///             })
+    ///             .show(|ui| {
+    ///                 ui.text_input(&self.0).placeholder("Note");
+    ///             });
+    ///     }
+    /// }
+    /// let mut t = TestUi::new(Note(Value::default()), [400., 300.]);
+    /// t.click("Note");
+    /// t.write("milk");
+    /// assert!(!t.request_close());
+    /// t.update(|note, _| note.0.set(String::new()));
+    /// assert!(t.request_close() && t.has_quit());
+    /// ```
+    pub fn request_close(&mut self) -> bool {
+        let id = self.current;
+        WindowHandle::of(&self.window().place.clone()).request_close();
+        self.settle();
+        !self.windows.ids().any(|w| w == id)
+    }
+    /// Uses "Quit" in the menu, or the Dock. Returns whether the application quit.
+    pub fn request_quit(&mut self) -> bool {
+        app::request(app::Request::AskToQuit);
+        self.settle();
+        self.has_quit()
+    }
+    /// Whether the application quit, by [`Cx::quit`], by [`Cx::request_quit`] or because its last
+    /// window closed. Most other methods panic then, because no window is left.
+    pub fn has_quit(&self) -> bool {
+        self.life.is_over
+    }
+    /// The text that the application copied last, or that the test gave to [`Self::copy`]. Each
+    /// `TestUi` starts with an empty clipboard, which is not the one of the system.
+    pub fn clipboard(&self) -> Option<String> {
+        clipboard::read()
+    }
+    /// Copies a text as another program does.
+    pub fn copy(&mut self, text: &str) {
+        clipboard::write(text);
     }
     /// The windows in the order in which they opened.
     pub fn windows(&self) -> Vec<WindowId> {
@@ -460,6 +553,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         self.window();
     }
     fn on(&mut self, id: WindowId) -> &mut Window {
+        assert!(!self.life.is_over, "the application has quit");
         self.windows.get(id).expect("the window is open")
     }
     /// The current window. All methods leave the elements there.
@@ -472,14 +566,14 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// or a request for one as soon as the application asks for that.
     ///
     /// ```
-    /// use rxui_slice::{PointerLock, TestUi, Ui, Value, View, WindowChange};
+    /// use rxui_slice::{PointerLock, TestUi, Ui, Value, View, WindowEvent};
     ///
     /// struct Game(Value<bool>);
     /// impl View for Game {
     ///     fn build(&self, ui: &mut Ui<'_, Self>) {
     ///         ui.column()
     ///             .on_window(|this, change, _| {
-    ///                 if let WindowChange::Lock(lock) = change {
+    ///                 if let WindowEvent::Lock(lock) = change {
     ///                     this.0.set(lock.is_active());
     ///                 }
     ///             })
@@ -493,7 +587,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// let mut t = TestUi::new(Game(Value::new(false)), [400., 300.]);
     /// t.click("Steer");
     /// assert!(t.wishes().pointer_lock);
-    /// t.window_changed(WindowChange::Lock(PointerLock::Locked));
+    /// t.window_changed(WindowEvent::Lock(PointerLock::Locked));
     /// assert!(t.read(|game| game.0.get()));
     /// ```
     pub fn wishes(&self) -> Wishes {
@@ -507,17 +601,20 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// Tells the current window that something about it changed, as the host does. This can be the
     /// answer to one of the [`Self::wishes`]. The loss of the focus ends the pointer lock.
-    pub fn window_changed(&mut self, change: WindowChange) {
+    pub fn window_changed(&mut self, change: WindowEvent) {
         let id = self.current;
-        if change == WindowChange::Focus(false) {
+        if change == WindowEvent::Focus(false) {
             self.unlock(id);
         }
         let wishes = self.wishes_of(id);
         match change {
-            WindowChange::Lock(lock) => wishes.pointer_lock = lock.is_active(),
-            WindowChange::LockRefused => wishes.pointer_lock = false,
-            WindowChange::Fullscreen(is_on) => wishes.fullscreen = is_on,
-            WindowChange::Focus(_) => {}
+            WindowEvent::Lock(lock) => wishes.pointer_lock = lock.is_active(),
+            WindowEvent::LockRefused => wishes.pointer_lock = false,
+            WindowEvent::Fullscreen(is_on) => wishes.fullscreen = is_on,
+            WindowEvent::Focus(has_focus) => wishes.focus &= !has_focus,
+            WindowEvent::CloseRequest { .. } => {
+                panic!("`request_close` and `request_quit` ask the views")
+            }
         }
         self.on(id).window_changed(change);
         self.settle();
@@ -547,14 +644,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             window.pointer_cancelled(*button);
         }
         window.window_changed(match window.known().lock.is_active() {
-            true => WindowChange::Lock(PointerLock::Off),
-            false => WindowChange::LockRefused,
+            true => WindowEvent::Lock(PointerLock::Off),
+            false => WindowEvent::LockRefused,
         });
     }
     /// Takes the new wishes of all windows. Returns whether there were any.
     fn take_wishes(&mut self) -> bool {
-        let mut any = false;
+        let mut life = std::mem::take(&mut self.life);
+        let mut any = life.serve(self);
+        self.life = life;
         for id in self.windows() {
+            if let Some(title) = self.on(id).take_title() {
+                self.wishes_of(id).title = title;
+            }
             for wish in self.on(id).take_wishes() {
                 any = true;
                 match wish {
@@ -617,18 +719,19 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// # Panics
     /// If each of many frames asks for another one.
     pub fn settle(&mut self) {
-        let ids = self.windows();
         for _ in 0..MOST_FRAMES {
             let mut is_idle = !self.take_wishes();
-            for &id in &ids {
+            for id in self.windows() {
                 if self.on(id).needs_frame() {
                     is_idle = false;
                     self.frame_of(id);
                 }
             }
             if is_idle {
-                // The other methods look there.
-                self.window();
+                if !self.has_quit() {
+                    // The other methods look there.
+                    self.window();
+                }
                 return;
             }
         }

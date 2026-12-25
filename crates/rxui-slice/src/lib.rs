@@ -19,9 +19,11 @@
 extern crate self as rxui_slice;
 
 mod access;
+mod app;
 mod binding;
 mod canvas;
 mod check;
+mod clipboard;
 pub mod cpu;
 mod dialog;
 mod each;
@@ -70,15 +72,17 @@ mod windows;
 mod words;
 
 pub use access::{Checked, Item, Items, Live, Role};
+pub use app::{Rendering, WindowOptions};
 pub use binding::Binding;
 pub use canvas::{Canvas, Lettering, MOST_POINTS, Plot, Stroke, Transform};
+pub use clipboard::set_clipboard;
 pub use edit::{Clipboard, TextChange};
 pub use entity::{Cx, Entity, Handler, Setup, WeakEntity};
 pub use focus::{Key, KeyCode, KeyEvent, Modifiers, RawKeyEvent};
 pub use input::{Cursor, PointerButton, PointerEvent, WheelEvent};
 pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list, derive_rows};
 pub use movable::Movable;
-pub use native::{MotionEvent, PointerLock, WindowChange, WindowHandle, unlock_pointer};
+pub use native::{MotionEvent, PointerLock, WindowEvent, WindowHandle, unlock_pointer};
 pub use popup::{Place, Side};
 pub use record::{InputText, IntoText, Prop, Property, Slot, Warning};
 pub use refs::ElementRef;

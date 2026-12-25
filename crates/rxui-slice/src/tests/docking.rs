@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable, Place,
-    Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View, Window, WindowChange,
+    Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View, Window, WindowEvent,
     WindowId, Windows,
     follow::queue_len,
     scene::{Paint, VideoId},
@@ -1327,7 +1327,7 @@ fn only_the_window_that_shows_a_panel_tells_it_about_changes() {
     let log = view.peek(|v| v.log.clone());
     let tell = |desk: &mut Desk| {
         ids.map(|id| {
-            desk.on(id).window_changed(WindowChange::Focus(true));
+            desk.on(id).window_changed(WindowEvent::Focus(true));
             take(&log)
         })
     };

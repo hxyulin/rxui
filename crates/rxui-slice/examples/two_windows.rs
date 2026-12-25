@@ -16,7 +16,7 @@
 //! and fails if anything stayed behind. On Linux, `--decoder "PROGRAM FILE"` shows the pictures of
 //! a hardware decoder without a copy, see `shared/decoder.c`.
 use rxui_slice::{
-    ElementRef, Entity, Movable, Task, Ui, Value, View, WindowChange, host::VideoStream,
+    ElementRef, Entity, Movable, Task, Ui, Value, View, WindowEvent, host::VideoStream,
     scene::Paint,
 };
 use std::{cell::Cell, fmt::Write, rc::Rc, time::Duration};
@@ -78,7 +78,7 @@ impl View for Panel {
                     window.has_focus(),
                     window.pointer_lock()
                 ));
-                if let WindowChange::Lock(lock) = change {
+                if let WindowEvent::Lock(lock) = change {
                     window.set_cursor_hidden(lock.is_active());
                 }
             })

@@ -5,7 +5,7 @@
 //! ends for any reason, and after a panic of a listener. It gives the pointer back to the system
 //! before it calls any listener.
 use super::input::Input;
-use crate::{MotionEvent, PointerLock, RawKeyEvent, Window, WindowChange, native::Wish};
+use crate::{MotionEvent, PointerLock, RawKeyEvent, Window, WindowEvent, native::Wish};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Seconds until the host looks at the window itself, if the system does not tell the end of a
@@ -167,12 +167,12 @@ impl Input {
         let lock = self.capture.lock();
         if window.known().lock != lock {
             self.capture.owes_answer = false;
-            window.window_changed(WindowChange::Lock(lock));
+            window.window_changed(WindowEvent::Lock(lock));
         } else if self.capture.lock == Lock::Off && std::mem::take(&mut self.capture.owes_answer) {
-            window.window_changed(WindowChange::LockRefused);
+            window.window_changed(WindowEvent::LockRefused);
         }
         if window.known().has_focus != self.keyboard.is_active {
-            window.window_changed(WindowChange::Focus(self.keyboard.is_active));
+            window.window_changed(WindowEvent::Focus(self.keyboard.is_active));
         }
     }
     /// Ends the lock and releases all keys and buttons.
@@ -247,7 +247,7 @@ impl Input {
             native.set_fullscreen(next);
         }
         if window.known().is_fullscreen != is_on {
-            window.window_changed(WindowChange::Fullscreen(is_on));
+            window.window_changed(WindowEvent::Fullscreen(is_on));
         }
     }
     /// Does what the application asked for. Returns whether it asked for anything.

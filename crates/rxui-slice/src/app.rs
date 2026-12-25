@@ -1,0 +1,414 @@
+//! What an application asks for beside its elements: windows, closing them, and quitting.
+//!
+//! A call only leaves a request. Whatever shows the windows serves the requests in their order after
+//! the current listener: a host, or [`TestUi`](crate::TestUi). So a request cannot meet a window
+//! that is in use.
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+use crate::host::VideoStream;
+use crate::{
+    entity::{Cx, Entity},
+    follow,
+    native::{self, Place, Shared, WindowHandle},
+    record::{Fill, IntoText, TextSource},
+    value::{Derived, derive},
+    view::{View, build},
+    windows::{WindowId, Windows},
+    words::Out,
+};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    fmt,
+    rc::{Rc, Weak},
+};
+
+/// How many requests can follow from each other before the rest is dropped.
+const MOST_REQUESTS: usize = 1000;
+
+/// What draws an application. It is a wish: without a usable GPU, the CPU draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rendering {
+    /// What suits most applications, which is the CPU. It needs much less memory and starts faster.
+    #[default]
+    Auto,
+    /// The CPU.
+    Cpu,
+    /// The GPU, for large windows that change completely in each frame. This is Metal on macOS, and
+    /// wgpu elsewhere, with the feature `wgpu`. In a browser, the feature `webgl` adds WebGL2.
+    Gpu,
+}
+
+/// The text in the title bar.
+#[derive(Clone, Debug)]
+pub(crate) enum Title {
+    Fixed(String),
+    Live(Derived<String>),
+}
+impl Title {
+    fn new(text: impl IntoText) -> Self {
+        match text.text() {
+            TextSource::Fixed(text) => Self::Fixed(text.as_str().to_owned()),
+            TextSource::Bound(write) => Self::Live(derive(move || {
+                let mut out = Out::default();
+                write(&mut out);
+                out.as_str().to_owned()
+            })),
+        }
+    }
+    pub fn get(&self) -> String {
+        match self {
+            Self::Fixed(text) => text.clone(),
+            Self::Live(text) => text.get(),
+        }
+    }
+}
+
+/// How a window looks when it opens. All sizes are those of the content, in logical pixels.
+#[derive(Clone, Debug)]
+#[must_use = "`cx.open_window` takes them"]
+pub struct WindowOptions {
+    pub(crate) title: Title,
+    pub(crate) size: [f32; 2],
+    pub(crate) min_size: Option<[f32; 2]>,
+    pub(crate) max_size: Option<[f32; 2]>,
+    pub(crate) is_resizable: bool,
+    pub(crate) is_fullscreen: bool,
+    pub(crate) has_frame: bool,
+    pub(crate) is_on_top: bool,
+    pub(crate) saved_as: Option<String>,
+    pub(crate) background: [f32; 4],
+    pub(crate) colors: Vec<[f32; 4]>,
+    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+    pub(crate) video: Option<Rc<VideoStream>>,
+}
+impl WindowOptions {
+    /// A window of 800 by 600 with this title. The title can be a text, a [`Value`](crate::Value)
+    /// or a [`Derived`], like that of a label, and then follows its changes.
+    pub fn new(title: impl IntoText) -> Self {
+        Self {
+            title: Title::new(title),
+            size: [800., 600.],
+            min_size: None,
+            max_size: None,
+            is_resizable: true,
+            is_fullscreen: false,
+            has_frame: true,
+            is_on_top: false,
+            saved_as: None,
+            background: [0., 0., 0., 1.],
+            colors: Vec::new(),
+            #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+            video: None,
+        }
+    }
+    /// Width and height at the start.
+    pub fn size(mut self, size: [f32; 2]) -> Self {
+        self.size = size;
+        self
+    }
+    /// The user cannot make the window smaller.
+    pub fn min_size(mut self, size: [f32; 2]) -> Self {
+        self.min_size = Some(size);
+        self
+    }
+    /// The user cannot make the window larger.
+    pub fn max_size(mut self, size: [f32; 2]) -> Self {
+        self.max_size = Some(size);
+        self
+    }
+    /// Whether the user can change the size. The default is `true`.
+    pub fn resizable(mut self, is_resizable: bool) -> Self {
+        self.is_resizable = is_resizable;
+        self
+    }
+    /// Covers the whole screen. [`WindowHandle::set_fullscreen`] changes it later.
+    pub fn fullscreen(mut self, is_fullscreen: bool) -> Self {
+        self.is_fullscreen = is_fullscreen;
+        self
+    }
+    /// The straight sRGB color behind everything.
+    pub fn background(mut self, color: [f32; 4]) -> Self {
+        self.background = color;
+        self
+    }
+    /// The colors of the theme as straight sRGB.
+    pub fn colors(mut self, colors: impl Into<Vec<[f32; 4]>>) -> Self {
+        self.colors = colors.into();
+        self
+    }
+    /// A video that fills the window below the elements.
+    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+    pub fn video(mut self, video: Rc<VideoStream>) -> Self {
+        self.video = Some(video);
+        self
+    }
+}
+
+/// A window that the application wants, until the host opens it.
+pub(crate) struct Opening {
+    pub options: WindowOptions,
+    content: Fill,
+    /// The number of the queue. The [`Window`] has it once it exists.
+    id: Option<u16>,
+    shared: Rc<Shared>,
+    place: Rc<Place>,
+}
+impl Opening {
+    pub fn new<V: View>(options: WindowOptions, view: &Entity<V>) -> Self {
+        let id = follow::open_queue();
+        let (shared, place) = native::enter(id);
+        Self {
+            options,
+            content: build(view),
+            id: Some(id),
+            shared,
+            place,
+        }
+    }
+    pub fn handle(&self) -> WindowHandle {
+        WindowHandle::of(&self.place)
+    }
+    /// Makes the elements of the window.
+    pub fn open(mut self, windows: &mut Windows, size: [f32; 2], scale: f32) -> WindowId {
+        let id = self.id.take().expect("it opens once");
+        let parts = (id, self.shared.clone(), self.place.clone());
+        let opened = windows.open_with(parts, self.content.clone(), size, scale);
+        let window = windows.get(opened).expect("it opened now");
+        window.set_colors(self.options.background, &self.options.colors);
+        if let Title::Live(title) = &self.options.title {
+            window.title = Some(follow_title(title, &self.shared));
+        }
+        opened
+    }
+}
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            follow::close_queue(id);
+        }
+    }
+}
+/// Leaves each new title for the host, until the result is dropped.
+fn follow_title(title: &Derived<String>, shared: &Rc<Shared>) -> Entity<()> {
+    let follower = Entity::new(());
+    let shared = Rc::downgrade(shared);
+    follower.update(|(), cx| {
+        cx.on_change(title, move |(), title, _| {
+            if let Some(shared) = shared.upgrade() {
+                shared.new_title.replace(Some(title));
+            }
+        });
+    });
+    follower
+}
+
+/// A window can end before its request is served. Then nothing happens.
+pub(crate) enum Request {
+    Open(Box<Opening>),
+    Close(Weak<Shared>),
+    /// The user or the application wants to close a window, and its views can refuse.
+    AskToClose(Weak<Shared>),
+    BringToFront(Weak<Shared>),
+    AskToQuit,
+    Quit,
+}
+thread_local! {
+    static REQUESTS: RefCell<VecDeque<Request>> = const { RefCell::new(VecDeque::new()) };
+}
+pub(crate) fn request(request: Request) {
+    REQUESTS.with_borrow_mut(|all| all.push_back(request));
+    // Any code of a page can call this, and no event loop looks afterwards.
+    #[cfg(target_arch = "wasm32")]
+    crate::value::wake();
+}
+/// Whether something waits for [`Life::serve`].
+pub(crate) fn has_requests() -> bool {
+    REQUESTS.with_borrow(|all| !all.is_empty())
+}
+fn next_request() -> Option<Request> {
+    REQUESTS.with_borrow_mut(VecDeque::pop_front)
+}
+/// Ends all requests. Dropping them can run code of the application, which can ask again.
+fn forget_requests() {
+    for _ in 0..MOST_REQUESTS {
+        if next_request().is_none() {
+            return;
+        }
+    }
+}
+
+/// What shows the windows of an application.
+pub(crate) trait Stage {
+    fn contents(&mut self) -> &mut Windows;
+    /// Shows a window, or reports why it cannot.
+    fn open(&mut self, opening: Opening);
+    fn close(&mut self, id: WindowId);
+    fn bring_to_front(&mut self, id: WindowId);
+}
+/// Whether the application goes on.
+#[derive(Debug, Default)]
+pub(crate) struct Life {
+    /// It goes on without windows.
+    pub keeps_running: bool,
+    /// The number of windows that were there at any time.
+    pub opened: usize,
+    /// All windows are closed, and no other one opens.
+    pub is_over: bool,
+}
+impl Life {
+    /// Does what the application asked for, in order. Returns whether it asked for anything.
+    pub fn serve(&mut self, stage: &mut dyn Stage) -> bool {
+        if !has_requests() && !self.is_out_of_windows(stage) {
+            return false;
+        }
+        let mut count = 0;
+        while !self.is_over
+            && let Some(request) = next_request()
+        {
+            count += 1;
+            if count > MOST_REQUESTS {
+                log::error!("listeners ask again and again for windows, for closing or quitting");
+                forget_requests();
+                break;
+            }
+            self.serve_one(stage, request);
+            if !has_requests() && self.is_out_of_windows(stage) {
+                self.is_over = true;
+            }
+        }
+        self.is_over |= self.is_out_of_windows(stage) && !has_requests();
+        if self.is_over {
+            forget_requests();
+        }
+        true
+    }
+    fn is_out_of_windows(&self, stage: &mut dyn Stage) -> bool {
+        !self.is_over
+            && !self.keeps_running
+            && self.opened > 0
+            && stage.contents().ids().next().is_none()
+    }
+    fn serve_one(&mut self, stage: &mut dyn Stage, request: Request) {
+        // The one with this content, if it is still there.
+        let mut find = |shared: Weak<Shared>| {
+            let id = WindowId(shared.upgrade()?.window);
+            stage.contents().get(id).is_some().then_some(id)
+        };
+        match request {
+            Request::Open(opening) => {
+                stage.open(*opening);
+                self.opened += 1;
+            }
+            Request::Close(window) => {
+                if let Some(id) = find(window) {
+                    stage.close(id);
+                }
+            }
+            Request::AskToClose(window) => {
+                if let Some(id) = find(window)
+                    && Self::agrees(stage, id, false)
+                {
+                    stage.close(id);
+                }
+            }
+            Request::BringToFront(window) => {
+                if let Some(id) = find(window) {
+                    stage.bring_to_front(id);
+                }
+            }
+            Request::AskToQuit => {
+                if self.all_agree(stage) {
+                    self.quit(stage);
+                }
+            }
+            Request::Quit => self.quit(stage),
+        }
+    }
+    fn agrees(stage: &mut dyn Stage, id: WindowId, is_quit: bool) -> bool {
+        // A listener cannot close another window at once, but it is no reason to refuse.
+        (stage.contents().get(id)).is_none_or(|window| window.request_close(is_quit))
+    }
+    /// Asks the window with the focus, and then the others. The first one that refuses comes to the
+    /// front, and no other one is asked.
+    fn all_agree(&mut self, stage: &mut dyn Stage) -> bool {
+        let windows = stage.contents();
+        let mut ids: Vec<_> = windows.ids().collect();
+        ids.sort_by_key(|id| !windows.get(*id).is_some_and(|w| w.known().has_focus));
+        for id in ids {
+            if !Self::agrees(stage, id, true) {
+                stage.bring_to_front(id);
+                return false;
+            }
+        }
+        true
+    }
+    fn quit(&mut self, stage: &mut dyn Stage) {
+        self.is_over = true;
+        let next = |stage: &mut dyn Stage| stage.contents().ids().next();
+        while let Some(id) = next(stage) {
+            stage.close(id);
+        }
+    }
+}
+
+impl<V: 'static> Cx<'_, V> {
+    /// Shows a view in a new window. This works in each listener and task, and in the function that
+    /// starts the application.
+    ///
+    /// The window appears after the current listener. If the system refuses it, RXUI logs that, and
+    /// the window counts as closed. The window keeps the view. In a browser, a page has one window,
+    /// so this only writes to the log.
+    ///
+    /// All windows share their elements, so a [`Movable`](crate::Movable) can go to the new one.
+    ///
+    /// ```
+    /// use rxui_slice::{Entity, TestUi, Ui, View, WindowOptions};
+    ///
+    /// struct Log;
+    /// impl View for Log {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.label("Nothing happened");
+    ///     }
+    /// }
+    /// struct Main;
+    /// impl View for Main {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.button("Log").on_click(|_, cx| {
+    ///             cx.open_window(WindowOptions::new("Log").size([500., 300.]), &Entity::new(Log));
+    ///         });
+    ///     }
+    /// }
+    /// let mut t = TestUi::new(Main, [400., 300.]);
+    /// t.click("Log");
+    /// t.select(t.windows()[1]);
+    /// assert!(t.has("Nothing happened"));
+    /// assert_eq!(t.wishes().title, "Log");
+    /// ```
+    pub fn open_window<W: View>(
+        &mut self,
+        options: WindowOptions,
+        view: &Entity<W>,
+    ) -> WindowHandle {
+        let opening = Opening::new(options, view);
+        let handle = opening.handle();
+        request(Request::Open(Box::new(opening)));
+        handle
+    }
+    /// Ends the application if no view refuses it. RXUI first asks the window with the focus, and
+    /// then the others, with [`WindowEvent::CloseRequest`](crate::WindowEvent::CloseRequest). The
+    /// first refusal ends the attempt. Then no window has closed, and the one that refused comes to
+    /// the front.
+    pub fn request_quit(&mut self) {
+        request(Request::AskToQuit);
+    }
+    /// Ends the application without asking the views. All windows close, `on_unmount` runs, and
+    /// `run` returns.
+    pub fn quit(&mut self) {
+        request(Request::Quit);
+    }
+}
+impl fmt::Debug for Opening {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Opening").field(&self.options).finish()
+    }
+}

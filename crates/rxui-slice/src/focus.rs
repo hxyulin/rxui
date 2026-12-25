@@ -1,6 +1,7 @@
 //! Keys and the element that gets them.
 use crate::{
     access::Role,
+    app,
     input::{Data, EventState, Named, On, Reach},
     refs::{Request, take_requests},
     style::Look,
@@ -434,6 +435,8 @@ impl Window {
     /// 4. `on_key` of the elements around it, from the inside outwards.
     /// 5. Up and Down in an input, Tab, Escape for popups and dialogs, and Enter for the default
     ///    button of a dialog.
+    /// 6. The shortcuts for closing and quitting, if the window has them. See
+    ///    [`Self::set_shortcuts`].
     ///
     /// `cx.prevent_default()` ends this after the current step.
     ///
@@ -472,6 +475,17 @@ impl Window {
             Key::Enter if modifiers == Modifiers::default() => {
                 self.press_default_button(event.repeat)
             }
+            Key::Char(c) if self.has_shortcuts && event == key.with_command() => match c {
+                'w' => {
+                    crate::WindowHandle::of(&self.place).request_close();
+                    true
+                }
+                'q' => {
+                    app::request(app::Request::AskToQuit);
+                    true
+                }
+                _ => false,
+            },
             _ => false,
         }
     }

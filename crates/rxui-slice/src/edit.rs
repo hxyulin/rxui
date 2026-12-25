@@ -1,6 +1,7 @@
 //! Text input in one line. The text belongs to the application; the caret, the selection and
 //! the composition of an input method belong to the element.
 use crate::{
+    clipboard,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     follow::{self, Follower, Track},
@@ -30,7 +31,7 @@ pub trait Clipboard {
     /// Copies a text.
     fn write(&mut self, text: &str);
 }
-/// A clipboard inside the application, until the window gets another one.
+/// A clipboard inside the process, until something sets another one.
 #[derive(Default)]
 pub(crate) struct OwnClipboard(String);
 impl Clipboard for OwnClipboard {
@@ -362,10 +363,6 @@ impl Window {
         let steps = since.as_millis() / BLINK.as_millis() + 1;
         Some(self.blink_from + BLINK * steps as u32)
     }
-    /// Replaces the clipboard, which is otherwise only for this window.
-    pub fn set_clipboard(&mut self, clipboard: impl Clipboard + 'static) {
-        self.clipboard = Box::new(clipboard);
-    }
     /// Left, top, width and height of the caret in the window, as of the last frame. Input
     /// methods need it. None if no input has the focus.
     pub fn caret_rect(&self) -> Option<[f32; 4]> {
@@ -575,14 +572,14 @@ impl Window {
             'a' => self.select(e, 0, text.len()),
             'c' | 'x' => {
                 if !selection.is_empty() {
-                    self.clipboard.write(&text[selection.clone()]);
+                    clipboard::write(&text[selection.clone()]);
                     if key == 'x' {
                         self.edit(e, selection, "");
                     }
                 }
             }
             'v' => {
-                if let Some(new) = self.clipboard.read() {
+                if let Some(new) = clipboard::read() {
                     self.edit(e, selection, &clean(&new));
                 }
             }

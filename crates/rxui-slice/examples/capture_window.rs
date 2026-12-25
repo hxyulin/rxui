@@ -13,7 +13,7 @@
 //! lost. `--load` changes 1,200 labels with each frame. `--seconds N` stops after this time, and
 //! prints how long relative motion took from the mouse to the listener.
 use rxui_slice::{
-    Entity, KeyCode, PointerLock, Ui, Value, View, WindowChange, host::now, scene::Paint,
+    Entity, KeyCode, PointerLock, Ui, Value, View, WindowEvent, host::now, scene::Paint,
     unlock_pointer,
 };
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
@@ -99,13 +99,13 @@ impl View for Capture {
             .on_window(|this, change, _| {
                 this.log(|| format!("window {change:?}"));
                 match *change {
-                    WindowChange::Focus(has_focus) => this.has_focus.set(has_focus),
-                    WindowChange::Lock(lock) => {
+                    WindowEvent::Focus(has_focus) => this.has_focus.set(has_focus),
+                    WindowEvent::Lock(lock) => {
                         this.lock.set(lock);
                         this.refused.set(false);
                     }
-                    WindowChange::LockRefused => this.refused.set(true),
-                    WindowChange::Fullscreen(is_on) => this.is_fullscreen.set(is_on),
+                    WindowEvent::LockRefused => this.refused.set(true),
+                    WindowEvent::Fullscreen(is_on) => this.is_fullscreen.set(is_on),
                     _ => {}
                 }
             })

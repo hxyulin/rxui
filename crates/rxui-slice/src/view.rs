@@ -9,7 +9,7 @@ use crate::{
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row, derive_rows},
     movable::Movable,
-    native::{MotionEvent, WindowChange},
+    native::{MotionEvent, WindowEvent},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
         Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
@@ -1174,7 +1174,7 @@ listeners! {
     on_motion MotionEvent, Motion false motion;
     /// The focus, the pointer lock or fullscreen of the window changed. Each element that listens
     /// gets this, wherever the focus is.
-    on_window WindowChange, Window false window;
+    on_window WindowEvent, Window false window;
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
