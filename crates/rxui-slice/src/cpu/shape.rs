@@ -70,6 +70,8 @@ pub(super) struct Image {
     pub size: [f32; 2],
     /// One texel per pixel, on whole pixels.
     pub exact: bool,
+    /// Its place is not between two pixels, where the rounding can change if it moves.
+    pub is_steady: bool,
 }
 impl Image {
     pub fn new(instance: &Instance, place: &Place) -> Self {
@@ -80,22 +82,27 @@ impl Image {
         let near = |i: usize| (size[i] - texels[i]).abs() < 1. / 64.;
         if kind(instance) == Kind::Glyph && near(0) && near(1) {
             // As in the shader, so that all glyphs of a text are on the same side.
-            let low = low.map(|v| (v + 0.5 - 1. / 128.).floor());
+            let whole = low.map(|v| (v + 0.5 - 1. / 128.).floor());
             return Self {
-                low,
+                low: whole,
                 size: texels,
                 exact: true,
+                is_steady: (low[0] - whole[0]).abs() < 0.25 && (low[1] - whole[1]).abs() < 0.25,
             };
         }
         Self {
             low,
             size,
             exact: false,
+            is_steady: false,
         }
     }
     pub fn area(&self) -> Area {
         let [x, y] = self.low;
         let [w, h] = self.size;
+        if self.exact {
+            return Area::new([x, y, x + w, y + h]);
+        }
         Area::new([pixel(x), pixel(y), pixel(x + w), pixel(y + h)])
     }
 }
@@ -277,6 +284,45 @@ impl Shape {
         !self.is_plain() || is_weak([0; 2]) || is_weak(by)
     }
 
+    /// Whether tables can have the cover of its corners: edges on whole pixels, and one radius.
+    pub fn corners(&self) -> Option<Corners> {
+        let is_whole = self
+            .low
+            .into_iter()
+            .chain(self.high)
+            .all(|v| v.fract() == 0.);
+        if !is_whole || self.radii != [self.radii[0]; 4] {
+            return None;
+        }
+        // The corner of a shadow starts at the first pixel that it can cover.
+        let more = self.reach();
+        let low = self.low.map(|v| v as i32 - more);
+        let high = self.high.map(|v| v as i32 + more);
+        let side = self.zone().ceil() as i32 + more;
+        let size = [high[0] - low[0], high[1] - low[1]];
+        let is_large = size.map(|v| v >= 2 * side);
+        // Tables of small shadows would seldom be shared.
+        let is_common = !self.is_shadow || is_large == [true; 2];
+        (side <= Corners::MOST && is_common).then_some(Corners {
+            low,
+            high,
+            side,
+            key: CornerKey {
+                radius: self.radii[0].to_bits(),
+                border: self.border.to_bits(),
+                is_shadow: self.is_shadow,
+                size: [0, 1].map(|i| if is_large[i] { 0 } else { size[i] }),
+                odd: [false; 2],
+            },
+        })
+    }
+    /// Whole pixels around the box that a shadow covers.
+    fn reach(&self) -> i32 {
+        match self.is_shadow {
+            true => pixel(1. + 3. * self.border) as i32,
+            false => 0,
+        }
+    }
     /// The cover of a shadow in a row, from column `x` on. Exact along the row, and four rows
     /// within three standard deviations.
     pub fn shadow_row(&self, y: i32, x: i32, out: &mut [f32]) {
@@ -307,6 +353,102 @@ impl Shape {
                 *out += sum * weight;
             }
         }
+    }
+}
+
+/// The corners of a box or a shadow. All with the same key look the same, also in the mirror.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Corners {
+    pub low: [i32; 2],
+    pub high: [i32; 2],
+    /// Pixels from a corner after which nothing changes.
+    pub side: i32,
+    key: CornerKey,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CornerKey {
+    radius: u32,
+    border: u32,
+    is_shadow: bool,
+    /// The size along an axis on which both corners meet, or zero.
+    size: [i32; 2],
+    /// Whether the first pixel is the second one of its block for `fwidth`.
+    odd: [bool; 2],
+}
+impl Corners {
+    const MOST: i32 = 400;
+    /// The key of the table for a corner, which is the right or lower one if `far` is set.
+    pub fn key(&self, far: [bool; 2]) -> CornerKey {
+        let odd = |i: usize| match far[i] {
+            _ if self.key.is_shadow => false,
+            true => self.high[i] % 2 != 0,
+            false => self.low[i] % 2 != 0,
+        };
+        CornerKey {
+            odd: [odd(0), odd(1)],
+            ..self.key
+        }
+    }
+    /// The columns or rows in which all pixels have the same cover.
+    pub fn middle(&self, axis: usize) -> [i32; 2] {
+        match self.key.size[axis] {
+            0 => [self.low[axis] + self.side, self.high[axis] - self.side],
+            _ => [self.high[axis]; 2],
+        }
+    }
+    /// Where a pixel is in the table of its corner, and whether that is the far one.
+    pub fn index(&self, axis: usize, v: i32) -> (i32, bool) {
+        let near = v - self.low[axis];
+        if self.key.size[axis] != 0 {
+            return (near, false);
+        }
+        let far = self.high[axis] - 1 - v;
+        (near.min(far).min(self.side - 1), far < near)
+    }
+    /// The columns and rows of its table.
+    pub fn table_size(&self) -> [i32; 2] {
+        self.key.size.map(|v| if v == 0 { self.side } else { v })
+    }
+    /// The cover of the outer shape and of the border, for all pixels of a table.
+    pub fn table(&self, key: CornerKey) -> Vec<[u16; 2]> {
+        let [width, height] = self.table_size();
+        let radius = f32::from_bits(key.radius);
+        let border = f32::from_bits(key.border);
+        // The first pixel is at zero or one, and the other corners are far away.
+        let start = key.odd.map(i32::from);
+        let more = if key.is_shadow { 1. + 3. * border } else { 0. };
+        let low = start.map(|v| (v as f32 + more).ceil());
+        let size = key
+            .size
+            .map(|v| if v == 0 { 2 * self.side } else { v } as f32);
+        let mut shape = Shape {
+            low,
+            high: [low[0] + size[0], low[1] + size[1]],
+            center: [low[0] + size[0] * 0.5, low[1] + size[1] * 0.5],
+            half: size.map(|v| v * 0.5),
+            radii: [radius; 4],
+            largest: radius,
+            border,
+            is_shadow: key.is_shadow,
+        };
+        shape.low = start.map(|v| (v + shape.reach()) as f32);
+        shape.center = [0, 1].map(|i| shape.low[i] + shape.half[i]);
+        shape.high = [0, 1].map(|i| shape.low[i] + size[i]);
+        let whole = |v: f32| (v.clamp(0., 1.) * 65535. + 0.5) as u16;
+        let mut row = vec![0.; width as usize];
+        let mut table = Vec::with_capacity(width as usize * height as usize);
+        for y in start[1]..start[1] + height {
+            if key.is_shadow {
+                shape.shadow_row(y, start[0], &mut row);
+                table.extend(row.iter().map(|v| [whole(*v), 0]));
+                continue;
+            }
+            table.extend((start[0]..start[0] + width).map(|x| {
+                let [outer, inner] = shape.parts(x, y);
+                [whole(outer), whole(outer - inner)]
+            }));
+        }
+        table
     }
 }
 /// Shrinks radii so that neighbors fit their side, then to half the shorter side.

@@ -89,7 +89,7 @@ rxui-draw.workspace = true
 # A second opinion for layouts that both can express.
 taffy = { workspace = true, features = ["taffy_tree"] }
 
-# Only the Metal backend and the layer of a window may allow unsafe code, in their own modules.
+# Only the Metal backend, some loops of the CPU backend, and the layer of a window may allow unsafe code, in their own modules.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"

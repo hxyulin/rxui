@@ -159,18 +159,27 @@ impl CpuScene {
         draws.iter().filter_map(item).collect()
     }
     fn area_of(&self, instance: &Instance) -> Area {
+        self.area_after(instance, [0; 2]).0
+    }
+    /// The pixels that an instance can change, and whether its picture only moved if its space
+    /// moved by whole pixels.
+    #[inline]
+    fn area_after(&self, instance: &Instance, by: [i32; 2]) -> (Area, bool) {
         let Some(place) = self.places.get(space(instance)) else {
-            return Area::NONE;
+            return (Area::NONE, true);
         };
-        let area = match kind(instance) {
-            Kind::Empty => return Area::NONE,
+        let (area, is_exact) = match kind(instance) {
+            Kind::Empty => return (Area::NONE, true),
             Kind::Box | Kind::Shadow => match Shape::new(instance, place) {
-                Some(shape) => shape.area(),
-                None => return Area::NONE,
+                Some(shape) => (shape.area(), by == [0; 2] || shape.moves_exactly(by)),
+                None => return (Area::NONE, true),
             },
-            Kind::Glyph | Kind::ColorGlyph => Image::new(instance, place).area(),
+            Kind::Glyph | Kind::ColorGlyph => {
+                let image = Image::new(instance, place);
+                (image.area(), image.is_steady)
+            }
         };
-        area.and(place.clip)
+        (area.and(place.clip), is_exact)
     }
     /// Takes a frame of which no pixel is known.
     fn replace(&mut self, frame: &Frame<'_>) {
@@ -314,20 +323,8 @@ impl CpuScene {
                     left(&mut damage, place.area, false);
                 }
             }
-            let Area([l, t, r, b]) = moved.area;
-            let target = moved.target();
-            if target.is_empty() {
-                damage.add(moved.area);
-            } else {
-                let Area([left, top, right, bottom]) = target;
-                for part in [
-                    [l, t, r, top],
-                    [l, bottom, r, b],
-                    [l, t, left, b],
-                    [right, t, r, b],
-                ] {
-                    damage.add(Area(part));
-                }
+            for area in moved.area.without(moved.target()) {
+                damage.add(area);
             }
             let inside: usize = (damage.areas.iter())
                 .map(|a| a.and(moved.area).pixels())
@@ -360,10 +357,12 @@ impl CpuScene {
                 let space = space(&instance);
                 let before = self.areas[i];
                 let is_changed = changed.get(space).is_some_and(|c| *c);
-                if is_changed {
-                    self.areas[i] = self.area_of(&instance);
-                }
-                let after = self.areas[i];
+                let by = shift.as_ref().map_or([0; 2], |s| s.by);
+                let (after, is_exact) = match is_changed {
+                    true => self.area_after(&instance, by),
+                    false => (before, true),
+                };
+                self.areas[i] = after;
                 let Some(shift) = shift else {
                     if is_changed {
                         damage.add(before);
@@ -373,7 +372,7 @@ impl CpuScene {
                 };
                 let moves = shift.has(space);
                 let stays_right = match moves {
-                    true => moves_exactly(&instance, &self.places[space], shift.by),
+                    true => is_exact,
                     false => {
                         !is_changed
                             && (!before.meets(shift.area)
@@ -428,24 +427,6 @@ pub(super) enum Found<'a> {
 
 fn is_near(a: Area, b: Area) -> bool {
     a.around(b).pixels() <= a.pixels() + b.pixels() + 200
-}
-fn moves_exactly(instance: &Instance, place: &Place, by: [i32; 2]) -> bool {
-    match kind(instance) {
-        Kind::Empty => true,
-        Kind::Box | Kind::Shadow => {
-            Shape::new(instance, place).is_none_or(|shape| shape.moves_exactly(by))
-        }
-        Kind::Glyph => {
-            // Not between two pixels, where the rounding can change.
-            let near = |v: f32| (v - v.round()).abs() < 0.25;
-            Image::new(instance, place).exact
-                && place
-                    .at([instance.rect[0], instance.rect[1]])
-                    .into_iter()
-                    .all(near)
-        }
-        Kind::ColorGlyph => false,
-    }
 }
 /// Whether all pixels of an area get the same from an instance.
 fn is_flat(instance: &Instance, place: &Place, area: Area) -> bool {

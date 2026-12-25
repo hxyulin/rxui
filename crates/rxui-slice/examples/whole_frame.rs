@@ -508,12 +508,16 @@ mod measure {
             });
         }
     }
+    /// A step of zero draws everything instead.
     fn scroll(backend: &str, step: f32) -> Result {
         let view = Entity::new(Log(ListValue::new(0..10_000)));
         let mut window = Window::new(&view, [1100., 520.], 2.);
         let mut gpu = Gpu::new(backend, [2200, 1040]);
-        run(&mut gpu, &mut window, &mut engine(), 400, None, |_| {
+        run(&mut gpu, &mut window, &mut engine(), 400, None, |t| {
             Box::new(move |window| {
+                if step == 0. {
+                    window.set_colors([0., 0., (t % 50) as f32 / 255., 1.], &[]);
+                }
                 window.pointer_moved([500., 200.]);
                 window.wheel([0., step]);
             })
@@ -521,7 +525,7 @@ mod measure {
     }
 
     type Case = (&'static str, Option<f64>, fn(&str) -> Result);
-    const CASES: [Case; 32] = [
+    const CASES: [Case; 33] = [
         ("400 labels, none changes", None, |b| {
             labels(b, 400, 0, false)
         }),
@@ -568,6 +572,7 @@ mod measure {
         ("list, scrolls by 8 pixels", None, |b| scroll(b, 4.)),
         ("list, scrolls by 15 pixels", None, |b| scroll(b, 7.5)),
         ("list, scrolls by 200 pixels", None, |b| scroll(b, 100.)),
+        ("list, full redraw 2200x1040", None, |b| scroll(b, 0.)),
         ("shadows 2880x1920, one number", None, |b| {
             large(b, [2880, 1920], 2., Whole::Number)
         }),

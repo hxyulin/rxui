@@ -1,6 +1,8 @@
 //! Pictures of videos: two planes that become colors in each frame.
 use super::{
+    Format,
     area::Area,
+    kernel,
     light::{Light, share},
     paint::Canvas,
     shape::Place,
@@ -57,7 +59,7 @@ impl VideoPlace {
 
 /// Brightness and color differences have this many steps per step of the picture, so that the
 /// means of neighbors are exact.
-const STEPS: i32 = 16;
+pub(super) const STEPS: i32 = 16;
 
 /// One value of a row that is made from two texels of a plane.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +76,7 @@ pub(super) struct VideoRows {
     rows: [Vec<i16>; 3],
     /// The mean of two rows of a plane.
     mean: Vec<i16>,
+    near: Vec<[i16; 2]>,
     picks: [Vec<Pick>; 2],
     colors: Vec<u32>,
 }
@@ -117,10 +120,11 @@ impl VideoRows {
             && place.low[0].fract() == 0.
             && place.low[1].fract() == 0.;
         for row in &mut self.rows {
-            row.resize(count, 0);
+            // Color differences come in pairs.
+            row.resize(count.next_multiple_of(2), 0);
         }
         let share = share(place.opacity);
-        let order = canvas.ordered([0, 1, 2, 3]);
+        let red_first = canvas.format == Format::Rgba;
         let width = size[0] as usize;
         for y in top..bottom {
             let [luma, blue, red] = &mut self.rows;
@@ -142,8 +146,13 @@ impl VideoRows {
                 width,
                 pick(y, 1, size[1] / 2),
             );
-            if is_exact {
-                between(&self.mean, first.first as usize, blue, red);
+            if is_exact && first.first.is_multiple_of(2) {
+                between(
+                    &self.mean,
+                    first.first as usize / 2,
+                    &mut self.near,
+                    [blue, red],
+                );
             } else {
                 for ((blue, red), pick) in blue.iter_mut().zip(red).zip(&self.picks[1]) {
                     *blue = pick.of(&self.mean, 2, 0);
@@ -152,11 +161,11 @@ impl VideoRows {
             }
             let row = canvas.row(y, left, right);
             if share == super::light::ONE {
-                convert(&self.rows, order, row);
+                kernel::convert(&self.rows, red_first, row);
                 continue;
             }
             self.colors.resize(count, 0);
-            convert(&self.rows, order, &mut self.colors);
+            kernel::convert(&self.rows, red_first, &mut self.colors);
             for (pixel, color) in row.iter_mut().zip(&self.colors) {
                 let mut color = color
                     .to_ne_bytes()
@@ -183,44 +192,20 @@ fn mean_of_rows(out: &mut Vec<i16>, plane: &[u8], width: usize, pick: Pick) {
     );
 }
 /// The color differences between the texels of a plane that has half the size. A pixel is a
-/// quarter of a texel from the center of its own.
-fn between(mean: &[i16], first: usize, blue: &mut [i16], red: &mut [i16]) {
+/// quarter of a texel from the center of its own. The first pixel belongs to texel `first`.
+fn between(mean: &[i16], first: usize, near: &mut Vec<[i16; 2]>, [blue, red]: [&mut [i16]; 2]) {
     let (texels, _) = mean.as_chunks::<2>();
-    let last = texels.len() - 1;
-    let mix = |near: [i16; 2], far: [i16; 2]| {
-        let one = |i: usize| (near[i] * 3 + far[i] + 2) >> 2;
-        [one(0), one(1)]
-    };
-    for (i, (blue, red)) in blue.iter_mut().zip(red).enumerate() {
-        let x = first + i;
-        let near = x / 2;
-        let far = if x.is_multiple_of(2) {
-            near.saturating_sub(1)
-        } else {
-            (near + 1).min(last)
-        };
-        [*blue, *red] = mix(texels[near], texels[far]);
-    }
-}
-/// BT.709 in limited range to sRGB values, which are those of the picture.
-fn convert(rows: &[Vec<i16>; 3], order: [usize; 4], out: &mut [u32]) {
-    // For the steps of the rows, and with 16 bits after the point.
-    const fn factor(v: f64) -> i32 {
-        (v * 65536. / STEPS as f64 + 0.5) as i32
-    }
-    const Y: i32 = factor(255. / 219.);
-    const RED: i32 = factor(1.5748 * 255. / 224.);
-    const GREEN: [i32; 2] = [factor(0.1873 * 255. / 224.), factor(0.4681 * 255. / 224.)];
-    const BLUE: i32 = factor(1.8556 * 255. / 224.);
-    let shifts = order.map(|i| i as u32 * 8);
-    let [luma, blue, red] = rows;
-    for (((out, y), u), v) in out.iter_mut().zip(luma).zip(blue).zip(red) {
-        let y = (i32::from(*y) - 16 * STEPS) * Y + (1 << 15);
-        let (u, v) = (i32::from(*u) - 128 * STEPS, i32::from(*v) - 128 * STEPS);
-        let limit = |v: i32| (v >> 16).clamp(0, 255) as u32;
-        let red = limit(y + v * RED);
-        let green = limit(y - u * GREEN[0] - v * GREEN[1]);
-        let blue = limit(y + u * BLUE);
-        *out = (red << shifts[0] | green << shifts[1] | blue << shifts[2] | 255 << 24).to_le();
+    let blue = blue.as_chunks_mut::<2>().0;
+    let red = red.as_chunks_mut::<2>().0;
+    // With a neighbor on both sides, the loop has no conditions.
+    let inside = first.saturating_sub(1)..(first + blue.len() + 1).min(texels.len());
+    near.clear();
+    near.extend((first == 0).then_some(texels[0]));
+    near.extend_from_slice(&texels[inside]);
+    near.resize(blue.len() + 2, texels[texels.len() - 1]);
+    let one = |own: i16, other: i16| (own * 3 + other + 2) >> 2;
+    for ((blue, red), [before, own, after]) in blue.iter_mut().zip(red).zip(near.array_windows()) {
+        *blue = [one(own[0], before[0]), one(own[0], after[0])];
+        *red = [one(own[1], before[1]), one(own[1], after[1])];
     }
 }

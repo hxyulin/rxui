@@ -60,6 +60,23 @@ impl Area {
         let (Self(a), Self(b)) = (self, other);
         (a[0] < b[2]) & (b[0] < a[2]) & (a[1] < b[3]) & (b[1] < a[3])
     }
+    /// What is left without a part of it, as up to four areas.
+    pub(super) fn without(self, part: Self) -> impl Iterator<Item = Self> {
+        let Self([l, t, r, b]) = self;
+        let parts = match part.is_empty() {
+            true => [self.0, [0; 4], [0; 4], [0; 4]],
+            false => {
+                let Self([left, top, right, bottom]) = part;
+                [
+                    [l, t, r, top],
+                    [l, top, left, bottom],
+                    [right, top, r, bottom],
+                    [l, bottom, r, b],
+                ]
+            }
+        };
+        parts.into_iter().map(Self).filter(|a| !a.is_empty())
+    }
     pub(super) fn contains(self, other: Self) -> bool {
         let (Self(a), Self(b)) = (self, other);
         a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]

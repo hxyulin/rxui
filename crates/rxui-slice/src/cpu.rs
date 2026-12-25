@@ -12,6 +12,7 @@ mod light;
 mod paint;
 mod scene;
 mod shape;
+mod simd;
 mod video;
 
 use crate::{
@@ -20,10 +21,11 @@ use crate::{
 };
 pub use area::Area;
 use light::Light;
-use paint::{Canvas, Painter};
+use paint::{Canvas, PART, Painter};
 use rustc_hash::FxHashMap;
 pub use scene::CpuScene;
 use scene::Shift;
+use std::sync::Mutex;
 use video::Picture;
 
 /// The largest side of a target or picture. Places in it are exact in all sums.
@@ -101,7 +103,8 @@ pub struct Cpu {
     stock: Stock,
     /// Counts the uploads of glyphs.
     uploads: u64,
-    painter: Painter,
+    /// One for each thread that draws, and the first for this one.
+    painters: Vec<Painter>,
 }
 impl Default for Cpu {
     fn default() -> Self {
@@ -118,7 +121,7 @@ impl Cpu {
                 videos: FxHashMap::default(),
             },
             uploads: 0,
-            painter: Painter::default(),
+            painters: (0..threads()).map(|_| Painter::default()).collect(),
         }
     }
     fn try_draw(
@@ -163,7 +166,7 @@ impl Cpu {
             &whole
         };
         for area in areas {
-            self.painter.paint(scene, &self.stock, *area, &mut canvas);
+            self.paint(scene, *area, &mut canvas);
         }
         let instances = frame.writes.iter().map(|w| w.data.end - w.data.start).sum();
         Ok(Counts {
@@ -174,6 +177,52 @@ impl Cpu {
             draws: scene.items.len() as u32,
         })
     }
+}
+impl Cpu {
+    fn paint(&mut self, scene: &CpuScene, area: Area, canvas: &mut Canvas<'_>) {
+        let stock = &self.stock;
+        if area.pixels() < MANY_PIXELS || self.painters.len() < 2 {
+            return self.painters[0].paint(scene, stock, area, canvas);
+        }
+        let Area([left, top, right, bottom]) = area;
+        let skipped = (top - canvas.top) as usize * canvas.stride;
+        let format = canvas.format;
+        let stride = canvas.stride;
+        let parts = canvas.pixels[skipped..].chunks_mut(PART as usize * stride);
+        // Parts differ much in their work, so each thread takes the next one when it is ready.
+        let parts = Mutex::new((top..bottom).step_by(PART as usize).zip(parts));
+        let run = |painter: &mut Painter| {
+            loop {
+                let next = parts.lock().expect("lock poisoned").next();
+                let Some((top, pixels)) = next else {
+                    return;
+                };
+                let part = Area([left, top, right, bottom.min(top + PART)]);
+                let mut canvas = Canvas {
+                    pixels,
+                    stride,
+                    top,
+                    format,
+                };
+                painter.paint(scene, stock, part, &mut canvas);
+            }
+        };
+        let (own, others) = self.painters.split_first_mut().expect("there is one");
+        std::thread::scope(|scope| {
+            for painter in others {
+                scope.spawn(|| run(painter));
+            }
+            run(own);
+        });
+    }
+}
+/// Areas with fewer pixels take less time than it takes to start threads.
+const MANY_PIXELS: usize = 400_000;
+/// Six threads are a quarter faster than four, but the rest of the system wants cores too.
+const MOST_THREADS: usize = 4;
+fn threads() -> usize {
+    // A system without threads, such as a browser, gives an error.
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(MOST_THREADS))
 }
 impl Canvas<'_> {
     /// Brings the target to the state after the last frame, with the pixels that only moved at

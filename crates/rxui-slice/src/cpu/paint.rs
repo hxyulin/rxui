@@ -5,7 +5,7 @@ use super::{
     kernel,
     light::{Ink, Light, ONE, part, share},
     scene::{CpuScene, Found},
-    shape::{Image, Shape, kind, space},
+    shape::{CornerKey, Corners, Image, Shape, kind, space},
     video::{VideoPlace, VideoRows},
 };
 use crate::scene::{Kind, VideoId};
@@ -34,7 +34,7 @@ impl Canvas<'_> {
 }
 
 /// An area is drawn in parts of so many rows, so that all layers of a part stay in the cache.
-const PART: i32 = 64;
+pub(super) const PART: i32 = 64;
 /// With fewer pixels, a table for each value of a channel is more work than it saves.
 const MANY: usize = 2000;
 /// Kept tables for glyphs.
@@ -47,9 +47,21 @@ struct GlyphTable {
     under: u32,
     pixels: Box<[u32; 256]>,
 }
+/// The cover of the pixels in a corner.
+#[derive(Debug)]
+struct CornerTable {
+    key: CornerKey,
+    cover: Vec<[u16; 2]>,
+}
+/// Kept tables for corners.
+const CORNERS: usize = 16;
+
 /// Memory that is used again for the next area.
 #[derive(Debug, Default)]
 pub(super) struct Painter {
+    corners: Vec<CornerTable>,
+    /// The table of corners to replace next.
+    next_corner: usize,
     hits: Vec<Hit>,
     tables: Vec<GlyphTable>,
     /// The table of the last glyph, and the one to replace next.
@@ -98,9 +110,20 @@ impl Painter {
                 canvas.row(y, area.0[0], area.0[2]).fill(back);
             }
         }
-        for hit in &hits {
+        for (at, hit) in hits.iter().enumerate() {
             match hit {
-                Hit::Instance(i, area) => self.instance(scene, stock, *i, *area, canvas),
+                Hit::Instance(i, area) => {
+                    // Most of a shadow is below its box.
+                    let hidden = match hits.get(at + 1) {
+                        Some(Hit::Instance(next, own)) if is_shadow(scene, *i) => {
+                            hidden_by(scene, light, *next).and(*own).and(*area)
+                        }
+                        _ => Area::NONE,
+                    };
+                    for area in area.without(hidden) {
+                        self.instance(scene, stock, *i, area, canvas);
+                    }
+                }
                 Hit::Video(id, place) => {
                     if let Some(picture) = stock.videos.get(id) {
                         let area = place.area.and(area);
@@ -183,6 +206,9 @@ impl Painter {
                         let share = part(fill.alpha, ONE / 4 * 3);
                         canvas.row(y, x, x + 1)[0] = light.mix(under, &fill.light, share);
                     }
+                } else if let Some(corners) = shape.corners() {
+                    let border = ink(instance.border_color);
+                    self.cornered(light, &corners, [&fill, &border], area, canvas);
                 } else if shape.is_shadow {
                     self.shadow(light, &shape, &fill, area, canvas);
                 } else {
@@ -192,6 +218,104 @@ impl Painter {
             }
         }
     }
+    /// The place of the table for a corner.
+    fn corner(&mut self, corners: &Corners, far: [bool; 2]) -> usize {
+        let key = corners.key(far);
+        if let Some(at) = self.corners.iter().position(|c| c.key == key) {
+            return at;
+        }
+        let cover = corners.table(key);
+        let table = CornerTable { key, cover };
+        if self.corners.len() < CORNERS {
+            self.corners.push(table);
+            return self.corners.len() - 1;
+        }
+        // Four tables in a row are never the same place, so a box keeps all of its own.
+        self.next_corner = (self.next_corner + 1) % CORNERS;
+        self.corners[self.next_corner] = table;
+        self.next_corner
+    }
+    /// A box or a shadow with tables for its corners.
+    fn cornered(
+        &mut self,
+        light: &Light,
+        corners: &Corners,
+        [fill, border]: [&Ink; 2],
+        area: Area,
+        canvas: &mut Canvas<'_>,
+    ) {
+        let [[l, t], [r, b]] = [corners.low, corners.high];
+        let area = area.and(Area([l, t, r, b]));
+        if area.is_empty() {
+            return;
+        }
+        let Area([left, top, right, bottom]) = area;
+        let [start, end] = corners.middle(0).map(|x| x.clamp(left, right));
+        let rows = corners.middle(1).map(|y| y.clamp(top, bottom));
+        let width = corners.table_size()[0];
+        let of = |alpha: u32, cover: u16| (alpha * u32::from(cover) + 32767) / 65535;
+        let shares = |[outer, line]: [u16; 2]| [of(fill.alpha, outer), of(border.alpha, line)];
+        let mut last = None;
+        let mut middle = [0; 2];
+        for y in top..bottom {
+            let (row, is_low) = corners.index(1, y);
+            // The rows between the corners are the same.
+            if last != Some((row, is_low)) {
+                last = Some((row, is_low));
+                self.pairs.clear();
+                for (from, to) in [(left, start), (end, right)] {
+                    if from == to {
+                        continue;
+                    }
+                    let (first, is_right) = corners.index(0, from);
+                    let table = self.corner(corners, [is_right, is_low]);
+                    let row = &self.corners[table].cover[(row * width) as usize..];
+                    let count = (to - from) as usize;
+                    if is_right {
+                        let cells = row[..=first as usize].iter().rev().take(count);
+                        self.pairs.extend(cells.map(|c| shares(*c)));
+                    } else {
+                        let cells = &row[first as usize..][..count];
+                        self.pairs.extend(cells.iter().map(|c| shares(*c)));
+                    }
+                }
+                if start < end {
+                    let table = self.corner(corners, [false, is_low]);
+                    let cell = (row * width + corners.side - 1) as usize;
+                    middle = shares(self.corners[table].cover[cell]);
+                }
+            }
+            let (before, after) = self.pairs.split_at((start - left) as usize);
+            mix_pairs(light, canvas.row(y, left, start), [fill, border], before);
+            mix_pairs(light, canvas.row(y, end, right), [fill, border], after);
+            if (rows[0]..rows[1]).contains(&y) {
+                continue;
+            }
+            let row = canvas.row(y, start, end);
+            match middle {
+                [inner, 0] => kernel::mix_even(light, row, &fill.light, inner),
+                [inner, outer] => {
+                    let layers = [(&fill.light, inner), (&border.light, outer)];
+                    kernel::each_run(row, |under| light.layers(under, layers));
+                }
+            }
+        }
+        // The largest part is one area, which can be worth a table.
+        if start < end && rows[0] < rows[1] {
+            let (row, is_low) = corners.index(1, rows[0]);
+            let table = self.corner(corners, [false, is_low]);
+            let cell = (row * width + corners.side - 1) as usize;
+            let [share, _] = shares(self.corners[table].cover[cell]);
+            even(
+                light,
+                fill,
+                share,
+                Area([start, rows[0], end, rows[1]]),
+                canvas,
+            );
+        }
+    }
+    /// A shadow with edges between pixels, or a small one.
     fn shadow(
         &mut self,
         light: &Light,
@@ -227,7 +351,7 @@ impl Painter {
             kernel::mix_shares(light, canvas.row(y, end, right), &fill.light, after);
         }
     }
-    /// A box that is not plain: with radii, a border, or edges between pixels.
+    /// A box with several radii or edges between pixels.
     fn rounded(
         &mut self,
         light: &Light,
@@ -252,12 +376,7 @@ impl Painter {
             let (before, after) = self.pairs.split_at((start - left) as usize);
             for (from, pairs) in [(left, before), (end, after)] {
                 let row = canvas.row(y, from, from + pairs.len() as i32);
-                for (pixel, [inner, outer]) in row.iter_mut().zip(pairs) {
-                    if inner | outer != 0 {
-                        let layers = [(&fill.light, *inner), (&border.light, *outer)];
-                        *pixel = light.layers(*pixel, layers);
-                    }
-                }
+                mix_pairs(light, row, [fill, border], pairs);
             }
             if is_even {
                 continue;
@@ -353,6 +472,27 @@ impl Painter {
 pub(super) fn glyph_share(ink: &Ink, cover: u8) -> u32 {
     (ink.alpha * u32::from(cover) + 127) / 255
 }
+/// Puts a fill and a border above a row, each with a share for each pixel.
+fn mix_pairs(light: &Light, row: &mut [u32], [fill, border]: [&Ink; 2], pairs: &[[u32; 2]]) {
+    let mut last = (0, [0; 2]);
+    let mut out = 0;
+    for (pixel, [inner, outer]) in row.iter_mut().zip(pairs) {
+        if inner | outer == 0 {
+            continue;
+        }
+        if last != (*pixel, [*inner, *outer]) {
+            last = (*pixel, [*inner, *outer]);
+            out = match outer {
+                0 => light.mix(*pixel, &fill.light, *inner),
+                _ => {
+                    let layers = [(&fill.light, *inner), (&border.light, *outer)];
+                    light.layers(*pixel, layers)
+                }
+            };
+        }
+        *pixel = out;
+    }
+}
 /// Puts one color above all pixels of an area.
 fn even(light: &Light, ink: &Ink, share: u32, area: Area, canvas: &mut Canvas<'_>) {
     if area.is_empty() || share == 0 {
@@ -370,14 +510,27 @@ fn even(light: &Light, ink: &Ink, share: u32, area: Area, canvas: &mut Canvas<'_
         kernel::mix_even(light, canvas.row(y, left, right), &ink.light, share);
     }
 }
-/// Whether an instance gives all pixels of an area one color that hides all below it.
-fn hides(scene: &CpuScene, light: &Light, index: usize, area: Area) -> bool {
+fn is_shadow(scene: &CpuScene, index: usize) -> bool {
+    kind(&scene.instances[index]) == Kind::Shadow
+}
+/// The box of an instance that hides all below it, apart from its edges.
+fn cover_of(scene: &CpuScene, light: &Light, index: usize) -> Option<Shape> {
     let instance = &scene.instances[index];
     let place = &scene.places[space(instance)];
-    kind(instance) == Kind::Box
+    let is_full = kind(instance) == Kind::Box
         && place.opacity >= 1.
-        && light.ink(instance.color, &scene.inks).alpha == ONE
-        && Shape::new(instance, place).is_some_and(|s| !s.is_shadow && s.is_flat_in(area))
+        && light.ink(instance.color, &scene.inks).alpha == ONE;
+    is_full.then(|| Shape::new(instance, place)).flatten()
+}
+/// Whether an instance gives all pixels of an area one color that hides all below it.
+fn hides(scene: &CpuScene, light: &Light, index: usize, area: Area) -> bool {
+    cover_of(scene, light, index).is_some_and(|s| s.is_flat_in(area))
+}
+/// An area in which an instance hides all below it.
+fn hidden_by(scene: &CpuScene, light: &Light, index: usize) -> Area {
+    let flat = cover_of(scene, light, index).map(|s| (s.flat(), s));
+    flat.filter(|(flat, s)| s.is_flat_in(*flat))
+        .map_or(Area::NONE, |(flat, _)| flat)
 }
 
 /// A part of a glyph texture with another size than its pixels, filtered as a GPU does it.

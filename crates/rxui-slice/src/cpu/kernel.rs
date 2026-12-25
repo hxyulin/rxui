@@ -2,6 +2,7 @@
 use super::{
     light::{Ink, Light, ONE},
     paint::glyph_share,
+    simd,
 };
 
 /// Puts one color with one share above all pixels. Neighbors are often the same.
@@ -64,7 +65,7 @@ pub(super) fn map(light: &Light, row: &mut [u32], map: &Map) {
 }
 /// Replaces pixels, and does eight at once if they are like the one before them.
 #[inline(always)]
-fn each_run(row: &mut [u32], new: impl Fn(u32) -> u32) {
+pub(super) fn each_run(row: &mut [u32], new: impl Fn(u32) -> u32) {
     let mut last = 0;
     let mut out = new(0);
     let mut one = |pixel: &mut u32| {
@@ -123,5 +124,70 @@ pub(super) fn glyph_row(
         } else {
             light.mix(*pixel, &ink.light, glyph_share(ink, *cover))
         };
+    }
+}
+
+/// Factors of [`convert`], for numbers of a picture in 16 steps. The product with a number that
+/// was shifted has 32 steps per value of a color, after it lost its lower 16 bits.
+pub(super) mod factor {
+    const fn factor(v: f64, steps: i32) -> i16 {
+        // An even number, because NEON doubles the product.
+        ((v * steps as f64 / 2. + 0.5) as i16) * 2
+    }
+    /// For brightness that is shifted by three.
+    pub const LUMA: i16 = factor(255. / 219., 1 << 14);
+    /// For color differences that are shifted by four.
+    pub const RED: i16 = factor(1.5748 * 255. / 224., 1 << 13);
+    pub const GREEN: [i16; 2] = [
+        factor(0.1873 * 255. / 224., 1 << 13),
+        factor(0.4681 * 255. / 224., 1 << 13),
+    ];
+    pub const BLUE: i16 = factor(1.8556 * 255. / 224., 1 << 13);
+}
+/// BT.709 in limited range to sRGB values, which are those of the picture. The rows have
+/// brightness, blue and red difference, and `red_first` is the order of the target.
+pub(super) fn convert(rows: &[Vec<i16>; 3], red_first: bool, out: &mut [u32]) {
+    let rows = rows.each_ref().map(Vec::as_slice);
+    let done = simd::convert(rows, red_first, out);
+    convert_plain(rows.map(|row| &row[done..]), red_first, &mut out[done..]);
+}
+fn convert_plain([luma, blue, red]: [&[i16]; 3], red_first: bool, out: &mut [u32]) {
+    let high = |a: i16, b: i16| ((i32::from(a) * i32::from(b)) >> 16) as i16;
+    for (((out, y), u), v) in out.iter_mut().zip(luma).zip(blue).zip(red) {
+        let y = high((y - 256) << 3, factor::LUMA) + 16;
+        let (u, v) = ((u - 2048) << 4, (v - 2048) << 4);
+        let limit = |v: i16| (v >> 5).clamp(0, 255) as u8;
+        let r = limit(y + high(v, factor::RED));
+        let g = limit(y - high(u, factor::GREEN[0]) - high(v, factor::GREEN[1]));
+        let b = limit(y + high(u, factor::BLUE));
+        *out = u32::from_ne_bytes(match red_first {
+            true => [r, g, b, 255],
+            false => [b, g, r, 255],
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numbers that look random, and are the same in each run.
+    fn numbers(count: usize) -> impl Iterator<Item = u32> {
+        (0..count as u32).map(|i| i.wrapping_mul(0x9e37_79b9).rotate_left(13).wrapping_mul(97))
+    }
+    #[test]
+    fn all_processors_convert_a_picture_in_the_same_way() {
+        for red_first in [false, true] {
+            let row = |shift: u32| {
+                numbers(4000)
+                    .map(|n| ((n >> shift) % 4081) as i16)
+                    .collect()
+            };
+            let rows: [Vec<i16>; 3] = [row(0), row(7), row(15)];
+            let (mut fast, mut plain) = (vec![0; 4000], vec![0; 4000]);
+            convert(&rows, red_first, &mut fast);
+            convert_plain(rows.each_ref().map(Vec::as_slice), red_first, &mut plain);
+            assert_eq!(fast, plain);
+        }
     }
 }
