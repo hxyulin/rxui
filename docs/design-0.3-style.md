@@ -1,8 +1,6 @@
 # RXUI 0.3 style
 
-Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`. The parts of `App` in the
-samples come with the [application](design-0.3-app.md). Until then, `cx`, `Window` and `Engine` have the same
-functions.
+Part of the [0.3 design](design-0.3.md). Status: built in `crates/rxui-slice`.
 
 This page covers the theme, density, icons, fonts, text with several styles, shadows, gradients and
 borders. `examples/style_pictures.rs` draws all of it with the CPU and with Metal. In light, dark, high contrast
@@ -164,7 +162,7 @@ Docking moves elements between windows, so all windows of a thread share their s
 - **Sizes and fonts belong to the application.**
 - **Colors belong to a window.** One window can be dark while the others are light.
 
-`Window::set_theme` gives a window colors of its own. Left out are themes for a part of a window, which 0.2 has as
+`WindowOptions::theme` gives a window colors of its own. Left out are themes for a part of a window, which 0.2 has as
 `Element::theme`. A part with other colors can use own colors.
 
 The sizes come from the theme of the application, also in a window with a theme of its own.
@@ -180,11 +178,18 @@ App::new()
 cx.set_theme_mode(ThemeMode::Dark);          // or System, Light
 cx.set_density(Density::Balanced);
 cx.set_themes(themes);
+
+// One window with colors of its own:
+cx.open_window(WindowOptions::new("Preview").theme(Theme::dark()), &preview);
 ```
+
+Without a choice, the theme follows the system: light, dark or high contrast. A system that does not tell gets the
+dark theme. On Linux, the first window waits for the answer for 100 ms at most. With `theme_mode(ThemeMode::Dark)`,
+RXUI does not ask.
 
 `Themes::default()` has the three presets of 0.2. `Theme::generate(seed)` makes a theme from an accent
 color, as in 0.2. `with_color`, `with_size` and `with_shadow` replace single values. RXUI does not follow the accent
-color of the system.
+color of the system. The title bar follows the system too, also when the application chose a theme.
 
 Code that needs a value reads `ui.theme()`: `ui.theme().is_dark()`, `ui.theme().color(theme::TEXT)`,
 `ui.theme().size(theme::ROW_HEIGHT)`. A part or a canvas that reads it runs again with a new theme.
@@ -255,8 +260,8 @@ one.
 App::new()
     .font(include_bytes!("Inter.ttf"))
     .font(include_bytes!("JetBrainsMono.ttf"))
-    .font_family(FontFamily::SANS_SERIF, "Inter")
-    .font_family(FontFamily::MONOSPACE, "JetBrains Mono");
+    .font_family(FontFamily::SANS_SERIF, ["Inter"])
+    .font_family(FontFamily::MONOSPACE, ["JetBrains Mono"]);
 
 ui.label("0x7f00").monospace();
 ui.label("Unsaved").italic();
@@ -265,7 +270,7 @@ ui.label("Score").font_family(BRAND);                    // const BRAND: FontFam
 
 - The families of the system are the default. The first `.font(...)` turns the search for system fonts
   off, as in 0.2, which saves time and memory. `.system_fonts(true)` turns it on again.
-- `.font_family(family, names)` also takes a list. The first one that exists is used. An application needs no
+- `.font_family(family, names)` takes a list of names. The first one that exists is used. An application needs no
   code that chooses a font for each system. A name counts also when its font comes later.
 - A family is a number in the style.
 - A font without an italic face is slanted, as in 0.2. 

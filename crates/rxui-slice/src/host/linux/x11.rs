@@ -5,7 +5,7 @@
 //! crate only matter on Wayland, see `shm.rs`.
 use crate::{
     cpu::{Area, CpuError, CpuTarget, Format},
-    host::{GraphicsError, HostError},
+    host::{AppError, GraphicsError},
 };
 use softbuffer::{Context, Rect, Surface};
 use std::{num::NonZeroU32, sync::Arc};
@@ -20,9 +20,9 @@ pub(super) struct Sheet {
     is_known: bool,
 }
 impl Sheet {
-    pub fn new(context: &Connection, window: Arc<Window>) -> Result<Self, HostError> {
+    pub fn new(context: &Connection, window: Arc<Window>) -> Result<Self, AppError> {
         Ok(Self {
-            surface: Surface::new(context, window).map_err(|_| HostError::NoSurface)?,
+            surface: Surface::new(context, window).map_err(|_| AppError::NoSurface)?,
             size: [0; 2],
             is_known: false,
         })

@@ -3,7 +3,7 @@ use crate::{
     canvas::Canvas,
     drag::{Above, EdgeScroll},
     each::{Each, Part, PartBind, Pulled, Record, Template, targets},
-    edit::{Clipboard, Input, InputSpec, OwnClipboard, Press},
+    edit::{Input, InputSpec, Press},
     entity::{Entity, defer, run_deferred},
     focus::{KeyCode, Modifiers},
     follow::{
@@ -124,7 +124,6 @@ pub struct Window {
     pub(crate) reveals: Vec<(Named, Option<RowId>)>,
     /// A list took rows that left it out of a selection, which others follow.
     pub(crate) has_new_choice: bool,
-    pub(crate) clipboard: Box<dyn Clipboard>,
     pub(crate) time: Duration,
     /// When the caret started to blink.
     pub(crate) blink_from: Duration,
@@ -150,6 +149,10 @@ pub struct Window {
     /// Shared with the handles of the application.
     pub(crate) native: Rc<Shared>,
     pub(crate) place: Rc<Place>,
+    /// Follows the title, if that can change.
+    pub(crate) title: Option<Entity<()>>,
+    /// The keys for closing and quitting work, see [`Self::set_shortcuts`].
+    pub(crate) has_shortcuts: bool,
     #[cfg(debug_assertions)]
     pub(crate) checks: crate::check::Checks,
 }
@@ -178,10 +181,23 @@ impl Window {
     /// Shows a view. `size` is in logical pixels, and `scale_factor` is the number of physical
     /// pixels for each.
     pub fn new<V: View>(view: &Entity<V>, size: [f32; 2], scale_factor: f32) -> Self {
-        Self::with_store(build(view), size, scale_factor, &mut Store::default())
+        let store = &mut Store::default();
+        Self::with_store(Self::parts(), build(view), size, scale_factor, store)
+    }
+    /// Width and height in physical pixels.
+    pub(crate) fn physical_size(&self) -> [usize; 2] {
+        let scene = &self.tree.scene;
+        (scene.size).map(|side| (side * scene.scale_factor).round() as usize)
+    }
+    /// The number of a new queue, and what the window shares with its handles.
+    pub(crate) fn parts() -> (u16, Rc<Shared>, Rc<Place>) {
+        let id = follow::open_queue();
+        let (native, place) = native::enter(id);
+        (id, native, place)
     }
     /// Makes a window whose elements are in `store`, which is in the window afterwards.
     pub(crate) fn with_store(
+        (id, native, place): (u16, Rc<Shared>, Rc<Place>),
         content: Fill,
         size: [f32; 2],
         scale_factor: f32,
@@ -189,9 +205,8 @@ impl Window {
     ) -> Self {
         #[cfg(test)]
         crate::theme::set_test_sizes();
-        let id = follow::open_queue();
-        let (native, place) = native::enter(id);
         let mut tree = Tree::new(id, store);
+        theme::follow_system();
         let theme = theme::look().theme;
         tree.theme = theme.clone();
         tree.versions = [tree.styles.update_sizes(), NO_FONTS];
@@ -205,7 +220,7 @@ impl Window {
         let mut window = Self {
             tree,
             id,
-            identity: crate::WindowId::new(),
+            identity: native.id,
             home: id,
             around: Around {
                 size: Value::new(size),
@@ -227,7 +242,6 @@ impl Window {
             tab_leaves: false,
             reveals: Vec::new(),
             has_new_choice: false,
-            clipboard: Box::<OwnClipboard>::default(),
             time: Duration::ZERO,
             blink_from: Duration::ZERO,
             press: Press::default(),
@@ -245,6 +259,8 @@ impl Window {
             raw_held: Vec::new(),
             native,
             place,
+            title: None,
+            has_shortcuts: false,
             #[cfg(debug_assertions)]
             checks: Default::default(),
         };
@@ -513,6 +529,8 @@ impl Window {
         });
         if is_endless {
             log::warn!("content that depends on a size changes that size again and again");
+            #[cfg(debug_assertions)]
+            self.checks.skip();
         }
         // A list can wait there already.
         self.tree.resized.append(&mut resized);

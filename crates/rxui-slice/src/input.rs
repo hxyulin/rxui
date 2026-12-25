@@ -5,7 +5,7 @@ use crate::{
     drag::{self, Dragged},
     entity::run_deferred,
     focus::{KeyEvent, Modifiers, RawKeyEvent, has_mac_keys},
-    native::{MotionEvent, WindowChange},
+    native::{MotionEvent, WindowEvent},
     record::{Call, Listener, Site},
     refs::in_window,
     scene::Paint,
@@ -167,7 +167,9 @@ pub(crate) enum Data {
     RawKey(RawKeyEvent),
     Link(u32),
     Motion(MotionEvent),
-    Window(WindowChange),
+    Window(WindowEvent),
+    /// An entity gets it, and no element.
+    Close,
     Command(commands::Call),
     Dragged(Dragged),
     /// Whether something took what was dragged.
@@ -253,7 +255,7 @@ impl EventState {
             ref other => unreachable!("a listener for motion got {other:?}"),
         }
     }
-    pub(crate) fn window(&self) -> WindowChange {
+    pub(crate) fn window(&self) -> WindowEvent {
         match self.data {
             Data::Window(change) => change,
             ref other => unreachable!("a listener for the window got {other:?}"),

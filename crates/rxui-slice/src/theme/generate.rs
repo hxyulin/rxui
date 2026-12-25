@@ -4,9 +4,10 @@
 //! one ramp serves every accent and neutral tint. All calculations are in linear light.
 use super::{self as theme};
 use super::{
-    ColorScheme, Linear, SCRIM_LINEAR, SCROLL_BAR_DARK, SCROLL_BAR_LIGHT, SHADOW_DARK,
-    SHADOW_LIGHT, SUBTLE_DARK, SUBTLE_LIGHT, Theme, contrast, css_alpha, linear, luminance, over,
+    Linear, SCRIM_LINEAR, SCROLL_BAR_DARK, SCROLL_BAR_LIGHT, SHADOW_DARK, SHADOW_LIGHT,
+    SUBTLE_DARK, SUBTLE_LIGHT, Theme, contrast, css_alpha, linear, luminance, over,
 };
+use crate::ColorScheme;
 use crate::scene::Paint;
 
 /// What [`Theme::generate`] starts with.

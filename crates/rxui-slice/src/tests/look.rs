@@ -1,9 +1,9 @@
 //! Themes and densities.
 use super::{Test, layout::Random, logged};
 use crate::{
-    Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, Place, PointerButton, ScrollBars,
-    Selection, Shadow, Size, TextRole, Theme, ThemeMode, Themes, Ui, Value, View, scene::Paint,
-    theme, tree::Kind,
+    ColorScheme, Density, Entity, FrameCounts, Icon, Key, ListValue, Movable, Place, PointerButton,
+    ScrollBars, Selection, Shadow, Size, SystemState, TestUi, TextRole, Theme, ThemeMode, Themes,
+    Ui, Value, View, WindowOptions, scene::Paint, settings, theme, tree::Kind,
 };
 use std::cell::Cell;
 
@@ -279,7 +279,10 @@ fn any_order_of_changes_looks_like_a_new_window() {
                     3 => cx.set_theme_mode(ThemeMode::Dark),
                     4 => {
                         cx.set_theme_mode(ThemeMode::System);
-                        theme::set_system(None, r.below(2) == 0);
+                        settings::set_system(SystemState {
+                            high_contrast: r.below(2) == 0,
+                            ..SystemState::default()
+                        });
                     }
                     5 => p.open.update(|o| *o = !*o),
                     6 => p.popup.update(|o| *o = !*o),
@@ -294,6 +297,10 @@ fn any_order_of_changes_looks_like_a_new_window() {
                 });
             }
             t.frame();
+            // A setting of the system shows one frame later.
+            if t.window.needs_frame() {
+                t.frame();
+            }
             let what = format!("seed {seed}, step {step}, changes{done}");
             t.compare_with_new(&what);
             let shown = t.screen.shown();
@@ -475,4 +482,42 @@ fn a_scroll_bar_and_selected_text_have_colors_of_the_theme() {
     // The icon is a picture among the letters and keeps its color.
     let selected = letters.iter().filter(|s| s.color == theme::SELECTION_TEXT);
     assert_eq!(selected.map(|s| s.glyph).collect::<String>(), "abcdef");
+}
+#[test]
+fn a_window_follows_the_system_until_the_application_chooses() {
+    struct Plain;
+    impl View for Plain {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.label("text");
+        }
+    }
+    let state = |scheme, high_contrast| SystemState {
+        color_scheme: Some(scheme),
+        high_contrast,
+        ..SystemState::default()
+    };
+    let mut t = TestUi::new(Plain, [200., 100.]);
+    // `Themes` of a test have other sizes, so only colors are compared.
+    let background = |t: &mut TestUi<Plain>| t.window().scene().background;
+    let of = |theme: Theme| theme.color(theme::BACKGROUND);
+    assert_eq!(background(&mut t), of(Theme::dark()));
+    t.set_system(state(ColorScheme::Light, false));
+    assert_eq!(background(&mut t), of(Theme::light()));
+    t.set_system(state(ColorScheme::Light, true));
+    assert_eq!(background(&mut t), of(Theme::high_contrast()));
+    t.update(|_, cx| cx.set_theme_mode(ThemeMode::Dark));
+    assert_eq!(background(&mut t), of(Theme::dark()));
+    t.set_system(state(ColorScheme::Light, false));
+    assert_eq!(background(&mut t), of(Theme::dark()));
+    t.update(|_, cx| cx.set_theme_mode(ThemeMode::System));
+    assert_eq!(background(&mut t), of(Theme::light()));
+    // A window can have colors of its own.
+    let options = WindowOptions::new("dark").theme(Theme::dark());
+    let other = Entity::new(Plain);
+    t.update(|_, cx| {
+        cx.open_window(options, &other);
+    });
+    let id = *t.windows().last().unwrap();
+    t.select(id);
+    assert_eq!(background(&mut t), of(Theme::dark()));
 }

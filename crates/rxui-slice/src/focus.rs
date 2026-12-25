@@ -1,8 +1,10 @@
 //! Keys and the element that gets them.
 use crate::{
     access::Role,
+    app,
     input::{Data, EventState, Named, On, Reach},
     list::RowId,
+    menu,
     refs::{Request, take_requests},
     style::Look,
     tree::{Kind, NONE, Tree, flag},
@@ -593,9 +595,12 @@ impl Window {
     /// 3. What the key means to a button, an input or a list with a selection that has the focus. If it means something, the
     ///    key ends here.
     /// 4. `on_key` of the elements around it, from the inside outwards.
-    /// 5. Copying selected text of labels, Up and Down in an input, Tab, Escape for popups and dialogs, Enter for the default
-    ///    button of a dialog, and the key for a context menu. Page Up, Page Down, Home, End and the
-    ///    arrow keys scroll the closest area around the focus that can move.
+    /// 5. Copying selected text of labels, Up and Down in an input, Tab, Escape for popups and
+    ///    dialogs, Enter for the default button of a dialog, and the key for a context menu.
+    /// 6. The shortcuts for closing and quitting, if the window has them, see
+    ///    [`Self::set_shortcuts`], and those of the menus, see [`crate::Cx::set_menus`].
+    /// 7. Page Up, Page Down, Home, End and the arrow keys scroll the closest area around the
+    ///    focus that can move.
     ///
     /// `cx.prevent_default()` ends this after the current step.
     ///
@@ -641,14 +646,42 @@ impl Window {
             Key::Enter if modifiers == Modifiers::default() => {
                 self.press_default_button(event.repeat)
             }
-            Key::Char('c') if modifiers == key.with_command().modifiers => self.copy_text(),
-            Key::Char('a') if modifiers == key.with_command().modifiers => self.select_all_text(),
+            Key::Char('c') if modifiers == key.with_command().modifiers => {
+                self.copy_text() || self.shortcut_pressed(event)
+            }
+            Key::Char('a') if modifiers == key.with_command().modifiers => {
+                self.select_all_text() || self.shortcut_pressed(event)
+            }
             Key::Menu => self.open_context_menu(&path, None),
             Key::F(10) if modifiers == Key::F(10).with_shift().modifiers => {
                 self.open_context_menu(&path, None)
             }
-            _ => self.area_key(event),
+            _ => self.shortcut_pressed(event) || self.area_key(event),
         }
+    }
+    /// Uses a key that no element wanted.
+    fn shortcut_pressed(&mut self, event: KeyEvent) -> bool {
+        // A held key does it once, and nothing else gets it.
+        let first = KeyEvent {
+            repeat: false,
+            ..event
+        };
+        let is = |key: char| self.has_shortcuts && first == Key::Char(key).with_command();
+        if is('w') || is('q') {
+            if !event.repeat {
+                match is('w') {
+                    true => self.handle().request_close(),
+                    false => app::request(app::Request::AskToQuit),
+                }
+            }
+            return true;
+        }
+        let item = menu::find(|item| {
+            let is_same = |key: KeyEvent| key.is_same(first);
+            item.is_enabled && item.shortcut().is_some_and(is_same)
+        });
+        // An element that handles the command already had the key.
+        item.is_some_and(|item| event.repeat || self.run_item(&item))
     }
     /// Whether Enter clicks a pressable element too. It does not change what a form contains, so
     /// that it can press the default button from there.

@@ -155,7 +155,7 @@ fn random_steps_agree_with_copies_of_the_text() {
         let mut view = Field::new("");
         view.text = value.clone();
         let mut t = TestUi::of(&Entity::new(view), [400., 300.]);
-        t.window().set_clipboard(OwnClipboard::default());
+        crate::embed::set_clipboard(OwnClipboard::default());
         t.key(Key::Tab);
         let (mut undos, mut redos) = (Vec::<State>::new(), Vec::<State>::new());
         let mut last: Option<(EditKind, State)> = None;
@@ -286,7 +286,7 @@ fn cut_deletes_only_what_the_clipboard_took() {
     }
     let mut t = field(Field::new("important"));
     for is_accepted in [false, true] {
-        t.window().set_clipboard(Full(is_accepted));
+        crate::embed::set_clipboard(Full(is_accepted));
         t.key(Key::Char('a').with_command());
         t.key(Key::Char('x').with_command());
         assert_eq!(text(&t), if is_accepted { "" } else { "important" });

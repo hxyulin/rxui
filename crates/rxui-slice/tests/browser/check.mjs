@@ -401,6 +401,36 @@ const cases = [
     await t.run(() => document.exitFullscreen());
     await t.hears("Fullscreen(false)");
   }, { view: "native" }],
+  ["listeners use the clipboard", async (t) => {
+    await t.click(LIST);
+    await t.press("c");
+    await t.hears("copy true");
+    await t.pause(100);
+    equal("copied text", await t.run(() => navigator.clipboard.readText()), "mine");
+    await t.run(() => navigator.clipboard.writeText("from outside"));
+    await t.press("v");
+    await t.hears('paste Some("from outside")');
+  }, { view: "native" }],
+  ["settings of the system are values", async (t) => {
+    await t.click(LIST);
+    await t.press("s");
+    await t.hears("scheme Some(Light)");
+    await t.page.emulateMedia({ colorScheme: "dark" });
+    await t.hears("scheme Some(Dark)");
+    await t.page.emulateMedia({ reducedMotion: "reduce" });
+    await t.hears("less motion true");
+  }, { view: "native" }],
+  ["a view can ask before the page goes", async (t) => {
+    const asked = [];
+    t.page.on("dialog", (dialog) => { asked.push(dialog.type()); dialog.dismiss(); });
+    await t.click(LIST);
+    await t.press("d");
+    // The user wants to stay, so the page is still there.
+    await t.page.close({ runBeforeUnload: true });
+    await t.hears("close true");
+    await t.pause(100);
+    equal("questions", asked, ["beforeunload"]);
+  }, { view: "native" }],
   ["a lost device comes back", async (t) => {
     await t.drawsAfter("the loss", () => t.run(() => seen.devices[0].destroy()));
     await t.pause(300);

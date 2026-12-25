@@ -16,7 +16,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     fmt,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{Arc, Mutex},
 };
 
@@ -428,6 +428,57 @@ impl Follower {
             _ => None,
         }
     }
+}
+
+/// Runs when a picture waits.
+pub(super) type Wake = Box<dyn Fn() + Send + Sync>;
+/// Makes a stream that suits the backend of the host.
+pub(super) type Maker = Box<dyn Fn(VideoId, Wake) -> (VideoStream, VideoWriter)>;
+
+/// The streams of this thread.
+struct Studio {
+    /// From the host, with what makes a [`Wake`].
+    maker: Option<(Maker, Box<dyn Fn() -> Wake>)>,
+    count: u32,
+    /// Streams that no [`Renderer`](super::Renderer) knows yet.
+    new: Vec<Weak<VideoStream>>,
+}
+thread_local! {
+    static STUDIO: RefCell<Studio> = const {
+        RefCell::new(Studio { maker: None, count: 0, new: Vec::new() })
+    };
+}
+/// Lets [`video`] make streams for a host, until the next call.
+pub(super) fn set_maker(maker: Maker, wake: impl Fn() -> Wake + 'static) {
+    STUDIO.with_borrow_mut(|studio| studio.maker = Some((maker, Box::new(wake))));
+}
+pub(super) fn forget_maker() {
+    let old = STUDIO.with_borrow_mut(|studio| studio.maker.take());
+    drop(old);
+}
+/// Moves the streams that are new.
+pub(super) fn take_new(all: &mut Vec<Weak<VideoStream>>) {
+    all.retain(|video| video.strong_count() > 0);
+    STUDIO.with_borrow_mut(|studio| all.append(&mut studio.new));
+}
+/// Makes a video for [`Ui::video`](crate::Ui::video), which shows it as an element, or for
+/// [`WindowOptions::video`](crate::WindowOptions::video). It is gone when nobody keeps the stream.
+///
+/// This works at any time on the UI thread, once [`App::run`](super::App::run) or
+/// [`App::host`](super::App::host) has started. In a test without a host, the stream shows nothing.
+pub fn video() -> (Rc<VideoStream>, VideoWriter) {
+    STUDIO.with_borrow_mut(|studio| {
+        studio.count += 1;
+        let id = VideoId(studio.count);
+        let (stream, writer) = match &studio.maker {
+            Some((maker, wake)) => maker(id, wake()),
+            None => VideoStream::new(id, || ()),
+        };
+        let stream = Rc::new(stream);
+        studio.new.retain(|video| video.strong_count() > 0);
+        studio.new.push(Rc::downgrade(&stream));
+        (stream, writer)
+    })
 }
 
 #[cfg(test)]

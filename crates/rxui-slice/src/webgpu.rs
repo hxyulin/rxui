@@ -10,11 +10,14 @@ use crate::{
 };
 use rustc_hash::FxHashMap;
 use std::{
+    fmt,
     ops::Range,
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
+    task::{Context, Poll, Waker},
 };
 
 /// Frames that the GPU can have at the same time.
@@ -271,6 +274,47 @@ pub struct WebGpu {
     videos: FxHashMap<VideoId, Video>,
     /// Frames that have not ended and read the memory of somebody else.
     lent: Arc<AtomicU32>,
+    /// Set if the device belongs to a program with callbacks of its own.
+    scopes: Option<Scopes>,
+}
+
+/// Collects the errors of our own calls, for a device whose callbacks belong to a program.
+#[derive(Default)]
+struct Scopes {
+    /// Browsers answer later. Elsewhere this is empty between two calls.
+    answers: Vec<Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>>,
+}
+impl fmt::Debug for Scopes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Scopes")
+    }
+}
+impl Scopes {
+    fn begin(device: &wgpu::Device) -> [wgpu::ErrorScopeGuard; 3] {
+        [
+            wgpu::ErrorFilter::Validation,
+            wgpu::ErrorFilter::OutOfMemory,
+            wgpu::ErrorFilter::Internal,
+        ]
+        .map(|filter| device.push_error_scope(filter))
+    }
+    fn end(&mut self, scopes: [wgpu::ErrorScopeGuard; 3], reports: &Reports) {
+        // The last one has to end first.
+        for scope in scopes.into_iter().rev() {
+            self.answers.push(Box::pin(scope.pop()));
+        }
+        let mut context = Context::from_waker(Waker::noop());
+        self.answers
+            .retain_mut(|answer| match answer.as_mut().poll(&mut context) {
+                Poll::Pending => true,
+                Poll::Ready(error) => {
+                    if let Some(error) = error {
+                        report(reports, WebGpuError::Gpu(error.to_string()));
+                    }
+                    false
+                }
+            });
+    }
 }
 
 impl WebGpu {
@@ -292,6 +336,35 @@ impl WebGpu {
                 crate::value::wake();
             });
         }
+        Self::create(device, queue, reports)
+    }
+    /// Uses the device of a program, and leaves its callbacks alone. A lost device is not noticed.
+    pub(crate) fn for_guest(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut scopes = Scopes::default();
+        let open = Scopes::begin(device);
+        let mut backend = Self::create(device, queue, Arc::default());
+        scopes.end(open, &backend.reports);
+        backend.scopes = Some(scopes);
+        backend
+    }
+    /// Calls wgpu so that the errors come to us and not to the program with the device.
+    fn guarded<R>(
+        &mut self,
+        call: impl FnOnce(&mut Self) -> Result<R, WebGpuError>,
+    ) -> Result<R, WebGpuError> {
+        if self.scopes.is_none() {
+            return call(self);
+        }
+        let open = Scopes::begin(&self.device);
+        let result = call(self);
+        if let Some(scopes) = &mut self.scopes {
+            scopes.end(open, &self.reports);
+        }
+        let value = result?;
+        self.check()?;
+        Ok(value)
+    }
+    fn create(device: &wgpu::Device, queue: &wgpu::Queue, reports: Arc<Reports>) -> Self {
         let has_table_textures = device.limits().max_storage_buffers_per_shader_stage < 2;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("webgpu.wgsl"),
@@ -384,6 +457,7 @@ impl WebGpu {
             blank: create_texture(device, wgpu::TextureFormat::R8Unorm, [1, 1]),
             videos: FxHashMap::default(),
             lent: Arc::default(),
+            scopes: None,
             device: device.clone(),
             queue: queue.clone(),
         }
@@ -873,41 +947,8 @@ impl WebGpu {
     }
 }
 
-impl Backend for WebGpu {
-    type Scene = WebGpuScene;
-    type Target<'a> = &'a wgpu::TextureView;
-    type Error = WebGpuError;
-
-    fn ready(&mut self, scene: &mut WebGpuScene) -> bool {
-        if scene.running.load(Ordering::Relaxed) >= FRAMES
-            && let Err(error) = self.device.poll(wgpu::PollType::Poll)
-        {
-            report(&self.reports, WebGpuError::Gpu(error.to_string()));
-        }
-        // An error is reported by the next `draw`. Frames of a lost device may never end.
-        scene.running.load(Ordering::Relaxed) < FRAMES
-            || self.reports.error.lock().expect("lock poisoned").is_some()
-    }
-    fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), WebGpuError> {
-        let result = self.write_glyphs(size, glyphs);
-        if result.is_err() {
-            self.glyph_size = 0;
-            self.glyphs = [None, None];
-            self.glyph_group = None;
-        }
-        result
-    }
-    fn draw(
-        &mut self,
-        scene: &mut WebGpuScene,
-        frame: &Frame<'_>,
-        target: &wgpu::TextureView,
-    ) -> Result<Counts, WebGpuError> {
-        let result = self.try_draw(scene, frame, target);
-        scene.valid = result.is_ok();
-        result
-    }
-    fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), WebGpuError> {
+impl WebGpu {
+    fn write_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), WebGpuError> {
         self.check()?;
         let [width, height] = picture.size;
         if !picture_is_valid(picture, self.device.limits().max_texture_dimension_2d) {
@@ -940,6 +981,44 @@ impl Backend for WebGpu {
         let half = [0, 0, width / 2, height / 2];
         write_texture(&self.queue, chroma, half, picture.chroma);
         Ok(())
+    }
+}
+impl Backend for WebGpu {
+    type Scene = WebGpuScene;
+    type Target<'a> = &'a wgpu::TextureView;
+    type Error = WebGpuError;
+
+    fn ready(&mut self, scene: &mut WebGpuScene) -> bool {
+        if scene.running.load(Ordering::Relaxed) >= FRAMES
+            && let Err(error) = self.device.poll(wgpu::PollType::Poll)
+        {
+            report(&self.reports, WebGpuError::Gpu(error.to_string()));
+        }
+        // An error is reported by the next `draw`. Frames of a lost device may never end.
+        scene.running.load(Ordering::Relaxed) < FRAMES
+            || self.reports.error.lock().expect("lock poisoned").is_some()
+    }
+    fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), WebGpuError> {
+        let result = self.guarded(|this| this.write_glyphs(size, glyphs));
+        if result.is_err() {
+            self.glyph_size = 0;
+            self.glyphs = [None, None];
+            self.glyph_group = None;
+        }
+        result
+    }
+    fn draw(
+        &mut self,
+        scene: &mut WebGpuScene,
+        frame: &Frame<'_>,
+        target: &wgpu::TextureView,
+    ) -> Result<Counts, WebGpuError> {
+        let result = self.guarded(|this| this.try_draw(scene, frame, target));
+        scene.valid = result.is_ok();
+        result
+    }
+    fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), WebGpuError> {
+        self.guarded(|this| this.write_video(video, picture))
     }
     fn remove_video(&mut self, video: VideoId) {
         self.videos.remove(&video);

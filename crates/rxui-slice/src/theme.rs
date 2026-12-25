@@ -12,10 +12,12 @@ use crate::{
     style::{Shadow, Size},
 };
 pub use generate::ThemeSeed;
-#[cfg_attr(not(test), expect(unused_imports, reason = "the host will call it"))]
+#[cfg(test)]
 pub(crate) use look::set_system;
-pub use look::{ColorScheme, Density, ThemeMode, Themes};
-pub(crate) use look::{look, notify, set_density, set_theme_mode, set_themes, sizes, version};
+pub use look::{Density, ThemeMode, Themes};
+pub(crate) use look::{
+    follow_system, look, notify, set_density, set_theme_mode, set_themes, sizes, version,
+};
 use std::{
     fmt,
     sync::{Arc, OnceLock},

@@ -1,6 +1,7 @@
 //! Text input in one line or in several. The text belongs to the application; the caret, the
 //! selection and the composition of an input method belong to the element.
 use crate::{
+    clipboard,
     entity::run_deferred,
     focus::{Key, KeyEvent},
     follow::{self, Follower, Track},
@@ -33,7 +34,7 @@ pub trait Clipboard {
     /// Copies a text. Returns whether the clipboard accepted it. Cut deletes the text only then.
     fn write(&mut self, text: &str) -> bool;
 }
-/// A clipboard inside the application, until the window gets another one.
+/// A clipboard inside the process, until something sets another one.
 #[derive(Default)]
 pub(crate) struct OwnClipboard(String);
 impl Clipboard for OwnClipboard {
@@ -689,10 +690,6 @@ impl Window {
             .flatten()
             .min()
     }
-    /// Replaces the clipboard, which is otherwise only for this window.
-    pub fn set_clipboard(&mut self, clipboard: impl Clipboard + 'static) {
-        self.clipboard = Box::new(clipboard);
-    }
     /// Left, top, width and height of the caret in the window, as of the last frame. Input
     /// methods need it. None if no input has the focus.
     pub fn caret_rect(&self) -> Option<[f32; 4]> {
@@ -1064,14 +1061,14 @@ impl Window {
             'c' if selection.is_empty() && !self.tree.selected.is_empty() => return false,
             'c' | 'x' => {
                 if !selection.is_empty() {
-                    let has_copy = self.clipboard.write(&text[selection.clone()]);
+                    let has_copy = clipboard::write(&text[selection.clone()]);
                     if key == 'x' && has_copy {
                         self.edit(e, selection, "", EditKind::Separate);
                     }
                 }
             }
             'v' => {
-                let new = self.clipboard.read();
+                let new = clipboard::read();
                 if let (Some(new), Some(input)) = (new, self.tree.input(e)) {
                     let new = input.clean(&new);
                     self.edit(e, selection, &new, EditKind::Separate);

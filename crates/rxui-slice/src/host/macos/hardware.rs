@@ -17,7 +17,7 @@ use objc2_io_surface::IOSurfaceRef;
 /// pictures if the pixel format is asked for.
 ///
 /// The colors are those in the attachments. Where they are missing, RXUI adds BT.709 with the
-/// curve of sRGB. [`Graphics::Metal`](crate::host::Graphics::Metal) shows only BT.709 in limited
+/// curve of sRGB. The GPU shows only BT.709 in limited
 /// range.
 ///
 /// RXUI keeps the buffer as long as a [`VideoBuffer`](crate::host::VideoBuffer) of it exists, so a

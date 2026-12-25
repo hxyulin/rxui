@@ -28,21 +28,22 @@ mod usage;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use backend::{has, value};
-    use rxui_slice::host::{Host, Report, TestInput, WindowOptions, now};
+    use rxui_slice::{
+        WindowOptions,
+        host::{Report, TestInput, now},
+    };
 
     meter::start();
     let seconds = value("--seconds").map(|s| s.parse()).transpose()?;
-    let mut host = Host::new(usage::engine(), backend::graphics()?)?;
-    let options = |title: &str, size| WindowOptions {
-        title: title.into(),
-        size,
-        background: Some([0.09, 0.1, 0.13, 1.]),
-        is_fullscreen: has("--fullscreen"),
-        ..WindowOptions::default()
+    let mut host = backend::app("org.example.controls")?.host()?;
+    let options = |title: &str, size| {
+        WindowOptions::new(title)
+            .size(size)
+            .background([0.09, 0.1, 0.13, 1.])
+            .fullscreen(has("--fullscreen"))
     };
     if has("--list") {
         let list = Entity::new(controls::Filtered::new(10_000));
-        host.open(options("List", [1100., 520.]), &list);
         let tester = host.tester();
         let run = seconds.map(|seconds| {
             tester.send(0, TestInput::Move([200., 200.]));
@@ -52,17 +53,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             })
         });
-        host.run()?;
+        host.run(move |cx| {
+            cx.open_window(options("List", [1100., 520.]), &list);
+        })?;
         return Ok(run.map_or(Ok(()), |run| run.finish(value("--samples")))?);
     }
-    host.open(
-        options("Controls", [680., 460.]),
-        &Entity::new(page::Controls::new()),
-    );
     let dashboard = dashboard::Dashboard::new(40);
     let number = dashboard.cards[0].number.clone();
     let line = dashboard.line.clone();
-    host.open(options("Dashboard", [1280., 800.]), &Entity::new(dashboard));
     let run = seconds.map(|seconds| {
         let mut chart = 0;
         meter::Run::new(&mut host, seconds, move |report| {
@@ -79,6 +77,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
     });
-    host.run()?;
+    host.run(move |cx| {
+        let controls = Entity::new(page::Controls::new());
+        cx.open_window(options("Controls", [680., 460.]), &controls);
+        cx.open_window(options("Dashboard", [1280., 800.]), &Entity::new(dashboard));
+    })?;
     Ok(run.map_or(Ok(()), |run| run.finish(value("--samples")))?)
 }

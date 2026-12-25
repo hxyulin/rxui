@@ -2,13 +2,14 @@
 use crate::{
     entity::Entity,
     movable::Store,
+    native::{Place, Shared},
     record::Fill,
     view::{View, build},
     window::Window,
 };
 use std::{fmt, rc::Rc};
 
-/// Names a window of a [`Windows`].
+/// Names a window of a [`Windows`]. It never means another window, also after this one closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WindowId(u64);
 
@@ -56,14 +57,18 @@ impl Windows {
     ) -> WindowId {
         self.open_content(build(view), size, scale_factor)
     }
-    pub(crate) fn open_content(
+    fn open_content(&mut self, content: Fill, size: [f32; 2], scale_factor: f32) -> WindowId {
+        self.open_with(Window::parts(), content, size, scale_factor)
+    }
+    pub(crate) fn open_with(
         &mut self,
+        parts: (u16, Rc<Shared>, Rc<Place>),
         content: Fill,
         size: [f32; 2],
         scale_factor: f32,
     ) -> WindowId {
         self.take_back();
-        let window = Window::with_store(content, size, scale_factor, &mut self.store);
+        let window = Window::with_store(parts, content, size, scale_factor, &mut self.store);
         let id = window.identity;
         self.lent = Some(self.all.len());
         self.all.push(window);

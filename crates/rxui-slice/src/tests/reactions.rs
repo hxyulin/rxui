@@ -50,7 +50,7 @@ fn a_lost_link_resets_the_state_in_the_next_frame() {
     let (mut t, link) = machine();
     let wakes = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let count = wakes.clone();
-    crate::set_waker(move || {
+    crate::embed::set_waker(move || {
         count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
     assert!(!t.window.needs_frame());

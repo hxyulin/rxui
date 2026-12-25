@@ -97,12 +97,13 @@ impl<V: 'static> Entity<V> {
     /// ```
     pub fn build(f: impl FnOnce(&mut Setup<V>) -> V) -> Self {
         Self(Rc::new_cyclic(|entity| {
+            let follow = Follow::new();
             let mut setup = Setup {
+                id: follow.id,
                 entity: WeakEntity(entity.clone()),
                 attached: Vec::new(),
             };
             let value = f(&mut setup);
-            let follow = Follow::new();
             Inner {
                 place: KeyId::of_id(follow.id),
                 follow,
@@ -190,7 +191,7 @@ impl<V: 'static> Entity<V> {
         }
         f(&value.expect("the entity is not updated further up the call stack"))
     }
-    fn attach(&self, new: impl Attached + 'static) {
+    pub(crate) fn attach(&self, new: impl Attached + 'static) {
         let mut attached = self.0.attached.borrow_mut();
         let mut ended = Vec::new();
         // What ended stays until the list has doubled.
@@ -240,6 +241,8 @@ impl<V> WeakEntity<V> {
 
 /// What a view can use before it exists, see [`Entity::build`].
 pub struct Setup<V> {
+    /// Of the entity.
+    id: u32,
     entity: WeakEntity<V>,
     attached: Vec<Box<dyn Attached>>,
 }
@@ -252,6 +255,12 @@ impl<V: 'static> Setup<V> {
     /// A handle to the view. It gives nothing until [`Entity::build`] returns.
     pub fn entity(&self) -> &WeakEntity<V> {
         &self.entity
+    }
+    pub(crate) fn id(&self) -> u32 {
+        self.id
+    }
+    pub(crate) fn attach(&mut self, new: impl Attached + 'static) {
+        self.attached.push(Box::new(new));
     }
     /// See [`Cx::sender`].
     pub fn sender<M: Send + 'static>(

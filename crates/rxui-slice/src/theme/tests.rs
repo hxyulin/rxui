@@ -1,4 +1,5 @@
 use super::*;
+use crate::ColorScheme;
 
 /// Contrast of a text color on what is behind it, with the surface below that.
 fn on(theme: &Theme, text: Paint, fill: Paint, under: Paint) -> f32 {

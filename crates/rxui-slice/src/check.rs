@@ -81,6 +81,10 @@ impl Checks {
             && (self.loose != follow::loose_changes()
                 || !matches!(self.listened.get(), Listened::None))
     }
+    /// Takes everything as it is now, because a mistake was reported already.
+    pub fn skip(&mut self) {
+        self.at = touched();
+    }
     pub fn take_expected(&mut self) -> bool {
         std::mem::take(&mut self.expects_change)
     }
@@ -160,7 +164,8 @@ impl Window {
             self.checks.listened.take();
             self.checks.loose = follow::loose_changes();
         }
-        if !self.checks.on || self.checks.at == now || follow::is_queued(self.id) {
+        let waits = follow::is_queued(self.id) || !self.tree.resized.is_empty();
+        if !self.checks.on || self.checks.at == now || waits {
             return;
         }
         self.checks.at = now;

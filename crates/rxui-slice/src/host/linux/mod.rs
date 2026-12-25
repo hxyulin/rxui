@@ -18,21 +18,23 @@ mod gpu_import;
 mod pacing;
 mod planes;
 mod pointer;
+mod settings;
 mod shm;
 mod stage;
 mod x11;
 
 use super::{
-    Accessibility, Canvas, ContentId, Create, Graphics, GraphicsError, HostError, Input, Message,
-    Report, Shell, WindowOptions,
+    Accessibility, AppError, Canvas, ContentId, GraphicsError, Input, Message, Report, Shell,
     capture::{Lock, Native},
     drag::is_drop,
-    guarded, sleep,
+    guarded,
+    life::{self, Screens},
+    sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
-    video::{VideoStream, VideoWriter},
+    video::{Maker, VideoStream},
 };
-use crate::{PointerLock, Window as Content, scene::VideoId};
+use crate::{PointerLock, Rendering, Window as Content, app::Opening, clipboard as board};
 use clipboard::{Seats, SystemClipboard};
 use desktop::{Desktop, X11Window};
 use display::Display;
@@ -43,13 +45,14 @@ use pacing::{Pace, Start};
 use pointer::{News, WaylandWindow};
 pub(super) use shm::Surface;
 use stage::{Change, Stage};
-use std::{rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 use winit::{
     application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalSize},
+    dpi::PhysicalSize,
     event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Fullscreen, Window, WindowId},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopBuilder},
+    platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11},
+    window::{Icon, Window, WindowId},
 };
 
 /// Seconds until the next try if the GPU or the compositor has no room for a frame.
@@ -110,6 +113,9 @@ impl Native for System {
     fn set_fullscreen(&mut self, is_fullscreen: bool) {
         self.any().set_fullscreen(is_fullscreen);
     }
+    fn drag(&mut self) -> Result<(), String> {
+        self.any().drag()
+    }
 }
 
 struct Shown {
@@ -163,6 +169,9 @@ impl Shown {
     /// Does what the application asked for. Returns whether it asked for anything.
     fn fulfill(&mut self, window: &mut Content) -> bool {
         self.input.show_cursor(window, &self.native);
+        if let Some(title) = window.take_title() {
+            self.native.set_title(&title);
+        }
         self.input.fulfill(window, &mut self.system, now())
     }
     /// Looks whether the window became fullscreen, or no longer is.
@@ -187,11 +196,12 @@ enum Drawn {
     NoRoom,
 }
 
+/// Ends what the system could still call, which is nothing here.
+pub(super) fn forget() {}
+
 pub(super) struct State {
     pub shell: Shell,
     windows: Vec<Shown>,
-    /// On Wayland.
-    seats: Option<Rc<Seats>>,
     /// On Wayland.
     display: Option<Arc<Display>>,
     /// On Wayland.
@@ -200,22 +210,26 @@ pub(super) struct State {
     x11: Option<x11::Connection>,
     /// On X11.
     desktop: Option<Rc<Desktop>>,
-    /// Whether a window can get a video in a surface of its own.
-    has_layers: bool,
+    /// Whether a window can get a video in a surface of its own. [`super::video()`] sets it.
+    has_layers: Rc<Cell<bool>>,
+    /// The surfaces of the windows are made for that.
+    knows_layers: bool,
     /// winit got a motion, but our connection did not yet.
     waits_for_motion: bool,
     /// When a waiting change can be drawn, if nothing wakes the thread before.
     next_start: Option<f64>,
 }
 impl State {
-    pub fn new(shell: Shell, event_loop: &EventLoop<Message>) -> Result<Self, HostError> {
+    /// Changes what winit does by default.
+    pub fn prepare(_: &mut EventLoopBuilder<Message>) {}
+    pub fn new(shell: Shell, event_loop: &EventLoop<Message>) -> Result<Self, AppError> {
         let owner = event_loop.owned_display_handle();
         let display = Display::new(owner.clone()).transpose().map_err(|error| {
             log::error!("cannot use the Wayland connection: {error}");
-            HostError::Unsupported
+            AppError::Unsupported
         })?;
-        let x11 = if display.is_none() && shell.renderer.graphics() == Graphics::Cpu {
-            Some(x11::Connection::new(owner).map_err(|_| HostError::Unsupported)?)
+        let x11 = if display.is_none() && shell.renderer.rendering() == Rendering::Cpu {
+            Some(x11::Connection::new(owner).map_err(|_| AppError::Unsupported)?)
         } else {
             None
         };
@@ -225,6 +239,9 @@ impl State {
                 .inspect_err(|error| log::warn!("no connection to the window manager: {error}"))
                 .ok(),
         };
+        let seats = display.as_ref().and_then(Seats::new);
+        crate::settings::on_first_use(settings::follow);
+        board::set_clipboard(SystemClipboard::new(seats.as_ref()));
         Ok(Self {
             router: display
                 .is_some()
@@ -233,34 +250,53 @@ impl State {
             desktop: desktop.map(Rc::new),
             shell,
             windows: Vec::new(),
-            seats: display.as_ref().and_then(Seats::new),
             display,
             x11,
-            has_layers: false,
+            has_layers: Rc::default(),
+            knows_layers: false,
             waits_for_motion: false,
             next_start: None,
         })
     }
-    /// Makes a video, which has a surface of its own if the CPU draws and the compositor can do it.
-    pub fn video(
-        &mut self,
-        id: VideoId,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> (VideoStream, VideoWriter) {
+    /// Makes videos, which have a surface of their own if the CPU draws and the compositor can do
+    /// it.
+    pub fn video_maker(&mut self) -> Maker {
         #[cfg(feature = "wgpu")]
         if let Some(gpu) = self.shell.renderer.gpu() {
-            return VideoStream::for_content(id, Importer::Gpu(gpu.importer().clone()), wake);
+            // It also knows a later device.
+            let importer = gpu.importer().clone();
+            return Box::new(move |id, wake| {
+                VideoStream::for_content(id, Importer::Gpu(importer.clone()), wake)
+            });
         }
         let Some(display) = (self.display.clone()).filter(|display| display.layers.is_some())
         else {
-            return VideoStream::new(id, wake);
+            return Box::new(VideoStream::new);
         };
-        self.has_layers = true;
-        // This can wait, so it is not left to the thread of the video.
-        display.pictures();
-        let importer = Importer::Wayland(display.clone());
-        let create = Box::new(move |size| Surface::picture(&display, size));
-        VideoStream::for_layers(id, create, importer, wake)
+        let has_layers = self.has_layers.clone();
+        Box::new(move |id, wake| {
+            has_layers.set(true);
+            // This can wait, so it is not left to the thread of the video.
+            display.pictures();
+            let importer = Importer::Wayland(display.clone());
+            let display = display.clone();
+            let create = Box::new(move |size| Surface::picture(&display, size));
+            VideoStream::for_layers(id, create, importer, wake)
+        })
+    }
+    /// The first video for a layer came while windows are open. Their surfaces cannot be
+    /// transparent, so they need new ones.
+    fn check_layers(&mut self) {
+        if self.knows_layers == self.has_layers.get() {
+            return;
+        }
+        self.knows_layers = true;
+        for shown in &mut self.windows {
+            if let Output::Wayland { surfaces, .. } = &mut shown.output {
+                *surfaces = Surfaces::default();
+                shown.canvas.start_again();
+            }
+        }
     }
     pub fn take_presented(&mut self) {
         let Some(display) = &self.display else { return };
@@ -277,21 +313,29 @@ impl State {
             self.shell.report(Report::Presented { frame, time });
         }
     }
-    fn open(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        options: WindowOptions,
-        create: Create,
-    ) -> Result<(), HostError> {
+    fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
+        self.check_layers();
+        let options = opening.options.clone();
         let is_transparent = options.video.as_ref().is_some_and(|v| v.is_for_layers());
-        let attributes = Window::default_attributes()
-            .with_title(options.title)
-            .with_inner_size(LogicalSize::new(options.size[0], options.size[1]))
-            .with_fullscreen((options.is_fullscreen).then_some(Fullscreen::Borderless(None)))
-            // Otherwise the compositor leaves out what is below.
-            .with_transparent(is_transparent)
-            .with_visible(false);
-        let native = (event_loop.create_window(attributes)).map_err(HostError::Window)?;
+        // Otherwise the compositor leaves out what is below.
+        let mut attributes =
+            life::attributes(&self.shell, event_loop, &opening).with_transparent(is_transparent);
+        // Both systems have the same field for it.
+        if !self.shell.id.is_empty() {
+            let id = self.shell.id.as_str();
+            attributes = match self.display {
+                Some(_) => WindowAttributesExtWayland::with_name(attributes, id, ""),
+                None => WindowAttributesExtX11::with_name(attributes, id, id),
+            };
+        }
+        if let Some(icon) = self.shell.icon.as_ref().filter(|_| self.display.is_none()) {
+            let [width, height] = icon.size;
+            match Icon::from_rgba(icon.pixels.clone(), width, height) {
+                Ok(icon) => attributes = attributes.with_window_icon(Some(icon)),
+                Err(error) => log::warn!("the icon cannot be used: {error}"),
+            }
+        }
+        let native = (event_loop.create_window(attributes)).map_err(AppError::Window)?;
         let access = Accessibility::new(event_loop, &native, self.shell.proxy.clone());
         let native = Arc::new(native);
         if let Some(router) = &mut self.router {
@@ -309,14 +353,11 @@ impl State {
         let (size, scale) = (native.inner_size(), native.scale_factor());
         let logical = size.to_logical::<f32>(scale);
         let contents = &mut self.shell.contents;
-        let content = create(
-            &mut contents.0,
-            [logical.width, logical.height],
-            scale as f32,
-        );
+        let logical = [logical.width, logical.height];
+        let content = opening.open(&mut contents.0, logical, scale as f32);
         let window = contents.get(content);
-        window.set_colors(options.background, &options.colors);
-        window.set_clipboard(SystemClipboard::new(self.seats.as_ref()));
+        window.set_time(time());
+        window.set_shortcuts(self.shell.has_shortcuts);
         let monitor = (native.current_monitor()).or_else(|| event_loop.primary_monitor());
         let rate = monitor.and_then(|monitor| monitor.refresh_rate_millihertz());
         let interval = 1e3 / f64::from(rate.filter(|rate| *rate > 0).unwrap_or(60_000));
@@ -350,7 +391,7 @@ impl State {
             .set_visible(true);
         Ok(())
     }
-    fn output(&mut self, native: &Arc<Window>) -> Result<Output, HostError> {
+    fn output(&mut self, native: &Arc<Window>) -> Result<Output, AppError> {
         let surface = (self.display.as_ref()).and_then(|display| display.surface(native));
         #[cfg(feature = "wgpu")]
         if let Some(gpu) = self.shell.renderer.gpu() {
@@ -366,7 +407,7 @@ impl State {
                 surfaces: Surfaces::default(),
             });
         }
-        let connection = self.x11.as_ref().ok_or(HostError::Unsupported)?;
+        let connection = self.x11.as_ref().ok_or(AppError::Unsupported)?;
         Ok(Output::X11(Box::new(x11::Sheet::new(
             connection,
             native.clone(),
@@ -374,7 +415,7 @@ impl State {
     }
     /// Draws the changes of a window and shows them, with a new picture of a video in its own
     /// surface.
-    fn draw(&mut self, at: usize, frame: u64) -> Result<Result<Drawn, GraphicsError>, HostError> {
+    fn draw(&mut self, at: usize, frame: u64) -> Result<Result<Drawn, GraphicsError>, AppError> {
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         let needs_content = shown.needs_content(window);
@@ -388,10 +429,10 @@ impl State {
                 stage.free_returned();
                 if needs_content {
                     // With an opaque region, this costs the compositor nothing.
-                    let is_opaque = !self.has_layers;
+                    let is_opaque = !self.knows_layers;
                     let create = |size| Surface::bgra(display, size, is_opaque);
                     let Some(image) =
-                        (surfaces.take(size, create)).map_err(|NoSurface| HostError::NoSurface)?
+                        (surfaces.take(size, create)).map_err(|NoSurface| AppError::NoSurface)?
                     else {
                         return Ok(Ok(Drawn::NoRoom));
                     };
@@ -468,7 +509,7 @@ impl State {
         };
         Ok(Ok(drawn))
     }
-    fn recover(&mut self, error: GraphicsError) -> Result<(), HostError> {
+    fn recover(&mut self, error: GraphicsError) -> Result<(), AppError> {
         let canvases = self.windows.iter_mut().map(|shown| &mut shown.canvas);
         let _is_new = self.shell.renderer.recover(error, canvases)?;
         #[cfg(feature = "wgpu")]
@@ -490,7 +531,7 @@ impl State {
         self.start_at(start + RETRY);
     }
     /// Draws a window if it has changes and can have a frame now.
-    fn turn_window(&mut self, at: usize) -> Result<(), HostError> {
+    fn turn_window(&mut self, at: usize) -> Result<(), AppError> {
         let shown = &mut self.windows[at];
         shown.is_retrying = false;
         if !shown.can_draw(self.shell.contents.get(shown.content)) {
@@ -548,8 +589,9 @@ impl State {
         });
         Ok(())
     }
-    fn turn(&mut self) -> Result<(), HostError> {
+    fn turn(&mut self) -> Result<(), AppError> {
         self.next_start = None;
+        self.check_layers();
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
             let shown = &mut self.windows[at];
@@ -653,6 +695,27 @@ impl State {
             (shown.input).let_go_after_panic(window, &mut shown.system);
         }
     }
+    fn fulfill(&mut self) -> bool {
+        let mut any = false;
+        for shown in &mut self.windows {
+            any |= shown.fulfill(self.shell.contents.get(shown.content));
+        }
+        any
+    }
+    fn window(&mut self, id: WindowId) -> Option<usize> {
+        self.windows.iter().position(|w| w.native.id() == id)
+    }
+}
+impl Screens for State {
+    fn shell(&mut self) -> &mut Shell {
+        &mut self.shell
+    }
+    fn open(&mut self, event_loop: &ActiveEventLoop, opening: Opening) -> Result<(), AppError> {
+        self.open(event_loop, opening)
+    }
+    fn place(&self, content: ContentId) -> Option<usize> {
+        self.windows.iter().position(|w| w.content == content)
+    }
     fn close(&mut self, at: usize) {
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
@@ -664,15 +727,17 @@ impl State {
         // The application can send its movables to another window here.
         self.shell.contents.0.close(shown.content);
     }
-    fn fulfill(&mut self) -> bool {
-        let mut any = false;
-        for shown in &mut self.windows {
-            any |= shown.fulfill(self.shell.contents.get(shown.content));
-        }
-        any
+    fn native(&self, at: usize) -> &Window {
+        &self.windows[at].native
     }
-    fn window(&mut self, id: WindowId) -> Option<usize> {
-        self.windows.iter().position(|w| w.native.id() == id)
+    fn position(&self, at: usize) -> Option<[f64; 2]> {
+        match &self.windows[at].system {
+            System::X11(window) => window.position(),
+            System::Wayland(_) => None,
+        }
+    }
+    fn kept(&self, at: usize) -> Arc<Window> {
+        self.windows[at].native.clone()
     }
 }
 impl ApplicationHandler<Message> for State {
@@ -697,9 +762,9 @@ impl ApplicationHandler<Message> for State {
             state.message(event_loop, message)
         });
     }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         guarded(self, Self::let_go, |state| {
-            state.event(event_loop, id, &event);
+            state.event(id, &event);
         });
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -722,10 +787,7 @@ impl ApplicationHandler<Message> for State {
 impl State {
     fn start(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
-        for (options, create) in std::mem::take(&mut self.shell.waiting) {
-            let result = self.open(event_loop, options, create);
-            self.shell.check(event_loop, result);
-        }
+        life::start(self, event_loop);
     }
     fn message(&mut self, event_loop: &ActiveEventLoop, message: Message) {
         match message {
@@ -748,8 +810,10 @@ impl State {
             }
         }
     }
-    fn event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: &WindowEvent) {
+    fn event(&mut self, id: WindowId, event: &WindowEvent) {
         let Some(at) = self.window(id) else { return };
+        self.shell.places.is_changed |=
+            matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
         let shown = &mut self.windows[at];
         let window = self.shell.contents.get(shown.content);
         window.set_time(time());
@@ -759,13 +823,8 @@ impl State {
         }
         let window = self.shell.contents.get(shown.content);
         match event {
-            WindowEvent::CloseRequested => {
-                self.close(at);
-                if self.windows.is_empty() {
-                    event_loop.exit();
-                }
-                return;
-            }
+            // `finish` serves it.
+            WindowEvent::CloseRequested => window.handle().request_close(),
             WindowEvent::Resized(size) => shown.resize(*size, shown.native.scale_factor()),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 shown.resize(shown.native.inner_size(), *scale_factor);
@@ -799,9 +858,10 @@ impl State {
             shown.turn_files(self.shell.contents.get(shown.content));
         }
         self.fulfill();
+        life::serve(self, event_loop);
         let mut result = self.turn();
         // A binding or a mounted view can ask for something too, and the answer can change values.
-        if result.is_ok() && self.fulfill() {
+        if result.is_ok() && (self.fulfill() | life::serve(self, event_loop)) {
             result = self.turn();
         }
         if self.waits_for_motion {
@@ -810,10 +870,12 @@ impl State {
         self.shell.check(event_loop, result);
         // In a hidden window, no frame does it.
         let unseen = self.shell.unseen.turn(now());
-        let start = [self.next_start, unseen].into_iter().flatten();
+        let drag = self.router.as_ref().and_then(Router::wakes_at);
+        let start = [self.next_start, unseen, drag].into_iter().flatten();
         let windows = self.windows.iter().map(|w| (&w.input, w.content));
         let contents = &mut self.shell.contents;
         sleep(event_loop, contents, windows, start.min_by(f64::total_cmp));
+        life::wake_again(&self.shell);
         self.shell.report(Report::Sleep);
     }
 }

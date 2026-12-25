@@ -1,15 +1,8 @@
 //! The themes and the density of the application, which all its windows share.
 use super::Theme;
+use crate::{ColorScheme, Entity, settings};
 use std::cell::{Cell, RefCell};
 
-/// Light or dark.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ColorScheme {
-    /// Dark text on light surfaces.
-    Light,
-    /// Light text on dark surfaces.
-    Dark,
-}
 /// How the application chooses among its [`Themes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ThemeMode {
@@ -127,6 +120,7 @@ pub(crate) fn set_themes(themes: Themes) {
 /// Chooses among the themes, see [`Cx::set_theme_mode`](crate::Cx::set_theme_mode).
 pub(crate) fn set_theme_mode(mode: ThemeMode) {
     change(|c| c.mode = mode);
+    follow_system();
 }
 /// Changes the sizes, see [`Cx::set_density`](crate::Cx::set_density).
 pub(crate) fn set_density(density: Density) {
@@ -134,7 +128,30 @@ pub(crate) fn set_density(density: Density) {
 }
 /// Tells what the system is set to, for [`ThemeMode::System`]. Without a scheme, the theme is the
 /// dark one.
-#[cfg_attr(not(test), expect(dead_code, reason = "the host will call it"))]
 pub(crate) fn set_system(scheme: Option<ColorScheme>, has_high_contrast: bool) {
     change(|c| (c.scheme, c.has_high_contrast) = (scheme, has_high_contrast));
+}
+/// Follows the settings of the system from now on. If the application chose a theme, this never asks
+/// the system. Each new window calls it, because another host can have come.
+pub(crate) fn follow_system() {
+    thread_local!(static IS_DONE: Cell<bool> = const { Cell::new(false) });
+    if STATE.with_borrow(|s| s.choice.mode != ThemeMode::System) {
+        return;
+    }
+    if IS_DONE.replace(true) {
+        return read_system();
+    }
+    let follower = Entity::new(());
+    follower.update(|(), cx| {
+        // Not the derived values. They tell nothing if a setting changes and changes back, and in
+        // between a new window can have read it.
+        cx.on_change(&settings::value(), |(), _, _| read_system());
+    });
+    read_system();
+    // It belongs to the thread.
+    std::mem::forget(follower);
+}
+fn read_system() {
+    let now = settings::value().now();
+    set_system(now.color_scheme, now.high_contrast);
 }

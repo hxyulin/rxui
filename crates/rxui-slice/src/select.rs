@@ -4,6 +4,7 @@
 //! of the tree says what is between them. A press only notes its place, because finding the letter
 //! there needs the text engine, which the next frame has.
 use crate::{
+    clipboard,
     edit::unit_around,
     input::{Named, On},
     lines::bars_of_line,
@@ -393,7 +394,7 @@ impl Window {
         let Some(text) = self.selected_text() else {
             return false;
         };
-        self.clipboard.write(&text);
+        clipboard::write(&text);
         true
     }
     /// Selects everything around the last press. Returns false if that was not on selectable text.

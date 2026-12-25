@@ -151,9 +151,17 @@ pub fn clock(number: i32) -> f64 {
     time[0] as f64 * 1e6 + time[1] as f64 / 1e3
 }
 
-/// An engine with a font of this computer, or the one in `RXUI_SLICE_FONT`. That is a path, a
-/// colon and the name of the family.
+/// An engine with [`font`].
 pub fn engine() -> Engine {
+    let (font, family) = font();
+    let mut engine = Engine::new();
+    engine.load_font_file(font).unwrap();
+    engine.set_family(family);
+    engine
+}
+/// The path of a font of this computer, or the one in `RXUI_SLICE_FONT`, with the name of its family. The
+/// variable has a path, a colon and the name.
+pub fn font() -> (String, String) {
     let chosen = std::env::var("RXUI_SLICE_FONT").ok();
     let known = [
         ("/System/Library/Fonts/SFNS.ttf", "System Font"),
@@ -167,8 +175,5 @@ pub fn engine() -> Engine {
     let (font, family) = fonts
         .find(|(path, _)| std::path::Path::new(path).exists())
         .expect("no known font, set RXUI_SLICE_FONT to `path:family`");
-    let mut engine = Engine::new();
-    engine.load_font_file(font).unwrap();
-    engine.set_family(family);
-    engine
+    (font.to_owned(), family.to_owned())
 }
