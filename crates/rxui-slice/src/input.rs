@@ -1,0 +1,354 @@
+//! Finds the element under the pointer and gives it events.
+use crate::{
+    entity::run_deferred,
+    record::{Call, Listener},
+    scene::Paint,
+    tree::{Kind, NONE, ROOT, Tree, flag},
+    window::Window,
+};
+use std::cell::Cell;
+
+/// A button of a pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PointerButton {
+    /// Usually the left one.
+    Primary,
+    /// Usually the right one.
+    Secondary,
+    /// The wheel.
+    Middle,
+}
+/// The pointer moved, or a button changed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerEvent {
+    /// Logical pixels from the top left of the window.
+    pub position: [f32; 2],
+    /// The button that changed.
+    pub button: Option<PointerButton>,
+}
+/// The wheel or a touchpad moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelEvent {
+    /// Logical pixels from the top left of the window.
+    pub position: [f32; 2],
+    /// How far the content should move. Positive numbers show what is right and below.
+    pub delta: [f32; 2],
+}
+
+/// The event that a listener waits for. Keyboard and focus will be further ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum On {
+    Click,
+    Down,
+    Move,
+    Up,
+    Wheel,
+    Hover,
+}
+#[derive(Debug)]
+enum Data {
+    Pointer(PointerEvent),
+    Wheel(WheelEvent),
+    Hover(bool),
+}
+/// An event and what listeners decided about it.
+#[derive(Debug)]
+pub struct EventState {
+    data: Data,
+    pub(crate) stopped: Cell<bool>,
+    pub(crate) prevented: Cell<bool>,
+    pub(crate) captured: Cell<bool>,
+}
+impl EventState {
+    fn new(data: Data) -> Self {
+        Self {
+            data,
+            stopped: Cell::new(false),
+            prevented: Cell::new(false),
+            captured: Cell::new(false),
+        }
+    }
+    pub(crate) fn pointer(&self) -> &PointerEvent {
+        match &self.data {
+            Data::Pointer(event) => event,
+            other => unreachable!("a pointer listener got {other:?}"),
+        }
+    }
+    pub(crate) fn wheel(&self) -> &WheelEvent {
+        match &self.data {
+            Data::Wheel(event) => event,
+            other => unreachable!("a wheel listener got {other:?}"),
+        }
+    }
+    pub(crate) fn hovered(&self) -> &bool {
+        match &self.data {
+            Data::Hover(inside) => inside,
+            other => unreachable!("a hover listener got {other:?}"),
+        }
+    }
+}
+
+/// An element and its birth number, which shows whether it still is the same one.
+type Named = (u32, u32);
+/// What a pointer did last. It belongs to the window, so a view in two places has it twice.
+#[derive(Default)]
+pub(crate) struct Pointer {
+    position: Option<[f32; 2]>,
+    /// From the element under the pointer to the root.
+    hovered: Vec<Named>,
+    pressed: Vec<Named>,
+    captured: Option<Named>,
+}
+
+impl Tree {
+    /// The topmost element at a position in the window.
+    pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {
+        self.hit_in(ROOT, position)
+    }
+    /// `at` is relative to the content of the parent.
+    fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
+        let head = &self.heads[e as usize];
+        if head.kind == Kind::Group && self.style(e).look.grouped == 0 {
+            return self.hit_children(e, at);
+        }
+        let g = &self.geometry[e as usize];
+        let style = self.style(e);
+        let move_by = style.look.translate;
+        let own = [0, 1].map(|a| at[a] - g.place[a] - move_by[a]);
+        let inside = (0..2).all(|a| own[a] >= 0. && own[a] < g.size[a]);
+        let cuts = style.look.clip != 0 || head.kind.has_space();
+        let open = head.flags & flag::OVERFLOW != 0 || head.kind == Kind::Group;
+        if !inside && (cuts || !open) {
+            return None;
+        }
+        let content = match head.kind {
+            kind if kind.scrolls() => {
+                let scroll = self.extra(e).map_or([0.; 2], |x| x.scroll);
+                [own[0] + scroll[0], own[1] + scroll[1]]
+            }
+            Kind::Fit => {
+                let canvas = style.layout.canvas;
+                let scale = (g.size[0] / canvas[0]).min(g.size[1] / canvas[1]);
+                if !(scale > 0. && scale.is_finite()) {
+                    return None;
+                }
+                [0, 1].map(|a| (own[a] - (g.size[a] - canvas[a] * scale) / 2.) / scale)
+            }
+            _ => own,
+        };
+        if let Some(hit) = self.hit_children(e, content) {
+            return Some(hit);
+        }
+        (inside && self.is_solid(e)).then_some(e)
+    }
+    fn hit_children(&self, e: u32, at: [f32; 2]) -> Option<u32> {
+        let mut child = self.links[e as usize].last;
+        while child != NONE {
+            if let Some(hit) = self.hit_in(child, at) {
+                return Some(hit);
+            }
+            child = self.links[child as usize].previous;
+        }
+        None
+    }
+    /// Whether an element itself stops the pointer. A container without a look does not, so
+    /// that a layer above others leaves them usable.
+    fn is_solid(&self, e: u32) -> bool {
+        let head = &self.heads[e as usize];
+        let look = &self.style(e).look;
+        matches!(head.kind, Kind::Label | Kind::Button)
+            || head.kind.scrolls()
+            || look.background != Paint::NONE
+            || look.hover_background != Paint::NONE
+            || self.extra(e).is_some_and(|x| !x.listeners.is_empty())
+            || self.row_of(e).is_some_and(|(list, _, part)| {
+                self.each(list)
+                    .is_some_and(|each| each.listeners.iter().any(|l| l.0 == part))
+            })
+    }
+    /// From an element to the root.
+    fn path(&self, mut e: u32) -> Vec<Named> {
+        let mut path = Vec::new();
+        while e != NONE {
+            path.push((e, self.heads[e as usize].birth));
+            e = self.links[e as usize].parent;
+        }
+        path
+    }
+    fn set_flag(&mut self, (e, birth): Named, flag: u16, on: bool) {
+        if !self.is_live(e, birth) || self.has(e, flag) == on {
+            return;
+        }
+        self.heads[e as usize].flags ^= flag;
+        let look = &self.style(e).look;
+        let shown = match flag {
+            flag::HOVER => look.hover_background,
+            _ => look.pressed_background,
+        };
+        if shown != Paint::NONE {
+            self.mark_paint(e);
+        }
+    }
+    /// Scrolls as far as possible. Returns whether anything moved.
+    fn scroll_by(&mut self, e: u32, delta: [f32; 2]) -> bool {
+        let size = self.geometry[e as usize].size;
+        let is_list = self.heads[e as usize].kind == Kind::List;
+        let extra = self.need_extra(e);
+        let old = extra.scroll;
+        let most = [0, 1].map(|a| (extra.content_size[a] - size[a]).max(0.));
+        extra.scroll = [0, 1].map(|a| (old[a] + delta[a]).min(most[a]).max(0.));
+        if extra.scroll == old {
+            return false;
+        }
+        self.scene.spaces_changed = true;
+        if is_list {
+            self.resized.push(e);
+        }
+        true
+    }
+}
+
+impl Window {
+    /// Calls the listeners of an element.
+    fn call(&self, (e, birth): Named, on: On, capture: bool, event: &EventState) {
+        if !self.tree.is_live(e, birth) {
+            return;
+        }
+        let wanted = |l: &&Listener| l.on == on && l.capture == capture;
+        if let Some(extra) = self.tree.extra(e) {
+            for listener in extra.listeners.iter().filter(wanted) {
+                if let Call::View(f) = &listener.call {
+                    f(event);
+                    run_deferred();
+                }
+            }
+        }
+        if let Some((list, record, part)) = self.tree.row_of(e)
+            && let Some(each) = self.tree.each(list)
+        {
+            for (_, listener) in each.listeners.iter().filter(|l| l.0 == part) {
+                if let Call::Row(n) = listener.call
+                    && wanted(&listener)
+                {
+                    each.rows.call(n, record, event);
+                    run_deferred();
+                }
+            }
+        }
+    }
+    /// Gives an event to the elements of a path, first from the root and then back. Returns the
+    /// element that captured the pointer.
+    fn dispatch(&mut self, path: &[Named], on: On, event: &EventState) {
+        let down = path.iter().rev().map(|e| (e, true));
+        for (&e, capture) in down.chain(path.iter().map(|e| (e, false))) {
+            if event.stopped.get() {
+                return;
+            }
+            self.call(e, on, capture, event);
+            if event.captured.take() {
+                self.pointer.captured = Some(e);
+            }
+        }
+    }
+    fn target(&self) -> Vec<Named> {
+        match self.pointer.captured {
+            Some((e, birth)) if self.tree.is_live(e, birth) => self.tree.path(e),
+            _ => self.pointer.hovered.clone(),
+        }
+    }
+    /// Finds the hovered elements again, and tells them.
+    pub(crate) fn update_hover(&mut self) {
+        let hit = self.pointer.position.and_then(|at| self.tree.hit(at));
+        let new = hit.map_or_else(Vec::new, |e| self.tree.path(e));
+        if new == self.pointer.hovered {
+            return;
+        }
+        let old = std::mem::replace(&mut self.pointer.hovered, new.clone());
+        for (list, other, inside) in [(&old, &new, false), (&new, &old, true)] {
+            for &e in list.iter().filter(|e| !other.contains(e)) {
+                self.tree.set_flag(e, flag::HOVER, inside);
+                let event = EventState::new(Data::Hover(inside));
+                self.call(e, On::Hover, false, &event);
+            }
+        }
+    }
+    /// The pointer moved to a position in logical pixels.
+    pub fn pointer_moved(&mut self, position: [f32; 2]) {
+        self.pointer.position = Some(position);
+        self.update_hover();
+        let event = PointerEvent {
+            position,
+            button: None,
+        };
+        let path = self.target();
+        self.dispatch(&path, On::Move, &EventState::new(Data::Pointer(event)));
+    }
+    /// The pointer left the window.
+    pub fn pointer_left(&mut self) {
+        self.pointer.position = None;
+        self.update_hover();
+    }
+    /// A button was pressed at the last position.
+    pub fn pointer_pressed(&mut self, button: PointerButton) {
+        let Some(position) = self.pointer.position else {
+            return;
+        };
+        let path = self.target();
+        if button == PointerButton::Primary {
+            for &e in &path {
+                self.tree.set_flag(e, flag::PRESSED, true);
+            }
+            self.pointer.pressed.clone_from(&path);
+        }
+        let event = PointerEvent {
+            position,
+            button: Some(button),
+        };
+        self.dispatch(&path, On::Down, &EventState::new(Data::Pointer(event)));
+    }
+    /// A button was released at the last position.
+    pub fn pointer_released(&mut self, button: PointerButton) {
+        let Some(position) = self.pointer.position else {
+            return;
+        };
+        let path = self.target();
+        let event = PointerEvent {
+            position,
+            button: Some(button),
+        };
+        self.dispatch(&path, On::Up, &EventState::new(Data::Pointer(event)));
+        self.pointer.captured = None;
+        if button != PointerButton::Primary {
+            return;
+        }
+        let pressed = std::mem::take(&mut self.pointer.pressed);
+        for &e in &pressed {
+            self.tree.set_flag(e, flag::PRESSED, false);
+        }
+        // A click belongs to the elements that contain both ends of it.
+        let hovered = &self.pointer.hovered;
+        let common = pressed.iter().position(|e| hovered.contains(e));
+        if let Some(at) = common {
+            let event = EventState::new(Data::Pointer(event));
+            self.dispatch(&pressed[at..], On::Click, &event);
+        }
+    }
+    /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
+    /// listener prevents it. Returns whether something scrolled.
+    pub fn wheel(&mut self, delta: [f32; 2]) -> bool {
+        let Some(position) = self.pointer.position else {
+            return false;
+        };
+        let path = self.pointer.hovered.clone();
+        let event = EventState::new(Data::Wheel(WheelEvent { position, delta }));
+        self.dispatch(&path, On::Wheel, &event);
+        if event.prevented.get() {
+            return false;
+        }
+        path.iter().any(|&(e, birth)| {
+            self.tree.is_live(e, birth)
+                && self.tree.heads[e as usize].kind.scrolls()
+                && self.tree.scroll_by(e, delta)
+        })
+    }
+}

@@ -1,0 +1,260 @@
+//! How elements look and how they take part in layout. Equal styles are stored once.
+use crate::{scene::Paint, text::TextStyle};
+use std::{
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hash, Hasher},
+};
+
+/// Where children are across the direction of a row or column, or one child in its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Align {
+    /// At the left or top.
+    #[default]
+    Start,
+    /// In the middle.
+    Center,
+    /// At the right or bottom.
+    End,
+}
+impl Align {
+    /// The part of the free room that is before the child.
+    pub(crate) const fn share(code: u32) -> f32 {
+        match code {
+            1 => 0.5,
+            2 => 1.,
+            _ => 0.,
+        }
+    }
+}
+/// How a row or column uses room that its children leave.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Justify {
+    /// After the last child.
+    #[default]
+    Start,
+    /// Before and after the children.
+    Center,
+    /// Before the first child.
+    End,
+    /// Between the children.
+    SpaceBetween,
+}
+
+/// The size of an element along one axis.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Length {
+    pub kind: u32,
+    pub value: f32,
+}
+impl Length {
+    pub const FIT: u32 = 0;
+    pub const FIXED: u32 = 1;
+    pub const FILL: u32 = 2;
+    pub const SHRINK: u32 = 3;
+    pub const FRACTION: u32 = 4;
+    pub const fn new(kind: u32, value: f32) -> Self {
+        Self { kind, value }
+    }
+    /// The size if the content does not matter. A size that needs a limit is like
+    /// [`Self::FIT`] where there is none.
+    pub fn exact(self, limit: f32) -> Option<f32> {
+        match self.kind {
+            Self::FIXED => Some(self.value),
+            Self::FILL if limit.is_finite() => Some(limit),
+            Self::FRACTION if limit.is_finite() => Some(limit * self.value),
+            _ => None,
+        }
+    }
+}
+
+/// What layout reads. All fields are plain numbers, so that styles compare as bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LayoutStyle {
+    pub size: [Length; 2],
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    /// Left, top, right, bottom.
+    pub padding: [f32; 4],
+    /// Left, top, right, bottom.
+    pub margin: [f32; 4],
+    /// Added to the place in a stack.
+    pub offset: [f32; 2],
+    pub gap: f32,
+    /// [`Align`] of the children across the direction.
+    pub align: u32,
+    pub justify: u32,
+    /// [`Align`] plus one of this element in each axis, or zero.
+    pub align_self: [u32; 2],
+    /// Row height of a virtual list.
+    pub row_height: f32,
+    /// Size of the canvas of `ui.fit`.
+    pub canvas: [f32; 2],
+    pub font_size: f32,
+    pub line_height: f32,
+    pub weight: u32,
+    pub tabular: u32,
+    pub wrap: u32,
+}
+/// What only painting reads.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Look {
+    pub background: Paint,
+    pub color: Paint,
+    pub border_color: Paint,
+    pub hover_background: Paint,
+    pub pressed_background: Paint,
+    pub shadow_color: Paint,
+    pub border: f32,
+    pub radius: f32,
+    /// Standard deviation of the shadow.
+    pub shadow: f32,
+    pub opacity: f32,
+    pub translate: [f32; 2],
+    /// The element has a space of its own, so that opacity and translation change only that.
+    pub grouped: u32,
+    /// Content outside of the element is cut.
+    pub clip: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Style {
+    pub layout: LayoutStyle,
+    pub look: Look,
+}
+impl Style {
+    pub const DEFAULT: Self = Self {
+        layout: LayoutStyle {
+            size: [Length::new(Length::FIT, 0.); 2],
+            min: [0.; 2],
+            max: [f32::INFINITY; 2],
+            padding: [0.; 4],
+            margin: [0.; 4],
+            offset: [0.; 2],
+            gap: 0.,
+            align: 0,
+            justify: 0,
+            align_self: [0; 2],
+            row_height: 0.,
+            canvas: [0.; 2],
+            font_size: 14.,
+            line_height: 20.,
+            weight: 400,
+            tabular: 0,
+            wrap: 0,
+        },
+        look: Look {
+            background: Paint::NONE,
+            color: Paint::rgba(255, 255, 255, 255),
+            border_color: Paint::NONE,
+            hover_background: Paint::NONE,
+            pressed_background: Paint::NONE,
+            shadow_color: Paint::NONE,
+            border: 0.,
+            radius: 0.,
+            shadow: 0.,
+            opacity: 1.,
+            translate: [0.; 2],
+            grouped: 0,
+            clip: 0,
+        },
+    };
+}
+impl LayoutStyle {
+    pub fn text(&self) -> TextStyle {
+        TextStyle {
+            size: self.font_size,
+            line_height: self.line_height,
+            weight: self.weight as u16,
+            tabular: self.tabular != 0,
+        }
+    }
+    pub fn clamp(&self, axis: usize, size: f32) -> f32 {
+        size.min(self.max[axis]).max(self.min[axis]).max(0.)
+    }
+}
+
+/// A style as a key. The bytes decide, so NaN is equal to itself.
+#[derive(Clone, Copy)]
+struct Key(Style);
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        bytemuck::bytes_of(&self.0) == bytemuck::bytes_of(&other.0)
+    }
+}
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write(bytemuck::bytes_of(&self.0));
+    }
+}
+/// Fast and only for trusted keys.
+#[derive(Default)]
+struct WordHasher(u64);
+impl Hasher for WordHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word))
+                .wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ self.0 >> 32
+    }
+}
+
+/// All styles in use, each once.
+#[derive(Default)]
+pub(crate) struct Styles {
+    list: Vec<Style>,
+    uses: Vec<u32>,
+    free: Vec<u32>,
+    index: HashMap<Key, u32, BuildHasherDefault<WordHasher>>,
+}
+impl Styles {
+    /// Returns the index of a style and counts one more use.
+    pub fn add(&mut self, style: &Style) -> u32 {
+        if let Some(&at) = self.index.get(&Key(*style)) {
+            self.uses[at as usize] += 1;
+            return at;
+        }
+        let at = match self.free.pop() {
+            Some(at) => {
+                self.list[at as usize] = *style;
+                self.uses[at as usize] = 1;
+                at
+            }
+            None => {
+                self.list.push(*style);
+                self.uses.push(1);
+                self.list.len() as u32 - 1
+            }
+        };
+        self.index.insert(Key(*style), at);
+        at
+    }
+    pub fn retain(&mut self, at: u32, uses: u32) {
+        self.uses[at as usize] += uses;
+    }
+    pub fn release(&mut self, at: u32) {
+        let uses = &mut self.uses[at as usize];
+        *uses -= 1;
+        if *uses == 0 {
+            self.index.remove(&Key(self.list[at as usize]));
+            self.free.push(at);
+        }
+    }
+    pub fn get(&self, at: u32) -> &Style {
+        &self.list[at as usize]
+    }
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.list.len() - self.free.len()
+    }
+}

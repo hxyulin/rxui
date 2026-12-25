@@ -3,5 +3,36 @@
 //! The core (state, elements, layout) writes a [`scene::Frame`] and asks a [`text::TextEngine`]
 //! for glyphs. A [`scene::Backend`] draws the frame and knows nothing about elements. These two
 //! modules are the only connection between both sides.
+//!
+//! A [`Window`] holds the elements of one window. Its content is a [`View`], which creates its
+//! elements once in [`View::build`]. After that, a [`Value`] updates the properties that follow
+//! it.
+mod check;
+mod each;
+mod entity;
+mod follow;
+mod input;
+mod layout;
+mod list;
+mod paint;
+mod record;
 pub mod scene;
+mod style;
+#[cfg(test)]
+mod tests;
 pub mod text;
+mod tree;
+mod value;
+mod view;
+mod window;
+mod words;
+
+pub use entity::{Cx, Entity, Handler, WeakEntity};
+pub use input::{PointerButton, PointerEvent, WheelEvent};
+pub use list::{DerivedList, ListSource, ListValue, Row, RowId, derive_list};
+pub use record::{IntoText, Prop, Property, Slot};
+pub use style::{Align, Justify};
+pub use value::{Derived, Map, Value, Values, Writer, derive, set_waker};
+pub use view::{Element, RowUi, Surface, Ui, View, kinds};
+pub use window::{FrameCounts, Window};
+pub use words::Out;

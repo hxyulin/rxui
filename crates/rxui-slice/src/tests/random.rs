@@ -1,0 +1,152 @@
+//! Many random changes. After each, the screen has to be that of a new window.
+use super::{
+    Test,
+    layout::Random,
+    lists::{Signal, signal},
+};
+use crate::{ListValue, Ui, Value, View, derive_list, scene::Paint};
+use std::fmt::Write;
+
+struct Everything {
+    signals: ListValue<Signal>,
+    filter: Value<usize>,
+    open: Value<bool>,
+    width: Value<f32>,
+    fade: Value<f32>,
+    title: Value<String>,
+    plain: usize,
+}
+impl View for Everything {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.column().padding(4.).gap(2.).show(|ui| {
+            ui.row().background(Paint::theme(0)).show(|ui| {
+                ui.label(&self.title);
+                ui.button("button");
+            });
+            ui.when(&self.open, |this, ui| {
+                ui.label(&this.title).background(Paint::theme(3));
+                ui.row().shadow(2., Paint::theme(4)).show(|ui| {
+                    ui.label("inside");
+                    ui.label(&this.width);
+                });
+            });
+            ui.stack().show(|ui| {
+                ui.block()
+                    .width(&self.width)
+                    .height(12.)
+                    .background(Paint::theme(5));
+                ui.label("over").opacity(&self.fade);
+            });
+            ui.part(|this, ui| {
+                for i in 0..this.plain {
+                    let n = i * 7 % this.plain;
+                    ui.label(format!("p{n}")).key(n);
+                }
+            });
+            let filter = self.filter.clone();
+            let some = derive_list(&self.signals, move |rows| {
+                let n = filter.get();
+                rows.retain(|r| r.name.len() != n);
+                if n == 1 {
+                    rows.reverse();
+                }
+            });
+            ui.row().show(|ui| {
+                ui.column().show(|ui| {
+                    ui.each(&self.signals, |ui| {
+                        ui.row()
+                            .bind_background(|this, s| match this.signals.is_selected(s) {
+                                true => Paint::theme(1),
+                                false => Paint::NONE,
+                            })
+                            .show(|ui| {
+                                ui.text(|_, s, out| out.push(&s.name));
+                                ui.text(|_, s, out| write!(out, ":{}", s.voltage.get()));
+                                ui.when(
+                                    |_, s| s.voltage.get() > 500.,
+                                    |_, _, ui| {
+                                        ui.label("!");
+                                    },
+                                );
+                            });
+                    });
+                });
+                ui.scroll().height(150.).width(150.).show(|ui| {
+                    ui.each(&some, |ui| {
+                        ui.text(|_, s, out| write!(out, "{}", s.voltage.get()))
+                            .width(100.);
+                    });
+                });
+            });
+            ui.label("last");
+        });
+    }
+}
+
+#[test]
+fn a_changed_window_looks_like_a_new_one() {
+    for seed in 0..60 {
+        let r = &mut Random(seed * 77 + 5);
+        let mut t = Test::new(Everything {
+            signals: ListValue::new((0..r.below(12)).map(|i| signal(&format!("s{i}"), i.into()))),
+            filter: Value::new(0),
+            open: Value::new(false),
+            width: Value::new(30.),
+            fade: Value::new(0.5),
+            title: Value::new("title".to_owned()),
+            plain: 3,
+        });
+        super::logged();
+        let styles = t.window.tree.styles.len();
+        for step in 0..60 {
+            let mut done = String::new();
+            for _ in 0..=r.below(4) {
+                let what = r.below(12);
+                write!(done, " {what}").unwrap();
+                t.view.update(|v, cx| {
+                    let n = v.signals.len() as u32;
+                    let some = |r: &mut Random| r.below(n.max(1)) as usize;
+                    match what {
+                        0 => {
+                            let at = r.below(n + 1) as usize;
+                            let name = "n".repeat(r.below(5) as usize);
+                            v.signals.insert(at, signal(&name, r.below(900).into()));
+                        }
+                        1 if n > 0 => {
+                            v.signals.remove(some(r));
+                        }
+                        2 if n > 0 => v.signals.move_row(some(r), some(r)),
+                        3 if n > 0 => v.signals.set(some(r), signal("set", r.below(900).into())),
+                        4 | 5 if n > 0 => {
+                            let row = v.signals.get(some(r)).unwrap();
+                            row.voltage
+                                .set(f64::from(r.below(2000)) * 10f64.powi(some(r) as i32 % 5));
+                        }
+                        6 => v.filter.set(r.below(4) as usize),
+                        7 => v.open.update(|o| *o = !*o),
+                        8 => v.width.set(r.below(200) as f32),
+                        9 => v.fade.set(r.below(5) as f32 / 4.),
+                        10 => v.title.set("t".repeat(r.below(40) as usize)),
+                        11 => {
+                            v.plain = r.below(9) as usize;
+                            cx.notify();
+                            if n > 0 {
+                                let row = v.signals.get(some(r)).unwrap();
+                                v.signals.select(Some(crate::Row::id(&row)));
+                            }
+                        }
+                        _ => {}
+                    }
+                });
+            }
+            t.frame();
+            t.compare_with_new(&format!("seed {seed}, step {step}, changes{done}"));
+        }
+        assert_eq!(super::logged(), [""; 0], "seed {seed}");
+        let now = t.window.tree.styles.len();
+        assert!(
+            now < styles + 40,
+            "styles are given back: {styles}, now {now}"
+        );
+    }
+}
