@@ -127,7 +127,8 @@ impl<T> Rows<T> {
         T: PartialEq,
     {
         let mut old: HashMap<K, Row<T>> = HashMap::with_capacity(self.rows.len());
-        for row in std::mem::take(&mut self.rows) {
+        // Reuse the staged allocation for the replacement rows.
+        for row in self.rows.drain(..) {
             match old.entry(key(&row)) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(row);
@@ -481,12 +482,15 @@ where
     fn update(&self, list: &Inner<T>) {
         let next = self.slot.track(|| {
             self.source.read(|new| {
-                let mut next = list.rows.borrow().snapshot();
-                if next.rows.len() == new.len()
-                    && next.rows.iter().zip(new).all(|(old, new)| **old == *new)
-                {
-                    return None;
-                }
+                let mut next = {
+                    let current = list.rows.borrow();
+                    if current.rows.len() == new.len()
+                        && current.rows.iter().zip(new).all(|(old, new)| **old == *new)
+                    {
+                        return None;
+                    }
+                    current.snapshot()
+                };
                 next.replace(new.iter().cloned(), &self.key);
                 Some(next)
             })
