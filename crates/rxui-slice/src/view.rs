@@ -18,6 +18,7 @@ use crate::{
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
+    seal::{CORE, Core, Sealed},
     style::{Align, Justify, Length, Look},
     tree::Kind,
     value::Source,
@@ -45,11 +46,12 @@ pub trait Control<V: 'static> {
 }
 
 /// Something that takes elements: [`Ui`] or [`RowUi`].
-pub trait Surface {
+/// Only RXUI implements it.
+pub trait Surface: Sealed {
     #[doc(hidden)]
-    fn recorder(&mut self) -> &mut Recorder;
+    fn recorder(&mut self, _: Core) -> &mut Recorder;
     #[doc(hidden)]
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target);
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target);
 }
 /// Hides the private type in [`Surface`].
 pub struct SiteOf(Site);
@@ -82,20 +84,20 @@ impl<V, T> fmt::Debug for RowUi<'_, V, T> {
     }
 }
 impl<V> Surface for Ui<'_, V> {
-    fn recorder(&mut self) -> &mut Recorder {
+    fn recorder(&mut self, _: Core) -> &mut Recorder {
         self.rec
     }
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target) {
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target) {
         let node = &mut self.rec.nodes[at as usize];
         node.unbind(target);
         node.binds.push((Bound::View(run), site.0, target));
     }
 }
 impl<V, T> Surface for RowUi<'_, V, T> {
-    fn recorder(&mut self) -> &mut Recorder {
+    fn recorder(&mut self, _: Core) -> &mut Recorder {
         self.rec
     }
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target) {
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target) {
         self.bind_row(at, RowBind::Shared(run), site.0, target);
     }
 }
@@ -183,12 +185,12 @@ fn add(rec: &mut Recorder, kind: Kind) -> &mut Node {
 fn add_text(ui: &mut dyn Surface, kind: Kind, text: TextSource) {
     match text {
         TextSource::Fixed(words) => {
-            ui.recorder().add(kind, words);
+            ui.recorder(CORE).add(kind, words);
         }
         TextSource::Bound(run) => {
-            add(ui.recorder(), kind);
-            let at = ui.recorder().nodes.len() as u32 - 1;
-            ui.bind(at, run, SiteOf(Site::here()), Target::Text);
+            add(ui.recorder(CORE), kind);
+            let at = ui.recorder(CORE).nodes.len() as u32 - 1;
+            ui.bind(CORE, at, run, SiteOf(Site::here()), Target::Text);
         }
     }
 }
@@ -440,7 +442,7 @@ impl<'a, V: 'static> Ui<'a, V> {
             variants: Some(&mut variants),
             of_control: self.is_control(),
         });
-        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(), fns);
+        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(CORE), fns);
         variants.push(rec.nodes);
         Content::Each(Rc::new(variants), Rc::new(rows))
     }
@@ -713,13 +715,13 @@ fn set<T: 'static>(
 ) {
     match prop {
         Prop::Fixed(value) => {
-            let node = &mut ui.recorder().nodes[at as usize];
+            let node = &mut ui.recorder(CORE).nodes[at as usize];
             node.unbind(target);
             make(value).apply(&mut node.style);
         }
         Prop::Bound(f) => {
             let run = Rc::new(move |_: &mut Out| make(f()));
-            ui.bind(at, run, SiteOf(Site::here()), target);
+            ui.bind(CORE, at, run, SiteOf(Site::here()), target);
         }
     }
 }
@@ -738,7 +740,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         self.ui
     }
     pub(crate) fn node(&mut self) -> &mut Node {
-        &mut self.ui.recorder().nodes[self.at as usize]
+        &mut self.ui.recorder(CORE).nodes[self.at as usize]
     }
     properties! {
         /// A fixed width.
@@ -874,7 +876,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
     /// A control in a loop needs [`Ui::add_keyed`] instead.
     #[track_caller]
     pub fn key(mut self, key: impl Hash) -> Self {
-        if self.ui.recorder().repeated == Some(self.at) {
+        if self.ui.recorder(CORE).repeated == Some(self.at) {
             report(
                 Site::here(),
                 "`key` comes too late for the state of a control in a loop. Use `ui.add_keyed`",
@@ -1036,9 +1038,9 @@ macro_rules! parents {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             /// Creates the children.
             pub fn show(self, f: impl FnOnce(&mut U)) {
-                let parent = self.ui.recorder().open(self.at);
+                let parent = self.ui.recorder(CORE).open(self.at);
                 f(self.ui);
-                self.ui.recorder().close(parent);
+                self.ui.recorder(CORE).close(parent);
             }
         }
     )*};
@@ -1192,7 +1194,7 @@ macro_rules! bindings {
                     entity: self.ui.entity.clone(),
                     f: move |view: &V, _: &mut Out| Setting::$setting(f(view)),
                 });
-                self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
+                self.ui.bind(CORE, self.at, run, SiteOf(Site::here()), Target::$setting);
                 self
             })*
         }
@@ -1254,7 +1256,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     pub fn bind_text(self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Self {
         let run = self.ui.writes(f);
         self.ui
-            .bind(self.at, run, SiteOf(Site::here()), Target::Text);
+            .bind(CORE, self.at, run, SiteOf(Site::here()), Target::Text);
         self
     }
 }

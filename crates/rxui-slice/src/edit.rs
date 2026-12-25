@@ -44,6 +44,7 @@ impl Clipboard for OwnClipboard {
 
 /// An edit that an input proposes.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextChange {
     /// The whole new text.
     pub value: String,

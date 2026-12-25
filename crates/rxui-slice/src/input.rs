@@ -14,6 +14,7 @@ use std::cell::Cell;
 
 /// A button of a pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PointerButton {
     /// Usually the left one.
     Primary,
@@ -24,6 +25,7 @@ pub enum PointerButton {
 }
 /// The pointer moved, or a button changed.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PointerEvent {
     /// Logical pixels from the top left of the window.
     pub position: [f32; 2],
@@ -53,6 +55,7 @@ impl PointerEvent {
 }
 /// The wheel or a touchpad moved.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct WheelEvent {
     /// Logical pixels from the top left of the window.
     pub position: [f32; 2],

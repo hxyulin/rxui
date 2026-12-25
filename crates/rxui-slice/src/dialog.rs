@@ -5,6 +5,7 @@ use crate::{
     popup::{Popup, PopupSpec},
     record::{Content, Recorder},
     scene::Paint,
+    seal::CORE,
     source::DialogState,
     style::Look,
     tree::{Kind, NONE, Tree},
@@ -66,7 +67,7 @@ impl<V: 'static> Ui<'_, V> {
     ) -> Element<'_, Self, kinds::Dialog> {
         let (entity, place) = (self.entity().clone(), self.place());
         let of_control = self.is_control();
-        let (item, open) = (item.clone(), item.openness());
+        let (item, open) = (item.clone(), item.openness(CORE));
         self.group(Content::Popup(Rc::new(PopupSpec {
             open,
             request: None,

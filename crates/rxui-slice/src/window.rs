@@ -38,6 +38,7 @@ const MOST_ROUNDS: u32 = 4;
 
 /// Work of one frame in the core. It is the same on each computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FrameCounts {
     /// Changes of values and lists since the last frame, in all windows of the thread.
     pub values: u32,

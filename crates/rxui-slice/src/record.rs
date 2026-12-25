@@ -13,6 +13,7 @@ use crate::{
     popup::PopupSpec,
     refs::ElementRef,
     scene::Paint,
+    seal::Sealed,
     style::Style,
     tree::Kind,
     value::{Derived, Value},
@@ -546,7 +547,8 @@ impl<T: fmt::Debug> fmt::Debug for Prop<T> {
 /// What a builder accepts for a property: a fixed value, a [`Value`] or a [`Derived`]. Values can be
 /// borrowed or moved. For a function of the view, use the `bind_` methods, such as
 /// [`bind_width`](crate::Element::bind_width).
-pub trait Property<T> {
+/// Only RXUI implements it.
+pub trait Property<T>: Sealed {
     /// Converts it.
     fn prop(self) -> Prop<T>;
 }
@@ -586,7 +588,8 @@ pub enum TextSource {
 }
 /// What a label accepts: a text, formatted arguments, a [`Value`] or a [`Derived`]. Values can be
 /// borrowed or moved. [`Ui::text`](crate::Ui::text) takes a function instead.
-pub trait IntoText {
+/// Only RXUI implements it.
+pub trait IntoText: Sealed {
     #[doc(hidden)]
     fn text(self) -> TextSource;
 }
@@ -614,7 +617,8 @@ impl IntoText for fmt::Arguments<'_> {
     }
 }
 /// The text of an input: a [`Value`] that it writes, or a text that only `on_change` changes.
-pub trait InputText {
+/// Only RXUI implements it.
+pub trait InputText: Sealed {
     #[doc(hidden)]
     fn source(self) -> (TextSource, InputSpec);
 }

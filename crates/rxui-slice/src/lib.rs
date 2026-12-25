@@ -47,6 +47,7 @@ mod react;
 mod record;
 mod refs;
 pub mod scene;
+mod seal;
 mod selection;
 mod send;
 mod series;

@@ -1,6 +1,7 @@
 //! What content can depend on, and content that belongs to one item.
 use crate::{
     record::{Content, Recorder},
+    seal::{Core, Sealed},
     value::{Derived, Source, Value},
     view::{Element, Ui, kinds},
 };
@@ -27,12 +28,13 @@ impl Openness {
 }
 /// What [`Ui::popup`] accepts: a `Value<bool>`, which closing sets to false, or a
 /// `Derived<bool>`, which only [`Element::on_close_request`] can close.
-pub trait OpenState {
+/// Only RXUI implements it.
+pub trait OpenState: Sealed {
     #[doc(hidden)]
-    fn openness(&self) -> Openness;
+    fn openness(&self, _: Core) -> Openness;
 }
 impl OpenState for Value<bool> {
-    fn openness(&self) -> Openness {
+    fn openness(&self, _: Core) -> Openness {
         let (now, open) = (self.clone(), self.clone());
         Openness {
             is_open: Rc::new(move || now.get()),
@@ -41,19 +43,19 @@ impl OpenState for Value<bool> {
     }
 }
 impl OpenState for Derived<bool> {
-    fn openness(&self) -> Openness {
+    fn openness(&self, _: Core) -> Openness {
         Openness::new(self.clone(), None)
     }
 }
 /// What [`Ui::dialog`] accepts: a `Value<Option<T>>`, which closing sets to `None`, or a
 /// `Derived<Option<T>>`, which only [`Element::on_close_request`] can close.
-pub trait DialogState<T>: Source<Item = Option<T>> {
+pub trait DialogState<T>: Sealed + Source<Item = Option<T>> {
     /// The holder of the dialog runs only if this changes, not for each change of the item.
     #[doc(hidden)]
-    fn openness(&self) -> Openness;
+    fn openness(&self, _: Core) -> Openness;
 }
 impl<T: 'static> DialogState<T> for Value<Option<T>> {
-    fn openness(&self) -> Openness {
+    fn openness(&self, _: Core) -> Openness {
         let item = self.clone();
         let close: Rc<dyn Fn()> = Rc::new(move || {
             if item.with(Option::is_some) {
@@ -66,7 +68,7 @@ impl<T: 'static> DialogState<T> for Value<Option<T>> {
     }
 }
 impl<T: 'static> DialogState<T> for Derived<Option<T>> {
-    fn openness(&self) -> Openness {
+    fn openness(&self, _: Core) -> Openness {
         Openness::new(self.derive(Option::is_some), None)
     }
 }

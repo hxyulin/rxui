@@ -34,12 +34,19 @@ impl PointerLock {
 }
 /// The mouse moved while the pointer was locked.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MotionEvent {
     /// To the right and down. On Linux, these are steps of the mouse without acceleration. On
     /// macOS, these are points with the acceleration of the system.
     pub delta: [f64; 2],
     /// When the mouse moved, in seconds on the clock of `host::now`. X11 gives whole milliseconds.
     pub time: f64,
+}
+impl MotionEvent {
+    /// For a host or a test.
+    pub fn new(delta: [f64; 2], time: f64) -> Self {
+        Self { delta, time }
+    }
 }
 /// Something about the window changed, whoever caused it.
 ///

@@ -583,10 +583,10 @@ impl View for Changing {
                     1 => size(ui.column(), r),
                     _ => size(ui.stack(), r),
                 }
-                let last = ui.recorder().nodes.len() as u32 - 1;
-                let parent = ui.recorder().open(last);
+                let last = ui.recorder(crate::seal::CORE).nodes.len() as u32 - 1;
+                let parent = ui.recorder(crate::seal::CORE).open(last);
                 add(ui, &mut inside, texts, depth - 1);
-                ui.recorder().close(parent);
+                ui.recorder(crate::seal::CORE).close(parent);
             }
         }
         add(ui, &mut Random(self.1), &self.0, 4);

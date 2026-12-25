@@ -159,6 +159,14 @@ The same program was compiled and tested with the names of today. It differs in 
 Sizes and positions are `f32` in logical pixels. A size is `[width, height]`, a point `[x, y]`, a rectangle
 `[x, y, width, height]`.
 
+**What can grow.** Keys, pointer buttons, cursors, roles, changes of a window and errors can get more variants, so
+a `match` needs a last arm for the others. Events can get more fields. `RawKeyEvent::new` and `MotionEvent::new`
+create one for a host or a test. All other enums, such as `Side` and `Align`, are complete.
+
+**What only RXUI implements.** `Source`, `ListSource`, `Property`, `IntoText`, `InputText`, `OpenState`,
+`DialogState`, `Surface` and `Placed` are closed. A control can name them for what it accepts. Own types go
+through a `Value` or a `Derived`, because RXUI has to know who follows them.
+
 ## Elements
 
 `ui` is `&mut Ui<V>`. Each call adds an element after the ones before it and returns a builder.

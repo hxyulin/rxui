@@ -6,6 +6,7 @@ use crate::{
     },
     list::{DerivedList, ListValue, Row, RowId},
     react,
+    seal::Sealed,
     selection::Selection,
     send, timer,
 };
@@ -157,7 +158,7 @@ impl<T: 'static> Value<T> {
 
 /// Something that can be followed: a [`Value`], a [`Derived`], a list or a
 /// [`Selection`](crate::Selection).
-pub trait Source: Clone + 'static {
+pub trait Source: Sealed + Clone + 'static {
     /// What a function gets to read.
     type Item: ?Sized;
     /// Reads it in place. What runs now follows it.
@@ -196,12 +197,14 @@ impl Source for Selection {
 
 /// Two to four sources that give one value, as in `(&a, &b).derive(|a, b| a + b)`. For others, use
 /// [`derive()`].
-pub trait Values<F, R> {
+/// Only RXUI implements it.
+pub trait Values<F, R>: Sealed {
     /// Computes a value from all of them, see [`derive()`].
     fn derive(self, f: F) -> Derived<R>;
 }
 macro_rules! values {
     ($($source:ident $name:ident),*) => {
+        impl<$($source: Source,)*> Sealed for ($(&$source,)*) {}
         impl<$($source: Source,)* R, F> Values<F, R> for ($(&$source,)*)
         where
             R: PartialEq + 'static,

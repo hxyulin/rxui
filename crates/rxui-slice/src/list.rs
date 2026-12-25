@@ -4,6 +4,7 @@ use crate::{
         Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep, run_derives,
     },
+    seal::{Core, Sealed},
     value::{Derived, Source, derive},
 };
 use std::{
@@ -335,17 +336,18 @@ impl<T: 'static> ListValue<T> {
 }
 
 /// A [`ListValue`] or a [`DerivedList`].
-pub trait ListSource<T> {
-    /// The list to follow.
-    fn list(&self) -> ListValue<T>;
+/// Only RXUI implements it.
+pub trait ListSource<T>: Sealed {
+    #[doc(hidden)]
+    fn list(&self, _: Core) -> ListValue<T>;
 }
 impl<T> ListSource<T> for &ListValue<T> {
-    fn list(&self) -> ListValue<T> {
+    fn list(&self, _: Core) -> ListValue<T> {
         (*self).clone()
     }
 }
 impl<T> ListSource<T> for &DerivedList<T> {
-    fn list(&self) -> ListValue<T> {
+    fn list(&self, _: Core) -> ListValue<T> {
         self.0.clone()
     }
 }
