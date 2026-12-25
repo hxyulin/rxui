@@ -63,6 +63,8 @@ pub struct Window {
     pub(crate) pointer: Pointer,
     /// From the element with the keyboard focus to the root.
     pub(crate) focus: Vec<Named>,
+    /// See [`Self::set_tab_leaves`].
+    pub(crate) tab_leaves: bool,
     /// Elements, or rows of them, that should be visible after the next layout.
     pub(crate) reveals: Vec<(Named, Option<usize>)>,
     pub(crate) clipboard: Box<dyn Clipboard>,
@@ -119,6 +121,7 @@ impl Window {
             rebuilding: false,
             pointer: Pointer::default(),
             focus: Vec::new(),
+            tab_leaves: false,
             reveals: Vec::new(),
             clipboard: Box::<OwnClipboard>::default(),
             time: Duration::ZERO,

@@ -315,6 +315,18 @@ impl<T: Send> Writer<T> {
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
     INBOX.with(|inbox| *inbox.waker.lock().expect("lock poisoned") = Some(Arc::new(wake)));
 }
+/// Wakes this thread for a change that did not come from a [`Writer`]. In a browser, any code of
+/// the page can set a value, and no event loop looks afterwards what changed.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wake() {
+    let waker = INBOX.with(|inbox| {
+        let is_first = !inbox.woken.swap(true, Ordering::SeqCst);
+        is_first.then(|| inbox.waker.lock().expect("lock poisoned").clone())
+    });
+    if let Some(Some(wake)) = waker {
+        wake();
+    }
+}
 /// Whether a writer waits.
 pub(crate) fn is_written() -> bool {
     INBOX.with(|i| i.woken.load(Ordering::SeqCst))

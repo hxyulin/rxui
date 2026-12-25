@@ -90,6 +90,53 @@ struct Reports {
     error: Mutex<Option<WebGpuError>>,
 }
 
+/// Texels in a row of a table that is a texture. `webgpu_textures.wgsl` has it too.
+const TABLE_WIDTH: u32 = 512;
+/// Bytes of a texel with four floats.
+const TEXEL: u32 = 16;
+/// The spaces or the colors of a scene.
+#[derive(Debug)]
+enum Table {
+    Buffer(wgpu::Buffer),
+    /// For WebGL2, which has no storage buffers.
+    Texture(wgpu::Texture, wgpu::TextureView),
+}
+impl Table {
+    fn new(device: &wgpu::Device, size: u64, in_texture: bool) -> Self {
+        if !in_texture {
+            return Self::Buffer(create_buffer(device, size, wgpu::BufferUsages::STORAGE));
+        }
+        let rows = size.div_ceil(u64::from(TABLE_WIDTH * TEXEL)) as u32;
+        let format = wgpu::TextureFormat::Rgba32Float;
+        let texture = create_texture(device, format, [TABLE_WIDTH, rows]);
+        let view = texture.create_view(&Default::default());
+        Self::Texture(texture, view)
+    }
+    fn size(&self) -> u64 {
+        match self {
+            Self::Buffer(buffer) => buffer.size(),
+            Self::Texture(texture, _) => u64::from(texture.height() * TABLE_WIDTH * TEXEL),
+        }
+    }
+    fn resource(&self) -> wgpu::BindingResource<'_> {
+        match self {
+            Self::Buffer(buffer) => buffer.as_entire_binding(),
+            Self::Texture(_, view) => wgpu::BindingResource::TextureView(view),
+        }
+    }
+    fn write(&self, queue: &wgpu::Queue, bytes: &[u8]) {
+        let texture = match self {
+            Self::Buffer(buffer) => return queue.write_buffer(buffer, 0, bytes),
+            Self::Texture(texture, _) => texture,
+        };
+        let row = (TABLE_WIDTH * TEXEL) as usize;
+        for (y, bytes) in (0..).zip(bytes.chunks(row)) {
+            let rect = [0, y, bytes.len() as u32 / TEXEL, 1];
+            write_texture(queue, texture, rect, bytes);
+        }
+    }
+}
+
 /// What wgpu keeps of one window.
 #[derive(Debug, Default)]
 pub struct WebGpuScene {
@@ -100,8 +147,8 @@ pub struct WebGpuScene {
     instances: Option<wgpu::Buffer>,
     uniforms: Option<wgpu::Buffer>,
     last_uniforms: Option<Uniforms>,
-    spaces: Option<wgpu::Buffer>,
-    colors: Option<wgpu::Buffer>,
+    spaces: Option<Table>,
+    colors: Option<Table>,
     table_lengths: [u32; 2],
     tables: Option<wgpu::BindGroup>,
     video_draws: Vec<VideoDraw>,
@@ -118,6 +165,7 @@ pub struct WebGpu {
     /// For the tables, and for two textures.
     layouts: [wgpu::BindGroupLayout; 2],
     pipeline_layout: wgpu::PipelineLayout,
+    has_table_textures: bool,
     pipelines: Vec<Pipelines>,
     sampler: wgpu::Sampler,
     reports: Arc<Reports>,
@@ -143,9 +191,27 @@ impl WebGpu {
             let reports = reports.clone();
             device.set_device_lost_callback(move |_, message| {
                 report(&reports, WebGpuError::DeviceLost(message));
+                // The next frame finds it.
+                #[cfg(target_arch = "wasm32")]
+                crate::value::wake();
             });
         }
-        let shader = device.create_shader_module(wgpu::include_wgsl!("webgpu.wgsl"));
+        let has_table_textures = device.limits().max_storage_buffers_per_shader_stage < 2;
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("webgpu.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(match has_table_textures {
+                false => concat!(
+                    include_str!("webgpu.wgsl"),
+                    include_str!("webgpu_buffers.wgsl")
+                )
+                .into(),
+                true => concat!(
+                    include_str!("webgpu.wgsl"),
+                    include_str!("webgpu_textures.wgsl")
+                )
+                .into(),
+            }),
+        });
         let buffer = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -157,11 +223,11 @@ impl WebGpu {
             count: None,
         };
         let storage = wgpu::BufferBindingType::Storage { read_only: true };
-        let texture = |binding| wgpu::BindGroupLayoutEntry {
+        let texture = |binding, visibility, filterable| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility,
             ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                sample_type: wgpu::TextureSampleType::Float { filterable },
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
@@ -174,11 +240,16 @@ impl WebGpu {
             })
         };
         let vertex = wgpu::ShaderStages::VERTEX;
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        let table = |binding| match has_table_textures {
+            false => buffer(binding, vertex, storage),
+            true => texture(binding, vertex, false),
+        };
         let layouts = [
             layout(&[
                 buffer(0, vertex, wgpu::BufferBindingType::Uniform),
-                buffer(1, vertex, storage),
-                buffer(2, vertex, storage),
+                table(1),
+                table(2),
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -186,7 +257,7 @@ impl WebGpu {
                     count: None,
                 },
             ]),
-            layout(&[texture(0), texture(1)]),
+            layout(&[texture(0, fragment, true), texture(1, fragment, true)]),
         ];
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("RXUI scene"),
@@ -196,6 +267,7 @@ impl WebGpu {
         Self {
             shader,
             pipeline_layout,
+            has_table_textures,
             layouts,
             pipelines: Vec::new(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -327,7 +399,12 @@ impl WebGpu {
                 ..WebGpuScene::default()
             };
         }
-        let pipelines = self.pipelines(texture.format())?;
+        // The canvas of a browser has no sRGB format, only a view with one.
+        #[cfg(target_arch = "wasm32")]
+        let format = texture.format().add_srgb_suffix();
+        #[cfg(not(target_arch = "wasm32"))]
+        let format = texture.format();
+        let pipelines = self.pipelines(format)?;
         let mut counts = Counts::default();
         self.write_instances(scene, frame, &mut counts);
         self.write_tables(scene, frame, &mut counts);
@@ -390,21 +467,20 @@ impl WebGpu {
     fn write_tables(&self, scene: &mut WebGpuScene, frame: &Frame<'_>, counts: &mut Counts) {
         let spaces = frame.spaces.map(bytemuck::cast_slice);
         let colors = frame.colors.map(bytemuck::cast_slice);
-        for (table, buffer) in [(spaces, &mut scene.spaces), (colors, &mut scene.colors)] {
-            let Some(table): Option<&[u8]> = table else {
+        for (entries, table) in [(spaces, &mut scene.spaces), (colors, &mut scene.colors)] {
+            let Some(entries): Option<&[u8]> = entries else {
                 continue;
             };
-            let size = buffer.as_ref().map_or(0, wgpu::Buffer::size);
-            if size < table.len() as u64 || size == 0 {
+            let size = table.as_ref().map_or(0, Table::size);
+            if size < entries.len() as u64 || size == 0 {
                 // A binding needs at least one entry.
-                let size = table.len().max(size_of::<Space>()) as u64;
-                let usage = wgpu::BufferUsages::STORAGE;
-                *buffer = Some(create_buffer(&self.device, size, usage));
+                let size = entries.len().max(size_of::<Space>()) as u64;
+                *table = Some(Table::new(&self.device, size, self.has_table_textures));
                 scene.tables = None;
             }
-            let buffer = buffer.as_ref().expect("created above");
-            self.queue.write_buffer(buffer, 0, table);
-            counts.bytes += table.len() as u64;
+            let table = table.as_ref().expect("created above");
+            table.write(&self.queue, entries);
+            counts.bytes += entries.len() as u64;
         }
         if let Some(spaces) = frame.spaces {
             scene.table_lengths[0] = spaces.len() as u32;
@@ -440,8 +516,8 @@ impl WebGpu {
                 layout: &self.layouts[0],
                 entries: &[
                     entry(0, uniforms.as_entire_binding()),
-                    entry(1, spaces.as_entire_binding()),
-                    entry(2, colors.as_entire_binding()),
+                    entry(1, spaces.resource()),
+                    entry(2, colors.resource()),
                     entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
                 ],
             }));

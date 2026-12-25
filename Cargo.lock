@@ -2723,9 +2723,12 @@ dependencies = [
  "taffy",
  "unicode-linebreak",
  "unicode-segmentation",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "web-sys",
  "wgpu",
  "winit",
 ]

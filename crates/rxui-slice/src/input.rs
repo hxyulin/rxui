@@ -442,8 +442,22 @@ impl Window {
             self.dispatch(&pressed[at..], On::Click, &event);
         }
     }
+    /// The system took the pointer away, for example for a gesture. No element gets a click or a
+    /// release.
+    pub fn pointer_cancelled(&mut self) {
+        self.pointer.captured = None;
+        self.pointer.selecting = None;
+        for e in std::mem::take(&mut self.pointer.pressed) {
+            self.tree.set_flag(e, flag::PRESSED, false);
+        }
+    }
+    /// Whether an element captured the pointer. A finger then does not scroll.
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) fn is_captured(&self) -> bool {
+        self.pointer.captured.is_some()
+    }
     /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
-    /// listener prevents it. Returns whether something scrolled.
+    /// listener prevents it. Returns whether something scrolled or a listener prevented it.
     pub fn wheel(&mut self, delta: [f32; 2]) -> bool {
         let Some(position) = self.pointer.position else {
             return false;
@@ -452,7 +466,7 @@ impl Window {
         let event = EventState::new(Data::Wheel(WheelEvent { position, delta }));
         self.dispatch(&path, On::Wheel, &event);
         if event.prevented.get() {
-            return false;
+            return true;
         }
         path.iter().any(|&(e, birth)| {
             self.tree.is_live(e, birth)

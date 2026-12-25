@@ -458,7 +458,7 @@ impl Window {
         let (caret, anchor, selection) = (input.caret, input.anchor, input.selection());
         let words = self.tree.texts[e as usize].clone();
         let text = words.as_str();
-        let to_end = cfg!(target_os = "macos") && modifiers.command();
+        let to_end = crate::focus::has_mac_keys() && modifiers.command();
         let target = match key {
             Key::Char(c) if modifiers.command() => return self.shortcut(e, c, text, selection),
             Key::Left | Key::Backspace if to_end => 0,

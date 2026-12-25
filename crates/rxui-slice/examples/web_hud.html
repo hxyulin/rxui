@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>RXUI HUD over video</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { height: 100%; margin: 0; background: black; }
+      video, canvas { position: fixed; inset: 0; width: 100%; height: 100%; outline: none; }
+    </style>
+  </head>
+  <body>
+    <video id="video" muted autoplay playsinline></video>
+    <canvas id="app"></canvas>
+    <script type="module">
+      import start from "./web_hud.js";
+      // A moving picture in place of a camera or a file.
+      const source = document.createElement("canvas");
+      [source.width, source.height] = [1920, 1080];
+      const context = source.getContext("2d");
+      const draw = (time) => {
+        const colors = context.createLinearGradient(0, 0, 1920, 1080);
+        colors.addColorStop(0, "#1b4d3e");
+        colors.addColorStop(1, "#c98b3b");
+        context.fillStyle = colors;
+        context.fillRect(0, 0, 1920, 1080);
+        context.fillStyle = "white";
+        context.beginPath();
+        context.arc(960 + 600 * Math.sin(time / 900), 540, 120, 0, 2 * Math.PI);
+        context.fill();
+        requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+      document.getElementById("video").srcObject = source.captureStream(60);
+      await start();
+    </script>
+  </body>
+</html>

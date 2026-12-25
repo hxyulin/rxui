@@ -1,0 +1,71 @@
+//! A view in a canvas of a web page.
+//!
+//! ```ignore
+//! use rxui_slice::{Entity, web::WebCanvas};
+//!
+//! fn main() {
+//!     // The browser gives no fonts of the system, so text needs at least one.
+//!     WebCanvas::new("app")
+//!         .font(include_bytes!("font.otf"))
+//!         .spawn(|| Entity::new(Hello));
+//! }
+//! ```
+//!
+//! A page has one thread, and any of its code can set a [`Value`](crate::Value). That asks for one
+//! animation frame. An idle page and a hidden tab draw nothing.
+//!
+//! The page decides how large the canvas is, with CSS. It should have no border or padding.
+#[cfg(target_arch = "wasm32")]
+mod bitmap;
+#[cfg(target_arch = "wasm32")]
+mod field;
+#[cfg(all(target_arch = "wasm32", feature = "wgpu"))]
+mod gpu;
+#[cfg(target_arch = "wasm32")]
+mod page;
+mod translate;
+
+// The parts of the other hosts that know no window system. They name their system as `super::system`
+// and the clock as `super::now`.
+#[cfg(target_arch = "wasm32")]
+#[path = "../graphics.rs"]
+mod graphics;
+#[cfg(target_arch = "wasm32")]
+#[path = "../renderer.rs"]
+#[allow(dead_code, reason = "the page needs only a part")]
+mod renderer;
+#[cfg(target_arch = "wasm32")]
+#[path = "../video.rs"]
+#[allow(dead_code, reason = "a page shows videos with its own elements")]
+mod video;
+#[cfg(target_arch = "wasm32")]
+mod system {
+    #[cfg(feature = "wgpu")]
+    pub(super) use super::gpu;
+
+    /// A page has no surfaces of its own.
+    #[derive(Debug)]
+    pub enum Surface {}
+    impl Surface {
+        pub fn size(&self) -> [u32; 2] {
+            match *self {}
+        }
+        pub fn is_in_use(&self) -> bool {
+            match *self {}
+        }
+        pub fn set_planes(&mut self, _: &crate::scene::Nv12<'_>) -> bool {
+            match *self {}
+        }
+    }
+}
+/// Seconds since the page started.
+#[cfg(target_arch = "wasm32")]
+fn now() -> f64 {
+    let performance = web_sys::window().and_then(|window| window.performance());
+    performance.map_or(0., |performance| performance.now() / 1e3)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use graphics::GraphicsError;
+#[cfg(target_arch = "wasm32")]
+pub use page::{Rendering, WebApp, WebCanvas, WebError, log_panics};
