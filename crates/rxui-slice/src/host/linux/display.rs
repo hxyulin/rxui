@@ -104,7 +104,7 @@ pub(in crate::host) struct Display {
     pub converter: Mutex<Converter>,
     queue: Mutex<(EventQueue<Events>, Events)>,
     connection: Connection,
-    _owner: OwnedDisplayHandle,
+    owner: OwnedDisplayHandle,
 }
 impl Display {
     /// Returns `None` if this is not Wayland. Waits for the compositor, so it is only for the
@@ -151,7 +151,7 @@ impl Display {
             queue: Mutex::new((queue, events)),
             handle,
             connection,
-            _owner: owner,
+            owner,
         }))
     }
     /// The best place for pictures. The first call can wait for the compositor.
@@ -217,6 +217,16 @@ impl Display {
         let surface = representation.get_surface(surface, &self.handle, ());
         surface.set_coefficients_and_range(Coefficients::Bt709, Range::Limited);
         Some(surface)
+    }
+    /// The clipboard of the seats. It must not be used after this display.
+    pub fn clipboard(&self) -> Option<smithay_clipboard::Clipboard> {
+        let Ok(RawDisplayHandle::Wayland(raw)) = self.owner.display_handle().map(|h| h.as_raw())
+        else {
+            return None;
+        };
+        // SAFETY: The pointer is the display of this connection, which lives as long as `self`.
+        // Dropping the clipboard ends its thread.
+        Some(unsafe { smithay_clipboard::Clipboard::new(raw.display.as_ptr()) })
     }
     /// The surface of a window. It must not be used after the window.
     pub fn surface(&self, window: &Window) -> Option<WlSurface> {

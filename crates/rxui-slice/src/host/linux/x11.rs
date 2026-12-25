@@ -27,6 +27,13 @@ impl Sheet {
             is_known: false,
         })
     }
+    /// Shows the last frame, for a window that lost it.
+    pub fn show_again(&mut self) -> Result<(), softbuffer::SoftBufferError> {
+        match self.is_known {
+            true => self.surface.buffer_mut()?.present(),
+            false => Ok(()),
+        }
+    }
     /// Lets `f` draw. `f` returns `None` if it did not. Then shows the areas that `damage` finds
     /// in the result.
     pub fn draw<R>(

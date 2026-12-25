@@ -80,7 +80,7 @@ impl Canvas {
         self.arrival
     }
     /// The next frame contains everything.
-    fn start_again(&mut self) {
+    pub(super) fn start_again(&mut self) {
         self.scene = AnyScene::default();
         self.window.invalidate_scene();
         self.size = [0; 2];

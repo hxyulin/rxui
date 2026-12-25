@@ -23,12 +23,12 @@ use super::{
     time, video,
     video::Follower,
 };
-use clipboard::SystemClipboard;
+use clipboard::{Seats, SystemClipboard};
 use display::Display;
 use pacing::{Pace, Start};
 pub(super) use shm::Surface;
 use stage::{Change, Stage};
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -75,17 +75,34 @@ struct Shown {
     pace: Pace,
     /// Only X11 tells it. On Wayland, callbacks stay away.
     is_hidden: bool,
+    /// The last try had no room, and the next one has a time.
+    is_retrying: bool,
     /// The window has a new state, which the compositor only shows after a commit.
     needs_commit: bool,
     input: Input,
 }
 impl Shown {
+    fn can_draw(&self) -> bool {
+        self.needs_frame() && !self.is_hidden && !self.size.contains(&0)
+    }
     fn needs_frame(&self) -> bool {
         self.needs_content() || self.video.as_ref().is_some_and(Follower::is_behind)
     }
     /// Whether more than a video in its own surface can have changed.
     fn needs_content(&self) -> bool {
         self.canvas.needs_frame() || self.canvas.size() != self.size
+    }
+    /// X11 forgets the pixels of a window that it does not show, which includes the first frame.
+    fn show_again(&mut self) {
+        match &mut self.output {
+            Output::Wayland { .. } => {}
+            Output::X11(sheet) if !self.canvas.needs_frame() => {
+                if let Err(error) = sheet.show_again() {
+                    log::warn!("a window was not shown again: {error}");
+                }
+            }
+            _ => self.canvas.start_again(),
+        }
     }
     fn resize(&mut self, size: PhysicalSize<u32>, scale: f64) {
         (self.size, self.scale) = (size.into(), scale as f32);
@@ -105,6 +122,8 @@ enum Drawn {
 pub(super) struct State {
     pub shell: Shell,
     windows: Vec<Shown>,
+    /// On Wayland.
+    seats: Option<Rc<Seats>>,
     /// On Wayland.
     display: Option<Arc<Display>>,
     /// For the CPU on X11.
@@ -127,6 +146,7 @@ impl State {
         Ok(Self {
             shell,
             windows: Vec::new(),
+            seats: display.as_ref().and_then(Seats::new),
             display,
             x11,
             next_start: None,
@@ -179,7 +199,7 @@ impl State {
         let logical = size.to_logical::<f32>(scale);
         let mut window = create([logical.width, logical.height], scale as f32);
         window.set_colors(options.background, &options.colors);
-        window.set_clipboard(SystemClipboard::default());
+        window.set_clipboard(SystemClipboard::new(self.seats.as_ref()));
         let monitor = (native.current_monitor()).or_else(|| event_loop.primary_monitor());
         let rate = monitor.and_then(|monitor| monitor.refresh_rate_millihertz());
         let interval = 1e3 / f64::from(rate.filter(|rate| *rate > 0).unwrap_or(60_000));
@@ -199,6 +219,7 @@ impl State {
                 None => Pace::with_timer(interval),
             },
             is_hidden: false,
+            is_retrying: false,
             needs_commit: false,
             input: Input::default(),
         };
@@ -336,10 +357,15 @@ impl State {
     fn start_at(&mut self, time: f64) {
         self.next_start = Some(self.next_start.map_or(time, |t| t.min(time)));
     }
+    fn retry(&mut self, at: usize, start: f64) {
+        self.windows[at].is_retrying = true;
+        self.start_at(start + RETRY);
+    }
     /// Draws a window if it has changes and can have a frame now.
     fn turn_window(&mut self, at: usize) -> Result<(), HostError> {
         let shown = &mut self.windows[at];
-        if !shown.needs_frame() || shown.is_hidden || shown.size.contains(&0) {
+        shown.is_retrying = false;
+        if !shown.can_draw() {
             return Ok(());
         }
         let start = now();
@@ -353,7 +379,7 @@ impl State {
         }
         if !self.shell.renderer.ready(&mut shown.canvas) {
             self.shell.report(Report::Busy);
-            self.start_at(start + RETRY);
+            self.retry(at, start);
             return Ok(());
         }
         self.shell.frames += 1;
@@ -363,12 +389,12 @@ impl State {
             Ok(Drawn::Nothing) => return Ok(()),
             Ok(Drawn::NoRoom) => {
                 self.shell.report(Report::LeftOut);
-                self.start_at(start + RETRY);
+                self.retry(at, start);
                 return Ok(());
             }
             Err(error) => {
                 self.recover(error)?;
-                self.start_at(start + RETRY);
+                self.retry(at, start);
                 return Ok(());
             }
         };
@@ -399,9 +425,19 @@ impl State {
         for at in 0..self.windows.len() {
             self.turn_window(at)?;
         }
-        // A frame of one window can change values that another one follows. Values wake the
-        // thread for that.
+        let now = now();
+        let mut next: Option<f64> = None;
         for shown in &mut self.windows {
+            // A report or a frame of another window can have changed a value after the turn of
+            // this one.
+            if shown.can_draw() && !shown.is_retrying {
+                let start = match shown.pace.start(now) {
+                    Start::Now => Some(now),
+                    Start::At(time) => Some(time),
+                    Start::Later => None,
+                };
+                next = [next, start].into_iter().flatten().min_by(f64::total_cmp);
+            }
             (shown.input.keyboard).follow_caret(&shown.canvas.window, &shown.native);
             if !shown.needs_frame() {
                 // The input changed nothing.
@@ -419,6 +455,9 @@ impl State {
                     _ => {}
                 }
             }
+        }
+        if let Some(next) = next {
+            self.start_at(next);
         }
         Ok(())
     }
@@ -467,6 +506,7 @@ impl ApplicationHandler<Message> for State {
                 shown.resize(shown.native.inner_size(), *scale_factor);
             }
             // The compositor answered the last frame, or winit has a new state of the window.
+            WindowEvent::RedrawRequested if self.display.is_none() => shown.show_again(),
             WindowEvent::RedrawRequested => shown.needs_commit |= !shown.pace.called(now()),
             WindowEvent::Occluded(is_hidden) => shown.is_hidden = *is_hidden,
             _ => {}

@@ -20,6 +20,7 @@ window = [
     "dep:memmap2",
     "dep:pollster",
     "dep:rustix",
+    "dep:smithay-clipboard",
     "dep:softbuffer",
     "dep:wayland-backend",
     "dep:wayland-client",
@@ -128,6 +129,8 @@ memmap2 = { version = "0.9.12", optional = true }
 pollster = { version = "1.0.1", optional = true }
 rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "time"], optional = true }
 # Only for X11. See `src/host/linux/shm.rs` for Wayland.
+# 0.7.3 needs another version of the toolkit than winit.
+smithay-clipboard = { version = "=0.7.2", optional = true }
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen"], optional = true }
 wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"], optional = true }
 wayland-client = { version = "0.31.15", optional = true }
