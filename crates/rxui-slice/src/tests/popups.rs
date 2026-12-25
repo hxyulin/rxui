@@ -32,41 +32,35 @@ impl View for Menu {
         // The anchor is in an area that cuts its content.
         ui.scroll().height(300.).fill_width().show(|ui| {
             ui.block().height(&self.top);
-            ui.stack().width(100.).show(|ui| {
-                ui.button("anchor")
-                    .on_click(|this, _| this.open.update(|o| *o = !*o));
-                let place = Place {
-                    side: self.side,
-                    gap: 2.,
-                    match_width: true,
-                    ..Place::default()
-                };
-                ui.popup(&self.open, place, |this, ui| {
-                    ui.scroll()
-                        .shrink_height()
-                        .background(Paint::theme(3))
-                        .show(|ui| {
-                            for i in 0..this.rows {
-                                ui.label(format!("row{i}")).on_click(move |this, _| {
-                                    this.chosen.set(format!("row{i}"));
-                                    this.open.set(false);
-                                });
-                            }
+            ui.button("anchor")
+                .width(100.)
+                .on_click(|this, _| this.open.update(|o| *o = !*o));
+            let place = Place {
+                side: self.side,
+                gap: 2.,
+                match_width: true,
+                ..Place::default()
+            };
+            ui.popup(&self.open, place, |this, ui| {
+                ui.scroll().background(Paint::theme(3)).show(|ui| {
+                    for i in 0..this.rows {
+                        ui.label(format!("row{i}")).on_click(move |this, _| {
+                            this.chosen.set(format!("row{i}"));
+                            this.open.set(false);
                         });
-                    ui.stack().show(|ui| {
-                        ui.button("more").on_click(|this, _| this.more.set(true));
-                        ui.popup(
-                            &this.more,
-                            Place {
-                                side: Side::Right,
-                                ..Place::default()
-                            },
-                            |_, ui| {
-                                ui.button("inner");
-                            },
-                        );
-                    });
+                    }
                 });
+                ui.button("more").on_click(|this, _| this.more.set(true));
+                ui.popup(
+                    &this.more,
+                    Place {
+                        side: Side::Right,
+                        ..Place::default()
+                    },
+                    |_, ui| {
+                        ui.button("inner");
+                    },
+                );
             });
             ui.label("below the anchor");
             ui.block().height(400.);
@@ -184,18 +178,16 @@ fn the_focus_goes_into_a_popup_and_back() {
     struct Dialog(Value<bool>, ElementRef, Value<String>);
     impl View for Dialog {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.stack().show(|ui| {
-                ui.button("open").on_click(|this, _| this.0.set(true));
-                let place = Place {
-                    align: Align::End,
-                    ..Place::default()
-                };
-                ui.popup(&self.0, place, |this, ui| {
-                    ui.on_mount(|this, cx| cx.focus(&this.1));
-                    ui.label("text");
-                    ui.button("ok");
-                    ui.text_input(&this.2).reference(&this.1);
-                });
+            ui.button("open").on_click(|this, _| this.0.set(true));
+            let place = Place {
+                align: Align::End,
+                ..Place::default()
+            };
+            ui.popup(&self.0, place, |this, ui| {
+                ui.on_mount(|this, cx| cx.focus(&this.1));
+                ui.label("text");
+                ui.button("ok");
+                ui.text_input(&this.2).reference(&this.1);
             });
             ui.button("other");
         }
@@ -272,4 +264,46 @@ fn a_popup_goes_with_its_place() {
     t.frame();
     assert_eq!(t.rect(t.kind(Kind::Popup))[3], 176.);
     t.compare_with_new("a small window");
+}
+#[test]
+fn a_popup_is_next_to_the_element_before_it() {
+    struct Bar([Value<bool>; 4]);
+    impl View for Bar {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            let popup = |ui: &mut Ui<'_, Self>, n: usize| {
+                ui.popup(&self.0[n], Place::default(), |_, ui| {
+                    ui.block().width(10.).height(10.);
+                });
+            };
+            // The row takes the whole width, and its popups are still next to the blocks.
+            ui.row().height(20.).show(|ui| {
+                popup(ui, 0);
+                ui.block().width(50.).height(10.);
+                popup(ui, 1);
+                popup(ui, 2);
+                ui.when(&self.0[0], |_, ui| {
+                    ui.block().width(40.).height(20.);
+                });
+                popup(ui, 3);
+            });
+        }
+    }
+    let open: [Value<bool>; 4] = std::array::from_fn(|_| Value::new(false));
+    let mut t = Test::new(Bar(open.clone()));
+    let mut place = |shown: &[usize]| {
+        open.iter().for_each(|open| open.set(false));
+        t.frame();
+        shown.iter().for_each(|n| open[*n].set(true));
+        t.frame();
+        let last = t.window.tree.popups.last().unwrap().element;
+        let [x, y, ..] = t.rect(last);
+        [x, y]
+    };
+    // The first one has only the row.
+    assert_eq!(place(&[0]), [4., 20.]);
+    assert_eq!(place(&[1]), [4., 10.]);
+    assert_eq!(place(&[2]), [4., 10.]);
+    // What a condition hides does not count.
+    assert_eq!(place(&[3]), [4., 10.]);
+    assert_eq!(place(&[0, 3]), [50., 20.]);
 }

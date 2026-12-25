@@ -104,72 +104,70 @@ pub fn combobox<V: 'static>(
         choose,
     };
     ui.control(combo, |ui| {
-        ui.stack().width(220.).show(|ui| {
-            ui.text_input(text)
-                .placeholder("Search")
-                .on_change(|this, e, _| this.typed(e.value))
-                .on_focus(|this, inside, _| {
-                    if !inside {
-                        this.typing.open.set(false);
+        ui.text_input(text)
+            .width(220.)
+            .placeholder("Search")
+            .on_change(|this, e, _| this.typed(e.value))
+            .on_focus(|this, inside, _| {
+                if !inside {
+                    this.typing.open.set(false);
+                }
+            })
+            .on_key(|this, e, cx| {
+                let typing = &this.typing;
+                match e.key {
+                    Key::Down | Key::Up if !typing.open.get() => {
+                        typing.query.set(None);
+                        typing.open.set(true);
                     }
-                })
-                .on_key(|this, e, cx| {
-                    let typing = &this.typing;
-                    match e.key {
-                        Key::Down | Key::Up if !typing.open.get() => {
-                            typing.query.set(None);
-                            typing.open.set(true);
-                        }
-                        Key::Down | Key::Up => {
-                            let down = e.key == Key::Down;
-                            let row = this.row(|at, last| match at {
-                                Some(at) if down => (at + 1).min(last),
-                                Some(at) => at.saturating_sub(1),
-                                None => 0,
-                            });
-                            if let Some((at, row)) = row {
-                                typing.lit.set(Some(row));
-                                cx.reveal_row(&typing.list, at);
-                            }
-                        }
-                        Key::Enter if typing.open.get() => {
-                            if let Some((at, _)) = this.row(|at, _| at.unwrap_or(0)) {
-                                let row = this.shown.with(|rows| rows[at].clone());
-                                this.choose_row(&row);
-                            }
-                        }
-                        _ => return,
-                    }
-                    cx.prevent_default();
-                });
-            let place = Place {
-                gap: 4.,
-                match_width: true,
-                ..Place::default()
-            };
-            ui.popup(&open, place, |this, ui| {
-                ui.list(&this.shown, 24., |ui| {
-                    ui.row()
-                        .paddings([8., 2., 8., 2.])
-                        .bind_background(|this, row| {
-                            match this.typing.lit.get() == Some(Row::id(row)) {
-                                true => LIT,
-                                false => Paint::NONE,
-                            }
-                        })
-                        .on_click(|this, row, _| this.choose_row(row))
-                        .show(|ui| {
-                            ui.text(|_, row, out| out.push(row)).fill_width();
+                    Key::Down | Key::Up => {
+                        let down = e.key == Key::Down;
+                        let row = this.row(|at, last| match at {
+                            Some(at) if down => (at + 1).min(last),
+                            Some(at) => at.saturating_sub(1),
+                            None => 0,
                         });
-                })
-                .reference(&this.typing.list)
-                .shrink_height()
-                .max_height(240.)
-                .background(PANEL)
-                .border(1.)
-                .border_color(LINE)
-                .radius(4.);
+                        if let Some((at, row)) = row {
+                            typing.lit.set(Some(row));
+                            cx.reveal_row(&typing.list, at);
+                        }
+                    }
+                    Key::Enter if typing.open.get() => {
+                        if let Some((at, _)) = this.row(|at, _| at.unwrap_or(0)) {
+                            let row = this.shown.with(|rows| rows[at].clone());
+                            this.choose_row(&row);
+                        }
+                    }
+                    _ => return,
+                }
+                cx.prevent_default();
             });
+        let place = Place {
+            gap: 4.,
+            match_width: true,
+            ..Place::default()
+        };
+        ui.popup(&open, place, |this, ui| {
+            ui.list(&this.shown, 24., |ui| {
+                ui.row()
+                    .paddings([8., 2., 8., 2.])
+                    .bind_background(|this, row| {
+                        match this.typing.lit.get() == Some(Row::id(row)) {
+                            true => LIT,
+                            false => Paint::NONE,
+                        }
+                    })
+                    .on_click(|this, row, _| this.choose_row(row))
+                    .show(|ui| {
+                        ui.text(|_, row, out| out.push(row)).fill_width();
+                    });
+            })
+            .reference(&this.typing.list)
+            .max_height(240.)
+            .background(PANEL)
+            .border(1.)
+            .border_color(LINE)
+            .radius(4.);
         });
     });
 }

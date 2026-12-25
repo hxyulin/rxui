@@ -288,8 +288,9 @@ impl<'a, V: 'static> Ui<'a, V> {
             }
         })))
     }
-    /// Shows content next to the element that this is written into, above everything else, while
-    /// `open` is true. A press outside or Escape sets `open` to false.
+    /// Shows content next to the element before this, above everything else, while `open` is true.
+    /// Without an element before it, the one around it counts. A press outside or Escape sets
+    /// `open` to false.
     ///
     /// The content is a column. Keys and other events in it also reach the elements around this
     /// place.

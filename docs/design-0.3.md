@@ -56,7 +56,8 @@ Controls and a dashboard, measured the same way:
 
 The dashboard takes one GPU draw when it is drawn completely.
 
-Images, other systems and frames in real windows are not measured yet.
+On Linux, wgpu meets the same targets, see [Backends](#backends). Images, Windows and frames in real
+windows are not measured yet.
 
 Other goals:
 
@@ -295,6 +296,7 @@ A container without a size of its own takes the size of its parent. Containers a
 - `align` on the parent or `align_self` on the child turns this off. The child then is as large as
   its content. `align(Align::Start)` counts too.
 - Rows of a `list` take the width and the height of the row.
+- A `scroll` in a column is as high as its content, but at most as high as the space that is left.
 
 If the parent fits its content itself, it asks the containers for the size of their content first
 and then gives them the largest one. Those are laid out twice when they are new. A new text in a
@@ -400,8 +402,9 @@ mouse and keyboard with little delay. It needs these things from the core:
   directly. Today such an application needs its own wgpu pipeline and an extra pass per frame.
   Another thread can give the next frame. It changes no element, layout or scene: RXUI uploads
   the planes and draws the same list again.
-- **Frames without a copy.** A Metal or Vulkan backend can import the memory of a hardware
-  decoder. This comes after the upload works.
+- **Frames without a copy.** The Metal backend can import the memory of a hardware decoder. wgpu
+  accepts a texture that was made with Vulkan, so it can do the same with a little unsafe code. This
+  is not tried yet, and comes after the upload works.
 - **A container that scales.** `ui.fit([1920., 1080.])` scales its content to the window with one
   entry in the scene. Text is drawn at its final size, so a new scale also writes the glyphs, but it
   runs no view and no layout. Today each size and font size is
@@ -480,9 +483,14 @@ planes alone needs 0.2. Scaling the HUD adds 5.6.
 
 - Menus, popovers, dialogs, docking and native menus keep their behavior. Their content is a
   closure that runs when they open.
-- **Open:** in the slice, a popup is placed next to the `stack` around it. That stack stretches like
-  any container, so a menu can end up far from its button. A popup needs to follow a named element
-  or the one before it instead.
+- **A popup is next to the element written before it.** It needs no element around both. If it is
+  the first one, the element around it counts. Later, a popup can also be at the pointer, for
+  context menus, or in the middle of the window, for dialogs.
+
+  ```rust
+  ui.button("File").on_click(|this, _| this.open.set(true));
+  ui.popup(&self.open, Place::default(), |this, ui| ...);
+  ```
 
 ### Custom elements
 
@@ -521,10 +529,23 @@ nothing about elements.
 
 | Platform | Backend | Reason |
 | --- | --- | --- |
-| macOS | Metal | No wgpu in the program, compiled shaders in the package, and control over partial redraws and layers |
-| Linux | Vulkan through wgpu-hal | Half the work of wgpu or less, without writing a Vulkan layer |
-| Linux without usable Vulkan | wgpu with OpenGL, as the `gles` feature | Old or software drivers |
-| Windows, browsers | wgpu | One implementation for both, without a new backend to maintain |
+| macOS 14 or newer | Metal | No wgpu in the program, compiled shaders in the package, and control over partial redraws and layers |
+| Linux, Windows, browsers | wgpu | One implementation without unsafe code. It meets the targets on Linux |
+
+The slice also has a trial backend on wgpu-hal. These are frames on Linux in which one of 400 labels
+changes. Instructions count only the program, because the machines do not count the kernel. CPU time
+includes it.
+
+| | Intel, wgpu-hal | Intel, wgpu | NVIDIA, wgpu-hal | NVIDIA, wgpu |
+| --- | ---: | ---: | ---: | ---: |
+| Million instructions | 0.055 | 0.131 | 0.043 | 0.111 |
+| CPU time in µs | 15 | 31 | 9 | 17 |
+| Memory of the process in MB | 221 | 225 | 317 | 322 |
+
+RXUI 0.2 needs 1.31 and 1.38 million instructions there. wgpu-hal saves at most 16 µs per frame and
+2.4 MB in the program. It needs about 2,000 lines with 47 `unsafe` blocks, and old computers need
+wgpu for OpenGL anyway. So it is not worth a third backend. If this changes, a backend with upload
+buffers is enough.
 
 Shaders must not need optional GPU features, such as unpacking half floats, which software
 Vulkan drivers do not have. The wgpu backend runs on all platforms. Tests compare its pixels
@@ -534,8 +555,8 @@ A custom element that draws with wgpu needs the `wgpu` feature. RXUI then create
 on top of its own. A small test on Metal did this: wgpu and our own queue used each other's
 buffers. The order of work in one window image is not tested yet.
 
-The workspace forbids unsafe code except in listed places. The Metal and Vulkan backends will be
-two more, each in a module of its own.
+The workspace forbids unsafe code except in listed places. The Metal backend will be one more, in a
+module of its own.
 
 ## Other languages and shared libraries
 
@@ -612,7 +633,7 @@ Bevy does. Applications ship statically linked.
 3. **Core.** Queues, storage and layout replace those of `rxui`. The tests of 0.2 that do not
    depend on flexbox have to pass.
 4. **Text.** The trimmed copy replaces cosmic-text. Layouts are compared with 0.2.
-5. **Scene and backends.** Metal, wgpu, then Vulkan.
+5. **Scene and backends.** Metal and wgpu.
 6. **Controls and examples** move to the typed elements and the new layout, one group at a time.
 7. **Migration guide**, tried on two real applications, a dashboard and a HUD over live video,
    and the release.
@@ -637,4 +658,5 @@ Bevy does. Applications ship statically linked.
   need are in the core from the start. Hot reload and the inspector of 0.2 are part of 0.3.0.
 - Code that changes a plain field calls `cx.notify()`, and debug builds warn if it is missing.
 - `margin` stays.
+- macOS 14 is the minimum, and a newer one is acceptable too.
 - System layers for panels, which scroll without drawing, come after 0.3.0.

@@ -442,7 +442,12 @@ impl Tree {
         while child != NONE {
             let layout = &self.style(child).layout;
             let margin = sides(&layout.margin);
-            let length = layout.size[main];
+            let mut length = layout.size[main];
+            if main == 1 && length.kind == Length::FIT && self.heads[child as usize].kind.scrolls()
+            {
+                // It would never scroll if it could be longer than the room for it.
+                length.kind = Length::SHRINK;
+            }
             let (min, max) = (layout.min[main], layout.max[main]);
             let unknown = exact[cross].is_none() && filling == Filling::None;
             if unknown && self.fills(child, cross, main) {

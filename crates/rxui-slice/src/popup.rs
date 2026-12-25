@@ -1,4 +1,4 @@
-//! Content that is placed next to an anchor, above everything else.
+//! Content that is placed next to an element, above everything else.
 //!
 //! The content is not below its anchor in the tree. It is in a second tree, whose root covers the
 //! window, so no parent cuts it and it is drawn last. At the place where the view wrote it, a
@@ -26,7 +26,7 @@ pub enum Side {
     Right,
     Left,
 }
-/// Where a popup is. The anchor is the element that the popup is written into.
+/// Where a popup is. Its anchor is the element before it, or the one around it if it is the first.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
     /// The preferred side. The opposite one is used if there is more room.
@@ -64,6 +64,37 @@ impl Tree {
             }
             parent => parent,
         }
+    }
+    /// The element that a popup is next to: the last one before its holder.
+    fn anchor(&self, holder: u32) -> u32 {
+        let mut e = holder;
+        loop {
+            let mut before = self.links[e as usize].previous;
+            while before != NONE {
+                if let Some(last) = self.last_element(before) {
+                    return last;
+                }
+                before = self.links[before as usize].previous;
+            }
+            e = self.links[e as usize].parent;
+            if e == NONE || self.heads[e as usize].kind != Kind::Group {
+                return e;
+            }
+        }
+    }
+    /// The element itself, or the last one in a group.
+    fn last_element(&self, e: u32) -> Option<u32> {
+        if self.heads[e as usize].kind != Kind::Group {
+            return Some(e);
+        }
+        let mut child = self.links[e as usize].last;
+        while child != NONE {
+            if let Some(last) = self.last_element(child) {
+                return Some(last);
+            }
+            child = self.links[child as usize].previous;
+        }
+        None
     }
     /// The popup that contains an element.
     pub(crate) fn popup_around(&self, mut e: u32) -> Option<u32> {
@@ -120,7 +151,7 @@ impl Tree {
                 element: e, holder, ..
             } = self.popups[i];
             let place = self.popups[i].spec.place;
-            let anchor = self.window_rect(self.parent(holder));
+            let anchor = self.window_rect(self.anchor(holder));
             let main = matches!(place.side, Side::Below | Side::Above) as usize;
             let cross = 1 - main;
             let (start, end) = (anchor[main], anchor[main] + anchor[main + 2]);
@@ -216,7 +247,7 @@ impl Window {
     /// it means.
     pub(crate) fn close_popups_outside(&mut self, path: &[Named]) {
         for popup in self.tree.popups.iter().rev() {
-            let anchor = self.tree.parent(popup.holder);
+            let anchor = self.tree.anchor(popup.holder);
             if path.iter().any(|p| p.0 == popup.element || p.0 == anchor) {
                 return;
             }

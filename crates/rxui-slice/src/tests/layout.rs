@@ -942,3 +942,28 @@ mod taffy_agrees {
     }
 }
 pub(super) use taffy_agrees::Random;
+#[test]
+fn a_scroll_area_leaves_room_for_the_others() {
+    struct Page(Value<f32>);
+    impl View for Page {
+        fn build(&self, ui: &mut Ui<'_, Self>) {
+            ui.column().height(200.).show(|ui| {
+                ui.block().height(30.);
+                ui.scroll().show(|ui| {
+                    ui.block().height(&self.0);
+                });
+                ui.block().height(20.);
+            });
+        }
+    }
+    let content = Value::new(50.);
+    let mut t = Test::new(Page(content.clone()));
+    let scroll = t.kind(Kind::Scroll);
+    assert_eq!(t.rect(scroll)[3], 50.);
+    content.set(1000.);
+    t.frame();
+    assert_eq!(t.rect(scroll)[3], 150.);
+    content.set(60.);
+    t.frame();
+    assert_eq!(t.rect(scroll)[3], 60.);
+}
