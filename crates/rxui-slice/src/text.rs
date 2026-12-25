@@ -4,6 +4,7 @@ use crate::{
     icon::Icon,
     scene::{GlyphUpload, Kind},
 };
+use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// How a text looks, as far as it changes glyphs and sizes.
@@ -108,6 +109,51 @@ pub struct TextPart {
     /// How many of the glyphs belong to this part and to those before it.
     pub glyphs: usize,
 }
+/// A place where a caret can be, and the character after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Caret {
+    /// The byte of the text.
+    pub at: usize,
+    /// Distance of the caret from the left of the text.
+    pub x: f32,
+    /// The other side of the character, which is to the left in text from right to left. At the end
+    /// of a line, this is [`Self::x`].
+    pub end: f32,
+}
+/// The characters of one line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CaretLine {
+    /// The bytes of the line, without a line break. A line that wraps ends where the next begins.
+    pub range: Range<usize>,
+    /// One for each character in the order of the text, and one for the end of the line.
+    pub carets: Vec<Caret>,
+}
+impl CaretLine {
+    /// Adds the caret at the end, and moves the line to where it is drawn.
+    pub(crate) fn finish(&mut self, end: usize, fit: Fit, share: f32) {
+        self.range.end = end;
+        let x = self.carets.last().map_or(0., |c| c.end);
+        self.carets.push(Caret { at: end, x, end: x });
+        let sides = self.carets.iter().flat_map(|c| [c.x, c.end]);
+        match fit {
+            Fit::Wrap(width) if share > 0. => {
+                let [left, right] = sides.fold([f32::INFINITY, f32::NEG_INFINITY], |s, x| {
+                    [s[0].min(x), s[1].max(x)]
+                });
+                let by = ((width - (right - left)) * share).max(0.) - left;
+                for caret in &mut self.carets {
+                    (caret.x, caret.end) = (caret.x + by, caret.end + by);
+                }
+            }
+            Fit::Ellipsis(width) => {
+                for caret in &mut self.carets {
+                    (caret.x, caret.end) = (caret.x.min(width), caret.end.min(width));
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Shapes text and keeps the glyph textures. One engine serves all windows of a thread.
 pub trait TextEngine {
@@ -169,14 +215,62 @@ pub trait TextEngine {
         });
         size
     }
-    /// Appends the places where a caret can be in a text of one line: a byte of the text, and
-    /// the distance from the left. The bytes increase, and the last one is the length.
+    /// Appends the lines of a text with several styles, as [`Self::rich_glyphs`] draws them. See
+    /// [`Self::caret_lines`]. This version ignores the styles.
+    fn rich_caret_lines(&mut self, text: &RichText<'_>, out: &mut Vec<CaretLine>) {
+        let share = text.share.unwrap_or(0.);
+        self.caret_lines(text.text, &text.style, text.fit, share, out);
+    }
+    /// Appends the lines of a text with the places of their characters, as [`Self::glyphs`] draws
+    /// them, or [`Self::aligned_glyphs`] if `share` is not zero. An ellipsis cuts nothing here, so
+    /// the characters that it hides are at the end of the line.
     ///
     /// This version is slow and only right for text from left to right.
-    fn carets(&mut self, text: &str, style: &TextStyle, out: &mut Vec<(usize, f32)>) {
-        let ends = text.grapheme_indices(true).map(|(at, _)| at);
-        for at in ends.chain([text.len()]) {
-            out.push((at, self.measure(&text[..at], style, Fit::Line)[0]));
+    fn caret_lines(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        fit: Fit,
+        share: f32,
+        out: &mut Vec<CaretLine>,
+    ) {
+        let mut start = 0;
+        let wraps = matches!(fit, Fit::Wrap(_));
+        let paragraphs = text.split(|c| wraps && c == '\n');
+        for paragraph in paragraphs {
+            let mut line = CaretLine::default();
+            (line.range, line.carets) = (start..start, Vec::new());
+            let mut before = 1;
+            for (at, part) in paragraph.grapheme_indices(true) {
+                if wraps {
+                    let height = self.measure(&paragraph[..at + part.len()], style, fit)[1];
+                    let number = (height / style.line_height).round() as u32;
+                    if number > before {
+                        before = number;
+                        let next = start + at..start + at;
+                        line.finish(next.start, fit, share);
+                        let carets = Vec::new();
+                        out.push(std::mem::replace(
+                            &mut line,
+                            CaretLine {
+                                range: next,
+                                carets,
+                            },
+                        ));
+                    }
+                }
+                let from = line.range.start - start;
+                let [x, end] = [at, at + part.len()]
+                    .map(|to| self.measure(&paragraph[from..to], style, Fit::Line)[0]);
+                line.carets.push(Caret {
+                    at: start + at,
+                    x,
+                    end,
+                });
+            }
+            line.finish(start + paragraph.len(), fit, share);
+            out.push(line);
+            start += paragraph.len() + 1;
         }
     }
     /// The image of an icon in a square of this size, whose top left is a whole physical pixel.
@@ -197,6 +291,11 @@ pub trait TextEngine {
     fn take_uploads(&mut self) -> Vec<GlyphUpload>;
     /// Gives all glyph images again with the next [`Self::take_uploads`], for a new backend.
     fn upload_again(&mut self);
+    /// Whether a glyph had no room in the textures since the last call. The core then writes all glyphs
+    /// again with the next change, because there may be room by then.
+    fn take_missing(&mut self) -> bool {
+        false
+    }
     /// Increases when texels moved, so that all glyphs of all windows have to be written again.
     /// Each window compares it in its next frame. Until then, its last picture stays right.
     fn generation(&self) -> u32;

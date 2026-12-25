@@ -7,7 +7,7 @@ use crate::{
     follow::{self, Follower, Track, touched},
     record::{Bound, Content, NO_PARENT, Node, Setting, Site, found_mistake},
     scene::Paint,
-    tree::{Condition, NONE, What},
+    tree::{NONE, What},
     window::Window,
     words::Out,
 };
@@ -86,15 +86,15 @@ impl Checks {
     }
 }
 const PLAIN: &str = "a plain field or a value that `build` read changed, but nothing follows it \
-                     here. Bind a `Value`, or read it in `ui.part`. For the first state only, use \
-                     `ui.keep`";
-const CONDITION: &str = "the condition of a part would give another result now, but nothing follows \
-                         the plain field that changed. Make it a `Value`";
+                     here. Bind a `Value`, or read it in a function, such as that of `ui.text` or \
+                     `ui.part`. For the first state only, use `ui.keep`";
+const CAPTURED: &str = "the functions of a row captured something that is different now, and keep the \
+                        old one. Read it from `this` inside of the function";
 const DRAWN: &str = "a canvas would draw something else now. `Plot::sample_at` does not follow its \
                      series, but `Series::samples` does. Call `cx.notify()` after changing a plain \
                      field";
 const FORGOTTEN: &str =
-    "a part would give another result now. Call `cx.notify()` after changing a plain field";
+    "this would give another result now. Call `cx.notify()` after changing a plain field";
 
 fn quietly<R>(f: impl FnOnce() -> R) -> Option<R> {
     quietly_as(Track::Off, f)
@@ -128,6 +128,7 @@ impl Window {
         }
     }
     /// Turns the check of debug builds on or off. It costs as much as building everything.
+    /// A release build has no check, and this does nothing there.
     pub fn set_checks(&mut self, on: bool) {
         self.checks.on = on;
     }
@@ -166,6 +167,8 @@ impl Window {
         self.checks.loose = follow::loose_changes();
         let listened = self.checks.listened.take();
         let mut found = Vec::new();
+        // What a whole build or template finds is often a function that is in `found` already.
+        let mut wider = Vec::new();
         for e in 0..self.tree.heads.len() as u32 {
             if self.tree.heads[e as usize].birth == 0 || !self.tree.is_here(e) {
                 continue;
@@ -176,9 +179,9 @@ impl Window {
             };
             for bind in &extra.binds {
                 let mut out = Out::default();
-                let setting = quietly(|| (bind.run)(&mut out));
+                let setting = quietly(|| bind.run.run(&mut out));
                 if setting.is_some_and(|s| !self.shows(e, s, &out)) {
-                    found.push((bind.site, PLAIN));
+                    found.push((bind.site, FORGOTTEN));
                 }
             }
             let Some(scope) = &extra.scope else {
@@ -191,7 +194,7 @@ impl Window {
             if let What::Canvas(draw, drawing) = &scope.what {
                 let size = self.tree.geometry[e as usize].size;
                 let mut canvas = Canvas::new(size, self.around().theme.clone());
-                let done = quietly_as(Track::Signature, || draw(&mut canvas));
+                let done = quietly_as(Track::Signature(0), || draw(&mut canvas));
                 if done.is_some() && !canvas.drawing.is_same(drawing) {
                     found.push((scope.site, DRAWN));
                 }
@@ -201,12 +204,9 @@ impl Window {
                 continue;
             }
             let mut rec = self.recorder(scope.states.clone());
-            rec.last_variant = scope.variant;
-            // `cx.notify()` runs the content of a part again, but not its condition.
-            let differs = |c: &Condition| quietly(|| (c.run)()).is_some_and(|new| new != c.is_met);
+            rec.last_variant = scope.variant.clone();
             let message = match &scope.what {
                 What::Build(_) => PLAIN,
-                _ if scope.condition.as_deref().is_some_and(differs) => CONDITION,
                 _ => FORGOTTEN,
             };
             let size = self.tree.geometry[e as usize].size;
@@ -222,14 +222,18 @@ impl Window {
             });
             if let What::Each(each) = &scope.what {
                 self.check_rows(each, &mut found);
-            } else if done.is_some()
-                && let Some(site) = self.difference(e, &rec.nodes, scope.site)
-            {
-                found.push((site, message));
+            } else if done.is_some() {
+                if let Some(site) = self.difference(e, &rec.nodes, scope.site) {
+                    match scope.what {
+                        What::Build(_) => wider.push((site, message)),
+                        _ => found.push((site, message)),
+                    }
+                }
+                self.check_captured(e, &rec.nodes, &mut wider);
             }
         }
         self.home = self.id;
-        for (site, message) in found {
+        for (site, message) in found.into_iter().chain(wider) {
             if self.checks.reported.insert(site) {
                 let listener = match listened {
                     Listened::One(at) => {
@@ -261,10 +265,74 @@ impl Window {
                 let n = template.first_bind + n as u16;
                 let setting = quietly(|| each.rows.run(n, record, &mut out));
                 if setting.is_some_and(|s| !self.shows(base + bind.part, s, &out)) {
-                    found.push((bind.site, PLAIN));
+                    found.push((bind.site, FORGOTTEN));
                 }
             }
         }
+    }
+    /// Compares the functions of new templates with the rows, which still have the old ones.
+    fn check_captured(&self, parent: u32, nodes: &[Node], found: &mut Vec<(Site, &'static str)>) {
+        for (e, node) in self.pairs(parent, nodes) {
+            let (Some(Content::Each(new, rows)), Some(each)) = (&node.content, self.tree.each(e))
+            else {
+                continue;
+            };
+            let same = |(a, b): (&Vec<Node>, &Vec<Node>)| same_template(a, b);
+            if new.len() != each.nodes.len()
+                || !new.iter().zip(&*each.nodes).all(same)
+                || !rows.copy_rows(&*each.rows)
+            {
+                continue;
+            }
+            for &record in &each.order {
+                let base = each.records[record as usize].base;
+                let template = each.template_of(record);
+                for (n, bind) in (template.first_bind..).zip(&template.binds) {
+                    let mut out = Out::default();
+                    let setting = quietly(|| rows.run(n, record, &mut out));
+                    if setting.is_some_and(|s| !self.shows(base + bind.part, s, &out)) {
+                        found.push((bind.site, CAPTURED));
+                    }
+                }
+                for (e, part) in (base..).zip(&template.parts) {
+                    let Some((n, site)) = part.content else {
+                        continue;
+                    };
+                    let scope = self.tree.extra(e).and_then(|x| x.scope.as_ref());
+                    let states = scope.map_or_else(Vec::new, |s| s.states.clone());
+                    let mut rec = self.recorder(states);
+                    let done = quietly(|| rows.part(n, record)(&mut rec));
+                    if done.is_some()
+                        && let Some(site) = self.difference(e, &rec.nodes, site)
+                    {
+                        found.push((site, CAPTURED));
+                    }
+                }
+            }
+        }
+    }
+    /// The element of each node that has the same place and kind.
+    fn pairs<'a>(&self, parent: u32, nodes: &'a [Node]) -> Vec<(u32, &'a Node)> {
+        let mut places = vec![(parent, self.tree.links[parent as usize].first)];
+        let mut pairs = Vec::new();
+        for node in nodes {
+            let at = match node.parent {
+                NO_PARENT => 0,
+                parent => parent as usize + 1,
+            };
+            let e = places[at].1;
+            if e == NONE || self.tree.heads[e as usize].kind != node.kind {
+                break;
+            }
+            places[at].1 = self.tree.links[e as usize].next;
+            let inside = match node.content {
+                Some(_) => NONE,
+                None => self.tree.links[e as usize].first,
+            };
+            places.push((e, inside));
+            pairs.push((e, node));
+        }
+        pairs
     }
     /// Finds the first place where recorded content and the elements differ.
     fn difference(&self, parent: u32, nodes: &[Node], site: Site) -> Option<Site> {
@@ -283,7 +351,7 @@ impl Window {
             for (bound, ..) in &node.binds {
                 let mut out = Out::default();
                 if let Bound::View(run) = bound {
-                    match quietly(|| run(&mut out))? {
+                    match quietly(|| run.run(&mut out))? {
                         Setting::Text => text = out.words(),
                         setting => setting.apply(&mut style),
                     }

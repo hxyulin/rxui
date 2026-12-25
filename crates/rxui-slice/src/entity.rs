@@ -1,12 +1,15 @@
 //! Views with their state, and what listeners get.
 use crate::{
     engine::{self, InvalidFontError},
+    focus::{Modifiers, held_modifiers},
     follow::{self, Follow, Followed, request_sweep},
     input::EventState,
+    key::KeyId,
     native::WindowHandle,
-    react,
+    react::{self, Reaction},
     refs::{ElementRef, Request, request, request_blur},
     send::{self, Sender},
+    tasks::{self, TaskResult},
     theme::{self, Density, ThemeMode, Themes},
     timer::{self, Task},
     value::Source,
@@ -29,7 +32,9 @@ struct Inner<V> {
     follow: Follow,
     /// Where `ui.keep` and `ui.on_mount` find something again when a part runs again. It is the ID
     /// of a view. Each control has its own.
-    place: u64,
+    place: KeyId,
+    /// The windows and movables that showed it, see [`follow::queue_bit`].
+    shown: Cell<u64>,
     value: RefCell<V>,
     attached: RefCell<Vec<Box<dyn Attached>>>,
 }
@@ -68,7 +73,7 @@ impl<V: 'static> Entity<V> {
     /// Makes an entity.
     pub fn new(value: V) -> Self {
         let follow = Follow::new();
-        let place = follow.id.into();
+        let place = KeyId::of_id(follow.id);
         Self::with_place(value, follow, place)
     }
     /// Makes an entity whose fields need something that belongs to it, such as a
@@ -98,15 +103,16 @@ impl<V: 'static> Entity<V> {
             let value = f(&mut setup);
             let follow = Follow::new();
             Inner {
-                place: follow.id.into(),
+                place: KeyId::of_id(follow.id),
                 follow,
+                shown: Cell::new(0),
                 value: RefCell::new(value),
                 attached: RefCell::new(setup.attached),
             }
         }))
     }
     /// Makes the state of a control for its place.
-    pub(crate) fn of_control(value: V, place: u64) -> Self {
+    pub(crate) fn of_control(value: V, place: KeyId) -> Self {
         Self::with_place(value, Follow::new(), place)
     }
     /// The entity as something that a place keeps.
@@ -120,10 +126,11 @@ impl<V: 'static> Entity<V> {
     pub(crate) fn replace(&self, value: V) -> V {
         self.0.value.replace(value)
     }
-    fn with_place(value: V, follow: Follow, place: u64) -> Self {
+    fn with_place(value: V, follow: Follow, place: KeyId) -> Self {
         Self(Rc::new(Inner {
             follow,
             place,
+            shown: Cell::new(0),
             value: RefCell::new(value),
             attached: RefCell::default(),
         }))
@@ -142,6 +149,10 @@ impl<V: 'static> Entity<V> {
     /// If the entity is being read or updated.
     pub fn update<R>(&self, f: impl FnOnce(&mut V, &mut Cx<'_, V>) -> R) -> R {
         let result = self.update_for(None, f);
+        #[cfg(debug_assertions)]
+        if self.0.shown.get() != 0 {
+            follow::changed_loosely();
+        }
         run_deferred();
         result
     }
@@ -195,11 +206,16 @@ impl<V: 'static> Entity<V> {
             request_sweep(self.0.clone());
         }
     }
-    pub(crate) fn place(&self) -> u64 {
+    pub(crate) fn place(&self) -> KeyId {
         self.0.place
     }
     pub(crate) fn id(&self) -> u32 {
         self.0.follow.id
+    }
+    /// Notes that something in this window or movable can read the state.
+    pub(crate) fn show_in(&self, queue: u16) {
+        let shown = &self.0.shown;
+        shown.set(shown.get() | follow::queue_bit(queue));
     }
 }
 /// A handle that does not keep its entity.
@@ -251,18 +267,20 @@ impl<V: 'static> Setup<V> {
         &mut self,
         source: &S,
         f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
-    ) where
+    ) -> Reaction
+    where
         S::Item: ToOwned,
     {
-        let handler = react::on_change(self.entity.clone(), source, f);
-        self.attached.push(Box::new(handler));
+        let (reaction, end) = react::on_change(self.entity.clone(), source, f);
+        self.attached.push(Box::new(end));
+        reaction
     }
     /// See [`Cx::handler`].
     pub fn handler<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::weak(self.entity.clone(), f)
+        Handler::new(self.entity.clone(), f)
     }
 }
 
@@ -273,9 +291,18 @@ pub struct Cx<'a, V> {
     event: Option<&'a EventState>,
 }
 impl<V: 'static> Cx<'_, V> {
-    /// Tells that a plain field changed. All parts that read this view run in the next frame.
+    /// Tells that a plain field changed. In the next frame, everything runs again that gets this view
+    /// as `this`: bindings, parts, conditions and the functions of rows. Only what differs changes the
+    /// elements. Several calls before a frame count once.
+    ///
+    /// Two things stay as they are. [`View::build`](crate::View::build) does not run again, and a
+    /// function keeps what it captured. Debug builds warn about both.
+    ///
+    /// The frame looks at all elements of the windows that show the view. So for something that changes
+    /// in each frame, a [`Value`](crate::Value) is better.
     pub fn notify(&mut self) {
         self.entity.0.follow.changed();
+        follow::notify(self.entity.id(), self.entity.0.shown.get());
     }
     /// A handle to the view.
     pub fn entity(&self) -> &Entity<V> {
@@ -319,12 +346,13 @@ impl<V: 'static> Cx<'_, V> {
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::weak(self.entity.downgrade(), f)
+        Handler::new(self.entity.downgrade(), f)
     }
     /// Runs `f` for each message that another thread sends. This happens before the bindings of a
     /// frame, or without a frame if the window is hidden.
     ///
-    /// The sender ends with the entity. It holds up to 65,536 messages, and refuses more. A frame
+    /// The sender ends with the entity, with its last clone, or after [`Sender::close`]. It holds up to
+    /// 65,536 messages, and refuses more. A frame
     /// handles messages for about 2 ms, and later ones wait for the next frame. Senders take
     /// turns, so an important message needs a sender of its own to overtake a flood.
     ///
@@ -352,8 +380,9 @@ impl<V: 'static> Cx<'_, V> {
     /// - It does not run for the first value.
     /// - It runs once for all changes since the last frame, also if the value is back at its start.
     ///   If each change matters, use [`Self::sender`].
-    /// - It ends with the entity, and also works while no window shows the entity. Do not call this
-    ///   in a function that runs again and again, because each call adds a handler.
+    /// - It ends with the entity, and also works while no window shows the entity. To end it earlier,
+    ///   keep the [`Task`] of [`Reaction::into_task`]. Without that, do not call this in a function
+    ///   that runs again and again, because each call adds a handler.
     /// - A handler runs at most 100 times in one frame. If handlers change values in a circle, they
     ///   stop then, and an error is logged.
     #[track_caller]
@@ -361,11 +390,13 @@ impl<V: 'static> Cx<'_, V> {
         &mut self,
         source: &S,
         f: impl Fn(&mut V, <S::Item as ToOwned>::Owned, &mut Cx<'_, V>) + 'static,
-    ) where
+    ) -> Reaction
+    where
         S::Item: ToOwned,
     {
-        let handler = react::on_change(self.entity.downgrade(), source, f);
-        self.entity.attach(handler);
+        let (reaction, end) = react::on_change(self.entity.downgrade(), source, f);
+        self.entity.attach(end);
+        reaction
     }
     /// Runs `f` once after some time, before the bindings of a frame. Dropping the [`Task`] cancels it.
     /// It also ends with the entity.
@@ -382,12 +413,89 @@ impl<V: 'static> Cx<'_, V> {
         self.entity.attach(end);
         task
     }
+    /// Runs a future on another thread, then `done` with its result.
+    ///
+    /// `done` runs before the bindings of a frame, at the place of messages from a [`Sender`]. If the
+    /// future panics, it gets a [`TaskError`](crate::TaskError). Dropping the [`Task`] cancels, and
+    /// the task ends with the entity.
+    ///
+    /// The threads belong to RXUI and have no driver for sockets or timers. A future that needs the
+    /// one of another runtime starts there: `cx.spawn(runtime.spawn(future), ..)`. Do not block in a
+    /// future, because only four threads run them all. In a browser, the thread of the page runs it.
+    ///
+    /// ```
+    /// use rxui_slice::{Task, TestUi, Ui, Value, View};
+    ///
+    /// #[derive(Default)]
+    /// struct Page {
+    ///     answer: Value<String>,
+    ///     load: Option<Task>,
+    /// }
+    /// impl View for Page {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.label(&self.answer);
+    ///         ui.button("Ask").on_click(|this, cx| {
+    ///             this.load = Some(cx.spawn(async { 6 * 7 }, |this, result, _| {
+    ///                 this.answer.set(match result {
+    ///                     Ok(n) => n.to_string(),
+    ///                     Err(panic) => panic.to_string(),
+    ///                 });
+    ///             }));
+    ///         });
+    ///     }
+    /// }
+    /// let mut t = TestUi::new(Page::default(), [400., 300.]);
+    /// t.click("Ask");
+    /// t.finish_tasks();
+    /// assert!(t.has("42"));
+    /// ```
+    pub fn spawn<T: Send + 'static>(
+        &mut self,
+        future: impl Future<Output = T> + Send + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn(self.entity.downgrade(), future, done);
+        self.entity.attach(end);
+        task
+    }
+    /// Runs work that waits or computes for long on another thread, such as reading a file, then
+    /// `done` with its result. See [`Self::spawn`].
+    ///
+    /// Up to 64 jobs run at the same time, and others wait. Work that has begun cannot be stopped,
+    /// so a cancelled job only loses its result. In a browser, the page stands still while it runs.
+    pub fn spawn_blocking<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn_blocking(self.entity.downgrade(), work, done);
+        self.entity.attach(end);
+        task
+    }
+    /// Runs a future that is not [`Send`] on this thread, between frames, then `done` with its
+    /// result. Futures of a browser are such. See [`Self::spawn`].
+    ///
+    /// Each step takes time from a frame, so steps have to be short.
+    pub fn spawn_local<T: 'static>(
+        &mut self,
+        future: impl Future<Output = T> + 'static,
+        done: impl FnOnce(&mut V, TaskResult<T>, &mut Cx<'_, V>) + 'static,
+    ) -> Task {
+        let (task, end) = tasks::spawn_local(self.entity.downgrade(), future, done);
+        self.entity.attach(end);
+        task
+    }
+    /// Keys that are held now, such as Shift during a click.
+    pub fn modifiers(&self) -> Modifiers {
+        held_modifiers()
+    }
     /// Gives the keyboard focus to an element, and scrolls to it. The element can also be one that
     /// the next frame creates.
     pub fn focus(&mut self, element: &ElementRef) {
         request(element, Request::Focus);
     }
-    /// Takes the keyboard focus from the element that has it.
+    /// Takes the keyboard focus from the element that has it, in the window of this listener. Without a
+    /// window, as in a message or a timer, this does nothing and logs a warning.
     pub fn blur(&mut self) {
         request_blur();
     }
@@ -469,16 +577,8 @@ impl<E> fmt::Debug for Handler<E> {
     }
 }
 impl<E: 'static> Handler<E> {
+    /// It does not keep the entity, as nothing does that calls back into one.
     pub(crate) fn new<V: 'static>(
-        entity: &Entity<V>,
-        f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
-    ) -> Self {
-        let entity = entity.clone();
-        Self(Rc::new(move |event| {
-            entity.update_for(None, |view, cx| f(view, event, cx));
-        }))
-    }
-    fn weak<V: 'static>(
         entity: WeakEntity<V>,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Self {
@@ -506,11 +606,8 @@ impl<E: 'static> Handler<E> {
 /// Runs what handlers left to do, in order. Inside of an update, this waits for its end, because
 /// a handler can be for the entity that is being updated.
 pub(crate) fn run_deferred() {
-    while UPDATING.get() == 0 {
+    while DEFERRED.with_borrow(|d| !d.is_empty()) && UPDATING.get() == 0 {
         let calls = DEFERRED.take();
-        if calls.is_empty() {
-            return;
-        }
         for call in calls {
             call();
         }

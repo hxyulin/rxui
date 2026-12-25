@@ -1,11 +1,13 @@
 //! Values that elements follow.
 use crate::{
+    animation,
     follow::{
         self, Derive, DeriveSlot, Follow, Followed, attach_derive, count_set, prepare_queues,
         request_sweep,
     },
     list::{DerivedList, ListValue, Row, RowId},
     react,
+    seal::Sealed,
     selection::Selection,
     send, timer,
 };
@@ -20,6 +22,15 @@ use std::{
     },
     time::Duration,
 };
+
+// An edit can have changed the value even when its callback unwinds.
+struct Edit<'a>(&'a Follow);
+impl Drop for Edit<'_> {
+    fn drop(&mut self) {
+        count_set();
+        self.0.changed();
+    }
+}
 
 struct Inner<T> {
     follow: Follow,
@@ -84,19 +95,18 @@ impl<T: 'static> Value<T> {
     {
         let mut old = self.0.value.borrow_mut();
         if *old != value {
-            let old = std::mem::replace(&mut *old, value);
+            let retired = std::mem::replace(&mut *old, value);
+            drop(old);
             count_set();
             self.0.follow.changed();
             // Dropping it may run code of the application, which may read this value.
-            drop(old);
+            drop(retired);
         }
     }
     /// Changes the value in place. It counts as changed in any case. See also [`Self::modify`].
     pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let result = f(&mut self.0.value.borrow_mut());
-        count_set();
-        self.0.follow.changed();
-        result
+        let _edit = Edit(&self.0.follow);
+        f(&mut self.0.value.borrow_mut())
     }
     /// Changes the value in place, and compares it with a copy of the old one. Its followers run
     /// only if it differs. [`Self::update`] needs no copy, but always counts as a change.
@@ -104,14 +114,13 @@ impl<T: 'static> Value<T> {
     where
         T: Clone + PartialEq,
     {
+        let old;
+        let edit = Edit(&self.0.follow);
         let mut value = self.0.value.borrow_mut();
-        let old = value.clone();
+        old = value.clone();
         let result = f(&mut value);
-        let differs = *value != old;
-        drop(value);
-        if differs {
-            count_set();
-            self.0.follow.changed();
+        if *value == old {
+            std::mem::forget(edit);
         }
         result
     }
@@ -131,17 +140,22 @@ impl<T: 'static> Value<T> {
             newest: Mutex::new(None),
             queued: AtomicBool::new(false),
         });
-        let id = follow::new_id();
+        let id = follow::new_key();
         let end: Rc<dyn Drain> = Rc::new(WriterEnd {
             slot: slot.clone(),
             value: Rc::downgrade(&self.0),
         });
+        let mut retired = Vec::new();
         WRITERS.with_borrow_mut(|writers| {
             // Ends of writers or values that are gone stay until the map has doubled.
             if writers.len() == writers.capacity() {
-                writers.retain(|_, end| end.is_live());
+                retired.extend(
+                    writers
+                        .extract_if(|_, end| !end.is_live())
+                        .map(|(_, end)| end),
+                );
             }
-            writers.insert(id, end);
+            writers.insert(id, end)
         });
         Writer {
             slot,
@@ -149,15 +163,40 @@ impl<T: 'static> Value<T> {
             inbox: INBOX.with(Arc::clone),
         }
     }
+    /// A copy, without following the value.
+    pub(crate) fn now(&self) -> T
+    where
+        T: Clone,
+    {
+        self.0.value.borrow().clone()
+    }
+    /// The same for all handles of a value.
+    pub(crate) fn address(&self) -> *const () {
+        Rc::as_ptr(&self.0).cast()
+    }
+    pub(crate) fn downgrade(&self) -> WeakValue<T> {
+        WeakValue(Rc::downgrade(&self.0))
+    }
     #[cfg(test)]
     pub(crate) fn followers(&self) -> usize {
         self.0.follow.len()
     }
 }
 
+/// Does not keep the value.
+pub(crate) struct WeakValue<T>(Weak<Inner<T>>);
+impl<T> WeakValue<T> {
+    pub fn upgrade(&self) -> Option<Value<T>> {
+        self.0.upgrade().map(Value)
+    }
+    pub fn address(&self) -> *const () {
+        self.0.as_ptr().cast()
+    }
+}
+
 /// Something that can be followed: a [`Value`], a [`Derived`], a list or a
 /// [`Selection`](crate::Selection).
-pub trait Source: Clone + 'static {
+pub trait Source: Sealed + Clone + 'static {
     /// What a function gets to read.
     type Item: ?Sized;
     /// Reads it in place. What runs now follows it.
@@ -196,12 +235,14 @@ impl Source for Selection {
 
 /// Two to four sources that give one value, as in `(&a, &b).derive(|a, b| a + b)`. For others, use
 /// [`derive()`].
-pub trait Values<F, R> {
+/// Only RXUI implements it.
+pub trait Values<F, R>: Sealed {
     /// Computes a value from all of them, see [`derive()`].
     fn derive(self, f: F) -> Derived<R>;
 }
 macro_rules! values {
     ($($source:ident $name:ident),*) => {
+        impl<$($source: Source,)*> Sealed for ($(&$source,)*) {}
         impl<$($source: Source,)* R, F> Values<F, R> for ($(&$source,)*)
         where
             R: PartialEq + 'static,
@@ -248,14 +289,20 @@ struct DeriveNode<T, F> {
     f: F,
 }
 impl<T: PartialEq + 'static, F: Fn() -> T> Derive for DeriveNode<T, F> {
+    fn busy(&self) -> bool {
+        self.value
+            .upgrade()
+            .is_some_and(|value| value.value.try_borrow_mut().is_err())
+    }
     fn run(&self) {
         if let Some(value) = self.value.upgrade() {
             let new = self.slot.track(&self.f);
             let mut old = value.value.borrow_mut();
             if *old != new {
-                let old = std::mem::replace(&mut *old, new);
-                value.follow.changed();
+                let retired = std::mem::replace(&mut *old, new);
                 drop(old);
+                value.follow.changed();
+                drop(retired);
             }
         }
     }
@@ -283,7 +330,7 @@ pub fn derive<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Derived<T>
     Derived { value, slot }
 }
 impl<T: 'static> Derived<T> {
-    /// Returns a copy that contains all changes so far.
+    /// Returns the latest result. During a nested read the outer result stays visible.
     pub fn get(&self) -> T
     where
         T: Clone,
@@ -334,9 +381,9 @@ type Waker = Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Inbox {
     /// Writers with a value.
-    queued: Mutex<Vec<u32>>,
+    queued: Mutex<Vec<u64>>,
     /// Senders with messages.
-    announced: Mutex<Vec<u32>>,
+    announced: Mutex<Vec<u64>>,
     woken: AtomicBool,
     waker: Mutex<Option<Waker>>,
 }
@@ -350,21 +397,25 @@ impl Inbox {
         }
     }
     /// Notes a sender whose queue was empty.
-    pub fn announce(&self, id: u32) {
-        self.announced.lock().expect("lock poisoned").push(id);
+    pub fn announce(&self, id: u64) {
+        self.note(id);
         self.wake();
+    }
+    /// Notes a sender that has ended. This can wait until something else wakes the thread.
+    pub fn note(&self, id: u64) {
+        self.announced.lock().expect("lock poisoned").push(id);
     }
 }
 thread_local! {
     static RECEIVED: Cell<u32> = const { Cell::new(0) };
     pub(crate) static INBOX: Arc<Inbox> = Arc::default();
-    static WRITERS: RefCell<HashMap<u32, Rc<dyn Drain>>> = RefCell::default();
+    static WRITERS: RefCell<HashMap<u64, Rc<dyn Drain>>> = RefCell::default();
 }
 
 /// Sets a [`Value`] from any thread. Only the newest value counts.
 pub struct Writer<T> {
     slot: Arc<Slot<T>>,
-    id: u32,
+    id: u64,
     inbox: Arc<Inbox>,
 }
 impl<T> Clone for Writer<T> {
@@ -384,7 +435,12 @@ impl<T> fmt::Debug for Writer<T> {
 impl<T: Send> Writer<T> {
     /// Replaces the value in the next frame. The thread of the value wakes once per frame.
     pub fn set(&self, value: T) {
-        *self.slot.newest.lock().expect("lock poisoned") = Some(value);
+        let _retired = self
+            .slot
+            .newest
+            .lock()
+            .expect("lock poisoned")
+            .replace(value);
         if self.slot.queued.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -399,7 +455,13 @@ impl<T: Send> Writer<T> {
 /// Sets the function that wakes this thread when a [`Writer`] or a [`Sender`](crate::Sender) has
 /// something. Any thread may call it.
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
-    INBOX.with(|inbox| *inbox.waker.lock().expect("lock poisoned") = Some(Arc::new(wake)));
+    let _old = INBOX.with(|inbox| {
+        inbox
+            .waker
+            .lock()
+            .expect("lock poisoned")
+            .replace(Arc::new(wake))
+    });
 }
 /// Wakes this thread for a change that did not come from a [`Writer`]. In a browser, any code of
 /// the page can set a value, and no event loop looks afterwards what changed.
@@ -409,7 +471,10 @@ pub(crate) fn wake() {
 }
 /// Whether a writer, a sender or a timer waits for a frame.
 pub(crate) fn is_written() -> bool {
-    INBOX.with(|i| i.woken.load(Ordering::SeqCst)) || send::is_waiting() || timer::is_due()
+    INBOX.with(|i| i.woken.load(Ordering::SeqCst))
+        || send::is_waiting()
+        || timer::is_due()
+        || animation::is_due()
 }
 /// How often [`receive`] ran.
 #[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
@@ -446,11 +511,12 @@ pub(crate) fn receive(budget: Duration) {
     open_inbox();
     send::deliver(budget);
     timer::run_due();
+    animation::step_values();
     react::settle();
     // Changes that a handler made just now are done, so they need no other frame.
     #[cfg(target_arch = "wasm32")]
     INBOX.with(|inbox| {
-        let is_empty = |list: &Mutex<Vec<u32>>| list.lock().expect("lock poisoned").is_empty();
+        let is_empty = |list: &Mutex<Vec<u64>>| list.lock().expect("lock poisoned").is_empty();
         if is_empty(&inbox.queued) && is_empty(&inbox.announced) {
             inbox.woken.store(false, Ordering::SeqCst);
         }

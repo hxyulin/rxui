@@ -246,6 +246,18 @@ fn rows(count: usize) {
         "{count:>6} rows  one value {:>25.1}   {last:?}",
         median(spent)
     );
+    let removal = (0..5).map(|_| {
+        show.set(true);
+        window.frame(&mut Fixed);
+        let before = instructions();
+        show.set(false);
+        window.frame(&mut Fixed);
+        instructions() - before
+    });
+    println!(
+        "{count:>6} rows  remove {:>28.0}",
+        median(removal.collect())
+    );
 }
 
 /// The same work while assistive technology is active. Each number has the frame and the update.

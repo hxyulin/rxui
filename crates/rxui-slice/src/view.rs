@@ -3,21 +3,23 @@ use crate::{
     access::{Role, RowFact},
     canvas::Canvas,
     each::{RowBind, RowCall, RowFns, RowPart, TypedRows},
-    edit::{InputSpec, TextChange},
+    edit::{AreaSpec, InputSpec},
     entity::{Cx, Entity, Handler},
     focus::{KeyEvent, RawKeyEvent},
     icon::Icon,
     input::{Cursor, EventState, On, PointerEvent, WheelEvent},
+    key::KeyId,
     list::{ListSource, Row, derive_rows},
     movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
         Background, Bound, Call, Content, Fill, Filled, Hook, InputText, IntoText, Listener, Node,
-        Prop, Property, Recorder, References, Run, Setting, Site, Slot, Target, TextSource, report,
+        OfView, Prop, Property, Recorder, Run, Setting, Shows, Site, Slot, Target, TextSource,
+        report,
     },
     refs::ElementRef,
     scene::{Paint, VideoSource},
-    source::hash,
+    seal::{CORE, Core, Sealed},
     style::{Align, Gradient, Justify, LayoutStyle, Length, Look, Shadow, Size, TextRole, clean},
     text::FontFamily,
     theme::{self, Theme},
@@ -31,8 +33,8 @@ use std::{fmt, hash::Hash, marker::PhantomData, rc::Rc};
 pub trait View: Sized + 'static {
     /// Creates the elements, once for each place where the view is shown.
     ///
-    /// A plain field that is read here does not update the screen. Use a [`Value`](crate::Value), or read it
-    /// in [`Ui::part`].
+    /// A plain field that is read here, outside of an inner function, does not update the screen. Use a
+    /// [`Value`](crate::Value), or read it in a function such as that of [`Ui::text`] or [`Ui::part`].
     fn build(&self, ui: &mut Ui<'_, Self>);
 }
 
@@ -47,11 +49,12 @@ pub trait Control<V: 'static> {
 }
 
 /// Something that takes elements: [`Ui`] or [`RowUi`].
-pub trait Surface {
+/// Only RXUI implements it.
+pub trait Surface: Sealed {
     #[doc(hidden)]
-    fn recorder(&mut self) -> &mut Recorder;
+    fn recorder(&mut self, _: Core) -> &mut Recorder;
     #[doc(hidden)]
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target);
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target);
 }
 /// Hides the private type in [`Surface`].
 pub struct SiteOf(Site);
@@ -62,7 +65,7 @@ pub struct Ui<'a, V: 'static> {
     entity: &'a Entity<V>,
     /// Where `ui.keep` finds something again: the place of the entity, or of a control that is
     /// being added.
-    place: u64,
+    place: KeyId,
 }
 impl<V> fmt::Debug for Ui<'_, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -84,20 +87,20 @@ impl<V, T> fmt::Debug for RowUi<'_, V, T> {
     }
 }
 impl<V> Surface for Ui<'_, V> {
-    fn recorder(&mut self) -> &mut Recorder {
+    fn recorder(&mut self, _: Core) -> &mut Recorder {
         self.rec
     }
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target) {
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target) {
         let node = &mut self.rec.nodes[at as usize];
         node.unbind(target);
         node.binds.push((Bound::View(run), site.0, target));
     }
 }
 impl<V, T> Surface for RowUi<'_, V, T> {
-    fn recorder(&mut self) -> &mut Recorder {
+    fn recorder(&mut self, _: Core) -> &mut Recorder {
         self.rec
     }
-    fn bind(&mut self, at: u32, run: Run, site: SiteOf, target: Target) {
+    fn bind(&mut self, _: Core, at: u32, run: Run, site: SiteOf, target: Target) {
         self.bind_row(at, RowBind::Shared(run), site.0, target);
     }
 }
@@ -151,6 +154,8 @@ pub mod kinds {
         Button,
         /// A text that can be edited.
         Input,
+        /// A text with several lines that can be edited.
+        TextArea,
         /// A scroll area.
         Scroll,
         /// An area whose size decides the content, or a list.
@@ -187,12 +192,12 @@ fn add(rec: &mut Recorder, kind: Kind) -> &mut Node {
 fn add_text(ui: &mut dyn Surface, kind: Kind, text: TextSource) {
     match text {
         TextSource::Fixed(words) => {
-            ui.recorder().add(kind, words);
+            ui.recorder(CORE).add(kind, words);
         }
         TextSource::Bound(run) => {
-            add(ui.recorder(), kind);
-            let at = ui.recorder().nodes.len() as u32 - 1;
-            ui.bind(at, run, SiteOf(Site::here()), Target::Text);
+            add(ui.recorder(CORE), kind);
+            let at = ui.recorder(CORE).nodes.len() as u32 - 1;
+            ui.bind(CORE, at, run, SiteOf(Site::here()), Target::Text);
         }
     }
 }
@@ -206,6 +211,8 @@ macro_rules! constructors {
         }
     )*};
 }
+/// Room above and below the lines of a text area.
+const AREA_PADDING: f32 = 4.;
 macro_rules! elements {
     () => {
         constructors! {
@@ -289,7 +296,7 @@ macro_rules! elements {
             self.element()
         }
         /// The builder of the last element.
-        fn element<K>(&mut self) -> Element<'_, Self, K> {
+        pub(crate) fn element<K>(&mut self) -> Element<'_, Self, K> {
             let at = self.rec.nodes.len() as u32 - 1;
             Element {
                 ui: self,
@@ -302,39 +309,35 @@ macro_rules! elements {
 
 impl<'a, V: 'static> Ui<'a, V> {
     pub(crate) fn new(rec: &'a mut Recorder, entity: &'a Entity<V>) -> Self {
-        let place = entity.place();
-        Self { rec, entity, place }
+        Self::at(rec, entity, entity.place())
     }
     /// A function that fills a part of what is written here.
     pub(crate) fn fill(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Fill {
         let (entity, place) = (self.entity.clone(), self.place);
         Rc::new(move |rec| {
-            entity.read(|view| {
-                f(
-                    view,
-                    &mut Ui {
-                        rec,
-                        entity: &entity,
-                        place,
-                    },
-                )
-            })
+            entity.read(|view| f(view, &mut Ui::at(rec, &entity, place)));
         })
     }
     /// Continues at a place that [`Self::place`] gave.
-    pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: u64) -> Self {
+    pub(crate) fn at(rec: &'a mut Recorder, entity: &'a Entity<V>, place: KeyId) -> Self {
+        entity.show_in(rec.home);
         Self { rec, entity, place }
     }
-    pub(crate) fn place(&self) -> u64 {
+    pub(crate) fn place(&self) -> KeyId {
         self.place
+    }
+    /// The number in the recorder of the element that a popup written now would be next to.
+    pub(crate) fn node_before(&self) -> Option<usize> {
+        self.rec.node_before()
     }
     /// Whether this is the inside of a control.
     pub(crate) fn is_control(&self) -> bool {
-        self.place != u64::from(self.entity.id())
+        self.place != KeyId::of_id(self.entity.id())
     }
     elements!();
 
-    /// A text that `f` writes. It runs again when a value that it reads changes.
+    /// A text that `f` writes. It runs again when a value that it reads changes, or after
+    /// `cx.notify()`.
     #[track_caller]
     pub fn text(
         &mut self,
@@ -345,15 +348,15 @@ impl<'a, V: 'static> Ui<'a, V> {
         self.element()
     }
     fn writes(&self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Run {
-        let entity = self.entity.clone();
-        Rc::new(move |out| {
-            entity
-                .peek(|view| f(view, out))
-                .expect("formatting a text works");
-            Setting::Text
+        Rc::new(OfView {
+            entity: self.entity.clone(),
+            f: move |view: &V, out: &mut Out| {
+                f(view, out).expect("formatting a text works");
+                Setting::Text
+            },
         })
     }
-    /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_change`] can change
+    /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_propose`] can change
     /// it.
     #[track_caller]
     pub fn text_input_with(
@@ -373,7 +376,7 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows another view here. One view can be shown in several places.
     #[track_caller]
     pub fn view<W: View>(&mut self, view: &Entity<W>) -> Element<'_, Self, kinds::Group> {
-        let key = u64::from(view.id());
+        let key = KeyId::of_id(view.id());
         let mut group: Element<'_, Self, kinds::Group> = self.group(Content::Build(build(view)));
         // Another view must not get the elements of this one.
         group.node().key = Some(key);
@@ -385,18 +388,36 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// It behaves like [`Self::stack`] in the layout.
     #[track_caller]
     pub fn movable(&mut self, movable: &Movable) -> Element<'_, Self, kinds::Group> {
-        let key = u64::from(movable.id());
+        let key = KeyId::of_id(movable.id());
         let mut group = self.group(Content::Movable(movable.clone()));
         group.node().key = Some(key);
         group
     }
-    /// A text in one line that can be edited. Without [`Element::on_change`], it writes the
+    /// A text in one line that can be edited. Without [`Element::on_propose`], it writes the
     /// value that it shows.
     #[track_caller]
     pub fn text_input(&mut self, text: impl InputText) -> Element<'_, Self, kinds::Input> {
         let (text, spec) = text.source();
         add_text(self, Kind::Input, text);
         self.rec.last().input = Some(Box::new(spec));
+        self.element()
+    }
+    /// A text in several lines that can be edited, like [`Self::text_input`]. Long lines wrap.
+    ///
+    /// It grows with its text, see [`Element::max_lines`]. Enter breaks the line, and Tab goes to the
+    /// next element. The text is one `String` that each edit copies, which suits up to about 1 MB.
+    #[track_caller]
+    pub fn text_area(&mut self, text: impl InputText) -> Element<'_, Self, kinds::TextArea> {
+        let (text, mut spec) = text.source();
+        spec.area = Some(AreaSpec {
+            lines: [3, u32::MAX],
+            submits_with_enter: false,
+        });
+        add_text(self, Kind::Input, text);
+        let node = self.rec.last();
+        node.input = Some(Box::new(spec));
+        // One line is in the middle of the height. Several need room above and below.
+        [node.style.layout.padding[1], node.style.layout.padding[3]] = [AREA_PADDING; 2];
         self.element()
     }
     /// Runs `f` again when a value, a view or a list that it reads changes, or after
@@ -412,7 +433,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     /// Shows content while `condition` is true. The content runs again only if the result
     /// changes, or like a part for what it reads itself.
     ///
-    /// The condition follows the values that it reads. A plain field needs [`Self::part`].
+    /// The condition follows the values that it reads. After a change of a plain field, call
+    /// `cx.notify()`.
     #[track_caller]
     pub fn when(
         &mut self,
@@ -420,7 +442,10 @@ impl<'a, V: 'static> Ui<'a, V> {
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
         let view = self.entity.clone();
-        let condition = Rc::new(move || view.peek(&condition));
+        let condition = Shows {
+            owner: view.id(),
+            run: Rc::new(move || view.peek(&condition)),
+        };
         let fill = self.fill(f);
         self.group(Content::When(condition, fill))
     }
@@ -482,7 +507,7 @@ impl<'a, V: 'static> Ui<'a, V> {
             variants: Some(&mut variants),
             of_control: self.is_control(),
         });
-        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(), fns);
+        let rows = TypedRows::new(self.entity.clone(), self.place, list.list(CORE), fns);
         variants.push(rec.nodes);
         Content::Each(Rc::new(variants), Rc::new(rows))
     }
@@ -539,12 +564,12 @@ impl<'a, V: 'static> Ui<'a, V> {
         key: impl Hash,
         control: impl Control<V>,
     ) -> Element<'_, Self, kinds::Control> {
-        self.add_control(Some(hash(key)), control)
+        self.add_control(Some(KeyId::of(key)), control)
     }
     #[track_caller]
     fn add_control<C: Control<V>>(
         &mut self,
-        key: Option<u64>,
+        key: Option<KeyId>,
         control: C,
     ) -> Element<'_, Self, kinds::Control> {
         let (place, is_repeated) = self.rec.added::<C>(self.place, key);
@@ -567,7 +592,7 @@ impl<'a, V: 'static> Ui<'a, V> {
                 node.key = Some(if n == 0 {
                     key
                 } else {
-                    hash((key, n, node.key))
+                    KeyId::join((key, n, node.key))
                 });
             }
         }
@@ -587,6 +612,8 @@ impl<'a, V: 'static> Ui<'a, V> {
     ///
     /// Each control has keys of its own. If one part uses a key twice for the same type, this is
     /// reported, and the second one keeps something of its own.
+    ///
+    /// Two keys with the same [`Hash`] are the same key. With a derived one, they are then also equal.
     #[track_caller]
     pub fn keep<S: Clone + 'static>(&self, key: impl Hash, init: impl FnOnce() -> S) -> S {
         self.rec.keep(self.place, key, init)
@@ -606,12 +633,13 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn entity(&self) -> &Entity<V> {
         self.entity
     }
-    /// Makes a listener of this view that a control can call.
+    /// Makes a listener of this view that a control can call. It does not keep this view, and does
+    /// nothing after its end.
     pub fn handler<E: 'static>(
         &self,
         f: impl Fn(&mut V, E, &mut Cx<'_, V>) + 'static,
     ) -> Handler<E> {
-        Handler::new(self.entity, f)
+        Handler::new(self.entity.downgrade(), f)
     }
     /// Makes content of this view that a control can show with [`Self::insert`].
     pub fn content(&self, f: impl Fn(&V, &mut Ui<'_, V>) + 'static) -> Slot {
@@ -758,13 +786,13 @@ fn set<T: 'static>(
 ) {
     match prop {
         Prop::Fixed(value) => {
-            let node = &mut ui.recorder().nodes[at as usize];
+            let node = &mut ui.recorder(CORE).nodes[at as usize];
             node.unbind(target);
             make(value).apply(&mut node.style);
         }
         Prop::Bound(f) => {
             let run = Rc::new(move |_: &mut Out| make(f()));
-            ui.bind(at, run, SiteOf(Site::here()), target);
+            ui.bind(CORE, at, run, SiteOf(Site::here()), target);
         }
     }
 }
@@ -783,7 +811,7 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         self.ui
     }
     pub(crate) fn node(&mut self) -> &mut Node {
-        &mut self.ui.recorder().nodes[self.at as usize]
+        &mut self.ui.recorder(CORE).nodes[self.at as usize]
     }
     properties! {
         /// A fixed width.
@@ -882,11 +910,26 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         );
         self
     }
+    /// Whether the element and its content get no input, as with [`Self::disabled`]. They look as
+    /// always and are not announced as disabled. Use it for content behind a lesson or an overlay.
+    ///
+    /// It shows no tooltip either. A wheel still scrolls.
+    #[track_caller]
+    pub fn inert(self, value: impl Property<bool>) -> Self {
+        set(
+            self.ui,
+            self.at,
+            value.prop(),
+            Setting::Inert,
+            Target::Inert,
+        );
+        self
+    }
     /// Lets `reference` name this element, beside others that name it already.
     pub fn reference(mut self, reference: &ElementRef) -> Self {
-        let new = || Box::new(References(Vec::with_capacity(1)));
-        let all = self.node().references.get_or_insert_with(new);
-        all.0.push(reference.clone());
+        let names = &mut self.node().references.get_or_insert_default().names;
+        names.reserve_exact(1);
+        names.push(reference.clone());
         self
     }
     /// Whether the element can have the keyboard focus. Buttons and inputs can by themselves.
@@ -915,6 +958,17 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         look.focusable = look.focusable & !Look::NO_POINTER | if on { 0 } else { Look::NO_POINTER };
         self
     }
+    /// Lets the user select and copy this text, or the texts of all labels inside of a container.
+    ///
+    /// Buttons and inputs inside keep their own use of the pointer. A window has one selection, which
+    /// ends with a press elsewhere, or when a label at one of its ends goes or gets another text. In a
+    /// [`Ui::list`], only rows near the visible area can be part of it.
+    ///
+    /// A drag that selects something is no click for the elements around.
+    pub fn selectable(mut self) -> Self {
+        self.node().style.look.focusable |= Look::SELECTABLE;
+        self
+    }
     /// The shape of the pointer above the element, unless something inside has its own. While an
     /// element has captured the pointer, its shape counts.
     pub fn cursor(mut self, cursor: Cursor) -> Self {
@@ -923,18 +977,19 @@ impl<'u, U: Surface, K> Element<'u, U, K> {
         look.focusable = others | (cursor as u32 + 1) << Look::CURSOR;
         self
     }
-    /// Finds this element again when a part or a view runs again, even if its place differs.
+    /// Finds this element again when a part or a view runs again, even if its place differs. Two keys
+    /// with the same [`Hash`] are the same key.
     ///
     /// A control in a loop needs [`Ui::add_keyed`] instead.
     #[track_caller]
     pub fn key(mut self, key: impl Hash) -> Self {
-        if self.ui.recorder().repeated == Some(self.at) {
+        if self.ui.recorder(CORE).repeated == Some(self.at) {
             report(
                 Site::here(),
                 "`key` comes too late for the state of a control in a loop. Use `ui.add_keyed`",
             );
         }
-        self.node().key = Some(hash(key));
+        self.node().key = Some(KeyId::of(key));
         self
     }
     numbers! {
@@ -1057,7 +1112,7 @@ macro_rules! text_methods {
         }
     )*};
 }
-text_methods!(Label Button Input);
+text_methods!(Label Button Input TextArea);
 impl<U: Surface> Element<'_, U, kinds::Label> {
     /// Sets size and weight for what the text is. A screen reader hears that a subheading, a
     /// heading or a title is a heading.
@@ -1123,24 +1178,30 @@ impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
         self.ui.entity
     }
 }
-impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
+macro_rules! input_methods {
+    ($($kind:ident)*) => {$(
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::$kind> {
     fn spec(&mut self) -> &mut InputSpec {
         let spec = self.node().input.as_mut();
         spec.expect("an input has its functions")
     }
-    /// Gets each edit instead of the value. Directly afterwards, the input shows its value, so
-    /// the listener decides what the edit becomes.
-    pub fn on_change(mut self, f: impl Fn(&mut V, TextChange, &mut Cx<'_, V>) + 'static) -> Self {
+    /// Gets the text that the user wants, instead of the value. The application decides what becomes
+    /// of it: directly afterwards, the input shows its value.
+    ///
+    /// Without setting the value there, the input accepts no letter. To react after a change, use
+    /// [`Cx::on_change`] with the value.
+    pub fn on_propose(mut self, f: impl Fn(&mut V, String, &mut Cx<'_, V>) + 'static) -> Self {
         let entity = self.ui.entity.clone();
-        self.spec().change = Some(Rc::new(move |change| {
-            entity.update_for(None, |view, cx| f(view, change, cx));
+        self.spec().propose = Some(Rc::new(move |text| {
+            entity.update_for(None, |view, cx| f(view, text, cx));
         }));
         self
     }
     /// Runs `f` for Enter. The key then goes nowhere else.
     ///
-    /// Without this, Enter goes to the elements around the input, and to the default button of a
-    /// dialog.
+    /// Without this, Enter goes to the elements around an input in one line, and to the default button
+    /// of a dialog. In a text area, Command (Control on other systems) and Enter submit, see
+    /// [`Element::submit_with_enter`].
     #[track_caller]
     pub fn on_submit(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
         let entity = self.ui.entity.clone();
@@ -1153,6 +1214,42 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
     /// A text that is visible while the input is empty.
     pub fn placeholder(mut self, text: &str) -> Self {
         text.clone_into(&mut self.spec().placeholder);
+        self
+    }
+}
+    )*};
+}
+input_methods!(Input TextArea);
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Input> {
+    /// Shows a dot for each character. Nobody can copy the text, input methods do not work, and
+    /// assistive technology gets the dots.
+    pub fn password(mut self) -> Self {
+        self.spec().is_password = true;
+        self
+    }
+}
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::TextArea> {
+    fn area(&mut self) -> &mut AreaSpec {
+        self.spec()
+            .area
+            .as_mut()
+            .expect("a text area has its lines")
+    }
+    /// It is at least this high. Without it, this is 3.
+    pub fn min_lines(mut self, lines: u32) -> Self {
+        self.area().lines[0] = lines;
+        self
+    }
+    /// With more lines, the text scrolls. Without this, the area is as high as its text, and writes
+    /// all of it into the scene. A long text should have it, or a height.
+    pub fn max_lines(mut self, lines: u32) -> Self {
+        self.area().lines[1] = lines;
+        self
+    }
+    /// Enter submits, as in a chat, and Shift with Enter breaks the line. It needs
+    /// [`Self::on_submit`].
+    pub fn submit_with_enter(mut self) -> Self {
+        self.area().submits_with_enter = true;
         self
     }
 }
@@ -1229,9 +1326,9 @@ macro_rules! parents {
         impl<U: Surface> Element<'_, U, kinds::$kind> {
             /// Creates the children.
             pub fn show(self, f: impl FnOnce(&mut U)) {
-                let parent = self.ui.recorder().open(self.at);
+                let parent = self.ui.recorder(CORE).open(self.at);
                 f(self.ui);
-                self.ui.recorder().close(parent);
+                self.ui.recorder(CORE).close(parent);
             }
         }
     )*};
@@ -1243,7 +1340,7 @@ macro_rules! listeners {
         /// Listeners of a view.
         impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
             #[track_caller]
-            fn listen(mut self, on: On, capture: bool, call: Rc<dyn Fn(&EventState)>) -> Self {
+            pub(crate) fn listen(mut self, on: On, capture: bool, call: Rc<dyn Fn(&EventState)>) -> Self {
                 let of_control = self.ui.is_control();
                 self.node().listeners.push(Listener {
                     on,
@@ -1255,13 +1352,14 @@ macro_rules! listeners {
                 self
             }
             #[track_caller]
-            fn listen_click(
+            fn listen_plain(
                 self,
+                on: On,
                 capture: bool,
                 f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
             ) -> Self {
                 let entity = self.ui.entity.clone();
-                self.listen(On::Click, capture, Rc::new(move |event| {
+                self.listen(on, capture, Rc::new(move |event| {
                     entity.update_for(Some(event), |view, cx| f(view, cx));
                 }))
             }
@@ -1272,12 +1370,37 @@ macro_rules! listeners {
             /// it go on to the elements around them.
             #[track_caller]
             pub fn on_click(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
-                self.listen_click(false, f)
+                self.listen_plain(On::Click, false, f)
+            }
+            /// Two clicks followed each other. Both reach [`Self::on_click`] before.
+            ///
+            /// It goes on to the elements around as a click does, but no further than a button.
+            #[track_caller]
+            pub fn on_double_click(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_plain(On::DoubleClick, false, f)
             }
             /// Like [`Self::on_click`], before the elements inside get the event.
             #[track_caller]
             pub fn on_click_capture(self, f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static) -> Self {
-                self.listen_click(true, f)
+                self.listen_plain(On::Click, true, f)
+            }
+            /// Runs `f` for exactly this key with exactly these modifiers, such as
+            /// `Key::Char('s').with_command()`. Nothing else then uses the key.
+            ///
+            /// It works while the focus is in this element, at the place of [`Self::on_key`]. A held
+            /// key counts once. If a menu shows the shortcut too, use a [`Command`](crate::Command).
+            #[track_caller]
+            pub fn on_shortcut(
+                self,
+                shortcut: impl Into<KeyEvent>,
+                f: impl Fn(&mut V, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                let (entity, shortcut) = (self.ui.entity.clone(), shortcut.into());
+                self.listen(On::Key, false, Rc::new(move |event| {
+                    if event.takes(shortcut) {
+                        entity.update_for(Some(event), |view, cx| f(view, cx));
+                    }
+                }))
             }
             $($(#[$doc])+
             #[track_caller]
@@ -1294,13 +1417,23 @@ macro_rules! listeners {
         /// Listeners of a row. They get the current row.
         impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
             #[track_caller]
-            fn listen_click(
+            fn listen_plain(
                 self,
+                on: On,
                 capture: bool,
                 f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
             ) -> Self {
                 let call: RowCall<V, T> = Box::new(move |view, row, _, cx| f(view, row, cx));
-                self.ui.listen_row(self.at, On::Click, capture, call);
+                self.ui.listen_row(self.at, on, capture, call);
+                self
+            }
+            #[track_caller]
+            pub(crate) fn listen_row_event(
+                self,
+                on: On,
+                f: impl Fn(&mut V, &Row<T>, &EventState, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                self.ui.listen_row(self.at, on, false, Box::new(f));
                 self
             }
             /// The primary button was pressed and released on the element, or a key pressed it.
@@ -1310,7 +1443,14 @@ macro_rules! listeners {
             /// it go on to the elements around them.
             #[track_caller]
             pub fn on_click(self, f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static) -> Self {
-                self.listen_click(false, f)
+                self.listen_plain(On::Click, false, f)
+            }
+            /// Two clicks followed each other. Both reach [`Self::on_click`] before.
+            ///
+            /// It goes on to the elements around as a click does, but no further than a button.
+            #[track_caller]
+            pub fn on_double_click(self, f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static) -> Self {
+                self.listen_plain(On::DoubleClick, false, f)
             }
             /// Like [`Self::on_click`], before the elements inside get the event.
             #[track_caller]
@@ -1318,7 +1458,23 @@ macro_rules! listeners {
                 self,
                 f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
             ) -> Self {
-                self.listen_click(true, f)
+                self.listen_plain(On::Click, true, f)
+            }
+            /// Runs `f` for exactly this key with exactly these modifiers, while the focus is in the
+            /// row. Nothing else then uses the key.
+            #[track_caller]
+            pub fn on_shortcut(
+                self,
+                shortcut: impl Into<KeyEvent>,
+                f: impl Fn(&mut V, &Row<T>, &mut Cx<'_, V>) + 'static,
+            ) -> Self {
+                let shortcut = shortcut.into();
+                self.ui.listen_row(self.at, On::Key, false, Box::new(move |view, row, event, cx| {
+                    if event.takes(shortcut) {
+                        f(view, row, cx);
+                    }
+                }));
+                self
             }
             $($(#[$doc])+
             #[track_caller]
@@ -1343,6 +1499,11 @@ listeners! {
     on_pointer_move PointerEvent, Move false pointer;
     /// A button was released.
     on_pointer_up PointerEvent, Up false pointer;
+    /// The user asked for a menu: with the second button, with Control and a click on a Mac, or
+    /// with the key for it. Then `position` is below the element with the focus.
+    ///
+    /// Only the closest element with this listener gets it.
+    on_context_menu PointerEvent, ContextMenu false pointer;
     /// The wheel moved. `cx.prevent_default()` stops scrolling.
     on_wheel WheelEvent, Wheel false wheel;
     /// Like [`Self::on_wheel`], before the elements inside get the event.
@@ -1382,9 +1543,11 @@ macro_rules! converted_bindings {
             #[track_caller]
             pub fn $name<S: Into<$t>>(self, f: impl Fn(&V) -> S + 'static) -> Self {
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
-                let entity = self.ui.entity.clone();
-                let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f).into()));
-                self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
+                let run: Run = Rc::new(OfView {
+                    entity: self.ui.entity.clone(),
+                    f: move |view: &V, _: &mut Out| Setting::$setting(f(view).into()),
+                });
+                self.ui.bind(CORE, self.at, run, SiteOf(Site::here()), Target::$setting);
                 self
             })*
         }
@@ -1405,15 +1568,17 @@ macro_rules! converted_bindings {
 macro_rules! bindings {
     ([$($k:ident)?] $kind:ty; $($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
         /// Properties that a function of the view computes. It runs again when a value that it
-        /// reads changes.
+        /// reads changes, or after `cx.notify()`.
         impl<V: 'static $(, $k)?> Element<'_, Ui<'_, V>, $kind> {
             $($(#[$doc])+
             #[track_caller]
             pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
                 $(self.ui.rec.nodes[self.at as usize].style.look.$mark |= 1;)?
-                let entity = self.ui.entity.clone();
-                let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f)));
-                self.ui.bind(self.at, run, SiteOf(Site::here()), Target::$setting);
+                let run: Run = Rc::new(OfView {
+                    entity: self.ui.entity.clone(),
+                    f: move |view: &V, _: &mut Out| Setting::$setting(f(view)),
+                });
+                self.ui.bind(CORE, self.at, run, SiteOf(Site::here()), Target::$setting);
                 self
             })*
         }
@@ -1450,6 +1615,8 @@ bindings! {
     bind_translate [f32; 2], Pair Translate grouped;
     /// See [`Self::disabled`].
     bind_disabled bool, Bool Disabled grouped;
+    /// See [`Self::inert`].
+    bind_inert bool, Bool Inert;
 }
 converted_bindings! {
     [K] K;
@@ -1474,7 +1641,7 @@ macro_rules! text_bindings {
         bind_line_height f32, Number LineHeight;
     })*};
 }
-text_bindings!(Label Button Input);
+text_bindings!(Label Button Input TextArea);
 macro_rules! icons {
     ($($kind:ident)*) => {$(
         impl<U: Surface> Element<'_, U, kinds::$kind> {
@@ -1532,7 +1699,7 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
     pub fn bind_text(self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Self {
         let run = self.ui.writes(f);
         self.ui
-            .bind(self.at, run, SiteOf(Site::here()), Target::Text);
+            .bind(CORE, self.at, run, SiteOf(Site::here()), Target::Text);
         self
     }
 }

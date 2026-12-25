@@ -47,7 +47,12 @@ pub fn key(name: &str, code: &str, modifiers: Modifiers) -> Key {
         "End" => Key::End,
         "PageUp" => Key::PageUp,
         "PageDown" => Key::PageDown,
+        "ContextMenu" => Key::Menu,
         _ => {
+            let number = name.strip_prefix('F').and_then(|n| n.parse().ok());
+            if let Some(number) = number {
+                return Key::F(number);
+            }
             if modifiers.alt
                 && let KeyCode::Char(c) = key_code(code)
             {
@@ -160,7 +165,7 @@ mod tests {
         assert_eq!(key("V", "KeyV", NONE), Key::Char('v'));
         assert_eq!(key(" ", "Space", NONE), Key::Char(' '));
         assert_eq!(key("Dead", "KeyE", NONE), Key::Other);
-        assert_eq!(key("F5", "F5", NONE), Key::Other);
+        assert_eq!(key("F5", "F5", NONE), Key::F(5));
         let alt = Modifiers { alt: true, ..NONE };
         assert_eq!(key("å", "KeyA", alt), Key::Char('a'));
         assert_eq!(key("ArrowLeft", "ArrowLeft", alt), Key::Left);

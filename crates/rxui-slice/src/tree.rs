@@ -1,22 +1,25 @@
 //! Elements in dense arrays. What layout and painting read often is in arrays of its own.
 use crate::{
     access::Changes,
+    animation::{Motion, Running},
     canvas::Drawing,
     each::Each,
     edit::Input,
     follow::{Follower, new_birth},
     input::Named,
+    key::KeyId,
     movable::{Focused, Homes, Left, Movable, Store},
     paint::Scene,
+    places::Places,
     popup::{Blocked, Popup, PopupSpec},
-    record::{Fill, Hook, Listener, References, Run, Site, State},
+    record::{Fill, Hook, Listener, References, Run, Site, State, Variant},
     refs::ElementRef,
     rich::Span,
     style::{Align, Justify, Length, Style, Styles},
     theme::{self, Theme},
     words::Words,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -201,6 +204,8 @@ pub(crate) enum What {
 /// Decides whether the content of a part shows.
 pub(crate) struct Condition {
     pub run: Rc<dyn Fn() -> bool>,
+    /// The ID of the entity whose plain fields it can read.
+    pub owner: u32,
     pub birth: u32,
     pub signature: u32,
     pub is_met: bool,
@@ -213,7 +218,7 @@ pub(crate) struct Scope {
     pub condition: Option<Box<Condition>>,
     pub states: Vec<State>,
     pub hooks: Vec<Hook>,
-    pub variant: u64,
+    pub variant: Option<Variant>,
     pub site: Site,
 }
 impl Scope {
@@ -225,7 +230,7 @@ impl Scope {
             condition: None,
             states: Vec::new(),
             hooks: Vec::new(),
-            variant: 0,
+            variant: None,
             site,
         }
     }
@@ -237,7 +242,7 @@ impl Scope {
 }
 /// What only some elements have.
 pub(crate) struct Extra {
-    pub key: Option<u64>,
+    pub key: Option<KeyId>,
     pub binds: Vec<ViewBind>,
     pub listeners: Vec<Listener>,
     pub scope: Option<Box<Scope>>,
@@ -270,7 +275,7 @@ impl Extra {
         rows: 0,
     };
     pub fn references(&self) -> impl Iterator<Item = &ElementRef> {
-        self.references.iter().flat_map(|r| &r.0)
+        self.references.iter().flat_map(|r| &r.names)
     }
 }
 
@@ -289,7 +294,7 @@ pub(crate) struct Tree {
     pub geometry: Vec<Geometry>,
     pub rooms: Vec<Room>,
     pub texts: Vec<Words>,
-    pub free: Vec<u32>,
+    pub free: Places,
     pub extras: Vec<Extra>,
     pub free_extras: Vec<u32>,
     pub styles: Styles,
@@ -299,6 +304,13 @@ pub(crate) struct Tree {
     pub versions: [u32; 2],
     /// Elements to lay out, by depth.
     pub layout_queue: Vec<Vec<u32>>,
+    /// Something was added to that queue, or to `overscrolled`, since the last layout.
+    pub layout_waits: bool,
+    /// How many containers in a row could not take over the layout of the one before.
+    pub differing: u32,
+    /// A layout that was taken over is computed again.
+    #[cfg(test)]
+    pub is_checking: bool,
     /// The axes in which a parent asks for the natural size now.
     pub probing: [bool; 2],
     /// Only for elements that stretch in a parent that fits its content.
@@ -319,6 +331,14 @@ pub(crate) struct Tree {
     pub hooks: Vec<(u16, Rc<dyn Fn()>)>,
     /// From back to front.
     pub popups: Vec<Popup>,
+    /// The preview of a drag above this window, and the pointer.
+    pub preview: Option<(u32, [f32; 2])>,
+    /// What elements want to move, see [`crate::animation`].
+    pub motions: FxHashMap<u32, Rc<Motion>>,
+    /// What moves now in this window.
+    pub running: FxHashMap<u32, Running>,
+    /// The labels with selected text.
+    pub selected: rustc_hash::FxHashMap<u32, std::ops::Range<usize>>,
     /// What holds a popup that is open but does not show, because it is disabled.
     pub blocked: Vec<Blocked>,
     /// What had the focus before a popup that closed, and the elements around it.
@@ -335,8 +355,21 @@ pub(crate) struct Tree {
     pub rehomed: bool,
     /// What assistive technology has to know. A part of it belongs to all windows.
     pub access: Changes,
+    /// The open tooltip, and the element that it belongs to.
+    pub tooltip: Option<(u32, u32)>,
     pub laid_out: u32,
     pub shaped: u32,
+}
+/// How many elements, parts and views can be inside of each other. Layout and drawing recurse. A level
+/// takes up to 5 KB of the stack in a debug build, and a thread of a test has 2 MB.
+pub(crate) const MOST_DEPTH: usize = 256;
+#[cold]
+pub(crate) fn check_depth(depth: usize) {
+    assert!(
+        depth <= MOST_DEPTH,
+        "more than {MOST_DEPTH} elements, parts and views are inside of each other. Show deep data as \
+         rows with an indent, and look for a part or a view that shows itself"
+    );
 }
 impl Tree {
     /// Makes the roots of a window in `store`.
@@ -350,13 +383,17 @@ impl Tree {
             geometry: Vec::new(),
             rooms: Vec::new(),
             texts: Vec::new(),
-            free: Vec::new(),
+            free: Places::default(),
             extras: Vec::new(),
             free_extras: Vec::new(),
             styles: Styles::default(),
             theme: Theme::default(),
             versions: [0; 2],
             layout_queue: Vec::new(),
+            layout_waits: false,
+            differing: 0,
+            #[cfg(test)]
+            is_checking: false,
             probing: [false; 2],
             fitted: FxHashMap::default(),
             link_places: FxHashMap::default(),
@@ -367,6 +404,10 @@ impl Tree {
             scene: Scene::default(),
             hooks: Vec::new(),
             popups: Vec::new(),
+            preview: None,
+            motions: FxHashMap::default(),
+            running: FxHashMap::default(),
+            selected: Default::default(),
             blocked: Vec::new(),
             focus_back: None,
             access: Changes::default(),
@@ -375,6 +416,7 @@ impl Tree {
             left: Vec::new(),
             arrived: Vec::new(),
             rehomed: false,
+            tooltip: None,
             laid_out: 0,
             shaped: 0,
         };
@@ -396,13 +438,19 @@ impl Tree {
     }
     /// Finds a place for [`Self::fill`].
     pub fn create_place(&mut self) -> u32 {
-        match self.free.pop() {
+        match self.free.take() {
             Some(e) => e,
-            None => self.reserve(1),
+            None => self.append(1),
         }
     }
     /// Makes room for elements that follow each other and returns the first.
     pub fn reserve(&mut self, count: usize) -> u32 {
+        match self.free.take_run(count as u32) {
+            Some(first) => first,
+            None => self.append(count),
+        }
+    }
+    fn append(&mut self, count: usize) -> u32 {
         let at = self.heads.len();
         let end = at + count;
         assert!(end < ROW as usize, "there are too many elements");
@@ -413,8 +461,9 @@ impl Tree {
         self.texts.resize(end, Words::EMPTY);
         at as u32
     }
-    /// Prepares the arrays for exactly this many more elements, if they would grow.
-    pub fn expect(&mut self, count: usize) {
+    /// Prepares the arrays for exactly this many more rows, if they would grow.
+    pub fn expect(&mut self, rows: usize, length: usize) {
+        let count = rows.saturating_sub(self.free.rows(length)) * length;
         self.links.reserve_exact(count);
         self.heads.reserve_exact(count);
         self.geometry.reserve_exact(count);
@@ -501,6 +550,9 @@ impl Tree {
         }
     }
     pub fn free_tree(&mut self, e: u32) {
+        if self.each(e).is_some() {
+            return self.free_list(e);
+        }
         let mut child = self.links[e as usize].first;
         while child != NONE {
             let next = self.links[child as usize].next;
@@ -512,7 +564,43 @@ impl Tree {
             child = next;
         }
         self.clear(e);
-        self.free.push(e);
+        self.free.put(e);
+    }
+    fn free_list(&mut self, e: u32) {
+        let scope = self.extra_mut(e).and_then(|x| x.scope.take());
+        if let Some(What::Each(each)) = scope.as_ref().map(|s| &s.what) {
+            self.free_rows(each);
+        }
+        self.clear(e);
+        self.free.put(e);
+    }
+    /// Frees the rows of a list that ends, and gives back what it holds beside them.
+    pub fn free_rows(&mut self, each: &Each) {
+        for &record in &each.order {
+            let base = each.records[record as usize].base;
+            for (part, p) in (base..).zip(&each.template_of(record).parts) {
+                if p.content.is_some() {
+                    self.remove_children(part);
+                }
+                self.clear(part);
+            }
+        }
+        // The places of rows that were removed before are still reserved.
+        let blocks = (0..).zip(&each.records).map(|(record, r)| {
+            let length = each.template_of(record).parts.len() as u32;
+            r.base..r.base + length
+        });
+        self.free.put_runs(blocks);
+        for part in each.templates.iter().flat_map(|t| &t.parts) {
+            self.styles.release(part.style);
+        }
+    }
+    /// Removes the rows of a list whose element stays.
+    pub fn remove_rows(&mut self, e: u32, each: &Each) {
+        self.free_rows(each);
+        let link = &mut self.links[e as usize];
+        (link.first, link.last) = (NONE, NONE);
+        self.note_children(e);
     }
     /// Ends the life of an element, but keeps its place reserved.
     pub fn clear(&mut self, e: u32) {
@@ -528,6 +616,12 @@ impl Tree {
             self.link_places.remove(&e);
         }
         self.access.forget(e);
+        if !self.motions.is_empty() {
+            self.motions.remove(&e);
+        }
+        if !self.running.is_empty() {
+            self.running.remove(&e);
+        }
         if head.extra & ROW == 0 {
             let extra = std::mem::replace(&mut self.extras[head.extra as usize], Extra::EMPTY);
             self.free_extras.push(head.extra);
@@ -538,10 +632,8 @@ impl Tree {
             }
             if let Some(scope) = &extra.scope {
                 self.queue_hooks(self.window, &scope.hooks, &[], true);
-                match &scope.what {
-                    What::Each(each) => self.drop_template(each),
-                    What::Popup(_) => self.remove_popup(e),
-                    _ => {}
+                if let What::Popup(_) = &scope.what {
+                    self.remove_popup(e);
                 }
             }
         }
@@ -549,9 +641,17 @@ impl Tree {
     /// Queues hooks of one kind whose owner is not in `others`. `place` is the queue of the window or
     /// the movable that they are in.
     pub fn queue_hooks(&mut self, place: u16, hooks: &[Hook], others: &[Hook], leaves: bool) {
-        let some = hooks
-            .iter()
-            .filter(|h| h.leaves == leaves && !others.iter().any(|other| other.owner == h.owner));
+        let mut hooks = hooks.iter().filter(|h| h.leaves == leaves).peekable();
+        if hooks.peek().is_none() {
+            return;
+        }
+        // A few are faster without a set.
+        let set: Option<FxHashSet<KeyId>> =
+            (others.len() > 16).then(|| others.iter().map(|other| other.owner).collect());
+        let some = hooks.filter(|h| match &set {
+            Some(set) => !set.contains(&h.owner),
+            None => !others.iter().any(|other| other.owner == h.owner),
+        });
         self.hooks.extend(some.map(|h| (place, h.call.clone())));
     }
     /// Queues what has to run because the whole window goes.
@@ -562,19 +662,6 @@ impl Tree {
             .extend(hooks.map(|h| (self.window, h.call.clone())));
         for reference in self.extras.iter().flat_map(Extra::references) {
             reference.leave_window(self.window);
-        }
-    }
-    /// Gives back what a list holds beside its rows.
-    pub fn drop_template(&mut self, each: &Each) {
-        for template in &each.templates {
-            for part in &template.parts {
-                self.styles.release(part.style);
-            }
-            // The places of removed rows are still reserved.
-            for &record in &template.free {
-                let base = each.records[record as usize].base;
-                self.free.extend(base..base + template.parts.len() as u32);
-            }
         }
     }
     pub fn is_live(&self, e: u32, birth: u32) -> bool {
@@ -682,12 +769,16 @@ impl Tree {
     pub fn first_child(&self, parent: u32) -> u32 {
         self.enter_groups(self.links[parent as usize].first, parent)
     }
+    #[inline]
     pub fn next_child(&self, e: u32, parent: u32) -> u32 {
-        let next = self.links[e as usize].next;
-        if next == NONE && self.links[e as usize].parent == parent {
-            return NONE;
+        let Link {
+            next, parent: own, ..
+        } = self.links[e as usize];
+        match next {
+            NONE if own == parent => NONE,
+            next if next != NONE && self.heads[next as usize].kind != Kind::Group => next,
+            _ => self.skip_ends(e, parent),
         }
-        self.skip_ends(e, parent)
     }
     /// The next element after the content of `e`.
     fn skip_ends(&self, mut e: u32, parent: u32) -> u32 {
@@ -736,8 +827,11 @@ impl Tree {
             return;
         }
         head.flags |= flag::LAYOUT;
+        self.layout_waits = true;
         let depth = self.depth(e);
         if self.layout_queue.len() <= depth {
+            // Everything that a parent gets comes here, before anything recurses into it.
+            check_depth(depth);
             self.layout_queue.resize_with(depth + 1, Vec::new);
         }
         self.layout_queue[depth].push(e);
@@ -831,7 +925,7 @@ impl Tree {
         }
         let before = *self.styles.get(old);
         self.styles.release(old);
-        match before.look.disabled == style.look.disabled {
+        match before.look.blocks_input() == style.look.blocks_input() {
             true => self.note(e),
             // What is inside is disabled too.
             false => self.note_all(e),
@@ -846,6 +940,9 @@ impl Tree {
             }
         }
         if before.look != style.look {
+            if !self.motions.is_empty() {
+                self.note_look(e, &before.look, &style.look);
+            }
             let (a, b) = (&before.look, &style.look);
             if a.grouped != b.grouped || a.clip != b.clip {
                 self.loosen_spaces(e);

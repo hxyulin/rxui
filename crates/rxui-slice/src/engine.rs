@@ -18,7 +18,7 @@ mod font_rules;
 use crate::{
     icon::Icon,
     scene::GlyphUpload,
-    text::{Fit, FontFamily, Glyph, RichText, TextEngine, TextPart, TextStyle},
+    text::{Caret, CaretLine, Fit, FontFamily, Glyph, RichText, TextEngine, TextPart, TextStyle},
 };
 use cosmic_text as cosmic;
 use families::Families;
@@ -26,7 +26,7 @@ pub(crate) use families::add_font;
 use images::{Images, Pen};
 use shaped::ShapedLines;
 use simple::Simple;
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The font data has no face that can be used.
@@ -92,15 +92,33 @@ impl Engine {
             laid: Vec::new(),
         }
     }
-    /// Adds the faces of a font file. All text has to be measured again.
+    /// Adds the faces of a font: the content of a file, or bytes in the program from
+    /// `include_bytes!`, which stay there. All text has to be measured again.
     ///
     /// # Errors
     ///
     /// Fails if no face can be used. The engine stays as it was.
-    pub fn load_font(&mut self, data: Vec<u8>) -> Result<(), InvalidFontError> {
+    pub fn load_font(
+        &mut self,
+        data: impl AsRef<[u8]> + Send + Sync + 'static,
+    ) -> Result<(), InvalidFontError> {
+        self.load_source(cosmic::fontdb::Source::Binary(std::sync::Arc::new(data)))
+    }
+    /// Adds the faces of a font file, which has to stay as it is. The file is mapped, so it takes
+    /// no memory of its own. All text has to be measured again.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file cannot be read or no face can be used. The engine stays as it was.
+    pub fn load_font_file(
+        &mut self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<(), InvalidFontError> {
+        self.load_source(cosmic::fontdb::Source::File(path.into()))
+    }
+    fn load_source(&mut self, source: cosmic::fontdb::Source) -> Result<(), InvalidFontError> {
         let mut db = self.fonts.db().clone();
-        let faces = db.load_font_source(cosmic::fontdb::Source::Binary(std::sync::Arc::new(data)));
-        if faces.is_empty() {
+        if db.load_font_source(source).is_empty() {
             return Err(InvalidFontError);
         }
         self.set_fonts(db);
@@ -252,6 +270,98 @@ impl Engine {
         self.cuts.insert(key, Cut { text, shown });
         shown
     }
+    /// Appends the lines of a text. `push` adds those of one paragraph without the carets at their
+    /// ends, at least one. It gets the paragraph with its place in the text.
+    fn lines_of(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        fit: Fit,
+        share: f32,
+        out: &mut Vec<CaretLine>,
+        mut push: impl FnMut(&mut Self, &str, Range<usize>, f32, &mut Vec<CaretLine>),
+    ) {
+        let is_usable = usable(style) && !self.fonts.db().is_empty();
+        if let Fit::Wrap(width) = fit {
+            // As in `aligned_glyphs`.
+            let limit = if share > 0. { width + 0.01 } else { width };
+            for range in shaped::paragraph_ranges(text) {
+                let start = out.len();
+                let paragraph = if is_usable { &text[range.clone()] } else { "" };
+                push(self, paragraph, range.clone(), limit, out);
+                let count = out.len();
+                for (n, line) in out.iter_mut().enumerate().skip(start) {
+                    line.range = line.range.start + range.start..line.range.end + range.start;
+                    for caret in &mut line.carets {
+                        caret.at += range.start;
+                    }
+                    let end = if n + 1 == count {
+                        range.end
+                    } else {
+                        line.range.end
+                    };
+                    line.finish(end, fit, share);
+                }
+            }
+            return;
+        }
+        // Line breaks become spaces of another length, which keep the number of characters.
+        let line: Cow<'_, str> = match one_line(text) {
+            Cow::Borrowed(text) => text.into(),
+            Cow::Owned(_) => text.chars().map(blank_line_break).collect(),
+        };
+        let mut lines = Vec::new();
+        let shown = if is_usable { &*line } else { "" };
+        push(self, shown, 0..text.len(), f32::INFINITY, &mut lines);
+        let mut carets = std::mem::take(&mut lines[0].carets);
+        // Text from right to left can break without a limit.
+        carets.extend(lines.drain(1..).flat_map(|line| line.carets));
+        if line.len() != text.len() {
+            let ends = text.char_indices().map(|c| c.0);
+            let mut both = line.char_indices().map(|c| c.0).zip(ends);
+            for caret in &mut carets {
+                caret.at = both.find(|b| b.0 == caret.at).map_or(text.len(), |b| b.1);
+            }
+        }
+        let mut line = CaretLine {
+            range: 0..text.len(),
+            carets,
+        };
+        line.finish(text.len(), fit, share);
+        out.push(line);
+    }
+    /// Appends the lines of a paragraph without the carets at their ends, at least one.
+    fn paragraph_carets(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        limit: f32,
+        out: &mut Vec<CaretLine>,
+    ) {
+        let family = self.families.of(style.family);
+        let mut first = CaretLine {
+            range: 0..text.len(),
+            carets: Vec::new(),
+        };
+        if text.is_empty() {
+            out.push(first);
+            return;
+        }
+        let simple = self.simple.shape(&mut self.fonts, family, text, style);
+        let is_simple = simple.is_some_and(|run| {
+            run.fits(style.size, limit) && run.carets(text, style.size, &mut first.carets)
+        });
+        if is_simple {
+            out.push(first);
+            return;
+        }
+        let width = limit.is_finite().then_some(limit);
+        let start = out.len();
+        (self.shaped).carets(&mut self.fonts, family, text, style, width, out);
+        if out.len() == start {
+            out.push(first);
+        }
+    }
     fn natural_width(&mut self, text: &str, style: &TextStyle) -> f32 {
         let family = self.families.of(style.family);
         match self.simple.shape(&mut self.fonts, family, text, style) {
@@ -377,37 +487,24 @@ impl TextEngine for Engine {
         };
         self.lay_out_rich(text, Some((&mut pen, parts)))
     }
-    fn carets(&mut self, text: &str, style: &TextStyle, out: &mut Vec<(usize, f32)>) {
-        let family = self.families.of(style.family);
-        if text.is_empty() || !usable(style) || self.fonts.db().is_empty() {
-            out.push((0, 0.));
-            if !text.is_empty() {
-                out.push((text.len(), 0.));
-            }
-            return;
-        }
-        // Line breaks become spaces of another length, which keep the number of characters.
-        let line: Cow<'_, str> = match one_line(text) {
-            Cow::Borrowed(text) => text.into(),
-            Cow::Owned(_) => text.chars().map(blank_line_break).collect(),
+    fn caret_lines(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        fit: Fit,
+        share: f32,
+        out: &mut Vec<CaretLine>,
+    ) {
+        self.lines_of(text, style, fit, share, out, |engine, text, _, limit, out| {
+            engine.paragraph_carets(text, style, limit, out);
+        });
+    }
+    fn rich_caret_lines(&mut self, text: &RichText<'_>, out: &mut Vec<CaretLine>) {
+        let share = text.share.unwrap_or(0.);
+        let paragraph = |engine: &mut Self, shown: &str, range: Range<usize>, limit, out: &mut _| {
+            engine.rich_carets(shown, text, range, limit, out);
         };
-        let start = out.len();
-        let simple = self.simple.shape(&mut self.fonts, family, &line, style);
-        if !simple.is_some_and(|run| run.carets(&line, style.size, out)) {
-            self.shaped
-                .carets(&mut self.fonts, family, &line, style, out);
-        }
-        if line.len() != text.len() {
-            let ends = text.char_indices().map(|c| c.0).chain([text.len()]);
-            let mut both = line
-                .char_indices()
-                .map(|c| c.0)
-                .chain([line.len()])
-                .zip(ends);
-            for caret in &mut out[start..] {
-                caret.0 = both.find(|b| b.0 == caret.0).map_or(text.len(), |b| b.1);
-            }
-        }
+        self.lines_of(text.text, &text.style, text.fit, share, out, paragraph);
     }
     fn icon(&mut self, icon: Icon, size: f32, raster_scale: f32) -> Option<Glyph> {
         let pixels = size * raster_scale;
@@ -425,6 +522,9 @@ impl TextEngine for Engine {
     fn upload_again(&mut self) {
         self.images.upload_again();
     }
+    fn take_missing(&mut self) -> bool {
+        self.images.take_missing()
+    }
     fn generation(&self) -> u32 {
         self.images.generation()
     }
@@ -441,4 +541,4 @@ impl TextEngine for Engine {
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -21,6 +21,7 @@ window = [
     "dep:accesskit_winit",
     "dep:winit",
     "dep:arboard",
+    "dep:draglet",
     "dep:memmap2",
     "dep:pollster",
     "dep:rustix",
@@ -145,6 +146,8 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7.0", default-features = false, optional = true }
+# On Wayland, only the compositor knows the window below a drag.
+draglet = { workspace = true, features = ["wayland"], optional = true }
 # The version of wgpu. Asks Vulkan which memory of a decoder it can read.
 ash = { version = "0.38.0", default-features = false, optional = true }
 memmap2 = { version = "0.9.12", optional = true }

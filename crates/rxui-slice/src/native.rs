@@ -3,6 +3,7 @@
 //! A call only leaves a wish. The host fulfills it after the current listener, see
 //! `host/capture.rs`.
 use crate::{
+    focus::Modifiers,
     input::{Data, EventState, Named, On},
     refs::current_place,
     window::Window,
@@ -34,12 +35,19 @@ impl PointerLock {
 }
 /// The mouse moved while the pointer was locked.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MotionEvent {
     /// To the right and down. On Linux, these are steps of the mouse without acceleration. On
     /// macOS, these are points with the acceleration of the system.
     pub delta: [f64; 2],
     /// When the mouse moved, in seconds on the clock of `host::now`. X11 gives whole milliseconds.
     pub time: f64,
+}
+impl MotionEvent {
+    /// For a host or a test.
+    pub fn new(delta: [f64; 2], time: f64) -> Self {
+        Self { delta, time }
+    }
 }
 /// Something about the window changed, whoever caused it.
 ///
@@ -310,6 +318,13 @@ impl Window {
     }
     /// Tells all elements that listen, also disabled ones, that something about the window changed.
     pub fn window_changed(&mut self, change: WindowChange) {
+        if change == WindowChange::Focus(false) {
+            self.dismiss_tooltip();
+            self.set_modifiers(Modifiers::default());
+        }
+        if change == WindowChange::Focus(true) {
+            self.make_active();
+        }
         let mut known = self.known();
         match change {
             WindowChange::Focus(has_focus) => known.has_focus = has_focus,

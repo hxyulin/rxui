@@ -1,7 +1,7 @@
 //! What assistive technology asks a window to do.
 use super::{
     call,
-    describe::starts,
+    describe::{paragraphs, starts},
     tree::{Mark, parts, text_id},
 };
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
     window::Window,
 };
 use accesskit::{Action, ActionData, ActionRequest, ScrollUnit};
+use std::ops::Range;
 
 /// How far one line scrolls.
 const LINE: f32 = 40.;
@@ -134,16 +135,25 @@ impl Window {
             (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection)))
                 if is_enabled =>
             {
-                let ends = [selection.anchor, selection.focus];
-                let id = |text: &str| text_id(self.tree.heads[e as usize].birth, text);
-                let text = self.tree.texts[e as usize].as_str();
-                // The text can be another one by now.
-                if self.tree.input(e).is_none() || ends.iter().any(|end| end.node != id(text)) {
+                let Some(input) = self.tree.input(e) else {
                     return false;
-                }
-                let starts = starts(text);
-                let at = ends.map(|end| starts.get(end.character_index).copied());
-                let [Some(anchor), Some(caret)] = at else {
+                };
+                let birth = self.tree.heads[e as usize].birth;
+                let own = self.tree.texts[e as usize].as_str();
+                let (text, ..) = input.for_access(own);
+                // The text can be another one by now.
+                let find = |end: accesskit::TextPosition| {
+                    let mut all = paragraphs(&text, input.spec.area.is_some()).enumerate();
+                    let is_it = |(index, part): &(usize, Range<usize>)| {
+                        end.node == text_id(birth, *index, &text[part.clone()])
+                    };
+                    let (_, part) = all.find(is_it)?;
+                    let starts = starts(&text[part.clone()]);
+                    let at = part.start + starts.get(end.character_index)?;
+                    Some(input.to_own(own, at))
+                };
+                let ends = [selection.anchor, selection.focus].map(find);
+                let [Some(anchor), Some(caret)] = ends else {
                     return false;
                 };
                 self.select(e, anchor, caret);

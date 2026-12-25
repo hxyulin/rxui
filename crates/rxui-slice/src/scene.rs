@@ -110,6 +110,15 @@ impl Paint {
     pub const fn rgb(color: u32) -> Self {
         Self::rgba((color >> 16) as u8, (color >> 8) as u8, color as u8, 255)
     }
+    /// The straight sRGB color, for a theme.
+    pub(crate) fn straight(self, theme: &[[f32; 4]]) -> [f32; 4] {
+        if self.0 >> 31 != 0 {
+            let index = (self.0 & !(1 << 31)) as usize;
+            return theme.get(index).copied().unwrap_or_default();
+        }
+        let part = |shift: u32, most: u32| (self.0 >> shift & most) as f32 / most as f32;
+        [part(0, 255), part(8, 255), part(16, 255), part(24, 127)]
+    }
     /// A color of the theme. [`theme`](crate::theme) has names for them.
     pub const fn theme(index: u32) -> Self {
         Self(1 << 31 | index)
@@ -210,7 +219,9 @@ pub enum GlyphTexture {
     /// Four bytes of premultiplied sRGB per texel.
     Color,
 }
-/// A glyph image that is new in a glyph texture.
+/// A rectangular update to a glyph texture. It can overwrite earlier texels, including
+/// transparent ones. Uploads take effect in order for subsequent draws. Backends must
+/// preserve the pixels visible to submissions that are still reading the texture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlyphUpload {
     /// The texture.
@@ -294,6 +305,13 @@ pub trait Backend {
     ) -> Result<Counts, Self::Error>;
     /// Replaces the picture of a video. The next [`Self::draw`] shows it.
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), Self::Error>;
+    /// Forgets the picture of a video, because its stream has ended in all windows. Frames that
+    /// still run keep what they read. The same name can come back with [`Self::set_video`].
+    ///
+    /// A backend without this method keeps the last picture of each stream.
+    fn remove_video(&mut self, video: VideoId) {
+        let _ = video;
+    }
 }
 
 const _: () = {

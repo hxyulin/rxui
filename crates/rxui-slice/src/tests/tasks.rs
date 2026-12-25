@@ -1,0 +1,224 @@
+//! Work beside the UI thread.
+use super::*;
+use crate::{Cx, Task, TaskError, TestUi, Ui, Value};
+use std::{
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc,
+    },
+    task::Poll,
+    time::Duration,
+};
+
+#[derive(Default)]
+struct Page {
+    text: Value<String>,
+    task: Option<Task>,
+}
+impl View for Page {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        ui.label(&self.text);
+    }
+}
+fn page() -> TestUi<Page> {
+    TestUi::new(Page::default(), [200., 100.])
+}
+/// Tells when it is dropped.
+struct Flag(Arc<AtomicBool>);
+impl Drop for Flag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+fn wait_for(f: impl Fn() -> bool) {
+    for _ in 0..10_000 {
+        if f() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("it did not happen");
+}
+
+#[test]
+fn a_result_arrives_like_a_message() {
+    let mut t = page();
+    let ui = std::thread::current().id();
+    t.update(|this, cx| {
+        let work = move || {
+            assert_ne!(std::thread::current().id(), ui);
+            "read".to_owned()
+        };
+        this.task = Some(cx.spawn_blocking(work, |this, result, _| {
+            this.text.set(result.unwrap());
+        }));
+    });
+    t.finish_tasks();
+    assert!(t.has("read"));
+    assert!(!t.window().needs_frame());
+}
+#[test]
+fn a_future_sleeps_until_something_wakes_it() {
+    let mut t = page();
+    let polls = Arc::new(AtomicU32::new(0));
+    for is_local in [false, true] {
+        polls.store(0, Ordering::SeqCst);
+        let (send, receive) = mpsc::channel();
+        let (send, receive) = (send, std::sync::Mutex::new(receive));
+        let count = polls.clone();
+        // Gives its waker away, and ends at the second call.
+        let future = std::future::poll_fn(move |cx| {
+            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                send.send(cx.waker().clone()).unwrap();
+                return Poll::Pending;
+            }
+            Poll::Ready(is_local)
+        });
+        t.update(|this, cx| {
+            let done = |this: &mut Page, result: crate::TaskResult<bool>, _: &mut Cx<'_, Page>| {
+                this.text.set(format!("{result:?}"));
+            };
+            this.task = Some(match is_local {
+                true => cx.spawn_local(future, done),
+                false => cx.spawn(future, done),
+            });
+        });
+        let waker = receive.lock().unwrap().recv().unwrap();
+        for _ in 0..5 {
+            t.settle();
+        }
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        std::thread::spawn(move || waker.wake()).join().unwrap();
+        t.finish_tasks();
+        assert!(t.has(format!("Ok({is_local})").as_str()));
+        assert_eq!(polls.load(Ordering::SeqCst), 2);
+    }
+}
+#[test]
+fn a_panic_is_an_error() {
+    let mut t = page();
+    let expected = Err(TaskError::Panicked("no 7".into()));
+    for kind in 0..3 {
+        let expected = expected.clone();
+        t.update(|this, cx| {
+            let done = move |this: &mut Page, r: crate::TaskResult<u32>, _: &mut Cx<'_, Page>| {
+                assert_eq!(r, expected);
+                this.text.set(format!("{kind}"));
+            };
+            let fail = || -> u32 { panic!("no {}", 7) };
+            this.task = Some(match kind {
+                0 => cx.spawn_blocking(fail, done),
+                1 => cx.spawn(async move { fail() }, done),
+                _ => cx.spawn_local(async move { fail() }, done),
+            });
+        });
+        t.finish_tasks();
+        assert!(t.has(format!("{kind}").as_str()));
+    }
+}
+#[test]
+fn dropping_a_task_cancels_it() {
+    let mut t = page();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = Flag(dropped.clone());
+    t.update(|this, cx| {
+        let future = async move {
+            let _flag = flag;
+            std::future::pending::<()>().await;
+        };
+        this.task = Some(cx.spawn(future, |_, _, _| unreachable!()));
+    });
+    // Another task takes its place, and the future goes.
+    let (go, wait) = mpsc::channel::<()>();
+    t.update(|this, cx| {
+        this.task = Some(cx.spawn_blocking(move || wait.recv().unwrap(), |_, _, _| unreachable!()));
+    });
+    wait_for(|| dropped.load(Ordering::SeqCst));
+    // Its result is on the way while the task goes.
+    let done = Arc::new(AtomicBool::new(false));
+    let flag = Flag(done.clone());
+    // Without this, the work can end while `update` still shows its result.
+    let (start, wait) = mpsc::channel::<()>();
+    t.update(|this, cx| {
+        let work = move || {
+            wait.recv().unwrap();
+            drop(flag);
+        };
+        this.task = Some(cx.spawn_blocking(work, |_, _, _| unreachable!()));
+    });
+    go.send(()).unwrap();
+    start.send(()).unwrap();
+    wait_for(|| done.load(Ordering::SeqCst));
+    t.view().update(|this, _| this.task = None);
+    std::thread::sleep(Duration::from_millis(5));
+    t.settle();
+    assert_eq!(crate::tasks::running(), 0);
+}
+#[test]
+fn a_task_ends_with_its_entity() {
+    let entity = Entity::new(Page::default());
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (flag, local) = (Flag(dropped.clone()), Rc::new(()));
+    let held = local.clone();
+    entity.update(|_, cx| {
+        let future = async move {
+            let _flag = flag;
+            std::future::pending::<()>().await;
+        };
+        cx.spawn(future, |_, _, _| unreachable!()).detach();
+        let future = async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        };
+        cx.spawn_local(future, |_, _, _| unreachable!()).detach();
+    });
+    assert_eq!(crate::tasks::running(), 2);
+    drop(entity);
+    assert_eq!(crate::tasks::running(), 0);
+    assert_eq!(Rc::strong_count(&local), 1);
+    wait_for(|| dropped.load(Ordering::SeqCst));
+}
+#[test]
+fn a_detached_task_can_start_the_next() {
+    let mut t = page();
+    t.update(|_, cx| {
+        cx.spawn_blocking(
+            || 1,
+            |_, first, cx| {
+                let first = first.unwrap();
+                cx.spawn(async move { first + 1 }, |this, second, _| {
+                    this.text.set(format!("{}", second.unwrap()));
+                })
+                .detach();
+            },
+        )
+        .detach();
+    });
+    t.finish_tasks();
+    assert!(t.has("2"));
+}
+#[test]
+fn many_futures_share_few_threads() {
+    let mut t = page();
+    let sum = Rc::new(std::cell::Cell::new(0));
+    t.update(|_, cx| {
+        for n in 0..500_u32 {
+            let mut left = 3;
+            let future = std::future::poll_fn(move |cx| {
+                left -= 1;
+                if left == 0 {
+                    return Poll::Ready(n);
+                }
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            });
+            let sum = sum.clone();
+            cx.spawn(future, move |_, n, _| sum.set(sum.get() + n.unwrap()))
+                .detach();
+        }
+    });
+    t.finish_tasks();
+    assert_eq!(sum.get(), 499 * 500 / 2);
+}

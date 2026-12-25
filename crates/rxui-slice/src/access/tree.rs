@@ -288,7 +288,7 @@ impl Window {
         };
         let mut extra = Vec::new();
         if kind == Kind::Input {
-            extra.extend(self.text_run(e, &mut node, birth));
+            extra.extend(self.text_runs(e, &mut node, birth));
         }
         for item in &facts.items.all {
             let id = id(Mark::Item, birth, item.key);
@@ -455,7 +455,7 @@ impl Window {
         let mut all = Vec::new();
         let mut child = self.tree.first_child(e);
         while child != NONE {
-            if self.is_shown(child) {
+            if self.is_shown(child) && !self.tree.has_left(child) {
                 all.push(self.element_id(child));
             }
             child = self.tree.next_child(child, e);
@@ -488,7 +488,7 @@ impl Window {
             follow::run(me, selection, track, || asker.ask())
         };
         if let Some(&(birth, known)) = self.tree.access.signatures.get(&e) {
-            let (facts, reads) = run(birth, Track::Signature);
+            let (facts, reads) = run(birth, Track::Signature(known));
             if reads.signature == known {
                 return facts;
             }
@@ -707,10 +707,10 @@ impl Window {
     }
 }
 
-/// An ID that belongs to one text of one element.
-pub(super) fn text_id(birth: u32, text: &str) -> NodeId {
+/// An ID that belongs to one paragraph of one element and to its text.
+pub(super) fn text_id(birth: u32, index: usize, text: &str) -> NodeId {
     let mut hasher = DefaultHasher::new();
-    (birth, text).hash(&mut hasher);
+    (birth, index, text).hash(&mut hasher);
     NodeId((Mark::Text as u64) << 61 | hasher.finish() >> 3)
 }
 /// A node that nobody has seen yet.

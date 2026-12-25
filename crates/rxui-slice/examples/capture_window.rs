@@ -150,9 +150,9 @@ impl View for Capture {
                     .padding(6.)
                     .border(1.)
                     .border_color(line)
-                    .on_change(|this, e, _| {
-                        this.log(|| format!("text {}", e.value));
-                        this.text.set(e.value.clone());
+                    .on_propose(|this, text, _| {
+                        this.log(|| format!("text {text}"));
+                        this.text.set(text);
                     });
                 ui.stack()
                     .height(160.)

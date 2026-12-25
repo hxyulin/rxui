@@ -5,8 +5,9 @@ use crate::{
     follow::Follower,
     icon::Icon,
     input::EventState,
+    key::KeyId,
     list::{ListValue, Row, RowId, Step},
-    record::{Fill, Run, Setting, Site},
+    record::{Fill, Node, Run, Setting, Site, Target},
     scene::Paint,
     selection::Selection,
     style::Size,
@@ -47,6 +48,15 @@ pub(crate) trait RowSet {
     fn assign(&self, pulled: usize, record: u32) -> bool;
     fn release(&self, record: u32);
     fn run(&self, bind: u16, record: u32, out: &mut Out) -> Setting;
+    /// The ID of the entity whose plain fields the functions can read.
+    fn owner(&self) -> u32;
+    /// Whether a binding gets the view.
+    fn reads_view(&self, bind: u16) -> bool;
+    /// Takes the rows of a list of the same type, so that [`Self::run`] works for them.
+    #[cfg(debug_assertions)]
+    fn copy_rows(&self, from: &dyn RowSet) -> bool;
+    #[cfg(debug_assertions)]
+    fn as_any(&self) -> &dyn std::any::Any;
     fn call(&self, listener: u16, record: u32, event: &EventState);
     fn part(&self, part: u16, record: u32) -> Fill;
 }
@@ -99,15 +109,16 @@ impl<V, T> Default for RowFns<V, T> {
 pub(crate) struct TypedRows<V: 'static, T> {
     entity: Entity<V>,
     /// The place of the list, for controls in its rows.
-    place: u64,
+    place: KeyId,
     list: ListValue<T>,
     fns: RowFns<V, T>,
     items: RefCell<Vec<Option<Row<T>>>>,
     pulled: RefCell<Vec<Option<Row<T>>>>,
     seen: Cell<Option<u64>>,
+    choices: RefCell<Vec<usize>>,
 }
 impl<V, T> TypedRows<V, T> {
-    pub fn new(entity: Entity<V>, place: u64, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
+    pub fn new(entity: Entity<V>, place: KeyId, list: ListValue<T>, fns: RowFns<V, T>) -> Self {
         Self {
             entity,
             place,
@@ -116,10 +127,25 @@ impl<V, T> TypedRows<V, T> {
             items: RefCell::default(),
             pulled: RefCell::default(),
             seen: Cell::new(None),
+            choices: RefCell::default(),
         }
     }
 }
 impl<V: 'static, T: 'static> TypedRows<V, T> {
+    // Decide all variants before the window changes the first record.
+    fn prepare(&self, pulled: Vec<Option<Row<T>>>) {
+        let variants = &self.fns.variants;
+        if !variants.is_empty() {
+            let mut choices = self.choices.borrow_mut();
+            choices.clear();
+            choices.extend(pulled.iter().map(|row| {
+                row.as_ref()
+                    .and_then(|row| variants.iter().position(|test| test(row)))
+                    .unwrap_or(variants.len())
+            }));
+        }
+        drop(self.pulled.replace(pulled));
+    }
     fn row(&self, record: u32) -> Row<T> {
         self.items.borrow()[record as usize]
             .clone()
@@ -131,24 +157,31 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
         self.list.len()
     }
     fn pull(&self) -> Pulled {
-        let mut pulled = self.pulled.borrow_mut();
+        let seen = Cell::new(self.seen.take());
+        let mut pulled = self.pulled.take();
         pulled.clear();
-        if let Some(steps) = self.list.changes_since(&self.seen, &mut pulled) {
-            return Pulled::Steps(steps);
-        }
-        pulled.clear();
-        self.list.with(|rows| {
-            pulled.extend(rows.iter().cloned().map(Some));
-            Pulled::All(rows.iter().map(Row::id).collect())
-        })
+        let result = if let Some(steps) = self.list.changes_since(&seen, &mut pulled) {
+            Pulled::Steps(steps)
+        } else {
+            pulled.clear();
+            self.list.with(|rows| {
+                pulled.extend(rows.iter().cloned().map(Some));
+                Pulled::All(rows.iter().map(Row::id).collect())
+            })
+        };
+        self.prepare(pulled);
+        self.seen.set(seen.get());
+        result
     }
     fn pull_rows(&self, places: &[usize]) -> Vec<RowId> {
-        self.list.with(|rows| {
-            let mut pulled = self.pulled.borrow_mut();
-            pulled.clear();
+        let mut pulled = self.pulled.take();
+        pulled.clear();
+        let ids = self.list.with(|rows| {
             pulled.extend(places.iter().map(|at| Some(rows[*at].clone())));
             places.iter().map(|at| Row::id(&rows[*at])).collect()
-        })
+        });
+        self.prepare(pulled);
+        ids
     }
     fn position(&self, id: RowId, last: usize) -> Option<usize> {
         self.list.with(|rows| {
@@ -163,11 +196,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             .peek(|view| self.fns.facts[fact as usize].run(view, &row, out))
     }
     fn template(&self, pulled: usize) -> usize {
-        let rows = self.pulled.borrow();
-        let row = rows[pulled].as_ref().expect("the row is not assigned yet");
-        let variants = &self.fns.variants;
-        let found = variants.iter().position(|is_variant| is_variant(row));
-        found.unwrap_or(variants.len())
+        self.choices.borrow()[pulled]
     }
     fn assign(&self, pulled: usize, record: u32) -> bool {
         let row = self.pulled.borrow_mut()[pulled]
@@ -178,6 +207,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             items.resize_with(record as usize + 1, || None);
         }
         let old = items[record as usize].replace(row.clone());
+        drop(items);
         !old.is_some_and(|old| std::ptr::eq(&*old, &*row))
     }
     fn release(&self, record: u32) {
@@ -192,7 +222,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
     fn run(&self, bind: u16, record: u32, out: &mut Out) -> Setting {
         let bind = &self.fns.binds[bind as usize];
         if let RowBind::Shared(run) = bind {
-            return run(out);
+            return run.run(out);
         }
         let items = self.items.borrow();
         let row = items[record as usize]
@@ -211,6 +241,24 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             RowBind::Pair(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),
         })
+    }
+    fn owner(&self) -> u32 {
+        self.entity.id()
+    }
+    fn reads_view(&self, bind: u16) -> bool {
+        !matches!(self.fns.binds[bind as usize], RowBind::Shared(_))
+    }
+    #[cfg(debug_assertions)]
+    fn copy_rows(&self, from: &dyn RowSet) -> bool {
+        let from = from.as_any().downcast_ref::<Self>();
+        if let Some(from) = from {
+            self.items.replace(from.items.borrow().clone());
+        }
+        from.is_some()
+    }
+    #[cfg(debug_assertions)]
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
     fn call(&self, listener: u16, record: u32, event: &EventState) {
         let row = self.row(record);
@@ -245,6 +293,7 @@ pub(crate) struct Part {
     /// Number of the part in the [`RowSet`].
     pub content: Option<(u16, Site)>,
     pub needs_extra: bool,
+    pub motion: Option<std::rc::Rc<crate::animation::Motion>>,
 }
 /// A binding of a template: the offset of its element.
 pub(crate) struct PartBind {
@@ -272,7 +321,7 @@ pub(crate) struct Template {
 /// A list on the screen.
 pub(crate) struct Each {
     /// What was recorded for each template, to compare it with a new one.
-    pub nodes: Rc<Vec<Vec<crate::record::Node>>>,
+    pub nodes: Rc<Vec<Vec<Node>>>,
     pub templates: Vec<Template>,
     /// The template of each record. Empty if there is only one.
     pub kinds: Vec<u8>,
@@ -301,10 +350,15 @@ pub(crate) struct Each {
 impl Each {
     /// The places in the list of the rows that a virtual list has, in order.
     pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
-        let range = self.range.clone().unwrap_or_default();
+        Self::places_in(self.range.clone().unwrap_or_default(), &self.kept)
+    }
+    pub fn places_in(
+        range: Range<usize>,
+        retained: &[(RowId, usize)],
+    ) -> impl Iterator<Item = usize> + '_ {
         let kept = |is_before: bool| {
             let start = range.start;
-            let kept = self.kept.iter().map(|k| k.1);
+            let kept = retained.iter().map(|k| k.1);
             kept.filter(move |at| (*at < start) == is_before)
         };
         kept(true).chain(range.clone()).chain(kept(false))
@@ -337,6 +391,11 @@ impl Each {
         let live = record != u32::MAX && self.records[record as usize].id == id;
         live.then_some(record)
     }
+}
+/// What the bindings of one element of a template set.
+pub(crate) fn targets(nodes: &[Node], part: usize) -> impl Iterator<Item = Target> {
+    let node = nodes.get(part);
+    node.into_iter().flat_map(|n| n.binds.iter().map(|b| b.2))
 }
 impl Template {
     fn has_structure_of(&self, other: &Self) -> bool {

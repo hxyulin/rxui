@@ -360,10 +360,20 @@ impl Look {
     pub const PRESSABLE: u32 = 8;
     /// Another flag there: the pointer goes through the element and its content.
     pub const NO_POINTER: u32 = 16;
+    /// Another flag there: the element and its content get no input, but look as always.
+    pub const INERT: u32 = 32;
     /// Where the number of a cursor starts there, with zero for none.
     pub const CURSOR: u32 = 8;
+    /// A press on it leaves the focus where it is.
+    pub const KEEPS_FOCUS: u32 = 64;
+    /// The user can select the texts inside.
+    pub const SELECTABLE: u32 = 128;
     /// The numbers in [`Self::focusable`] that are not a flag.
     pub const TAKES_FOCUS: u32 = 3;
+    /// Whether the element and its content get no input.
+    pub fn blocks_input(&self) -> bool {
+        self.disabled != 0 || self.focusable & Self::INERT != 0
+    }
     /// What is disabled is paler.
     pub fn shown_opacity(&self) -> f32 {
         let part = if self.disabled != 0 { 0.4 } else { 1. };
@@ -477,21 +487,25 @@ impl LayoutStyle {
     }
 }
 
-/// The hash of a style, fast and only for trusted data.
+/// Fast and only for trusted styles.
 fn hash(style: &Style) -> u64 {
     // Words of a fixed size are much faster than chunks whose last one can be shorter.
-    let words: &[[u8; 8]; size_of::<Style>() / 8] = bytemuck::cast_ref(style);
-    let hash = words.iter().fold(0u64, |hash, word| {
-        (hash.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(0x517c_c1b7_2722_0a95)
+    let (words, rest) = bytemuck::bytes_of(style).as_chunks::<8>();
+    let (rest, none) = rest.as_chunks::<4>();
+    debug_assert!(none.is_empty(), "a style has only fields of four bytes");
+    let rest = rest.iter().map(|w| u64::from(u32::from_le_bytes(*w)));
+    let words = words.iter().map(|w| u64::from_le_bytes(*w)).chain(rest);
+    let hash = words.fold(0u64, |hash, word| {
+        (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95)
     });
     hash ^ hash >> 32
 }
-/// The key is a hash already.
+/// Takes a number that is a hash already.
 #[derive(Default)]
-struct NoHash(u64);
-impl Hasher for NoHash {
+struct IsHash(u64);
+impl Hasher for IsHash {
     fn write(&mut self, _: &[u8]) {
-        unreachable!("the key is a number")
+        unreachable!("the keys are `u64`");
     }
     fn write_u64(&mut self, hash: u64) {
         self.0 = hash;
@@ -501,7 +515,8 @@ impl Hasher for NoHash {
     }
 }
 
-/// All styles in use, each once, unless two have the same hash.
+/// All styles in use, each once. Two styles with the same hash are the exception: the second one
+/// is not in the index, so an equal one gets another place.
 ///
 /// A style is here twice: as the application wrote it, with names of sizes, and with the numbers of
 /// the current theme. Layout and painting read the second one. Code that changes a style has to
@@ -511,30 +526,32 @@ pub(crate) struct Styles {
     list: Vec<Style>,
     named: Vec<Style>,
     uses: Vec<u32>,
+    hashes: Vec<u64>,
     free: Vec<u32>,
-    /// The style that was added last. Many elements in a row have the same.
-    last: usize,
-    index: HashMap<u64, u32, BuildHasherDefault<NoHash>>,
+    /// What [`Self::add`] returned last.
+    last: u32,
+    /// The place for a hash.
+    index: HashMap<u64, u32, BuildHasherDefault<IsHash>>,
     /// The version of the sizes in `list`, see [`theme::sizes`].
     version: u32,
 }
 impl Styles {
     /// Returns the index of a style and counts one more use.
     pub fn add(&mut self, style: &Style) -> u32 {
-        if self.uses.get(self.last).is_some_and(|uses| *uses > 0) && self.named[self.last] == *style
+        // Neighbours often look the same, and comparing is faster than hashing.
+        if self.uses.get(self.last as usize).is_some_and(|n| *n > 0)
+            && self.named(self.last) == style
         {
-            self.uses[self.last] += 1;
-            return self.last as u32;
+            self.uses[self.last as usize] += 1;
+            return self.last;
         }
-        let at = self.find(style);
-        self.last = at as usize;
-        at
-    }
-    fn find(&mut self, style: &Style) -> u32 {
         let hash = hash(style);
         let known = self.index.get(&hash).copied();
-        if let Some(at) = known.filter(|at| self.named[*at as usize] == *style) {
+        if let Some(at) = known
+            && self.named(at) == style
+        {
             self.uses[at as usize] += 1;
+            self.last = at;
             return at;
         }
         self.insert(style, hash, known.is_none())
@@ -551,18 +568,21 @@ impl Styles {
             Some(at) => {
                 let i = at as usize;
                 (self.list[i], self.named[i], self.uses[i]) = (resolved, *style, 1);
+                self.hashes[i] = hash;
                 at
             }
             None => {
                 self.list.push(resolved);
                 self.named.push(*style);
                 self.uses.push(1);
+                self.hashes.push(hash);
                 self.list.len() as u32 - 1
             }
         };
         if is_first {
             self.index.insert(hash, at);
         }
+        self.last = at;
         at
     }
     /// Puts the current sizes into all styles. Returns their version.
@@ -584,7 +604,7 @@ impl Styles {
         let uses = &mut self.uses[at as usize];
         *uses -= 1;
         if *uses == 0 {
-            let hash = hash(&self.named[at as usize]);
+            let hash = self.hashes[at as usize];
             if self.index.get(&hash) == Some(&at) {
                 self.index.remove(&hash);
             }
@@ -598,6 +618,10 @@ impl Styles {
     /// A style as the application wrote it.
     pub fn named(&self, at: u32) -> &Style {
         &self.named[at as usize]
+    }
+    #[cfg(test)]
+    pub fn places(&self) -> usize {
+        self.list.len()
     }
     #[cfg(test)]
     pub fn len(&self) -> usize {
@@ -615,8 +639,6 @@ fn resolve(style: &Style, sizes: &[f32]) -> Style {
     }
     style
 }
-// The hash reads two words at a time.
-const _: () = assert!(size_of::<Style>().is_multiple_of(8));
 
 #[cfg(test)]
 mod tests {

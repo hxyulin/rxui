@@ -5,12 +5,14 @@
 //! its segment. When there are too many segments, or too much unused room, the whole scene is
 //! written again.
 use crate::{
+    animation::{BACKGROUND, BORDER, TEXT},
     icon::Icon,
     scene::{Draw, Instance, Kind as Shape, Paint, VideoId, Write},
     spaces::{Rect, Table, contains, overlap},
-    style::{Align, Length, Look},
-    text::{Fit, Glyph, RichText, TextEngine},
+    style::{Align, Look},
+    text::{Glyph, RichText, TextEngine},
     tree::{Head, Kind, NONE, Room, Tree, flag},
+    theme,
     words::Words,
 };
 use std::ops::Range;
@@ -61,6 +63,8 @@ pub(crate) struct Scene {
     /// An element has another place or size, so the pointer can be over something else.
     pub moved: bool,
     pub rewrite: bool,
+    /// Glyphs had no room in their texture when this was written.
+    lacks_glyphs: bool,
     /// Elements that show a video.
     videos: Vec<Video>,
     /// An input whose caret became visible or hidden, if nothing else changed there.
@@ -260,6 +264,7 @@ impl Tree {
         }
     }
     /// Where a child is, if the content of its parent starts at `spot`.
+    #[inline]
     fn child_spot(&self, child: u32, spot: Spot) -> Spot {
         match self.spaces_of(child)[0] {
             NONE => {
@@ -275,16 +280,25 @@ impl Tree {
     /// Where the content of an element is. None if the element is not in the scene, or is
     /// written anyway.
     fn content_spot(&self, e: u32) -> Option<Spot> {
-        let mut parent = e;
+        // This is `content_of`, but every binding gets here, so one walk does both.
+        let (mut parent, mut space, mut at) = (e, NONE, [0.; 2]);
         while parent != NONE {
             let head = &self.heads[parent as usize];
             let shown = head.kind == Kind::Group || head.flags & flag::WRITTEN != 0;
             if !shown || head.flags & (flag::MOVED | flag::FRESH) != 0 {
                 return None;
             }
+            if space == NONE {
+                let [group, content] = self.spaces_of(parent);
+                space = if content != NONE { content } else { group };
+                if space == NONE {
+                    let place = self.geometry[parent as usize].place;
+                    at = [at[0] + place[0], at[1] + place[1]];
+                }
+            }
             parent = self.links[parent as usize].parent;
         }
-        let (space, at) = self.content_of(e);
+        let space = if space == NONE { 0 } else { space };
         Some(Spot {
             at,
             ..self.start_of(space)
@@ -298,9 +312,11 @@ impl Tree {
         self.scene.write_end = NONE;
         self.drop_dead();
         // If much content has left, writing the changes first would be for nothing.
-        self.scene.rewrite |=
-            text.generation() != self.scene.generation || self.scene.is_mostly_unused();
+        self.scene.rewrite |= text.generation() != self.scene.generation
+            || self.scene.is_mostly_unused()
+            || self.scene.lacks_glyphs;
         self.paint_until_stable(text);
+        self.scene.lacks_glyphs |= text.take_missing();
         self.scene.moved = false;
         if let Some(e) = self.scene.blinking.take()
             && let Some((at, caret)) = self.blink(e)
@@ -331,6 +347,8 @@ impl Tree {
                 return;
             }
             self.scene.generation = text.generation();
+            self.scene.lacks_glyphs = false;
+            text.take_missing();
             self.paint_everything(text);
             if text.generation() == self.scene.generation {
                 return;
@@ -383,7 +401,8 @@ impl Tree {
                 )
             });
         }
-        // Often many neighbours moved, and what is around them stays where it is.
+        // Often many neighbours moved, and what is around them stays where it is. Most of those in
+        // a long list are not in the window before and after.
         let mut last = (NONE, None);
         for &e in &queue {
             let flags = self.heads[e as usize].flags;
@@ -404,6 +423,10 @@ impl Tree {
             if flags & flag::FRESH != 0 {
                 self.insert_tree(text, e, spot);
             } else if flags & flag::MOVED != 0 {
+                if flags & flag::WRITTEN == 0 && !self.is_near(e, spot) {
+                    self.heads[e as usize].flags &= !(flag::PAINT | flag::MOVED);
+                    continue;
+                }
                 self.write_moved(text, e, spot);
             } else {
                 self.heads[e as usize].flags &= !flag::PAINT;
@@ -451,6 +474,7 @@ impl Tree {
         out.retain(|d| !matches!(d, Draw::Instances(range) if range.is_empty()));
     }
     /// Whether an element, or something inside it, can be in the window.
+    #[inline]
     fn is_near(&self, e: u32, spot: Spot) -> bool {
         if self.heads[e as usize].kind == Kind::Group || self.has(e, flag::OVERFLOW) {
             return true;
@@ -715,16 +739,17 @@ impl Tree {
         let snap = snap_to(raster);
         let reacts = head.flags & (flag::PRESSED | flag::HOVER) != 0 && !self.is_disabled(e);
         let background = match () {
-            () if !reacts => look.background,
+            () if !reacts => self.shown_color(e, BACKGROUND, look.background),
             () if head.flags & flag::PRESSED != 0 && look.pressed_background != Paint::NONE => {
                 look.pressed_background
             }
             () if head.flags & flag::HOVER != 0 && look.hover_background != Paint::NONE => {
                 look.hover_background
             }
-            () => look.background,
+            () => self.shown_color(e, BACKGROUND, look.background),
         };
         let has_focus = head.flags & flag::FOCUS != 0 && !self.has_links(e);
+        let border_color = self.shown_color(e, BORDER, look.border_color);
         let has_box = background != Paint::NONE
             || look.borders[0] > 0.
             || look.shadow_color != Paint::NONE
@@ -737,6 +762,7 @@ impl Tree {
                 spot,
                 size,
                 background,
+                border_color,
                 has_focus,
             )
         {
@@ -834,16 +860,7 @@ impl Tree {
             true => layout.icon_room(!Words::is_empty(words)),
             false => [0.; 2],
         };
-        let room = size[0] - layout.padding[0] - layout.padding[2] - icons[0] - icons[1];
-        let room = room.max(0.);
-        // Room for rounding in the sum of the text and its padding.
-        const SLACK: f32 = 0.01;
-        let limited = layout.size[0].kind != Length::FIT || layout.max[0].is_finite();
-        let fit = match (layout.wraps(), limited) {
-            (_, false) => Fit::Line,
-            (true, true) => Fit::Wrap(room + SLACK),
-            (false, true) => Fit::Ellipsis(room + SLACK),
-        };
+        let (room, fit, aligned) = Self::text_fit(layout, size[0] - icons[0] - icons[1]);
         let text_shadow = (!PLAIN && look.changes & Look::TEXT_SHADOW != 0).then_some((
             look.shadow_color,
             look.shadow_offset,
@@ -856,7 +873,6 @@ impl Tree {
         let (words, spans, font) = (words.as_str(), words.spans(), layout.text());
         let mut parts = Vec::new();
         // A button without an alignment moves all lines of its text together.
-        let aligned = matches!(fit, Fit::Wrap(_)) && layout.align > 1;
         let mut got = match aligned {
             _ if !PLAIN && words.is_empty() => [0.; 2],
             _ if !PLAIN && !spans.is_empty() => {
@@ -897,7 +913,7 @@ impl Tree {
             let height = size[1] - layout.padding[1] - layout.padding[3];
             at[1] += (height - got[1]) / 2.;
         }
-        let color = look.color;
+        let color = self.shown_color(e, TEXT, look.color);
         if has_icons {
             if aligned {
                 got[0] = room;
@@ -922,6 +938,18 @@ impl Tree {
             at = [at[0] + icons[0], at[1] + higher.max(0.) / 2.];
         }
         let [x, y] = at.map(snap);
+        let bars = match self.selected.is_empty() || head.kind != Kind::Label {
+            true => 0..0,
+            false => {
+                // The places of the letters contain the alignment.
+                let left = snap(spot.at[0] + layout.padding[0]);
+                let first = self.scene.data.len();
+                let mut data = std::mem::take(&mut self.scene.data);
+                self.write_selected(text, e, [left, y], spot.space, &mut data);
+                self.scene.data = data;
+                first..self.scene.data.len()
+            }
+        };
         if !PLAIN && !parts.is_empty() {
             self.write_rich(e, &glyphs, &parts, spot, [x, y]);
         } else {
@@ -932,6 +960,10 @@ impl Tree {
                 space_kind: Instance::pack(spot.space, g.kind),
                 ..Instance::default()
             }));
+        }
+        if !bars.is_empty() {
+            let (before, letters) = self.scene.data.split_at_mut(bars.end);
+            color_selected(letters, &before[bars.start..]);
         }
         self.scene.glyphs = glyphs;
         if let Some((color, offset, size)) = text_shadow {
@@ -999,6 +1031,7 @@ fn push_box(
     spot: Spot,
     size: [f32; 2],
     background: Paint,
+    border_color: Paint,
     has_focus: bool,
 ) -> bool {
     let snap = snap_to(spot.raster);
@@ -1008,8 +1041,8 @@ fn push_box(
     };
     let (border, border_color) = match has_focus {
         true => (look.borders[0].max(2.), look.focus_border),
-        false if look.changes & Look::SIDES != 0 => (0., look.border_color),
-        false => (look.borders[0], look.border_color),
+        false if look.changes & Look::SIDES != 0 => (0., border_color),
+        false => (look.borders[0], border_color),
     };
     let has_border = border > 0. && border_color != Paint::NONE;
     let has_sides = look.changes & Look::SIDES != 0 && !has_border;
@@ -1073,6 +1106,23 @@ fn push_box(
         push_sides(data, look, &shape, spot, snap);
     }
     true
+}
+/// Gives the letters above the marks of a selection the color for selected text.
+pub(crate) fn color_selected(letters: &mut [Instance], marks: &[Instance]) {
+    if marks.is_empty() {
+        return;
+    }
+    let glyphs = letters.iter_mut();
+    for glyph in glyphs.filter(|g| g.space_kind >> 24 == Shape::Glyph as u32) {
+        let [x, y] = [0, 1].map(|a| glyph.rect[a] + glyph.rect[a + 2] / 2.);
+        let is_over = |mark: &Instance| {
+            let [left, top, width, height] = mark.rect;
+            x >= left && x < left + width && y >= top && y < top + height
+        };
+        if marks.iter().any(is_over) {
+            glyph.color = theme::SELECTION_TEXT;
+        }
+    }
 }
 /// Puts a place on a whole pixel.
 fn snap_to(raster: f32) -> impl Fn(f32) -> f32 + Copy {

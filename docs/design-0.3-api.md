@@ -22,7 +22,8 @@ It uses the names that 0.3.0 should have. Marks show how far the code is on 2026
 5. **Structure changes in few places:** `part`, `when`, `switch`, `each`, `list`, `popup` and `dialog`. Their
    functions run again when what they read changes.
 6. **Listeners change the state.** They get the view as `this` and a context as `cx`. A change of a `Value` needs
-   nothing more. After a change of a plain field, call `cx.notify()`.
+   nothing more. After a change of a plain field, call `cx.notify()`. All functions that get the view as `this` then
+   run again.
 7. **A control never owns the value.** It shows a value of the application and writes to it. If the application
    gives it a function instead, the control only proposes, and the application decides.
 8. **Handles are cheap to clone.** `Value`, `ListValue`, `Entity`, `ElementRef` and others name the same thing after
@@ -158,6 +159,14 @@ The same program was compiled and tested with the names of today. It differs in 
 Sizes and positions are `f32` in logical pixels. A size is `[width, height]`, a point `[x, y]`, a rectangle
 `[x, y, width, height]`.
 
+**What can grow.** Keys, pointer buttons, cursors, roles, changes of a window and errors can get more variants, so
+a `match` needs a last arm for the others. Events can get more fields. `RawKeyEvent::new` and `MotionEvent::new`
+create one for a host or a test. All other enums, such as `Side` and `Align`, are complete.
+
+**What only RXUI implements.** `Source`, `ListSource`, `Property`, `IntoText`, `InputText`, `OpenState`,
+`DialogState`, `Surface` and `Placed` are closed. A control can name them for what it accepts. Own types go
+through a `Value` or a `Derived`, because RXUI has to know who follows them.
+
 ## Elements
 
 `ui` is `&mut Ui<V>`. Each call adds an element after the ones before it and returns a builder.
@@ -191,9 +200,9 @@ Sizes and positions are `f32` in logical pixels. A size is `[width, height]`, a 
 | --- | --- |
 | `ui.part(\|this, ui\| ..)` | What the function creates. All of it runs again when something that it read changes |
 | `ui.when(\|this\| bool, \|this, ui\| ..)` | The content while the condition is true |
-| `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + Eq + Hash` |
+| `ui.switch(&value, \|this, item, ui\| ..)` | Content for the current item. New content if the item changes. The item needs `Clone + PartialEq` |
 | `ui.switch_by(&value, \|item\| key, \|this, item, ui\| ..)` | The same, but new content only if the key changes |
-| `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has |
+| `ui.sized(\|this, size, ui\| ..)` | Content that depends on the space it has. Many levels inside of each other can take more than one frame. If the content changes this space again and again, RXUI logs it and stops |
 | `ui.each(&list, \|ui\| ..)` | A row for each item. See [Lists](#lists) |
 | `ui.list(&list, row_height, \|ui\| ..)` | The same, but only the visible rows exist. It scrolls |
 | `ui.popup(..)`, `ui.dialog(..)` | See [Popups and dialogs](#popups-and-dialogs) |
@@ -349,7 +358,7 @@ With `on_propose`, the text changes only if the function sets the value. To reac
 | `(&a, &b).derive(\|a, b\| ..)` | The same for up to four sources |
 | `derive(move \|\| ..)` | The same for all values that the function reads |
 | `.writer()` | A `Writer` for other threads. Only the newest value counts |
-| `cx.on_change(&value, \|this, new, cx\| ..)` | Runs after a change. Belongs into `Entity::new_with`, not into `on_mount` |
+| `cx.on_change(&value, \|this, new, cx\| ..)` | Runs after a change, until the entity ends. Belongs into `Entity::new_with`, not into `on_mount`. Returns a `Reaction`, whose `into_task()` gives a `Task` to end it earlier |
 
 **Which text do I use?** A value: `ui.label(&self.name)`. Something calculated: `ui.text(|this, out| ..)`. The same
 result in several places: `derive`.
@@ -363,7 +372,7 @@ result in several places: `derive`.
 | `.read(\|state\| ..)`, `.update(\|state, cx\| ..)` | |
 | `.downgrade()`, `WeakEntity::upgrade()` | A handle that does not keep it alive |
 | `cx.entity()`, `ui.entity()` | The entity of this view |
-| `cx.notify()` | A plain field has changed |
+| `cx.notify()` | A plain field has changed. Bindings, parts, conditions and functions of rows run again, in all windows |
 
 ## Lists
 
@@ -477,7 +486,7 @@ impl<V: 'static> Control<V> for Stepper {
 | `Prop<T>`, `Text` | A property or a text that the control stores and passes on. A value, a `&Value` or a `&Derived` (now: the traits `Property`, `IntoText`) |
 | `Listener<E>`, `ui.listener(\|this, event, cx\| ..)`, `cx.listener(..)` | A function of the view that a control can store and `call`. It does not keep the view alive (now: `Handler`, `handler`) |
 | `Content`, `ui.content(\|this, ui\| ..)`, `ui.insert(&content)` | Elements of the application inside a control (now: `Slot`) |
-| `ui.keep(key, \|\| init)` | State that the control keeps while it is shown |
+| `ui.keep(key, \|\| init)` | State that the control keeps while it is shown. Two keys with the same `Hash` are the same key |
 | `ui.add_keyed(key, control)` | In a loop: the state of the control follows the key |
 
 ## Popups and dialogs
@@ -494,7 +503,7 @@ ui.dialog(&self.review, |this, review, ui| { .. });
 | `ui.popup(&open, \|this, ui\| ..)` | Shows the content next to **the element before it**, while the `Value<bool>` is true (now: has a `Place` as second argument) |
 | `.side(Side)`, `.align(Align)`, `.distance(n)`, `.match_width()` | Its place. If there is no room, it takes the other side (now: fields of `Place`) |
 | `ui.hover_card(\|this, ui\| ..)` | The same while the pointer is on the element before it **(new)** |
-| `ui.dialog(&item, \|this, item, ui\| ..)` | A modal dialog while the `Value<Option<T>>` is `Some`. The item needs `Clone + Eq + Hash`. An `Entity` has this |
+| `ui.dialog(&item, \|this, item, ui\| ..)` | A modal dialog while the `Value<Option<T>>` is `Some`. The item needs `Clone + PartialEq`. An `Entity` has this |
 | `ui.dialog_by(&item, \|item\| key, ..)` | The same with a key |
 | `.backdrop(color)` | The color behind a dialog |
 | `.on_close_request(\|this, cx\| ..)` | Runs before Escape or a press outside closes. `cx.prevent_default()` refuses |
@@ -587,8 +596,8 @@ In a browser, `web::WebCanvas::new("element-id").font(..).spawn(|| entity)` star
 | `cx.spawn(future, \|this, result, cx\| ..)` | Asynchronous work on another thread **(new)** |
 | `cx.spawn_blocking(\|\| .., \|this, result, cx\| ..)` | Files and long computations **(new)** |
 | `cx.spawn_local(future, ..)` | For futures that are not `Send` **(new)** |
-| `Task` | Dropping it cancels the task. Store it, or call `.detach()` |
-| `cx.sender(\|this, message, cx\| ..)` | A `Sender` for other threads. Each message arrives in order. `send` fails if the queue is full or the view is gone |
+| `Task` | Dropping it ends the task. Store it, or call `.detach()` to leave it to the entity |
+| `cx.sender(\|this, message, cx\| ..)` | A `Sender` for other threads. Each message arrives in order. `send` fails if the queue is full, the view is gone, or something called `close()` |
 | `value.writer()` | For other threads if only the newest value counts |
 
 An `Entity`, a `Value` and the other handles stay on the thread of the windows. Only `Writer` and `Sender` go to others.
@@ -617,7 +626,7 @@ An input is found by its name: `t.click((Role::TextInput, "Search"))`.
 | Mistake | What you see | Do this |
 | --- | --- | --- |
 | `ui.label(self.name.get())` | Never changes. Warning in debug builds | `ui.label(&self.name)` |
-| Reading a value in a template of rows | Never changes | Read it in a function with `\|this, row\|` |
+| Reading a value or a field in a template of rows | Never changes. Warning in debug builds | Read it in a function with `\|this, row\|` |
 | `on_propose` that does not set the value | The input does not accept text | Set the value, or use `cx.on_change` |
 | A plain field changes without `cx.notify()` | Old content. Warning in debug builds | A `Value`, or `cx.notify()` |
 | `cx.after(..);` without keeping the task | Nothing runs. The compiler warns | Store the `Task`, or `.detach()` |
@@ -626,6 +635,7 @@ An input is found by its name: `t.click((Role::TextInput, "Search"))`.
 | An element between a popup and its button | The popup is at the wrong element | Write the popup right after its button |
 | `offset` outside a `stack` | Nothing | `translate`, or a `stack` |
 | `focusable(true)` with `on_click` | Space and Enter do nothing | `pressable()` |
+| More than 256 elements, parts and views inside of each other, or a view that shows itself | A panic that says so | Rows with an indent for deep data |
 
 ## Not designed in detail
 

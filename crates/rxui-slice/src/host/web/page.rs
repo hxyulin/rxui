@@ -292,10 +292,13 @@ impl Clipboard for PageClipboard {
             _ => None,
         }
     }
-    fn write(&mut self, text: &str) {
-        if let Transfer::Out(out) = &mut *self.0.borrow_mut() {
-            *out = Some(text.to_owned());
-        }
+    fn write(&mut self, text: &str) -> bool {
+        // A page can only write while the browser asks for it.
+        let Transfer::Out(out) = &mut *self.0.borrow_mut() else {
+            return false;
+        };
+        *out = Some(text.to_owned());
+        true
     }
 }
 
@@ -693,7 +696,9 @@ impl Host {
             self.request_frame();
         }
         let caret_wakes = window.wakes_at().filter(|_| is_active && is_visible);
-        let wakes = [caret_wakes, timer::next()].into_iter().flatten().min();
+        let motion = window.moves_at().filter(|_| is_visible);
+        let wakes = [caret_wakes, timer::next(), crate::animation::next(), motion];
+        let wakes = wakes.into_iter().flatten().min();
         let (session, caret) = (window.focused_input(), window.caret_rect());
         // Moving the focus sends events.
         drop(state);
@@ -805,6 +810,13 @@ impl Host {
         }
         let had_keyboard = self.field.holder.get() == Holder::Field;
         let at = [event.offset_x() as f32, event.offset_y() as f32];
+        let held = Modifiers {
+            shift: event.shift_key(),
+            control: event.ctrl_key(),
+            alt: event.alt_key(),
+            meta: event.meta_key(),
+        };
+        self.with(|state| state.content.set_modifiers(held));
         let is_tap = self.with(|state| match name {
             "pointercancel" => {
                 state.cancel_pointer();

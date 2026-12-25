@@ -29,10 +29,11 @@ pub(crate) struct Facts {
     pub number: Option<f64>,
     pub is_invalid: bool,
     pub is_hidden: bool,
+    pub tooltip: Option<String>,
     pub items: Items,
 }
 /// The functions of an element, ready to run.
-pub(super) struct Asker {
+pub(crate) struct Asker {
     access: Rc<Access>,
     /// The rows of its list, and its record there.
     row: Option<(Rc<dyn RowSet>, u32)>,
@@ -60,6 +61,7 @@ impl Asker {
             match fact {
                 Fact::Label => all.label = text(),
                 Fact::Description => all.description = text(),
+                Fact::Tooltip => all.tooltip = text().filter(|t| !t.is_empty()),
                 Fact::Value => all.value = text(),
                 Fact::Checked(checked) => all.checked = Some(checked),
                 Fact::Selected(selected) => all.selected = Some(selected),
@@ -69,6 +71,9 @@ impl Asker {
                 Fact::Invalid(is_invalid) => all.is_invalid = is_invalid,
                 Fact::Hidden(is_hidden) => all.is_hidden = is_hidden,
             }
+        }
+        if all.description.is_none() {
+            all.description.clone_from(&all.tooltip);
         }
         if let Some(run) = &self.access.items {
             let mut items = Items {
@@ -86,7 +91,7 @@ impl Asker {
 
 impl Window {
     /// What the application wrote for an element.
-    pub(super) fn access_of(&self, e: u32) -> Option<&Rc<Access>> {
+    pub(crate) fn access_of(&self, e: u32) -> Option<&Rc<Access>> {
         let place = match self.tree.heads[e as usize].kind {
             Kind::Popup | Kind::Dialog => {
                 let popup = self.tree.popups.iter().find(|p| p.element == e);
@@ -103,7 +108,7 @@ impl Window {
         let node = each.nodes[each.kind_of(record)].get(part as usize)?;
         node.access.as_ref()
     }
-    pub(super) fn asker(&self, e: u32) -> Option<Asker> {
+    pub(crate) fn asker(&self, e: u32) -> Option<Asker> {
         let access = self.access_of(e)?.clone();
         let row = self.tree.row_of(e).and_then(|(list, record, _)| {
             let each = self.tree.each(list)?;
@@ -190,6 +195,8 @@ impl Window {
     /// Whether an element is more than decoration.
     pub(crate) fn is_shown(&self, e: u32) -> bool {
         match self.tree.heads[e as usize].kind {
+            // Its text is the description of its element.
+            Kind::Popup if self.tree.tooltip.is_some_and(|t| t.0 == e) => false,
             Kind::Row
             | Kind::Column
             | Kind::Stack
@@ -273,7 +280,11 @@ impl Window {
             Kind::Label => Role::Label,
             Kind::Button => Role::Button,
             Kind::Input if self.has_open_popup(e).is_some() => Role::ComboBox,
-            Kind::Input => Role::TextInput,
+            Kind::Input => match self.tree.input(e).map(|input| &input.spec) {
+                Some(spec) if spec.is_password => Role::PasswordInput,
+                Some(spec) if spec.area.is_some() => Role::TextArea,
+                _ => Role::TextInput,
+            },
             Kind::Scroll => Role::ScrollArea,
             Kind::List if is_selectable(e) => Role::ListBox,
             Kind::List => Role::List,

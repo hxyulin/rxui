@@ -84,7 +84,13 @@ pub(super) struct Images {
     /// 64ths of a texel.
     shadows: FxHashMap<(bool, [u16; 2], [u32; 2]), Option<Image>>,
     raster: Raster,
+    /// Those of `images` that had no room. They get another chance after the next upload.
+    without_room: Vec<u64>,
+    is_missing: bool,
+    has_warned: bool,
 }
+/// The textures have no room for an image.
+struct NoRoom;
 impl Default for Images {
     fn default() -> Self {
         Self::with_size(FIRST_SIZE)
@@ -116,6 +122,9 @@ impl Images {
             icons: FxHashMap::default(),
             shadows: FxHashMap::default(),
             raster: Raster::default(),
+            without_room: Vec::new(),
+            is_missing: false,
+            has_warned: false,
         }
     }
     pub fn texture_size(&self) -> u32 {
@@ -130,8 +139,14 @@ impl Images {
     }
     pub fn take_uploads(&mut self) -> Vec<GlyphUpload> {
         self.cleared = false;
+        for key in self.without_room.drain(..) {
+            self.images.remove(&key);
+        }
         let atlases = [&mut self.mask, &mut self.color];
         atlases.into_iter().filter_map(Atlas::take_upload).collect()
+    }
+    pub fn take_missing(&mut self) -> bool {
+        std::mem::take(&mut self.is_missing)
     }
     fn face(&mut self, face: Face) -> u32 {
         if let Some((last, index)) = self.last
@@ -210,11 +225,27 @@ impl Images {
                 }
             }
         });
-        let image = drawn.and_then(|(image, free)| self.store(&image, free));
+        let image = drawn.map_or(Ok(None), |(image, free)| self.store(&image, free));
         // The textures may have been emptied, and the faces with them.
         let index = self.face(face);
-        self.images.insert(key(index, glyph, px | py << 2), image);
+        let key = key(index, glyph, px | py << 2);
+        let image = image.unwrap_or_else(|NoRoom| {
+            self.without_room.push(key);
+            self.miss()
+        });
+        self.images.insert(key, image);
         image
+    }
+    /// Notes that an image had no room. What it belongs to is written again in the next frame.
+    fn miss<T>(&mut self) -> Option<T> {
+        self.is_missing = true;
+        if !std::mem::replace(&mut self.has_warned, true) {
+            log::warn!(
+                "a glyph is not shown, because the glyphs of one frame need more than a texture of \
+                 {LAST_SIZE} by {LAST_SIZE} pixels"
+            );
+        }
+        None
     }
     pub fn icon(&mut self, icon: Icon, size: f32, scale: f32) -> Option<Glyph> {
         let pixels = (size * scale).round().max(1.);
@@ -224,9 +255,10 @@ impl Images {
             Some(image) => *image,
             None => {
                 let image = drawn::icon(icon, drawn);
-                let image = self.store(&image, None);
-                self.icons.insert(key, image);
-                image
+                match self.store(&image, None) {
+                    Ok(image) => *self.icons.entry(key).insert_entry(image).get(),
+                    Err(NoRoom) => return self.miss(),
+                }
             }
         }?;
         let texel = pixels / drawn / scale;
@@ -259,7 +291,10 @@ impl Images {
                 let [blur, spread] = steps.map(|v| v as f32 / 64.);
                 let image = drawn::shadow(&texels, [width, height], blur / 2., spread);
                 let generation = self.generation;
-                let image = image.and_then(|image| self.store(&image, None));
+                let image = match image.map_or(Ok(None), |image| self.store(&image, None)) {
+                    Ok(image) => image,
+                    Err(NoRoom) => return self.miss(),
+                };
                 if self.generation != generation {
                     // The glyph is gone too, so the whole frame is written again.
                     return None;
@@ -280,12 +315,16 @@ impl Images {
             kind: image.kind,
         })
     }
-    fn store(&mut self, image: &swash::scale::image::Image, free: Option<f32>) -> Option<Image> {
+    fn store(
+        &mut self,
+        image: &swash::scale::image::Image,
+        free: Option<f32>,
+    ) -> Result<Option<Image>, NoRoom> {
         let place = image.placement;
         let size = [place.width, place.height];
         // Some fonts have an outline for the space that covers nothing.
         if size.iter().any(|&v| v + 2 > LAST_SIZE) || image.data.iter().all(|&v| v == 0) {
-            return None;
+            return Ok(None);
         }
         let color = image.content == Content::Color;
         let at = loop {
@@ -310,19 +349,23 @@ impl Images {
                 self.icons.clear();
                 self.shadows.clear();
                 self.faces.clear();
+                self.without_room.clear();
                 self.last = None;
             } else {
-                return None;
+                return Err(NoRoom);
             }
         };
-        Some(Image {
+        let (Ok(left), Ok(top)) = (place.left.try_into(), place.top.try_into()) else {
+            return Ok(None);
+        };
+        Ok(Some(Image {
             // Textures have at most 4096 texels per side.
             texels: [at[0], at[1], size[0], size[1]].map(|v| v as u16),
-            left: i16::try_from(place.left).ok()?,
-            top: i16::try_from(place.top).ok()?,
+            left,
+            top,
             kind: if color { Kind::ColorGlyph } else { Kind::Glyph },
             free,
-        })
+        }))
     }
 }
 

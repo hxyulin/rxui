@@ -4,9 +4,9 @@ use super::{
     images::{Face, Pen},
     shaped,
 };
-use crate::text::{Fit, FontFamily, RichText, Span, TextPart, TextStyle};
+use crate::text::{CaretLine, Fit, FontFamily, RichText, Span, TextPart, TextStyle};
 use rustc_hash::FxBuildHasher;
-use std::{borrow::Cow, hash::BuildHasher};
+use std::{borrow::Cow, hash::BuildHasher, ops::Range};
 
 /// Texts to keep. When there are more, all go.
 const MAX_TEXTS: usize = 512;
@@ -180,6 +180,40 @@ impl Engine {
             }
         }
         size
+    }
+    /// Appends the lines of a paragraph, which is at `range` in the text, without the carets at
+    /// their ends.
+    pub(super) fn rich_carets(
+        &mut self,
+        paragraph: &str,
+        rich: &RichText<'_>,
+        range: Range<usize>,
+        limit: f32,
+        out: &mut Vec<CaretLine>,
+    ) {
+        let start = out.len();
+        if !paragraph.is_empty() {
+            // Other line breaks are longer than the space that is shown for them.
+            let end = |span: &Span| {
+                let before = &rich.text[range.start..span.end().clamp(range.start, range.end)];
+                let shown = before.chars().map(|c| blank_line_break(c).len_utf8());
+                span.with_end(shown.sum())
+            };
+            let spans: Vec<Span> = rich.spans.iter().map(end).collect();
+            let key = self.shape_rich(paragraph, &spans, &rich.style);
+            if let Some(line) = self.rich[&key].lines.first() {
+                let width = limit.is_finite().then_some(limit);
+                let (scratch, laid) = (&mut self.scratch, &mut self.laid);
+                shaped::lay_out(line, scratch, laid, paragraph, &rich.style, width);
+                shaped::push_carets(laid, paragraph, out);
+            }
+        }
+        if out.len() == start {
+            out.push(CaretLine {
+                range: 0..paragraph.len(),
+                carets: Vec::new(),
+            });
+        }
     }
     /// What a text that is too wide shows. Its ellipsis belongs to the last visible span.
     fn cut_rich(
