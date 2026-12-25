@@ -561,6 +561,10 @@ impl<U: Surface, K> Element<'_, U, K> {
         width f32, Width;
         /// A fixed height.
         height f32, Height;
+        /// A part of the limit, from 0 to 1.
+        width_fraction f32, WidthFraction;
+        /// A part of the limit, from 0 to 1.
+        height_fraction f32, HeightFraction;
         /// Color of the text.
         color Paint, Color;
         /// Moves the element from its place in a stack, which lays the stack out again.
@@ -641,14 +645,6 @@ impl<U: Surface, K> Element<'_, U, K> {
         shrink() node { node.style.layout.size[0] = Length::new(Length::SHRINK, 0.); }
         /// As high as the content, but at most as high as the room that is left.
         shrink_height() node { node.style.layout.size[1] = Length::new(Length::SHRINK, 0.); }
-        /// A part of the limit, from 0 to 1.
-        width_fraction(part: f32) node {
-            node.style.layout.size[0] = Length::new(Length::FRACTION, part);
-        }
-        /// A part of the limit, from 0 to 1.
-        height_fraction(part: f32) node {
-            node.style.layout.size[1] = Length::new(Length::FRACTION, part);
-        }
         /// The smallest width. It wins over the largest one.
         min_width(width: f32) node { node.style.layout.min[0] = width; }
         /// The smallest height. It wins over the largest one.

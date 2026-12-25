@@ -56,6 +56,9 @@ pub struct InputSpec {
     pub(crate) change: Option<Rc<dyn Fn(TextChange)>>,
     pub(crate) placeholder: String,
 }
+/// An input keeps this many steps to undo.
+const MOST_STEPS: usize = 100;
+
 /// What one input keeps. Positions are bytes of the text.
 pub(crate) struct Input {
     pub spec: InputSpec,
@@ -65,6 +68,8 @@ pub(crate) struct Input {
     /// Text of an input method, and the caret in it. It is shown at the caret, but does not
     /// belong to the text yet.
     composition: Option<(String, usize)>,
+    /// The text, the anchor and the caret before each edit.
+    steps: Vec<(Words, usize, usize)>,
     /// Position and place of each caret in the shown text, which differs while composing.
     carets: Vec<(usize, f32)>,
     /// `carets` belong to an older text or style.
@@ -84,6 +89,7 @@ impl Input {
             caret: text.len(),
             anchor: text.len(),
             composition: None,
+            steps: Vec::new(),
             carets: Vec::new(),
             stale: true,
             scroll: 0.,
@@ -430,7 +436,14 @@ impl Window {
         });
         // The input reads its value at once, so that the next key edits the accepted text.
         if self.read_input(e) {
-            self.tree.texts[e as usize] = Words::new(self.out.as_str());
+            let new = Words::new(self.out.as_str());
+            let old = std::mem::replace(&mut self.tree.texts[e as usize], new);
+            if let Some(input) = self.tree.input_mut(e) {
+                if input.steps.len() == MOST_STEPS {
+                    input.steps.remove(0);
+                }
+                input.steps.push((old, input.anchor, input.caret));
+            }
             let caret = match self.out.as_str() == change.value {
                 true => caret,
                 false => moved(&change.value, self.out.as_str(), caret),
@@ -502,9 +515,26 @@ impl Window {
                     self.edit(e, selection, &clean(&new));
                 }
             }
+            'z' => self.undo(e),
             _ => return false,
         }
         true
+    }
+    /// Proposes the text before the last edit.
+    fn undo(&mut self, e: u32) {
+        let steps = self.tree.input_mut(e).map(|input| &mut input.steps);
+        let Some((steps, (old, anchor, caret))) = steps.and_then(|s| Some((s.len(), s.pop()?)))
+        else {
+            return;
+        };
+        let all = 0..self.tree.texts[e as usize].as_str().len();
+        self.edit(e, all, old.as_str());
+        if let Some(input) = self.tree.input_mut(e) {
+            input.steps.truncate(steps - 1);
+        }
+        if self.tree.texts[e as usize].as_bytes() == old.as_bytes() {
+            self.select(e, anchor, caret);
+        }
     }
 
     /// The position in the text of an input below a place in the window.

@@ -51,6 +51,8 @@ pub enum Setting {
     Text,
     Width(f32),
     Height(f32),
+    WidthFraction(f32),
+    HeightFraction(f32),
     Background(Paint),
     Color(Paint),
     BorderColor(Paint),
@@ -67,6 +69,12 @@ impl Setting {
             Self::Text => {}
             Self::Width(w) => style.layout.size[0] = Length::new(Length::FIXED, w),
             Self::Height(h) => style.layout.size[1] = Length::new(Length::FIXED, h),
+            Self::WidthFraction(part) => {
+                style.layout.size[0] = Length::new(Length::FRACTION, part);
+            }
+            Self::HeightFraction(part) => {
+                style.layout.size[1] = Length::new(Length::FRACTION, part);
+            }
             Self::Background(paint) => style.look.background = paint,
             Self::Color(paint) => style.look.color = paint,
             Self::BorderColor(paint) => style.look.border_color = paint,
