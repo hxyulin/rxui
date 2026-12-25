@@ -7,6 +7,9 @@ use crate::{
 };
 use std::cell::RefCell;
 
+mod cases;
+#[path = "../examples/shared/controls.rs"]
+mod controls;
 mod edits;
 mod input;
 mod keys;

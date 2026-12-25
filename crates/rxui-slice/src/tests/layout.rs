@@ -173,6 +173,27 @@ fn a_menu_is_as_wide_as_its_widest_item() {
 }
 #[test]
 fn children_that_fill_take_the_size_that_the_others_decide() {
+    // The smallest size also counts for children that all fill.
+    check(
+        |ui| {
+            ui.column().min_width(50.).padding(5.).show(|ui| {
+                ui.label("a").fill_width();
+                ui.block().fill_width().height(5.);
+                ui.stack().fill_width().show(|ui| {
+                    ui.label("b").align_self(Align::End, Align::Start);
+                });
+            });
+        },
+        &[("a", [5., 5., 40., 20.]), ("b", [38., 30., 7., 20.])],
+    );
+    check(
+        |ui| {
+            ui.stack().min_width(50.).min_height(40.).show(|ui| {
+                ui.label("a").fill_width().fill_height();
+            });
+        },
+        &[("a", [0., 0., 50., 40.])],
+    );
     // A menu whose items fit their text, with a separator and a note that wraps.
     check(
         |ui| {

@@ -241,10 +241,11 @@ impl Tree {
             Some(_) => Filling::None,
             None => self.filling(e, cross, main),
         };
+        let least = (style.min[cross] - padding[cross]).max(0.);
         // If all children fill a parent that fits its content, their natural size decides.
         if filling == Filling::All && inner[cross].is_finite() {
             let natural = self.natural(text, e, cross, inner);
-            inner[cross] = inner[cross].min(natural);
+            inner[cross] = inner[cross].min(natural.max(least));
         }
         // If only some do, the others decide, and those that fill are laid out after them.
         let waits = filling == Filling::Some;
@@ -298,7 +299,6 @@ impl Tree {
             // those that wait get their size at the end.
             late = flexible.iter().any(|f| !f.waits);
             if !late {
-                let least = (style.min[cross] - padding[cross]).max(0.);
                 inner[cross] = inner[cross].min(across.max(least));
             }
         }
@@ -553,7 +553,8 @@ impl Tree {
                 match self.filling(e, axis, axis) {
                     Filling::All if inner[axis].is_finite() => {
                         let size = self.natural(text, e, axis, inner);
-                        inner[axis] = inner[axis].min(size);
+                        let least = style.min[axis] - padding[axis];
+                        inner[axis] = inner[axis].min(size.max(least));
                     }
                     Filling::Some => others_decide[axis] = true,
                     _ => {}

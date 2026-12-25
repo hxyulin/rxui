@@ -7,6 +7,10 @@
 //! A [`Window`] holds the elements of one window. Its content is a [`View`], which creates its
 //! elements once in [`View::build`]. After that, a [`Value`] updates the properties that follow
 //! it.
+// The controls of the examples name this crate as an application does.
+#[cfg(test)]
+extern crate self as rxui_slice;
+
 mod check;
 mod each;
 mod edit;

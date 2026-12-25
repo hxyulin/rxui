@@ -391,6 +391,10 @@ impl<'a, V: 'static> Ui<'a, V> {
     pub fn state<S: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> S) -> Entity<S> {
         self.rec.state(self.entity.id(), key, init)
     }
+    /// Like [`Self::state`], for a single value.
+    pub fn value<T: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> T) -> Value<T> {
+        self.state(key, || Value::new(init())).peek(Value::clone)
+    }
     /// Creates elements whose listeners and parts get `state` instead of the view.
     pub fn control<S: 'static>(&mut self, state: &Entity<S>, f: impl FnOnce(&mut Ui<'_, S>)) {
         f(&mut Ui::new(self.rec, state));
