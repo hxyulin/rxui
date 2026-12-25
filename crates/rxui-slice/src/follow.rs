@@ -305,6 +305,9 @@ impl Follow {
             let more = rest.iter().flat_map(|r| r.followers.iter().copied());
             for f in std::iter::once(self.first.get()).chain(more) {
                 if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
+                    if queue.len() == queue.capacity() {
+                        make_room(queue);
+                    }
                     queue.push(f);
                 }
             }
@@ -337,6 +340,14 @@ impl Follow {
         n + (self.first.get() != Follower::NOBODY) as usize
     }
 }
+/// Nobody takes the queue of something hidden, so it must not grow with each change.
+#[cold]
+#[inline(never)]
+fn make_room(queue: &mut Vec<Follower>) {
+    queue.sort_unstable();
+    queue.dedup();
+    queue.reserve(queue.len().max(64));
+}
 /// Counts a value that was set, and reports one that a binding set.
 pub(crate) fn count_set() {
     VALUES_SET.set(VALUES_SET.get() + 1);
@@ -350,11 +361,11 @@ pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
     SWEEPS.with_borrow_mut(|s| s.push(value));
 }
 /// Drops followers that are gone, where a value asked for it.
-pub(crate) fn sweep(window: u16, live: impl Fn(Follower) -> bool) {
+pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bool) {
     let sweeps = SWEEPS.take();
     for value in &sweeps {
         value.follow().retain(|f| {
-            if f.window == window {
+            if is_mine(f.window) {
                 live(f)
             } else if f.window == DERIVED {
                 derive_is_live(f)
@@ -391,19 +402,33 @@ pub(crate) fn open_queue() -> u16 {
 pub(crate) fn close_queue(window: u16) {
     QUEUES.with_borrow_mut(|q| q[window as usize] = None);
 }
-fn is_filled(window: u16) -> bool {
+/// Whether a queue is not empty, without the changes that derived values can cause.
+pub(crate) fn has_changes(queue: u16) -> bool {
     QUEUES.with_borrow(|q| {
-        q.get(window as usize)
+        q.get(queue as usize)
             .and_then(Option::as_ref)
             .is_some_and(|q| !q.is_empty())
     })
 }
+/// Puts a follower back that cannot run now.
+pub(crate) fn queue_again(f: Follower) {
+    QUEUES.with_borrow_mut(|queues| {
+        if let Some(Some(queue)) = queues.get_mut(f.window as usize) {
+            queue.push(f);
+        }
+    });
+}
+/// The length of a queue.
+#[cfg(test)]
+pub(crate) fn queue_len(queue: u16) -> usize {
+    QUEUES.with_borrow(|q| q[queue as usize].as_ref().map_or(0, Vec::len))
+}
 pub(crate) fn is_queued(window: u16) -> bool {
-    is_filled(window) || is_filled(DERIVED) || has_reactions() || has_later()
+    has_changes(window) || has_changes(DERIVED) || has_reactions() || has_later()
 }
 /// Whether handlers of [`crate::Cx::on_change`] have to run.
 pub(crate) fn has_reactions() -> bool {
-    is_filled(REACTIONS)
+    has_changes(REACTIONS)
 }
 fn has_later() -> bool {
     LATER.with_borrow(|l| !l.is_empty())
@@ -544,7 +569,7 @@ pub(crate) fn leave_derive() {
 /// Runs derived values whose sources changed, those that others depend on first.
 pub(crate) fn run_derives() {
     let later = has_later() && !is_updating();
-    if !(later || is_filled(DERIVED)) || DERIVING.replace(true) {
+    if !(later || has_changes(DERIVED)) || DERIVING.replace(true) {
         return;
     }
     if later {

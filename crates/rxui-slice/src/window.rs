@@ -8,6 +8,7 @@ use crate::{
     follow::{self, CONDITION, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
+    movable::Store,
     native::{self, Shared},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
     refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
@@ -16,7 +17,7 @@ use crate::{
     send::FRAME_BUDGET,
     series::Series,
     text::TextEngine,
-    tree::{Condition, Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
+    tree::{Condition, Kind, NONE, Scope, Tree, ViewBind, What, scope_follower},
     value::{Value, is_written, receive, settle_values},
     view::{View, build},
     words::{Out, Words},
@@ -55,7 +56,9 @@ pub struct FrameCounts {
 pub struct Window {
     pub(crate) tree: Tree,
     pub(crate) id: u16,
-    size: Value<[f32; 2]>,
+    /// The queue for what the running content follows: that of the window or of a movable.
+    pub(crate) home: u16,
+    pub(crate) size: Value<[f32; 2]>,
     background: [f32; 4],
     colors: Vec<[f32; 4]>,
     send_colors: bool,
@@ -64,7 +67,9 @@ pub struct Window {
     pub(crate) out: Out,
     queue: Vec<Follower>,
     /// `build` of all views runs again.
-    rebuilding: bool,
+    pub(crate) rebuilding: bool,
+    /// An element that had the focus in another place, and the movable that brought it.
+    pub(crate) came_with_focus: Option<(Named, u32)>,
     pub(crate) pointer: Pointer,
     /// From the element with the keyboard focus to the root.
     pub(crate) focus: Vec<Named>,
@@ -92,6 +97,9 @@ impl fmt::Debug for Window {
 impl Drop for Window {
     fn drop(&mut self) {
         follow::close_queue(self.id);
+        for queue in self.tree.homes.list.keys() {
+            follow::close_queue(*queue);
+        }
         self.tree.queue_all_leaving();
         take_requests(self.id);
         defer(std::mem::take(&mut self.tree.hooks));
@@ -101,22 +109,28 @@ impl Window {
     /// Shows a view. `size` is in logical pixels, and `scale_factor` is the number of physical
     /// pixels for each.
     pub fn new<V: View>(view: &Entity<V>, size: [f32; 2], scale_factor: f32) -> Self {
-        Self::with_content(build(view), size, scale_factor)
+        Self::with_store(build(view), size, scale_factor, &mut Store::default())
     }
-    /// The part of `new` that does not depend on the type of the view.
-    fn with_content(content: Fill, size: [f32; 2], scale_factor: f32) -> Self {
+    /// Makes a window whose elements are in `store`, which is in the window afterwards.
+    pub(crate) fn with_store(
+        content: Fill,
+        size: [f32; 2],
+        scale_factor: f32,
+        store: &mut Store,
+    ) -> Self {
         let id = follow::open_queue();
-        let mut tree = Tree::new(id);
+        let mut tree = Tree::new(id, store);
         tree.scene.size = size;
         tree.scene.scale_factor = scale_factor;
         tree.scene.rewrite = true;
-        for root in [ROOT, LAYER] {
+        for root in [tree.root, tree.layer] {
             tree.geometry[root as usize].limit = size;
             tree.mark_layout(root);
         }
         let mut window = Self {
             tree,
             id,
+            home: id,
             size: Value::new(size),
             background: [0., 0., 0., 1.],
             colors: Vec::new(),
@@ -126,6 +140,7 @@ impl Window {
             out: Out::default(),
             queue: Vec::new(),
             rebuilding: false,
+            came_with_focus: None,
             pointer: Pointer::default(),
             focus: Vec::new(),
             reveals: Vec::new(),
@@ -141,7 +156,7 @@ impl Window {
         let mut rec = window.recorder(Vec::new());
         rec.add(Kind::Group, Words::EMPTY).content = Some(Content::Build(content));
         let nodes = rec.nodes;
-        window.apply(ROOT, nodes);
+        window.apply(window.tree.root, nodes);
         window
     }
     /// Changes the size, which runs parts that read it and lays out again.
@@ -155,7 +170,10 @@ impl Window {
             scene.size = size;
             scene.spaces_changed = true;
             self.size.set(size);
-            for root in [ROOT, LAYER] {
+            for queue in self.tree.homes.shown(self.id) {
+                self.tree.homes.list[&queue].size.set(size);
+            }
+            for root in [self.tree.root, self.tree.layer] {
                 self.tree.geometry[root as usize].limit = size;
                 self.tree.mark_layout(root);
             }
@@ -173,7 +191,7 @@ impl Window {
     /// where kind and key are the same.
     pub fn rebuild(&mut self) {
         self.rebuilding = true;
-        self.run_scope(self.tree.links[ROOT as usize].first);
+        self.run_scope(self.tree.links[self.tree.root as usize].first);
         self.rebuilding = false;
     }
     /// The next frame contains the whole scene. Needed after a backend failed to draw one. A new
@@ -186,7 +204,11 @@ impl Window {
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
         let scene = &self.tree.scene;
+        let homes = &self.tree.homes;
         follow::is_queued(self.id)
+            || homes.shown(self.id).any(follow::has_changes)
+            || homes.has_ended()
+            || scene.has_dead()
             || is_written()
             || !self.tree.hooks.is_empty()
             || !self.reveals.is_empty()
@@ -206,6 +228,7 @@ impl Window {
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
         run_deferred();
         receive(FRAME_BUDGET);
+        self.tree.end_movables();
         self.counts.values = follow::take_values_set();
         self.flush();
         self.run_hooks();
@@ -226,7 +249,12 @@ impl Window {
                 break;
             }
             for e in resized {
+                self.home = self.tree.queue_of(e);
                 self.run_sized(e);
+            }
+            self.home = self.id;
+            if !self.tree.arrived.is_empty() {
+                self.flush();
             }
             self.run_hooks();
             self.run_requests();
@@ -240,9 +268,9 @@ impl Window {
         self.tree.prepare_inputs(text);
         self.tree.paint(text);
         self.tree.draws(&mut self.draws);
-        let id = self.id;
-        let tree = &self.tree;
-        follow::sweep(id, |f| is_live(tree, f));
+        let (id, tree) = (self.id, &self.tree);
+        let is_mine = |queue| queue == id || tree.homes.list.contains_key(&queue);
+        follow::sweep(is_mine, |f| is_live(tree, f));
 
         let mut counts = std::mem::take(&mut self.counts);
         counts.laid_out = std::mem::take(&mut self.tree.laid_out);
@@ -274,13 +302,28 @@ impl Window {
     }
 
     pub(crate) fn recorder(&self, states: Vec<crate::record::State>) -> Recorder {
-        Recorder::new(states, self.size.clone())
+        Recorder::new(states, self.size_value())
     }
 
     /// Runs parts and bindings whose values changed, each once.
     fn flush(&mut self) {
         let mut queue = std::mem::take(&mut self.queue);
         follow::take_queue(self.id, &mut queue);
+        let mut more = Vec::new();
+        self.tree.arrived.clear();
+        for home in self.tree.homes.shown(self.id) {
+            follow::take_queue(home, &mut more);
+            queue.append(&mut more);
+        }
+        self.run_queue(&mut queue);
+        // A movable that came in has the changes since it was shown last.
+        while let Some(home) = self.tree.arrived.pop() {
+            follow::take_queue(home, &mut queue);
+            self.run_queue(&mut queue);
+        }
+        self.queue = queue;
+    }
+    fn run_queue(&mut self, queue: &mut Vec<Follower>) {
         // A part can remove others, so parents run first. Bindings run last.
         let mut parts: Vec<_> = queue
             .iter()
@@ -289,9 +332,10 @@ impl Window {
             .collect();
         parts.sort_unstable();
         for (_, f) in parts {
-            if !is_live(&self.tree, f) {
+            if !is_live(&self.tree, f) || self.waits(f) {
                 continue;
             }
+            self.home = f.window;
             match f.binding {
                 SCOPE if self.tree.each(f.element).is_some() => self.sync_list(f.element, false),
                 SCOPE => {
@@ -306,13 +350,19 @@ impl Window {
                 _ => self.sync_selection(f.element),
             }
         }
+        // Only a part can take a movable away, so this is not needed for each binding.
+        if !self.tree.homes.list.is_empty() {
+            queue.retain(|f| f.binding >= CONDITION || !is_live(&self.tree, *f) || !self.waits(*f));
+        }
         for f in queue.iter().filter(|f| f.binding < CONDITION) {
             // Many followers can belong to something that is gone, so this looks at rows last.
             if let Some(birth) = bind_birth(&self.tree, *f) {
                 if birth == f.birth {
+                    self.home = f.window;
                     self.run_view_bind(f.element, f.binding);
                 }
             } else if let Some(record) = live_row(&self.tree, *f) {
+                self.home = f.window;
                 let list = self.tree.links[f.element as usize].parent;
                 self.with_each(list, |window, each| {
                     window.run_row_bind(list, each, record, f.binding, false);
@@ -320,7 +370,16 @@ impl Window {
             }
         }
         queue.clear();
-        self.queue = queue;
+        self.home = self.id;
+    }
+    /// Puts a change back if its movable left the window.
+    #[inline]
+    fn waits(&self, f: Follower) -> bool {
+        let waits = f.window != self.id && !self.tree.shows(f.window);
+        if waits {
+            follow::queue_again(f);
+        }
+        waits
     }
 
     /// Runs what waits for something that appeared or left, and what follows from it.
@@ -390,7 +449,7 @@ impl Window {
         Follower {
             element,
             binding,
-            window: self.id,
+            window: self.home,
             birth,
         }
     }
@@ -470,6 +529,7 @@ impl Window {
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
                     | (Some(What::Canvas(..)), Some(Content::Canvas(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))
+                    | (Some(What::Movable(_)), Some(Content::Movable(_)))
             ) || matches!(
                 (scope.map(|s| &s.what), content),
                 (Some(What::Popup(a)), Some(Content::Popup(b))) if a.is_dialog() == b.is_dialog()
@@ -594,6 +654,7 @@ impl Window {
             Content::Part(fill) => What::Part(fill),
             Content::Sized(fill) => What::Sized(fill),
             Content::Popup(spec) => What::Popup(spec),
+            Content::Movable(movable) => What::Movable(movable),
             Content::Canvas(draw) => {
                 let drawing = match old.as_mut().map(|s| &mut s.what) {
                     Some(What::Canvas(_, drawing)) => std::mem::take(drawing),
@@ -614,7 +675,14 @@ impl Window {
             old.unwrap_or_else(|| Box::new(Scope::new(What::Part(Rc::new(|_| ())), site)));
         (scope.what, scope.condition) = (what, condition);
         let laid_out = !self.tree.geometry[e as usize].limit[0].is_nan();
+        let movable = match &scope.what {
+            What::Movable(movable) => Some(movable.clone()),
+            _ => None,
+        };
         self.tree.need_extra(e).scope = Some(scope);
+        if let Some(movable) = movable {
+            return self.show_movable(e, &movable);
+        }
         // A view that is shown already does not change because a part around it ran.
         if !keep && (!is_sized || laid_out) {
             self.read_condition(e);
@@ -665,7 +733,7 @@ impl Window {
     pub(crate) fn run_scope(&mut self, e: u32) {
         #[cfg(debug_assertions)]
         let expects_change = self.checks.take_expected();
-        let window = self.id;
+        let window = self.home;
         let scope = self.tree.extra(e).and_then(|x| x.scope.as_ref());
         if scope.is_some_and(|s| matches!(s.what, What::Popup(_))) {
             self.counts.parts += 1;
@@ -695,7 +763,7 @@ impl Window {
                 What::Part(_) if !is_shown => {}
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
-                What::Each(_) | What::Popup(_) | What::Canvas(..) => {
+                What::Each(_) | What::Popup(_) | What::Canvas(..) | What::Movable(_) => {
                     unreachable!("they have functions of their own")
                 }
             });
@@ -732,7 +800,7 @@ impl Window {
     /// Draws a canvas. After a panic, the old shapes stay.
     fn run_canvas(&mut self, e: u32) {
         let mut canvas = Canvas::new(self.tree.geometry[e as usize].size);
-        let window = self.id;
+        let window = self.home;
         let Some(scope) = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut()) else {
             return;
         };
@@ -786,7 +854,7 @@ impl Window {
     }
     fn set_rows(&mut self, e: u32, nodes: Rc<Vec<Vec<Node>>>, rows: Rc<dyn crate::each::RowSet>) {
         let birth = new_birth();
-        let me = scope_follower(self.id, e, birth);
+        let me = scope_follower(self.home, e, birth);
         let is_list = self.tree.heads[e as usize].kind == Kind::List;
         let mut first_bind = 0;
         let templates: Vec<_> = nodes

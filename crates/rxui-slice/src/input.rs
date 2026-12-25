@@ -6,7 +6,7 @@ use crate::{
     record::{Call, Listener},
     refs::in_window,
     scene::Paint,
-    tree::{Kind, LAYER, NONE, ROOT, Tree, flag},
+    tree::{Kind, NONE, Tree, flag},
     window::Window,
 };
 use std::cell::Cell;
@@ -187,10 +187,10 @@ pub(crate) struct Pointer {
     position: Option<[f32; 2]>,
     /// From the element under the pointer to the root.
     hovered: Vec<Named>,
-    pressed: Vec<Named>,
+    pub pressed: Vec<Named>,
     /// Buttons that are down, and the elements that got their press.
-    held: Vec<(PointerButton, Vec<Named>)>,
-    captured: Option<Named>,
+    pub held: Vec<(PointerButton, Vec<Named>)>,
+    pub captured: Option<Named>,
     /// Where the last button was pressed.
     pressed_at: [f32; 2],
     /// The input whose text the pointer selects.
@@ -200,8 +200,8 @@ pub(crate) struct Pointer {
 impl Tree {
     /// The topmost element at a position in the window.
     pub(crate) fn hit(&self, position: [f32; 2]) -> Option<u32> {
-        let above = self.hit_in(LAYER, position);
-        above.or_else(|| self.hit_in(ROOT, position))
+        let above = self.hit_in(self.layer, position);
+        above.or_else(|| self.hit_in(self.root, position))
     }
     /// `at` is relative to the content of the parent.
     fn hit_in(&self, e: u32, at: [f32; 2]) -> Option<u32> {
@@ -282,7 +282,7 @@ impl Tree {
             })
         };
         let mut found = Vec::new();
-        for root in [ROOT, LAYER] {
+        for root in [self.root, self.layer] {
             let mut e = root;
             loop {
                 if listens(e) {
@@ -577,10 +577,14 @@ impl Window {
         {
             path = self.tree.path(e);
         }
+        self.release(&path, button);
+    }
+    /// Tells the elements that got a press that it ended.
+    pub(crate) fn release(&mut self, path: &[Named], button: PointerButton) {
         let position = self.pointer.position.unwrap_or(self.pointer.pressed_at);
         let event = PointerEvent::new(position, Some(button));
         let state = EventState::ending(Data::Pointer(Cell::new(event)));
-        self.dispatch(&path, On::Up, &state);
+        self.dispatch(path, On::Up, &state);
     }
     /// The wheel moved at the last position. Scrolls the closest area that can move, unless a
     /// listener prevents it. Returns whether something scrolled.

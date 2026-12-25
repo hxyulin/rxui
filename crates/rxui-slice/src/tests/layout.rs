@@ -926,7 +926,7 @@ mod taffy_agrees {
                 )
             })
             .unwrap();
-            let e = window.tree.first_child(crate::tree::ROOT);
+            let e = window.tree.first_child(window.tree.root);
             if let Err(difference) = compare(&window, e, &tree, node, &root, "root") {
                 let mut parent = &root;
                 let path = difference.split(':').next().unwrap_or_default();

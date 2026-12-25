@@ -2,7 +2,7 @@
 use crate::{
     entity::Cx,
     input::{Data, EventState, Named, On},
-    popup::PopupSpec,
+    popup::{Popup, PopupSpec},
     record::Content,
     scene::Paint,
     source::{DialogState, hash},
@@ -104,17 +104,10 @@ impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Dialog> {
 }
 
 impl Tree {
-    /// Whether an element is in a popup, or in one that was opened there.
-    fn is_inside(&self, e: u32, popup: u32) -> bool {
-        let mut at = self.popup_around(e);
-        while let Some(around) = at {
-            if around == popup {
-                return true;
-            }
-            let found = self.popups.iter().find(|p| p.element == around);
-            at = found.and_then(|p| self.popup_around(p.holder));
-        }
-        false
+    /// The first popup of this window from a number among all on.
+    pub(crate) fn popup_from(&self, at: usize) -> u32 {
+        let next = self.popups[at..].iter().find(|p| self.has_popup(p));
+        next.map_or(NONE, |p| p.element)
     }
     /// The number that a new popup gets among all, from back to front. A dialog is above
     /// everything. Another popup is above what contains it, and below other dialogs.
@@ -129,7 +122,8 @@ impl Tree {
         let around = |element| self.is_inside(e, element);
         let last = self.popups.iter().rposition(|p| around(p.element));
         let from = last.map_or(0, |at| at + 1);
-        let above = self.popups[from..].iter().position(|p| p.spec.is_dialog());
+        let covers = |p: &Popup| p.spec.is_dialog() && self.has_popup(p);
+        let above = self.popups[from..].iter().position(covers);
         above.map(|at| from + at)
     }
     /// The first element in a tree, without popups, for which something is true.
@@ -150,7 +144,9 @@ impl Tree {
 impl Window {
     /// The dialog in front, if nothing has asked it to close.
     fn front_dialog(&self) -> Option<u32> {
-        let popup = self.tree.popups.iter().rfind(|p| p.spec.is_dialog())?;
+        let tree = &self.tree;
+        let mut here = tree.popups.iter().filter(|p| tree.has_popup(p));
+        let popup = here.rfind(|p| p.spec.is_dialog())?;
         popup.spec.is_open().then_some(popup.element)
     }
     /// Notes the element that gets the focus when the open dialog above it closes. Returns false
@@ -166,7 +162,8 @@ impl Window {
     /// The element of a former path that gets the focus back: the one that had it, or the closest
     /// around it that can.
     pub(crate) fn focus_target(&self, path: &[Named]) -> Option<u32> {
-        let live = |&&(e, birth): &&Named| self.tree.is_live(e, birth);
+        // It can have moved to another window, or to none.
+        let live = |&&(e, birth): &&Named| self.tree.is_live(e, birth) && self.tree.is_here(e);
         if let Some(&(e, _)) = path.first().filter(live) {
             return Some(e);
         }

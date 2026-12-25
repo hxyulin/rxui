@@ -7,6 +7,7 @@ use crate::{
     focus::{KeyEvent, RawKeyEvent},
     input::{EventState, On, PointerEvent, WheelEvent},
     list::{ListSource, Row},
+    movable::Movable,
     native::{MotionEvent, WindowChange},
     record::{
         Bound, Call, Content, Fill, Hook, InputText, IntoText, Listener, Node, Prop, Property,
@@ -272,6 +273,17 @@ impl<'a, V: 'static> Ui<'a, V> {
         let key = u64::from(view.id());
         let mut group: Element<'_, Self, kinds::Group> = self.group(Content::Build(build(view)));
         // Another view must not get the elements of this one.
+        group.node().key = Some(key);
+        group
+    }
+    /// Shows a movable here, and takes it from the place where it was. If several places ask for the
+    /// same one, the last to run has it, and the others show nothing.
+    ///
+    /// It behaves like [`Self::stack`] in the layout.
+    #[track_caller]
+    pub fn movable(&mut self, movable: &Movable) -> Element<'_, Self, kinds::Group> {
+        let key = u64::from(movable.id());
+        let mut group = self.group(Content::Movable(movable.clone()));
         group.node().key = Some(key);
         group
     }
@@ -575,6 +587,10 @@ impl<U: Surface, K> Element<'_, U, K> {
         width f32, Width;
         /// A fixed height.
         height f32, Height;
+        /// A part of the limit, from 0 to 1.
+        width_fraction f32, WidthFraction;
+        /// A part of the limit, from 0 to 1.
+        height_fraction f32, HeightFraction;
         /// Color of the text.
         color Paint, Color;
         /// Moves the element from its place in a stack, which lays the stack out again.
@@ -668,14 +684,6 @@ impl<U: Surface, K> Element<'_, U, K> {
         shrink() node { node.style.layout.size[0] = Length::new(Length::SHRINK, 0.); }
         /// As high as the content, but at most as high as the room that is left.
         shrink_height() node { node.style.layout.size[1] = Length::new(Length::SHRINK, 0.); }
-        /// A part of the limit, from 0 to 1.
-        width_fraction(part: f32) node {
-            node.style.layout.size[0] = Length::new(Length::FRACTION, part);
-        }
-        /// A part of the limit, from 0 to 1.
-        height_fraction(part: f32) node {
-            node.style.layout.size[1] = Length::new(Length::FRACTION, part);
-        }
         /// The smallest width. It wins over the largest one.
         min_width(width: f32) node { node.style.layout.min[0] = width; }
         /// The smallest height. It wins over the largest one.
@@ -961,6 +969,10 @@ bindings! {
     bind_width f32, Number Width;
     /// See [`Self::height`].
     bind_height f32, Number Height;
+    /// See [`Self::width_fraction`].
+    bind_width_fraction f32, Number WidthFraction;
+    /// See [`Self::height_fraction`].
+    bind_height_fraction f32, Number HeightFraction;
     /// See [`Self::color`].
     bind_color Paint, Paint Color;
     /// See [`Self::offset`].

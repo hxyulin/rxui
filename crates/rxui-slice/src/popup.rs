@@ -13,7 +13,7 @@ use crate::{
     source::{OpenState, Openness},
     style::Align,
     text::TextEngine,
-    tree::{Kind, LAYER, NONE, Scope, Tree, What, flag, scope_follower},
+    tree::{Kind, NONE, Scope, Tree, What, flag, scope_follower},
     view::{Element, Ui, kinds},
     window::Window,
     words::Words,
@@ -74,11 +74,16 @@ pub(crate) struct Popup {
 const EDGE: f32 = 4.;
 
 impl Tree {
+    /// Whether a popup is in this window.
+    pub(crate) fn has_popup(&self, popup: &Popup) -> bool {
+        self.links[popup.element as usize].parent == self.layer
+    }
     /// The parent for events. The content of a popup is inside of what holds the popup. Events in a
     /// dialog end at what holds it.
     pub(crate) fn event_parent(&self, e: u32) -> u32 {
         match self.links[e as usize].parent {
-            LAYER => {
+            // The popups of a hidden movable have no parent, but still a holder.
+            parent if parent == self.layer || parent == NONE => {
                 let popup = self.popups.iter().find(|p| p.element == e);
                 popup.map_or(NONE, |p| p.holder)
             }
@@ -128,7 +133,7 @@ impl Tree {
     pub(crate) fn popup_around(&self, mut e: u32) -> Option<u32> {
         while e != NONE {
             let parent = self.links[e as usize].parent;
-            if parent == LAYER {
+            if parent == self.layer {
                 return Some(e);
             }
             e = parent;
@@ -139,6 +144,7 @@ impl Tree {
     pub(crate) fn remove_popup(&mut self, holder: u32) {
         if let Some(at) = self.popups.iter().position(|p| p.holder == holder) {
             let popup = self.popups.remove(at);
+            let is_here = self.has_popup(&popup);
             let named = (popup.element, self.heads[popup.element as usize].birth);
             for other in &mut self.popups {
                 // A dialog that a menu opened gives the focus to what had it before the menu.
@@ -148,7 +154,8 @@ impl Tree {
             }
             // This also removes popups inside, whose focus went back into this one.
             self.remove(popup.element);
-            if !popup.before.is_empty() {
+            // One in another window, or in none, says nothing about the focus of this one.
+            if !popup.before.is_empty() && (is_here || self.focus_back.is_none()) {
                 self.focus_back = Some(popup.before);
             }
         }
@@ -193,6 +200,10 @@ impl Tree {
             let Popup {
                 element: e, holder, ..
             } = self.popups[i];
+            if !self.has_popup(&self.popups[i]) {
+                // It belongs to another window.
+                continue;
+            }
             let Some(place) = self.popups[i].spec.place else {
                 self.layout(text, e, window);
                 self.set_place(e, [0.; 2]);
@@ -270,7 +281,7 @@ impl Window {
     /// Opens, closes or updates a popup.
     pub(crate) fn run_popup(&mut self, holder: u32) {
         let birth = new_birth();
-        let me = scope_follower(self.id, holder, birth);
+        let me = scope_follower(self.home, holder, birth);
         let Some(scope) = self.tree.need_extra(holder).scope.as_mut() else {
             return;
         };
@@ -311,8 +322,8 @@ impl Window {
                 let element = self.tree.create(kind, style, Words::EMPTY);
                 self.tree.need_extra(element).scope = Some(Box::new(Scope::new(what, site)));
                 let at = self.tree.popup_slot(holder, &spec);
-                let next = self.tree.popups.get(at).map_or(NONE, |p| p.element);
-                self.tree.enter(element, LAYER, next);
+                let next = self.tree.popup_from(at);
+                self.tree.enter(element, self.tree.layer, next);
                 // The popup with the focus can have closed a moment ago.
                 let before = match &self.tree.focus_back {
                     Some(back) if self.focused().is_none() => back.clone(),
@@ -349,8 +360,10 @@ impl Window {
     }
     /// Asks the popup in front to close, but none behind a dialog. Returns whether one was asked.
     pub(crate) fn close_popup(&mut self) -> bool {
-        let popups = self.tree.popups.iter().rev();
+        let tree = &self.tree;
+        let popups = tree.popups.iter().rev();
         let open: Vec<_> = popups
+            .filter(|p| tree.has_popup(p))
             .map(|p| p.spec.clone())
             .filter(|s| s.is_open())
             .collect();
@@ -367,7 +380,8 @@ impl Window {
     /// it means.
     pub(crate) fn close_popups_outside(&mut self, path: &[Named]) {
         let mut outside = Vec::new();
-        for popup in self.tree.popups.iter().rev() {
+        let tree = &self.tree;
+        for popup in tree.popups.iter().rev().filter(|p| tree.has_popup(p)) {
             let anchor = self.tree.anchor(popup.holder);
             if path.iter().any(|p| p.0 == popup.element || p.0 == anchor) {
                 break;
