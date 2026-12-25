@@ -926,7 +926,7 @@ impl Pair {
     }
     fn draw(&mut self, order: &[usize]) {
         for &at in order {
-            let mut window = self.windows.get(self.ids[at]).unwrap();
+            let window = self.windows.get(self.ids[at]).unwrap();
             window.frame(&mut self.engine);
             self.readers[at].update(window.accessibility_update());
         }
@@ -959,7 +959,7 @@ fn a_panel_leaves_one_tree_and_enters_the_other() {
             assert_eq!([0, 1].map(|at| t.has(at, "window")), [true, !asks]);
             // The element has the same ID in both, and only the new window does something.
             let show = |t: &mut Pair, at: usize| {
-                let mut window = t.windows.get(t.ids[at]).unwrap();
+                let window = t.windows.get(t.ids[at]).unwrap();
                 window.accessibility_action(&ActionRequest {
                     action: Action::ScrollIntoView,
                     target_tree: TreeId::ROOT,
@@ -984,7 +984,7 @@ fn a_request_between_two_frames_reaches_only_what_is_there() {
     t.shows[1].set(true);
     t.windows.get(t.ids[1]).unwrap().frame(&mut t.engine);
     // The old window has not made its update yet.
-    let mut old = t.windows.get(t.ids[0]).unwrap();
+    let old = t.windows.get(t.ids[0]).unwrap();
     assert!(!old.accessibility_action(&ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
@@ -1022,7 +1022,7 @@ fn only_the_window_with_assistive_technology_runs_functions() {
     t.shows[0].set(false);
     t.shows[1].set(true);
     for at in [0, 1] {
-        let mut window = t.windows.get(t.ids[at]).unwrap();
+        let window = t.windows.get(t.ids[at]).unwrap();
         window.frame(&mut t.engine);
         window.accessibility_update();
     }

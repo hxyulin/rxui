@@ -54,6 +54,8 @@ pub(crate) enum Request {
 thread_local! {
     /// The window whose listener runs now, or zero.
     static CURRENT: Cell<u16> = const { Cell::new(0) };
+    /// The number of the queue of the window or the movable that the listener is in, or zero.
+    static PLACE: Cell<u16> = const { Cell::new(0) };
     /// Requests for elements that did not exist yet, with the window, or zero for any.
     static WAITING: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
     static REQUESTS: RefCell<Vec<(u16, Request)>> = const { RefCell::new(Vec::new()) };
@@ -63,19 +65,20 @@ struct Waiting {
     element: ElementRef,
     make: Box<dyn Fn(Named) -> Request>,
 }
-/// The window whose listener runs now, or zero.
-pub(crate) fn current_window() -> u16 {
-    CURRENT.get()
+/// The window or the movable whose listener runs now, or zero.
+pub(crate) fn current_place() -> u16 {
+    PLACE.get()
 }
-/// Runs listeners of a window.
-pub(crate) fn in_window<R>(window: u16, f: impl FnOnce() -> R) -> R {
-    struct Restore(u16);
+/// Runs listeners of a window. `place` is the window itself or one of its movables.
+pub(crate) fn in_window<R>(window: u16, place: u16, f: impl FnOnce() -> R) -> R {
+    struct Restore([u16; 2]);
     impl Drop for Restore {
         fn drop(&mut self) {
-            CURRENT.set(self.0);
+            CURRENT.set(self.0[0]);
+            PLACE.set(self.0[1]);
         }
     }
-    let _restore = Restore(CURRENT.replace(window));
+    let _restore = Restore([CURRENT.replace(window), PLACE.replace(place)]);
     f()
 }
 /// Asks for something with an element. If it does not exist yet, the next frame can create it.

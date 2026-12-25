@@ -60,10 +60,10 @@ impl View for Game {
 /// The system, which writes what it does.
 struct Fake {
     log: Log,
-    lock: Result<PointerLock, String>,
+    lock: Result<Lock, String>,
 }
 impl Native for Fake {
-    fn lock(&mut self, _: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, _: bool) -> Result<Lock, String> {
         self.log.borrow_mut().push("[lock]".into());
         self.lock.clone()
     }
@@ -102,7 +102,7 @@ impl Bench {
             input: Input::new(true),
             system: Fake {
                 log: log.clone(),
-                lock: Ok(PointerLock::Locked),
+                lock: Ok(Lock::Locked),
             },
             view,
             log,
@@ -137,9 +137,14 @@ impl Bench {
     fn fulfill(&mut self) -> bool {
         (self.input).fulfill(&mut self.window, &mut self.system, self.now)
     }
-    fn wish(&mut self, wish: impl Fn(&crate::WindowHandle)) {
+    fn with_handle(&mut self, f: impl FnOnce(&crate::WindowHandle)) {
         let id = self.window.id;
-        crate::refs::in_window(id, || self.view.update(|_, cx| wish(&cx.window().unwrap())));
+        crate::refs::in_window(id, id, || {
+            self.view.update(|_, cx| f(&cx.window().unwrap()));
+        });
+    }
+    fn wish(&mut self, wish: impl FnOnce(&crate::WindowHandle)) {
+        self.with_handle(wish);
         self.fulfill();
     }
     fn motion(&mut self, x: f64) {
@@ -163,7 +168,7 @@ impl Bench {
         self.input.keyboard.down.is_empty()
             && self.input.buttons.is_empty()
             && self.input.capture.lock() == PointerLock::Off
-            && self.window.known_lock() == PointerLock::Off
+            && self.window.known().lock == PointerLock::Off
     }
 }
 const END: &str = "[unlock], [cursor true], Char('W') up, release, Lock(Off)";
@@ -226,11 +231,18 @@ fn a_lock_without_the_focus_is_refused() {
 #[test]
 fn motion_comes_only_while_the_pointer_is_locked() {
     let mut b = Bench::new();
-    b.system.lock = Ok(PointerLock::Waiting);
+    b.system.lock = Ok(Lock::Waiting);
     b.motion(1.);
     b.wish(|w| w.lock_pointer());
     b.motion(2.);
-    assert_eq!(b.take(), "[lock], Lock(Waiting)");
+    // A listener that ends a lock at each change would otherwise end its own request.
+    assert_eq!(b.take(), "[lock]");
+    let is_waiting = |b: &mut Bench| {
+        let mut waits = false;
+        b.with_handle(|w| waits = w.is_waiting_for_lock());
+        waits
+    };
+    assert!(is_waiting(&mut b));
     assert!(b.input.capture.wakes_at(b.now).is_some());
     b.input.lock_started(&mut b.window, &mut b.system);
     b.motion(3.);
@@ -244,11 +256,27 @@ fn motion_comes_only_while_the_pointer_is_locked() {
     // An answer that comes late.
     b.input.lock_started(&mut b.window, &mut b.system);
     assert_eq!(b.take(), "");
+    assert!(!is_waiting(&mut b));
+}
+#[test]
+fn each_request_for_the_pointer_gets_one_answer() {
+    let mut b = Bench::new();
+    b.system.lock = Ok(Lock::Waiting);
+    b.wish(|w| w.lock_pointer());
+    b.wish(|w| w.lock_pointer());
+    b.focus(false);
+    assert_eq!(b.take(), "[lock], [unlock], LockRefused, Focus(false)");
+    b.focus(true);
+    b.take();
+    b.wish(|w| w.lock_pointer());
+    b.wish(|w| w.unlock_pointer());
+    assert_eq!(b.take(), "[lock], [unlock], LockRefused");
+    assert!(b.is_free());
 }
 #[test]
 fn a_confined_pointer_does_not_move_for_the_elements() {
     let mut b = Bench::new();
-    b.system.lock = Ok(PointerLock::Confined);
+    b.system.lock = Ok(Lock::Confined);
     let moved = WindowEvent::CursorMoved {
         device_id: winit::event::DeviceId::dummy(),
         position: (50., 50.).into(),

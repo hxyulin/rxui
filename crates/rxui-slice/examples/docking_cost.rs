@@ -133,7 +133,7 @@ impl Desk {
         let mut all = Vec::new();
         for _ in 0..3 {
             for &id in &self.ids {
-                let mut window = self.windows.get(id).expect("the window is open");
+                let window = self.windows.get(id).expect("the window is open");
                 if window.needs_frame() {
                     all.push(window.frame(&mut Fixed));
                     std::hint::black_box(window.scene());
@@ -247,18 +247,16 @@ fn main() {
     let mut desk = Desk::new(10, 40, 4, vec![beside(0, 10)]);
     let id = desk.ids[0];
     // The first bar, at a tenth of the width. All panels right of it get another place and size.
-    let mut window = desk.windows.get(id).expect("the window is open");
+    let window = desk.windows.get(id).expect("the window is open");
     window.pointer_moved([112., 300.]);
     window.pointer_pressed(PointerButton::Primary);
-    drop(window);
     desk.measure("splitter step, ten panels of 40 labels", 201, |d, i| {
-        let mut window = d.windows.get(id).expect("the window is open");
+        let window = d.windows.get(id).expect("the window is open");
         window.pointer_moved([112. + (i % 40) as f32, 300.]);
     });
-    let mut window = desk.windows.get(id).expect("the window is open");
+    let window = desk.windows.get(id).expect("the window is open");
     window.pointer_released(PointerButton::Primary);
     window.key_pressed(Key::Escape);
-    drop(window);
 
     memory();
 }

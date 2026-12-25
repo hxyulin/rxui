@@ -5,8 +5,11 @@
 //! It uses the first seat.
 use super::display::{Display, Events};
 use crate::{
-    MotionEvent, PointerLock,
-    host::{capture::Native, now},
+    MotionEvent,
+    host::{
+        capture::{Lock, Native},
+        now,
+    },
 };
 use std::sync::Arc;
 use wayland_client::{
@@ -163,7 +166,7 @@ impl WaylandWindow {
     }
 }
 impl Native for WaylandWindow {
-    fn lock(&mut self, _: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, _: bool) -> Result<Lock, String> {
         let constraints = (self.display.constraints.as_ref())
             .ok_or("the compositor does not know pointer constraints")?;
         let mut queue = self.display.dispatch();
@@ -179,7 +182,7 @@ impl Native for WaylandWindow {
         drop(queue);
         self.lock = Some((lock, number));
         self.display.flush();
-        Ok(PointerLock::Waiting)
+        Ok(Lock::Waiting)
     }
     fn unlock(&mut self) {
         if let Some((lock, _)) = self.lock.take() {

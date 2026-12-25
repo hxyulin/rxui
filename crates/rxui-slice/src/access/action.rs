@@ -83,7 +83,7 @@ impl Window {
                 let Some(press) = self.access_of(e).and_then(|a| a.press.clone()) else {
                     return false;
                 };
-                call(self.id, || press(key));
+                call(self.id, self.tree.queue_of(e), || press(key));
                 self.run_requests();
                 true
             }
@@ -178,7 +178,7 @@ impl Window {
         }
         // Not `clamp`, because the application can have swapped the limits.
         let number = number.min(most).max(least);
-        call(self.id, || change(number));
+        call(self.id, self.tree.queue_of(e), || change(number));
         self.run_requests();
         true
     }

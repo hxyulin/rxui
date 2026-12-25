@@ -48,15 +48,45 @@ impl fmt::Display for Site {
     }
 }
 
+/// A mistake in the code of an application, which RXUI also logs. See
+/// [`TestUi::warnings`](crate::TestUi::warnings).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Warning {
+    /// File, line and column, such as `src/page.rs:12:9`.
+    pub place: String,
+    /// What is wrong there.
+    pub message: String,
+}
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.place, self.message)
+    }
+}
+
 thread_local! {
+    /// All mistakes of this thread. There is one for each place at most, or one for each window.
+    #[cfg(debug_assertions)]
+    pub(crate) static WARNINGS: RefCell<Vec<Warning>> = const { RefCell::new(Vec::new()) };
     static REPORTED: RefCell<FxHashSet<(Site, &'static str)>> = RefCell::default();
 }
 /// Logs a mistake of the application, once for each place.
 #[cold]
 pub(crate) fn report(site: Site, message: &'static str) {
     if REPORTED.with_borrow_mut(|r| r.insert((site, message))) {
-        log::error!("{site}: {message}");
+        found_mistake(site, log::Level::Error, message);
     }
+}
+/// Logs a mistake and keeps it for [`TestUi::warnings`](crate::TestUi::warnings).
+pub(crate) fn found_mistake(site: Site, level: log::Level, message: &str) {
+    log::log!(level, "{site}: {message}");
+    #[cfg(debug_assertions)]
+    WARNINGS.with_borrow_mut(|all| {
+        all.push(Warning {
+            place: site.to_string(),
+            message: message.to_owned(),
+        });
+    });
 }
 
 /// The result of a binding.

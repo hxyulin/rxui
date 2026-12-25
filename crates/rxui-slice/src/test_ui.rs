@@ -1,8 +1,12 @@
 //! A window without a screen, for the tests of applications.
+#[cfg(debug_assertions)]
+use crate::record::WARNINGS;
 use crate::{
-    Checked, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, Role, View, Window,
+    Checked, Cursor, Cx, ElementRef, Entity, FrameCounts, KeyEvent, PointerButton, PointerLock,
+    RawKeyEvent, Role, View, Warning, Window, WindowChange, WindowId, Windows,
     edit::Press,
     focus::Key,
+    native::Wish,
     scene::{GlyphUpload, Kind as Shape, Paint},
     source::hash,
     text::{Fit, Glyph, TextEngine, TextStyle},
@@ -290,6 +294,21 @@ impl TestElement {
     }
 }
 
+/// What the content of a window wants from the system, see [`TestUi::wishes`].
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Wishes {
+    /// It has the pointer, or asks for it.
+    pub pointer_lock: bool,
+    /// The last call of [`WindowHandle::set_fullscreen`](crate::WindowHandle::set_fullscreen), or
+    /// the state that the test told since then.
+    pub fullscreen: bool,
+    /// The application hides the pointer without a lock.
+    pub cursor_hidden: bool,
+    /// The shape of the pointer at its last position.
+    pub cursor: Cursor,
+}
+
 /// A view in a window without a screen, for tests.
 ///
 /// It finds visible elements by what the user sees, and uses them with the pointer and the
@@ -311,12 +330,21 @@ impl TestElement {
 /// t.click((Role::Button, "More"));
 /// assert!(t.has("1 clicks"));
 /// ```
+///
+/// Tests can [open](Self::open) several windows. All methods mean the current one, which
+/// [`Self::select`] changes.
 #[derive(Debug)]
 pub struct TestUi<V: 'static, E = FixedText> {
     view: Entity<V>,
-    window: Window,
+    /// The current one has the elements.
+    windows: Windows,
+    current: WindowId,
+    wishes: Vec<(WindowId, Wishes)>,
     engine: E,
     time: Duration,
+    /// Warnings of this thread before the test.
+    #[cfg(debug_assertions)]
+    before: usize,
 }
 impl<V: View> TestUi<V> {
     /// Shows a view in a window of this size in logical pixels.
@@ -332,34 +360,277 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// Uses other texts than [`FixedText`], such as an [`Engine`](crate::engine::Engine) with the
     /// fonts of the application.
     pub fn with_engine(view: &Entity<V>, size: [f32; 2], engine: E) -> Self {
+        #[cfg(debug_assertions)]
+        let before = WARNINGS.with_borrow(Vec::len);
+        let mut windows = Windows::new();
+        let current = windows.open(view, size, 1.);
         let mut test = Self {
             view: view.clone(),
-            window: Window::new(view, size, 1.),
+            windows,
+            current,
+            wishes: Vec::new(),
             engine,
             time: timer::now(),
+            #[cfg(debug_assertions)]
+            before,
         };
-        test.window.set_time(test.time);
+        let time = test.time;
+        test.window().set_time(time);
         test.settle();
         test
     }
 
-    /// Runs one frame, also if nothing changed. Tests of the cost of a change need it.
+    /// Opens another window, whose content can come from the others in a
+    /// [`Movable`](crate::Movable). The current window stays the same.
+    ///
+    /// ```
+    /// use rxui_slice::{Entity, Movable, TestUi, Ui, Value, View};
+    ///
+    /// struct Note(Value<String>);
+    /// impl View for Note {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.text_input(&self.0).placeholder("Note");
+    ///     }
+    /// }
+    /// /// Shows the note, or a button that takes it from the other window.
+    /// struct Desk(Movable, Value<bool>);
+    /// impl View for Desk {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.when(|this| this.1.get(), |this, ui| {
+    ///             ui.movable(&this.0);
+    ///         });
+    ///         ui.button("Take").on_click(|this, _| this.1.set(true));
+    ///     }
+    /// }
+    ///
+    /// let note = Movable::new(&Entity::new(Note(Value::default())));
+    /// let first = Desk(note.clone(), Value::new(true));
+    /// let mut t = TestUi::new(first, [400., 300.]);
+    /// let first = t.current();
+    /// let second = t.open(&Entity::new(Desk(note, Value::new(false))), [400., 300.]);
+    /// t.click("Note");
+    /// t.write("half a sen");
+    /// t.select(second);
+    /// t.click("Take");
+    /// t.write("tence");
+    /// assert!(t.find("half a sentence").has_focus);
+    /// t.select(first);
+    /// assert!(!t.has("half a sentence"));
+    /// ```
+    pub fn open<W: View>(&mut self, view: &Entity<W>, size: [f32; 2]) -> WindowId {
+        let id = self.windows.open(view, size, 1.);
+        let time = self.time;
+        self.on(id).set_time(time);
+        self.settle();
+        id
+    }
+    /// Closes a window. If it was the current one, the first of the others is it now.
+    ///
+    /// # Panics
+    /// If it is closed already, or if it is the last one.
+    #[track_caller]
+    pub fn close(&mut self, id: WindowId) {
+        assert!(self.windows.ids().any(|w| w == id), "the window is closed");
+        let other = self.windows.ids().find(|w| *w != id);
+        let other = other.expect("a test needs a window");
+        self.windows.close(id);
+        self.wishes.retain(|w| w.0 != id);
+        if self.current == id {
+            self.current = other;
+        }
+        self.settle();
+    }
+    /// The windows in the order in which they opened.
+    pub fn windows(&self) -> Vec<WindowId> {
+        self.windows.ids().collect()
+    }
+    /// The window that all methods mean.
+    pub fn current(&self) -> WindowId {
+        self.current
+    }
+    /// Makes a window the current one. The windows do not get or lose the keyboard focus of the
+    /// system by this, see [`Self::window_changed`].
+    ///
+    /// # Panics
+    /// If it is closed.
+    #[track_caller]
+    pub fn select(&mut self, id: WindowId) {
+        assert!(self.windows.ids().any(|w| w == id), "the window is closed");
+        self.current = id;
+        self.window();
+    }
+    fn on(&mut self, id: WindowId) -> &mut Window {
+        self.windows.get(id).expect("the window is open")
+    }
+    /// The current window. All methods leave the elements there.
+    fn shown(&self) -> &Window {
+        self.windows.last().expect("a window has the elements")
+    }
+
+    /// What the content of the window wants from the system. A test answers with
+    /// [`Self::window_changed`]. A window without a screen does nothing by itself, but ends a lock
+    /// or a request for one as soon as the application asks for that.
+    ///
+    /// ```
+    /// use rxui_slice::{PointerLock, TestUi, Ui, Value, View, WindowChange};
+    ///
+    /// struct Game(Value<bool>);
+    /// impl View for Game {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.column()
+    ///             .on_window(|this, change, _| {
+    ///                 if let WindowChange::Lock(lock) = change {
+    ///                     this.0.set(lock.is_active());
+    ///                 }
+    ///             })
+    ///             .show(|ui| {
+    ///                 ui.button("Steer")
+    ///                     .on_click(|_, cx| cx.window().unwrap().lock_pointer());
+    ///             });
+    ///     }
+    /// }
+    ///
+    /// let mut t = TestUi::new(Game(Value::new(false)), [400., 300.]);
+    /// t.click("Steer");
+    /// assert!(t.wishes().pointer_lock);
+    /// t.window_changed(WindowChange::Lock(PointerLock::Locked));
+    /// assert!(t.read(|game| game.0.get()));
+    /// ```
+    pub fn wishes(&self) -> Wishes {
+        let found = self.wishes.iter().find(|w| w.0 == self.current);
+        let window = self.shown();
+        Wishes {
+            cursor: window.cursor(),
+            cursor_hidden: window.hides_cursor(),
+            ..found.map_or_else(Wishes::default, |w| w.1.clone())
+        }
+    }
+    /// Tells the current window that something about it changed, as the host does. This can be the
+    /// answer to one of the [`Self::wishes`]. The loss of the focus ends the pointer lock.
+    pub fn window_changed(&mut self, change: WindowChange) {
+        let id = self.current;
+        if change == WindowChange::Focus(false) {
+            self.unlock(id);
+        }
+        let wishes = self.wishes_of(id);
+        match change {
+            WindowChange::Lock(lock) => wishes.pointer_lock = lock.is_active(),
+            WindowChange::LockRefused => wishes.pointer_lock = false,
+            WindowChange::Fullscreen(is_on) => wishes.fullscreen = is_on,
+            WindowChange::Focus(_) => {}
+        }
+        self.on(id).window_changed(change);
+        self.settle();
+    }
+    fn wishes_of(&mut self, id: WindowId) -> &mut Wishes {
+        let at = self.wishes.iter().position(|w| w.0 == id);
+        let at = at.unwrap_or_else(|| {
+            self.wishes.push((id, Wishes::default()));
+            self.wishes.len() - 1
+        });
+        &mut self.wishes[at].1
+    }
+    /// Ends a lock, or a request for one.
+    fn unlock(&mut self, id: WindowId) {
+        if !std::mem::take(&mut self.wishes_of(id).pointer_lock) {
+            return;
+        }
+        let window = self.on(id);
+        while let Some((code, _)) = window.raw_held.last() {
+            window.raw_key(RawKeyEvent {
+                code: *code,
+                pressed: false,
+                repeat: false,
+            });
+        }
+        while let Some((button, _)) = window.pointer.held.last() {
+            window.pointer_cancelled(*button);
+        }
+        window.window_changed(match window.known().lock.is_active() {
+            true => WindowChange::Lock(PointerLock::Off),
+            false => WindowChange::LockRefused,
+        });
+    }
+    /// Takes the new wishes of all windows. Returns whether there were any.
+    fn take_wishes(&mut self) -> bool {
+        let mut any = false;
+        for id in self.windows() {
+            for wish in self.on(id).take_wishes() {
+                any = true;
+                match wish {
+                    Wish::Lock => {
+                        self.wishes_of(id).pointer_lock = true;
+                        let window = self.on(id);
+                        let is_waiting = !window.known().lock.is_active();
+                        window.native.is_waiting.set(is_waiting);
+                    }
+                    Wish::Unlock => self.unlock(id),
+                    Wish::Fullscreen(is_on) => self.wishes_of(id).fullscreen = is_on,
+                }
+            }
+        }
+        any
+    }
+
+    /// What RXUI found wrong in the code of the application since the test began, with the place in
+    /// the code. The checks run only in debug builds, so it is empty in others.
+    ///
+    /// ```
+    /// use rxui_slice::{TestUi, Ui, View};
+    ///
+    /// struct Counter(u32);
+    /// impl View for Counter {
+    ///     fn build(&self, ui: &mut Ui<'_, Self>) {
+    ///         ui.part(|this, ui| {
+    ///             ui.label(this.0.to_string());
+    ///         });
+    ///         // `cx.notify()` is missing.
+    ///         ui.button("More").on_click(|this, _| this.0 += 1);
+    ///     }
+    /// }
+    /// let mut t = TestUi::new(Counter(0), [400., 300.]);
+    /// assert_eq!(t.warnings(), []);
+    /// t.click("More");
+    /// # #[cfg(debug_assertions)]
+    /// assert!(t.warnings()[0].message.contains("Call `cx.notify()`"));
+    /// ```
+    pub fn warnings(&self) -> Vec<Warning> {
+        #[cfg(debug_assertions)]
+        return WARNINGS.with_borrow(|all| all[self.before..].to_vec());
+        #[cfg(not(debug_assertions))]
+        Vec::new()
+    }
+
+    /// Runs one frame of the current window, also if nothing changed. Tests of the cost of a change need it.
     pub fn frame(&mut self) -> FrameCounts {
-        let counts = self.window.frame(&mut self.engine);
+        self.frame_of(self.current)
+    }
+    fn frame_of(&mut self, id: WindowId) -> FrameCounts {
+        let window = self.windows.get(id).expect("the window is open");
+        let counts = window.frame(&mut self.engine);
         // A frame that no one takes is still waiting.
-        self.window.scene();
+        window.scene();
         counts
     }
-    /// Runs frames until nothing is left to do. Needed after a change outside of [`Self::update`].
+    /// Runs frames of all windows until nothing is left to do. Needed after a change outside of [`Self::update`].
     ///
     /// # Panics
     /// If each of many frames asks for another one.
     pub fn settle(&mut self) {
+        let ids = self.windows();
         for _ in 0..MOST_FRAMES {
-            if !self.window.needs_frame() {
+            let mut is_idle = !self.take_wishes();
+            for &id in &ids {
+                if self.on(id).needs_frame() {
+                    is_idle = false;
+                    self.frame_of(id);
+                }
+            }
+            if is_idle {
+                // The other methods look there.
+                self.window();
                 return;
             }
-            self.frame();
         }
         panic!("the window still changes after {MOST_FRAMES} frames");
     }
@@ -379,7 +650,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// The window, for what this type does not have. [`Self::settle`] shows the result.
     pub fn window(&mut self) -> &mut Window {
-        &mut self.window
+        self.on(self.current)
     }
     /// Lets time pass, for the caret, for double clicks and for [`Cx::after`].
     pub fn advance(&mut self, by: Duration) {
@@ -387,16 +658,21 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         // Each timer runs at its own time, so one that it starts can run too.
         while let Some(at) = timer::next().filter(|at| *at <= end) {
             self.time = at.max(self.time);
-            self.window.set_time(self.time);
-            self.settle();
+            self.set_time();
         }
         self.time = end;
-        self.window.set_time(end);
+        self.set_time();
+    }
+    fn set_time(&mut self) {
+        let time = self.time;
+        for id in self.windows() {
+            self.on(id).set_time(time);
+        }
         self.settle();
     }
     /// Changes the size of the window.
     pub fn resize(&mut self, size: [f32; 2]) {
-        self.window.resize(size, 1.);
+        self.window().resize(size, 1.);
         self.settle();
     }
 
@@ -442,21 +718,21 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     /// assert_eq!(t.unnamed(), []);
     /// ```
     pub fn unnamed(&self) -> Vec<TestElement> {
-        let tree = &self.window.tree;
+        let tree = &self.shown().tree;
         let is_hidden = |e: u32| {
             let around = tree.path(e).into_iter().map(|(e, _)| e);
             around
                 .chain([e])
-                .any(|e| self.window.facts_now(e).is_hidden)
+                .any(|e| self.shown().facts_now(e).is_hidden)
         };
         let mut all = self.visible();
         all.retain(|e| {
-            let role = self.window.role(*e);
+            let role = self.shown().role(*e);
             let is_named_kind = matches!(
                 role,
                 Role::List | Role::ListBox | Role::Table | Role::Tree | Role::Popup | Role::Dialog
             ) || matches!(role, Role::Image | Role::Canvas | Role::Video);
-            (is_named_kind || self.window.can_click(*e) || tree.takes_focus(*e)) && !is_hidden(*e)
+            (is_named_kind || self.shown().can_click(*e) || tree.takes_focus(*e)) && !is_hidden(*e)
         });
         let all = all.into_iter().map(|e| self.describe(e));
         all.filter(|e| !e.name.contains(char::is_alphanumeric))
@@ -464,7 +740,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// The element with the keyboard focus, also if it is not visible.
     pub fn focused(&self) -> Option<TestElement> {
-        self.window.focused().map(|e| self.describe(e))
+        self.shown().focused().map(|e| self.describe(e))
     }
 
     /// Clicks in the middle of the visible part of an element. It is never the second click of a
@@ -475,7 +751,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     #[track_caller]
     pub fn click(&mut self, what: impl Into<Find>) {
         self.hover(what);
-        self.window.press = Press::default();
+        self.window().press = Press::default();
         self.press_and_release();
         self.settle();
     }
@@ -492,16 +768,16 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     }
     /// Clicks at a position in the window, whatever is there.
     pub fn click_at(&mut self, position: [f32; 2]) {
-        self.window.pointer_moved(position);
+        self.window().pointer_moved(position);
         self.settle();
-        self.window.press = Press::default();
+        self.window().press = Press::default();
         self.press_and_release();
         self.settle();
     }
     fn press_and_release(&mut self) {
-        self.window.pointer_pressed(PointerButton::Primary);
+        self.window().pointer_pressed(PointerButton::Primary);
         self.settle();
-        self.window.pointer_released(PointerButton::Primary);
+        self.window().pointer_released(PointerButton::Primary);
     }
     /// Moves the pointer to the middle of the visible part of an element.
     ///
@@ -512,7 +788,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let what = what.into();
         let e = self.one(&what);
         let position = self.describe(e).center();
-        let tree = &self.window.tree;
+        let tree = &self.window().tree;
         let hit = tree.hit(position);
         let mut at = hit.unwrap_or(NONE);
         while at != e {
@@ -523,7 +799,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             );
             at = tree.links[at as usize].parent;
         }
-        self.window.pointer_moved(position);
+        self.window().pointer_moved(position);
         self.settle();
     }
     /// Presses the primary button in the middle of the visible part of an element, moves the pointer
@@ -536,15 +812,15 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         let what = what.into();
         self.hover(what.clone());
         let [x, y] = self.find(what).center();
-        self.window.press = Press::default();
-        self.window.pointer_pressed(PointerButton::Primary);
+        self.window().press = Press::default();
+        self.window().pointer_pressed(PointerButton::Primary);
         self.settle();
         for part in [0.5, 1.] {
-            self.window
+            self.window()
                 .pointer_moved([x + by[0] * part, y + by[1] * part]);
             self.settle();
         }
-        self.window.pointer_released(PointerButton::Primary);
+        self.window().pointer_released(PointerButton::Primary);
         self.settle();
     }
     /// Moves the wheel above an element, by logical pixels to the right and down. Returns whether
@@ -555,13 +831,13 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
     #[track_caller]
     pub fn scroll(&mut self, what: impl Into<Find>, delta: [f32; 2]) -> bool {
         self.hover(what);
-        let moved = self.window.wheel(delta);
+        let moved = self.window().wheel(delta);
         self.settle();
         moved
     }
     /// Presses a key. Returns whether something used it.
     pub fn key(&mut self, key: impl Into<KeyEvent>) -> bool {
-        let used = self.window.key_pressed(key);
+        let used = self.window().key_pressed(key);
         self.settle();
         used
     }
@@ -581,7 +857,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             if !used {
                 let mut buffer = [0; 4];
                 assert!(
-                    self.window.text_committed(c.encode_utf8(&mut buffer)),
+                    self.window().text_committed(c.encode_utf8(&mut buffer)),
                     "no input has the focus, so {c:?} of {text:?} goes nowhere"
                 );
                 self.settle();
@@ -591,7 +867,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
 
     /// Visible elements in the order of drawing.
     fn visible(&self) -> Vec<u32> {
-        let tree = &self.window.tree;
+        let tree = &self.shown().tree;
         let [w, h] = tree.scene.size;
         let mut all = Vec::new();
         for root in [tree.root, tree.layer] {
@@ -600,7 +876,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         all
     }
     fn collect(&self, e: u32, clip: [f32; 4], opacity: f32, all: &mut Vec<u32>) {
-        let tree = &self.window.tree;
+        let tree = &self.shown().tree;
         let kind = tree.heads[e as usize].kind;
         let look = &tree.style(e).look;
         let opacity = opacity * look.shown_opacity();
@@ -620,14 +896,14 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         }
     }
     fn own_text(&self, e: u32) -> &str {
-        self.window.tree.texts[e as usize].as_str()
+        self.shown().tree.texts[e as usize].as_str()
     }
     fn placeholder(&self, e: u32) -> &str {
-        let input = self.window.tree.input(e);
+        let input = self.shown().tree.input(e);
         input.map_or("", |i| &i.spec.placeholder)
     }
     fn fits(&self, e: u32, what: &Find) -> bool {
-        let tree = &self.window.tree;
+        let tree = &self.shown().tree;
         let has_text = |wanted: &String| {
             let shown = match self.own_text(e) {
                 "" => self.placeholder(e),
@@ -640,14 +916,14 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             // Without a role, a label and the button around it would both fit.
             is_wanted(shown)
                 || what.role.is_some()
-                    && is_wanted(&self.window.name_now(e, &self.window.facts_now(e)))
+                    && is_wanted(&self.shown().name_now(e, &self.shown().facts_now(e)))
         };
         let is_inside = |other: &Find| {
             let around = tree.path(e).into_iter().skip(1);
             around.into_iter().any(|(e, _)| self.fits(e, other))
         };
         let named = |r: &ElementRef| r.place_in(tree.window).is_some_and(|place| place.0 == e);
-        what.role.is_none_or(|r| r == self.window.role(e))
+        what.role.is_none_or(|r| r == self.shown().role(e))
             && what.text.as_ref().is_none_or(has_text)
             && what
                 .key
@@ -670,7 +946,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             [e] => e,
             [] => {
                 let mut all = self.visible();
-                all.retain(|e| self.window.role(*e) != Role::Container);
+                all.retain(|e| self.shown().role(*e) != Role::Container);
                 panic!("no {what:?} is visible. There are:{}", list(&all))
             }
             ref several => panic!(
@@ -691,7 +967,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
         format!("\n  {:?} {text:?} at {:?}", found.role, found.rect)
     }
     fn describe(&self, e: u32) -> TestElement {
-        let tree = &self.window.tree;
+        let tree = &self.shown().tree;
         let style = tree.style(e);
         let rect = tree.window_rect(e);
         let [w, h] = tree.scene.size;
@@ -706,12 +982,12 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             }
             at = tree.links[at as usize].parent;
         }
-        let facts = self.window.facts_now(e);
+        let facts = self.shown().facts_now(e);
         TestElement {
             text: self.own_text(e).to_owned(),
             placeholder: self.placeholder(e).to_owned(),
-            role: self.window.role(e),
-            name: self.window.name_now(e, &facts),
+            role: self.shown().role(e),
+            name: self.shown().name_now(e, &facts),
             description: facts.description.unwrap_or_default(),
             value: facts.value.unwrap_or_default(),
             number: facts.number.map(|n| n as f32),
@@ -724,7 +1000,7 @@ impl<V: View, E: TextEngine> TestUi<V, E> {
             visible,
             opacity,
             is_disabled: tree.is_disabled(e),
-            has_focus: self.window.focused() == Some(e),
+            has_focus: self.shown().focused() == Some(e),
             color: style.look.color,
             background: style.look.background,
             border_color: style.look.border_color,

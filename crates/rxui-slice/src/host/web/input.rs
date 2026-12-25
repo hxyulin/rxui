@@ -1,9 +1,9 @@
 //! Pointer, keys, pointer lock and fullscreen of one canvas.
 use super::{
-    capture::{Capture, Native},
+    capture::{Capture, Lock, Native},
     translate::BUTTONS,
 };
-use crate::{Cursor, KeyCode, PointerButton, PointerLock, RawKeyEvent, Window};
+use crate::{Cursor, KeyCode, PointerButton, RawKeyEvent, Window};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
     Document, HtmlCanvasElement,
@@ -160,9 +160,9 @@ fn ask(object: &JsValue, name: &str) -> Result<(), String> {
     Ok(())
 }
 impl Native for PageWindow {
-    fn lock(&mut self, _: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, _: bool) -> Result<Lock, String> {
         ask(&self.element, "requestPointerLock")?;
-        Ok(PointerLock::Waiting)
+        Ok(Lock::Waiting)
     }
     fn unlock(&mut self) {
         self.document.exit_pointer_lock();

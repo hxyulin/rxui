@@ -14,11 +14,45 @@ const LONGEST_CHANGE: f64 = 3.;
 /// How often listeners can ask for something new in answer to a change.
 const MOST_ROUNDS: u32 = 8;
 
+/// What the system did with the pointer. The application only knows a [`PointerLock`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Lock {
+    #[default]
+    Off,
+    /// The system has the request, and answers later.
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "macOS answers at once")
+    )]
+    Waiting,
+    #[cfg_attr(
+        target_os = "linux",
+        allow(dead_code, reason = "only macOS answers so")
+    )]
+    Locked,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only X11 does this")
+    )]
+    Confined,
+}
+impl Lock {
+    /// What the application hears. A request that waits is no lock, so that nobody ends it by
+    /// mistake while reacting to a change.
+    pub fn told(self) -> PointerLock {
+        match self {
+            Self::Off | Self::Waiting => PointerLock::Off,
+            Self::Locked => PointerLock::Locked,
+            Self::Confined => PointerLock::Confined,
+        }
+    }
+}
+
 /// A window of the system.
 pub(super) trait Native {
     /// Locks the pointer, or confines it. Returns what it became. `is_inside` says whether the
     /// pointer is above the window.
-    fn lock(&mut self, is_inside: bool) -> Result<PointerLock, String>;
+    fn lock(&mut self, is_inside: bool) -> Result<Lock, String>;
     /// Gives the pointer back. This has to work at any time.
     fn unlock(&mut self);
     fn set_cursor_visible(&mut self, is_visible: bool);
@@ -68,7 +102,9 @@ impl Fullscreen {
 /// What the host remembers for one window beside keys and buttons.
 #[derive(Debug, Default)]
 pub(super) struct Capture {
-    lock: PointerLock,
+    lock: Lock,
+    /// The application asked for a lock and got no answer.
+    owes_answer: bool,
     /// When the lock was asked for.
     asked_at: f64,
     /// The application hides the pointer.
@@ -87,10 +123,10 @@ impl Capture {
         }
     }
     pub fn lock(&self) -> PointerLock {
-        self.lock
+        self.lock.told()
     }
     fn show_cursor(&mut self, native: &mut impl Native) {
-        let is_hidden = self.hides_cursor || self.lock.is_active();
+        let is_hidden = self.hides_cursor || self.lock().is_active();
         if self.is_cursor_hidden != is_hidden {
             self.is_cursor_hidden = is_hidden;
             native.set_cursor_visible(!is_hidden);
@@ -100,9 +136,9 @@ impl Capture {
     pub fn wakes_at(&self, now: f64) -> Option<f64> {
         // winit does not wake the thread for the answer of a Wayland compositor alone.
         let lock = match self.lock {
-            PointerLock::Waiting if now - self.asked_at < 0.25 => Some(now + 0.005),
-            PointerLock::Waiting => Some(now + 0.1),
-            PointerLock::Locked if cfg!(target_os = "linux") => Some(now + 0.25),
+            Lock::Waiting if now - self.asked_at < 0.25 => Some(now + 0.005),
+            Lock::Waiting => Some(now + 0.1),
+            Lock::Locked if cfg!(target_os = "linux") => Some(now + 0.25),
             _ => None,
         };
         let ends = [lock, self.fullscreen.until].into_iter().flatten();
@@ -123,17 +159,25 @@ impl Capture {
 impl Input {
     /// Tells the application what it does not know yet. A panic of a listener leaves the rest to
     /// the next call.
-    fn tell(&self, window: &mut Window) {
-        if window.known_lock() != self.capture.lock {
-            window.window_changed(WindowChange::Lock(self.capture.lock));
+    fn tell(&mut self, window: &mut Window) {
+        window
+            .native
+            .is_waiting
+            .set(self.capture.lock == Lock::Waiting);
+        let lock = self.capture.lock();
+        if window.known().lock != lock {
+            self.capture.owes_answer = false;
+            window.window_changed(WindowChange::Lock(lock));
+        } else if self.capture.lock == Lock::Off && std::mem::take(&mut self.capture.owes_answer) {
+            window.window_changed(WindowChange::LockRefused);
         }
-        if window.known_focus() != self.keyboard.is_active {
+        if window.known().has_focus != self.keyboard.is_active {
             window.window_changed(WindowChange::Focus(self.keyboard.is_active));
         }
     }
     /// Ends the lock and releases all keys and buttons.
     pub fn let_go(&mut self, window: &mut Window, native: &mut impl Native) {
-        if std::mem::take(&mut self.capture.lock) != PointerLock::Off {
+        if std::mem::take(&mut self.capture.lock) != Lock::Off {
             native.unlock();
         }
         self.capture.show_cursor(native);
@@ -169,8 +213,8 @@ impl Input {
     /// The system locked the pointer some time after [`Native::lock`].
     #[cfg(any(target_os = "linux", target_arch = "wasm32", test))]
     pub fn lock_started(&mut self, window: &mut Window, native: &mut impl Native) {
-        if self.capture.lock == PointerLock::Waiting {
-            self.capture.lock = PointerLock::Locked;
+        if self.capture.lock == Lock::Waiting {
+            self.capture.lock = Lock::Locked;
             self.capture.show_cursor(native);
             self.tell(window);
         }
@@ -178,16 +222,15 @@ impl Input {
     /// The system refused the pointer some time after [`Native::lock`].
     #[cfg(target_arch = "wasm32")]
     pub fn lock_refused(&mut self, window: &mut Window, native: &mut impl Native) {
-        if self.capture.lock == PointerLock::Waiting {
-            self.capture.lock = PointerLock::Off;
+        if self.capture.lock == Lock::Waiting {
+            self.capture.lock = Lock::Off;
             self.capture.show_cursor(native);
             self.tell(window);
-            window.window_changed(WindowChange::LockRefused);
         }
     }
     /// The mouse moved. This only matters while the pointer is locked.
     pub fn motion(&mut self, window: &mut Window, event: MotionEvent) {
-        if self.capture.lock.is_active() {
+        if self.capture.lock().is_active() {
             self.since.get_or_insert(event.time);
             window.motion(event);
         }
@@ -203,13 +246,15 @@ impl Input {
         if let Some(next) = self.capture.fullscreen.finished(is_on, now) {
             native.set_fullscreen(next);
         }
-        if window.known_fullscreen() != is_on {
+        if window.known().is_fullscreen != is_on {
             window.window_changed(WindowChange::Fullscreen(is_on));
         }
     }
     /// Does what the application asked for. Returns whether it asked for anything.
     pub fn fulfill(&mut self, window: &mut Window, native: &mut impl Native, now: f64) -> bool {
         for round in 0..MOST_ROUNDS {
+            self.capture.hides_cursor = window.hides_cursor();
+            self.capture.show_cursor(native);
             let wishes = window.take_wishes();
             if wishes.is_empty() {
                 return round > 0;
@@ -226,30 +271,24 @@ impl Input {
     }
     fn fulfill_one(&mut self, wish: Wish, window: &mut Window, native: &mut impl Native, now: f64) {
         match wish {
-            Wish::Unlock if self.capture.lock != PointerLock::Off => self.let_go(window, native),
+            Wish::Unlock if self.capture.lock != Lock::Off => self.let_go(window, native),
             Wish::Unlock => {}
-            Wish::Lock if self.capture.lock != PointerLock::Off => {}
+            Wish::Lock if self.capture.lock != Lock::Off => {}
             Wish::Lock => {
                 let result = match self.keyboard.is_active {
                     true => native.lock(!self.has_left),
                     false => Err("the window does not have the focus".into()),
                 };
+                self.capture.owes_answer = true;
                 match result {
                     Ok(lock) => {
                         self.capture.lock = lock;
                         self.capture.asked_at = now;
                         self.capture.show_cursor(native);
-                        self.tell(window);
                     }
-                    Err(error) => {
-                        log::warn!("the pointer was not locked: {error}");
-                        window.window_changed(WindowChange::LockRefused);
-                    }
+                    Err(error) => log::warn!("the pointer was not locked: {error}"),
                 }
-            }
-            Wish::CursorHidden(is_hidden) => {
-                self.capture.hides_cursor = is_hidden;
-                self.capture.show_cursor(native);
+                self.tell(window);
             }
             Wish::Fullscreen(is_on) => {
                 if let Some(is_on) = self.capture.fullscreen.wish(is_on, now) {

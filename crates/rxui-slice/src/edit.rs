@@ -483,7 +483,7 @@ impl Window {
         };
         let spec = input.spec.clone();
         let change = TextChange { value };
-        in_window(self.id, || {
+        in_window(self.id, self.tree.queue_of(e), || {
             match (&spec.change, &spec.write) {
                 (Some(change_with), _) => change_with(change.clone()),
                 (None, Some(write)) => write(&change.value),

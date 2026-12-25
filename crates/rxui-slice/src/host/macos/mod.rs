@@ -20,12 +20,12 @@ mod tests;
 use super::{
     Accessibility, Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Refresh,
     Renderer, Report, Shell, WindowOptions,
-    capture::Native,
+    capture::{Lock, Native},
     guarded, sleep, time,
     video::{Follower, VideoStream, VideoWriter},
     waker,
 };
-use crate::{MotionEvent, PointerLock, scene::VideoId};
+use crate::{MotionEvent, scene::VideoId};
 use fullscreen::{Step, Watch};
 pub use hardware::Source;
 pub(super) use hardware::{Buffer, Importer};
@@ -58,7 +58,7 @@ fn prepare(renderer: &mut Renderer) -> Result<(), GraphicsError> {
 /// The window for the state of focus, pointer and fullscreen.
 struct System<'a>(&'a winit::window::Window);
 impl Native for System<'_> {
-    fn lock(&mut self, is_inside: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, is_inside: bool) -> Result<Lock, String> {
         let failed = |error: winit::error::ExternalError| error.to_string();
         if !is_inside {
             // It would stay there, visible, and clicks would go to another window.
@@ -68,7 +68,7 @@ impl Native for System<'_> {
         }
         let result = self.0.set_cursor_grab(CursorGrabMode::Locked);
         result.map_err(failed)?;
-        Ok(PointerLock::Locked)
+        Ok(Lock::Locked)
     }
     fn unlock(&mut self) {
         if let Err(error) = self.0.set_cursor_grab(CursorGrabMode::None) {

@@ -24,7 +24,7 @@ mod x11;
 use super::{
     Accessibility, Canvas, Create, Graphics, GraphicsError, HostError, Input, Message, Report,
     Shell, WindowOptions,
-    capture::Native,
+    capture::{Lock, Native},
     guarded, sleep,
     surfaces::{NoSurface, Surfaces},
     time, video,
@@ -95,7 +95,7 @@ impl System {
     }
 }
 impl Native for System {
-    fn lock(&mut self, is_inside: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, is_inside: bool) -> Result<Lock, String> {
         self.any().lock(is_inside)
     }
     fn unlock(&mut self) {
@@ -165,7 +165,7 @@ impl Shown {
     fn check_fullscreen(&mut self) {
         let is_on = self.system.is_fullscreen();
         let window = &mut self.canvas.window;
-        if window.known_fullscreen() != is_on {
+        if window.known().is_fullscreen != is_on {
             (self.input).fullscreen_ended(is_on, window, &mut self.system, now());
         }
     }

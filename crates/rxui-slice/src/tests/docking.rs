@@ -5,9 +5,9 @@ use super::{
     layout::Random,
 };
 use crate::{
-    ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable,
-    OpenWindow, Place, Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View,
-    WindowChange, WindowId, Windows,
+    ElementRef, Entity, FrameCounts, Key, KeyCode, KeyEvent, ListValue, Modifiers, Movable, Place,
+    Plot, PointerButton, RawKeyEvent, Series, Stroke, Ui, Value, View, Window, WindowChange,
+    WindowId, Windows,
     follow::queue_len,
     scene::{Paint, VideoId},
     tree::{Kind, NONE},
@@ -48,11 +48,11 @@ impl Desk {
         #[cfg(feature = "accessibility")]
         self.readers.retain(|r| r.0 != id);
     }
-    fn on(&mut self, id: WindowId) -> OpenWindow<'_> {
+    fn on(&mut self, id: WindowId) -> &mut Window {
         self.windows.get(id).unwrap()
     }
     fn frame(&mut self, id: WindowId) -> FrameCounts {
-        let mut window = self.windows.get(id).unwrap();
+        let window = self.windows.get(id).unwrap();
         let counts = window.frame(&mut self.engine);
         window.tree.check_scene();
         let screen = self.screens.iter_mut().find(|s| s.0 == id).unwrap();
@@ -108,7 +108,7 @@ impl Desk {
     }
     fn click(&mut self, id: WindowId, text: &str) {
         let e = self.find(id, |_, t| t == text);
-        let mut window = self.on(id);
+        let window = self.on(id);
         let [x, y, w, h] = window.tree.window_rect(e);
         window.pointer_moved([x + w / 2., y + h / 2.]);
         window.pointer_pressed(PointerButton::Primary);
@@ -297,19 +297,18 @@ const STEPS: [Step; 3] = [Step::Inside, Step::OldFirst, Step::NewFirst];
 fn the_focus_the_caret_and_undo_move_along() {
     for step in STEPS {
         let mut t = two();
-        let mut window = t.desk.on(t.ids[0]);
+        let window = t.desk.on(t.ids[0]);
         window.key_pressed(Key::Tab);
         window.text_committed("d");
         window.text_committed("e");
         window.key_pressed(Key::Left);
         window.key_pressed(Key::Left);
-        drop(window);
         t.desk.frames(false);
         assert_eq!(take(&t.log), "focus true");
         let id = t.go(step);
         // Nothing was built again, and the panel does not hear about the move.
         assert_eq!(take(&t.log), "", "{step:?}");
-        let mut window = t.desk.on(id);
+        let window = t.desk.on(id);
         assert_eq!(window.selection(), Some((3, 3)), "{step:?}");
         assert!(window.caret_rect().is_some());
         window.text_committed("X");
@@ -326,7 +325,6 @@ fn the_focus_the_caret_and_undo_move_along() {
             assert_eq!(text.get(), expected, "{step:?}");
             window.key_pressed(undo);
         }
-        drop(window);
         // Only one window has the focus.
         if !matches!(step, Step::Inside) {
             assert_eq!(t.desk.on(t.ids[0]).focused(), None);
@@ -340,15 +338,14 @@ fn the_focus_the_caret_and_undo_move_along() {
 fn an_input_method_goes_on_after_a_move() {
     for step in STEPS {
         let mut t = two();
-        let mut window = t.desk.on(t.ids[0]);
+        let window = t.desk.on(t.ids[0]);
         window.key_pressed(Key::Tab);
         window.key_pressed(Key::Home);
         window.composition_changed("ni", 2);
-        drop(window);
         t.desk.frames(false);
         let id = t.go(step);
         assert!(t.desk.text(id).starts_with("niabc"), "{step:?}");
-        let mut window = t.desk.on(id);
+        let window = t.desk.on(id);
         window.composition_changed("nih", 3);
         window.text_committed("你");
         assert_eq!(window.selection(), Some((3, 3)));
@@ -362,11 +359,10 @@ fn offsets_kept_state_and_animations_move_along() {
         t.desk.click(t.ids[0], "more");
         t.desk.click(t.ids[0], "more");
         let scroll = t.desk.find(t.ids[0], |k, _| k == Kind::Scroll);
-        let mut window = t.desk.on(t.ids[0]);
+        let window = t.desk.on(t.ids[0]);
         let [x, y, ..] = window.tree.window_rect(scroll);
         window.pointer_moved([x + 5., y + 5.]);
         window.wheel([0., 100.]);
-        drop(window);
         let fade = t.editor.peek(|e| e.fade.clone());
         fade.set(0.75);
         t.desk.frames(false);
@@ -663,21 +659,19 @@ fn a_splitter_moves_without_a_part() {
     let area = Entity::new(DockArea::new(&dock, 0));
     let id = desk.open(&area, [604., 400.], 1.);
     desk.frames(false);
-    let mut window = desk.on(id);
+    let window = desk.on(id);
     window.pointer_moved([304., 100.]);
     window.pointer_pressed(PointerButton::Primary);
     window.pointer_moved([151., 90.]);
-    drop(window);
     let counts = desk.frame(id);
     assert_eq!(counts.parts, 0, "{counts:?}");
     let Layout::Split { position, .. } = dock.layout(0) else {
         panic!("the area is split")
     };
     assert_eq!(position, 0.25);
-    let mut window = desk.on(id);
+    let window = desk.on(id);
     window.pointer_released(PointerButton::Primary);
     window.pointer_moved([400., 90.]);
-    drop(window);
     assert!(matches!(dock.layout(0), Layout::Split { position, .. } if position == 0.25));
     desk.check_screens("splitter");
 }
@@ -699,11 +693,10 @@ fn a_panel_goes_home_when_its_window_closes() {
         "{}",
         desk.text(torn)
     );
-    let mut window = desk.on(torn);
+    let window = desk.on(torn);
     window.key_pressed(Key::Tab);
     window.key_pressed(Key::Tab);
     window.composition_changed("x", 1);
-    drop(window);
     take(&log);
     // First the window closes, then its panel goes home.
     desk.close(torn);
@@ -1358,22 +1351,20 @@ fn what_is_held_is_released_after_a_move() {
             pressed,
             repeat: false,
         };
-        let mut window = desk.on(ids[0]);
+        let window = desk.on(ids[0]);
         let [x, y, w, h] = window.tree.window_rect(e);
         window.pointer_moved([x + w / 2., y + h / 2.]);
         window.pointer_pressed(PointerButton::Primary);
         window.raw_key(raw(true));
-        drop(window);
         assert_eq!(take(&log), "down key true");
         places[0].set(0);
         places[1].set(u32::from(!hides));
         desk.frames(false);
         // The button gets the release when it leaves, and only once.
         assert_eq!(take(&log), "up", "{hides}");
-        let mut window = desk.on(ids[0]);
+        let window = desk.on(ids[0]);
         window.pointer_released(PointerButton::Primary);
         window.raw_key(raw(false));
-        drop(window);
         assert_eq!(take(&log), "key false", "{hides}");
     }
 }
@@ -1553,7 +1544,7 @@ fn random_moves_leave_nothing_behind() {
                         lines.push(Value::new(step));
                     }
                     10 => {
-                        let mut window = desk.on(id);
+                        let window = desk.on(id);
                         window.pointer_moved([r.below(500) as f32, r.below(400) as f32]);
                         window.wheel([0., r.below(300) as f32 - 100.]);
                         window.pointer_pressed(PointerButton::Primary);
@@ -1566,7 +1557,7 @@ fn random_moves_leave_nothing_behind() {
                         desk.on(id).key_pressed(Key::Escape);
                     }
                     _ => {
-                        let mut window = desk.on(id);
+                        let window = desk.on(id);
                         window.key_pressed(Key::Tab);
                         window.composition_changed("x", 1);
                     }

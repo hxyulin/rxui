@@ -4,8 +4,11 @@
 //! pointer, the server sends it each motion twice, because it is the client with the grab. It does
 //! not give the time either, so nothing could tell the copies apart. This connection has no grab.
 use crate::{
-    MotionEvent, PointerLock,
-    host::{capture::Native, now},
+    MotionEvent,
+    host::{
+        capture::{Lock, Native},
+        now,
+    },
 };
 use std::{rc::Rc, sync::Arc};
 use winit::{
@@ -153,7 +156,7 @@ impl X11Window {
     }
 }
 impl Native for X11Window {
-    fn lock(&mut self, _: bool) -> Result<PointerLock, String> {
+    fn lock(&mut self, _: bool) -> Result<Lock, String> {
         let (desktop, _) = (self.desktop.as_ref()).ok_or("the mouse cannot be followed")?;
         desktop
             .follow_motion(true)
@@ -161,7 +164,7 @@ impl Native for X11Window {
         // X11 has no lock. Relative motion comes from the device, so it does not stop at the edge.
         let result = self.native.set_cursor_grab(CursorGrabMode::Confined);
         result.map_err(|error| error.to_string())?;
-        Ok(PointerLock::Confined)
+        Ok(Lock::Confined)
     }
     fn unlock(&mut self) {
         if let Some((desktop, _)) = &self.desktop
