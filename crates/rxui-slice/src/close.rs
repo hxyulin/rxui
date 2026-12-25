@@ -15,8 +15,9 @@ use std::{
 
 /// A window should close, or the whole application should quit, see [`Cx::on_close_request`].
 ///
-/// A view can keep it while it asks the user, and then call [`Self::repeat`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A view can keep it while it asks the user, for example in a [dialog](crate::Ui::dialog), and then
+/// call [`Self::repeat`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CloseRequest {
     window: Option<WindowHandle>,
 }

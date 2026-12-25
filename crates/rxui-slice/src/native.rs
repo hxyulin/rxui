@@ -11,6 +11,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     fmt,
+    hash::{Hash, Hasher},
     rc::{Rc, Weak},
 };
 
@@ -175,6 +176,11 @@ pub struct WindowHandle(Rc<Place>);
 impl PartialEq for WindowHandle {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Hash for WindowHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
     }
 }
 impl Eq for WindowHandle {}

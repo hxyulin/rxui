@@ -257,6 +257,10 @@ all = "warn"
 undocumented_unsafe_blocks = "warn"
 
 [[example]]
+name = "app_window"
+required-features = ["window"]
+
+[[example]]
 name = "hud_window"
 required-features = ["window"]
 
