@@ -223,7 +223,14 @@ impl Display {
         let params = (self.dmabuf.as_ref()?).create_params(&self.handle, answer);
         let [high, low] = [format.modifier >> 32, format.modifier].map(|v| v as u32);
         for (index, plane) in planes.iter().enumerate() {
-            params.add(plane.file, index as u32, plane.offset, plane.stride, high, low);
+            params.add(
+                plane.file,
+                index as u32,
+                plane.offset,
+                plane.stride,
+                high,
+                low,
+            );
         }
         Some(params)
     }
@@ -237,7 +244,14 @@ impl Display {
         let params = self.params(NV12_ROWS, &planes(memory, size[1]), Answer::default())?;
         let [width, height] = size.map(|v| v as i32);
         let flags = Flags::empty();
-        let buffer = params.create_immed(width, height, NV12_ROWS.format, flags, &self.handle, is_busy);
+        let buffer = params.create_immed(
+            width,
+            height,
+            NV12_ROWS.format,
+            flags,
+            &self.handle,
+            is_busy,
+        );
         params.destroy();
         Some(buffer)
     }
@@ -248,8 +262,7 @@ impl Display {
     /// Whether the compositor shows these colors, because it can be told, or because it assumes
     /// them.
     pub fn takes(&self, colors: Colors) -> bool {
-        self.colors.contains(&colors)
-            || self.representation.is_none() && colors == Colors::BT601
+        self.colors.contains(&colors) || self.representation.is_none() && colors == Colors::BT601
     }
     /// The object that says what the values of a surface mean, if the compositor has one.
     pub fn representation(&self, surface: &WlSurface) -> Option<WpColorRepresentationSurfaceV1> {

@@ -35,11 +35,17 @@ impl Gpu {
         &self.importer
     }
     /// Shows a picture of a decoder. It returns after the last frame that reads it.
-    pub fn set_video_buffer(&mut self, video: VideoId, lent: &Arc<Lent>) -> Result<(), WebGpuError> {
+    pub fn set_video_buffer(
+        &mut self,
+        video: VideoId,
+        lent: &Arc<Lent>,
+    ) -> Result<(), WebGpuError> {
         let Buffer::Gpu(buffer) = &*lent.buffer.0 else {
             return Err(WebGpuError::InvalidPicture);
         };
-        let planes = buffer.textures(&self.device).ok_or(WebGpuError::InvalidPicture)?;
+        let planes = buffer
+            .textures(&self.device)
+            .ok_or(WebGpuError::InvalidPicture)?;
         (self.backend).set_video_textures(video, buffer.size(), planes, lent.clone());
         Ok(())
     }
@@ -165,3 +171,7 @@ impl Screen {
         gpu.queue.present(image);
     }
 }
+
+#[cfg(test)]
+#[path = "gpu_tests.rs"]
+mod tests;

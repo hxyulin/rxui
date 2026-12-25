@@ -306,7 +306,12 @@ impl Metal {
             self.finished += 1;
             self.running.pop_front();
         }
-        while self.lent.0.front().is_some_and(|(frame, _)| *frame <= self.finished) {
+        while self
+            .lent
+            .0
+            .front()
+            .is_some_and(|(frame, _)| *frame <= self.finished)
+        {
             self.lent.0.pop_front();
         }
     }

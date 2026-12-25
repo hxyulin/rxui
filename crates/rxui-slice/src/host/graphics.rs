@@ -146,12 +146,17 @@ impl AnyBackend {
             #[cfg(target_os = "macos")]
             (Self::Metal(metal), Shot::Lent(lent)) => {
                 let buffer = &lent.buffer.0;
-                Ok(metal.set_video_surface(video, buffer.surface(), buffer.size(), lent.clone())?)
+                Ok(
+                    metal.set_video_surface(
+                        video,
+                        buffer.surface(),
+                        buffer.size(),
+                        lent.clone(),
+                    )?,
+                )
             }
             #[cfg(all(target_os = "linux", feature = "wgpu"))]
-            (Self::Wgpu(gpu), Shot::Lent(lent)) => {
-                Ok(gpu.set_video_buffer(video, lent)?)
-            }
+            (Self::Wgpu(gpu), Shot::Lent(lent)) => Ok(gpu.set_video_buffer(video, lent)?),
             // `import` refuses such a buffer.
             (Self::Cpu(_), Shot::Lent(_)) => Ok(()),
         }

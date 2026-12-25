@@ -1,7 +1,7 @@
 // Decodes a video with VA-API and gives the pictures to another program, without a copy.
 //
 //   cc -O2 -o decoder decoder.c -lavcodec -lavutil -lva
-//   decoder FILE [--device PATH] [--copy | --bt601] [--linear] [--sync]
+//   decoder FILE [--device PATH] [--copy | --bt601] [--linear] [--sync] [--lent N]
 //
 // FILE is H.264 or HEVC without a container, for example from
 // `ffmpeg -i in.mp4 -c copy -bsf:v h264_mp4toannexb out.h264`. It starts again at its end.
@@ -31,8 +31,9 @@ struct message {
     uint32_t offsets[4], strides[4];
     uint32_t matrix, is_full_range;
 };
-// Pictures that the other side can have at a time.
-#define LENT 4
+// Pictures that the other side can have at a time, at most.
+#define LENT 8
+static int most_lent = 4;
 #define MOST 64
 
 struct slot {
@@ -68,7 +69,7 @@ static void take(void) {
     int waited = 0;
     for (;;) {
         uint32_t index;
-        int must = lent >= LENT;
+        int must = lent >= most_lent;
         ssize_t got = recv(0, &index, sizeof index, must ? 0 : MSG_DONTWAIT);
         if (got == 0) exit(0);
         if (got < 0) break;
@@ -83,11 +84,13 @@ int main(int argc, char **argv) {
     int copy = 0, bt601 = 0, linear = 0, sync = 0;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--device") && i + 1 < argc) device = argv[++i];
+        if (!strcmp(argv[i], "--lent") && i + 1 < argc) most_lent = atoi(argv[++i]);
         copy |= !strcmp(argv[i], "--copy");
         bt601 |= !strcmp(argv[i], "--bt601");
         linear |= !strcmp(argv[i], "--linear");
         sync |= !strcmp(argv[i], "--sync");
     }
+    CHECK(most_lent > 0 && most_lent <= LENT, "--lent needs 1 to 8");
     FILE *file = fopen(path, "rb");
     CHECK(file, "cannot open %s", path);
     fseek(file, 0, SEEK_END);

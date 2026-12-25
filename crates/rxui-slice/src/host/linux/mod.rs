@@ -168,7 +168,8 @@ impl State {
         if let Some(gpu) = self.shell.renderer.gpu() {
             return VideoStream::for_content(id, Importer::Gpu(gpu.importer().clone()), wake);
         }
-        let Some(display) = (self.display.clone()).filter(|display| display.layers.is_some()) else {
+        let Some(display) = (self.display.clone()).filter(|display| display.layers.is_some())
+        else {
             return VideoStream::new(id, wake);
         };
         // This can wait, so it is not left to the thread of the video.

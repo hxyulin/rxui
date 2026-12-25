@@ -42,7 +42,9 @@ mod linux {
             .find(|f| f.format == DmabufFormat::NV12)
             .expect("this test needs a compositor that takes NV12 as a dmabuf");
         // Memory with the right size, but not of a card.
-        let file = std::env::current_exe().and_then(std::fs::File::open).unwrap();
+        let file = std::env::current_exe()
+            .and_then(std::fs::File::open)
+            .unwrap();
         let import = |format, size: [u32; 2], colors| {
             let planes = [0, size[0] * size[1]].map(|offset| DmabufPlane {
                 file: file.as_fd(),
@@ -70,7 +72,10 @@ mod linux {
             is_full_range: true,
         };
         let colors = import(known, [64, 64], Some(strange));
-        assert!(matches!(colors, Err(Refusal::Colors | Refusal::Memory)), "{colors:?}");
+        assert!(
+            matches!(colors, Err(Refusal::Colors | Refusal::Memory)),
+            "{colors:?}"
+        );
         // The compositor answers, and the connection goes on.
         for _ in 0..3 {
             assert_eq!(import(known, [64, 64], None), Err(Refusal::Memory));
@@ -85,7 +90,10 @@ mod linux {
         host.on_report({
             let shown = shown.clone();
             move |report| {
-                if let Report::Frame { picture: Some(_), .. } = report {
+                if let Report::Frame {
+                    picture: Some(_), ..
+                } = report
+                {
                     shown.set(shown.get() + 1);
                 }
             }

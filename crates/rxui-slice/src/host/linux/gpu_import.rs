@@ -84,11 +84,17 @@ impl GpuImporter {
             let enabled = device.enabled_device_extensions();
             needed.iter().all(|name| enabled.contains(name))
         });
-        let formats = if can_import {
+        let mut formats = if can_import {
             formats(adapter)
         } else {
             Vec::new()
         };
+        // Memory in rows can come from any card. The driver of NVIDIA takes that of another card
+        // without an error, and then reads only zeros, which is a green picture. It never writes
+        // videos in rows itself.
+        if adapter.get_info().driver == "NVIDIA" {
+            formats.retain(|format| format.modifier != 0);
+        }
         Self {
             device: Arc::new(Mutex::new(device.clone())),
             formats: formats.into(),
@@ -225,8 +231,8 @@ impl GpuBuffer {
     }
     /// Waits for the last writer that the kernel knows. Vulkan does not do that.
     pub fn wait_until_written(&self) {
-        let mut files = (self.layout.planes.each_ref())
-            .map(|plane| PollFd::new(&plane.file, PollFlags::IN));
+        let mut files =
+            (self.layout.planes.each_ref()).map(|plane| PollFd::new(&plane.file, PollFlags::IN));
         for file in &mut files {
             // A decoder that hangs must not stop the thread for ever.
             let limit = rustix::time::Timespec {

@@ -24,10 +24,9 @@ use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
     CVPixelBufferGetIOSurface, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferPool, CVPixelBufferUnlockBaseAddress, kCVImageBufferTransferFunctionKey,
-    kCVImageBufferTransferFunction_ITU_R_709_2, kCVPixelBufferHeightKey,
-    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey,
-    kCVPixelBufferWidthKey,
+    CVPixelBufferPool, CVPixelBufferUnlockBaseAddress, kCVImageBufferTransferFunction_ITU_R_709_2,
+    kCVImageBufferTransferFunctionKey, kCVPixelBufferHeightKey,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::{
@@ -350,7 +349,8 @@ fn a_picture_and_a_value_can_change_alone() {
     let hud = Hud::new();
     let text = hud.text.clone();
     let view = Entity::new(hud);
-    let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
+    let (stream, writer) =
+        VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
     let mut cpu = Cpu::new(&view, Some(stream));
     let gray = |luma| {
         let mut picture = picture(SIZE);
@@ -385,7 +385,8 @@ fn a_picture_and_a_value_can_change_alone() {
 fn content_stays_at_the_top_left_while_the_window_changes() {
     for is_flipped in [false, true] {
         let view = Entity::new(Hud::new());
-        let (stream, writer) = VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
+        let (stream, writer) =
+            VideoStream::for_layers(VideoId(1), Box::new(Surface::nv12), Importer::Layer, || ());
         let mut cpu = Cpu::new(&view, Some(stream));
         writer.send(picture(SIZE));
         cpu.stage.root.setGeometryFlipped(is_flipped);
@@ -544,8 +545,12 @@ impl Drop for Counted {
 
 #[test]
 fn a_decoder_gets_its_buffers_back_and_nobody_copies() {
-    let (stream, writer) =
-        VideoStream::for_layers(VideoId(1), Box::new(|_| panic!("a copy")), Importer::Layer, || ());
+    let (stream, writer) = VideoStream::for_layers(
+        VideoId(1),
+        Box::new(|_| panic!("a copy")),
+        Importer::Layer,
+        || (),
+    );
     let mut follower = Follower::new(Rc::new(stream));
     let mut stage = stage_of(SIZE, true);
     let decoder = Decoder::new([64, 32], b"420v");
@@ -606,8 +611,7 @@ fn a_picture_of_a_decoder_looks_as_its_copy() {
     let show = |is_lent: bool, transfer: Option<&CFString>| {
         let view = Entity::new(Hud::new());
         let create = Box::new(Surface::nv12);
-        let (stream, writer) =
-            VideoStream::for_layers(VideoId(1), create, Importer::Layer, || ());
+        let (stream, writer) = VideoStream::for_layers(VideoId(1), create, Importer::Layer, || ());
         let mut cpu = Cpu::new(&view, Some(stream));
         if is_lent {
             let pixels = decoder.decode(&shot);
@@ -634,7 +638,10 @@ fn a_picture_of_a_decoder_looks_as_its_copy() {
     // SAFETY: The constant is a valid string for the whole life of the process.
     let bt709 = unsafe { kCVImageBufferTransferFunction_ITU_R_709_2 };
     let tagged = show(true, Some(bt709));
-    println!("with the curve of BT.709: {:?}", difference(copy.into_iter().zip(tagged)));
+    println!(
+        "with the curve of BT.709: {:?}",
+        difference(copy.into_iter().zip(tagged))
+    );
 }
 
 #[test]
@@ -676,7 +683,10 @@ fn metal_draws_the_memory_of_a_decoder() {
 fn a_pool_waits_for_the_window_server() {
     let decoder = Decoder::new([64, 32], b"420v");
     let first = decoder.buffer();
-    let (id, surface) = (surface_id(&first), CVPixelBufferGetIOSurface(Some(&first)).unwrap());
+    let (id, surface) = (
+        surface_id(&first),
+        CVPixelBufferGetIOSurface(Some(&first)).unwrap(),
+    );
     // As the window server does while it reads.
     surface.increment_use_count();
     drop(first);

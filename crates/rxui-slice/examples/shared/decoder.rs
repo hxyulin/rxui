@@ -93,7 +93,12 @@ impl Decoder {
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
         let mut data = [IoSliceMut::new(&mut bytes)];
-        let got = recvmsg(&self.socket, &mut data, &mut control, RecvFlags::CMSG_CLOEXEC)?;
+        let got = recvmsg(
+            &self.socket,
+            &mut data,
+            &mut control,
+            RecvFlags::CMSG_CLOEXEC,
+        )?;
         let files = control.drain().filter_map(|message| match message {
             RecvAncillaryMessage::ScmRights(files) => Some(files),
             _ => None,
@@ -148,7 +153,10 @@ pub fn play(
     let mut options = String::new();
     let mut count = 0;
     let mut reading = 0.;
-    println!("the system takes {} layouts of a dmabuf", video.formats().len());
+    println!(
+        "the system takes {} layouts of a dmabuf",
+        video.formats().len()
+    );
     'start: loop {
         let decoder = Decoder::start(command, &options)?;
         let mut buffers = HashMap::new();

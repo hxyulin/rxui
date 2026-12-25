@@ -90,6 +90,9 @@ impl Colors {
 /// Compositors wait for the fences that the kernel keeps with the memory. RXUI does so for a GPU
 /// backend, on the thread that calls [`VideoWriter::show`](crate::host::VideoWriter::show). A driver
 /// without such fences, as that of NVIDIA, needs a picture that is finished before that call.
+///
+/// With a GPU backend, the memory has to be of the GPU that draws. A dmabuf does not tell its GPU.
+/// A driver may accept memory of another one and lose the device when it draws.
 #[derive(Clone, Copy, Debug)]
 pub struct Dmabuf<'a> {
     /// Width and height in pixels, both even. This can be less than what the memory has room for.
