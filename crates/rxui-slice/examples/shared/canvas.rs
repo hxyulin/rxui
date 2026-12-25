@@ -16,7 +16,7 @@ const LINES: [Paint; 4] = [
 
 /// Four lines above a grid with numbers.
 pub struct Chart {
-    pub lines: [Series; 4],
+    pub lines: Vec<Series>,
     pub high: Value<f32>,
     /// How far the lines scroll at once.
     pub jump: u32,
@@ -24,8 +24,11 @@ pub struct Chart {
 impl Chart {
     /// A chart for `size` samples, of which it has `count`.
     pub fn new(size: usize, count: usize) -> Self {
+        Self::with_lines(4, size, count)
+    }
+    fn with_lines(lines: usize, size: usize, count: usize) -> Self {
         let chart = Self {
-            lines: [(); 4].map(|()| Series::new(size)),
+            lines: (0..lines).map(|_| Series::new(size)).collect(),
             high: Value::new(100.),
             jump: 1,
         };
@@ -185,5 +188,50 @@ impl View for Hud {
             ui.canvas(Self::compass);
             ui.canvas(Self::sight);
         });
+    }
+}
+
+/// Four charts of a dashboard. Each has two lines with five seconds at 1 kHz.
+#[allow(dead_code, reason = "only the measurement uses it")]
+pub struct Charts(Vec<rxui_slice::Entity<Chart>>);
+#[allow(dead_code, reason = "only the measurement uses it")]
+impl Charts {
+    const SAMPLES: usize = 5000;
+    pub fn new() -> Self {
+        let chart = |_| rxui_slice::Entity::new(Chart::with_lines(2, Self::SAMPLES, Self::SAMPLES));
+        Self((0..4).map(chart).collect())
+    }
+    /// Adds a sample to each line.
+    pub fn push(&self, t: usize) {
+        for chart in &self.0 {
+            chart.read(|c| c.push(Self::SAMPLES + t));
+        }
+    }
+}
+impl View for Charts {
+    fn build(&self, ui: &mut Ui<'_, Self>) {
+        for pair in self.0.chunks(2) {
+            ui.row().height(500.).show(|ui| {
+                for chart in pair {
+                    ui.stack().width(720.).show(|ui| {
+                        ui.view(chart);
+                    });
+                }
+            });
+        }
+    }
+}
+/// The size of the window that a view is measured in.
+#[allow(dead_code, reason = "only the measurement uses it")]
+pub trait Shown {
+    fn window(&self) -> [f32; 2] {
+        [1100., 520.]
+    }
+}
+impl Shown for Chart {}
+impl Shown for Hud {}
+impl Shown for Charts {
+    fn window(&self) -> [f32; 2] {
+        [1440., 1000.]
     }
 }

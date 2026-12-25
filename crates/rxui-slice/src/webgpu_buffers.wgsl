@@ -6,5 +6,4 @@ fn space_at(index: u32) -> Space { return spaces[index]; }
 fn color_at(index: u32) -> vec4f { return colors[index]; }
 
 @group(0) @binding(4) var<storage, read> numbers: array<f32>;
-const HAS_NUMBERS = true;
 fn number_at(index: u32) -> f32 { return numbers[index]; }

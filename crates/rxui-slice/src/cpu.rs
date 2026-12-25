@@ -11,6 +11,7 @@ mod kernel;
 mod light;
 mod paint;
 mod scene;
+mod series;
 mod shape;
 mod simd;
 mod stroke;
@@ -28,6 +29,7 @@ use paint::{Canvas, PART, Painter};
 use rustc_hash::FxHashMap;
 pub use scene::CpuScene;
 use scene::Shift;
+use series::SeriesLines;
 use std::sync::Mutex;
 pub use video::Converter;
 use video::Picture;
@@ -104,6 +106,7 @@ struct Stock {
     light: Light,
     glyphs: Glyphs,
     videos: FxHashMap<VideoId, Picture>,
+    series: Mutex<SeriesLines>,
 }
 /// Draws frames with the CPU.
 #[derive(Debug)]
@@ -127,6 +130,7 @@ impl Cpu {
                 light: Light::new(),
                 glyphs: Glyphs::default(),
                 videos: FxHashMap::default(),
+                series: Mutex::default(),
             },
             uploads: 0,
             painters: (0..threads()).map(|_| Painter::default()).collect(),
@@ -174,9 +178,8 @@ impl Cpu {
         } else {
             &whole
         };
-        for area in areas {
-            self.paint(scene, *area, &mut canvas);
-        }
+        (self.stock.series.get_mut().expect("lock poisoned")).forget();
+        self.paint(scene, areas, &mut canvas);
         let instances = frame.writes.iter().map(|w| w.data.end - w.data.start).sum();
         Ok(Counts {
             instances,
@@ -188,17 +191,23 @@ impl Cpu {
     }
 }
 impl Cpu {
-    fn paint(&mut self, scene: &CpuScene, area: Area, canvas: &mut Canvas<'_>) {
+    fn paint(&mut self, scene: &CpuScene, areas: &[Area], canvas: &mut Canvas<'_>) {
         let stock = &self.stock;
-        if area.pixels() < MANY_PIXELS || self.painters.len() < 2 {
-            return self.painters[0].paint(scene, stock, area, canvas);
+        let pixels: usize = areas.iter().map(|a| a.pixels()).sum();
+        if pixels < MANY_PIXELS || self.painters.len() < 2 {
+            for area in areas {
+                self.painters[0].paint(scene, stock, *area, canvas);
+            }
+            return;
         }
-        let Area([left, top, right, bottom]) = area;
+        let whole = areas.iter().fold(Area::NONE, |all, a| all.around(*a));
+        let Area([left, top, right, bottom]) = whole;
         let skipped = (top - canvas.top) as usize * canvas.stride;
         let (format, is_layer) = (canvas.format, canvas.is_layer);
         let stride = canvas.stride;
         let parts = canvas.pixels[skipped..].chunks_mut(PART as usize * stride);
         // Parts differ much in their work, so each thread takes the next one when it is ready.
+        // Areas can be next to each other, so a part has a piece of each.
         let parts = Mutex::new((top..bottom).step_by(PART as usize).zip(parts));
         let run = |painter: &mut Painter| {
             loop {
@@ -214,7 +223,12 @@ impl Cpu {
                     format,
                     is_layer,
                 };
-                painter.paint(scene, stock, part, &mut canvas);
+                for area in areas {
+                    let area = area.and(part);
+                    if !area.is_empty() {
+                        painter.paint(scene, stock, area, &mut canvas);
+                    }
+                }
             }
         };
         let (own, others) = self.painters.split_first_mut().expect("there is one");

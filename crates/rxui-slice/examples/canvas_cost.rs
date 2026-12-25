@@ -5,8 +5,8 @@
 //! ```
 //!
 //! The numbers are thousands of instructions per frame, as in `whole_frame`. Each frame waits for
-//! the GPU. For Metal, the last number is the time of the GPU per frame in microseconds. An argument
-//! chooses the lines that contain it, and `RXUI_SLICE_FRAMES` the number of
+//! the GPU. Then come the median time of a frame in microseconds and, for Metal, that of the GPU. An
+//! argument chooses the lines that contain it, and `RXUI_SLICE_FRAMES` the number of
 //! frames. The chart has four lines of 2,000 samples in a window of 1100 by 520.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -25,13 +25,13 @@ fn main() {
 }
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
-    use canvas::{Chart, Hud};
+    use canvas::{Chart, Charts, Hud};
     use rxui_slice::{Entity, View, Window};
 
     const WARM: usize = 40;
     const SAMPLES: usize = 2000;
 
-    fn measure<V: View>(
+    fn measure<V: View + canvas::Shown>(
         name: &str,
         backend: &str,
         scale: f32,
@@ -45,7 +45,7 @@ fn main() {
         {
             return;
         }
-        let size = [1100., 520.];
+        let size = view.window();
         let view = Entity::new(view);
         let mut engine = usage::engine();
         let mut window = Window::new(&view, size, scale);
@@ -53,10 +53,12 @@ fn main() {
         let (mut core, mut all) = (0, 0);
         let mut counts = Default::default();
         let mut gpu_before = 0.;
+        let mut times = Vec::new();
         for t in 0..WARM + frames {
             if t == WARM {
                 gpu_before = gpu.gpu_seconds();
             }
+            let clock = std::time::Instant::now();
             let start = usage::instructions();
             view.read(|v| change(v, t));
             counts = window.frame(&mut engine);
@@ -67,17 +69,22 @@ fn main() {
             if t >= WARM {
                 core += middle - start;
                 all += usage::instructions() - start;
+                times.push(clock.elapsed().as_secs_f64() * 1e6);
             }
         }
         let each = |sum: u64| sum as f64 / frames as f64 / 1000.;
         let (core, all) = (each(core), each(all));
+        times.sort_by(f64::total_cmp);
         let time = (gpu.gpu_seconds() - gpu_before) * 1e6 / frames as f64;
-        println!("{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {time:7.0}   {counts:?}");
+        println!(
+            "{name:26} {scale} {backend:6} {core:8.1} {all:9.1} {:7.0} {time:7.0}   {counts:?}",
+            times[times.len() / 2]
+        );
     }
 
     usage::start();
     println!(
-        "{:26} scale and backend, core and whole frame, time of the GPU",
+        "{:26} scale and backend, core and whole frame, µs of the frame and the GPU",
         ""
     );
     for backend in gpu::Gpu::names() {
@@ -137,6 +144,15 @@ fn main() {
                 Chart::new(SAMPLES, SAMPLES),
                 |v, t| {
                     v.high.set(100. + (t % 7) as f32);
+                },
+            );
+            measure(
+                "four charts, 8 samples",
+                backend,
+                scale,
+                Charts::new(),
+                |v, t| {
+                    (0..8).for_each(|i| v.push(t * 8 + i));
                 },
             );
             measure("hud, one arc", backend, scale, Hud::new(), |v, t| {

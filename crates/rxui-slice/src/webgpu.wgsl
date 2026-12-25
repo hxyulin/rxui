@@ -95,7 +95,6 @@ struct Fragment {
     let kind = space_kind >> 24u;
     let space_index = space_kind & 0xffffffu;
     if kind == 0u || kind > SERIES || space_index >= frame.spaces { return out; }
-    if kind >= PATH && !HAS_NUMBERS { return out; }
     let space = space_at(space_index);
     let corner = vec2f(f32(vertex_index & 1u), f32(vertex_index >> 1u));
     let pixels = space.scale * frame.scale;

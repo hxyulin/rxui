@@ -12,6 +12,9 @@ fn color_at(index: u32) -> vec4f {
     return textureLoad(colors, vec2u(index % 512u, index / 512u), 0);
 }
 
-// The instances are only a vertex buffer here, so paths and series are not drawn.
-const HAS_NUMBERS = false;
-fn number_at(index: u32) -> f32 { return 0.0; }
+// Rows of 512 instances with three texels each, as `NUMBERS_WIDTH` says.
+@group(0) @binding(4) var numbers: texture_2d<f32>;
+fn number_at(index: u32) -> f32 {
+    let texel = index / 4u;
+    return textureLoad(numbers, vec2u(texel % 1536u, texel / 1536u), 0)[index % 4u];
+}

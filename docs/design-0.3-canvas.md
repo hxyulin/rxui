@@ -1,8 +1,8 @@
 # Canvas for 0.3
 
 An application draws its own shapes with `ui.canvas`. The trial in `crates/rxui-slice` has all of
-this, unless a section says otherwise. It works on Metal and wgpu. With the CPU backend it works
-well for changes of a few shapes. A chart that scrolls in each frame is expensive there.
+this, unless a section says otherwise. It works on Metal, on wgpu with WebGPU and WebGL2, and with
+the CPU backend. A chart that scrolls in each frame is the most expensive case for the CPU.
 
 ```rust
 ui.canvas(|this: &Chart, c| {
@@ -58,12 +58,36 @@ A path or series needs its points. They follow its instance in the same buffer, 
 kind `Empty`, which draw nothing. An entry has room for eleven numbers.
 
 The fragment shader reads these entries. So the wgpu backend binds the instance buffer as storage
-for the fragment stage too. WebGL2 has no such buffers, so a canvas needs WebGPU in a browser.
-The shaders do not draw a shape whose points are not all in the buffer.
+for the fragment stage too. The shaders do not draw a shape whose points are not all in the buffer.
 
 So rooms, partial writes, full writes and the buffers of three frames work as for a text. No
 backend gets another buffer. A new sample writes the entry with its number and the entry with the
 state of the ring.
+
+### WebGL2 reads the points from a texture
+
+WebGL2 has no storage buffers. There the wgpu backend keeps the instances a second time, in a
+texture with three texels of four floats for each instance. The tables of the scene are textures on
+WebGL2 too. The shader is the same, except for the functions that read from buffers or textures.
+
+The GPU copies the changed instances from the vertex buffer to the texture, before it draws. The
+texture appears with the first path or series of a window. A window without one has no such texture
+and no copies.
+
+The texture has 512 instances in a row. WebGL2 promises at least 2,048 rows, which is room for
+1,048,576 instances of a window. A path or series beyond the room of the device is wrong.
+
+One way for all of wgpu would be simpler, but it costs too much. On the same Apple computer, a
+changed frame took 0.11 to 0.45 million instructions more with the texture than with the storage
+buffer. For one more sample that is 16 %, and for four charts 34 %. So the storage buffer stays
+where there is one.
+
+Two other ways were not chosen:
+
+- **An instance for each segment, only on WebGL2.** It has the dots described below, so the picture
+  would differ between browsers.
+- **The CPU backend in each browser without WebGPU.** The canvas would work. But the page has one
+  thread for it, and a chart that scrolls takes several threads elsewhere.
 
 ### What was not chosen
 
@@ -96,13 +120,30 @@ with the state of the ring.
 
 ### Scrolling with the CPU backend
 
+The CPU backend draws a series column by column:
+
+1. It finds the segments near a column of pixels once for each frame. All threads share the result.
+2. It fills the pixels that a segment covers completely, without a distance for each pixel.
+3. It computes distances only at both ends of this run, for four rows at once.
+
+Several threads share the changed rows of a window, also when several charts change.
+
+The goal was less than 3 million instructions for the chart below at a scale of 1, and less than 7
+million at 2. It was not reached. The chart needs 8.2 and 18.1 million, which is a fifth less than
+before. At a scale of 1, about 43,000 pixels at the edges of the lines are partly covered. Finding
+the segments, the background and the mixing of these pixels would take about 4 million, even if the
+distances were free. This is an estimate from a profile.
+
 `plot.jump(100)` is the cheap way. A full chart then moves by 100 samples at once, and has free
 space at its right until the next jump. The other 99 samples only add to the line.
 
 - **Moving pixels** works only if the step is a whole number of pixels, and if nothing behind the
   chart stays in place. Grid lines and a background with a border do stay. So it was not built.
-- **The minimum and maximum of each pixel column** pays with many samples per pixel. The chart below
-  has two. It was not built, so the cost of a full redraw grows with the number of samples.
+- **Keeping the coverage of the last frame** and moving it needs a step that is a whole fraction of
+  a pixel. The width of a chart rarely gives one. So it was not built.
+- **The minimum and maximum of each pixel column** save nothing in the chart below, which has two
+  samples for each pixel at a scale of 1 and one at 2. With more samples, step 2 fills the same
+  pixels, and the picture stays exact. So it was not built.
 
 ## Costs
 
@@ -112,23 +153,36 @@ frame on an Apple computer, at a scale of 1 and of 2.
 
 | Change | CPU | Metal | wgpu |
 | --- | --- | --- | --- |
-| Nothing | 0.02 / 0.02 | 0.29 / 0.31 | 0.46 / 0.46 |
-| One sample | 0.23 / 0.45 | 0.30 / 0.31 | 0.82 / 0.82 |
-| One sample for each line | 0.26 / 0.50 | 0.30 / 0.31 | 1.03 / 1.02 |
-| The same, and the chart scrolls | 10.2 / 22.7 | 0.30 / 0.31 | 1.03 / 1.02 |
-| The same, with `jump(100)` | 0.36 / 0.73 | 0.30 / 0.31 | 1.03 / 1.02 |
-| Another range of values | 10.2 / 22.5 | 0.41 / 0.42 | 0.85 / 0.85 |
-| HUD, one arc | 0.19 / 0.50 | 0.30 / 0.31 | 0.79 / 0.79 |
-| HUD, compass and map turn | 5.0 / 14.2 | 0.33 / 0.34 | 0.82 / 0.82 |
+| Nothing | 0.02 / 0.02 | 0.29 / 0.29 | 0.46 / 0.46 |
+| One sample | 0.22 / 0.43 | 0.30 / 0.30 | 0.82 / 0.81 |
+| One sample for each line | 0.25 / 0.47 | 0.30 / 0.30 | 1.03 / 1.02 |
+| The same, and the chart scrolls | 8.2 / 18.1 | 0.30 / 0.31 | 1.03 / 1.02 |
+| The same, with `jump(100)` | 0.33 / 0.66 | 0.30 / 0.30 | 1.03 / 1.02 |
+| Another range of values | 8.3 / 18.0 | 0.41 / 0.41 | 0.85 / 0.85 |
+| Four charts scroll | 24.4 / 48.9 | 0.32 / 0.32 | 1.33 / 1.32 |
+| HUD, one arc | 0.19 / 0.49 | 0.30 / 0.30 | 0.79 / 0.79 |
+| HUD, compass and map turn | 4.9 / 14.2 | 0.33 / 0.33 | 0.82 / 0.82 |
 
 The row with `jump(100)` is a mean over 200 frames, so it has two jumps. A frame with a jump costs
 as much as one that scrolls.
 
-The time of the GPU is not in these numbers. On Metal it was 0.25 to 0.64 ms for a frame of the
-chart, and up to 0.05 ms for the HUD. Each pixel of a chart looks at the segments near it, so a line
-with many samples per pixel or a great width costs more. Slow GPUs were not measured.
+The four charts have the shape of a real dashboard: eight lines of 5,000 samples in a window of 1440
+by 1000. Each line gets eight samples in each frame, and all charts scroll.
 
-The CPU backend draws a series column by column. It needs about 1,000 instructions for each segment.
+The CPU backend uses up to four threads. The median time of a whole frame decides if a dashboard
+reaches 120 frames per second, which leaves 8.3 ms:
+
+| Change | CPU | Metal, with the time of the GPU |
+| --- | --- | --- |
+| The chart scrolls | 0.25 / 0.38 ms | 0.46 / 0.59 ms |
+| Four charts scroll | 0.68 / 1.13 ms | 0.57 / 1.39 ms |
+| HUD, compass and map turn | 0.18 / 0.53 ms | 0.15 / 0.16 ms |
+
+So four charts take a seventh of the time at a scale of 2. The CPU column leaves out the way of the
+picture to the screen. This is a fast computer. Slow CPUs and GPUs were not measured.
+
+Each pixel of a chart looks at the segments near it, so a line with many samples per pixel or a
+great width costs more.
 
 ## What runs again
 

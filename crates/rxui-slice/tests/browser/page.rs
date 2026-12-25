@@ -140,6 +140,7 @@ mod page {
         static FORM: RefCell<Option<[Value<String>; 2]>> = const { RefCell::new(None) };
         static CLICKS: Value<u32> = Value::new(0);
         static LOG: Rc<RefCell<Vec<String>>> = Rc::default();
+        static SERIES: RefCell<Option<Series>> = const { RefCell::new(None) };
         static SENDER: RefCell<Option<Sender<u32>>> = const { RefCell::new(None) };
         static LABELS: RefCell<Vec<Value<String>>> = const { RefCell::new(Vec::new()) };
     }
@@ -172,6 +173,7 @@ mod page {
             "shapes" => {
                 let series = Series::new(16);
                 (0..16).for_each(|_| series.push(1.));
+                SERIES.set(Some(series.clone()));
                 canvas.mount(|| Entity::new(Shapes(series))).await
             }
             "native" => {
@@ -205,6 +207,11 @@ mod page {
     #[wasm_bindgen]
     pub fn unmount() {
         APP.set(None);
+    }
+    /// Half of the samples get a lower value.
+    #[wasm_bindgen]
+    pub fn push_samples() {
+        SERIES.with_borrow(|series| series.iter().for_each(|s| s.extend([0.2; 8])));
     }
     /// Both texts and the number of clicks.
     #[wasm_bindgen]
