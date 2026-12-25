@@ -63,6 +63,12 @@ impl Monitor {
         part(0).hypot(part(1))
     }
 }
+/// Units of the desktop per logical pixel of the main screen, which counts for
+/// [`WindowOptions::position`].
+pub(super) fn main_unit(event_loop: &ActiveEventLoop) -> f64 {
+    let first = Monitor::all(event_loop).first().map(|main| main.unit);
+    first.unwrap_or(1.)
+}
 /// A place in the units of the desktop, for winit.
 pub(super) fn desktop([x, y]: [f64; 2]) -> Position {
     match cfg!(target_os = "macos") {

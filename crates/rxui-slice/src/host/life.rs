@@ -1,5 +1,5 @@
 //! Windows that open and close while the application runs, for all systems.
-use super::{AppError, Shell, files};
+use super::{AppError, Shell, files, places};
 use crate::{
     ColorScheme, WindowId as ContentId, Windows,
     app::{self, Opening, Stage},
@@ -44,6 +44,8 @@ impl<S: Screens> Stage for Desk<'_, S> {
         let mut new: Vec<_> = self.contents().ids().collect();
         new.retain(|id| !before.contains(id));
         let Err(error) = result else {
+            // Not every system tells where a new window is.
+            self.screens.shell().places.is_changed = true;
             if let (Some(name), Some(&content)) = (name, new.first()) {
                 let shell = self.screens.shell();
                 shell.places.opened(&shell.id, content, name);
@@ -110,6 +112,7 @@ pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) ->
             Some((screens.native(at), screens.position(at)))
         });
         screens.shell().places = places;
+        note_positions(screens, event_loop);
     }
     let mut life = std::mem::take(&mut screens.shell().life);
     let any = life.serve(&mut Desk {
@@ -123,6 +126,16 @@ pub(super) fn serve(screens: &mut impl Screens, event_loop: &ActiveEventLoop) ->
         screens.end(event_loop);
     }
     any
+}
+/// Tells the content of all windows where they are.
+fn note_positions(screens: &mut impl Screens, event_loop: &ActiveEventLoop) {
+    let unit = places::main_unit(event_loop);
+    let ids: Vec<_> = screens.shell().contents.0.ids().collect();
+    for id in ids {
+        let position = screens.place(id).and_then(|at| screens.position(at));
+        let position = position.map(|at| at.map(|v| (v / unit) as f32));
+        screens.shell().contents.get(id).set_position(position);
+    }
 }
 /// Wakes the thread again if something is left to serve.
 pub(super) fn wake_again(shell: &Shell) {

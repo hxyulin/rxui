@@ -17,7 +17,6 @@ use crate::{
     value::{Derived, derive},
     view::{View, build},
     windows::{WindowId, Windows},
-    words::Out,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -64,13 +63,9 @@ pub(crate) enum Title {
 }
 impl Title {
     fn new(text: Text) -> Self {
-        match text.0 {
+        match &text.0 {
             TextSource::Fixed(text) => Self::Fixed(text.as_str().to_owned()),
-            TextSource::Bound(write) => Self::Live(derive(move || {
-                let mut out = Out::default();
-                write.run(&mut out);
-                out.as_str().to_owned()
-            })),
+            TextSource::Bound(_) => Self::Live(derive(move || text.get())),
         }
     }
     pub fn get(&self) -> String {
@@ -87,10 +82,6 @@ impl Title {
 pub struct WindowOptions {
     pub(crate) title: Title,
     pub(crate) size: [f32; 2],
-    #[cfg_attr(
-        not(all(any(target_os = "macos", target_os = "linux"), feature = "window")),
-        allow(dead_code, reason = "only windows of a system have a place")
-    )]
     pub(crate) position: Option<[f32; 2]>,
     pub(crate) min_size: Option<[f32; 2]>,
     pub(crate) max_size: Option<[f32; 2]>,
