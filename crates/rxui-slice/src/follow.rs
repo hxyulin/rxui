@@ -89,6 +89,7 @@ thread_local! {
     static EPOCH: Cell<u32> = const { Cell::new(1) };
     static VALUES_SET: Cell<u32> = const { Cell::new(0) };
     /// Increases with each change of state, for the check in debug builds.
+    #[cfg(debug_assertions)]
     static TOUCHED: Cell<u32> = const { Cell::new(0) };
     /// Increases when something changes that was read, but not followed.
     #[cfg(debug_assertions)]
@@ -115,7 +116,9 @@ pub(crate) fn new_birth() -> u32 {
 pub(crate) fn new_id() -> u32 {
     next(&NEXT_ID)
 }
+#[inline]
 pub(crate) fn touch() {
+    #[cfg(debug_assertions)]
     TOUCHED.set(TOUCHED.get().wrapping_add(1));
 }
 #[cfg(debug_assertions)]
@@ -172,17 +175,16 @@ pub(crate) fn run<R>(
     }
     #[cfg(debug_assertions)]
     let _builds = Builds(CURRENT.with(|c| c.builds.replace(matches!(track, Track::Build))));
-    struct Restore(Mode, bool, Follower, Follower, u32, u32);
-    impl Drop for Restore {
+    struct Restore<'a>(&'a Current, Mode, bool, Follower, Follower, u32, u32);
+    impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            CURRENT.with(|c| {
-                c.mode.set(self.0);
-                c.read_selection.set(self.1);
-                c.me.set(self.2);
-                c.list.set(self.3);
-                c.signature.set(self.4);
-                c.level.set(self.5);
-            });
+            let c = self.0;
+            c.mode.set(self.1);
+            c.read_selection.set(self.2);
+            c.me.set(self.3);
+            c.list.set(self.4);
+            c.signature.set(self.5);
+            c.level.set(self.6);
         }
     }
     let mode = match track {
@@ -192,31 +194,31 @@ pub(crate) fn run<R>(
         Track::Signature(old) if old & MULTIPLE != 0 => Mode::Membership,
         Track::Signature(_) => Mode::Single,
     };
-    let restore = CURRENT.with(|c| {
-        Restore(
+    // Finding the state of the thread takes a call, so this does it once.
+    CURRENT.with(|c| {
+        let restore = Restore(
+            c,
             c.mode.replace(mode),
             c.read_selection.replace(false),
             c.me.replace(me),
             c.list.replace(list),
             c.signature.replace(0),
             c.level.replace(0),
-        )
-    });
-    let result = f();
-    let reads = CURRENT.with(|c| Reads {
-        signature: if matches!(mode, Mode::Membership) && matches!(c.mode.get(), Mode::Missing) {
-            0
-        } else {
-            match c.signature.get() {
+        );
+        let result = f();
+        let is_missing = matches!(mode, Mode::Membership) && matches!(c.mode.get(), Mode::Missing);
+        let reads = Reads {
+            signature: match c.signature.get() {
+                _ if is_missing => 0,
                 0 => MULTIPLE,
                 id => id,
-            }
-        },
-        selection: c.read_selection.get(),
-        level: c.level.get(),
-    });
-    drop(restore);
-    (result, reads)
+            },
+            selection: c.read_selection.get(),
+            level: c.level.get(),
+        };
+        drop(restore);
+        (result, reads)
+    })
 }
 /// Whether a binding or a part runs now.
 pub(crate) fn is_running() -> bool {
@@ -462,6 +464,9 @@ pub(crate) fn request_sweep(value: Rc<dyn Followed>) {
 }
 /// Drops followers that are gone, where a value asked for it.
 pub(crate) fn sweep(is_mine: impl Fn(u16) -> bool, live: impl Fn(Follower) -> bool) {
+    if SWEEPS.with_borrow(Vec::is_empty) {
+        return;
+    }
     let sweeps = SWEEPS.take();
     for value in &sweeps {
         value.follow().retain(|f| {
@@ -531,10 +536,10 @@ pub(crate) fn is_queued(window: u16) -> bool {
 pub(crate) fn has_reactions() -> bool {
     has_changes(REACTIONS)
 }
-/// Whether handlers of changes, or derived values that they can follow, wait for [`crate::react`].
-#[cfg(any(feature = "window", all(target_arch = "wasm32", feature = "web")))]
-pub(crate) fn has_unseen() -> bool {
-    has_changes(DERIVED) || has_reactions() || has_later()
+/// Whether derived values or handlers have to run.
+pub(crate) fn has_values_to_settle() -> bool {
+    let is_waiting = |queue: &Option<Vec<Follower>>| queue.as_ref().is_some_and(|q| !q.is_empty());
+    QUEUES.with_borrow(|q| q.iter().take(FIRST_WINDOW).any(is_waiting)) || has_later()
 }
 struct Retry {
     follower: Follower,
@@ -582,8 +587,10 @@ pub(crate) fn take_queue(window: u16, out: &mut Vec<Follower>) {
         }
     });
     EPOCH.set(EPOCH.get().wrapping_add(1).max(1));
-    out.sort_unstable();
-    out.dedup();
+    if out.len() > 1 {
+        out.sort_unstable();
+        out.dedup();
+    }
 }
 
 /// The function of a derived value.

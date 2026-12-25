@@ -20,7 +20,7 @@ pub(super) struct Unseen {
 }
 /// Whether a writer, a sender, a timer, or a handler of a change waits.
 fn is_waiting() -> bool {
-    is_written() || follow::has_unseen()
+    is_written() || follow::has_values_to_settle()
 }
 impl Unseen {
     /// Handles what no frame took in time. Returns when to call this again.

@@ -1,7 +1,7 @@
 //! What belongs to the whole application.
 use super::{AppError, Host};
 use crate::{Cx, app::Rendering, engine::Engine};
-use std::{borrow::Cow, fmt};
+use std::{borrow::Cow, fmt, path::PathBuf};
 
 /// The icon of all windows on X11, as rows of red, green, blue and alpha with 8 bits.
 ///
@@ -28,6 +28,11 @@ impl AppIcon {
     }
 }
 
+enum Font {
+    Data(Cow<'static, [u8]>),
+    File(PathBuf),
+}
+
 /// An application with windows, which holds what belongs to all of them.
 ///
 /// ```no_run
@@ -49,7 +54,7 @@ impl AppIcon {
 pub struct App {
     id: String,
     icon: Option<AppIcon>,
-    fonts: Vec<Cow<'static, [u8]>>,
+    fonts: Vec<Font>,
     family: Option<String>,
     has_system_fonts: Option<bool>,
     rendering: Rendering,
@@ -90,7 +95,13 @@ impl App {
     /// Adds a TrueType or OpenType font. The first call turns the search for installed fonts off,
     /// which saves time and memory. [`Self::system_fonts`] turns it on again.
     pub fn font(mut self, data: impl Into<Cow<'static, [u8]>>) -> Self {
-        self.fonts.push(data.into());
+        self.fonts.push(Font::Data(data.into()));
+        self
+    }
+    /// Adds a font from a file, like [`Self::font`]. The file is mapped, so it takes no memory of
+    /// its own, and it has to stay as it is while the application runs.
+    pub fn font_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.fonts.push(Font::File(path.into()));
         self
     }
     /// Selects the family of all text.
@@ -147,7 +158,11 @@ impl App {
             engine.load_system_fonts();
         }
         for (at, font) in std::mem::take(&mut self.fonts).into_iter().enumerate() {
-            (engine.load_font(font)).map_err(|_| AppError::InvalidFont(at))?;
+            let loaded = match font {
+                Font::Data(data) => engine.load_font(data),
+                Font::File(path) => engine.load_font_file(path),
+            };
+            loaded.map_err(|_| AppError::InvalidFont(at))?;
         }
         if let Some(family) = self.family.take() {
             engine.set_family(family);

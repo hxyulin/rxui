@@ -115,16 +115,30 @@ pub(super) fn glyph_row(
         }
         return;
     };
-    for (pixel, cover) in row.iter_mut().zip(cover) {
-        if *cover == 0 {
+    let one = |pixel: &mut u32, cover: u8| {
+        if cover != 0 {
+            *pixel = match *pixel == under {
+                true => table[usize::from(cover)],
+                false => light.mix(*pixel, &ink.light, glyph_share(ink, cover)),
+            };
+        }
+    };
+    let (blocks, rest) = row.as_chunks_mut::<4>();
+    let (covers, cover_rest) = cover.as_chunks::<4>();
+    for (block, cover) in blocks.iter_mut().zip(covers) {
+        if *cover == [0; 4] {
             continue;
         }
-        *pixel = if *pixel == under {
-            table[usize::from(*cover)]
+        if *block == [under; 4] {
+            // The table has the background itself for no cover.
+            *block = cover.map(|c| table[usize::from(c)]);
         } else {
-            light.mix(*pixel, &ink.light, glyph_share(ink, *cover))
-        };
+            block.iter_mut().zip(cover).for_each(|(p, c)| one(p, *c));
+        }
     }
+    rest.iter_mut()
+        .zip(cover_rest)
+        .for_each(|(p, c)| one(p, *c));
 }
 
 /// Factors of [`convert`], for numbers of a picture in 16 steps. The product with a number that

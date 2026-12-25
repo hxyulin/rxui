@@ -33,6 +33,7 @@ mod page;
 mod popups;
 mod random;
 mod reactions;
+mod reuse;
 mod setup;
 mod spaces;
 mod traps;

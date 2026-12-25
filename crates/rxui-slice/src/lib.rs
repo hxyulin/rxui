@@ -50,6 +50,7 @@ pub mod metal;
 mod movable;
 mod native;
 mod paint;
+mod places;
 mod popup;
 mod react;
 mod record;

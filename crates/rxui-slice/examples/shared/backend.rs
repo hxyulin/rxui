@@ -18,7 +18,7 @@ pub fn has(name: &str) -> bool {
 pub fn app(id: &str) -> Result<App, String> {
     let (font, family) = super::usage::font();
     Ok(App::new(id)
-        .font(font)
+        .font_file(font)
         .font_family(family)
         .rendering(rendering()?))
 }

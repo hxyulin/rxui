@@ -74,19 +74,33 @@ impl Engine {
             cuts: Default::default(),
         }
     }
-    /// Adds the faces of a font file. All text has to be measured again.
+    /// Adds the faces of a font: the content of a file, or bytes in the program from
+    /// `include_bytes!`, which stay there. All text has to be measured again.
     ///
     /// # Errors
     ///
     /// Fails if no face can be used. The engine stays as it was.
     pub fn load_font(
         &mut self,
-        data: impl Into<Cow<'static, [u8]>>,
+        data: impl AsRef<[u8]> + Send + Sync + 'static,
     ) -> Result<(), InvalidFontError> {
+        self.load_source(cosmic::fontdb::Source::Binary(std::sync::Arc::new(data)))
+    }
+    /// Adds the faces of a font file, which has to stay as it is. The file is mapped, so it takes
+    /// no memory of its own. All text has to be measured again.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file cannot be read or no face can be used. The engine stays as it was.
+    pub fn load_font_file(
+        &mut self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<(), InvalidFontError> {
+        self.load_source(cosmic::fontdb::Source::File(path.into()))
+    }
+    fn load_source(&mut self, source: cosmic::fontdb::Source) -> Result<(), InvalidFontError> {
         let mut db = self.fonts.db().clone();
-        let data = std::sync::Arc::new(data.into());
-        let faces = db.load_font_source(cosmic::fontdb::Source::Binary(data));
-        if faces.is_empty() {
+        if db.load_font_source(source).is_empty() {
             return Err(InvalidFontError);
         }
         self.set_fonts(db);

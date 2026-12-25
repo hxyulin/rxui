@@ -124,15 +124,16 @@ impl Painter {
         for (at, hit) in hits.iter().enumerate() {
             match hit {
                 Hit::Instance(i, area) => {
-                    // Most of a shadow is below its box.
-                    let hidden = match hits.get(at + 1) {
-                        Some(Hit::Instance(next, own)) if is_shadow(scene, *i) => {
-                            hidden_by(scene, light, *next).and(*own).and(*area)
+                    if let Some(Hit::Instance(next, own)) = hits.get(at + 1)
+                        && is_shadow(scene, *i)
+                    {
+                        // Most of a shadow is below its box.
+                        let hidden = hidden_by(scene, light, *next).and(*own).and(*area);
+                        for area in area.without(hidden) {
+                            self.instance(scene, stock, *i, area, canvas);
                         }
-                        _ => Area::NONE,
-                    };
-                    for area in area.without(hidden) {
-                        self.instance(scene, stock, *i, area, canvas);
+                    } else {
+                        self.instance(scene, stock, *i, *area, canvas);
                     }
                 }
                 Hit::Video(id, place) => {
@@ -479,10 +480,12 @@ impl Painter {
             return;
         }
         let table = self.table(light, ink, area, canvas);
-        for row in top..bottom {
-            let start = ((row + y) * side + left + x) as usize;
-            let cover = &glyphs.mask[start..start + (right - left) as usize];
-            kernel::glyph_row(light, canvas.row(row, left, right), cover, &ink, table);
+        let width = (right - left) as usize;
+        let covers = glyphs.mask[((top + y) * side + left + x) as usize..].chunks(glyphs.size);
+        let stride = canvas.stride;
+        let rows = canvas.column(left, top).chunks_mut(stride);
+        for (row, cover) in rows.zip(covers).take((bottom - top) as usize) {
+            kernel::glyph_row(light, &mut row[..width], &cover[..width], &ink, table);
         }
     }
     /// The table for a glyph whose background has one color, if that is so.
