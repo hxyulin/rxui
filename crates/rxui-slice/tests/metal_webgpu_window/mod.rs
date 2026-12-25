@@ -40,7 +40,7 @@ impl View for Panel {
                     ui.label(&self.title).font_size(18.).color(text);
                     ui.button("Press").padding(4.).radius(4.).background(accent);
                 });
-            ui.when(&self.open, move |this, ui| {
+            ui.when(|this| this.open.get(), move |this, ui| {
                 ui.row().opacity(&this.fade).background(accent).show(|ui| {
                     ui.label("Open ").color(text);
                     ui.label(&this.title).color(text);

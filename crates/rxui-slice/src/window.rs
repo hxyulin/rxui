@@ -3,16 +3,19 @@ use crate::{
     each::{Each, Part, PartBind, Pulled, Record},
     edit::{Clipboard, Input, OwnClipboard, Press},
     entity::{Entity, defer, run_deferred},
-    follow::{self, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
+    follow::{self, CONDITION, Follower, Reads, SCOPE, SELECTION, Track, new_birth},
     input::{Named, Pointer},
     list::{RowId, Step},
     record::{Bound, Content, Fill, NO_PARENT, Node, Recorder, Setting, Site},
     refs::{ElementRef, has_requests, in_window, resolve_waiting, take_requests},
     scene::{Draw, Frame},
     selection::take_found,
+    send::FRAME_BUDGET,
     text::TextEngine,
-    tree::{Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower},
-    value::{Value, is_written, settle_values},
+    tree::{
+        Condition, Kind, LAYER, NONE, ROOT, Scope, Tree, ViewBind, What, scope_follower,
+    },
+    value::{Value, is_written, receive, settle_values},
     view::{View, build},
     words::{Out, Words},
 };
@@ -190,11 +193,11 @@ impl Window {
             || self.tree.layout_queue.iter().any(|q| !q.is_empty())
     }
 
-    /// Runs what follows a change, lays out and writes the scene. The backend needs the new
+    /// Handles messages, runs what follows a change, lays out and writes the scene. The backend needs the new
     /// images of `text` before it draws; see [`Backend`](crate::scene::Backend).
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameCounts {
         run_deferred();
-        settle_values();
+        receive(FRAME_BUDGET);
         self.counts.values = follow::take_values_set();
         self.flush();
         self.run_hooks();
@@ -273,7 +276,7 @@ impl Window {
         // A part can remove others, so parents run first. Bindings run last.
         let mut parts: Vec<_> = queue
             .iter()
-            .filter(|f| f.binding >= SELECTION && is_live(&self.tree, **f))
+            .filter(|f| f.binding >= CONDITION && is_live(&self.tree, **f))
             .map(|f| (self.tree.depth_of(f.element), *f))
             .collect();
         parts.sort_unstable();
@@ -283,12 +286,17 @@ impl Window {
             }
             match f.binding {
                 SCOPE if self.tree.each(f.element).is_some() => self.sync_list(f.element, false),
-                SCOPE => self.run_scope(f.element),
+                SCOPE => {
+                    #[cfg(debug_assertions)]
+                    self.checks.expect_change();
+                    self.run_scope(f.element);
+                }
+                CONDITION => self.run_condition(f.element),
                 _ => self.sync_selection(f.element),
             }
         }
         for f in &queue {
-            if f.binding < SELECTION && is_live(&self.tree, *f) {
+            if f.binding < CONDITION && is_live(&self.tree, *f) {
                 match self.tree.record(f.element) {
                     Some(record) => {
                         let list = self.tree.links[f.element as usize].parent;
@@ -389,7 +397,7 @@ impl Window {
                 parent => parent as usize + 1,
             };
             let (parent, next) = places[at];
-            let content = node.content.take();
+            let (content, node_site) = (node.content.take(), node.site);
             let old = self.find(next, &node, content.as_ref());
             let e = match old {
                 Some(e) => {
@@ -416,7 +424,7 @@ impl Window {
             };
             places.push((e, inside));
             if let Some(content) = content {
-                scopes.push((e, content));
+                scopes.push((e, content, node_site));
             }
         }
         for (parent, mut rest) in places {
@@ -429,8 +437,8 @@ impl Window {
                 rest = next;
             }
         }
-        for (e, content) in scopes {
-            self.set_content(e, content);
+        for (e, content, site) in scopes {
+            self.set_content(e, content, site);
         }
     }
     /// Finds the old element for a node among the siblings from `next`.
@@ -439,11 +447,12 @@ impl Window {
         while e != NONE {
             let extra = self.tree.extra(e);
             let scope = extra.and_then(|x| x.scope.as_ref());
+            let has_condition = scope.is_some_and(|s| s.condition.is_some());
             let same_content = matches!(
                 (scope.map(|s| &s.what), content),
                 (None, None)
                     | (Some(What::Build(_)), Some(Content::Build(_)))
-                    | (Some(What::Part(_)), Some(Content::Part(_)))
+                    | (Some(What::Part(_)), Some(Content::Part(_) | Content::When(..)))
                     | (Some(What::Sized(_)), Some(Content::Sized(_)))
                     | (Some(What::Popup(_)), Some(Content::Popup(_)))
                     | (Some(What::Each(_)), Some(Content::Each(..)))
@@ -451,6 +460,7 @@ impl Window {
             if self.tree.heads[e as usize].kind == node.kind
                 && extra.and_then(|x| x.key) == node.key
                 && same_content
+                && has_condition == matches!(content, Some(Content::When(..)))
             {
                 return Some(e);
             }
@@ -548,13 +558,22 @@ impl Window {
     }
 
     /// Gives an element its content, or replaces the functions of the content that it has.
-    fn set_content(&mut self, e: u32, content: Content) {
-        let site = Site::here();
+    fn set_content(&mut self, e: u32, content: Content, site: Site) {
         let extra = self.tree.need_extra(e);
         let old = extra.scope.take();
         let known = old.is_some();
+        let mut condition = None;
         let what = match content {
             Content::Build(fill) => What::Build(fill),
+            Content::When(run, fill) => {
+                condition = Some(Box::new(Condition {
+                    run,
+                    birth: 0,
+                    signature: 0,
+                    is_met: false,
+                }));
+                What::Part(fill)
+            }
             Content::Part(fill) => What::Part(fill),
             Content::Sized(fill) => What::Sized(fill),
             Content::Popup(spec) => What::Popup(spec),
@@ -569,16 +588,59 @@ impl Window {
         let is_sized = matches!(what, What::Sized(_));
         let mut scope =
             old.unwrap_or_else(|| Box::new(Scope::new(What::Part(Rc::new(|_| ())), site)));
-        scope.what = what;
+        (scope.what, scope.condition) = (what, condition);
         let laid_out = !self.tree.geometry[e as usize].limit[0].is_nan();
         self.tree.need_extra(e).scope = Some(scope);
         // A view that is shown already does not change because a part around it ran.
         if !keep && (!is_sized || laid_out) {
+            self.read_condition(e);
             self.run_scope(e);
         }
     }
+    /// Runs a part after its condition changed. It stays as it is if the condition does.
+    fn run_condition(&mut self, e: u32) {
+        if self.read_condition(e) {
+            self.run_scope(e);
+        }
+    }
+    /// Computes the condition of a part, if it has one. Returns whether it differs.
+    fn read_condition(&mut self, e: u32) -> bool {
+        let Some(scope) = self.tree.extra(e).and_then(|x| x.scope.as_ref()) else {
+            return false;
+        };
+        let Some(condition) = &scope.condition else {
+            return false;
+        };
+        let (run, site, known) = (condition.run.clone(), scope.site, condition.signature);
+        let me = self.bind_follower(e, CONDITION, condition.birth);
+        let result = self.run_bind(site, |_| {
+            if known != 0 {
+                let (is_met, reads) = follow::run(me, Follower::NOBODY, Track::Signature, &*run);
+                if reads.signature == known {
+                    return (is_met, known, me.birth);
+                }
+            }
+            // It read other values. Its old followers die with the old birth number.
+            let me = Follower {
+                birth: new_birth(),
+                ..me
+            };
+            let (is_met, reads) = follow::run(me, Follower::NOBODY, Track::Fresh, &*run);
+            (is_met, reads.signature, me.birth)
+        });
+        let scope = self.tree.extra_mut(e).and_then(|x| x.scope.as_mut());
+        let (Some((is_met, signature, birth)), Some(condition)) =
+            (result, scope.and_then(|s| s.condition.as_mut()))
+        else {
+            return false;
+        };
+        (condition.signature, condition.birth) = (signature, birth);
+        std::mem::replace(&mut condition.is_met, is_met) != is_met
+    }
     /// Runs content and changes the elements. After a panic, the old elements stay.
     pub(crate) fn run_scope(&mut self, e: u32) {
+        #[cfg(debug_assertions)]
+        let expects_change = self.checks.take_expected();
         let window = self.id;
         let scope = self.tree.extra(e).and_then(|x| x.scope.as_ref());
         if scope.is_some_and(|s| matches!(s.what, What::Popup(_))) {
@@ -598,8 +660,10 @@ impl Window {
             What::Build(_) => Track::Off,
             _ => Track::Fresh,
         };
+        let is_shown = scope.condition.as_ref().is_none_or(|c| c.is_met);
         let result = catch_unwind(AssertUnwindSafe(|| {
             follow::run(me, Follower::NOBODY, track, || match &scope.what {
+                What::Part(_) if !is_shown => {}
                 What::Build(fill) | What::Part(fill) => fill(&mut rec),
                 What::Sized(fill) => fill(&mut rec, size),
                 What::Each(_) | What::Popup(_) => unreachable!("they have functions of their own"),
@@ -615,6 +679,10 @@ impl Window {
         scope.variant = rec.variant;
         let old_hooks = std::mem::replace(&mut scope.hooks, rec.hooks.clone());
         self.tree.need_extra(e).scope = Some(scope);
+        #[cfg(debug_assertions)]
+        if expects_change && !other {
+            self.check_part(e, &rec.nodes);
+        }
         if other {
             self.tree.remove_children(e);
             self.tree.mark_layout(e);
@@ -663,6 +731,7 @@ impl Window {
             order: Vec::new(),
             by_slot: Vec::new(),
             signatures: Vec::new(),
+            rebound: Default::default(),
             selections: Vec::new(),
             me,
             range: is_list.then_some(0..0),
@@ -726,6 +795,7 @@ impl Window {
         new.order = std::mem::take(&mut old.order);
         new.by_slot = std::mem::take(&mut old.by_slot);
         new.signatures = std::mem::take(&mut old.signatures);
+        new.rebound = std::mem::take(&mut old.rebound);
         new.range = old.range.take();
         // They know the list already, so its rows do not find them again.
         new.selections = std::mem::take(&mut old.selections);
@@ -969,6 +1039,9 @@ impl Window {
         for part in base..base + each.parts.len() as u32 {
             self.tree.clear(part);
         }
+        if !each.rebound.is_empty() {
+            each.rebound.retain(|(r, _), _| *r != record);
+        }
         each.by_slot[id.slot as usize] = u32::MAX;
         each.free.push(record);
         each.rows.release(record);
@@ -987,7 +1060,11 @@ impl Window {
         let at = record as usize * each.binds.len() + n as usize;
         let known = each.signatures[at];
         let base = each.records[record as usize].base;
-        let me = self.bind_follower(base, n, self.tree.heads[base as usize].birth);
+        let mut birth = self.tree.heads[base as usize].birth;
+        if !each.rebound.is_empty() {
+            birth = *each.rebound.get(&(record, n)).unwrap_or(&birth);
+        }
+        let me = self.bind_follower(base, n, birth);
         let selection = Follower {
             element: list,
             binding: SELECTION,
@@ -995,28 +1072,35 @@ impl Window {
         };
         let bind = &mut each.binds[n as usize];
         let rows = &*each.rows;
-        let result = self.run_bind(bind.site, |out| -> (Setting, Reads) {
-            let first = match known {
-                _ if is_new => Track::Fresh,
-                // It panicked in its first run.
-                0 => Track::Again,
-                _ => Track::Signature,
+        let result = self.run_bind(bind.site, |out| -> ((Setting, Reads), u32) {
+            let first = match is_new {
+                true => Track::Fresh,
+                false => Track::Signature,
             };
-            let (setting, reads) = follow::run(me, selection, first, || rows.run(n, record, out));
-            if known == 0 || reads.signature == known {
-                return (setting, reads);
+            let first = follow::run(me, selection, first, || rows.run(n, record, out));
+            if is_new || first.1.signature == known {
+                return (first, birth);
             }
+            // It read other values. Its old followers die with the old birth number.
             out.clear();
-            follow::run(me, selection, Track::Again, || rows.run(n, record, out))
+            let me = Follower {
+                birth: new_birth(),
+                ..me
+            };
+            let again = follow::run(me, selection, Track::Fresh, || rows.run(n, record, out));
+            (again, me.birth)
         });
         // Also after a panic, because the selection has noted the list already.
-        if result.as_ref().is_none_or(|(_, reads)| reads.selection) {
+        if result.as_ref().is_none_or(|((_, reads), _)| reads.selection) {
             for selection in take_found() {
                 let selected = selection.now();
                 each.selections.push((selection, selected));
             }
         }
-        if let Some((setting, reads)) = result {
+        if let Some(((setting, reads), new_birth)) = result {
+            if new_birth != birth {
+                each.rebound.insert((record, n), new_birth);
+            }
             each.signatures[at] = reads.signature;
             bind.reads_selection |= reads.selection;
             let e = base + bind.part;
@@ -1061,16 +1145,26 @@ impl Window {
 }
 /// Whether the binding or part of a follower still exists.
 fn is_live(tree: &Tree, f: Follower) -> bool {
-    let extra = |e| tree.extra(e);
-    if f.binding >= SELECTION {
-        return (f.element as usize) < tree.heads.len()
-            && extra(f.element)
-                .and_then(|x| x.scope.as_ref())
-                .is_some_and(|s| s.birth == f.birth);
+    let Some(head) = tree.heads.get(f.element as usize) else {
+        return false;
+    };
+    if f.binding < CONDITION
+        && let Some(record) = tree.record(f.element)
+    {
+        let list = tree.links[f.element as usize].parent;
+        let rebound = tree.each(list).map(|each| &each.rebound);
+        let rebound = rebound.filter(|r| !r.is_empty());
+        let birth = rebound.and_then(|r| r.get(&(record, f.binding)));
+        return f.birth == *birth.unwrap_or(&head.birth);
     }
-    tree.is_live(f.element, f.birth)
-        || (f.element as usize) < tree.heads.len()
-            && extra(f.element)
-                .and_then(|x| x.binds.get(f.binding as usize))
-                .is_some_and(|b| b.birth == f.birth)
+    let Some(extra) = tree.extra(f.element) else {
+        return false;
+    };
+    let scope = || extra.scope.as_ref();
+    let birth = match f.binding {
+        CONDITION => scope().and_then(|s| s.condition.as_ref()).map(|c| c.birth),
+        SCOPE | SELECTION => scope().map(|s| s.birth),
+        n => extra.binds.get(n as usize).map(|b| b.birth),
+    };
+    birth == Some(f.birth)
 }

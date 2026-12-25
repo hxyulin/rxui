@@ -125,7 +125,7 @@ impl View for Layers {
                 .align_self(Align::End, Align::End)
                 .show(|ui| {
                     ui.button("scaled")
-                        .width(self.scale.map(|s| 50. * s))
+                        .width(self.scale.derive(|s| 50. * s))
                         .on_click(move |this, _| scaled(this));
                 });
         });

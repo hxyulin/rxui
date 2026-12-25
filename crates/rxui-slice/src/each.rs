@@ -10,6 +10,7 @@ use crate::{
     view::Ui,
     words::{Out, Words},
 };
+use rustc_hash::FxHashMap;
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -52,6 +53,7 @@ pub(crate) enum RowBind<V, T> {
     Number(RowGet<V, T, f32>, fn(f32) -> Setting),
     Paint(RowGet<V, T, Paint>, fn(Paint) -> Setting),
     Bool(RowGet<V, T, bool>, fn(bool) -> Setting),
+    Pair(RowGet<V, T, [f32; 2]>, fn([f32; 2]) -> Setting),
     Shared(Run),
 }
 pub(crate) type RowCall<V, T> = Box<dyn Fn(&mut V, &Row<T>, &EventState, &mut Cx<'_, V>)>;
@@ -165,6 +167,7 @@ impl<V: 'static, T: 'static> RowSet for TypedRows<V, T> {
             RowBind::Number(f, make) => make(f(view, row)),
             RowBind::Paint(f, make) => make(f(view, row)),
             RowBind::Bool(f, make) => make(f(view, row)),
+            RowBind::Pair(f, make) => make(f(view, row)),
             RowBind::Shared(_) => unreachable!("handled above"),
         })
     }
@@ -231,6 +234,9 @@ pub(crate) struct Each {
     pub by_slot: Vec<u32>,
     /// What each binding of each record read last.
     pub signatures: Vec<u32>,
+    /// Birth numbers of bindings that read other values than in their first run, by record and
+    /// number. The others have that of their row, so that rows without them need no memory.
+    pub rebound: FxHashMap<(u32, u16), u32>,
     /// The selections that rows read, each with the row that was selected last.
     pub selections: Vec<(Selection, Option<RowId>)>,
     /// Queued by the values that the list reads.

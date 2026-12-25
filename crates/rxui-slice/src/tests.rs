@@ -20,6 +20,7 @@ mod layout;
 mod lists;
 mod popups;
 mod random;
+mod reactions;
 mod updates;
 
 /// Each character is half as wide as the font size. Lines break between any two characters.

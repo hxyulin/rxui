@@ -221,7 +221,7 @@ fn a_popup_goes_with_its_place() {
     struct Outer(Value<bool>, Value<bool>, ListValue<u32>);
     impl View for Outer {
         fn build(&self, ui: &mut Ui<'_, Self>) {
-            ui.when(&self.0, |this, ui| {
+            ui.when(|this| this.0.get(), |this, ui| {
                 ui.stack()
                     .align_self(Align::Start, Align::Start)
                     .show(|ui| {
@@ -281,7 +281,7 @@ fn a_popup_is_next_to_the_element_before_it() {
                 ui.block().width(50.).height(10.);
                 popup(ui, 1);
                 popup(ui, 2);
-                ui.when(&self.0[0], |_, ui| {
+                ui.when(|this| this.0[0].get(), |_, ui| {
                     ui.block().width(40.).height(20.);
                 });
                 popup(ui, 3);

@@ -15,7 +15,7 @@ use crate::{
     scene::{Paint, VideoId},
     style::{Align, Justify, Length},
     tree::Kind,
-    value::{Value, derive},
+    value::Value,
     words::{Out, Words},
 };
 use std::{any::TypeId, fmt, hash::Hash, marker::PhantomData, rc::Rc};
@@ -229,14 +229,29 @@ impl<'a, V: 'static> Ui<'a, V> {
         &mut self,
         f: impl Fn(&V, &mut Out) -> fmt::Result + 'static,
     ) -> Element<'_, Self, kinds::Label> {
+        let run = self.writes(f);
+        add_text(self, Kind::Label, TextSource::Bound(run));
+        self.element()
+    }
+    fn writes(&self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Run {
         let entity = self.entity.clone();
-        let run: Run = Rc::new(move |out| {
+        Rc::new(move |out| {
             entity
                 .peek(|view| f(view, out))
                 .expect("formatting a text works");
             Setting::Text
-        });
-        add_text(self, Kind::Label, TextSource::Bound(run));
+        })
+    }
+    /// An input whose text `f` writes, like [`Self::text`]. Only [`Element::on_change`] can change
+    /// it.
+    #[track_caller]
+    pub fn text_input_with(
+        &mut self,
+        f: impl Fn(&V, &mut Out) -> fmt::Result + 'static,
+    ) -> Element<'_, Self, kinds::Input> {
+        let run = self.writes(f);
+        add_text(self, Kind::Input, TextSource::Bound(run));
+        self.rec.last().input = Some(Box::default());
         self.element()
     }
     #[track_caller]
@@ -274,27 +289,22 @@ impl<'a, V: 'static> Ui<'a, V> {
             entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
         })))
     }
-    /// Shows content while a value is true. The content runs again only if this changes, or
-    /// like a part for what it reads itself.
+    /// Shows content while `condition` is true. The content runs again only if the result
+    /// changes, or like a part for what it reads itself.
+    ///
+    /// The condition follows the values that it reads. A plain field needs [`Self::part`].
     #[track_caller]
     pub fn when(
         &mut self,
-        condition: impl Property<bool>,
+        condition: impl Fn(&V) -> bool + 'static,
         f: impl Fn(&V, &mut Ui<'_, V>) + 'static,
     ) -> Element<'_, Self, kinds::Group> {
-        let entity = self.entity.clone();
-        let condition: Rc<dyn Fn() -> bool> = match condition.prop() {
-            Prop::Fixed(on) => Rc::new(move || on),
-            Prop::Bound(f) => {
-                let condition = derive(move || f());
-                Rc::new(move || condition.get())
-            }
-        };
-        self.group(Content::Part(Rc::new(move |rec| {
-            if condition() {
-                entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
-            }
-        })))
+        let (entity, view) = (self.entity.clone(), self.entity.clone());
+        let condition = Rc::new(move || view.peek(&condition));
+        let fill = Rc::new(move |rec: &mut Recorder| {
+            entity.read(|view| f(view, &mut Ui::new(rec, &entity)));
+        });
+        self.group(Content::When(condition, fill))
     }
     /// Shows content next to the element before this, above everything else, while `open` is true.
     /// Without an element before it, the one around it counts. A press outside or Escape sets
@@ -851,45 +861,67 @@ listeners! {
     /// The keyboard focus came to the element or into it, or left it.
     on_focus bool, Focus false inside;
 }
-/// Bindings of a row.
-impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
-    /// Whether the element gets no input, for each row. See [`Self::disabled`].
+macro_rules! bindings {
+    ($($(#[$doc:meta])+ $name:ident $t:ty, $row:ident $setting:ident $($mark:ident)?;)*) => {
+        /// Properties that a function of the view computes. It runs again when a value that it
+        /// reads changes.
+        impl<V: 'static, K> Element<'_, Ui<'_, V>, K> {
+            $($(#[$doc])+
+            #[track_caller]
+            pub fn $name(self, f: impl Fn(&V) -> $t + 'static) -> Self {
+                $(self.ui.rec.last().style.look.$mark = 1;)?
+                let entity = self.ui.entity.clone();
+                let run: Run = Rc::new(move |_| Setting::$setting(entity.peek(&f)));
+                self.ui.bind(run, SiteOf(Site::here()));
+                self
+            })*
+        }
+        /// Properties that a function computes for each row.
+        impl<V: 'static, T: 'static, K> Element<'_, RowUi<'_, V, T>, K> {
+            $($(#[$doc])+
+            #[track_caller]
+            pub fn $name(self, f: impl Fn(&V, &Row<T>) -> $t + 'static) -> Self {
+                $(self.ui.rec.last().style.look.$mark = 1;)?
+                self.ui.bind_row(RowBind::$row(Box::new(f), Setting::$setting), Site::here());
+                self
+            })*
+        }
+    };
+}
+bindings! {
+    /// See [`Self::width`].
+    bind_width f32, Number Width;
+    /// See [`Self::height`].
+    bind_height f32, Number Height;
+    /// See [`Self::color`].
+    bind_color Paint, Paint Color;
+    /// See [`Self::offset`].
+    bind_offset [f32; 2], Pair Offset;
+    /// See [`Self::background`].
+    bind_background Paint, Paint Background changes;
+    /// See [`Self::border_color`].
+    bind_border_color Paint, Paint BorderColor changes;
+    /// See [`Self::opacity`].
+    bind_opacity f32, Number Opacity grouped;
+    /// See [`Self::translate`].
+    bind_translate [f32; 2], Pair Translate grouped;
+    /// See [`Self::disabled`].
+    bind_disabled bool, Bool Disabled grouped;
+}
+impl<V: 'static> Element<'_, Ui<'_, V>, kinds::Button> {
+    /// The text, as a function of the view writes it. It replaces that of [`Ui::button`].
     #[track_caller]
-    pub fn bind_disabled(mut self, f: impl Fn(&V, &Row<T>) -> bool + 'static) -> Self {
-        self.node().style.look.grouped = 1;
-        self.ui
-            .bind_row(RowBind::Bool(Box::new(f), Setting::Disabled), Site::here());
+    pub fn bind_text(self, f: impl Fn(&V, &mut Out) -> fmt::Result + 'static) -> Self {
+        let run = self.ui.writes(f);
+        self.ui.bind(run, SiteOf(Site::here()));
         self
     }
-    /// The width for each row.
+}
+impl<V: 'static, T: 'static> Element<'_, RowUi<'_, V, T>, kinds::Button> {
+    /// The text for each row. It replaces that of [`RowUi::button`].
     #[track_caller]
-    pub fn bind_width(self, f: impl Fn(&V, &Row<T>) -> f32 + 'static) -> Self {
-        self.ui
-            .bind_row(RowBind::Number(Box::new(f), Setting::Width), Site::here());
-        self
-    }
-    /// The height for each row.
-    #[track_caller]
-    pub fn bind_height(self, f: impl Fn(&V, &Row<T>) -> f32 + 'static) -> Self {
-        self.ui
-            .bind_row(RowBind::Number(Box::new(f), Setting::Height), Site::here());
-        self
-    }
-    /// The fill color for each row.
-    #[track_caller]
-    pub fn bind_background(mut self, f: impl Fn(&V, &Row<T>) -> Paint + 'static) -> Self {
-        self.node().style.look.changes = 1;
-        self.ui.bind_row(
-            RowBind::Paint(Box::new(f), Setting::Background),
-            Site::here(),
-        );
-        self
-    }
-    /// The color of the text for each row.
-    #[track_caller]
-    pub fn bind_color(self, f: impl Fn(&V, &Row<T>) -> Paint + 'static) -> Self {
-        self.ui
-            .bind_row(RowBind::Paint(Box::new(f), Setting::Color), Site::here());
+    pub fn bind_text(self, f: impl Fn(&V, &Row<T>, &mut Out) -> fmt::Result + 'static) -> Self {
+        self.ui.bind_row(RowBind::Text(Box::new(f)), Site::here());
         self
     }
 }

@@ -192,7 +192,7 @@ struct Panel {
 }
 impl View for Panel {
     fn build(&self, ui: &mut Ui<'_, Self>) {
-        ui.when(&self.show, |this, ui| {
+        ui.when(|this| this.show.get(), |this, ui| {
             ui.scroll().fill_width().fill_height().show(|ui| {
                 ui.each(&this.signals, |ui| {
                     ui.row().gap(8.).show(|ui| {

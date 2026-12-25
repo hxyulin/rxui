@@ -8,6 +8,7 @@
 //! drawn while the screen is off or locked. `--backend cpu` draws without the GPU. `--every`
 //! changes the value with each frame. `--samples FILE` writes the results to a file.
 use rxui_slice::{Entity, Ui, Value, View, scene::Paint};
+use std::fmt::Write;
 
 #[path = "shared/backend.rs"]
 mod backend;
@@ -26,10 +27,7 @@ impl View for Counter {
     fn build(&self, ui: &mut Ui<'_, Self>) {
         ui.column().padding(20.).gap(12.).show(|ui| {
             ui.label("Both windows show the same state.");
-            ui.label(
-                self.seconds
-                    .map(|s| format!("Seconds from another thread: {s}")),
-            );
+            ui.text(|this, out| write!(out, "Seconds from another thread: {}", this.seconds.get()));
             ui.row().gap(12.).show(|ui| {
                 ui.button("Increase")
                     .padding(8.)
