@@ -590,7 +590,12 @@ impl InputText for Derived<String> {
         (&self).source()
     }
 }
-fn show(value: &impl fmt::Display, out: &mut Out) -> Setting {
+fn show<T: fmt::Display + 'static>(value: &T, out: &mut Out) -> Setting {
+    // The most common type needs no formatting. The compiler knows which branch it is.
+    if let Some(text) = (value as &dyn Any).downcast_ref::<String>() {
+        out.push(text).expect("a text can always grow");
+        return Setting::Text;
+    }
     // Only a `Display` that reports an error of its own gets here.
     write!(out, "{value}").expect("formatting a value works");
     Setting::Text
