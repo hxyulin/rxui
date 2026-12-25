@@ -19,7 +19,7 @@ pub mod engine;
 mod entity;
 mod focus;
 mod follow;
-#[cfg(all(target_os = "macos", feature = "window"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
 pub mod host;
 mod input;
 mod layout;

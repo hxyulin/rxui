@@ -200,7 +200,7 @@ impl State {
             shown.layer.set_background(shown.canvas.background());
         }
         let is_metal = self.shell.renderer.graphics() == Graphics::Metal;
-        let is_new = counts.is_some() && (is_metal || !shown.canvas.is_unchanged());
+        let is_new = counts.is_some() && (is_metal || !shown.canvas.damage().is_empty());
         let video = shown.video.as_mut().and_then(Follower::take);
         if !is_new && video.is_none() {
             shown.pace.drew_nothing();

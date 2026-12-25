@@ -2697,10 +2697,12 @@ dependencies = [
 name = "rxui-slice"
 version = "0.2.0"
 dependencies = [
+ "arboard",
  "block2 0.6.2",
  "bytemuck",
  "cosmic-text",
  "log",
+ "memmap2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -2713,11 +2715,16 @@ dependencies = [
  "png",
  "pollster",
  "rustc-hash 2.1.5",
+ "rustix 1.1.7",
  "rxui-draw",
+ "softbuffer",
  "swash",
  "taffy",
  "unicode-linebreak",
  "unicode-segmentation",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wgpu",
  "winit",
 ]

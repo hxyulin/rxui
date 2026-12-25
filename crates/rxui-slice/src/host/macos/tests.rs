@@ -236,7 +236,7 @@ impl Cpu {
         let (renderer, canvas) = (&mut self.renderer, &mut self.canvas);
         let drawn: Option<FrameCounts> =
             (self.surfaces).draw(at, |target| renderer.draw(canvas, size, SCALE, target))?;
-        Ok((drawn.is_some() && !self.canvas.is_unchanged()).then(|| self.surfaces.share(at)))
+        Ok((drawn.is_some() && !self.canvas.damage().is_empty()).then(|| self.surfaces.share(at)))
     }
     fn show(&mut self) {
         let content = self.draw(SIZE).unwrap();

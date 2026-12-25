@@ -50,6 +50,7 @@ impl Surfaces {
         });
         Ok(Some(self.held.len() - 1))
     }
+    #[cfg(target_os = "macos")]
     pub fn size(&self, at: usize) -> [u32; 2] {
         self.held[at].surface.size()
     }
@@ -99,6 +100,7 @@ impl Surfaces {
         self.held[at].surface.clone()
     }
     /// Frees what no layer shows.
+    #[cfg(target_os = "macos")]
     pub fn free_unused(&mut self) {
         (self.held).retain(|held| Arc::strong_count(&held.surface) > 1);
     }

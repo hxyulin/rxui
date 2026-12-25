@@ -1,13 +1,13 @@
 //! Pictures of videos: two planes that become colors in each frame.
 use super::{
-    Format,
+    CpuError, Format, LIMIT,
     area::Area,
     kernel,
     light::{Light, share},
     paint::Canvas,
     shape::Place,
 };
-use crate::scene::Nv12;
+use crate::{scene::Nv12, valid::picture_is_valid};
 
 /// The last picture of a video.
 #[derive(Debug, Default)]
@@ -25,6 +25,15 @@ impl Picture {
         for (plane, new) in [(&mut self.luma, new.luma), (&mut self.chroma, new.chroma)] {
             plane.clear();
             plane.extend_from_slice(new);
+        }
+    }
+}
+impl Picture {
+    pub fn planes(&self) -> Nv12<'_> {
+        Nv12 {
+            size: self.size,
+            luma: &self.luma,
+            chroma: &self.chroma,
         }
     }
 }
@@ -83,7 +92,7 @@ pub(super) struct VideoRows {
 impl VideoRows {
     pub fn paint(
         &mut self,
-        picture: &Picture,
+        picture: &Nv12<'_>,
         place: &VideoPlace,
         light: &Light,
         area: Area,
@@ -135,14 +144,14 @@ impl VideoRows {
                     *to = i16::from(*from) * STEPS as i16;
                 }
             } else {
-                mean_of_rows(&mut self.mean, &picture.luma, width, at);
+                mean_of_rows(&mut self.mean, picture.luma, width, at);
                 for (to, pick) in luma.iter_mut().zip(&self.picks[0]) {
                     *to = pick.of(&self.mean, 1, 0);
                 }
             }
             mean_of_rows(
                 &mut self.mean,
-                &picture.chroma,
+                picture.chroma,
                 width,
                 pick(y, 1, size[1] / 2),
             );
@@ -176,6 +185,59 @@ impl VideoRows {
         }
     }
 }
+/// Turns pictures into pixels of the same size, for a window system that takes no planes.
+#[derive(Debug)]
+pub struct Converter {
+    rows: VideoRows,
+    light: Light,
+}
+impl Default for Converter {
+    fn default() -> Self {
+        Self {
+            rows: VideoRows::default(),
+            light: Light::new(),
+        }
+    }
+}
+impl Converter {
+    /// Writes a picture as blue, green, red and alpha, with `stride` bytes from one row to the
+    /// next.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the picture is not valid or if `pixels` has another size.
+    pub fn convert(
+        &mut self,
+        picture: &Nv12<'_>,
+        pixels: &mut [u8],
+        stride: usize,
+    ) -> Result<(), CpuError> {
+        if !picture_is_valid(picture, LIMIT) {
+            return Err(CpuError::InvalidPicture);
+        }
+        let [width, height] = picture.size.map(|v| v as usize);
+        if stride < width * 4 || !stride.is_multiple_of(4) || pixels.len() != stride * height {
+            return Err(CpuError::InvalidTarget);
+        }
+        let pixels = bytemuck::try_cast_slice_mut(pixels).map_err(|_| CpuError::InvalidTarget)?;
+        let area = Area::of_size(picture.size);
+        let place = VideoPlace {
+            low: [0.; 2],
+            size: picture.size.map(|v| v as f32),
+            opacity: 1.,
+            area,
+        };
+        let mut canvas = Canvas {
+            pixels,
+            stride: stride / 4,
+            top: 0,
+            format: Format::Bgra,
+            is_layer: false,
+        };
+        (self.rows).paint(picture, &place, &self.light, area, &mut canvas);
+        Ok(())
+    }
+}
 impl Pick {
     fn of(&self, row: &[i16], step: usize, offset: usize) -> i16 {
         let at = |i: u32| i32::from(row[i as usize * step + offset]);
@@ -207,5 +269,33 @@ fn between(mean: &[i16], first: usize, near: &mut Vec<[i16; 2]>, [blue, red]: [&
     for ((blue, red), [before, own, after]) in blue.iter_mut().zip(red).zip(near.array_windows()) {
         *blue = [one(own[0], before[0]), one(own[0], after[0])];
         *red = [one(own[1], before[1]), one(own[1], after[1])];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_converter_writes_bgra_and_leaves_the_space_after_rows() {
+        let picture = |luma| Nv12 {
+            size: [4, 2],
+            luma,
+            // Red on the left, no color on the right.
+            chroma: &[102, 240, 128, 128],
+        };
+        let mut converter = Converter::default();
+        let mut pixels = vec![7_u8; 20 * 2];
+        let luma = [63, 63, 16, 235, 63, 63, 126, 16];
+        (converter.convert(&picture(&luma), &mut pixels, 20)).unwrap();
+        let [b, g, r, a] = pixels.as_chunks::<4>().0[0];
+        assert!(r > 250 && g < 5 && b < 5 && a == 255, "{:?}", [b, g, r, a]);
+        assert_eq!(pixels[16..20], [7; 4]);
+        for (stride, bytes) in [(12, 24), (20, 39), (18, 36)] {
+            let result = converter.convert(&picture(&luma), &mut pixels[..bytes], stride);
+            assert_eq!(result, Err(CpuError::InvalidTarget));
+        }
+        let result = converter.convert(&picture(&luma[1..]), &mut pixels, 20);
+        assert_eq!(result, Err(CpuError::InvalidPicture));
     }
 }

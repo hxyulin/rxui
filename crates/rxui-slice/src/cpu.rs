@@ -28,6 +28,7 @@ use rustc_hash::FxHashMap;
 pub use scene::CpuScene;
 use scene::Shift;
 use std::sync::Mutex;
+pub use video::Converter;
 use video::Picture;
 
 /// The largest side of a target or picture. Places in it are exact in all sums.

@@ -1,7 +1,12 @@
-//! The backend of a host: Metal or the CPU.
+//! The backend of a host: the CPU, Metal on macOS, or wgpu on Linux.
+#[cfg(all(target_os = "linux", feature = "wgpu"))]
+use super::system::gpu::Gpu;
+#[cfg(target_os = "macos")]
+use crate::metal::{Metal, MetalError, MetalScene, MetalTarget};
+#[cfg(all(target_os = "linux", feature = "wgpu"))]
+use crate::webgpu::{WebGpuError, WebGpuScene};
 use crate::{
-    cpu::{Cpu, CpuError, CpuScene, CpuTarget},
-    metal::{Metal, MetalError, MetalScene, MetalTarget},
+    cpu::{Area, Cpu, CpuError, CpuScene, CpuTarget},
     scene::{Backend, Counts, Frame, GlyphUpload, Nv12, VideoId},
 };
 use std::fmt;
@@ -9,9 +14,13 @@ use std::fmt;
 /// What draws the windows of a host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Graphics {
-    /// The GPU.
+    /// The GPU on macOS.
+    #[cfg(target_os = "macos")]
     Metal,
-    /// The CPU, which needs much less memory. Nothing in the process uses Metal then.
+    /// The GPU on Linux.
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    Wgpu,
+    /// The CPU, which needs much less memory. Nothing in the process uses the GPU then.
     Cpu,
 }
 
@@ -20,22 +29,36 @@ pub enum Graphics {
 #[non_exhaustive]
 pub enum GraphicsError {
     /// From [`Graphics::Metal`].
+    #[cfg(target_os = "macos")]
     Metal(MetalError),
+    /// From [`Graphics::Wgpu`].
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    Wgpu(WebGpuError),
     /// From [`Graphics::Cpu`].
     Cpu(CpuError),
 }
 impl fmt::Display for GraphicsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(target_os = "macos")]
             Self::Metal(error) => error.fmt(f),
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(error) => error.fmt(f),
             Self::Cpu(error) => error.fmt(f),
         }
     }
 }
 impl std::error::Error for GraphicsError {}
+#[cfg(target_os = "macos")]
 impl From<MetalError> for GraphicsError {
     fn from(error: MetalError) -> Self {
         Self::Metal(error)
+    }
+}
+#[cfg(all(target_os = "linux", feature = "wgpu"))]
+impl From<WebGpuError> for GraphicsError {
+    fn from(error: WebGpuError) -> Self {
+        Self::Wgpu(error)
     }
 }
 impl From<CpuError> for GraphicsError {
@@ -48,13 +71,24 @@ impl From<CpuError> for GraphicsError {
 #[derive(Debug)]
 pub enum Target<'a> {
     /// For [`Graphics::Metal`].
+    #[cfg(target_os = "macos")]
     Metal(MetalTarget<'a>),
+    /// For [`Graphics::Wgpu`].
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    Wgpu(&'a wgpu::TextureView),
     /// For [`Graphics::Cpu`].
     Cpu(CpuTarget<'a>),
 }
+#[cfg(target_os = "macos")]
 impl<'a> From<MetalTarget<'a>> for Target<'a> {
     fn from(target: MetalTarget<'a>) -> Self {
         Self::Metal(target)
+    }
+}
+#[cfg(all(target_os = "linux", feature = "wgpu"))]
+impl<'a> From<&'a wgpu::TextureView> for Target<'a> {
+    fn from(target: &'a wgpu::TextureView) -> Self {
+        Self::Wgpu(target)
     }
 }
 impl<'a> From<CpuTarget<'a>> for Target<'a> {
@@ -65,31 +99,51 @@ impl<'a> From<CpuTarget<'a>> for Target<'a> {
 
 #[derive(Debug)]
 pub(super) enum AnyBackend {
+    #[cfg(target_os = "macos")]
     Metal(Box<Metal>),
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    Wgpu(Box<Gpu>),
     Cpu(Box<Cpu>),
 }
-/// One of the two stays empty.
+/// Only the one of the backend has content.
 #[derive(Debug, Default)]
 pub(super) struct AnyScene {
+    #[cfg(target_os = "macos")]
     metal: MetalScene,
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    wgpu: WebGpuScene,
     cpu: CpuScene,
 }
 impl AnyScene {
-    /// Whether the last frame changed no pixel. Only the CPU backend knows this.
-    pub fn is_unchanged(&self) -> bool {
-        self.cpu.damage().is_empty()
+    /// Where the last frame changed pixels. Only the CPU backend knows this.
+    pub fn damage(&self) -> &[Area] {
+        self.cpu.damage()
     }
 }
 impl AnyBackend {
     pub fn new(graphics: Graphics) -> Result<Self, GraphicsError> {
         Ok(match graphics {
+            #[cfg(target_os = "macos")]
             Graphics::Metal => Self::Metal(Box::new(Metal::new()?)),
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Graphics::Wgpu => Self::Wgpu(Box::new(Gpu::new()?)),
             Graphics::Cpu => Self::Cpu(Box::default()),
         })
     }
+    /// Creates a backend in place of a broken one.
+    pub fn again(&self) -> Result<Self, GraphicsError> {
+        match self {
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(gpu) => Ok(Self::Wgpu(Box::new(gpu.again()?))),
+            _ => Self::new(self.graphics()),
+        }
+    }
     pub fn graphics(&self) -> Graphics {
         match self {
+            #[cfg(target_os = "macos")]
             Self::Metal(_) => Graphics::Metal,
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(_) => Graphics::Wgpu,
             Self::Cpu(_) => Graphics::Cpu,
         }
     }
@@ -101,13 +155,19 @@ impl Backend for AnyBackend {
 
     fn ready(&mut self, scene: &mut AnyScene) -> bool {
         match self {
+            #[cfg(target_os = "macos")]
             Self::Metal(metal) => metal.ready(&mut scene.metal),
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(gpu) => gpu.backend.ready(&mut scene.wgpu),
             Self::Cpu(cpu) => cpu.ready(&mut scene.cpu),
         }
     }
     fn set_glyphs(&mut self, size: u32, glyphs: &[GlyphUpload]) -> Result<(), GraphicsError> {
         match self {
+            #[cfg(target_os = "macos")]
             Self::Metal(metal) => metal.set_glyphs(size, glyphs)?,
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(gpu) => gpu.backend.set_glyphs(size, glyphs)?,
             Self::Cpu(cpu) => cpu.set_glyphs(size, glyphs)?,
         }
         Ok(())
@@ -119,17 +179,29 @@ impl Backend for AnyBackend {
         target: Target<'_>,
     ) -> Result<Counts, GraphicsError> {
         Ok(match (self, target) {
+            #[cfg(target_os = "macos")]
             (Self::Metal(metal), Target::Metal(target)) => {
                 metal.draw(&mut scene.metal, frame, target)?
             }
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            (Self::Wgpu(gpu), Target::Wgpu(target)) => {
+                gpu.backend.draw(&mut scene.wgpu, frame, target)?
+            }
             (Self::Cpu(cpu), Target::Cpu(target)) => cpu.draw(&mut scene.cpu, frame, target)?,
-            (Self::Metal(_), Target::Cpu(_)) => return Err(MetalError::InvalidTarget.into()),
-            (Self::Cpu(_), Target::Metal(_)) => return Err(CpuError::InvalidTarget.into()),
+            #[cfg(target_os = "macos")]
+            (Self::Metal(_), _) => return Err(MetalError::InvalidTarget.into()),
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            (Self::Wgpu(_), _) => return Err(WebGpuError::InvalidTarget.into()),
+            #[cfg(any(target_os = "macos", feature = "wgpu"))]
+            (Self::Cpu(_), _) => return Err(CpuError::InvalidTarget.into()),
         })
     }
     fn set_video(&mut self, video: VideoId, picture: &Nv12<'_>) -> Result<(), GraphicsError> {
         match self {
+            #[cfg(target_os = "macos")]
             Self::Metal(metal) => metal.set_video(video, picture)?,
+            #[cfg(all(target_os = "linux", feature = "wgpu"))]
+            Self::Wgpu(gpu) => gpu.backend.set_video(video, picture)?,
             Self::Cpu(cpu) => cpu.set_video(video, picture)?,
         }
         Ok(())

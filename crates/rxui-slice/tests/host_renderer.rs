@@ -1,11 +1,12 @@
 //! Frames of the host without a window.
-#![cfg(all(target_os = "macos", feature = "window"))]
+#![cfg(all(any(target_os = "macos", target_os = "linux"), feature = "window"))]
+#[cfg(target_os = "macos")]
+use rxui_slice::metal::{MetalError, OffscreenTexture};
 use rxui_slice::{
     Entity, FrameCounts, Ui, Value, View, Window,
     cpu::{CpuError, CpuTarget, Format},
     engine::Engine,
     host::{Canvas, Graphics, GraphicsError, Picture, Renderer, VideoStream, VideoWriter},
-    metal::{MetalError, OffscreenTexture},
     scene::{Paint, VideoId},
 };
 use std::rc::Rc;
@@ -28,15 +29,18 @@ impl View for Hud {
     }
 }
 enum Memory {
+    #[cfg(target_os = "macos")]
     Metal(OffscreenTexture),
     Cpu(Vec<u8>),
 }
 impl Memory {
+    #[cfg_attr(not(target_os = "macos"), expect(unused_variables))]
     fn new(renderer: &mut Renderer) -> Self {
-        match renderer.metal() {
-            Some(metal) => Self::Metal(OffscreenTexture::new(metal, SIZE).unwrap()),
-            None => Self::Cpu(vec![0; (SIZE[0] * SIZE[1] * 4) as usize]),
+        #[cfg(target_os = "macos")]
+        if let Some(metal) = renderer.metal() {
+            return Self::Metal(OffscreenTexture::new(metal, SIZE).unwrap());
         }
+        Self::Cpu(vec![0; (SIZE[0] * SIZE[1] * 4) as usize])
     }
     fn draw(
         &mut self,
@@ -45,6 +49,7 @@ impl Memory {
         size: [u32; 2],
     ) -> Result<Option<FrameCounts>, GraphicsError> {
         let pixels = match self {
+            #[cfg(target_os = "macos")]
             Self::Metal(texture) => return renderer.draw(canvas, size, 1., texture.target()),
             Self::Cpu(pixels) => pixels,
         };
@@ -101,8 +106,10 @@ impl Test {
             .unwrap_err()
     }
     fn pictures(&mut self) -> [Vec<u8>; 2] {
+        #[cfg(target_os = "macos")]
         let renderer = &mut self.renderer;
         self.targets.each_ref().map(|target| match target {
+            #[cfg(target_os = "macos")]
             Memory::Metal(texture) => texture.read(renderer.metal().unwrap()),
             Memory::Cpu(pixels) => pixels.clone(),
         })
@@ -116,6 +123,7 @@ fn picture(luma: u8) -> Picture {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn a_new_picture_runs_no_view_and_no_layout_with_metal() {
@@ -150,6 +158,7 @@ fn a_new_picture_runs_no_view_and_no_layout(graphics: Graphics) {
     assert_eq!(t.draw(0), Ok(None));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a native GPU; run with -- --ignored"]
 fn errors_restore_all_windows_and_end_when_they_go_on_with_metal() {
@@ -170,13 +179,12 @@ fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
     // last picture.
     for expected in [false, true] {
         let error = t.fail(1);
-        assert_eq!(
-            error,
-            match graphics {
-                Graphics::Metal => MetalError::InvalidTarget.into(),
-                Graphics::Cpu => CpuError::InvalidTarget.into(),
-            }
-        );
+        let invalid = match graphics {
+            #[cfg(target_os = "macos")]
+            Graphics::Metal => MetalError::InvalidTarget.into(),
+            _ => CpuError::InvalidTarget.into(),
+        };
+        assert_eq!(error, invalid);
         let is_new = t.renderer.recover(error, &mut t.canvases).unwrap();
         assert_eq!(is_new, expected);
         t.targets = [(); 2].map(|()| Memory::new(&mut t.renderer));
@@ -186,7 +194,7 @@ fn errors_restore_all_windows_and_end_when_they_go_on(graphics: Graphics) {
         }
         assert!(t.pictures() == before, "new backend: {is_new}");
     }
-    let error = GraphicsError::from(MetalError::Gpu("stopped".into()));
+    let error = GraphicsError::from(CpuError::InvalidTarget);
     let mut tries = 0;
     while (t.renderer.recover(error.clone(), &mut t.canvases)).is_ok() {
         tries += 1;

@@ -1,4 +1,4 @@
-//! Windows on macOS, drawn with the GPU or the CPU, see [`Graphics`].
+//! Windows on macOS and Linux, drawn with the GPU or the CPU, see [`Graphics`].
 //!
 //! All windows, events and frames belong to the main thread. It never waits for the GPU or the
 //! screen: a frame starts when there is a free image and the backend has a free buffer. Otherwise
@@ -15,6 +15,9 @@ mod input;
 mod keyboard;
 mod renderer;
 mod surfaces;
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
+mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
 mod system;
@@ -191,6 +194,7 @@ struct Shell {
     frames: u64,
     report: Option<Reporter>,
     failure: Option<HostError>,
+    #[cfg(target_os = "macos")]
     proxy: EventLoopProxy<Message>,
 }
 impl Shell {
@@ -242,6 +246,7 @@ impl Host {
             frames: 0,
             report: None,
             failure: None,
+            #[cfg(target_os = "macos")]
             proxy: event_loop.create_proxy(),
         };
         Ok(Self {

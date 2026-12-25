@@ -1,13 +1,17 @@
 //! What all windows share: fonts, glyph textures, videos and the backend. No window system is
 //! here, so tests can draw the same frames to a texture or to memory.
+#[cfg(all(target_os = "linux", feature = "wgpu"))]
+use super::system::gpu::Gpu;
 use super::{
     graphics::{AnyBackend, AnyScene, Graphics, GraphicsError, Target},
     video::{Arrival, VideoStream},
 };
+#[cfg(target_os = "macos")]
+use crate::metal::Metal;
 use crate::{
     FrameCounts, Window,
+    cpu::Area,
     engine::Engine,
-    metal::Metal,
     scene::{Backend, Draw, Frame},
     text::TextEngine,
 };
@@ -61,9 +65,9 @@ impl Canvas {
             ..Self::new(window, None)
         }
     }
-    /// Whether the last frame changed no pixel. Metal does not know it.
-    pub(super) fn is_unchanged(&self) -> bool {
-        self.scene.is_unchanged()
+    /// Where the last frame changed pixels. Only the CPU backend knows it.
+    pub(super) fn damage(&self) -> &[Area] {
+        self.scene.damage()
     }
     /// Whether the next frame can differ from the last one.
     pub fn needs_frame(&self) -> bool {
@@ -100,11 +104,11 @@ pub struct Renderer {
     good: u32,
 }
 impl Renderer {
-    /// Creates the backend. Metal uses the default device of this Mac.
+    /// Creates the backend. A GPU backend uses the default device.
     ///
     /// # Errors
     ///
-    /// Fails if there is no Metal device or if it cannot run the shaders.
+    /// Fails if there is no GPU for `graphics` or if it cannot run the shaders.
     pub fn new(engine: Engine, graphics: Graphics) -> Result<Self, GraphicsError> {
         Ok(Self {
             backend: AnyBackend::new(graphics)?,
@@ -118,9 +122,18 @@ impl Renderer {
         self.backend.graphics()
     }
     /// The backend, if it is Metal.
+    #[cfg(target_os = "macos")]
     pub fn metal(&mut self) -> Option<&mut Metal> {
         match &mut self.backend {
             AnyBackend::Metal(metal) => Some(metal),
+            AnyBackend::Cpu(_) => None,
+        }
+    }
+    /// The device of wgpu, if that is the backend.
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    pub(super) fn gpu(&mut self) -> Option<&mut Gpu> {
+        match &mut self.backend {
+            AnyBackend::Wgpu(gpu) => Some(gpu),
             AnyBackend::Cpu(_) => None,
         }
     }
@@ -142,6 +155,10 @@ impl Renderer {
         target: impl Into<Target<'a>>,
     ) -> Result<Option<FrameCounts>, GraphicsError> {
         let mut target = target.into();
+        #[allow(
+            irrefutable_let_patterns,
+            reason = "some builds have only the CPU backend"
+        )]
         if let Target::Cpu(target) = &mut target {
             target.is_layer = canvas.is_above;
         }
@@ -219,7 +236,7 @@ impl Renderer {
         log::warn!("a frame failed and is drawn again: {error}");
         let is_new = self.errors > 1;
         if is_new {
-            self.backend = AnyBackend::new(self.graphics())?;
+            self.backend = self.backend.again()?;
             self.engine.upload_again();
         }
         for canvas in canvases {
