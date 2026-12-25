@@ -301,6 +301,10 @@ impl Styles {
         &self.list[at as usize]
     }
     #[cfg(test)]
+    pub fn places(&self) -> usize {
+        self.list.len()
+    }
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.list.len() - self.free.len()
     }

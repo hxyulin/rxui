@@ -8,6 +8,7 @@ use crate::{
     input::Named,
     movable::{Focused, Homes, Left, Movable, Store},
     paint::Scene,
+    places::Places,
     popup::{Blocked, Popup, PopupSpec},
     record::{Fill, Hook, Listener, References, Run, Site, State},
     refs::ElementRef,
@@ -286,7 +287,7 @@ pub(crate) struct Tree {
     pub geometry: Vec<Geometry>,
     pub rooms: Vec<Room>,
     pub texts: Vec<Words>,
-    pub free: Vec<u32>,
+    pub free: Places,
     pub extras: Vec<Extra>,
     pub free_extras: Vec<u32>,
     pub styles: Styles,
@@ -339,7 +340,7 @@ impl Tree {
             geometry: Vec::new(),
             rooms: Vec::new(),
             texts: Vec::new(),
-            free: Vec::new(),
+            free: Places::default(),
             extras: Vec::new(),
             free_extras: Vec::new(),
             styles: Styles::default(),
@@ -381,13 +382,19 @@ impl Tree {
     }
     /// Finds a place for [`Self::fill`].
     pub fn create_place(&mut self) -> u32 {
-        match self.free.pop() {
+        match self.free.take() {
             Some(e) => e,
-            None => self.reserve(1),
+            None => self.append(1),
         }
     }
     /// Makes room for elements that follow each other and returns the first.
     pub fn reserve(&mut self, count: usize) -> u32 {
+        match self.free.take_run(count as u32) {
+            Some(first) => first,
+            None => self.append(count),
+        }
+    }
+    fn append(&mut self, count: usize) -> u32 {
         let at = self.heads.len();
         let end = at + count;
         assert!(end < ROW as usize, "there are too many elements");
@@ -398,8 +405,9 @@ impl Tree {
         self.texts.resize(end, Words::EMPTY);
         at as u32
     }
-    /// Prepares the arrays for exactly this many more elements, if they would grow.
-    pub fn expect(&mut self, count: usize) {
+    /// Prepares the arrays for exactly this many more rows, if they would grow.
+    pub fn expect(&mut self, rows: usize, length: usize) {
+        let count = rows.saturating_sub(self.free.rows(length)) * length;
         self.links.reserve_exact(count);
         self.heads.reserve_exact(count);
         self.geometry.reserve_exact(count);
@@ -486,6 +494,9 @@ impl Tree {
         }
     }
     pub fn free_tree(&mut self, e: u32) {
+        if self.each(e).is_some() {
+            return self.free_list(e);
+        }
         let mut child = self.links[e as usize].first;
         while child != NONE {
             let next = self.links[child as usize].next;
@@ -497,7 +508,43 @@ impl Tree {
             child = next;
         }
         self.clear(e);
-        self.free.push(e);
+        self.free.put(e);
+    }
+    fn free_list(&mut self, e: u32) {
+        let scope = self.extra_mut(e).and_then(|x| x.scope.take());
+        if let Some(What::Each(each)) = scope.as_ref().map(|s| &s.what) {
+            self.free_rows(each);
+        }
+        self.clear(e);
+        self.free.put(e);
+    }
+    /// Frees the rows of a list that ends, and gives back what it holds beside them.
+    pub fn free_rows(&mut self, each: &Each) {
+        for &record in &each.order {
+            let base = each.records[record as usize].base;
+            for (part, p) in (base..).zip(&each.template_of(record).parts) {
+                if p.content.is_some() {
+                    self.remove_children(part);
+                }
+                self.clear(part);
+            }
+        }
+        // The places of rows that were removed before are still reserved.
+        let blocks = (0..).zip(&each.records).map(|(record, r)| {
+            let length = each.template_of(record).parts.len() as u32;
+            r.base..r.base + length
+        });
+        self.free.put_runs(blocks);
+        for part in each.templates.iter().flat_map(|t| &t.parts) {
+            self.styles.release(part.style);
+        }
+    }
+    /// Removes the rows of a list whose element stays.
+    pub fn remove_rows(&mut self, e: u32, each: &Each) {
+        self.free_rows(each);
+        let link = &mut self.links[e as usize];
+        (link.first, link.last) = (NONE, NONE);
+        self.note_children(e);
     }
     /// Ends the life of an element, but keeps its place reserved.
     pub fn clear(&mut self, e: u32) {
@@ -520,10 +567,8 @@ impl Tree {
             }
             if let Some(scope) = &extra.scope {
                 self.queue_hooks(self.window, &scope.hooks, &[], true);
-                match &scope.what {
-                    What::Each(each) => self.drop_template(each),
-                    What::Popup(_) => self.remove_popup(e),
-                    _ => {}
+                if let What::Popup(_) = &scope.what {
+                    self.remove_popup(e);
                 }
             }
         }
@@ -544,19 +589,6 @@ impl Tree {
             .extend(hooks.map(|h| (self.window, h.call.clone())));
         for reference in self.extras.iter().flat_map(Extra::references) {
             reference.leave_window(self.window);
-        }
-    }
-    /// Gives back what a list holds beside its rows.
-    pub fn drop_template(&mut self, each: &Each) {
-        for template in &each.templates {
-            for part in &template.parts {
-                self.styles.release(part.style);
-            }
-            // The places of removed rows are still reserved.
-            for &record in &template.free {
-                let base = each.records[record as usize].base;
-                self.free.extend(base..base + template.parts.len() as u32);
-            }
         }
     }
     pub fn is_live(&self, e: u32, birth: u32) -> bool {
