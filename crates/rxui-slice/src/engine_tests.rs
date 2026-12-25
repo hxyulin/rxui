@@ -49,6 +49,7 @@ fn the_table_gives_the_glyphs_of_the_shaper() {
             let mut pen = Pen {
                 scale,
                 out: &mut out,
+                aligned: None,
             };
             let Engine {
                 fonts,
